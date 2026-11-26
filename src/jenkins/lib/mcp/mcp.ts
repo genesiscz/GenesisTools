@@ -13,6 +13,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import axios, { type AxiosInstance } from "axios";
+import { stopJenkinsBuild } from "../rest/stop";
 import { triggerJenkinsBuild } from "../rest/trigger";
 import { createClient } from "./client";
 import { JenkinsAuthMissingError, resolveAuth } from "./credentials";
@@ -270,7 +271,8 @@ class JenkinsServer {
                     },
                     {
                         name: "stop_build",
-                        description: "Stop a running Jenkins build",
+                        description:
+                            "Stop a running Jenkins build. Fails when Jenkins refuses. Returns state (stopped, stopping or notRunning), the build result and the HTTP status of the stop request. A build that has finished gets no stop request.",
                         inputSchema: {
                             type: "object" as const,
                             properties: {
@@ -629,8 +631,7 @@ class JenkinsServer {
             throw new Error("buildNumber required");
         }
 
-        await this.client.post(`/${ref.jobPath}/${ref.buildNumber}/stop`);
-        return this.text(`Build ${ref.buildNumber} stopped successfully`);
+        return this.text(await stopJenkinsBuild(this.client, { jobPath: ref.jobPath, buildNumber: ref.buildNumber }));
     }
 
     private async getQueue(args: GetQueueArgs) {

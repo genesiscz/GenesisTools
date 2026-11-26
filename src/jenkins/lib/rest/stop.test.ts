@@ -1,0 +1,85 @@
+import { describe, expect, test } from "bun:test";
+import { stopJenkinsBuild } from "./stop";
+import type { TriggerClient } from "./trigger";
+
+interface Call {
+    method: "get" | "post";
+    url: string;
+}
+
+function fakeClient(options: { reads: Array<{ status?: number; data?: unknown }>; post?: { status: number } }) {
+    const calls: Call[] = [];
+    const reads = [...options.reads];
+    const client: TriggerClient = {
+        async get(url) {
+            calls.push({ method: "get", url });
+            const next = reads.length > 1 ? reads.shift() : reads[0];
+
+            return { status: next?.status ?? 200, data: next?.data ?? {} };
+        },
+        async post(url) {
+            calls.push({ method: "post", url });
+
+            return { status: options.post?.status ?? 200, headers: {} };
+        },
+    };
+
+    return { client, calls };
+}
+
+const JOB = "job/app/job/main";
+const RUNNING = { number: 41, building: true, result: null, url: "https://jenkins.example/job/app/41/" };
+const ABORTED = { ...RUNNING, building: false, result: "ABORTED" };
+const FAST = { stopWaitMs: 30, pollMs: 5 };
+
+describe("stopJenkinsBuild", () => {
+    test("a running build is stopped and reported with its result", async () => {
+        const { client, calls } = fakeClient({ reads: [{ data: RUNNING }, { data: ABORTED }] });
+
+        const result = await stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST);
+
+        expect(calls.find((c) => c.method === "post")?.url).toBe(`/${JOB}/41/stop`);
+        expect(result).toEqual({
+            state: "stopped",
+            buildNumber: 41,
+            buildUrl: "https://jenkins.example/job/app/41/",
+            building: false,
+            result: "ABORTED",
+            httpStatus: 200,
+        });
+    });
+
+    test("a build that still runs after the wait is reported as stopping", async () => {
+        const { client } = fakeClient({ reads: [{ data: RUNNING }] });
+
+        const result = await stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST);
+
+        expect(result.state).toBe("stopping");
+        expect(result.building).toBe(true);
+        expect(result.httpStatus).toBe(200);
+    });
+
+    test("a finished build gets no stop request", async () => {
+        const { client, calls } = fakeClient({ reads: [{ data: { ...RUNNING, building: false, result: "SUCCESS" } }] });
+
+        const result = await stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST);
+
+        expect(calls.some((c) => c.method === "post")).toBe(false);
+        expect(result).toMatchObject({ state: "notRunning", result: "SUCCESS", httpStatus: null });
+    });
+
+    test("a refused stop throws and does not claim success", async () => {
+        const { client } = fakeClient({ reads: [{ data: RUNNING }], post: { status: 403 } });
+
+        await expect(stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST)).rejects.toThrow(
+            "refused to stop the build (HTTP 403)"
+        );
+    });
+
+    test("an unknown build throws before any stop is sent", async () => {
+        const { client, calls } = fakeClient({ reads: [{ status: 404 }] });
+
+        await expect(stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "99" }, FAST)).rejects.toThrow("HTTP 404");
+        expect(calls.some((c) => c.method === "post")).toBe(false);
+    });
+});

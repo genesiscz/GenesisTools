@@ -465,7 +465,9 @@ The 13 tools:
 - `list_jobs`: the jobs of `folderPath` (default the root). `limit`.
 - `get_build_history`: the last `limit` builds (default 10). `expand` (default true) adds the display name, causes,
   parameters, branch, SCM revision and estimated duration.
-- `stop_build`: POSTs `<build>/stop`. `buildNumber` is required.
+- `stop_build`: POSTs `<build>/stop` for a running build and throws when Jenkins refuses (403, 404). `buildNumber` is
+  required. A finished build gets no request (`state: notRunning`). It returns `state` (`stopped`, `stopping`),
+  `result` and `httpStatus`; it waits up to 5 seconds for the build to leave the running state.
 - `get_queue`: the queue. `limit`.
 - `get_job_config`: selected fields of the job's `api/json`.
 - `get_pipeline_stages`: `wfapi/describe`. `expand` adds the parallel branches.
@@ -478,8 +480,6 @@ The 13 tools:
 
 The log bytes never enter a response; read the saved file, or pass `grep`. `get_failing_node` is the one-call
 "what failed and why".
-
-`stop_build` does not check Jenkins' answer: it reports success for any status below 500.
 
 ### Waiting for a build
 
