@@ -457,7 +457,9 @@ arguments win. `buildNumber` is a string (`"42"` or `"lastBuild"`). `get_build_s
 The 13 tools:
 
 - `get_build_status`: `building`, `result`, `timestamp`, `duration`, `url`.
-- `trigger_build`: POSTs `build`, or `buildWithParameters` when `parameters` (an object) is given.
+- `trigger_build`: POSTs `buildWithParameters` when `parameters` (an object) is given or the job has parameters (the
+  job's defaults then apply), else `build`. It fails when Jenkins names no queue item. It returns `queueUrl` and
+  `buildNumber` (it follows the queue item for up to 15 seconds; `state` is `started`, `queued` or `accepted`).
 - `get_build_log`: `{path, sizeBytes, lineCount, nodeStatus?, truncated}`. `grep` adds `matches` (`L<n>: <text>`, at
   most 200). `nodeId` fetches one node.
 - `list_jobs`: the jobs of `folderPath` (default the root). `limit`.
@@ -477,9 +479,7 @@ The 13 tools:
 The log bytes never enter a response; read the saved file, or pass `grep`. `get_failing_node` is the one-call
 "what failed and why".
 
-`trigger_build` and `stop_build` do not check Jenkins' answer: they report success for any status below 500. When you
-need proof that a build was queued, use `tools jenkins triggers` or `tools jenkins rebuild`, which wait for the build
-number.
+`stop_build` does not check Jenkins' answer: it reports success for any status below 500.
 
 ### Waiting for a build
 

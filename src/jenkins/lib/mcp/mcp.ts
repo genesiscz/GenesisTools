@@ -13,6 +13,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import axios, { type AxiosInstance } from "axios";
+import { triggerJenkinsBuild } from "../rest/trigger";
 import { createClient } from "./client";
 import { JenkinsAuthMissingError, resolveAuth } from "./credentials";
 import { axiosLogFields, extractErrors } from "./errors";
@@ -197,7 +198,8 @@ class JenkinsServer {
                     },
                     {
                         name: "trigger_build",
-                        description: "Trigger a new Jenkins build",
+                        description:
+                            "Trigger a new Jenkins build. A parameterized job without `parameters` starts with its default values. Fails when Jenkins does not queue the build. Returns the queue URL, and the build number once the build leaves the queue.",
                         inputSchema: {
                             type: "object" as const,
                             properties: {
@@ -521,17 +523,8 @@ class JenkinsServer {
 
     private async triggerBuild(args: TriggerBuildArgs) {
         const ref = resolveRef({ input: args.jobPath });
-        const params = new URLSearchParams();
 
-        if (args.parameters) {
-            for (const [key, value] of Object.entries(args.parameters)) {
-                params.append(key, String(value));
-            }
-        }
-
-        const endpoint = args.parameters ? `/${ref.jobPath}/buildWithParameters` : `/${ref.jobPath}/build`;
-        await this.client.post(endpoint, params);
-        return this.text("Build triggered successfully");
+        return this.text(await triggerJenkinsBuild(this.client, { jobPath: ref.jobPath, parameters: args.parameters }));
     }
 
     private async getBuildLog(args: GetBuildLogArgs) {
