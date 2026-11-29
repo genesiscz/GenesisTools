@@ -31,11 +31,20 @@ export class RequestCache {
 
     /**
      * `fetch()`, or the stored answer of `key` at most `maxAgeSeconds` old. Without `maxAgeSeconds` the answer is
-     * neither read nor stored (a personal or moving answer). Every `fetch()` counts as one request.
+     * neither read nor stored (a personal or moving answer). Every `fetch()` counts as one request, unless
+     * `derived` says it only combines other cached calls (a query resolved through a cached search).
      */
-    async get<T>(opts: { key: string; maxAgeSeconds?: number; fetch: () => Promise<T> }): Promise<T> {
+    async get<T>(opts: {
+        key: string;
+        maxAgeSeconds?: number;
+        derived?: boolean;
+        fetch: () => Promise<T>;
+    }): Promise<T> {
         const fetch = async () => {
-            this.stats.requests++;
+            if (!opts.derived) {
+                this.stats.requests++;
+            }
+
             return opts.fetch();
         };
 
@@ -49,7 +58,7 @@ export class RequestCache {
             maxAgeSeconds: this.enabled ? opts.maxAgeSeconds : 0,
             fetch,
         });
-        if (hit) {
+        if (hit && !opts.derived) {
             this.stats.cacheHits++;
         }
 
