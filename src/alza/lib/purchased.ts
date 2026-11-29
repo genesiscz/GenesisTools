@@ -1,0 +1,197 @@
+import { mapPool } from "@genesiscz/utils/async";
+import { logger } from "@genesiscz/utils/logger";
+import { type AccountContext, listArchivedOrders, type OrderSummary, showOrder, userId } from "./account";
+import { purchasedPageSchema } from "./account-schemas";
+import { ALZA_CACHE_SECONDS } from "./requests";
+
+/** The purchased-goods route answers at most 50 a page; 100 answers HTTP 500 (seen live 2026-11-29). */
+const PURCHASED_PAGE_SIZE = 50;
+const PURCHASED_MAX_PAGES = 40;
+/** Order details read at once by `withOrders`. */
+const ORDER_DETAIL_JOBS = 2;
+
+export interface PurchasedRaw {
+    name?: string;
+    url?: string;
+    /** From the order link: "Objednávka 183 110 363" is one order, "4 objednávky" four. */
+    orderCount: number;
+    /** The order id when the link names one order. */
+    orderId?: string;
+}
+
+export interface PurchasedGoods {
+    name?: string;
+    url?: string;
+    /** How many orders held it, as Alza counts them. */
+    orders: number;
+    /** The archived orders that held it, newest first (active orders are not read). */
+    orderIds: string[];
+    /** Pieces over those orders. */
+    pieces?: number;
+    /** Creation time of the newest of those orders. */
+    lastOrdered?: string;
+    /** The line price in the newest order whose detail was read (`withOrders`): "639 Kč". */
+    lastPrice?: string;
+}
+
+export interface PurchasedResult {
+    items: PurchasedGoods[];
+    /** The count Alza reports for the whole list. */
+    size?: number;
+    /** Order details read for prices (0 without `withOrders`). */
+    orderDetails: number;
+}
+
+/** "4 objednávky" → 4, "Objednávka 183 110 363" → 1, anything else → 1. */
+export function orderCountOf(label: string | undefined): number {
+    const many = /^(\d+)\s/.exec(label?.trim() ?? "");
+    return many ? Number(many[1]) : 1;
+}
+
+/** The order id of an order-detail link (`…/v1/orders/183110363/?…` or `order-details-183110363.htm`). */
+export function orderIdOfLink(link: string | undefined): string | undefined {
+    return link ? /(?:\/orders\/|order-details-)(\d{6,})/.exec(link)?.[1] : undefined;
+}
+
+/** A product URL without query, fragment and case, so the purchased list and the orders name one product alike. */
+export function productKey(url: string | undefined): string | undefined {
+    return url ? url.split(/[?#]/)[0].toLowerCase() : undefined;
+}
+
+export function parsePurchasedPage(raw: unknown): { items: PurchasedRaw[]; next?: string; size?: number } {
+    const page = purchasedPageSchema.parse(raw);
+    const items = (page.value ?? []).map((value) => {
+        const orderCount = orderCountOf(value.onOrderDetailClick?.name ?? undefined);
+        return {
+            name: value.commodityName ?? undefined,
+            url: value.commodityUrl ?? undefined,
+            orderCount,
+            orderId:
+                orderCount === 1
+                    ? orderIdOfLink(value.onOrderDetailClick?.href ?? value.onOrderDetailClick?.webLink ?? undefined)
+                    : undefined,
+        };
+    });
+    return { items, next: page.paging?.next?.href ?? undefined, size: page.paging?.size ?? undefined };
+}
+
+/**
+ * Each purchased product with the archived orders that held it (newest first), its pieces and last order date, and
+ * the line price of the newest order whose detail is in `details`.
+ */
+export function joinPurchased(
+    items: PurchasedRaw[],
+    archive: OrderSummary[],
+    details: Map<string, OrderSummary> = new Map()
+): PurchasedGoods[] {
+    const byProduct = new Map<string, Array<{ order: OrderSummary; count?: number }>>();
+    const newestFirst = [...archive].sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
+    for (const order of newestFirst) {
+        for (const line of order.items ?? []) {
+            const key = productKey(line.url);
+            if (!key) {
+                continue;
+            }
+
+            const list = byProduct.get(key) ?? [];
+            if (!list.some((known) => known.order.id === order.id)) {
+                list.push({ order, count: line.count });
+            }
+
+            byProduct.set(key, list);
+        }
+    }
+
+    return items.map((item) => {
+        const key = productKey(item.url);
+        const held = key ? (byProduct.get(key) ?? []) : [];
+        const orderIds = held.map((h) => h.order.id);
+        if (item.orderId && !orderIds.includes(item.orderId)) {
+            orderIds.push(item.orderId);
+        }
+
+        const pieces = held.reduce((sum, h) => sum + (h.count ?? 0), 0);
+        const lastPrice = orderIds
+            .map((id) => details.get(id)?.items?.find((line) => productKey(line.url) === key)?.price)
+            .find((price) => price !== undefined);
+        return {
+            name: item.name,
+            url: item.url,
+            orders: Math.max(item.orderCount, orderIds.length),
+            orderIds,
+            pieces: pieces || undefined,
+            lastOrdered: held[0]?.order.created,
+            lastPrice,
+        };
+    });
+}
+
+/**
+ * The signed-in account's purchased goods: the list (one request per 50) joined with the order archive (one request
+ * per 100 orders), both cached for an hour. `withOrders` also reads each order's detail for the prices, two at once;
+ * an archived order's detail is cached for good, so only new orders cost a request on the next run.
+ */
+export async function listPurchased(
+    ctx: AccountContext,
+    opts: { withOrders?: boolean } = {}
+): Promise<PurchasedResult> {
+    const uid = await userId(ctx);
+    const raw: PurchasedRaw[] = [];
+    let url: string | undefined =
+        `/api/users/${uid}/v2/commodities/purchased?limit=${PURCHASED_PAGE_SIZE}&offset=0&productFilterType=1`;
+    let size: number | undefined;
+    let pages = 0;
+    while (url && pages < PURCHASED_MAX_PAGES) {
+        const page = parsePurchasedPage(
+            await ctx.api.json(purchasedPageSchema, url, { withToken: true, cacheSeconds: ALZA_CACHE_SECONDS.account })
+        );
+        pages++;
+        raw.push(...page.items);
+        size = page.size ?? size;
+        url = page.items.length > 0 ? page.next : undefined;
+    }
+
+    const archive = await listArchivedOrders(ctx, {
+        all: true,
+        hideCancelled: true,
+        cacheSeconds: ALZA_CACHE_SECONDS.account,
+    });
+    const details = new Map<string, OrderSummary>();
+    if (opts.withOrders) {
+        const archived = new Set(archive.orders.map((order) => order.id));
+        const wanted = [...new Set(joinPurchased(raw, archive.orders).flatMap((item) => item.orderIds))];
+        const read = await mapPool({
+            items: wanted,
+            jobs: ORDER_DETAIL_JOBS,
+            task: (id) => showOrder(ctx, id, { archived: archived.has(id) }),
+        });
+        for (const { order } of read) {
+            details.set(order.id, order);
+        }
+    }
+
+    logger.debug(
+        { pages, items: raw.length, size, archived: archive.orders.length, details: details.size },
+        "alza purchased goods"
+    );
+    return { items: joinPurchased(raw, archive.orders, details), size, orderDetails: details.size };
+}
+
+export function purchasedMarkdown(result: PurchasedResult): string {
+    if (result.items.length === 0) {
+        return "No purchased goods.";
+    }
+
+    const lines = result.items.map((item) => {
+        const bits = [
+            item.lastOrdered?.slice(0, 10),
+            item.orders > 1 ? `${item.orders} orders` : undefined,
+            item.lastPrice,
+        ].filter(Boolean);
+        return `- ${item.name ?? item.url ?? "?"}${bits.length ? ` · ${bits.join(" · ")}` : ""}`;
+    });
+    return [
+        `**${result.items.length} purchased products**${result.size ? ` (Alza counts ${result.size})` : ""}`,
+        ...lines,
+    ].join("\n");
+}

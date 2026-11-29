@@ -44,6 +44,7 @@ import { AlzaApiError } from "./api";
 import { NotSignedInError, SIGN_IN_HINT } from "./auth";
 import { money } from "./format";
 import type { OperationResult } from "./operations";
+import { listPurchased, purchasedMarkdown } from "./purchased";
 
 /**
  * The account features, once: the MCP server lists this table beside the catalog table, and the `auth`, `cart`,
@@ -170,14 +171,15 @@ function orderLine(order: OrderSummary): string {
     return `- **${order.number ?? order.id}**${order.list ? ` (${order.list})` : ""}${bits ? ` ${bits}` : ""}`;
 }
 
-export function ordersMarkdown(r: { orders: OrderSummary[]; hasMoreArchive: boolean }): string {
+export function ordersMarkdown(r: { orders: OrderSummary[]; hasMoreArchive: boolean; archiveSize?: number }): string {
     if (r.orders.length === 0) {
         return "No orders.";
     }
 
-    return [...r.orders.map(orderLine), r.hasMoreArchive ? "More archived orders exist (raise --limit)." : ""]
-        .filter(Boolean)
-        .join("\n");
+    const more = r.hasMoreArchive
+        ? `More archived orders exist${r.archiveSize ? ` (${r.archiveSize} in the archive)` : ""}: pass --all, or --offset.`
+        : "";
+    return [...r.orders.map(orderLine), more].filter(Boolean).join("\n");
 }
 
 export function orderMarkdown(order: OrderSummary): string {
@@ -329,11 +331,38 @@ export const ACCOUNT_OPERATIONS: AccountOperation[] = [
             archive: z.boolean().optional().describe("Include archived orders (default true)"),
             hide_cancelled: z.boolean().optional().describe("Leave cancelled orders out of the archive"),
             limit: z.number().int().min(1).max(100).optional().describe("Archive page size (max 100)"),
+            offset: z.number().int().min(0).optional().describe("Archived orders to skip (paging without all)"),
+            all: z
+                .boolean()
+                .optional()
+                .describe("Read the whole archive: one request per 100 orders, following the archive's next link"),
         }),
         kind: "read",
         run: async (ctx, i) => {
-            const data = await listOrders(ctx, { archive: i.archive, hideCancelled: i.hide_cancelled, limit: i.limit });
+            const data = await listOrders(ctx, {
+                archive: i.archive,
+                hideCancelled: i.hide_cancelled,
+                limit: i.limit,
+                offset: i.offset,
+                all: i.all,
+            });
             return { data, markdown: ordersMarkdown(data) };
+        },
+    }),
+    accountOperation({
+        name: "purchased_list",
+        description:
+            "Everything the signed-in account bought (Zakoupené zboží): name, URL, how many orders, last order date. with_orders also reads each order's detail for the last price (archived orders are cached for good).",
+        input: z.object({
+            with_orders: z
+                .boolean()
+                .optional()
+                .describe("Read each order's detail for the last price: one request per order not cached yet"),
+        }),
+        kind: "read",
+        run: async (ctx, i) => {
+            const data = await listPurchased(ctx, { withOrders: i.with_orders });
+            return { data, markdown: purchasedMarkdown(data) };
         },
     }),
     accountOperation({

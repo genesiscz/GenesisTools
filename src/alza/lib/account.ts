@@ -2,6 +2,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ImpersonatedHttpClient } from "@genesiscz/utils/http/impersonate/client";
 import { libcurlImpersonateInstalled } from "@genesiscz/utils/http/impersonate/library";
 import { logger } from "@genesiscz/utils/logger";
+import { FOREVER_SECONDS } from "@genesiscz/utils/storage/request-cache";
 import { z } from "zod";
 import {
     basketAddSchema,
@@ -10,6 +11,7 @@ import {
     type GridOrder,
     gridOrderSchema,
     type Hyper,
+    type OrderItemRaw,
     type OrderRaw,
     orderSchema,
     ordersPageSchema,
@@ -422,12 +424,33 @@ export interface OrderSummary {
     status?: string;
     total?: string;
     parts: Array<{ number?: string; name?: string; status?: string }>;
+    /** The order's lines: the list items have no price, the detail's do. */
+    items?: OrderItem[];
     /** Invoices and other documents (order search results carry them); `orders document <href>` downloads one. */
     documents?: Array<{ name?: string; href: string }>;
     list?: OrderListName;
 }
 
 export type OrderListName = "active" | "archive" | "search";
+
+export interface OrderItem {
+    name?: string;
+    url?: string;
+    count?: number;
+    /** As Alza writes it: "639 Kč". */
+    price?: string;
+    status?: string;
+}
+
+function toOrderItem(raw: OrderItemRaw): OrderItem {
+    return {
+        name: raw.commodityName ?? undefined,
+        url: raw.commodityUrl ?? undefined,
+        count: raw.count ?? undefined,
+        price: textOf(raw.price),
+        status: raw.status ?? undefined,
+    };
+}
 
 function textOf(value: string | number | null | undefined): string | undefined {
     if (value === null || value === undefined || value === "") {
@@ -449,14 +472,16 @@ export function toOrderSummary(raw: OrderRaw): OrderSummary | undefined {
         name: part.partName ?? undefined,
         status: part.status ?? undefined,
     }));
+    const items = [...(raw.items ?? []), ...(raw.parts ?? []).flatMap((part) => part.items ?? [])].map(toOrderItem);
     return {
         id,
         number: raw.orderNumber ?? undefined,
         name: raw.orderName ?? raw.orderTypeName ?? undefined,
         created: raw.created ?? raw.parts?.[0]?.created ?? undefined,
-        status: raw.status ?? parts.find((part) => part.status)?.status,
+        status: raw.status ?? raw.state ?? parts.find((part) => part.status)?.status,
         total: textOf(raw.totalPrice) ?? textOf(raw.price),
         parts,
+        items: items.length ? items : undefined,
         documents: raw.documents?.length
             ? raw.documents.flatMap((doc) => {
                   const href = hrefOf(doc.self);
@@ -470,7 +495,10 @@ function orderIdFromHref(href: string | undefined): string | undefined {
     return href ? /\/orders\/(\d{6,})/.exec(href)?.[1] : undefined;
 }
 
-export function parseOrders(raw: unknown, list: OrderListName): { orders: OrderSummary[]; hasMore: boolean } {
+export function parseOrders(
+    raw: unknown,
+    list: OrderListName
+): { orders: OrderSummary[]; hasMore: boolean; next?: string; size?: number } {
     const page = ordersPageSchema.parse(raw);
     const orders = [...(page.value ?? []), ...(page.orders ?? [])].flatMap((item) => {
         const parsed = orderSchema.safeParse(item);
@@ -490,40 +518,94 @@ export function parseOrders(raw: unknown, list: OrderListName): { orders: OrderS
 
         return [{ ...summary, list }];
     });
-    return { orders, hasMore: Boolean(page.paging?.next) };
+    const next = hrefOf(page.paging?.next);
+    return { orders, hasMore: Boolean(next), next, size: page.paging?.size ?? undefined };
+}
+
+/** The archive answers at most 100 orders a page and links the next page (`paging.next`, an offset). */
+export const ARCHIVE_PAGE_MAX = 100;
+/** Archive pages an `all` read follows at most: 50 pages of 100 orders. */
+const ARCHIVE_MAX_PAGES = 50;
+
+export interface ArchiveReadOptions {
+    hideCancelled?: boolean;
+    /** Page size, at most 100 (Alza's default is 10). */
+    limit?: number;
+    /** Orders to skip before the first page. */
+    offset?: number;
+    /** Follow `paging.next` to the end of the archive. */
+    all?: boolean;
+    /** Serve pages from the disk cache this many seconds old (the purchased-goods join); unset reads fresh. */
+    cacheSeconds?: number;
+}
+
+/** Archived orders: one page, or with `all` every page, one request per 100 orders and none beyond the last. */
+export async function listArchivedOrders(
+    ctx: AccountContext,
+    opts: ArchiveReadOptions
+): Promise<{ orders: OrderSummary[]; hasMore: boolean; size?: number; pages: number }> {
+    const uid = await userId(ctx);
+    const query = new URLSearchParams({
+        hideCancelledOrders: opts.hideCancelled ? "true" : "false",
+        productFilterType: "0",
+    });
+    const limit = opts.all ? ARCHIVE_PAGE_MAX : opts.limit;
+    if (limit !== undefined) {
+        query.set("limit", String(Math.min(ARCHIVE_PAGE_MAX, limit)));
+    }
+
+    if (opts.offset) {
+        query.set("offset", String(opts.offset));
+    }
+
+    const orders: OrderSummary[] = [];
+    let url: string | undefined = `/api/users/${uid}/v1/orders/archive?${query}`;
+    let pages = 0;
+    let hasMore = false;
+    let size: number | undefined;
+    while (url && pages < ARCHIVE_MAX_PAGES) {
+        const page = parseOrders(
+            await ctx.api.json(z.unknown(), url, { withToken: true, cacheSeconds: opts.cacheSeconds }),
+            "archive"
+        );
+        pages++;
+        size = page.size ?? size;
+        orders.push(...page.orders.filter((order) => !orders.some((known) => known.id === order.id)));
+        hasMore = page.hasMore;
+        url = opts.all && page.orders.length > 0 ? page.next : undefined;
+    }
+
+    logger.debug({ pages, orders: orders.length, size, hasMore, all: opts.all }, "alza order archive");
+    return { orders, hasMore, size, pages };
 }
 
 export async function listOrders(
     ctx: AccountContext,
-    opts: { archive?: boolean; hideCancelled?: boolean; limit?: number }
-): Promise<{ orders: OrderSummary[]; hasMoreArchive: boolean }> {
+    opts: { archive?: boolean } & Omit<ArchiveReadOptions, "cacheSeconds">
+): Promise<{ orders: OrderSummary[]; hasMoreArchive: boolean; archiveSize?: number }> {
     const uid = await userId(ctx);
     const active = await ctx.api.json(z.unknown(), `/api/users/${uid}/v1/orders/active?productFilterType=0`, {
         withToken: true,
     });
     const result = parseOrders(active, "active");
-    let hasMoreArchive = false;
-    if (opts.archive !== false) {
-        const query = new URLSearchParams({
-            hideCancelledOrders: opts.hideCancelled ? "true" : "false",
-            productFilterType: "0",
-        });
-        if (opts.limit !== undefined) {
-            query.set("limit", String(opts.limit));
-        }
-
-        const archive = parseOrders(
-            await ctx.api.json(z.unknown(), `/api/users/${uid}/v1/orders/archive?${query}`, { withToken: true }),
-            "archive"
-        );
-        result.orders.push(...archive.orders.filter((order) => !result.orders.some((a) => a.id === order.id)));
-        hasMoreArchive = archive.hasMore;
+    if (opts.archive === false) {
+        return { orders: result.orders, hasMoreArchive: false };
     }
 
-    return { orders: result.orders, hasMoreArchive };
+    const archive = await listArchivedOrders(ctx, opts);
+    result.orders.push(...archive.orders.filter((order) => !result.orders.some((a) => a.id === order.id)));
+    return { orders: result.orders, hasMoreArchive: archive.hasMore, archiveSize: archive.size };
 }
 
-export async function showOrder(ctx: AccountContext, orderRef: string): Promise<{ order: OrderSummary; raw: unknown }> {
+/**
+ * One order's detail. `archived` caches the answer for good (an archived order never changes); an active order is
+ * always read fresh.
+ */
+export async function showOrder(
+    ctx: AccountContext,
+    orderRef: string,
+    opts: { archived?: boolean } = {}
+): Promise<{ order: OrderSummary; raw: unknown }> {
     const orderId = orderRef.replace(/\s+/g, "");
     if (!/^\d{6,16}$/.test(orderId)) {
         throw new AlzaApiError(`"${orderRef}" is not an order number (digits, e.g. 1058423434).`, 400);
@@ -533,7 +615,7 @@ export async function showOrder(ctx: AccountContext, orderRef: string): Promise<
     const raw = await ctx.api.json(
         z.unknown(),
         `/api/users/${uid}/v1/orders/${orderId}?country=${ctx.api.storefront.country}`,
-        { withToken: true }
+        { withToken: true, cacheSeconds: opts.archived ? FOREVER_SECONDS : undefined }
     );
     const parsed = orderSchema.safeParse(raw);
     const order = (parsed.success ? toOrderSummary(parsed.data) : undefined) ?? { id: orderId, parts: [] };

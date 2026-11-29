@@ -180,11 +180,25 @@ export const watchdogCreatedSchema = z
     })
     .nullish();
 
+/** One line of an order: the list items carry no price, the detail's part items do ("639 Kč"). */
+export const orderItemSchema = z.object({
+    commodityId: optNum,
+    commodityName: optStr,
+    commodityUrl: optStr,
+    count: optNum,
+    price: z.union([z.string(), z.number()]).nullish(),
+    status: optStr,
+});
+export type OrderItemRaw = z.infer<typeof orderItemSchema>;
+
+const orderItemsSchema = z.array(orderItemSchema).nullish().catch(null);
+
 const orderPartSchema = z.object({
     partNumber: optStr,
     partName: optStr,
     status: optStr,
     created: optStr,
+    items: orderItemsSchema,
 });
 
 /** One order in the active/archive lists and the order detail. Read leniently: the list items were never seen live. */
@@ -195,6 +209,9 @@ export const orderSchema = z.object({
     orderTypeName: optStr,
     created: optStr,
     status: optStr,
+    /** The archive list names the state here ("Zrušena", "Vyřízena"). */
+    state: optStr,
+    items: orderItemsSchema,
     totalPrice: z.union([z.string(), z.number()]).nullish(),
     price: z.union([z.string(), z.number()]).nullish(),
     parts: z.array(orderPartSchema).nullish(),
@@ -210,5 +227,22 @@ export type OrderRaw = z.infer<typeof orderSchema>;
 export const ordersPageSchema = z.object({
     value: z.array(z.unknown()).nullish(),
     orders: z.array(z.unknown()).nullish(),
-    paging: z.object({ next: z.unknown().nullish() }).nullish(),
+    paging: z.object({ next: hyperSchema, size: optNum }).nullish(),
 });
+
+/** `/api/users/{id}/v2/commodities/purchased`: 50 per page at most (100 answers HTTP 500), seen live 2026-11-29. */
+export const purchasedPageSchema = z.object({
+    value: z
+        .array(
+            z.object({
+                commodityName: optStr,
+                commodityUrl: optStr,
+                commodityImageUrl: optStr,
+                /** `name` is "Objednávka 183 110 363" for one order, "4 objednávky" for several. */
+                onOrderDetailClick: z.object({ name: optStr, href: optStr, webLink: optStr }).nullish(),
+            })
+        )
+        .nullish(),
+    paging: z.object({ next: hyperSchema, size: optNum }).nullish(),
+});
+export type PurchasedPageRaw = z.infer<typeof purchasedPageSchema>;

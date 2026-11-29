@@ -8,6 +8,7 @@ import {
     type ImpersonatedResponse,
 } from "@genesiscz/utils/http/impersonate/client";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { RequestCache } from "@genesiscz/utils/storage/request-cache";
 import { browserOpener } from "../commands/account";
 import { alzaMcpTools } from "../mcp/tools";
 import {
@@ -26,9 +27,14 @@ import { findAccountOperation } from "./account-operations";
 import { gridOrderSchema, type StoredTokens, watchdogDialogSchema, watchdogListSchema } from "./account-schemas";
 import { AlzaApi } from "./api";
 import { AlzaAuth, isExpiring, jwtExpiryMs, NotSignedInError, parseRedirect, pkceChallenge } from "./auth";
+import { joinPurchased, listPurchased, orderCountOf, orderIdOfLink, parsePurchasedPage } from "./purchased";
+import { alzaRequests } from "./requests";
 import { splitSetCookie, statePath, VisitorSession } from "./state";
 import { STOREFRONTS } from "./storefront";
 import { watchdogItems, watchdogsOf } from "./watchdog-items";
+
+// One URL gets a different canned answer in each test, so no answer may come from the disk cache.
+alzaRequests.enabled = false;
 
 /** Answers every request from `answer` and records it; never touches the network or the curl worker. */
 class CannedHttp extends ImpersonatedHttpClient {
@@ -73,7 +79,7 @@ function writeTokens(path: string, value: StoredTokens): void {
     writeFileSync(path, SafeJSON.stringify(value));
 }
 
-function accountContext(http: CannedHttp, dir: string): AccountContext {
+function accountContext(http: CannedHttp, dir: string, requests?: RequestCache): AccountContext {
     const session = VisitorSession.load(join(dir, "visitor.json"));
     const auth = new AlzaAuth({
         http,
@@ -87,6 +93,7 @@ function accountContext(http: CannedHttp, dir: string): AccountContext {
         visitorId: session.visitorId,
         cookies: session,
         accessToken: () => auth.accessToken(),
+        requests,
     });
     return { api, auth, session };
 }
@@ -305,6 +312,140 @@ describe("orders", () => {
             "1058000001"
         );
         expect(toOrderSummary({ orderName: "?" })).toBeUndefined();
+    });
+});
+
+describe("purchased goods", () => {
+    const BASE = "https://www.alza.cz/api/users/42";
+    const goods = (name: string, url: string, link: { name: string; href?: string }) => ({
+        commodityName: name,
+        commodityUrl: url,
+        onOrderDetailClick: link,
+    });
+    const answer = (req: ImpersonatedRequest): ImpersonatedResponse => {
+        const url = req.url;
+        if (url.includes("/v2/commodities/purchased") && !url.includes("offset=50")) {
+            return ok(req, {
+                value: [
+                    goods("Kettle", "https://www.alza.cz/kettle-d1.htm", { name: "2 objednávky" }),
+                    goods("Lamp", "https://www.alza.cz/lamp-d2.htm?x=1", {
+                        name: "Objednávka 1000 000 003",
+                        href: `${BASE}/v1/orders/1000000003/?paymentMessageId=`,
+                    }),
+                ],
+                paging: { size: 3, next: { href: `${BASE}/v2/commodities/purchased?limit=50&offset=50` } },
+            });
+        }
+
+        if (url.includes("offset=50") && url.includes("purchased")) {
+            return ok(req, {
+                value: [goods("Cable", "https://www.alza.cz/cable-d3.htm", { name: "Objednávka 1000 000 009" })],
+                paging: { size: 3, next: null },
+            });
+        }
+
+        if (url.includes("/v1/orders/archive") && !url.includes("offset=100")) {
+            return ok(req, {
+                value: [
+                    {
+                        orderId: "1000000001",
+                        created: "2025-01-01T10:00:00Z",
+                        state: "Vyřízena",
+                        items: [
+                            { commodityName: "Kettle", commodityUrl: "https://www.alza.cz/kettle-d1.htm", count: 1 },
+                        ],
+                    },
+                    {
+                        orderId: "1000000002",
+                        created: "2026-02-01T10:00:00Z",
+                        items: [
+                            { commodityName: "Kettle", commodityUrl: "https://www.alza.cz/kettle-d1.htm", count: 2 },
+                            { commodityName: "Lamp", commodityUrl: "https://www.alza.cz/lamp-d2.htm", count: 1 },
+                        ],
+                    },
+                ],
+                paging: { size: 101, next: { href: `${BASE}/v1/orders/archive?limit=100&offset=100` } },
+            });
+        }
+
+        if (url.includes("/v1/orders/archive")) {
+            return ok(req, { value: [], paging: { size: 101, next: null } });
+        }
+
+        const detail = /\/v1\/orders\/(\d+)\?/.exec(url)?.[1];
+        if (detail) {
+            return ok(req, {
+                orderId: detail,
+                parts: [
+                    {
+                        items: [
+                            { commodityUrl: "https://www.alza.cz/kettle-d1.htm", price: `${detail.slice(-1)}00 Kč` },
+                            { commodityUrl: "https://www.alza.cz/lamp-d2.htm", price: "50 Kč" },
+                        ],
+                    },
+                ],
+            });
+        }
+
+        throw new Error(`unexpected request: ${url}`);
+    };
+
+    const signedIn = (requests: RequestCache) => {
+        const dir = tempDir("alza-purchased");
+        writeTokens(join(dir, "tokens.json"), { ...tokens("access", "refresh", "2099-01-01T00:00:00Z"), user_id: 42 });
+        const http = new CannedHttp(answer);
+        return { http, ctx: accountContext(http, dir, requests) };
+    };
+
+    test("order labels and links", () => {
+        expect(orderCountOf("4 objednávky")).toBe(4);
+        expect(orderCountOf("Objednávka 183 110 363")).toBe(1);
+        expect(orderIdOfLink("https://www.alza.cz/api/users/1/v1/orders/183110363/?partId=")).toBe("183110363");
+        expect(orderIdOfLink("/my-account/order-details-183110363.htm")).toBe("183110363");
+        expect(parsePurchasedPage({ value: [], paging: { size: 0, next: null } })).toEqual({
+            items: [],
+            next: undefined,
+            size: 0,
+        });
+    });
+
+    test("joins the archive by product URL: orders newest first, pieces, last date, no order detail read", async () => {
+        const { http, ctx } = signedIn(new RequestCache("alza-test", `p-${Date.now()}`));
+        const result = await listPurchased(ctx);
+        expect(result.size).toBe(3);
+        expect(result.orderDetails).toBe(0);
+        expect(result.items[0]).toEqual({
+            name: "Kettle",
+            url: "https://www.alza.cz/kettle-d1.htm",
+            orders: 2,
+            orderIds: ["1000000002", "1000000001"],
+            pieces: 3,
+            lastOrdered: "2026-02-01T10:00:00Z",
+            lastPrice: undefined,
+        });
+        expect(result.items[1]?.orderIds).toEqual(["1000000002", "1000000003"]);
+        expect(result.items[2]).toMatchObject({ name: "Cable", orders: 1, orderIds: [] });
+        expect(http.requests.some((r) => /\/v1\/orders\/\d+\?/.test(r.url))).toBe(false);
+        expect(http.requests).toHaveLength(4);
+    });
+
+    test("with orders reads each order once for the last price, and a repeated run makes no request", async () => {
+        const requests = new RequestCache("alza-test", `w-${Date.now()}`);
+        const first = signedIn(requests);
+        const result = await listPurchased(first.ctx, { withOrders: true });
+        expect(result.items[0]?.lastPrice).toBe("200 Kč");
+        expect(result.orderDetails).toBe(3);
+        expect(first.http.requests).toHaveLength(7);
+
+        const again = signedIn(requests);
+        await listPurchased(again.ctx, { withOrders: true });
+        expect(again.http.requests.map((r) => r.url)).toEqual([expect.stringContaining("/v1/orders/1000000003?")]);
+    });
+
+    test("joinPurchased keeps an item no archived order holds", () => {
+        expect(joinPurchased([{ name: "X", url: "https://a/x", orderCount: 1 }], [])).toEqual([
+            { name: "X", url: "https://a/x", orders: 1, orderIds: [] },
+        ]);
     });
 });
 

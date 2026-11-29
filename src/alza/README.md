@@ -39,6 +39,8 @@ tools alza search alkohol tester --sort rating --limit 10
 tools alza search monitor --brand 1602 --max 5000 --in-stock --discounted
 tools alza search monitor --page 0 --skip 20              # continue at the "next" of the answer before
 tools alza category 18851284 --brand 15529 --filter 15361:239455089
+tools alza category 18886023 --black-friday --all            # every Black Friday product of a category (same as --campaign y0)
+tools alza category https://www.alza.cz/vitaminy/black-friday/18886023-y0.htm --all   # a category URL or path works too
 tools alza product AUPR65708                              # code, numeric id or product URL
 tools alza reviews AUPR65708 --limit 100                  # newest first, with pros, cons and the star distribution
 tools alza questions AUPR65708 --no-answers               # the questions without the answers
@@ -68,6 +70,11 @@ tools alza pickup 11000 --limit 5                         # AlzaBox lockers near
 | `--discounted` | Only discounted products |
 | `--sort [order]` | `search` only: `relevance` (default), `price-asc`, `price-desc`, `newest`, `rating` |
 | `--filter <paramId:valueId>` | `category` only, repeatable; the ids come from `filters` |
+| `--campaign <code>`, `--black-friday` | `category` only: the campaign URL segment (`y0` is Black Friday) |
+| `--all` | `category` only: every page (at most 60, three at once); `--limit` does not apply |
+
+`category` takes an id, `18886023-y0`, a path or a category URL; segments after the id (a campaign, brand or
+parameter filters) are kept, and a `-p<N>` page becomes `--page`.
 
 A listing that reaches `--limit` inside a page ends with `next: page N, skip K` (in `--json`, `next`). Pass both back
 (`--page N --skip K`) and the rest of that page comes first, so no product is lost between two calls. The price,
@@ -148,6 +155,10 @@ storefront. Signed in, they are the account's.
 tools alza orders                                  # active and archived orders (same as `orders list`)
 tools alza orders list --active-only               # leave the archive out
 tools alza orders list --hide-cancelled --limit 20 # archive page size up to 100
+tools alza orders list --all                       # the whole archive: one request per 100 orders
+tools alza orders list --offset 100 --limit 100    # one archive page further in
+tools alza purchased                               # everything you bought: orders, last order date
+tools alza purchased --with-orders                 # adds the last price (reads each order once, archived ones cached for good)
 tools alza orders show 1012345678                  # one order: parts, status, dates (--json for the full answer)
 tools alza orders search 1012                      # search by order number or product words; shows invoice links
 tools alza orders document '<link from orders search>' --out invoice.pdf   # --overwrite replaces an existing file
@@ -249,6 +260,17 @@ tools mcp-manager install alza "tools alza mcp" -t stdio -p claude   # add it to
 - **Privacy.** Question posts upstream carry the asker's email address; the tool never reads it.
 - **Storefronts.** `cz` prices in CZK, `sk`, `at` and `de` in EUR, `hu` in HUF. `--min` and `--max` use that
   currency.
+- **Request budget.** Alza notices volume, and each impersonated request takes seconds, so the tool asks for as
+  little as it can. Every request of a run is counted: `-v` logs `requests: N (cache hits: M)` at the end. Read-only
+  answers are kept in a disk cache: search pages and category listings for 1 hour, product detail, reviews,
+  questions and facets for 6 hours, the purchased-goods list and the order archive pages (as `purchased` reads them)
+  for 1 hour, and an archived order's detail for good. The basket, active orders and `orders list` are always read
+  fresh. A repeated run of a cached command sends no request. `--no-cache` reads everything fresh and still stores the
+  answers. Multi-page reads (`category --all`, `purchased --with-orders`) run two or three requests at once, never more.
+- **All deals of a category.** `deals` searches page by page and filters for discounts, which costs one request per
+  25 results per query. A category's campaign listing is cheaper: `category <id> --black-friday --all` (Alza's `-y0`
+  URL segment, `/18886023-y0.htm`, page 2 `/18886023-y0-p2.htm`) reads only the campaign's products, one request per
+  24, at most 60 pages. Measured 2026-11-29 on category 18886023: 208 products on 9 pages.
 - **Cost.** Nothing costs money. No command orders, pays, cancels an order or changes account details.
 
 ## Files and configuration
@@ -263,6 +285,7 @@ mode 0600:
 | `pending-login.json` | The PKCE verifier between the two sign-in steps, removed after the exchange |
 | `visitors/<storefront>.json` | The visitor id and its `IDOX` and `VST` cookies, one file per storefront |
 | `state.json` | An older single-visitor file, read as the `cz` visitor until that visitor is saved again |
+| `cache/http/` | The disk cache of read-only answers (see Request budget); safe to delete |
 
 The anonymous basket is keyed by the `IDOX` cookie, not by the visitor id, and alza.cz and alza.sk set their own
 cookies, so each storefront has its own visitor. There is one `tokens.json` for every storefront. The HTTP library
@@ -318,6 +341,7 @@ The CLI commands map to these MCP tools. `auth login` and `auth logout` have no 
 | `cart show`, `add`, `remove` | `cart_show`, `cart_add`, `cart_remove` |
 | `favorites list`, `add`, `remove` | `favorites_list`, `mutate_list` |
 | `orders list`, `show`, `search` | `orders_list`, `order_show`, `order_search` |
+| `purchased` | `purchased_list` |
 | `orders document`, `payments` | `order_document`, `after_order_payments` |
 | `watchdog list`, `add`, `remove` | `watchdog_list`, `watchdog_add`, `watchdog_remove` |
 | `account profile`, `contacts`, `gdpr` | `profile`, `contacts`, `gdpr_info` |

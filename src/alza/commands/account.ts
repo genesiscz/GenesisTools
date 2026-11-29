@@ -213,12 +213,34 @@ export function registerAccountCommands(program: Command): void {
         .option("--active-only", "Leave the archive out")
         .option("--hide-cancelled", "Leave cancelled orders out of the archive")
         .option("--limit <n>", "Archive page size (max 100)", parseIntArg)
-        .action(async (flags: { activeOnly?: boolean; hideCancelled?: boolean; limit?: number }, command: Command) => {
-            await runAccountOperation(command, "orders_list", {
-                archive: !flags.activeOnly,
-                hide_cancelled: flags.hideCancelled,
-                limit: flags.limit,
-            });
+        .option("--offset <n>", "Archived orders to skip", parseIntArg)
+        .option("--all", "The whole archive: one request per 100 orders")
+        .action(
+            async (
+                flags: {
+                    activeOnly?: boolean;
+                    hideCancelled?: boolean;
+                    limit?: number;
+                    offset?: number;
+                    all?: boolean;
+                },
+                command: Command
+            ) => {
+                await runAccountOperation(command, "orders_list", {
+                    archive: !flags.activeOnly,
+                    hide_cancelled: flags.hideCancelled,
+                    limit: flags.limit,
+                    offset: flags.offset,
+                    all: flags.all,
+                });
+            }
+        );
+    program
+        .command("purchased")
+        .description("Everything you bought (Zakoupené zboží): orders, last order date; --with-orders adds last prices")
+        .option("--with-orders", "Read each order's detail for the last price (archived ones are cached for good)")
+        .action(async (flags: { withOrders?: boolean }, command: Command) => {
+            await runAccountOperation(command, "purchased_list", { with_orders: flags.withOrders });
         });
     orders
         .command("show")

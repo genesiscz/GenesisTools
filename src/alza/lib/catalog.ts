@@ -1,6 +1,8 @@
+import { mapPool } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
 import { parseHTML } from "linkedom";
 import { type AlzaApi, AlzaApiError, type SearchSort } from "./api";
+import { ALZA_CACHE_SECONDS } from "./requests";
 import type { CommodityCard, DiscussionPostRaw, ProductDetailRaw, ReviewItem } from "./schemas";
 import type {
     CategoryFilters,
@@ -19,6 +21,10 @@ const SEARCH_PAGE_SIZE = 25;
 const REVIEWS_PAGE_SIZE = 50;
 const QUESTIONS_PAGE_SIZE = 25;
 const MAX_PAGES = 20;
+/** Pages an `--all` category read takes at most (about 24 products each). */
+export const CATEGORY_ALL_MAX_PAGES = 60;
+/** Listing pages read at once by an `--all` read: Alza tolerates a few, never an unbounded burst. */
+const LISTING_JOBS = 3;
 
 /** "2 249,-", "1 859 Kč", "149,90 €" → 2249, 1859, 149.9. */
 export function parsePrice(text: string | null | undefined): number | undefined {
@@ -261,6 +267,10 @@ function matchesFilters(item: ProductSummary, opts: ListingFilters) {
 
 export interface CategoryListingOptions {
     categoryId: number;
+    /** URL segments after the id that are kept as they are: `y0` is a campaign (Black Friday), see `parseCategoryRef`. */
+    suffix?: string;
+    /** Read every page (up to CATEGORY_ALL_MAX_PAGES, LISTING_JOBS at once); `limit` and `maxPages` do not apply. */
+    all?: boolean;
     page?: number;
     brandId?: number;
     params?: Array<{ paramId: number; valueId: number }>;
@@ -280,10 +290,14 @@ export interface CategoryListingOptions {
  * the slug is cosmetic. Shape from alza-mcp-community `buildFilteredCategoryUrl` (MIT), paging seen live 2026-11-01.
  */
 export function categoryListingPath(
-    opts: Pick<CategoryListingOptions, "categoryId" | "brandId" | "params">,
+    opts: Pick<CategoryListingOptions, "categoryId" | "brandId" | "params" | "suffix">,
     page: number
 ) {
     const parts = [String(opts.categoryId)];
+    if (opts.suffix) {
+        parts.push(opts.suffix);
+    }
+
     if (opts.brandId) {
         parts.push(`v${opts.brandId}`);
     }
@@ -359,7 +373,84 @@ export function parseListingCards(
     return { items, total, pages: [...pages].sort((a, b) => a - b) };
 }
 
+export interface CategoryRef {
+    categoryId: number;
+    /** Segments after the id other than the page, as written: `y0`, `v123-par1-2`. */
+    suffix?: string;
+    page?: number;
+}
+
+/**
+ * A category id, `18886023-y0`, a path or a full URL (`https://www.alza.cz/vitaminy/black-friday/18886023-y0-p2.htm`):
+ * the id, the segments after it (kept, so a campaign filter such as `y0` survives) and the page. Undefined when no
+ * numeric id leads the last path segment.
+ */
+export function parseCategoryRef(ref: string): CategoryRef | undefined {
+    let path = ref.trim();
+    if (/^https?:\/\//i.test(path)) {
+        try {
+            path = new URL(path).pathname;
+        } catch (error) {
+            logger.debug({ error, ref }, "alza category ref is not a URL");
+            return undefined;
+        }
+    }
+
+    const last = path.split(/[?#]/)[0].replace(/\/+$/, "").split("/").pop() ?? "";
+    const match = /^(\d+)((?:-[a-z0-9]+)*?)(?:-p(\d+))?(?:\.htm)?$/i.exec(last);
+    if (!match) {
+        return undefined;
+    }
+
+    const suffix = match[2].replace(/^-/, "");
+    return {
+        categoryId: Number(match[1]),
+        suffix: suffix || undefined,
+        page: match[3] ? Number(match[3]) : undefined,
+    };
+}
+
+/** Every page of a category listing: page 1 names the last page, the rest are read LISTING_JOBS at once. */
+async function listCategoryAll(api: AlzaApi, opts: CategoryListingOptions): Promise<ListingPage> {
+    const read = async (page: number) => {
+        const { html } = await api.html(categoryListingPath(opts, page), { cacheSeconds: ALZA_CACHE_SECONDS.listing });
+        return parseListingCards(html, api.storefront.currency, api.storefront.baseUrl);
+    };
+    const first = await read(1);
+    const perPage = Math.max(1, first.items.length);
+    const lastPage = Math.max(1, ...first.pages, first.total ? Math.ceil(first.total / perPage) : 1);
+    const pages = Array.from({ length: Math.min(lastPage, CATEGORY_ALL_MAX_PAGES) - 1 }, (_, i) => i + 2);
+    const rest = await mapPool({ items: pages, jobs: LISTING_JOBS, task: (page) => read(page) });
+    const seen = new Set<number>();
+    const items = [first, ...rest]
+        .flatMap((page) => page.items)
+        .filter((item) => {
+            if (seen.has(item.id) || !matchesFilters(item, opts)) {
+                return false;
+            }
+
+            seen.add(item.id);
+            return true;
+        });
+    const capped = lastPage > CATEGORY_ALL_MAX_PAGES;
+    logger.debug(
+        { categoryId: opts.categoryId, suffix: opts.suffix, pages: pages.length + 1, lastPage, kept: items.length },
+        "alza category (all pages)"
+    );
+    return {
+        total: first.total,
+        page: 1,
+        hasMore: capped,
+        next: capped ? { page: CATEGORY_ALL_MAX_PAGES + 1, skip: 0 } : undefined,
+        items,
+    };
+}
+
 export async function listCategory(api: AlzaApi, opts: CategoryListingOptions): Promise<ListingPage> {
+    if (opts.all) {
+        return listCategoryAll(api, opts);
+    }
+
     const { pagesRead, ...listing } = await collectListing({
         startPage: Math.max(1, opts.page ?? 1),
         limit: opts.limit ?? 24,
@@ -367,7 +458,9 @@ export async function listCategory(api: AlzaApi, opts: CategoryListingOptions): 
         maxPages: opts.maxPages,
         filters: opts,
         read: async (page) => {
-            const { html } = await api.html(categoryListingPath(opts, page));
+            const { html } = await api.html(categoryListingPath(opts, page), {
+                cacheSeconds: ALZA_CACHE_SECONDS.listing,
+            });
             const parsed = parseListingCards(html, api.storefront.currency, api.storefront.baseUrl);
             return {
                 items: parsed.items,

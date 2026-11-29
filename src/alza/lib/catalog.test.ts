@@ -4,6 +4,7 @@ import {
     type ImpersonatedRequest,
     type ImpersonatedResponse,
 } from "@genesiscz/utils/http/impersonate/client";
+import { RequestCache } from "@genesiscz/utils/storage/request-cache";
 import { Command } from "commander";
 import { registerCatalogCommands } from "../commands/catalog";
 import { AlzaApi } from "./api";
@@ -12,6 +13,7 @@ import {
     categoryListingPath,
     getDeals,
     listCategory,
+    parseCategoryRef,
     parseListingCards,
     parsePrice,
     parseReviewDetail,
@@ -47,6 +49,10 @@ import { alzaPcCatalog } from "./pc-build-catalog";
 import { buildReportMarkdown, parsePcPart } from "./pc-build-format";
 import { PcBuilder, type PcCatalog, type Product } from "./pc-build-service";
 import { geocodeUrl } from "./pickup";
+import { alzaRequests } from "./requests";
+
+// One URL gets a different canned answer in each test, so no answer may come from the disk cache.
+alzaRequests.enabled = false;
 
 /** Answers every request from `answer` and records it; never touches the network or the curl worker. */
 class CannedHttp extends ImpersonatedHttpClient {
@@ -91,6 +97,32 @@ describe("categoryListingPath", () => {
         expect(
             categoryListingPath({ categoryId: 18851284, brandId: 15529, params: [{ paramId: 15361, valueId: 239 }] }, 3)
         ).toBe("/18851284-v15529-par15361-239-p3.htm");
+    });
+
+    test("keeps a campaign suffix before the page", () => {
+        expect(categoryListingPath({ categoryId: 18886023, suffix: "y0" }, 2)).toBe("/18886023-y0-p2.htm");
+    });
+});
+
+describe("parseCategoryRef", () => {
+    test("reads an id, a suffix, a path and a full URL", () => {
+        expect(parseCategoryRef("18886023")).toEqual({ categoryId: 18886023, suffix: undefined, page: undefined });
+        expect(parseCategoryRef("18886023-y0")).toEqual({ categoryId: 18886023, suffix: "y0", page: undefined });
+        expect(parseCategoryRef("https://www.alza.cz/vitaminy/black-friday/18886023-y0-p2.htm")).toEqual({
+            categoryId: 18886023,
+            suffix: "y0",
+            page: 2,
+        });
+        expect(parseCategoryRef("/x/18851284-v15529-par15361-239.htm?a=1")).toEqual({
+            categoryId: 18851284,
+            suffix: "v15529-par15361-239",
+            page: undefined,
+        });
+    });
+
+    test("refuses a ref without a leading id", () => {
+        expect(parseCategoryRef("vitaminy")).toBeUndefined();
+        expect(parseCategoryRef("https://www.alza.cz/lg-oled-d123.htm")).toBeUndefined();
     });
 });
 
@@ -414,6 +446,49 @@ describe("deals", () => {
             "https://www.alza.cz/18851284.htm",
             "https://www.alza.cz/18851284-p2.htm",
         ]);
+    });
+});
+
+describe("category --all", () => {
+    const card = (id: number) =>
+        `<div class="box browsingitem canBuy" data-code="C${id}" data-id="${id}"><a class="name" href="/c-d${id}.htm">Card ${id}</a><span class="ads-pb__price-value">100,-</span></div>`;
+    const pageHtml = (n: number) =>
+        `${Array.from({ length: 24 }, (_, i) => card(n * 100 + i)).join("")}<a href="/18886023-y0-p9.htm">9</a>`;
+    const canned = () =>
+        new CannedHttp((req) => {
+            const n = Number(/-p(\d+)\.htm/.exec(req.url)?.[1] ?? 1);
+            return { status: 200, url: req.url, headers: {}, text: n <= 9 ? pageHtml(n) : "" };
+        });
+
+    test("reads page 1, then exactly the pages it names, with the campaign suffix", async () => {
+        const http = canned();
+        const listing = await listCategory(new AlzaApi({ http }), { categoryId: 18886023, suffix: "y0", all: true });
+        expect(listing.items).toHaveLength(9 * 24);
+        expect(listing.hasMore).toBe(false);
+        expect(http.requests).toHaveLength(9);
+        expect(http.requests[0].url).toBe("https://www.alza.cz/18886023-y0.htm");
+        expect(new Set(http.requests.map((r) => r.url)).has("https://www.alza.cz/18886023-y0-p9.htm")).toBe(true);
+    });
+
+    test("a repeated run is served from the disk cache: zero requests, counted as hits", async () => {
+        const requests = new RequestCache("alza-test", `all-${Date.now()}`);
+        const first = canned();
+        await listCategory(new AlzaApi({ http: first, requests }), { categoryId: 18886023, suffix: "y0", all: true });
+        const second = canned();
+        await listCategory(new AlzaApi({ http: second, requests }), { categoryId: 18886023, suffix: "y0", all: true });
+        expect(first.requests).toHaveLength(9);
+        expect(second.requests).toHaveLength(0);
+        expect(requests.stats).toEqual({ requests: 9, cacheHits: 9 });
+    });
+
+    test("--no-cache reads fresh and still counts every request", async () => {
+        const requests = new RequestCache("alza-test", `fresh-${Date.now()}`);
+        requests.enabled = false;
+        const http = canned();
+        await listCategory(new AlzaApi({ http, requests }), { categoryId: 18886023, suffix: "y0", all: true });
+        await listCategory(new AlzaApi({ http, requests }), { categoryId: 18886023, suffix: "y0", all: true });
+        expect(http.requests).toHaveLength(18);
+        expect(requests.stats.cacheHits).toBe(0);
     });
 });
 

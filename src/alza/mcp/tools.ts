@@ -19,7 +19,7 @@ export const ALZA_MCP_INSTRUCTIONS =
     "list_category_filters → list_category for brand and parameter filters; get_deals for discounts; pc_build_check / " +
     "pc_build_suggest for PC parts. Account: account_status first; cart_*, favorites_list, mutate_list, delivery_options, " +
     "payment_methods, address_search, contacts and chat_navigation work without a sign-in (a visitor basket kept between " +
-    "runs); orders_*, order_*, profile, gdpr_info, complaint_claims, claim_detail, subscription_overview and watchdog_* need " +
+    "runs); orders_*, order_*, purchased_list, profile, gdpr_info, complaint_claims, claim_detail, subscription_overview and watchdog_* need " +
     `one. Sign-in is a browser step the user runs in a terminal: ${toolCommand("alza auth login")}. ` +
     "Nothing here places an order or pays. Products accept a code, a numeric id or a product URL.";
 

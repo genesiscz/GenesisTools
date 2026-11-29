@@ -1,7 +1,9 @@
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { out } from "@genesiscz/utils/logger";
 import { type Command, InvalidArgumentError } from "commander";
 import { SEARCH_SORTS, type SearchSort } from "../lib/api";
+import { parseCategoryRef } from "../lib/catalog";
 import { parseIntArg, parseNumberArg, runOperation, TOOL } from "./run";
 
 const SEARCH_SORT_NAMES = Object.keys(SEARCH_SORTS) as SearchSort[];
@@ -42,6 +44,24 @@ function listingInput(flags: ListingFlags) {
         in_stock: flags.inStock,
         discounted: flags.discounted,
     };
+}
+
+interface CategoryFlags extends ListingFlags {
+    filter?: unknown[];
+    campaign?: string;
+    blackFriday?: boolean;
+    all?: boolean;
+}
+
+/** The URL's own segments plus a `--campaign` / `--black-friday` one (`y0`), each once. */
+function categorySuffix(fromRef: string | undefined, flags: CategoryFlags): string | undefined {
+    const segments = fromRef ? fromRef.split("-") : [];
+    const campaign = flags.blackFriday ? "y0" : flags.campaign?.trim().replace(/^y?/i, "y");
+    if (campaign && !segments.includes(campaign)) {
+        segments.push(campaign);
+    }
+
+    return segments.length ? segments.join("-") : undefined;
 }
 
 /** `15361:239455089` → { param_id, value_id }. */
@@ -88,17 +108,32 @@ export function registerCatalogCommands(program: Command): void {
         program
             .command("category")
             .description("List the products of a category, with brand and parameter filters")
-            .argument("<categoryId>", "Category id", parseIntArg)
+            .argument(
+                "<category>",
+                "Category id, or a category URL or path (18886023-y0, https://www.alza.cz/…/18886023-y0.htm)"
+            )
             .option("--page <n>", "First page, 1-based", parseIntArg)
+            .option("--campaign <code>", "Campaign filter segment, e.g. y0 (Black Friday)")
+            .option("--black-friday", "Same as --campaign y0")
+            .option("--all", "Read every page (at most 60, three at once); --limit does not apply")
             .option(
                 "--filter <paramId:valueId>",
                 `Parameter filter, repeatable (see \`${toolCommand("alza filters")}\`)`,
                 parseFilter
             )
-    ).action(async (categoryId: number, flags: ListingFlags & { filter?: unknown[] }, command: Command) => {
+    ).action(async (ref: string, flags: CategoryFlags, command: Command) => {
+        const parsed = parseCategoryRef(ref);
+        if (!parsed) {
+            out.log.error(`"${ref}" names no category: pass an id (18886023) or a category URL or path.`);
+            process.exitCode = 1;
+            return;
+        }
+
         await runOperation(command, "list_category", {
-            category_id: categoryId,
-            page: flags.page,
+            category_id: parsed.categoryId,
+            suffix: categorySuffix(parsed.suffix, flags),
+            all: flags.all,
+            page: flags.page ?? parsed.page,
             filters: flags.filter,
             ...listingInput(flags),
         });

@@ -107,6 +107,19 @@ export const CATEGORY_LISTING_INPUT = z.object({
     page: z.number().int().min(1).optional().describe("First page, 1-based"),
     skip,
     limit: limit(24, 200),
+    suffix: z
+        .string()
+        .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/i)
+        .optional()
+        .describe(
+            "URL segments after the category id, kept as they are. 'y0' is Alza's campaign filter (Black Friday): 18886023-y0 lists the Black Friday products of category 18886023"
+        ),
+    all: z
+        .boolean()
+        .optional()
+        .describe(
+            "Read every page (at most 60, three at once). With suffix 'y0' this is the cheap way to get all deals of a category: one request per 24 products"
+        ),
     brand_id: z.number().int().positive().optional().describe("Brand id from list_category_filters"),
     filters: z
         .array(z.object({ param_id: z.number().int(), value_id: z.number().int() }))
@@ -160,6 +173,8 @@ export const ALZA_OPERATIONS: AlzaOperation[] = [
         run: async (api, i) => {
             const data = await listCategory(api, {
                 categoryId: i.category_id,
+                suffix: i.suffix,
+                all: i.all,
                 page: i.page,
                 limit: i.limit,
                 skip: i.skip,
@@ -170,7 +185,10 @@ export const ALZA_OPERATIONS: AlzaOperation[] = [
                 inStock: i.in_stock,
                 discounted: i.discounted,
             });
-            return { data, markdown: listingMarkdown(`Category ${i.category_id}`, data) };
+            return {
+                data,
+                markdown: listingMarkdown(`Category ${i.category_id}${i.suffix ? `-${i.suffix}` : ""}`, data),
+            };
         },
     }),
     operation({

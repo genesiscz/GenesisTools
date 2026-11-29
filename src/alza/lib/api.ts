@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { ImpersonatedHttpClient, type ImpersonatedResponse } from "@genesiscz/utils/http/impersonate/client";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import type { RequestCache } from "@genesiscz/utils/storage/request-cache";
 import type { z } from "zod";
+import { ALZA_CACHE_SECONDS, alzaRequests } from "./requests";
 import {
     alternativesResponseSchema,
     categoryResponseSchema,
@@ -53,6 +55,8 @@ export interface AlzaApiOptions {
     /** Persisted visitor id for the Balancer-Guid header; a random one per process when absent. */
     visitorId?: string;
     cookies?: AlzaCookieJar;
+    /** The counter and disk cache (default: the process-wide `alzaRequests`). */
+    requests?: RequestCache;
 }
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -66,6 +70,8 @@ export interface JsonRequestInit {
     token?: string;
     /** Neither send nor absorb any cookie: not the persisted visitor cookies, not the HTTP client's own jar. */
     noCookies?: boolean;
+    /** Serve a stored answer at most this many seconds old, and store a fresh one. Unset: never cached. */
+    cacheSeconds?: number;
 }
 
 export interface SearchBody {
@@ -79,11 +85,13 @@ export class AlzaApi {
     readonly storefront: Storefront;
     readonly visitorId: string;
     readonly http: ImpersonatedHttpClient;
+    readonly requests: RequestCache;
     private readonly ownsHttp: boolean;
 
     constructor(private readonly options: AlzaApiOptions = {}) {
         this.storefront = STOREFRONTS[options.storefront ?? "cz"];
         this.visitorId = options.visitorId ?? randomUUID();
+        this.requests = options.requests ?? alzaRequests;
         this.ownsHttp = !options.http;
         this.http = options.http ?? new ImpersonatedHttpClient({ label: "alza" });
     }
@@ -110,11 +118,14 @@ export class AlzaApi {
                 producers: body.producerIds ?? [],
                 sendPrices: false,
             },
+            cacheSeconds: ALZA_CACHE_SECONDS.listing,
         });
     }
 
     async product(id: number) {
-        return this.json(productResponseSchema, `/api/router/legacy/catalog/product/${id}`);
+        return this.json(productResponseSchema, `/api/router/legacy/catalog/product/${id}`, {
+            cacheSeconds: ALZA_CACHE_SECONDS.product,
+        });
     }
 
     /** The route takes a list but answers with the detail of one product. */
@@ -126,23 +137,30 @@ export class AlzaApi {
     }
 
     async alternatives(id: number) {
-        return this.json(alternativesResponseSchema, `/services/restservice.svc/v1/alternatives/${id}`);
+        return this.json(alternativesResponseSchema, `/services/restservice.svc/v1/alternatives/${id}`, {
+            cacheSeconds: ALZA_CACHE_SECONDS.product,
+        });
     }
 
     async category(id: number) {
-        return this.json(categoryResponseSchema, `/services/restservice.svc/v1/category/${id}?T=CATEGORY&P=0`);
+        return this.json(categoryResponseSchema, `/services/restservice.svc/v1/category/${id}?T=CATEGORY&P=0`, {
+            cacheSeconds: ALZA_CACHE_SECONDS.product,
+        });
     }
 
     async facets(categoryId: number) {
         return this.json(
             facetsResponseSchema,
-            `/services/restservice.svc/v3/params/${categoryId}?type=CATEGORY&typeId=0&search=`
+            `/services/restservice.svc/v3/params/${categoryId}?type=CATEGORY&typeId=0&search=`,
+            { cacheSeconds: ALZA_CACHE_SECONDS.product }
         );
     }
 
     async reviews(id: number, opts: { limit: number; offset: number }) {
         const query = `country=${this.storefront.country}&limit=${opts.limit}&offset=${opts.offset}`;
-        return this.json(reviewsResponseSchema, `${WEBAPI}/api/catalog/commodities/${id}/reviews?${query}`);
+        return this.json(reviewsResponseSchema, `${WEBAPI}/api/catalog/commodities/${id}/reviews?${query}`, {
+            cacheSeconds: ALZA_CACHE_SECONDS.product,
+        });
     }
 
     async discussion(id: number, opts: { pageStart: number; pageSize: number; parentId?: number }) {
@@ -155,7 +173,13 @@ export class AlzaApi {
             query.set("parentId", String(opts.parentId));
         }
 
-        return this.json(discussionResponseSchema, `/services/restservice.svc/v1/getCommodityDiscussionPosts?${query}`);
+        return this.json(
+            discussionResponseSchema,
+            `/services/restservice.svc/v1/getCommodityDiscussionPosts?${query}`,
+            {
+                cacheSeconds: ALZA_CACHE_SECONDS.product,
+            }
+        );
     }
 
     async whisper(term: string) {
@@ -164,7 +188,9 @@ export class AlzaApi {
             visitor: this.visitorId,
             searchTerm: term,
         });
-        return this.json(whisperResponseSchema, `${WEBAPI}/api/anonymous/search/whisperer/v1/whisper?${query}`);
+        return this.json(whisperResponseSchema, `${WEBAPI}/api/anonymous/search/whisperer/v1/whisper?${query}`, {
+            cacheSeconds: ALZA_CACHE_SECONDS.listing,
+        });
     }
 
     /** AlzaBox lockers (type 1) nearest to a point, nearest first. */
@@ -176,14 +202,23 @@ export class AlzaApi {
     }
 
     /** A server-rendered storefront page (category listings). */
-    async html(pathOrUrl: string): Promise<{ url: string; html: string }> {
+    async html(pathOrUrl: string, opts: { cacheSeconds?: number } = {}): Promise<{ url: string; html: string }> {
         const url = this.absolute(pathOrUrl);
-        const response = await this.http.request({
-            url,
-            headers: { accept: "text/html,application/xhtml+xml", "accept-language": this.storefront.acceptLanguage },
+        return this.requests.get({
+            key: `html ${url}`,
+            maxAgeSeconds: opts.cacheSeconds,
+            fetch: async () => {
+                const response = await this.http.request({
+                    url,
+                    headers: {
+                        accept: "text/html,application/xhtml+xml",
+                        "accept-language": this.storefront.acceptLanguage,
+                    },
+                });
+                this.assertOk(url, response);
+                return { url: response.url || url, html: response.text };
+            },
         });
-        this.assertOk(url, response);
-        return { url: response.url || url, html: response.text };
     }
 
     absolute(pathOrUrl: string): string {
@@ -213,36 +248,36 @@ export class AlzaApi {
             headers.cookie = cookie;
         }
 
-        const response = await this.http.request({
-            url,
-            method: init.method ?? "GET",
-            headers,
-            body: init.body === undefined ? undefined : SafeJSON.stringify(init.body),
-            noCookies: init.noCookies,
-        });
-        if (!init.noCookies) {
-            this.options.cookies?.absorb(response.headers["set-cookie"]);
-        }
+        const method = init.method ?? "GET";
+        const body = init.body === undefined ? undefined : SafeJSON.stringify(init.body);
+        const text = await this.requests.get({
+            key: `json ${method} ${url} ${body ?? ""}`,
+            maxAgeSeconds: init.cacheSeconds,
+            fetch: async () => {
+                const response = await this.http.request({ url, method, headers, body, noCookies: init.noCookies });
+                if (!init.noCookies) {
+                    this.options.cookies?.absorb(response.headers["set-cookie"]);
+                }
 
-        this.assertOk(url, response);
+                this.assertOk(url, response);
+                return response.text;
+            },
+        });
 
         let parsed: unknown = null;
         try {
-            if (response.text.trim() !== "") {
-                parsed = SafeJSON.parse(response.text, { strict: true });
+            if (text.trim() !== "") {
+                parsed = SafeJSON.parse(text, { strict: true });
             }
         } catch (error) {
-            logger.warn({ error, url, head: response.text.slice(0, 200) }, "alza answered non-JSON");
-            throw new AlzaApiError(`Alza answered ${url} with a non-JSON body`, response.status);
+            logger.warn({ error, url, head: text.slice(0, 200) }, "alza answered non-JSON");
+            throw new AlzaApiError(`Alza answered ${url} with a non-JSON body`, 200);
         }
 
         const result = schema.safeParse(parsed);
         if (!result.success) {
             logger.warn({ url, issues: result.error.issues.slice(0, 5) }, "alza response shape changed");
-            throw new AlzaApiError(
-                `Alza changed the response shape of ${url}: ${result.error.message}`,
-                response.status
-            );
+            throw new AlzaApiError(`Alza changed the response shape of ${url}: ${result.error.message}`, 200);
         }
 
         return result.data;
