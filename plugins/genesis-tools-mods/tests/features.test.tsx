@@ -76,6 +76,7 @@ import {
     checkCounts,
     checksOf,
     fitLabels,
+    ghFailureTtl,
     gitBand,
     hubUrlOf,
     labelOf,
@@ -978,6 +979,18 @@ test("git band: status line and CI counts", async () => {
     expect(
         hubUrlOf(ALL_LINKS, { url: "https://gitlab.example.com/a/b/-/merge_requests/3", number: 3 })
     ).toBeUndefined();
+});
+
+test("git band: a gh failure is held by its kind, so a GitLab or detached checkout is not asked every 2 minutes", () => {
+    const minutes = (stderr: string) => ghFailureTtl(stderr) / 60_000;
+
+    expect(minutes("could not determine current branch: failed to run git: not on any branch")).toBe(30);
+    expect(minutes("none of the git remotes configured for this repository point to a known GitHub host.")).toBe(30);
+    expect(minutes("no git remotes found")).toBe(30);
+    expect(minutes("To get started with GitHub CLI, please run:  gh auth login")).toBe(30);
+    expect(minutes("GraphQL: API rate limit exceeded for user ID 1.")).toBe(15);
+    expect(minutes("error connecting to api.github.com")).toBe(5);
+    expect(minutes("")).toBe(5);
 });
 
 test("git band: a shell command that only reads does not refresh the band", () => {

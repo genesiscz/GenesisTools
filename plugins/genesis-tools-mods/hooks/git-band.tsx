@@ -35,7 +35,7 @@ import {
 } from "./checkouts";
 import { type GenesisProbe, genesisProbe, hubLink } from "./genesis";
 import { liveAgo } from "./live";
-import { checkoutRoot } from "./pr-repos";
+import { checkoutOf, checkoutRoot } from "./pr-repos";
 import { type Feature, type Host, isRecord, jsonOf, logMod, logReading, namedPaths, settingsOf } from "./shared";
 import { type SharedRunResult, sharedRun } from "./shared-run";
 import {
@@ -70,6 +70,35 @@ const NO_PR = /no pull requests? found|could not resolve to a pull ?request/i;
 function answered(done: SharedRunResult | undefined): done is SharedRunResult {
     return done !== undefined && (done.exitCode === 0 || NO_PR.test(done.stderr));
 }
+
+/**
+ * How long a gh failure holds before gh is asked again, by what gh printed. Measured 2026-11-30 over the shared
+ * answers: of the failures, "not on any branch" (a detached worktree, 398 answers) and "no remote points to a known
+ * GitHub host" (a GitLab checkout, 299) were asked again every 2 minutes, though only a checkout or a new remote
+ * changes them. A rate limit or a login waits long; a network failure or a timeout tries again soon.
+ */
+/** How long a gh answer holds: a PR or "no PR" by `prTtl`, a failure by what gh printed. */
+function heldMs(done: SharedRunResult | undefined, pr: BandPr | null): number {
+    const stderr = done?.stderr ?? "";
+
+    return answered(done) ? prTtl(pr) : ghFailureTtl(stderr);
+}
+
+export function ghFailureTtl(stderr: string): number {
+    if (/not on any branch|known GitHub host|no git remotes found|could not resolve remote/i.test(stderr)) {
+        return GH_CLOSED_TTL_MS;
+    }
+
+    if (/gh auth login|authentication|HTTP 401/i.test(stderr)) {
+        return GH_CLOSED_TTL_MS;
+    }
+
+    if (/rate limit|abuse detection|HTTP 403|HTTP 429/i.test(stderr)) {
+        return GH_RATE_LIMIT_TTL_MS;
+    }
+
+    return GH_FAILURE_TTL_MS;
+}
 const EVERY_MS = 3 * 60_000;
 /** The earlier branches of a checkout whose PRs a row looks up, the last first. */
 const EARLIER_PRS = 3;
@@ -81,6 +110,9 @@ const ghCache = new Map<string, { at: number; ttlMs: number; pr: BandPr | null }
  */
 const GH_NO_PR_TTL_MS = 10 * 60_000;
 const GH_CLOSED_TTL_MS = 30 * 60_000;
+const GH_RATE_LIMIT_TTL_MS = 15 * 60_000;
+/** A network failure, a timeout or an exit with nothing on stderr. */
+const GH_FAILURE_TTL_MS = 5 * 60_000;
 
 function prTtl(pr: BandPr | null): number {
     if (!pr) {
@@ -284,7 +316,10 @@ async function prOf(
     let pr = answered(viewed) ? parsedPr(viewed.stdout, tracked) : null;
 
     if (!fresh && (!answered(viewed) || prTtl(pr) < GH_CLOSED_TTL_MS)) {
-        viewed = await sharedRun(host, { ...run, ttlMs: answered(viewed) ? prTtl(pr) : GH_TTL_MS });
+        viewed = await sharedRun(host, {
+            ...run,
+            ttlMs: heldMs(viewed, pr),
+        });
         pr = answered(viewed) ? parsedPr(viewed.stdout, tracked) : null;
     }
 
@@ -304,7 +339,7 @@ async function prOf(
         }
     }
 
-    ghCache.set(key, { at: Date.now(), ttlMs: answered(viewed) ? prTtl(pr) : GH_TTL_MS, pr });
+    ghCache.set(key, { at: Date.now(), ttlMs: heldMs(viewed, pr), pr });
 
     return pr;
 }
@@ -350,10 +385,22 @@ async function rowPrs(
     host: Host,
     at: { cwd: string; root: string; which: string; branch: string; touch?: Touch; fresh: boolean }
 ): Promise<BandPr[]> {
+    const { project } = await checkoutOf(host, at.cwd);
+
+    // gh answers only for GitHub: a GitLab checkout failed every 2 minutes in each session that showed it (one col-fe
+    // checkout 1,916 times on 2026-11-24 and 25). A checkout with no known forge still asks, and its failure is held.
+    if (project && project.kind !== "github") {
+        return [];
+    }
+
     const tracked = await trackedPrs(host, at.root);
     const hidden = await hiddenPrs(host, at.root);
     const { fresh } = at;
-    const own = await prOf(host, { root: at.cwd, which: at.which, tracked: false, branch: at.branch, fresh });
+    // A detached HEAD has no branch for gh to look up ("not on any branch").
+    const detached = !at.which && at.branch === "detached";
+    const own = detached
+        ? null
+        : await prOf(host, { root: at.cwd, which: at.which, tracked: false, branch: at.branch, fresh });
     const others = await Promise.all(
         tracked
             .filter((n) => n !== own?.number)
