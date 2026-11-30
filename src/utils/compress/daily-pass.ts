@@ -1,5 +1,6 @@
 import { setPriority } from "node:os";
 import { logger } from "@genesiscz/utils/logger";
+import { openMetricsService } from "@genesiscz/utils/metrics/service-client";
 import { loadRmConfig } from "@genesiscz/utils/rm/config";
 import { keepDiskReserve } from "@genesiscz/utils/rm/disk-reserve";
 import { refreshWaitingRmData } from "@genesiscz/utils/rm/keepalive";
@@ -31,6 +32,21 @@ if (import.meta.main) {
         keepDiskReserve({ megabytes: loadRmConfig().diskReserveMB });
     } catch (err) {
         logger.warn({ err }, "[compress] the rm disk reserve could not be made");
+    }
+
+    // The metrics spool is taken in only by a running service, which starts on a query: from 2026-11-19 to 11-30
+    // nobody queried, and 280 MB of hook and mods events waited on disk while `tools metrics list` showed old numbers.
+    // Starting the service drains the spool; it exits by itself after its idle time.
+    try {
+        const opened = await openMetricsService({ start: true });
+
+        if (opened.status === "connected") {
+            opened.client.close();
+        } else {
+            logger.warn({ status: opened.status }, "[compress] the metrics service did not start, the spool waits");
+        }
+    } catch (err) {
+        logger.warn({ err }, "[compress] the metrics spool drain failed");
     }
 
     await runDailyCompression({ logsDir: process.argv[2] });
