@@ -75,6 +75,7 @@ import {
     readHooksFile,
     settingsNow,
     settingsOf,
+    timedPart,
 } from "./shared";
 import { focusOf, forgetFocus, noteFocus } from "./sidebar";
 import { progressSuffix, spinner } from "./spinner";
@@ -1122,13 +1123,13 @@ export const register: Register = (on) => {
         const ui = $.ui.resolve(e);
         const columns = e.props.bodyColumns;
         const [hooks, decisionsAt, inboxAt, ...rest] = await Promise.all([
-            hooksChip(host, ui),
-            decisionsChip(host, ui),
-            inboxChip(host, ui),
-            stallRow(host, ui),
-            cacheRow(host, ui),
-            agentsRow(host, ui, columns),
-            tmpRow(host, ui),
+            timedPart(host, "band.hooks", hooksChip(host, ui)),
+            timedPart(host, "band.decisions", decisionsChip(host, ui)),
+            timedPart(host, "band.inbox", inboxChip(host, ui)),
+            timedPart(host, "band.stall", stallRow(host, ui)),
+            timedPart(host, "band.cache", cacheRow(host, ui)),
+            timedPart(host, "band.agents", agentsRow(host, ui, columns)),
+            timedPart(host, "band.tmp", tmpRow(host, ui)),
         ]);
         const chips = [decisionsAt, inboxAt, hooks ? { element: hooks, width: hooksChipWidth() } : null].filter(
             (chip) => chip !== null
@@ -1136,7 +1137,7 @@ export const register: Register = (on) => {
         // The first row gives the chips their text and a column before each. `bodyColumns` already leaves out the
         // engine's five columns at the right end, which hold its `[-]`.
         const reserve = chips.reduce((sum, chip) => sum + chip.width + 1, 0);
-        const git = await gitRows(host, ui, { columns, firstReserve: reserve });
+        const git = await timedPart(host, "band.git", gitRows(host, ui, { columns, firstReserve: reserve }));
 
         // The chips share the first git row; every other checkout's row has the whole width.
         return bandTree(
@@ -1213,7 +1214,11 @@ export const register: Register = (on) => {
             $,
             e.props.calls.map((call) => call.tool_use_id)
         );
-        const drawn = await withGroupDiffs($, e.props, e.requestId, ui, await next(e));
+        const drawn = await timedPart(
+            hostOf($),
+            "group.diffs",
+            withGroupDiffs($, e.props, e.requestId, ui, await next(e))
+        );
         const calls = e.props.calls.map((call) => ({ tool: call.tool, input: call.input }));
 
         // An unfolded group's rows draw their own times.
@@ -1237,7 +1242,7 @@ export const register: Register = (on) => {
         const ui = $.ui.resolve(e);
         const { tool, input, output, tool_use_id, isRunning } = e.props;
         await announceScriptRows($, [tool_use_id]);
-        const drawn = await withCallDiffs($, e.props, ui, await next(e));
+        const drawn = await timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, await next(e)));
 
         const time = await callTimeOf($, hostOf($), [tool_use_id]);
 

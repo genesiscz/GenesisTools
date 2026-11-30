@@ -30,7 +30,7 @@ import {
 } from "./answers";
 import { liveAgo } from "./live";
 import { takesSeveral } from "./option-labels";
-import { type Feature, type Host, logMod, serialByKey, settingsOf } from "./shared";
+import { type Feature, type Host, logMod, serialByKey, settingsOf, timedPart } from "./shared";
 import {
     actionRow,
     dimNote,
@@ -401,7 +401,7 @@ export function forgetDecisions(): void {
 }
 
 export async function readChat(host: Host): Promise<void> {
-    chat = chatDecisions(await host.messages());
+    chat = chatDecisions(await timedPart(host, "decisions.messages", host.messages()));
     await settleTicks(host);
     host.redraw();
     await findAskRows(

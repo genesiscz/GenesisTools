@@ -205,6 +205,43 @@ export async function logMod(host: Host, feature: string, record: Record<string,
     }
 }
 
+/** A render part that runs this long is logged when it ends; one still running at the second mark is logged then. */
+const SLOW_PART_MS = 3_000;
+const STUCK_PART_MS = 10_000;
+
+/**
+ * Times one part of a render (a band row, a group's diffs) into `mods-log/slow.jsonl`: a part that ended after
+ * `SLOW_PART_MS`, and a part still running at `STUCK_PART_MS`. The engine stops a render after 30 s and names only the
+ * hook, so this record is what names the part when that happens.
+ */
+export async function timedPart<T>(host: Host, part: string, work: Promise<T>): Promise<T> {
+    const startedAt = Date.now();
+    let done = false;
+    void host.sleep?.(STUCK_PART_MS).then(() => {
+        if (!done) {
+            void logMod(host, "slow", {
+                at: new Date().toISOString(),
+                part,
+                state: "running",
+                ms: Date.now() - startedAt,
+            }).catch(() => undefined);
+        }
+    });
+
+    try {
+        return await work;
+    } finally {
+        done = true;
+        const ms = Date.now() - startedAt;
+
+        if (ms >= SLOW_PART_MS) {
+            void logMod(host, "slow", { at: new Date().toISOString(), part, state: "ended", ms }).catch(
+                () => undefined
+            );
+        }
+    }
+}
+
 /** A routine reading (a refresh's rows, a measure): logged only with `mods.log.readings` on. */
 export async function logReading(host: Host, feature: string, record: Record<string, unknown>): Promise<void> {
     if ((await settingsOf(host)).log.readings) {
