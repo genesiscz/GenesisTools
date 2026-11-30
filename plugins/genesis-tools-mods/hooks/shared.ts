@@ -331,9 +331,11 @@ export interface Feature {
     beforeStep?: (host: Host, e: { agentId?: string }) => Promise<void>;
     /**
      * As a subagent's or teammate's model response is whole, with what that one request cost (its stop chunk's usage;
-     * null when the API sent none). The main loop's responses are not handed on.
+     * null when the API sent none). The main loop's responses go to `afterMainStep`.
      */
     afterStep?: (host: Host, e: { agentId: string }, usage: TurnUsage | null) => void;
+    /** As a model response of the main loop is whole, with what that request cost (null when the API sent none). */
+    afterMainStep?: (host: Host, usage: TurnUsage | null) => void;
     /** After a turn completed, the main loop's or a subagent's (`e.agentId`). */
     afterTurn?: (host: Host, e: TurnCompleteInput) => Promise<void>;
     /** After a loop compacted (the main loop when `agentId` is undefined). */

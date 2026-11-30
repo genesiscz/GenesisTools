@@ -80,7 +80,7 @@ With the mod on, a SendMessage is refused once when all of these hold:
 - the recipient is an agent of this session (by its name, its id, or a teammate's name in its team);
 - the message is plain text (a shutdown or plan-approval answer and a pure `notify_when_idle` subscription pass);
 - the agent is not running or pending (a running agent's cache is warm);
-- it has been idle for `idleSeconds` or more;
+- it has been idle for `idleSeconds` or more, or the session lost its prompt cache after the agent's last call (below);
 - its context at its last call (input, cache read, cache write and output) is `minTokens` or more;
 - it is no teammate, or `teammates` is on.
 
@@ -89,8 +89,23 @@ send the same message again (it then goes through), or start a new agent and put
 same send passes until the agent has run again; after that a cold send is refused once more. A message to another
 Claude session, to `main`, or to a name no agent of the session has is never refused.
 
-The idle time comes from the plugin's agent clock: the last model request, tool call or turn end of that agent's
-loop. After a reload of the mods the clock is empty, and the idle time is the age of the agent's transcript file.
+The idle time is the age of the agent's cache: the time since its last model request that a response with usage
+answered (the plugin's agent clock). A tool call that ended later, a turn end or a usage-limit stop does not make the
+cache younger: on 2026-11-11 an agent whose last call was 22 minutes old read as idle for 39 s, because its turn
+ended on a limit stop. After a reload of the mods the clock is empty, and the idle time comes from the time of the last
+usage row in the end of the agent's transcript, else the clock's last activity of the agent, else the age of the
+transcript file.
+
+A session can lose its whole prompt cache at once, and then a short idle time says nothing. Measured over 30 days
+to 2026-11-30: 26 messages the guard passed as warm (all under 5 minutes) read nothing from the cache, and the API
+named the reason `previous_message_not_found` in 22 of them. In 18 the main loop's own first request after a
+usage-limit stop and a switch to another account had just read nothing either. So when a request of the main loop,
+sent less than 5 minutes after its previous one, reads 10% or less of the previous context from the cache, the guard
+notes that the session lost its cache then (a `cache-lost` line in the mod log), and a message to a large agent whose
+last call came before that time is refused once (reason `cache-lost`), with a text that says why. A `/model` switch
+of the main loop alone looks the same and costs one extra send. The rest are not predictable from the plugin: 3
+misses where Claude Code rebuilt the agent's messages (`messages_changed`), one after an effort change, two without
+a reason.
 The context size comes from the usage of the agent's last model response, or from the last usage in the end of its
 transcript (`<project>/<session>/subagents/agent-<id>.jsonl`, or a workflow agent's file one folder further down).
 When either stays unknown, the message goes through and the mod log says why.
@@ -99,19 +114,26 @@ Every decision goes to `~/.genesis-tools/agents/mods-log/resume-guard.jsonl`: th
 seconds, its context and where each came from. Each decision on a known size is also a `tools metrics` event,
 project `agent-context`, metric `agent.resume`, value the context in tokens, with the dims `session`, `agent`,
 `agentType`, `kind` (`subagent` or `teammate`), `idleSeconds` (`<5m`, `5-15m`, `15-60m`, `60m+`), `outcome`
-(`refused`, `resent`, `passed-warm`, `passed-small`), `model` (the agent's model, null while unknown) and `name`
-(when the agent has one). Its context holds the exact numbers: `{ idleSeconds, contextTokens, thresholds: {
-idleSeconds, minTokens } }`. A refusal after a reload of the mods counts too, with the idle time and the size the
+(`refused`, `resent`, `passed-warm`, `passed-small`), `model` (the agent's model, null while unknown), `name`
+(when the agent has one), `attempt` and `by`. `attempt` is `first`, or `after-refusal` for a send to an agent the
+guard refused and that has not run since. `by`, set on an `after-refusal` send only, says who decided it: `user`
+when the person wrote a message in the session since the refusal (the model resends because it was told to), else
+`model` (it judged on its own that the follow-up needs the agent's context). A message counts as the person's when
+its role is `user` and it does not start with `<` or `[` (task notifications, system reminders, command output,
+interrupt notes) or with the links mod's note. Events from before 2026-12-01 have neither dim. Its context holds the
+exact numbers: `{ idleSeconds, contextTokens, thresholds: { idleSeconds, minTokens }, reason }`, plus
+`refusedSecondsBefore` on a send after a refusal and `cacheLostSecondsBefore` once the session lost its cache. A refusal after a reload of the mods counts too, with the idle time and the size the
 transcript gave.
 
 ```bash
 tools metrics query agent-context agent.resume --group-by outcome,idleSeconds --agg count,sum
+tools metrics query agent-context agent.resume --group-by outcome,attempt,by --agg count,sum
 ```
 
 A message that goes through (`resent`, `passed-warm`, `passed-small`) is remembered until the agent's next model
 response, and that response's usage is one `agent-context / agent.resume.result` event: value the cache-write tokens
 (the context written again), dims `session`, `agent`, `agentType`, `kind`, `model` (the model that answered),
-`idleSeconds`, `decision` (the outcome that let it through) and `cache`: `hit` when the cache read is 90% or more of
+`idleSeconds`, `decision` (the outcome that let it through), `attempt`, `by` and `cache`: `hit` when the cache read is 90% or more of
 the context before the pause, `miss` at 10% or less, `partial` between (the rule of the session-analyzer's
 `agent-resumes.ts`). Its context is `{ idleSeconds, contextBefore, input, cacheRead, cacheWrite, output }`. One
 result per passed message: a later response records nothing. A compaction of the agent forgets its remembered size,

@@ -53,7 +53,7 @@ export const RESUME_DEFINITION = {
         metric: RESUME_METRIC,
         unit: "tokens",
         description: "One message to an agent of the session that was not running, and what the resume guard did",
-        dims: ["session", "agent", "agentType", "kind", "idleSeconds", "outcome", "model", "name"],
+        dims: ["session", "agent", "agentType", "kind", "idleSeconds", "outcome", "model", "name", "attempt", "by"],
     },
 } as const satisfies MetricDefinition;
 
@@ -70,7 +70,7 @@ export const RESUME_RESULT_DEFINITION = {
         metric: RESUME_RESULT_METRIC,
         unit: "tokens",
         description: "The cache-write tokens of an agent's first response after a message the resume guard let through",
-        dims: ["session", "agent", "agentType", "kind", "model", "idleSeconds", "decision", "cache"],
+        dims: ["session", "agent", "agentType", "kind", "model", "idleSeconds", "decision", "cache", "attempt", "by"],
     },
 } as const satisfies MetricDefinition;
 

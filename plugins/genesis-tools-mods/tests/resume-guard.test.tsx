@@ -1,6 +1,6 @@
 import type { AgentInfo, ToolCallInput } from "claude-code";
 import { expect, mock, test } from "claude-code/testing";
-import { agentClock, agentClockTime, noteAgentActive } from "../hooks/agent-clock";
+import { agentClock, agentClockTime, forgetAgentClock, noteAgentActive, noteAgentCall } from "../hooks/agent-clock";
 import { forgetAgentDetails, metas } from "../hooks/agents-band";
 import { forgetLoopModels, loopModel, loopModelOf, noteLoopModel } from "../hooks/loop-model";
 import {
@@ -10,6 +10,7 @@ import {
     guardResume,
     idleBucket,
     lastContextOf,
+    noteMainStep,
     recipientOf,
     resumeGuard,
 } from "../hooks/resume-guard";
@@ -23,6 +24,8 @@ interface Fixture {
     agents: AgentInfo[];
     lines: { path: string; record: Record<string, unknown> }[];
     files: Map<string, { text: string; mtimeMs: number }>;
+    /** The session's messages as `host.messages()` reads them, oldest first. */
+    messages: { role: string; text: string }[];
 }
 
 /** A session in /work/app with the resume guard on (or as `mods` says), its agents, and the lines it appended. */
@@ -31,7 +34,9 @@ function fixture(mods: Record<string, unknown> = { resumeGuard: { enabled: true 
     forgetAgentDetails();
     forgetResumeGuard();
     forgetLoopModels();
+    forgetAgentClock();
     const agents: AgentInfo[] = [];
+    const messages: Fixture["messages"] = [];
     const lines: Fixture["lines"] = [];
     const files = new Map<string, { text: string; mtimeMs: number }>([
         [`${SESSION_DIR}.jsonl`, { text: "", mtimeMs: Date.now() }],
@@ -81,7 +86,7 @@ function fixture(mods: Record<string, unknown> = { resumeGuard: { enabled: true 
         cwd: async () => "/work/app",
         sessionId: async () => "sess-1",
         model: async () => "claude-test-model",
-        messages: async () => [],
+        messages: async () => messages,
         agents: async () => agents,
         every() {},
         storeGet: async () => undefined,
@@ -99,7 +104,7 @@ function fixture(mods: Record<string, unknown> = { resumeGuard: { enabled: true 
         redraw() {},
     };
 
-    return { host, agents, lines, files };
+    return { host, agents, lines, files, messages };
 }
 
 function agent(id: string, fields: Partial<AgentInfo> = {}): AgentInfo {
@@ -123,6 +128,7 @@ function ranBefore(host: Host, agentId: string, minutesAgo: number, tokens?: num
     }
 
     noteAgentActive(agentId, Date.now() - minutesAgo * MINUTE);
+    noteAgentCall(agentId, Date.now() - minutesAgo * MINUTE);
 }
 
 function send(to: string, message: string | { type: "shutdown_request" } = "Check one more file"): ToolCallInput {
@@ -190,15 +196,17 @@ test("resume guard: a cold, large agent is refused once, and the same send then 
             outcome: "refused",
             model: "fixture-model",
             name: "scout",
+            attempt: "first",
         },
-        expect.objectContaining({ outcome: "resent" }),
-        expect.objectContaining({ outcome: "resent" }),
+        expect.objectContaining({ outcome: "resent", attempt: "after-refusal", by: "model" }),
+        expect.objectContaining({ outcome: "resent", attempt: "after-refusal", by: "model" }),
     ]);
     expect(resumeEvents(lines)[0]?.value).toBe(240_000);
     expect(resumeEvents(lines)[0]?.context).toEqual({
         idleSeconds: 420,
         contextTokens: 240_000,
         thresholds: { idleSeconds: 295, minTokens: 150_000 },
+        reason: "cold-and-large",
     });
     // Each batch of events carries its define line; the drain reads a repeat as the same declaration.
     const defines = lines.filter((line) => line.record.define !== undefined);
@@ -217,6 +225,7 @@ test("resume guard: the mark clears once the agent ran again, and a later cold s
     expect(await guardResume(host, send("scout"))).toContain("Not sent");
     // The agent answers the message it got some other way: one tool call of its own after the refusal.
     noteAgentActive("scout", refusedAt + 1_000);
+    noteAgentCall("scout", refusedAt + 1_000);
     await agentClock.afterTool?.(host, { tool: "Bash", tool_use_id: "toolu_a", command: "true", agentId: "scout" });
 
     try {
@@ -271,7 +280,7 @@ test("resume guard: an unknown size passes and is logged; the transcript's last 
         reason: "cold-and-large",
         tokens: 181_000,
         tokensFrom: "transcript",
-        idleFrom: "clock",
+        idleFrom: "clock-call",
     });
 });
 
@@ -400,6 +409,8 @@ test("resume guard: an override's next response is one result event, a miss, and
                 idleSeconds: "5-15m",
                 decision: "resent",
                 cache: "miss",
+                attempt: "after-refusal",
+                by: "model",
             },
             context: {
                 idleSeconds: 420,
@@ -415,7 +426,18 @@ test("resume guard: an override's next response is one result event, a miss, and
     expect(defines).toContainEqual(
         expect.objectContaining({
             metric: "agent.resume.result",
-            dims: ["session", "agent", "agentType", "kind", "model", "idleSeconds", "decision", "cache"],
+            dims: [
+                "session",
+                "agent",
+                "agentType",
+                "kind",
+                "model",
+                "idleSeconds",
+                "decision",
+                "cache",
+                "attempt",
+                "by",
+            ],
         })
     );
     expect(loopModelOf("scout")).toBe("fixture-model-2");
@@ -652,5 +674,164 @@ test("resume guard: a subagent's response cost through the engine is its context
             .split("\n")
             .filter(Boolean)
             .map((line) => JSON.parse(line))
-    ).toEqual([expect.objectContaining({ reason: "warm", tokens: 173_000, tokensFrom: "step", idleFrom: "clock" })]);
+    ).toEqual([
+        expect.objectContaining({ reason: "warm", tokens: 173_000, tokensFrom: "step", idleFrom: "clock-call" }),
+    ]);
+});
+
+/** The main loop's request sent `minutesAgo` minutes ago held `context` tokens and read `cacheRead` of them cached. */
+function mainStep(
+    host: Host,
+    minutesAgo: number,
+    { context, cacheRead }: { context: number; cacheRead: number }
+): void {
+    const sentAt = Date.now() - minutesAgo * MINUTE;
+
+    try {
+        agentClockTime.now = () => sentAt;
+        void resumeGuard.beforeStep?.(host, {});
+        resumeGuard.afterMainStep?.(host, {
+            model: "fixture-model",
+            input_tokens: 10,
+            cache_read_input_tokens: cacheRead,
+            cache_creation_input_tokens: context - cacheRead - 510,
+            output_tokens: 500,
+        });
+    } finally {
+        agentClockTime.now = () => Date.now();
+    }
+}
+
+test("resume guard: a session that lost its cache refuses a warm agent called before the loss, and says why", async () => {
+    const { host, agents, lines } = fixture();
+    agents.push(agent("scout"), agent("fresh"));
+    ranBefore(host, "scout", 2, 240_000);
+    // The main loop: a warm call, then 3 minutes later one that read nothing (a limit stop and another account).
+    mainStep(host, 4, { context: 300_000, cacheRead: 298_000 });
+    mainStep(host, 1, { context: 310_000, cacheRead: 16_000 });
+    ranBefore(host, "fresh", 0.5, 240_000);
+
+    const refusal = await guardResume(host, send("scout"));
+    expect(refusal).toContain("scout is idle for only 2 min 0 s, but this session lost its prompt cache 1 min 0 s ago");
+    expect(refusal).toContain("holds about 240k tokens of context");
+    expect(await guardResume(host, send("fresh"))).toBeUndefined();
+    expect(
+        guardLog(lines)
+            .filter((record) => record.agent !== undefined)
+            .map((record) => record.reason)
+    ).toEqual(["cache-lost", "warm"]);
+    expect(guardLog(lines).find((record) => record.decision === "cache-lost")).toMatchObject({
+        previousCallSecondsBefore: 180,
+        contextBefore: 300_000,
+        cacheRead: 16_000,
+    });
+    expect(resumeEvents(lines)[0]).toMatchObject({
+        dims: { outcome: "refused", idleSeconds: "<5m", attempt: "first" },
+        context: { reason: "cache-lost", cacheLostSecondsBefore: 60 },
+    });
+    // The same send again goes through, as after any refusal.
+    expect(await guardResume(host, send("scout"))).toBeUndefined();
+});
+
+test("resume guard: a main loop miss after its own cache expired, or a hit, marks no loss", () => {
+    fixture();
+    const at = Date.now();
+    const usage = (cacheRead: number) => ({
+        model: "fixture-model",
+        input_tokens: 10,
+        cache_read_input_tokens: cacheRead,
+        cache_creation_input_tokens: 1_000,
+        output_tokens: 100,
+    });
+
+    expect(noteMainStep(usage(0), at - 20 * MINUTE).isCacheLost).toBe(false);
+    expect(noteMainStep(usage(200_000), at - 19 * MINUTE).isCacheLost).toBe(false);
+    // Six minutes later its own cache was gone anyway: a miss says nothing about the agents.
+    expect(noteMainStep(usage(0), at - 13 * MINUTE).isCacheLost).toBe(false);
+    expect(noteMainStep(usage(1_000), at - 12 * MINUTE).isCacheLost).toBe(false);
+    // A usage-limit stop answers with no tokens: it is no call, and the next real one compares with the call before.
+    expect(noteMainStep(usage(0), at - 11 * MINUTE).isCacheLost).toBe(true);
+    expect(noteMainStep({ ...usage(0), cache_creation_input_tokens: 0, input_tokens: 0 }, at - 10 * MINUTE)).toEqual({
+        isCacheLost: false,
+    });
+});
+
+test("resume guard: the cache age is the agent's last answered call, not a later tool end or a limit stop", async () => {
+    const { host, agents, lines } = fixture();
+    agents.push(agent("scout"));
+    ranBefore(host, "scout", 22, 240_000);
+    // A usage-limit stop: a request sent and answered with no usage, then the turn ends 39 s ago.
+    await agentClock.beforeStep?.(host, { agentId: "scout" });
+    agentClock.afterStep?.(host, { agentId: "scout" }, null);
+    noteAgentActive("scout", Date.now() - 39_000);
+
+    expect(await guardResume(host, send("scout"))).toContain("scout is idle for 22 min 0 s");
+    expect(guardLog(lines).at(-1)).toMatchObject({ reason: "cold-and-large", idleFrom: "clock-call" });
+});
+
+test("resume guard: after a reload the transcript's last answered call gives the idle time before its mtime", async () => {
+    const { host, agents, lines, files } = fixture();
+    agents.push(agent("wf-agent"));
+    const calledAt = new Date(Date.now() - 8 * MINUTE).toISOString();
+    files.set(`${SESSION_DIR}/subagents/agent-wf-agent.jsonl`, {
+        text: [
+            JSON.stringify({ timestamp: calledAt, message: { usage: { input_tokens: 200_000, output_tokens: 10 } } }),
+            JSON.stringify({
+                timestamp: new Date().toISOString(),
+                message: { model: "<synthetic>", usage: { input_tokens: 0 } },
+            }),
+            "",
+        ].join("\n"),
+        mtimeMs: Date.now() - MINUTE,
+    });
+    // The clock saw only the limit stop's turn end.
+    noteAgentActive("wf-agent", Date.now() - MINUTE);
+
+    expect(await guardResume(host, send("wf-agent"))).toContain("is idle for 8 min");
+    expect(guardLog(lines).at(-1)).toMatchObject({ idleFrom: "transcript-call", tokensFrom: "transcript" });
+});
+
+test("resume guard: a send after a refusal names its attempt and who decided it, the model or the person", async () => {
+    const { host, agents, lines, messages } = fixture();
+    agents.push(agent("scout"), agent("helper"));
+    ranBefore(host, "scout", 7, 240_000);
+    ranBefore(host, "helper", 9, 260_000);
+    messages.push(
+        { role: "user", text: "Review the parser" },
+        { role: "assistant", text: "Sending scout a follow-up." }
+    );
+
+    expect(await guardResume(host, send("scout"))).toContain("Not sent");
+    expect(await guardResume(host, send("helper"))).toContain("Not sent");
+    // Notes of the engine and of a mod are no message of the person.
+    messages.push(
+        { role: "user", text: "<task-notification>helper finished</task-notification>" },
+        { role: "user", text: "[Request interrupted by user]" },
+        { role: "user", text: "The genesis-tools-mods links mod guessed the repository of these PR numbers" }
+    );
+    expect(await guardResume(host, send("scout"))).toBeUndefined();
+    messages.push({ role: "user", text: "resend it to helper, it needs what it knows" });
+    expect(await guardResume(host, send("helper"))).toBeUndefined();
+
+    expect(resumeEvents(lines).map((event) => [event.dims, event.context])).toEqual([
+        [expect.objectContaining({ agent: "scout", outcome: "refused", attempt: "first" }), expect.anything()],
+        [expect.objectContaining({ agent: "helper", outcome: "refused", attempt: "first" }), expect.anything()],
+        [
+            expect.objectContaining({ agent: "scout", outcome: "resent", attempt: "after-refusal", by: "model" }),
+            expect.objectContaining({ refusedSecondsBefore: 0 }),
+        ],
+        [
+            expect.objectContaining({ agent: "helper", outcome: "resent", attempt: "after-refusal", by: "user" }),
+            expect.objectContaining({ refusedSecondsBefore: 0 }),
+        ],
+    ]);
+    expect(resumeEvents(lines)[0]?.dims).not.toHaveProperty("by");
+
+    responds(host, "helper", { cacheRead: 0, cacheWrite: 259_000 });
+    await settled();
+    expect(resumeEvents(lines, "agent.resume.result")[0]?.dims).toMatchObject({
+        decision: "resent",
+        attempt: "after-refusal",
+        by: "user",
+    });
 });

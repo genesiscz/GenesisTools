@@ -8,8 +8,10 @@
 // its transcript in this session's folder (seen live on 2026-11-11: the first send to a finished agent was skipped
 // as "not-an-agent").
 //
-// The idle time comes from the session's agent clock (`agent-clock.ts`), or from the mtime of the agent's transcript
-// when the clock has not seen it (a reload of the mods). The context is the agent's last model call, input plus cache
+// The idle time is the age of the agent's cache: the time since its last answered model request, from the session's
+// agent clock (`agent-clock.ts`), or from the last usage row of its transcript when the clock has not seen it (a reload
+// of the mods). A session that lost its whole cache (the main loop's own warm request read nothing) makes every agent
+// called before that cold, whatever its idle time. The context is the agent's last model call, input plus cache
 // read plus cache write plus output, as its `turn.step` stop chunk reported it, or the last usage in its transcript's end. When either
 // stays unknown the send goes through: an unknown size is no reason to block.
 //
@@ -17,7 +19,7 @@
 // message that went through is remembered per agent until that agent's next model response, whose usage becomes one
 // `agent-context / agent.resume.result` event: what the resume really wrote to the cache, and whether the cache held.
 import type { AgentInfo, ModelUsage, ToolCallInput, TurnUsage } from "claude-code";
-import { agentActiveAt, agentClockTime } from "./agent-clock";
+import { agentActiveAt, agentCallAt, agentClockTime } from "./agent-clock";
 import { sessionDirOf } from "./agents-band";
 import { loopModel, loopModelOf, noteLoopModel } from "./loop-model";
 import {
@@ -44,13 +46,35 @@ export type ResumeSettings = ModsSettings["resumeGuard"];
 
 /** Each agent's context at its last model call, from `turn.step`'s usage, by agent id. */
 const contexts = new Map<string, number>();
-/** The refusals the agent has not yet answered by running: when, and the size the refusal named, by agent id. */
-const refusals = new Map<string, { at: number; tokens: number; idleMs: number }>();
+/**
+ * The refusals the agent has not yet answered by running: when, the size the refusal named, and how many messages of
+ * the person the session held then (to tell whether the person asked for the resend), by agent id.
+ */
+const refusals = new Map<string, { at: number; tokens: number; idleMs: number; personMessages: number | undefined }>();
+
+/** Whether a send is the first try at an agent or the one after a refusal the agent has not answered by running. */
+export type ResumeAttempt = "first" | "after-refusal";
+/** Who decided a send after a refusal: the person, by a message since the refusal, or the model on its own. */
+export type ResumeBy = "user" | "model";
+
+/** The main loop's request in flight and its last answered one: when each was sent, and the context it held. */
+const mainLoop: { stepAt?: number; lastCall?: { at: number; tokens: number } } = {};
+/**
+ * When a request of the main loop, sent while its own cache was still warm, read none of its context from the cache:
+ * the session lost its prompt cache then (measured 2026-11-30: a usage-limit stop and a switch to another account,
+ * after which 18 of 26 "warm" agent resumes read nothing; the API named the reason `previous_message_not_found`). An
+ * agent whose last call came before it is cold, however short its idle time.
+ */
+let cacheLostAt: number | undefined;
+/** How long a prompt cache lives after the request that last read or wrote it. */
+const CACHE_LIFE_MS = 300_000;
 
 /** A message the guard let through, waiting for the agent's next model response to show what the resume cost. */
 interface PassedResume {
     agent: ResumeTarget;
     outcome: Exclude<ResumeOutcome, "refused">;
+    attempt: ResumeAttempt;
+    by: ResumeBy | undefined;
     idleMs: number;
     /** The context at the agent's last call before the pause. */
     contextBefore: number;
@@ -112,6 +136,14 @@ function countOf(value: unknown): number {
  * before the boundary is the old, larger context and would refuse an agent that is small now.
  */
 export function lastContextOf(tail: string): number | undefined {
+    return lastCallOf(tail)?.tokens;
+}
+
+/**
+ * The last model call in a transcript's end: its context, and when it was answered (the row's `timestamp`, when it
+ * has one). A compaction boundary gives the compacted size and no time.
+ */
+export function lastCallOf(tail: string): { tokens: number | undefined; at?: number } | undefined {
     const lines = tail.split("\n");
 
     for (let index = lines.length - 1; index >= 0; index--) {
@@ -123,7 +155,7 @@ export function lastContextOf(tail: string): number | undefined {
             if (isRecord(boundary) && boundary.subtype === "compact_boundary") {
                 const post = isRecord(boundary.compactMetadata) ? boundary.compactMetadata.postTokens : undefined;
 
-                return typeof post === "number" && post > 0 ? post : undefined;
+                return { tokens: typeof post === "number" && post > 0 ? post : undefined };
             }
         }
 
@@ -138,7 +170,9 @@ export function lastContextOf(tail: string): number | undefined {
         const tokens = usage ? USAGE_FIELDS.reduce((sum, field) => sum + countOf(usage[field]), 0) : 0;
 
         if (tokens > 0) {
-            return tokens;
+            const at = isRecord(row) && typeof row.timestamp === "string" ? Date.parse(row.timestamp) : Number.NaN;
+
+            return Number.isFinite(at) ? { tokens, at } : { tokens };
         }
     }
 
@@ -158,6 +192,8 @@ export interface ResumeFacts {
     tokens: number | undefined;
     /** A refusal for this agent that it has not answered by running since. */
     isRefused: boolean;
+    /** The session lost its prompt cache after the agent's last call (`cacheLostAt`). */
+    isCacheLost: boolean;
 }
 
 /** Why the guard decided as it did; `idle-unknown` and `size-unknown` ask the transcript before they stand. */
@@ -169,7 +205,8 @@ export type ResumeReason =
     | "warm"
     | "size-unknown"
     | "small"
-    | "cold-and-large";
+    | "cold-and-large"
+    | "cache-lost";
 
 export interface ResumeDecision {
     refuse: boolean;
@@ -202,7 +239,9 @@ export function decideResume(settings: ResumeSettings, facts: ResumeFacts): Resu
         return pass("idle-unknown", undefined);
     }
 
-    if (facts.idleMs < settings.idleSeconds * 1000) {
+    const isIdleShort = facts.idleMs < settings.idleSeconds * 1000;
+
+    if (isIdleShort && !facts.isCacheLost) {
         return pass("warm", "passed-warm");
     }
 
@@ -214,7 +253,7 @@ export function decideResume(settings: ResumeSettings, facts: ResumeFacts): Resu
         return pass("small", "passed-small");
     }
 
-    return { refuse: true, reason: "cold-and-large", outcome: "refused" };
+    return { refuse: true, reason: isIdleShort ? "cache-lost" : "cold-and-large", outcome: "refused" };
 }
 
 /** Share of the context before the pause that the next call read from the cache: a hit at 90% or more, a miss at 10% or less. */
@@ -257,21 +296,34 @@ export function refusalText({
     idleMs,
     tokens,
     settings,
+    cacheLostMsAgo,
 }: {
     name: string;
     idleMs: number;
     tokens: number;
     settings: ResumeSettings;
+    /** Set when the refusal is for a cache the session lost, not for the idle time: how long ago it was lost. */
+    cacheLostMsAgo?: number;
 }): string {
-    const seconds = Math.floor(idleMs / 1000);
     const k = `${Math.round(tokens / 1000)}k`;
+    const first =
+        cacheLostMsAgo === undefined
+            ? `Not sent (resume guard, once): ${name} is idle for ${minSec(idleMs)} and holds about ${k} tokens of context. An agent's prompt cache lives 5 minutes, so this message makes it write all ${k} tokens again (cache-write price), then carry them on every later call. A fresh agent starts at about ${FRESH_START_K}k tokens.`
+            : `Not sent (resume guard, once): ${name} is idle for only ${minSec(idleMs)}, but this session lost its prompt cache ${minSec(cacheLostMsAgo)} ago, after that agent's last call: the main loop's own next request read none of its context from the cache (a usage-limit stop or a switch to another account does that). ${name} holds about ${k} tokens of context, so this message makes it write all ${k} tokens again (cache-write price), then carry them on every later call. A fresh agent starts at about ${FRESH_START_K}k tokens.`;
 
     return [
-        `Not sent (resume guard, once): ${name} is idle for ${Math.floor(seconds / 60)} min ${seconds % 60} s and holds about ${k} tokens of context. An agent's prompt cache lives 5 minutes, so this message makes it write all ${k} tokens again (cache-write price), then carry them on every later call. A fresh agent starts at about ${FRESH_START_K}k tokens.`,
+        first,
         `- If the follow-up needs most of what ${name} already knows, send the same message again: it goes through.`,
         "- If it needs less than about half of it, start a new agent and put what it needs in the brief (files, findings, commit SHAs).",
         `Thresholds: mods.resumeGuard.idleSeconds=${settings.idleSeconds}, mods.resumeGuard.minTokens=${settings.minTokens}.`,
     ].join("\n");
+}
+
+/** `7 min 0 s`. */
+function minSec(ms: number): string {
+    const seconds = Math.floor(ms / 1000);
+
+    return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
 /** The agent's transcript: `subagents/agent-<id>.jsonl`, or a workflow agent's one folder further down. */
@@ -326,6 +378,8 @@ async function readTranscript(
     path: string | undefined;
     mtimeMs?: number;
     tokens?: number;
+    /** When the last usage row in the end was written: the agent's last answered call. */
+    callAt?: number;
     tail?: string;
     /** The bytes searched for the last usage, and the transcript's size when the cap left its start unread. */
     searched?: { capBytes: number; sizeBytes: number | null; isCapped: boolean };
@@ -337,18 +391,27 @@ async function readTranscript(
     }
 
     const stat = want.idle || want.tokens ? await host.stat(path).catch(() => undefined) : undefined;
-    const done = want.tokens
-        ? await host.run(["tail", "-c", String(TAIL_BYTES), path], { timeoutMs: 5_000 }).catch(() => undefined)
-        : undefined;
+    const done =
+        want.tokens || want.idle
+            ? await host.run(["tail", "-c", String(TAIL_BYTES), path], { timeoutMs: 5_000 }).catch(() => undefined)
+            : undefined;
     const tail =
         done === undefined ? undefined : done.exitCode !== 0 ? "failed" : done.isStdoutTruncated ? "cut" : "read";
-    const tokens = tail === "read" && done ? lastContextOf(done.stdout) : undefined;
+    const last = tail === "read" && done ? lastCallOf(done.stdout) : undefined;
+    const tokens = last?.tokens;
     const sizeBytes = stat?.size ?? null;
     // `tail -c` read the last TAIL_BYTES only: a usage row before them, or cut at their start, is not seen.
     const isCapped = sizeBytes === null || sizeBytes > TAIL_BYTES;
     const searched = done === undefined ? undefined : { capBytes: TAIL_BYTES, sizeBytes, isCapped };
 
-    return { path, mtimeMs: stat?.mtimeMs, tokens, tail: tail === "read" && isCapped ? "read-capped" : tail, searched };
+    return {
+        path,
+        mtimeMs: stat?.mtimeMs,
+        tokens,
+        callAt: last?.at,
+        tail: tail === "read" && isCapped ? "read-capped" : tail,
+        searched,
+    };
 }
 
 /** One event of `definition` in the `tools metrics` spool. */
@@ -391,10 +454,15 @@ async function report(
     facts: {
         agent: ResumeTarget;
         outcome: ResumeOutcome;
+        reason: ResumeReason;
+        attempt: ResumeAttempt;
+        by: ResumeBy | undefined;
         tokens: number;
         idleMs: number;
         at: number;
         settings: ResumeSettings;
+        /** The refusal this send follows: when it was made. */
+        refusedAt: number | undefined;
     }
 ): Promise<void> {
     await spool(host, RESUME_DEFINITION, {
@@ -409,11 +477,20 @@ async function report(
             outcome: facts.outcome,
             model: await loopModel(host, facts.agent.id),
             ...(facts.agent.name ? { name: facts.agent.name } : {}),
+            attempt: facts.attempt,
+            ...(facts.by ? { by: facts.by } : {}),
         },
         context: {
             idleSeconds: Math.round(facts.idleMs / 1000),
             contextTokens: facts.tokens,
             thresholds: { idleSeconds: facts.settings.idleSeconds, minTokens: facts.settings.minTokens },
+            reason: facts.reason,
+            ...(facts.refusedAt === undefined
+                ? {}
+                : { refusedSecondsBefore: Math.round((facts.at - facts.refusedAt) / 1000) }),
+            ...(cacheLostAt === undefined
+                ? {}
+                : { cacheLostSecondsBefore: Math.round((facts.at - cacheLostAt) / 1000) }),
         },
     });
 }
@@ -432,6 +509,8 @@ async function reportResult(host: Host, resume: PassedResume, usage: TurnUsage, 
             idleSeconds: idleBucket(resume.idleMs),
             decision: resume.outcome,
             cache: cacheOutcome(resume.contextBefore, usage.cache_read_input_tokens),
+            attempt: resume.attempt,
+            ...(resume.by ? { by: resume.by } : {}),
         },
         context: {
             idleSeconds: Math.round(resume.idleMs / 1000),
@@ -512,6 +591,7 @@ async function decideFor(
 ): Promise<string | undefined> {
     const now = agentClockTime.now();
     const activeAt = agentActiveAt(agent.id);
+    const callAt = agentCallAt(agent.id);
     const held = refusals.get(agent.id);
     const isRefused = held !== undefined && (activeAt === undefined || activeAt <= held.at);
 
@@ -519,16 +599,21 @@ async function decideFor(
         refusals.delete(agent.id);
     }
 
+    // The cache's age is the time since the agent's last answered request, not since a tool call or a turn end.
+    const cacheLost = (idleMs: number | undefined) =>
+        idleMs !== undefined && cacheLostAt !== undefined && now - idleMs < cacheLostAt;
     let facts: ResumeFacts = {
         status: agent.status,
         isTeammate: agent.teammateId !== undefined,
-        idleMs: activeAt === undefined ? undefined : now - activeAt,
+        idleMs: callAt === undefined ? undefined : now - callAt,
         tokens: contexts.get(agent.id),
         isRefused,
+        isCacheLost: false,
     };
+    facts.isCacheLost = cacheLost(facts.idleMs);
     let decision = decideResume(settings, facts);
     const sources: Record<string, unknown> = {
-        idleFrom: facts.idleMs === undefined ? null : "clock",
+        idleFrom: facts.idleMs === undefined ? null : "clock-call",
         tokensFrom: facts.tokens === undefined ? null : "step",
     };
 
@@ -537,12 +622,24 @@ async function decideFor(
             idle: facts.idleMs === undefined,
             tokens: facts.tokens === undefined,
         });
+        // After a reload: the transcript's last answered call, else the clock's last activity, else the file's age.
+        const idleFrom =
+            facts.idleMs !== undefined
+                ? undefined
+                : read.callAt !== undefined
+                  ? { ms: now - read.callAt, from: "transcript-call" }
+                  : activeAt !== undefined
+                    ? { ms: now - activeAt, from: "clock-activity" }
+                    : read.mtimeMs !== undefined
+                      ? { ms: now - read.mtimeMs, from: "transcript-mtime" }
+                      : undefined;
         facts = {
             ...facts,
-            idleMs: facts.idleMs ?? (read.mtimeMs === undefined ? undefined : Math.max(0, now - read.mtimeMs)),
+            idleMs: facts.idleMs ?? (idleFrom === undefined ? undefined : Math.max(0, idleFrom.ms)),
             tokens: facts.tokens ?? read.tokens,
         };
-        sources.idleFrom ??= read.mtimeMs === undefined ? null : "transcript-mtime";
+        facts.isCacheLost = cacheLost(facts.idleMs);
+        sources.idleFrom ??= idleFrom?.from ?? null;
         sources.tokensFrom ??= read.tokens === undefined ? null : "transcript";
         sources.transcript = read.path ?? null;
         sources.tail = read.tail ?? null;
@@ -559,6 +656,8 @@ async function decideFor(
     // A send after a refusal passes before its idle time is asked for: it is the refusal's, plus the time since.
     const idleMs =
         facts.idleMs ?? (isRefused && held ? held.idleMs + (now - held.at) : RUNNING.has(agent.status) ? 0 : undefined);
+    const attempt: ResumeAttempt = isRefused ? "after-refusal" : "first";
+    const by = isRefused && held ? await resentBy(host, held.personMessages) : undefined;
     await log({
         decision: decision.refuse ? "refused" : decision.outcome === "resent" ? "passed-after-refusal" : "skipped",
         reason: decision.reason,
@@ -568,17 +667,29 @@ async function decideFor(
         kind: facts.isTeammate ? "teammate" : "subagent",
         idleSeconds: idleMs === undefined ? null : Math.round(idleMs / 1000),
         tokens: tokens ?? null,
+        attempt,
+        by: by ?? null,
+        cacheLostSecondsAgo: cacheLostAt === undefined ? null : Math.round((now - cacheLostAt) / 1000),
         ...sources,
     });
 
     if (decision.outcome !== undefined && tokens !== undefined && idleMs !== undefined) {
-        await report(host, { agent, outcome: decision.outcome, tokens, idleMs, at: now, settings }).catch(
-            () => undefined
-        );
+        await report(host, {
+            agent,
+            outcome: decision.outcome,
+            reason: decision.reason,
+            attempt,
+            by,
+            tokens,
+            idleMs,
+            at: now,
+            settings,
+            refusedAt: isRefused ? held?.at : undefined,
+        }).catch(() => undefined);
 
         // The first passed message waits for the agent's next response; a second one before it adds nothing.
         if (decision.outcome !== "refused" && !passed.has(agent.id)) {
-            passed.set(agent.id, { agent, outcome: decision.outcome, idleMs, contextBefore: tokens });
+            passed.set(agent.id, { agent, outcome: decision.outcome, attempt, by, idleMs, contextBefore: tokens });
         }
     }
 
@@ -586,13 +697,106 @@ async function decideFor(
         return undefined;
     }
 
-    refusals.set(agent.id, { at: now, tokens: facts.tokens, idleMs: facts.idleMs });
+    refusals.set(agent.id, {
+        at: now,
+        tokens: facts.tokens,
+        idleMs: facts.idleMs,
+        personMessages: await personMessageCount(host),
+    });
 
-    return refusalText({ name: agent.name ?? to ?? agent.id, idleMs: facts.idleMs, tokens: facts.tokens, settings });
+    return refusalText({
+        name: agent.name ?? to ?? agent.id,
+        idleMs: facts.idleMs,
+        tokens: facts.tokens,
+        settings,
+        cacheLostMsAgo: decision.reason === "cache-lost" && cacheLostAt !== undefined ? now - cacheLostAt : undefined,
+    });
+}
+
+/**
+ * A message of the session that is not the person's: an engine or harness note (`<task-notification>`,
+ * `<system-reminder>`, `<command-name>`, `[Request interrupted ...]`) or a note a mod appended as a user message.
+ */
+const NOT_A_PERSON = /^\s*(?:<|\[|The genesis-tools-mods )/;
+
+/** How many messages the person wrote in this session so far; undefined when the session's messages cannot be read. */
+async function personMessageCount(host: Host): Promise<number | undefined> {
+    const messages = await host.messages().catch(() => undefined);
+
+    if (!messages) {
+        return undefined;
+    }
+
+    return messages.filter(
+        (message) => message.role === "user" && message.text.trim() && !NOT_A_PERSON.test(message.text)
+    ).length;
+}
+
+/**
+ * Who decided a send that follows a refusal: `user` when the person wrote a message since the refusal (the model then
+ * resends because it was told to), else `model` (it judged the follow-up needs the agent's context). Undefined when
+ * the messages could not be counted at either end.
+ */
+async function resentBy(host: Host, before: number | undefined): Promise<ResumeBy | undefined> {
+    if (before === undefined) {
+        return undefined;
+    }
+
+    const now = await personMessageCount(host);
+
+    if (now === undefined) {
+        return undefined;
+    }
+
+    return now > before ? "user" : "model";
+}
+
+/**
+ * The main loop's answered request: when its own cache was warm (its previous request less than 5 minutes before) and
+ * it read 10% or less of its previous context from the cache, the session lost its cache at this request's start.
+ */
+export function noteMainStep(usage: TurnUsage | null, sentAt: number): { isCacheLost: boolean } {
+    if (!usage || contextTokens(usage) - usage.output_tokens <= 0) {
+        return { isCacheLost: false };
+    }
+
+    const previous = mainLoop.lastCall;
+    mainLoop.lastCall = { at: sentAt, tokens: contextTokens(usage) };
+    const isCacheLost =
+        previous !== undefined &&
+        sentAt - previous.at < CACHE_LIFE_MS &&
+        cacheOutcome(previous.tokens, usage.cache_read_input_tokens) === "miss";
+
+    if (isCacheLost) {
+        cacheLostAt = sentAt;
+    }
+
+    return { isCacheLost };
 }
 
 export const resumeGuard: Feature = {
     guardTool: guardResume,
+    async beforeStep(_host, e) {
+        if (e.agentId === undefined) {
+            mainLoop.stepAt = agentClockTime.now();
+        }
+    },
+    afterMainStep(host, usage) {
+        const sentAt = mainLoop.stepAt ?? agentClockTime.now();
+        mainLoop.stepAt = undefined;
+        const before = mainLoop.lastCall;
+
+        if (noteMainStep(usage, sentAt).isCacheLost && usage) {
+            void logMod(host, "resume-guard", {
+                decision: "cache-lost",
+                previousCallSecondsBefore: before ? Math.round((sentAt - before.at) / 1000) : null,
+                contextBefore: before?.tokens ?? null,
+                cacheRead: usage.cache_read_input_tokens,
+                cacheWrite: usage.cache_creation_input_tokens,
+                model: usage.model,
+            }).catch(() => undefined);
+        }
+    },
     afterStep(host, e, usage) {
         if (!usage) {
             return;
@@ -621,4 +825,7 @@ export function forgetResumeGuard(): void {
     refusals.clear();
     passed.clear();
     deciding.clear();
+    mainLoop.stepAt = undefined;
+    mainLoop.lastCall = undefined;
+    cacheLostAt = undefined;
 }

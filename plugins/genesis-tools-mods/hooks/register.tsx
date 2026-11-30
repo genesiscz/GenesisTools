@@ -996,6 +996,20 @@ export const register: Register = (on) => {
                     }
                 })
             );
+        } else {
+            stream = streamOf(
+                stepCostStage(stream, (usage) => {
+                    for (const feature of liveFeatures()) {
+                        try {
+                            feature.afterMainStep?.(host, usage);
+                        } catch (error) {
+                            void logMod(host, "errors", { event: "afterMainStep", error: String(error) }).catch(
+                                () => undefined
+                            );
+                        }
+                    }
+                })
+            );
         }
 
         if (settings.agentModel.enabled) {
