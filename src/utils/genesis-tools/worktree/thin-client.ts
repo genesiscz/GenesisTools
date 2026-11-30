@@ -52,6 +52,21 @@ function isSnapshot(value: unknown): value is WorktreeSnapshot {
     );
 }
 
+/**
+ * Splits a byte stream into its complete lines. The decoder keeps a UTF-8 character that a chunk boundary cut in two,
+ * so a path such as "ČEZ/…" is not read as two replacement characters when the answer spans several chunks.
+ */
+export function lineReader(): (chunk: Uint8Array) => string[] {
+    const decoder = new TextDecoder();
+    let pending = "";
+    return (chunk) => {
+        pending += decoder.decode(chunk, { stream: true });
+        const lines = pending.split("\n");
+        pending = lines.pop() ?? "";
+        return lines;
+    };
+}
+
 export async function callWorktreeSnapshot(
     params: WorktreeSnapshotParams,
     options: { deadlineMs: number; dir?: string }
@@ -70,7 +85,7 @@ export async function callWorktreeSnapshot(
     }
 
     return new Promise((resolve) => {
-        let buffer = "";
+        const readLines = lineReader();
         let bufferBytes = 0;
         const maxFrameBytes = 8 * 1024 * 1024;
         let settled = false;
@@ -108,14 +123,8 @@ export async function callWorktreeSnapshot(
                         finish({ ok: false, reason: "rpc-error", wallMs: wallMs() });
                         return;
                     }
-                    buffer += chunk.toString();
-                    let newline = buffer.indexOf("\n");
-
-                    while (newline >= 0) {
-                        const line = buffer.slice(0, newline);
+                    for (const line of readLines(chunk)) {
                         bufferBytes -= Buffer.byteLength(line) + 1;
-                        buffer = buffer.slice(newline + 1);
-                        newline = buffer.indexOf("\n");
 
                         try {
                             // biome-ignore lint/style/noRestrictedGlobals: the thin client must not load comment-json.

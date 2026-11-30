@@ -8,6 +8,9 @@ import type { SnapshotModeSettings, StatusArm, StatusCost, StatusModeModule } fr
  * passed on as `unavailable` with its reason, so the hooks use Git. `changed` is recorded by the service and filters
  * nothing in this version.
  *
+ * `cpuMs` is the hook's CPU for the call plus, on an answer, the CPU the service spent on it (`serviceCpuMs`, its git
+ * children included). The service's CPU outside a call (the watcher) is not in it.
+ *
  * `serviceDir` is for a test with an isolated service; the hooks never pass it.
  */
 export function snapshotArm(
@@ -19,6 +22,7 @@ export function snapshotArm(
         id: `snapshot:${driver}`,
         mode: "snapshot",
         async observe(request) {
+            const client = process.cpuUsage();
             const call = await callWorktreeSnapshot(
                 {
                     root: request.root,
@@ -28,8 +32,10 @@ export function snapshotArm(
                 },
                 { deadlineMs: settings.deadlineMs, ...(options.serviceDir ? { dir: options.serviceDir } : {}) }
             );
+            // The hook's own CPU for the call. Nothing else runs in the hook while it waits: the arms are read one by one.
+            const used = process.cpuUsage(client);
             const base: StatusCost = {
-                cpuMs: 0,
+                cpuMs: (used.user + used.system) / 1000,
                 wallMs: call.wallMs,
                 gitSpawns: 0,
                 serviceCpuMs: null,
@@ -55,7 +61,13 @@ export function snapshotArm(
                 view: { head: result.head, entries: result.entries },
                 mark: result.mark,
                 source: result.source,
-                cost: { ...base, serviceCpuMs: result.cost.cpuMs, fullStatus: result.cost.fullStatus },
+                // `cpuMs` counts both processes, as the Git arms count their git child: the CPU this answer cost.
+                cost: {
+                    ...base,
+                    cpuMs: base.cpuMs + result.cost.cpuMs,
+                    serviceCpuMs: result.cost.cpuMs,
+                    fullStatus: result.cost.fullStatus,
+                },
             };
         },
     };

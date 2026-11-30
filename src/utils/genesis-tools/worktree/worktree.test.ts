@@ -7,7 +7,17 @@ import { TestRepo } from "../../git/test-repo";
 import { SafeJSON } from "../../json";
 import { startGenesisToolsService } from "../service/host";
 import { createWorktreeService } from "./service";
-import { callWorktreeSnapshot, requestServiceStart } from "./thin-client";
+import { callWorktreeSnapshot, lineReader, requestServiceStart } from "./thin-client";
+
+describe("the thin client's line reader", () => {
+    it("keeps a UTF-8 character whole when a chunk boundary cuts it in two", () => {
+        const bytes = new TextEncoder().encode('{"path":"ČEZ/a.md"}\n{"n":2}\n');
+        const cut = bytes.indexOf(0xc4) + 1;
+        const read = lineReader();
+        const lines = [...read(bytes.slice(0, cut)), ...read(bytes.slice(cut))];
+        expect(lines).toEqual(['{"path":"ČEZ/a.md"}', '{"n":2}']);
+    });
+});
 
 describe("worktree.snapshot through the service and the thin client", () => {
     let repo: TestRepo;
