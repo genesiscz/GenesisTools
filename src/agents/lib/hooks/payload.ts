@@ -4,6 +4,7 @@ import { byHarness, isAccountProviderAlias, type PerHarness } from "@genesiscz/u
 import { harnessHooks } from "@genesiscz/utils/ai/providers/harness-hooks";
 import type { HookFacts } from "@genesiscz/utils/harness/parts";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import { HARNESS_NAMES, type HarnessName } from "./config";
 
 export interface HookPayload {
@@ -93,6 +94,42 @@ export function isTerminalTool(toolName: unknown): boolean {
         .replace(/_/g, "");
 
     return normalized === "bash" || normalized === "shell" || normalized === "runterminalcommand";
+}
+
+/**
+ * The MCP door to fable-replace (`genesis_replace` under any server prefix, never `genesis_replace_find`). It writes
+ * files as a shell call that runs fable-replace does, so the diff hooks take it as that call (`replaceToolCommand`).
+ */
+export function isReplaceTool(toolName: unknown): boolean {
+    return /(?:^|__|\.)genesis_replace$/.test(String(toolName ?? ""));
+}
+
+/** A call whose file changes the diff hooks capture and draw: a shell call, or the replace MCP tool. */
+export function isDiffedTool(toolName: unknown): boolean {
+    return isTerminalTool(toolName) || isReplaceTool(toolName);
+}
+
+/**
+ * The shell call a genesis_replace input stands for: `fable-replace --cwd <cwd> <each file it names>`. The diff hooks
+ * read it like a typed command, so the named files get their before-copies in the pre phase and the root of `cwd` is
+ * diffed. A `spec` names its files inside its text; those come from fable-replace's journal (`writerChanges`).
+ */
+export function replaceToolCommand(input: Record<string, unknown> | undefined): string {
+    const cwd = str(input?.cwd);
+    const edits = Array.isArray(input?.edits) ? input.edits : [];
+    const files = edits.flatMap((edit) => {
+        const item = record(edit);
+        return [str(item?.file), str(item?.renameTo)].filter((path): path is string => Boolean(path));
+    });
+    const moduleFile = str(record(input?.renameModule)?.file);
+
+    return shellCommandLine([
+        "fable-replace",
+        ...(cwd ? ["--cwd", cwd] : []),
+        ...(input?.dryRun === true ? ["--dry"] : []),
+        ...files,
+        ...(moduleFile ? [moduleFile] : []),
+    ]);
 }
 
 /** The harness of each spelling, first in driver order: snake_case is Claude's, camelCase Grok's. */
@@ -257,7 +294,7 @@ export function parseHookPayload(text: string): HookPayload | null {
         cwd: str(raw.cwd) ?? process.cwd(),
         sessionId: str(raw.sessionId) ?? str(raw.session_id),
         toolUseId: str(raw.toolUseId) ?? str(raw.tool_use_id),
-        command: str(input?.command) ?? "",
+        command: str(input?.command) ?? (isReplaceTool(tool) ? replaceToolCommand(input) : ""),
         model: str(raw.model) ?? "",
         harness,
         caller,

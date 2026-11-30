@@ -93,6 +93,8 @@ import {
     HARNESS_HOOK_FACTS,
     harnessHookFacts,
     hookCallerFacts,
+    isDiffedTool,
+    isReplaceTool,
     parseHookPayload,
 } from "./payload";
 import { rmRequestNotice } from "./rm-requests";
@@ -320,13 +322,15 @@ describe("installHooks", () => {
 
         expect(after.model).toBe("keep-me");
         expect(after.hooks?.PreToolUse?.[0]?.hooks[0]?.command).toBe("/existing.sh");
-        expect(after.hooks?.PreToolUse?.[1]?.matcher).toBe("Bash");
+        expect(after.hooks?.PreToolUse?.[1]?.matcher).toBe("Bash|mcp__genesis-tools__genesis_replace");
         expect(after.hooks?.PreToolUse?.[1]?.hooks.map((hook) => hook.command)).toEqual([
             "bun '/dist/src/agents/bin/hook-pre.ts'",
         ]);
         expect(after.hooks?.PostToolUse?.[0]?.hooks[0]?.command).toBe("bun '/dist/src/agents/bin/hook-diff-post.ts'");
         // The file tools reach the post hook only for the session change log.
-        expect(after.hooks?.PostToolUse?.[0]?.matcher).toBe("Bash|Edit|MultiEdit|Write");
+        expect(after.hooks?.PostToolUse?.[0]?.matcher).toBe(
+            "Bash|Edit|MultiEdit|Write|mcp__genesis-tools__genesis_replace"
+        );
     });
 
     it("wires subagentStatusLine while mods.agentRow is on, removes its own when off, and leaves another one", () => {
@@ -511,7 +515,9 @@ describe("installHooks", () => {
         expect(
             wiringStatus({ dist: "/dist", settingsPath: settingsFile({}), decisions: false, unpushed: false }).state
         ).toBe("missing");
-        expect(readSettings(path).hooks?.PostToolUse?.[0]?.matcher).toBe("Bash|Edit|MultiEdit|Write");
+        expect(readSettings(path).hooks?.PostToolUse?.[0]?.matcher).toBe(
+            "Bash|Edit|MultiEdit|Write|mcp__genesis-tools__genesis_replace"
+        );
     });
 
     it("keeps Claude Code's Bash diff on while shadow is on", async () => {
@@ -3354,5 +3360,38 @@ describe("what a hook process imports", () => {
 
         expect(files.some((file) => file.endsWith("lib/hooks/payload.ts"))).toBe(true);
         expect(files.filter((file) => /utils\/(?:profile|GenesisTools)\//.test(file))).toEqual([]);
+    });
+});
+
+describe("the genesis_replace MCP tool reaches the diff hooks as a fable-replace call", () => {
+    it("is diffed under any server prefix, and the read-only find tool is not", () => {
+        expect(isReplaceTool("mcp__genesis-tools__genesis_replace")).toBe(true);
+        expect(isDiffedTool("mcp__genesis-tools__genesis_replace")).toBe(true);
+        expect(isReplaceTool("mcp__genesis-tools__genesis_replace_find")).toBe(false);
+        expect(isDiffedTool("mcp__other__read_file")).toBe(false);
+    });
+
+    it("its command is fable-replace in the edits' cwd, with each file the edits name", () => {
+        const payload = parseHookPayload(
+            SafeJSON.stringify({
+                hook_event_name: "PreToolUse",
+                tool_name: "mcp__genesis-tools__genesis_replace",
+                session_id: "s1",
+                tool_use_id: "t1",
+                cwd: "/work/session",
+                tool_input: {
+                    cwd: "/work/repo",
+                    edits: [
+                        { file: "src/a.ts", ops: [] },
+                        { file: "src/b.ts", renameTo: "src/c.ts" },
+                    ],
+                    renameModule: { file: "src/Foo.ts", symbol: "Foo", to: "Bar", roots: ["src"] },
+                },
+            })
+        );
+
+        expect(payload?.command).toBe(
+            "'fable-replace' '--cwd' '/work/repo' 'src/a.ts' 'src/b.ts' 'src/c.ts' 'src/Foo.ts'"
+        );
     });
 });

@@ -579,6 +579,34 @@ test("a shell block's file of 20 lines draws whole, with no line button", async 
     await ui.unmount();
 });
 
+test("a genesis_replace MCP call draws its diff like a Bash call, and its read-only find tool draws none", async ($, on) => {
+    engine(on, { [NOTE_PATH]: longNote(20) });
+    const replaceCall = { ...CALL, tool: "mcp__genesis-tools__genesis_replace", input: { cwd: "/repo", edits: [] } };
+    const findCall = { ...CALL, tool: "mcp__genesis-tools__genesis_replace_find", input: { cwd: "/repo" } };
+
+    const drawn = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolGroup",
+        props: { ...GROUP, calls: [replaceCall] },
+        requestId: "group-30",
+    });
+
+    expect((await codeSources(drawn)).map(diffLines)).toEqual([20]);
+    await drawn.unmount();
+
+    const none = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolGroup",
+        props: { ...GROUP, calls: [findCall] },
+        requestId: "group-31",
+    });
+
+    expect(await codeSources(none)).toEqual([]);
+    await none.unmount();
+});
+
 test("a code-mode script's shell call folds and draws like a Bash call, and its row sets the mark the announce could not", async ($, on) => {
     // Claude Code adds a REPL script's calls to the transcript as tool calls of their own (`repl_<uuid>`), so the
     // diff hook may leave their diffs to this mod once a row proved it (a project session, 2026-11-25: a fable-replace run

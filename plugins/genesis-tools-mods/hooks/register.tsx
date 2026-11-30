@@ -1300,6 +1300,14 @@ function topRow(ui: ElementTable, git: RenderElement | null, chips: readonly Ren
     );
 }
 
+/**
+ * A call whose diff the hook leaves to this mod: a shell call, or the genesis_replace MCP tool (the fable-replace door
+ * a session calls directly or from a code-mode script), never its read-only `genesis_replace_find`.
+ */
+export function drawsCallDiff(tool: string): boolean {
+    return tool === "Bash" || /(?:^|__|\.)genesis_replace$/.test(tool);
+}
+
 async function withGroupDiffs(
     $: EngineInterface,
     props: {
@@ -1315,7 +1323,9 @@ async function withGroupDiffs(
     }
 
     const calls = props.calls.flatMap((call) =>
-        call.tool === "Bash" && !call.isRunning && call.tool_use_id ? [{ id: call.tool_use_id, input: call.input }] : []
+        drawsCallDiff(call.tool) && !call.isRunning && call.tool_use_id
+            ? [{ id: call.tool_use_id, input: call.input }]
+            : []
     );
     const diffs = await fullDiffs($, calls);
 
@@ -1332,7 +1342,7 @@ async function withCallDiffs(
     ui: ElementTable,
     drawn: RenderElement
 ): Promise<RenderElement> {
-    if (props.tool !== "Bash" || props.isRunning) {
+    if (!drawsCallDiff(props.tool) || props.isRunning) {
         return drawn;
     }
 

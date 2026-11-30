@@ -4,7 +4,7 @@ import { diffFor, loadHooksConfig, megabytes } from "../lib/hooks/config";
 import { capturePre, captureStart } from "../lib/hooks/diff/capture";
 import { gitReads, prepareStatus, type StatusCall, statusEligible } from "../lib/hooks/diff/status/prepare";
 import { logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
-import { isTerminalTool, normalizeEvent, parseHookPayload } from "../lib/hooks/payload";
+import { isDiffedTool, normalizeEvent, parseHookPayload } from "../lib/hooks/payload";
 
 if (env.agents.areHooksDisabled()) {
     process.exit(0);
@@ -17,7 +17,7 @@ setMaxLogBytes(megabytes(config.maxLogMB));
 
 const payload = parseHookPayload(await Bun.stdin.text());
 
-if (!payload || normalizeEvent(payload.event) !== "pretooluse" || !isTerminalTool(payload.tool)) {
+if (!payload || normalizeEvent(payload.event) !== "pretooluse" || !isDiffedTool(payload.tool)) {
     process.exit(0);
 }
 

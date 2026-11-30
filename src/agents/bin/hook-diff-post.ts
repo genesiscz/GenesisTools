@@ -17,8 +17,8 @@ import { sweepAbandonedCaptures } from "../lib/hooks/gc";
 import { logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
 import {
     HARNESS_HOOK_FACTS,
+    isDiffedTool,
     isHarnessName,
-    isTerminalTool,
     normalizeEvent,
     parseHookPayload,
 } from "../lib/hooks/payload";
@@ -49,7 +49,7 @@ if (fileToolSource(payload.tool)) {
     process.exit(0);
 }
 
-if (!isTerminalTool(payload.tool)) {
+if (!isDiffedTool(payload.tool)) {
     process.exit(0);
 }
 

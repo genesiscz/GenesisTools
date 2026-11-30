@@ -65,6 +65,9 @@ export interface HookFeatures {
 
 type Script = (name: string) => string;
 
+/** The replace MCP tool as Claude names it: its edits get a diff like a shell call that runs fable-replace. */
+const REPLACE_TOOL_MATCHER = "mcp__genesis-tools__genesis_replace";
+
 /**
  * Every entry an installer can write, one per kind, in the order they land in `settings.json`. A feature names the
  * kinds it needs (`HookConfigSection.entries`); a kind several features need (the Stop entry) is written once.
@@ -87,7 +90,10 @@ const HOOK_ENTRIES: { readonly [Kind in HookEntryKind]: (script: Script) => { ev
     "bash-pre": (script) => [
         {
             event: "PreToolUse",
-            entry: { matcher: "Bash", hooks: [{ type: "command", command: script("hook-pre.ts"), timeout: 15 }] },
+            entry: {
+                matcher: `Bash|${REPLACE_TOOL_MATCHER}`,
+                hooks: [{ type: "command", command: script("hook-pre.ts"), timeout: 15 }],
+            },
         },
     ],
     // Bash for the diff; the file tools only for the session change log.
@@ -95,7 +101,7 @@ const HOOK_ENTRIES: { readonly [Kind in HookEntryKind]: (script: Script) => { ev
         {
             event: "PostToolUse",
             entry: {
-                matcher: "Bash|Edit|MultiEdit|Write",
+                matcher: `Bash|Edit|MultiEdit|Write|${REPLACE_TOOL_MATCHER}`,
                 hooks: [{ type: "command", command: script("hook-diff-post.ts"), timeout: 15 }],
             },
         },
