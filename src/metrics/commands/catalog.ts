@@ -116,6 +116,12 @@ async function list(flags: JsonFlag): Promise<void> {
 
     const where = state.source === "service" ? "from the running service" : "from the store file";
     printCatalog(state.catalog, `${where} · ${backlog} spool bytes not taken in yet`);
+
+    if (backlog > 0 && state.source !== "service") {
+        out.printlnErr(
+            `The store lacks ${(backlog / 1_048_576).toFixed(1)} MB of events that wait in the spool: the counts above are old. Any \`tools metrics query\` takes them in first.`
+        );
+    }
 }
 
 async function status(flags: JsonFlag): Promise<void> {
