@@ -118,10 +118,13 @@ describe("the questions feature", () => {
         const question = "bun '/dist/src/agents/bin/hook-question.ts'";
 
         expect(on.added).toEqual(expect.arrayContaining(["Notification", "UserPromptSubmit"]));
-        expect(after.hooks?.PreToolUse?.map((entry) => entry.matcher)).toEqual(["Bash", QUESTION_TOOL_MATCHER]);
+        expect(after.hooks?.PreToolUse?.map((entry) => entry.matcher)).toEqual([
+            "Bash|mcp__genesis-tools__genesis_replace",
+            QUESTION_TOOL_MATCHER,
+        ]);
         expect(after.hooks?.PreToolUse?.[1]?.hooks[0]?.command).toBe(question);
         expect(after.hooks?.PostToolUse?.map((entry) => entry.matcher ?? null)).toEqual([
-            "Bash|Edit|MultiEdit|Write",
+            "Bash|Edit|MultiEdit|Write|mcp__genesis-tools__genesis_replace",
             null,
         ]);
         expect(after.hooks?.Notification?.map((entry) => entry.matcher ?? null)).toEqual([null, "permission_prompt"]);
@@ -134,7 +137,9 @@ describe("the questions feature", () => {
         const plain = readSettings(path);
 
         expect(off.removed).toEqual(expect.arrayContaining(["Notification", "UserPromptSubmit"]));
-        expect(plain.hooks?.PreToolUse?.map((entry) => entry.matcher)).toEqual(["Bash"]);
+        expect(plain.hooks?.PreToolUse?.map((entry) => entry.matcher)).toEqual([
+            "Bash|mcp__genesis-tools__genesis_replace",
+        ]);
         expect(plain.hooks?.Notification).toEqual([{ hooks: [{ type: "command", command: "/theirs.sh" }] }]);
         expect(SafeJSON.stringify(plain)).not.toContain("hook-question.ts");
 
