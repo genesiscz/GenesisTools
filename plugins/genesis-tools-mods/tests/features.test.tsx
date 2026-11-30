@@ -1564,6 +1564,47 @@ test("genesis probe: a run past its deadline backs off and keeps the last answer
     forgetGenesisProbe();
 });
 
+test("genesis probe: a second session reads the first session's answer and runs no probe of its own", async () => {
+    forgetGenesisProbe();
+    let calls = 0;
+    const files = new Map<string, string>();
+    const json = JSON.stringify({ router: { linkHost: "links.example.test" }, links: { md: { opens: true } } });
+    const host: Host = {
+        ...checkoutHost(),
+        env: async (name) => (name === "HOME" ? "/home/test" : undefined),
+        read: async (path) => {
+            const text = files.get(path);
+
+            if (text === undefined) {
+                throw new Error(`ENOENT: ${path}`);
+            }
+
+            return text;
+        },
+        write: async (path, text) => {
+            files.set(path, text);
+        },
+        async run() {
+            calls += 1;
+            return { exitCode: 0, stdout: json, stderr: "", isStdoutTruncated: false, isStderrTruncated: false };
+        },
+    };
+
+    expect((await genesisProbe(host)).opens.md).toBe(true);
+    expect(calls).toBe(1);
+    // Another session starts with nothing remembered: it reads the shared answer.
+    forgetGenesisProbe();
+    expect((await genesisProbe(host)).opens.md).toBe(true);
+    expect(calls).toBe(1);
+    // Past 30 minutes the shared answer is old, and the probe runs again.
+    forgetGenesisProbe();
+    genesisProbeClock.now = () => Date.now() + 31 * 60_000;
+    expect((await genesisProbe(host)).opens.md).toBe(true);
+    expect(calls).toBe(2);
+    genesisProbeClock.now = () => Date.now();
+    forgetGenesisProbe();
+});
+
 test("live times: the text, and when it next changes", async () => {
     const now = 1_000_000;
 

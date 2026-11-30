@@ -9,7 +9,7 @@
 // render: the engine aborts a render hook's process when a newer render replaces it, and on 2026-10-23 that left
 // every session believing no link kind opened. Every link this plugin writes is built here, from the probe's link
 // host, and only for a kind that opens; any other file asks for one and gets undefined when it would be dead.
-import { type Host, jsonOf } from "./shared";
+import { agentsDir, type Host, jsonOf, readJsonFile } from "./shared";
 
 export const LINK_KINDS = ["md", "finder", "hub", "claude-find"] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
@@ -99,8 +99,73 @@ async function runProbe(host: Host): Promise<GenesisProbe | "aborted" | "timeout
     }
 }
 
+/** `<agents>/mods-state/genesis-probe.json`: the last answer of any session, so each session does not run its own. */
+async function sharedProbeFile(host: Host): Promise<string | undefined> {
+    const dir = await agentsDir(host);
+
+    return dir ? `${dir}/mods-state/genesis-probe.json` : undefined;
+}
+
+/**
+ * Another session's answer younger than `MAX_AGE_MS`. Measured 2026-11-24 and 25: 3,652 probe runs from 63 sessions,
+ * each on its own 30-minute timer, for one answer that changes only when the app or the router config changes.
+ */
+async function sharedProbe(host: Host): Promise<{ at: number; value: GenesisProbe } | undefined> {
+    const file = await sharedProbeFile(host);
+    const saved = file ? await readJsonFile(host, file).catch(() => undefined) : undefined;
+
+    if (!isRecord(saved) || typeof saved.at !== "number" || genesisProbeClock.now() - saved.at >= MAX_AGE_MS) {
+        return undefined;
+    }
+
+    const value = saved.value;
+
+    if (!isRecord(value) || typeof value.tools !== "boolean" || !isRecord(value.opens)) {
+        return undefined;
+    }
+
+    const opens = value.opens;
+    const linkHost = typeof value.linkHost === "string" ? value.linkHost : null;
+
+    return {
+        at: saved.at,
+        value: {
+            tools: value.tools,
+            linkHost,
+            opens: {
+                md: opens.md === true,
+                finder: opens.finder === true,
+                hub: opens.hub === true,
+                "claude-find": opens["claude-find"] === true,
+            },
+        },
+    };
+}
+
+async function sharedOrRun(
+    host: Host
+): Promise<GenesisProbe | "aborted" | "timeout" | { shared: GenesisProbe; at: number }> {
+    const shared = await sharedProbe(host);
+
+    if (shared) {
+        return { shared: shared.value, at: shared.at };
+    }
+
+    const value = await runProbe(host);
+
+    if (value !== "aborted" && value !== "timeout") {
+        const file = await sharedProbeFile(host);
+
+        if (file) {
+            await host.write(file, JSON.stringify({ at: genesisProbeClock.now(), value })).catch(() => undefined);
+        }
+    }
+
+    return value;
+}
+
 function probeWith(host: Host): Promise<GenesisProbe> {
-    pending ??= runProbe(host).then((value) => {
+    pending ??= sharedOrRun(host).then((value) => {
         pending = undefined;
 
         if (value === "aborted") {
@@ -115,6 +180,12 @@ function probeWith(host: Host): Promise<GenesisProbe> {
         }
 
         backoff = undefined;
+
+        if ("shared" in value) {
+            held = { at: value.at, value: value.shared };
+            return value.shared;
+        }
+
         held = { at: genesisProbeClock.now(), value };
         return value;
     });
