@@ -53,6 +53,7 @@ export const STATUS_METRIC_DIMS = [
     "harness",
     "root",
     "linked",
+    "slot",
 ] as const;
 
 const MAX_RECORDED_DIFFERENCES = 50;
@@ -97,6 +98,14 @@ function isDeletion(entry: StatusEntry): boolean {
 /** A tracked entry: what the hook captures and diffs. An untracked or ignored path is "other". */
 function isTracked(entry: StatusEntry): boolean {
     return entry.kind === "changed" || entry.kind === "renamed" || entry.kind === "unmerged";
+}
+
+/**
+ * The key two views are matched by. A path can be in a view twice, once tracked and once not: `git rm --cached` of a
+ * file that stays on disk prints "D." and "??" for it. Keyed by path alone, the second hid the first.
+ */
+function entryKey(entry: StatusEntry): string {
+    return `${isTracked(entry) ? "tracked" : "other"}\0${entry.path}`;
 }
 
 /**
@@ -147,8 +156,8 @@ export function compareToReference(options: {
         options.need === "deletions" ? entries.filter(isDeletion) : [...entries];
     const reference = keep(options.reference.entries);
     const got = keep(options.got.entries);
-    const gotByPath = new Map(got.map((entry) => [entry.path, entry]));
-    const referenceByPath = new Map(reference.map((entry) => [entry.path, entry]));
+    const gotByKey = new Map(got.map((entry) => [entryKey(entry), entry]));
+    const referenceByKey = new Map(reference.map((entry) => [entryKey(entry), entry]));
     const differences: ParityDifference[] = [];
     let missingTracked = false;
     let missingOther = false;
@@ -156,7 +165,7 @@ export function compareToReference(options: {
     let changedLetters = false;
 
     for (const entry of reference) {
-        const other = gotByPath.get(entry.path);
+        const other = gotByKey.get(entryKey(entry));
 
         if (!other) {
             differences.push({ path: entry.path, reference: letters(entry), got: null });
@@ -169,7 +178,7 @@ export function compareToReference(options: {
     }
 
     for (const entry of got) {
-        if (!referenceByPath.has(entry.path)) {
+        if (!referenceByKey.has(entryKey(entry))) {
             differences.push({ path: entry.path, reference: null, got: letters(entry) });
             extra = true;
         }
@@ -187,7 +196,7 @@ export function compareToReference(options: {
               ? "letters"
               : headDiffers
                 ? "head"
-                : reference.map((entry) => entry.path).join("\0") !== got.map((entry) => entry.path).join("\0")
+                : reference.map(entryKey).join("\0") !== got.map(entryKey).join("\0")
                   ? "order"
                   : "same";
 
@@ -230,6 +239,8 @@ export function recordArm(options: {
     answer: StatusAnswer;
     parity: Parity | null;
     linked: boolean;
+    /** The arm's place in this boundary's order of reads (0 = first), null when it ran alone. */
+    slot: number | null;
 }): void {
     const { recorder, call, request, arm, answer, parity } = options;
     const dims = {
@@ -246,6 +257,7 @@ export function recordArm(options: {
         harness: call.harness,
         root: rootHash(request.root),
         linked: options.linked,
+        slot: options.slot,
     };
     const context = {
         entries: answer.state === "ok" ? answer.view.entries.length : null,

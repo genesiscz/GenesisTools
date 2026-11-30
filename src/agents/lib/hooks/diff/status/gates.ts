@@ -4,7 +4,9 @@ import { HARNESS_NAMES } from "../../config";
 import { PARITY_CLASSES, type ParityClass, type ParityDifference, STATUS_METRICS } from "./shadow";
 import { STATUS_MODE_IDS, type StatusModeId, type StatusPhase } from "./types";
 
+/** The cost of the answered observations only; skips and fallbacks are counted in `reasons`. */
 export interface PhaseCost {
+    /** Answered observations of this phase. */
     observations: number;
     cpuMs: { p50: number; p90: number };
     wallMs: { p50: number; p90: number; p99: number };
@@ -270,7 +272,12 @@ function observationOf(row: MetricEventRow): Observation | null {
     };
 }
 
+/** Only an answered read has a cost to compare: a budget skip records 0 ms and a refused read a fraction of one. */
 function wallKey(dims: MetricEventRow["dims"]): string | null {
+    if (dims.outcome !== "answered") {
+        return null;
+    }
+
     const arm = text(dims.arm);
     const phase = text(dims.phase);
     return arm && phase ? `${arm}\0${phase}` : null;
@@ -342,8 +349,9 @@ function armReport(arm: string, observations: readonly Observation[], walls: Map
         unexplained += observation.cause === null ? 1 : 0;
     }
 
+    const answeredOnes = observations.filter((observation) => observation.outcome === "answered");
     const phaseCost = (phase: StatusPhase): PhaseCost => {
-        const own = observations.filter((observation) => observation.phase === phase);
+        const own = answeredOnes.filter((observation) => observation.phase === phase);
         const cpu = spread(own.map((observation) => observation.cpuMs));
         return {
             observations: own.length,
@@ -351,7 +359,7 @@ function armReport(arm: string, observations: readonly Observation[], walls: Map
             wallMs: spread(walls.get(`${arm}\0${phase}`) ?? []),
         };
     };
-    const cpu = spread(observations.map((observation) => observation.cpuMs));
+    const cpu = spread(answeredOnes.map((observation) => observation.cpuMs));
 
     return {
         arm,

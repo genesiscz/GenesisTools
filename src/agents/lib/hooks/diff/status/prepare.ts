@@ -143,6 +143,21 @@ function sampled(call: StatusCall, every: number): boolean {
     return createHash("sha256").update(call.toolUseId).digest().readUInt32BE(0) % every === 0;
 }
 
+/** A number per boundary and root, from other hash bits than `sampled` uses, so the rotation does not follow the sampling. */
+function rotationOf(call: StatusCall, phase: StatusPhase, root: string): number {
+    return createHash("sha256").update(`${call.toolUseId}\0${phase}\0${root}`).digest().readUInt32BE(4);
+}
+
+/** The arms starting at `offset` (modulo their count), the ones before it moved to the end. */
+export function rotated<T>(items: readonly T[], offset: number): T[] {
+    if (items.length === 0) {
+        return [];
+    }
+
+    const start = offset % items.length;
+    return [...items.slice(start), ...items.slice(0, start)];
+}
+
 function isLinked(root: string): boolean {
     return statSync(join(root, ".git"), { throwIfNoEntry: false })?.isFile() ?? false;
 }
@@ -216,7 +231,8 @@ async function defaultRecorder(): Promise<MetricsRecorder> {
  *
  * Otherwise each root is asked of the active arm (with the arm's mark from pre at post); a post boundary whose
  * active arm left no slot in pre answers `unavailable` with `no-mark`, so a call that began on Git ends on Git. One call
- * in `shadow.every` also reads the reference and starts shadow arms while the admission budget allows it.
+ * in `shadow.every` also reads the reference and starts shadow arms while the admission budget allows it. Those reads
+ * run one at a time in an order rotated per boundary and root (the `slot` dim), and are judged after the last one.
  * An admitted arm and its confirmation reads retain their own deadlines and may finish after that budget.
  */
 export async function prepareStatus(options: {
@@ -263,7 +279,6 @@ export async function prepareStatus(options: {
             mark: marksIn[arm.id]?.[entry.root] || null,
         });
         const linked = isLinked(entry.root);
-        let referenceAnswer: StatusAnswer | null = null;
 
         const keepMark = (arm: StatusArm, answer: StatusAnswer) => {
             const slots = marksOut[arm.id] ?? {};
@@ -271,22 +286,53 @@ export async function prepareStatus(options: {
             slots[entry.root] = answer.state === "ok" ? (answer.mark ?? "") : null;
         };
 
+        const observeActive = async (): Promise<StatusAnswer> => {
+            if (phase === "post" && (marksIn[active.id]?.[entry.root] ?? null) === null) {
+                return { state: "unavailable", reason: "no-mark", cost: NO_COST };
+            }
+
+            return observeSafely(active, requestFor(active));
+        };
+
+        // A sampled boundary reads every arm one after another, never two at once, in an order rotated per call:
+        // a fixed order lets the first read warm the caches for the later ones and leaves the budget to cut the last.
+        const answers = new Map<string, { answer: StatusAnswer; slot: number }>();
+
         if (shadowing) {
-            referenceAnswer = await observeSafely(reference, requestFor(reference));
+            const measured = [reference, ...(active.id === reference.id ? [] : [active]), ...shadow];
+
+            for (const [slot, arm] of rotated(measured, rotationOf(call, phase, entry.root)).entries()) {
+                let answer: StatusAnswer;
+
+                if (arm.id === reference.id) {
+                    answer = await observeSafely(reference, requestFor(reference));
+                } else if (arm.id === active.id) {
+                    answer = await observeActive();
+                } else if (performance.now() - started > config.shadow.budgetMs) {
+                    answer = { state: "unavailable", reason: "budget", cost: NO_COST };
+                } else {
+                    answer = await observeSafely(arm, requestFor(arm));
+                }
+
+                answers.set(arm.id, { answer, slot });
+            }
         }
 
-        let activeAnswer: StatusAnswer;
-
-        if (active.id === reference.id) {
-            activeAnswer = referenceAnswer ?? (await observeSafely(active, requestFor(active)));
-        } else if (phase === "post" && (marksIn[active.id]?.[entry.root] ?? null) === null) {
-            activeAnswer = { state: "unavailable", reason: "no-mark", cost: NO_COST };
-        } else {
-            activeAnswer = await observeSafely(active, requestFor(active));
-        }
+        const referenceAnswer = answers.get(reference.id)?.answer ?? null;
+        const activeAnswer =
+            answers.get(active.id)?.answer ??
+            (active.id === reference.id ? await observeSafely(active, requestFor(active)) : await observeActive());
 
         if (active.id !== reference.id) {
             keepMark(active, activeAnswer);
+        }
+
+        for (const arm of shadow) {
+            const measured = answers.get(arm.id);
+
+            if (measured) {
+                keepMark(arm, measured.answer);
+            }
         }
 
         if (activeAnswer.state === "ok") {
@@ -299,6 +345,7 @@ export async function prepareStatus(options: {
             continue;
         }
 
+        const slotOf = (arm: StatusArm) => answers.get(arm.id)?.slot ?? null;
         const referenceView = referenceAnswer.state === "ok" ? referenceAnswer.view : null;
         recordArm({
             recorder,
@@ -309,8 +356,10 @@ export async function prepareStatus(options: {
             answer: referenceAnswer,
             parity: null,
             linked,
+            slot: slotOf(reference),
         });
 
+        // Judged after every arm was read, so a confirmation read never runs between two measured reads.
         const judge = async (arm: StatusArm, answer: StatusAnswer, role: "active" | "shadow") => {
             const parity = referenceView
                 ? await confirmedParity({
@@ -322,7 +371,17 @@ export async function prepareStatus(options: {
                       compare: compareToReference,
                   })
                 : null;
-            recordArm({ recorder, call, request: requestFor(arm), arm, role, answer, parity, linked });
+            recordArm({
+                recorder,
+                call,
+                request: requestFor(arm),
+                arm,
+                role,
+                answer,
+                parity,
+                linked,
+                slot: slotOf(arm),
+            });
         };
 
         if (active.id !== reference.id) {
@@ -330,12 +389,11 @@ export async function prepareStatus(options: {
         }
 
         for (const arm of shadow) {
-            const overBudget = performance.now() - started > config.shadow.budgetMs;
-            const answer: StatusAnswer = overBudget
-                ? { state: "unavailable", reason: "budget", cost: NO_COST }
-                : await observeSafely(arm, requestFor(arm));
-            keepMark(arm, answer);
-            await judge(arm, answer, "shadow");
+            const measured = answers.get(arm.id);
+
+            if (measured) {
+                await judge(arm, measured.answer, "shadow");
+            }
         }
     }
 

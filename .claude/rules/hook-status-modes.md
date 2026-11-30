@@ -41,6 +41,10 @@ on each Bash call: build in a linked worktree, never leave the main checkout hal
   test or a benchmark writes a sandbox `hooks.json` under its own `GENESIS_TOOLS_HOME`.
 - **An active mode other than `git` still reads the reference on a sampled call** (`shadow.every`), so it saves CPU
   only on the calls that are not sampled.
+- **A fair shadow.** A sampled boundary reads the reference and every arm one at a time, in an order rotated per call
+  and root (`slot` dim), and judges parity only after the last read, so no arm always runs on caches another warmed
+  and the budget does not always cut the same arm. An arm's `cpu_ms` is the CPU its answer cost in every process
+  (the git child, or the hook plus the service). Compare cost on `outcome=answered` only: a budget skip records 0 ms.
 - **The benchmark.** `bun scripts/benchmarks/hooks/status-ab.ts --modes --runs 15` runs one arm per mode and driver
   on this checkout with its own service and a private Watchman daemon, and prints hook CPU, daemon CPU and spawns per
   arm and shape; `renderedFiles` must be equal across arms. `bun scripts/benchmarks/hooks/watch-driver-probe.ts

@@ -29,7 +29,7 @@ import { buildStatusReport, gateRows, reportFromEvents } from "./gates";
 import { gitMode } from "./git";
 import { armsFor, STATUS_MODES } from "./modes";
 import { narrowGitMode } from "./narrow-git";
-import { gitReads, prepareStatus, statusEligible } from "./prepare";
+import { gitReads, prepareStatus, rotated, statusEligible } from "./prepare";
 import { compareToReference, PARITY_CLASSES } from "./shadow";
 import { snapshotArm } from "./snapshot";
 import { type StatusArm, unbuiltArm } from "./types";
@@ -248,6 +248,60 @@ describe("the status seam", () => {
         expect(shadow?.dims.reason).toBe("budget");
     });
 
+    it("a sampled boundary reads the arms one at a time, in an order rotated per call, and records each slot", async () => {
+        const reads: string[] = [];
+        let running = 0;
+        let overlapped = false;
+        const fixed = (id: string): StatusArm => ({
+            id,
+            mode: "narrow-git",
+            observe: async () => {
+                running += 1;
+                overlapped ||= running > 1;
+                reads.push(id);
+                await Bun.sleep(1);
+                running -= 1;
+                return {
+                    state: "ok",
+                    view: { head: null, entries: [] },
+                    mark: null,
+                    source: "fixture",
+                    cost: { cpuMs: 1, wallMs: 1, gitSpawns: 0, serviceCpuMs: null, fullStatus: false },
+                };
+            },
+        });
+        const reference = { ...fixed("git"), mode: "git" as const };
+        const shadow = [fixed("a"), fixed("b")];
+        const firsts = new Set<string>();
+        const recorder = memoryRecorder();
+
+        for (let index = 0; index < 12; index++) {
+            reads.length = 0;
+            await prepareStatus({
+                phase: "pre",
+                roots: [{ root: repo.dir, head: null }],
+                need: "all",
+                call: { ...call, toolUseId: `toolu_rotate_${index}` },
+                config: statusConfig((config) => {
+                    config.shadow.modes = ["narrow-git"];
+                }),
+                recorder,
+                arms: { active: reference, reference, shadow },
+            });
+            expect([...reads].sort()).toEqual(["a", "b", "git"]);
+            firsts.add(reads[0]);
+        }
+
+        expect(overlapped).toBe(false);
+        expect([...firsts].sort()).toEqual(["a", "b", "git"]);
+        const slots = recorder.events
+            .filter((event) => event.metric === "hook.status.cpu_ms")
+            .map((event) => event.dims.slot);
+        expect(new Set(slots)).toEqual(new Set([0, 1, 2]));
+        expect(rotated(["x", "y", "z"], 4)).toEqual(["y", "z", "x"]);
+        expect(rotated([], 3)).toEqual([]);
+    });
+
     it("armsFor turns config into arms through the table only", async () => {
         const arms = await armsFor(
             statusConfig((config) => {
@@ -302,6 +356,23 @@ describe("parity and eligibility", () => {
             }).parity
         ).toBe("same");
         expect(PARITY_CLASSES).toContain("unconfirmed");
+    });
+
+    it("a path that is both deleted in the index and untracked on disk is matched entry by entry", () => {
+        const deleted = { kind: "changed" as const, path: "AGENTS.md", index: "D", worktree: "." };
+        const untracked = { kind: "untracked" as const, path: "AGENTS.md", index: "?", worktree: "?" };
+        const reference = { head: "a", entries: [deleted, untracked] };
+        expect(compareToReference({ need: "all", phase: "pre", reference, got: reference }).parity).toBe("same");
+        const lost = compareToReference({
+            need: "all",
+            phase: "pre",
+            reference,
+            got: { head: "a", entries: [untracked] },
+        });
+        expect([lost.parity, lost.differences]).toEqual([
+            "missing-dirty",
+            [{ path: "AGENTS.md", reference: "D.", got: null }],
+        ]);
     });
 
     it("a background job, a detached writer and a test process use Git only", () => {
@@ -444,6 +515,12 @@ describe("the snapshot mode", () => {
             }
 
             expect(answer.state).toBe("ok");
+
+            // The hook's CPU for the call plus the service's, never the 0 it recorded before.
+            if (answer.state === "ok") {
+                expect(answer.cost.serviceCpuMs).not.toBeNull();
+                expect(answer.cost.cpuMs).toBeGreaterThan(answer.cost.serviceCpuMs ?? 0);
+            }
         }
 
         const snapshotCall = { ...call, toolUseId: "toolu_snapshot_1" };
@@ -575,6 +652,35 @@ describe("the report and the gates", () => {
         });
         const git = report.arms.find((row) => row.arm === "git");
         expect(git ? gateRows(git) : null).toEqual([]);
+    });
+
+    it("the cost spreads count answered reads only, not a budget skip at 0 ms", () => {
+        const wall = (value: number, outcome: string): MetricEventRow => ({
+            ...event({
+                arm: "narrow-git",
+                mode: "narrow-git",
+                phase: "pre",
+                need: "all",
+                parity: "same",
+                outcome,
+                call: "w",
+                at: 0,
+            }),
+            value,
+        });
+        const skipped = {
+            ...wall(0, "skipped"),
+            dims: { ...wall(0, "skipped").dims, parity: "none", reason: "budget" },
+        };
+        const report = reportFromEvents({
+            cpu: [wall(90, "answered"), wall(100, "answered"), skipped, skipped, skipped],
+            wall: [wall(90, "answered"), wall(100, "answered"), skipped, skipped, skipped],
+        });
+        const arm = report.arms.find((row) => row.arm === "narrow-git");
+        expect(arm?.skipped).toBe(3);
+        expect(arm?.cpuMs.p50).toBeGreaterThanOrEqual(90);
+        expect(arm?.wallMs.p50).toBeGreaterThanOrEqual(90);
+        expect(arm?.phases.pre.observations).toBe(2);
     });
 
     it("buildStatusReport pages the events newest first and drops the rows it saw twice", async () => {
