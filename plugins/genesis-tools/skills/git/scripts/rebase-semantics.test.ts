@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
+import type { Finding } from "./rebase-semantics/analyze";
+import { type Doc, type GateView, renderRows, renderText } from "./rebase-semantics/report";
 
 const SCRIPT = join(import.meta.dir, "rebase-semantics.ts");
 
@@ -28,6 +31,8 @@ interface FindingJson {
     path: string;
     movedTo: string[];
     sites: Array<{ path: string; line?: number }>;
+    prints: { O: string | null; B: string | null; T: string | null; R: string | null };
+    settledBy: string;
     causeLinks: string[];
     verdict: unknown;
     inheritedFrom: string | null;
@@ -39,7 +44,9 @@ interface DocJson {
     tree: string;
     findings: FindingJson[];
     groups: Array<{ id: string; class: string; findings: string[] }>;
-    gates: Array<{ id: string; paths: string[]; mandatory: boolean }>;
+    gates: Array<{ id: string; paths: string[]; mandatory: boolean; placeholder: boolean }>;
+    counts: { tier0: number; tier1: number; settled: number };
+    line: string;
     watch: string[];
     route: { take: string };
     blind: { unparsed: string[]; nameOnly: number };
@@ -137,6 +144,9 @@ const verifyArgs = (fx: Fx): string[] => [
     "result",
 ];
 const classes = (d: DocJson): string[] => d.findings.map((f) => `${f.class}:${f.path}`).sort();
+
+/** Lines merge-audit reports lost in the BASE_DROPPED fixture: the base's `return 2;` and both sides' `other = 1`. */
+const LINE_AUDIT_LOST = 2;
 
 const SRC = "export const a = 1;\nexport function f(): number {\n    return 2;\n}\n";
 
@@ -388,6 +398,32 @@ describe("3.B reverse lookups (plan)", () => {
         expect(d.blind.nameOnly).toBe(1);
     });
 
+    test("RELIED_ON name through an export list: each entry is its own name, also multi-line and renamed", async () => {
+        const fx = await build({
+            o: {
+                "src/lib.ts": "const a = 1;\nconst b = 2;\nexport { a, b };\n",
+                "src/multi.ts": "const c = 1;\nconst e = 2;\nexport {\n    c as d,\n    e,\n};\n",
+                "src/user.ts": 'import { a } from "./lib";\nexport const useA = () => a;\n',
+            },
+            t: {
+                "src/lib.ts": "const a = 1;\nconst b = 2;\nexport { a };\n",
+                "src/multi.ts": "const c = 1;\nconst e = 2;\nexport {\n    e,\n};\n",
+            },
+            b: {
+                "src/newBase.ts": 'import { b } from "./lib";\nexport const useB = () => b + 1;\n',
+                "src/newMulti.ts": 'import { d, e } from "./multi";\nexport const useD = () => d + e;\n',
+                "src/keepsA.ts": 'import { a } from "./lib";\nexport const useA2 = () => a + 2;\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON");
+
+        expect(rows.map((f) => `${f.tier} ${f.kind} ${f.unit} ${f.path}`).sort()).toEqual([
+            "1 name src/lib.ts#b src/newBase.ts",
+            "1 name src/multi.ts#d src/newMulti.ts",
+        ]);
+    });
+
     test("HOLLOW: the base keys on a name the branch stopped using everywhere but its declaring file; the twin is silent", async () => {
         const keys = 'export const KEY_X = "x";\nexport const local = KEY_X;\n';
         const use = (n: string) => `import { KEY_X } from "../lib/keys";\nexport const ${n} = KEY_X;\n`;
@@ -563,6 +599,8 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
 
         expect(before.exitCode).toBe(1);
         expect(before.gates.map((g) => g.id)).toEqual(["typecheck"]);
+        expect(before.gates[0]!.placeholder).toBe(true);
+        expect(before.line).toContain("gates are placeholders (no git.semantics config)");
         const file = await log(fx.repo);
         expect(
             (await run(fx.repo, ["ack", "gate:typecheck", "--exit", "0", "--tree", before.tree, "--log", file]))
@@ -596,6 +634,134 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
 
         expect((await run(fx2.repo, ["ack", row.id, "--verdict", "ok", "--why", "looks fine"])).exitCode).toBe(3);
         expect((await run(fx2.repo, ["ack", row.id, "--verdict", "ok", "--why", "m.ts:7 a comment"])).exitCode).toBe(0);
+    });
+
+    test("ack --verdict fixed on a tier 0 row is refused while the newest verify holds it with the same R print", async () => {
+        const fx = await build({
+            o: { "a.ts": SRC },
+            b: { "a.ts": `${SRC}// base\n` },
+            t: { "z.ts": SRC },
+            r: { "a.ts": SRC },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const revert = d.findings.find((f) => f.class === "REVERT")!;
+        const refused = await run(fx.repo, ["ack", revert.id, "--verdict", "fixed", "--why", "a.ts:1 restored"]);
+
+        expect(refused.exitCode).toBe(3);
+        expect(refused.stderr).toContain("a fix must change R");
+        expect(
+            (await run(fx.repo, ["ack", revert.id, "--verdict", "intended", "--why", "a.ts:1 dropped on purpose"]))
+                .exitCode
+        ).toBe(0);
+        expect((await doc(fx.repo, verifyArgs(fx))).verdict).not.toBe("FAIL");
+    });
+
+    test("the summary line and counts hold the open rows; a settled row moves to settled", async () => {
+        const fx = await adapted("// fix\n");
+        const before = await doc(fx.repo, verifyArgs(fx));
+        const row = before.findings.find((f) => f.class === "ADAPTED")!;
+        await run(fx.repo, ["ack", row.id, "--verdict", "ok", "--why", "m.ts:6 a comment"]);
+        const after = await doc(fx.repo, verifyArgs(fx));
+
+        expect(before.counts.tier1).toBe(1);
+        expect(before.line).toContain("open: tier 0 0, tier 1 1,");
+        expect(after.counts.tier1).toBe(0);
+        expect(after.counts.settled).toBe(before.counts.settled + 1);
+        expect(after.line).toContain("open: tier 0 0, tier 1 0,");
+        expect(after.line).toContain(`${after.counts.settled} settled`);
+    });
+
+    test("G0 and the typecheck are mandatory whatever the config says; a missing one is a printed placeholder", async () => {
+        const config = JSON.stringify({
+            git: { semantics: { gates: [{ id: "tc", cmd: "tsc --noEmit", sees: ["interface"] }] } },
+        });
+        const fx = await build({
+            o: { "a.ts": SRC, "genesis-tools.config.json": config },
+            b: { "a.ts": `${SRC}// base\n` },
+            t: { "x.test.ts": 'test("x", () => {});\n' },
+            r: {},
+        });
+        const first = await doc(fx.repo, verifyArgs(fx));
+        const file = await log(fx.repo);
+
+        expect(first.gates.map((g) => `${g.id} ${g.mandatory} ${g.placeholder} ${g.paths.join(",")}`)).toEqual([
+            "tests true true x.test.ts",
+            "tc true false ",
+        ]);
+        expect((await run(fx.repo, verifyArgs(fx))).stdout).toContain("placeholders: tests have no command");
+        await run(fx.repo, ["ack", "gate:tc", "--exit", "0", "--tree", first.tree, "--log", file]);
+
+        expect((await doc(fx.repo, verifyArgs(fx))).verdict).toBe("REVIEW");
+        await run(fx.repo, ["ack", "gate:tests", "--exit", "0", "--tree", first.tree, "--log", file]);
+
+        expect((await doc(fx.repo, verifyArgs(fx))).verdict).toBe("PASS");
+    });
+
+    test("GENERATED: the regenerate gate is mandatory; until it is green the merged file is an open group", async () => {
+        const config = JSON.stringify({ git: { semantics: { generated: { globs: ["gen/*.txt"] } } } });
+        const fx = await build({
+            o: { "gen/out.txt": "1\n2\n3\n4\n5\n", "genesis-tools.config.json": config },
+            b: { "gen/out.txt": "10\n2\n3\n4\n5\n" },
+            t: { "gen/out.txt": "1\n2\n3\n4\n50\n" },
+            r: {},
+        });
+        const plan = await doc(fx.repo, ["plan", "--base", "master", "--branch", "feat"]);
+
+        expect(plan.findings.filter((f) => f.class === "GENERATED").map((f) => f.tier)).toEqual([3]);
+        const first = await doc(fx.repo, verifyArgs(fx));
+        const regenerate = first.gates.find((g) => g.id === "regenerate")!;
+
+        expect(first.findings.filter((f) => f.class === "GENERATED").map((f) => f.tier)).toEqual([2]);
+        expect(first.groups.map((g) => g.class)).toEqual(["GENERATED"]);
+        expect([regenerate.mandatory, regenerate.placeholder]).toEqual([true, true]);
+        const file = await log(fx.repo);
+        await run(fx.repo, ["ack", "gate:typecheck", "--exit", "0", "--tree", first.tree, "--log", file]);
+
+        expect((await doc(fx.repo, verifyArgs(fx))).verdict).toBe("REVIEW");
+        await run(fx.repo, ["ack", "gate:regenerate", "--exit", "0", "--tree", first.tree, "--log", file]);
+
+        expect((await doc(fx.repo, verifyArgs(fx))).verdict).toBe("PASS");
+    });
+
+    test("3.B rows rank as gate-blind whatever gate covers the file", () => {
+        const finding = (id: string, cls: string, uses: number): Finding => ({
+            id,
+            tier: 1,
+            class: cls,
+            kind: null,
+            unit: `lib.ts#${id}`,
+            path: `${id}.ts`,
+            sites: [{ path: `${id}.ts`, line: 1 }],
+            prints: { O: null, B: null, T: null, R: null },
+            cause: null,
+            causeLinks: [],
+            movedTo: [],
+            successors: [],
+            settledBy: "read it",
+            inheritedFrom: null,
+            verdict: null,
+            group: null,
+            gateKind: "gone",
+            importProved: true,
+            uses,
+        });
+        const gate: GateView = {
+            id: "typecheck",
+            cmd: "tsc",
+            mandatory: true,
+            closes: ["uses", "relied"],
+            ran: null,
+            paths: [],
+            placeholder: false,
+        };
+        const d = {
+            findings: [finding("uses", "USES_CHANGED", 9), finding("relied", "RELIED_ON", 1)],
+            groups: [],
+            gates: [gate],
+        } as unknown as Doc;
+
+        expect(renderRows(d, 25)[0]).toContain(" RELIED_ON ");
+        expect(renderText({ ...d, line: "REVIEW" } as Doc, 25)).toContain("[ ] typecheck (mandatory): tsc");
     });
 
     test("a verdict holds while the R print matches and dies when it changes", async () => {
@@ -727,7 +893,7 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
             b: { "lib.ts": libB },
             t: {
                 "use.ts": 'import { f, g, h, k } from "./lib";\nexport const u = f(1) + g() + h(1) + k();\n',
-                "use.test.ts": 'import { f } from "./lib";\njest.mock("./lib");\ntest("u", () => f(1));\n',
+                "use.test.ts": 'import { f, g } from "./lib";\njest.mock("./lib");\ntest("u", () => f(1) + g());\n',
             },
         });
         const d = await doc(fx.repo, plan);
@@ -744,6 +910,103 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
         ]);
         expect(d.findings.filter((f) => f.class === "LYING_MOCK").map((f) => f.path)).toEqual(["use.test.ts"]);
         expect(d.findings.some((f) => f.class === "STALE_TEST" && f.path === "use.test.ts")).toBe(true);
+    });
+
+    test("a declaration and its export entry are matched by key and kind; an added optional member is a value change", async () => {
+        const lib =
+            "const X = 1;\nexport { X };\nexport function f(a: number): number {\n    return a;\n}\n" +
+            "export type P = { a: string };\ntype Props = { a: string };\nexport const C = ({ a }: Props) => a;\n" +
+            "export function r(a: number): number {\n    return a;\n}\n";
+        const libB = lib
+            .replace("const X = 1;", "const X = 2;")
+            .replace("f(a: number)", "f(a: number, b?: string)")
+            .replace("P = { a: string }", "P = { a: string; b?: number }")
+            .replace("type Props = { a: string };", "type Props = { a: string; b?: number };")
+            .replace("({ a }: Props)", "({ a, b }: Props)")
+            .replace("r(a: number)", "r(a: number, b: string)");
+        const fx = await build({
+            o: { "lib.ts": lib },
+            b: { "lib.ts": libB },
+            t: {
+                "use.ts":
+                    'import { C, f, P, r, X } from "./lib";\nexport const u: P = { a: String(X + f(1) + r(1)) + C };\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+        const uses = d.findings
+            .filter((f) => f.class === "USES_CHANGED")
+            .map((f) => `${f.tier} ${f.unit} ${f.kind}`)
+            .sort();
+
+        expect(uses).toEqual([
+            "1 lib.ts#r interface",
+            "2 lib.ts#C value",
+            "2 lib.ts#P value",
+            "2 lib.ts#X value",
+            "2 lib.ts#f value",
+        ]);
+    });
+
+    test("LYING_MOCK only when a lost name meets the factory or the code under test, or that code newly imports a name the factory lacks", async () => {
+        const lib =
+            "export function f(a: number): number {\n    return a;\n}\nexport function g(): number {\n    return 1;\n}\n" +
+            "export function n(): number {\n    return 2;\n}\n";
+        const libB = lib
+            .replace("f(a: number)", "f(a: number, c: string)")
+            .replace("export function g(): number {\n    return 1;\n}\n", "");
+        const svc = 'import { f } from "./lib";\nexport const s = () => f(1);\n';
+        const fx = await build({
+            o: { "lib.ts": lib, "svc.ts": svc, "code.ts": 'import { g } from "./lib";\nexport const c = () => g();\n' },
+            b: {
+                "lib.ts": libB,
+                "svc.ts": 'import { f, n } from "./lib";\nexport const s = () => f(1, "x") + n();\n',
+                "code.ts": "export const c = () => 1;\n",
+            },
+            t: {
+                "factory.test.ts":
+                    'jest.mock("./lib", () => ({ g: jest.fn(), f: jest.fn() }));\ntest("x", () => {});\n',
+                "missing.test.ts":
+                    'import { s } from "./svc";\njest.mock("./lib", () => ({ f: jest.fn() }));\ntest("s", () => s());\n',
+                "spread.test.ts":
+                    'import { s } from "./svc";\njest.mock("./lib", () => ({ ...jest.requireActual("./lib"), f: jest.fn() }));\ntest("s", () => s());\n',
+                "auto.test.ts": 'import { f } from "./lib";\njest.mock("./lib");\ntest("f", () => f(1));\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+        const mocks = d.findings.filter((f) => f.class === "LYING_MOCK");
+
+        expect(mocks.map((f) => `${f.kind} ${f.path}`).sort()).toEqual([
+            "base factory.test.ts",
+            "base missing.test.ts",
+        ]);
+        expect(mocks.find((f) => f.path === "factory.test.ts")!.settledBy).toContain("lost g, which the mock returns");
+        expect(mocks.find((f) => f.path === "missing.test.ts")!.settledBy).toContain(
+            "imports n, which the mock does not return"
+        );
+        const shown = await run(fx.repo, ["show", mocks[0]!.id]);
+
+        expect(shown.stdout).toContain("exports of lib.ts, base O->B:");
+        expect(shown.stdout).toContain("lost: g (gone)");
+        expect(shown.stdout).not.toContain("jest.mock");
+    });
+
+    test("LYING_MOCK on the branch's side: a base test whose factory returns a name the branch removed; its twin is STALE_TEST", async () => {
+        const svc = "export const a = () => 1;\nexport const b = () => 2;\n";
+        const fx = await build({
+            o: { "svc.ts": svc },
+            t: { "svc.ts": "export const a = () => 1;\n" },
+            b: {
+                "svc.test.ts": 'jest.mock("./svc", () => ({ a: jest.fn(), b: jest.fn() }));\ntest("x", () => {});\n',
+                "svcTwin.test.ts":
+                    'import { a } from "./svc";\njest.mock("./svc", () => ({ a: jest.fn() }));\ntest("a", () => a());\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+
+        expect(d.findings.filter((f) => f.class === "LYING_MOCK").map((f) => `${f.kind} ${f.path}`)).toEqual([
+            "branch svc.test.ts",
+        ]);
+        expect(d.findings.some((f) => f.class === "STALE_TEST" && f.path === "svcTwin.test.ts")).toBe(true);
     });
 
     test("BOTH: a unit both sides changed differently in a clean file is one tier 2 group", async () => {
@@ -775,9 +1038,15 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
         expect(d.findings.filter((f) => f.class === "BASE_DROPPED").map((f) => `${f.tier} ${f.unit}`)).toEqual([
             "1 c.ts#pick",
         ]);
-        const collision = d.findings.find((f) => f.class === "COLLISION") as unknown as { lineAudit: unknown };
+        const collision = d.findings.find((f) => f.class === "COLLISION") as unknown as {
+            lineAudit: "unavailable" | { lost: number; exact: boolean };
+        };
 
-        expect(collision.lineAudit).toBeDefined();
+        if (existsSync(join(homedir(), ".claude", "skills", "merge-audit", "scripts", "merge-audit.ts"))) {
+            expect(collision.lineAudit).toMatchObject({ lost: LINE_AUDIT_LOST, exact: false });
+        } else {
+            expect(collision.lineAudit).toBe("unavailable");
+        }
     });
 });
 

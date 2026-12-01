@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { basename, posix } from "node:path";
 
 export type Role = "source" | "test" | "mock" | "fixture" | "generated" | "manifest" | "lock";
@@ -24,6 +26,8 @@ export interface Unit {
     signature: string;
     start: number;
     end: number;
+    /** A list entry (`export { a as b }`) that re-exports a declaration of this file: the declaration's kind. */
+    declKind?: string;
 }
 
 export type Resolution = { kind: "file"; path: string } | { kind: "package"; name: string } | { kind: "missing" };
@@ -432,7 +436,7 @@ function skeletonUnits(blobFiles: string[]): Map<string, Unit[]> {
                 const path = byName.get(basename(f.file));
 
                 if (path) {
-                    result.set(path, unitsFromSymbols(doc.cols, f.symbols));
+                    result.set(path, untruncate(unitsFromSymbols(doc.cols, f.symbols), path));
                 }
             }
         } catch {
@@ -467,18 +471,138 @@ function bindingNames(pattern: string): string[] {
         .filter((n) => /^[\w$]+$/.test(n));
 }
 
+/**
+ * The skeleton cuts a long signature with "…". Rebuild it from the source: the declaration's text up
+ * to its body (`=>`, or a `{` that is not a type), or to its end for a type alias.
+ */
+export function fullSignature(signature: string, source: string): string {
+    const prefix = signature.slice(0, -1).replace(/\s+/g, " ").trim();
+    const src = source.replace(/\s+/g, " ").trim();
+
+    if (!src.startsWith(prefix)) {
+        return signature;
+    }
+
+    let depth = 0;
+    let quote = "";
+
+    for (let i = 0; i < src.length; i++) {
+        const c = src[i]!;
+
+        if (quote) {
+            quote = c === quote && src[i - 1] !== "\\" ? "" : quote;
+            continue;
+        }
+
+        if (c === "'" || c === '"' || c === "`") {
+            quote = c;
+        } else if (c === "(" || c === "[" || c === "<") {
+            depth++;
+        } else if ((c === ")" || c === "]" || (c === ">" && src[i - 1] !== "=")) && depth > 0) {
+            depth--;
+        } else if (i >= prefix.length && depth === 0 && (src.startsWith("=>", i) || c === ";")) {
+            return src.slice(0, i).trim();
+        } else if (c === "{") {
+            const before = src.slice(0, i).trimEnd();
+
+            if (i >= prefix.length && depth === 0 && !/[:=|&<,(]$/.test(before) && !/\btype\b/.test(src.slice(0, 12))) {
+                return before;
+            }
+
+            depth++;
+        } else if (c === "}" && depth > 0) {
+            depth--;
+        }
+    }
+
+    return src;
+}
+
+function untruncate(units: Unit[], blobFile: string): Unit[] {
+    if (!units.some((u) => u.signature.endsWith("…"))) {
+        return units;
+    }
+
+    const lines = readFileSync(blobFile, "utf8").split("\n");
+
+    for (const u of units) {
+        if (u.signature.endsWith("…")) {
+            u.signature = fullSignature(u.signature, lines.slice(u.start - 1, u.end).join("\n"));
+        }
+    }
+
+    return units;
+}
+
+interface ListEntry {
+    local: string;
+    exported: string;
+    from: string | null;
+}
+
+/** The entries of `export { a, b as c } [from "x"]` and `export * as ns from "x"`; null for any other row. */
+export function listEntries(signature: string): ListEntry[] | null {
+    const star = /^export\s+\*\s+as\s+([\w$]+)\s+from\s*(['"])([^'"]+)\2/.exec(signature);
+
+    if (star) {
+        return [{ local: "*", exported: star[1]!, from: star[3]! }];
+    }
+
+    const list = /^export\s+(?:type\s+)?\{([^}]*)\}\s*(?:from\s*(['"])([^'"]+)\2)?/.exec(signature);
+
+    if (!list) {
+        return null;
+    }
+
+    return list[1]!
+        .split(",")
+        .map((e) => e.trim().replace(/^type\s+/, ""))
+        .filter(Boolean)
+        .map((e) => {
+            const [local, exported] = e.split(/\s+as\s+/).map((x) => x.trim());
+
+            return { local: local!, exported: exported ?? local!, from: list[3] ?? null };
+        });
+}
+
+function shortHash(text: string): string {
+    return createHash("sha1").update(text).digest("hex").slice(0, 12);
+}
+
+/** One unit per list entry, pointing at the local declaration it re-exports (its print, signature and lines). */
+function entryUnits(row: Unit, entries: ListEntry[], top: Unit[]): Unit[] {
+    return entries.map((e) => {
+        const decls = e.from ? [] : top.filter((u) => u.name === e.local && u.kind !== "re-export");
+        const text = `export { ${e.local === e.exported ? e.local : `${e.local} as ${e.exported}`} }${e.from ? ` from "${e.from}"` : ""}`;
+        const unit: Unit = { ...row, key: e.exported, name: e.exported, signature: text, print: shortHash(text) };
+
+        if (decls.length > 0) {
+            unit.print = decls.length === 1 ? decls[0]!.print : shortHash(decls.map((d) => d.print).join(","));
+            unit.signature = decls.map((d) => d.signature).join("\n");
+            unit.start = Math.min(...decls.map((d) => d.start));
+            unit.end = Math.max(...decls.map((d) => d.end));
+            unit.declKind = decls[0]!.kind;
+        }
+
+        return unit;
+    });
+}
+
 function unitsFromSymbols(cols: string[], symbols: unknown[][]): Unit[] {
     const at = (row: unknown[], col: string): unknown => row[cols.indexOf(col)];
     const units: Unit[] = [];
     const parents: Array<{ key: string; kind: string; exported: boolean }> = [];
+    const lists: Array<{ unit: Unit; entries: ListEntry[] }> = [];
 
     for (const row of symbols) {
         const depth = Number(at(row, "depth"));
         const raw = String(at(row, "name") ?? "");
         const signature = String(at(row, "signature") ?? "");
+        const kind = String(at(row, "kind") ?? "");
         parents.length = depth;
         const parent = depth > 0 ? (parents[depth - 1] ?? null) : null;
         const exported = parent ? parent.exported : at(row, "exported") === true;
+        const entries = kind === "re-export" && depth === 0 ? listEntries(signature) : null;
         let names = [raw];
 
         if (raw.startsWith("{") || raw.startsWith("[")) {
@@ -487,14 +611,14 @@ function unitsFromSymbols(cols: string[], symbols: unknown[][]): Unit[] {
             names = [signature.startsWith("export default") ? "default" : raw || "<anonymous>"];
         }
 
-        for (const name of names) {
+        for (const name of entries ? [] : names) {
             const key = parent ? `${parent.key}.${name}` : name;
             units.push({
                 key,
                 name,
                 parent: parent?.key ?? null,
                 parentKind: parent?.kind ?? null,
-                kind: String(at(row, "kind") ?? ""),
+                kind,
                 exported,
                 print: String(at(row, "hash") ?? ""),
                 signature,
@@ -503,11 +627,44 @@ function unitsFromSymbols(cols: string[], symbols: unknown[][]): Unit[] {
             });
         }
 
+        if (entries) {
+            const unit: Unit = {
+                key: raw,
+                name: raw,
+                parent: null,
+                parentKind: null,
+                kind,
+                exported: true,
+                print: "",
+                signature,
+                start: Number(at(row, "startLine")),
+                end: Number(at(row, "endLine")),
+            };
+            lists.push({ unit, entries });
+        }
+
         parents[depth] = {
             key: parent ? `${parent.key}.${names[0]}` : names[0]!,
-            kind: String(at(row, "kind") ?? ""),
+            kind,
             exported,
         };
+    }
+
+    const top = units.filter((u) => !u.parent);
+
+    for (const { unit, entries } of lists) {
+        const split = entryUnits(unit, entries, top);
+        units.push(...split);
+
+        for (const e of entries) {
+            if (!e.from && e.local === e.exported) {
+                for (const m of units) {
+                    if (m.key.startsWith(`${e.local}.`)) {
+                        m.exported = true;
+                    }
+                }
+            }
+        }
     }
 
     return units;
@@ -581,28 +738,166 @@ const VALUE_KINDS = new Set(["const", "let", "var", "field", "property", "enum-m
 
 export type ChangeKind = "gone" | "renamed" | "interface" | "value" | "body";
 
+/**
+ * The unit of the other side that `before` is: the same key AND kind (a declaration and the
+ * `export { X }` entry that re-exports it share a key). Without one, an exported unit matches only
+ * an exported unit of that key.
+ */
+export function matchUnit(before: Unit, after: Unit[]): Unit | undefined {
+    const same = after.filter((u) => u.key === before.key);
+
+    return same.find((u) => u.kind === before.kind) ?? (before.exported ? same.find((u) => u.exported) : same[0]);
+}
+
+function bracketStack(text: string): string[] {
+    const stack: string[] = [];
+    const close: Record<string, string> = { ")": "(", "}": "{", "]": "[", ">": "<" };
+
+    for (const ch of text) {
+        if (ch === "(" || ch === "{" || ch === "[" || ch === "<") {
+            stack.push(ch);
+        } else if (close[ch] && stack.at(-1) === close[ch]) {
+            stack.pop();
+        }
+    }
+
+    return stack;
+}
+
+const OPTIONAL_MEMBER = /^(?:readonly\s+)?[\w$]+\?\s*:[\s\S]+$/;
+const DEFAULTED_PARAM = /^[\w$]+\s*(?::[^=]+)?=[^>][\s\S]*$/;
+
+/**
+ * `after` is `before` with optional members added: a trailing optional parameter, or an optional
+ * property in a type literal. No caller has to change, so it is a value change, not an interface one.
+ */
+export function addsOnlyOptional(before: string, after: string): boolean {
+    let p = 0;
+
+    while (p < before.length && before[p] === after[p]) {
+        p++;
+    }
+
+    let s = 0;
+
+    while (s < before.length - p && before[before.length - 1 - s] === after[after.length - 1 - s]) {
+        s++;
+    }
+
+    if (p + s !== before.length || after.length <= before.length) {
+        return false;
+    }
+
+    const stack = bracketStack(after.slice(0, p));
+    const inserted = after.slice(p, after.length - s);
+    const members = inserted
+        .split(/[,;](?![^(){}[\]<>]*[)}\]>])/)
+        .map((m) => m.trim())
+        .filter(Boolean);
+
+    const params = stack.at(-1) === "(";
+
+    if (members.length === 0 || !members.every((m) => OPTIONAL_MEMBER.test(m) || (params && DEFAULTED_PARAM.test(m)))) {
+        return false;
+    }
+
+    if (params) {
+        return /^\s*[,]?\s*\)/.test(after.slice(after.length - s));
+    }
+
+    return stack.at(-1) === "{";
+}
+
+const PROPS_PARAM = /\(\s*\{([^{}]*)\}\s*:\s*([\w$]+)\s*\)/;
+
+function patternNames(pattern: string): string[] {
+    return pattern
+        .split(",")
+        .map((p) =>
+            p
+                .trim()
+                .replace(/^\.\.\./, "")
+                .split(/[=:]/)[0]!
+                .trim()
+        )
+        .filter(Boolean);
+}
+
+/**
+ * A component or function whose destructured props parameter gained names that are optional members
+ * of its props type in the same file (`({ a }: Props)` to `({ a, b }: Props)` with `b?:` in Props).
+ */
+function addsOptionalProps(before: string, after: string, units: Unit[]): boolean {
+    const b = PROPS_PARAM.exec(before);
+    const a = PROPS_PARAM.exec(after);
+
+    if (!a || !b || a[2] !== b[2] || before.replace(b[0], "") !== after.replace(a[0], "")) {
+        return false;
+    }
+
+    const had = new Set(patternNames(b[1]!));
+    const now = patternNames(a[1]!);
+
+    if ([...had].some((n) => !now.includes(n))) {
+        return false;
+    }
+
+    const added = now.filter((n) => !had.has(n));
+    const type = units.find((u) => u.name === a[2] && !u.parent && (u.kind === "type" || u.kind === "interface"));
+
+    if (added.length === 0 || !type) {
+        return false;
+    }
+
+    return added.every((n) => {
+        const member = units.find((u) => u.parent === type.key && u.name === n);
+
+        return member
+            ? /^[\w$]+\?\s*:/.test(member.signature.trim())
+            : new RegExp(`(^|[{;,\\s])${n.replace(/\$/g, "\\$")}\\?\\s*:`).test(type.signature);
+    });
+}
+
+const sigText = (u: Unit): string =>
+    u.signature
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/^export\s+(default\s+)?/, "")
+        .replace(/;$/, "");
+
 /** How a unit of one side changed on the other side; null when its print is equal. */
 export function changeKind(before: Unit, after: Unit[]): ChangeKind | null {
-    const same = after.find((u) => u.key === before.key);
+    const same = matchUnit(before, after);
 
     if (!same) {
-        const renamed = after.find((u) => u.print === before.print && u.parent === before.parent);
+        const renamed = after.find(
+            (u) =>
+                u.print === before.print &&
+                u.parent === before.parent &&
+                u.key !== before.key &&
+                (!before.exported || u.exported)
+        );
 
-        return renamed && !after.some((u) => u.key === before.key) ? "renamed" : "gone";
+        return renamed ? "renamed" : "gone";
     }
 
     if (same.print === before.print) {
         return null;
     }
 
-    const sig = (u: Unit): string => u.signature.replace(/\s+/g, " ").trim();
-
-    if (sig(same) !== sig(before)) {
+    if (sigText(same) !== sigText(before)) {
+        const kind = before.declKind ?? before.kind;
         const functionLike = /=>|\bfunction\b/.test(before.signature);
-
         const typeMember = before.parentKind === "interface" || before.parentKind === "type";
 
-        return VALUE_KINDS.has(before.kind) && !functionLike && !typeMember ? "value" : "interface";
+        if (
+            addsOnlyOptional(sigText(before), sigText(same)) ||
+            addsOptionalProps(sigText(before), sigText(same), after)
+        ) {
+            return "value";
+        }
+
+        return VALUE_KINDS.has(kind) && !functionLike && !typeMember ? "value" : "interface";
     }
 
     return "body";

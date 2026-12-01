@@ -426,8 +426,10 @@ export function analyzeLayer(
     };
     doc.line =
         `${verdict} ${quad.layer} ${mode}: base +${doc.sizes.baseCommits}, branch ${branchCommits} commits, ` +
-        `${a.own.size} own paths, ${quad.conflicts.size} conflict(s); tier 0 ${c.tier0}, tier 1 ${c.tier1}, ` +
-        `tier 2 ${c.tier2.groups} group(s) (${c.tier2.findings}), tier 3 ${c.tier3}; route ${doc.route.take} (${doc.route.why}).`;
+        `${a.own.size} own paths, ${quad.conflicts.size} conflict(s); open: tier 0 ${c.tier0}, tier 1 ${c.tier1}, ` +
+        `tier 2 ${c.tier2.groups} group(s) (${c.tier2.findings}), tier 3 ${c.tier3}` +
+        `${c.settled > 0 ? `, ${c.settled} settled` : ""}; route ${doc.route.take} (${doc.route.why})` +
+        `${cfg.configured ? "" : "; gates are placeholders (no git.semantics config)"}.`;
     writeJson(join(dir, `${quad.layer}.${mode}.json`), doc);
 
     if (mode === "verify" && verdict === "PASS") {

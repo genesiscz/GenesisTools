@@ -11,6 +11,8 @@ export interface GateView {
     closes: string[];
     ran: GateRecord | null;
     paths: string[];
+    /** No command configured: the agent runs the project's own command and records it under this id. */
+    placeholder: boolean;
 }
 
 export interface GroupView {
@@ -35,7 +37,14 @@ export interface Doc {
     verdict: Verdict;
     exit: number;
     tree: string;
-    counts: { tier0: number; tier1: number; tier2: { groups: number; findings: number }; tier3: number };
+    /** Open rows per tier; `settled` counts the tier 0 to 2 rows and groups a verdict or a gate closed. */
+    counts: {
+        tier0: number;
+        tier1: number;
+        tier2: { groups: number; findings: number };
+        tier3: number;
+        settled: number;
+    };
     findings: Finding[];
     groups: GroupView[];
     gates: GateView[];
@@ -109,16 +118,17 @@ export function groupsOf(findings: Finding[]): GroupView[] {
 
 export function gateViews(a: Analysis, gates: GateConfig[], ledger: Ledger, g0: string[]): GateView[] {
     const views: GateView[] = [];
-    const generated = a.findings.some((f) => f.class === "GENERATED");
+    const generated = a.findings.filter((f) => f.class === "GENERATED");
 
-    if (generated && a.cfg.generated.regenerate) {
+    if (generated.length > 0) {
         views.push({
             id: "regenerate",
-            cmd: a.cfg.generated.regenerate,
-            mandatory: false,
-            closes: [],
+            cmd: a.cfg.generated.regenerate ?? "<regenerate command>",
+            mandatory: true,
+            closes: generated.map((f) => f.id),
             ran: latestGate(ledger, "regenerate", a.quad.R),
-            paths: [],
+            paths: generated.map((f) => f.path),
+            placeholder: !a.cfg.generated.regenerate,
         });
     }
 
@@ -136,6 +146,7 @@ export function gateViews(a: Analysis, gates: GateConfig[], ledger: Ledger, g0: 
             closes: a.findings.filter((f) => gateSees(g, f)).map((f) => f.id),
             ran: latestGate(ledger, g.id, a.quad.R),
             paths,
+            placeholder: g.placeholder === true,
         });
     }
 
@@ -199,12 +210,18 @@ export function decide(
     return { verdict: "PASS", exit: 0 };
 }
 
+/** Open rows per tier (call after `decide`, which closes the groups). */
 export function counts(findings: Finding[], groups: GroupView[]): Doc["counts"] {
+    const open = groups.filter((g) => !g.closedBy);
+    const openTier = (tier: number): number => findings.filter((f) => f.tier === tier && isOpen(f)).length;
+    const settled = findings.filter((f) => f.tier < 2 && !isOpen(f)).length + groups.filter((g) => g.closedBy).length;
+
     return {
-        tier0: findings.filter((f) => f.tier === 0).length,
-        tier1: findings.filter((f) => f.tier === 1).length,
-        tier2: { groups: groups.length, findings: findings.filter((f) => f.tier === 2).length },
+        tier0: openTier(0),
+        tier1: openTier(1),
+        tier2: { groups: open.length, findings: open.reduce((n, g) => n + g.findings.length, 0) },
         tier3: findings.filter((f) => f.tier === 3).length,
+        settled,
     };
 }
 
@@ -225,8 +242,11 @@ function row(f: Finding): string {
     return `${f.tier} ${f.id} ${f.class} ${unit} ${site(f)} — ${f.settledBy}${closed}`;
 }
 
+/** 3.B rows rank as gate-blind whatever gate covers the file: the compiler names the symbol, not the port. */
+const GATE_BLIND = new Set(["RELIED_ON", "HOLLOW"]);
+
 function sortKey(f: Finding, gates: GateView[]): number[] {
-    const covered = gates.some((g) => g.closes.includes(f.id)) ? 1 : 0;
+    const covered = !GATE_BLIND.has(f.class) && gates.some((g) => g.closes.includes(f.id)) ? 1 : 0;
 
     return [f.tier, covered, f.importProved ? 0 : 1, -f.uses];
 }
@@ -310,6 +330,14 @@ export function renderText(doc: Doc, max: number): string {
             const mark = !g.ran ? "[ ]" : g.ran.exit === 0 ? "[x]" : "[!]";
             const paths = g.paths.length > 0 ? ` <${g.paths.length} path(s), --json lists them>` : "";
             lines.push(`  ${mark} ${g.id}${g.mandatory ? " (mandatory)" : ""}: ${g.cmd}${paths}`);
+        }
+
+        const placeholders = doc.gates.filter((g) => g.placeholder).map((g) => g.id);
+
+        if (placeholders.length > 0) {
+            lines.push(
+                `  placeholders: ${placeholders.join(", ")} have no command in git.semantics of genesis-tools.config.json; run the project's own command and record it under that id`
+            );
         }
 
         lines.push(`  record each: ack gate:<id> --exit <n> --tree ${doc.tree} --log <file>`);

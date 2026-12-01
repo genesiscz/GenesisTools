@@ -68,7 +68,19 @@ units with their successors. It works from O, B and T alone. Never take a modify
 `--result` picks R: a ref, a tree OID, `index` (a sync by merge, after the resolution and before
 the commit) or `worktree` (a candidate tree, written through a temporary index). The output is one
 summary line, at most `--max` rows `<tier> <id> <class> <unit> <site> — <settledBy>`, then the gates
-to run. Tier 0 always prints in full. `--json` prints one document (schema 1) for `plan` and `verify`.
+to run. The summary line counts the open rows per tier and the settled ones. Tier 0 always prints
+in full. Tier 1 orders gate-blind rows first; `RELIED_ON` and `HOLLOW` count as gate-blind whatever
+gate covers the file. `--json` prints one document (schema 1) for `plan` and `verify`.
+
+- **Units:** a unit is matched by key and kind, so `const X` and its `export { X }` entry are two
+  units. Each entry of an export list (`export { a, b as c }`, one line or many) is its own name and
+  points at the declaration it re-exports.
+- **`USES_CHANGED interface`:** an added optional member (a trailing optional parameter, an optional
+  property, a destructured prop that is optional in its props type) is a `value` change, tier 2.
+- **`LYING_MOCK`:** only when the mocked module lost a name that the mock factory returns or that the
+  code under test (the test file and the files it imports, read from M or R) imports, or when that
+  code newly imports a name the factory does not return. `show <id>` prints the mocked module's
+  export change.
 
 | Tier | Meaning | Classes | Closes by |
 |---|---|---|---|
@@ -92,7 +104,9 @@ A PASS belongs to a tree OID: a later tip with the same tree keeps it.
 ## Settling
 
 - `ack <id> --verdict ok|fixed|intended --why`: a tier 1 `--why` must name `path:line`. A tier 0
-  row refuses `ok`: fix it, or record `intended` with the reason.
+  row refuses `ok`: fix it, or record `intended` with the reason. A tier 0 row refuses `fixed` while
+  the newest `verify` still holds it with the same R print: a fix must change R, so run `verify`
+  again.
 - `ack <path> --because <id|conflict path>` records a cause link for a companion edit that has no
   finding of its own (a deviation that exists only because a conflict was resolved a certain way).
   `transfer` reads these links.
@@ -106,7 +120,9 @@ A PASS belongs to a tree OID: a later tip with the same tree keeps it.
 The script prints gate commands and records results with `ack gate:<id>`. It never runs one. Order
 after every move:
 
-1. Regenerate generated files, lock files first. Never merge them.
+1. Regenerate generated files, lock files first. Never merge them. A generated file in scope adds a
+   mandatory `regenerate` gate; on `verify` its rows stay an open tier 2 group until that gate is
+   green on R's tree.
 2. **G0, mandatory:** every test file the branch added or changed, plus the `STALE_TEST` files, each
    passed to the test gate whose `covers` matches its path.
 3. **The typecheck, mandatory, once for each result tree**, whatever the findings say: the type
@@ -159,7 +175,9 @@ both trees, name-only matches.
 ## Config
 
 The key `git.semantics` in the repo's `genesis-tools.config.json` (the file `tools git config`
-reads). Without it, the script prints the two mandatory gates as placeholders and says so.
+reads). G0 (each gate with `takesPaths`) and the typecheck (the gate with id `typecheck`, or one that
+sees `interface`) are mandatory whatever `mandatory` says. A config without one, or no config, gets a
+placeholder for it, and the output names the placeholders.
 
 ```json
 { "gates": [{ "id": "typecheck", "cmd": "…", "takesPaths": false, "covers": ["**/*.ts"],

@@ -1,8 +1,8 @@
 import { posix } from "node:path";
-import { adapterFor, changeKind, type Ref, type Unit } from "./adapters";
+import { adapterFor, changeKind, matchUnit, type Ref, stripComments, type Unit } from "./adapters";
 import type { Analysis, Site, TreeName } from "./analyze";
 import { shaOf } from "./git";
-import { baseOnly, branchUnitChanges, staleTest } from "./reverse";
+import { baseOnly, staleTest } from "./reverse";
 
 const EXIT = /\b(return|throw)\b/g;
 
@@ -55,6 +55,14 @@ interface Use {
     sites: Site[];
 }
 
+interface Mock {
+    path: string;
+    target: string;
+    line: number;
+    /** A `__mocks__/<name>` file rather than a `jest.mock` call. */
+    manual: boolean;
+}
+
 /** The real module a `__mocks__/<name>` file stands in for: the sibling of its folder. */
 function mockedModule(a: Analysis, tree: TreeName, path: string): string | null {
     const m = /^(.*?)(?:^|\/)__mocks__\/([^/]+)\.[^.]+$/.exec(path);
@@ -77,7 +85,7 @@ export function forward(a: Analysis): void {
     const own = [...a.own].filter((p) => a.trees[side].has(p) && adapterFor(p) && !a.quad.conflicts.has(p));
     a.blobs.load(own.map((p) => shaOf(a.trees[side].get(p))));
     const uses = new Map<string, Use>();
-    const mocks: Array<{ path: string; target: string; line: number }> = [];
+    const mocks: Mock[] = [];
 
     for (const p of own) {
         const adapter = adapterFor(p)!;
@@ -100,7 +108,7 @@ export function forward(a: Analysis): void {
             }
 
             if (ref.kind === "mock") {
-                mocks.push({ path: p, target: res.path, line: ref.line });
+                mocks.push({ path: p, target: res.path, line: ref.line, manual: false });
             }
 
             if (O.get(res.path) === B.get(res.path) || ref.kind === "mock" || ref.kind === "export") {
@@ -128,7 +136,7 @@ export function forward(a: Analysis): void {
         const real = mockedModule(a, side, p);
 
         if (real) {
-            mocks.push({ path: p, target: real, line: 1 });
+            mocks.push({ path: p, target: real, line: 1, manual: true });
         }
     }
 
@@ -138,7 +146,7 @@ export function forward(a: Analysis): void {
         [...targets].flatMap((t) => (["O", "B", "T", side] as TreeName[]).map((tree): [TreeName, string] => [tree, t]))
     );
     usesChanged(a, side, uses);
-    lyingMocks(a, mocks);
+    lyingMocks(a, side, mocks, uses);
     baseTests(a);
 }
 
@@ -192,7 +200,7 @@ function usesChanged(a: Analysis, side: TreeName, uses: Map<string, Use>): void 
                 continue;
             }
 
-            const b = after.find((x) => x.key === u.key);
+            const b = matchUnit(u, after);
             const early = kind === "body" && exits(a.text("B", target), b) > exits(a.text("O", target), u);
             const gone = kind === "gone" || kind === "renamed";
             const tier = kind === "interface" || early ? 1 : 2;
@@ -207,8 +215,8 @@ function usesChanged(a: Analysis, side: TreeName, uses: Map<string, Use>): void 
                 prints: {
                     O: u.print,
                     B: b?.print ?? null,
-                    T: atT.find((x) => x.key === u.key)?.print ?? null,
-                    R: atR.find((x) => x.key === u.key)?.print ?? null,
+                    T: matchUnit(u, atT)?.print ?? null,
+                    R: matchUnit(u, atR)?.print ?? null,
                 },
                 movedTo: [],
                 successors: [],
@@ -227,31 +235,273 @@ function usesChanged(a: Analysis, side: TreeName, uses: Map<string, Use>): void 
     }
 }
 
-function lyingMocks(a: Analysis, mocks: Array<{ path: string; target: string; line: number }>): void {
+function lyingMocks(a: Analysis, side: TreeName, mocks: Mock[], uses: Map<string, Use>): void {
     for (const m of mocks) {
-        const before = unitsAt(a, "O", m.target);
-        const after = unitsAt(a, "B", m.target);
-
-        if (!before || !after || a.trees.O.get(m.target) === a.trees.B.get(m.target)) {
+        if (a.trees.O.get(m.target) === a.trees.B.get(m.target)) {
             continue;
         }
 
-        const names = (units: Unit[]) =>
-            exportedTop(units)
-                .map((u) => u.name)
-                .sort()
-                .join(",");
-        const interfaceChanged = exportedTop(before).some((u) => changeKind(u, after) === "interface");
+        const lost = lostNames(a, "B", m.target);
 
-        if (names(before) === names(after) && !interfaceChanged) {
+        if (!lost) {
             continue;
         }
 
-        lyingMock(a, m.path, m.target, m.line, "base");
+        const why = m.manual
+            ? mockLies(lost, exportedNames(unitsAt(a, side, m.path)), uses.get(m.target)?.names ?? null, null)
+            : mockLies(
+                  lost,
+                  factoryNames(a.text(side, m.path) ?? "", m.line),
+                  codeImports(a, side, m.path, m.target),
+                  codeImports(a, "T", m.path, m.target)
+              );
+
+        if (why) {
+            lyingMock(a, m.path, m.target, m.line, "base", why);
+        }
     }
 }
 
-function lyingMock(a: Analysis, path: string, target: string, line: number, side: "base" | "branch"): void {
+function exportedNames(units: Unit[] | null): Set<string> | null {
+    return units ? new Set(exportedTop(units).map((u) => u.name)) : null;
+}
+
+/** The exported names of `target` that are gone or renamed from O to `to`; null when a side did not parse. */
+function lostNames(a: Analysis, to: TreeName, target: string): Set<string> | null {
+    const before = unitsAt(a, "O", target);
+    const after = unitsAt(a, to, target);
+
+    if (!before || !after) {
+        return null;
+    }
+
+    const lost = new Set<string>();
+
+    for (const u of exportedTop(before)) {
+        const kind = changeKind(u, after);
+
+        if (kind === "gone" || kind === "renamed") {
+            lost.add(u.name);
+        }
+    }
+
+    return lost;
+}
+
+/**
+ * Master 13.2: a mock lies when the mocked module lost a name the factory returns or the code under
+ * test imports, or when that code newly imports a name the factory does not return.
+ */
+export function mockLies(
+    lost: Set<string>,
+    factory: Set<string> | null | undefined,
+    code: Set<string> | null,
+    codeBefore: Set<string> | null
+): string | null {
+    const list = (names: string[]): string => names.slice(0, 4).join(", ") + (names.length > 4 ? ", …" : "");
+    const returned = factory ? [...lost].filter((n) => factory.has(n)) : [];
+
+    if (returned.length > 0) {
+        return `the mocked module lost ${list(returned)}, which the mock returns`;
+    }
+
+    const imported = code ? [...lost].filter((n) => code.has(n)) : [];
+
+    if (imported.length > 0) {
+        return `the mocked module lost ${list(imported)}, which the code under test imports`;
+    }
+
+    const missing =
+        factory && code
+            ? [...code].filter((n) => n !== "default" && !factory.has(n) && !(codeBefore?.has(n) ?? false))
+            : [];
+
+    if (missing.length > 0) {
+        return `the code under test imports ${list(missing)}, which the mock does not return`;
+    }
+
+    return null;
+}
+
+function closeOf(text: string, open: number): number {
+    let depth = 0;
+
+    for (let i = open; i < text.length; i++) {
+        const c = text[i]!;
+
+        if (c === "'" || c === '"' || c === "`") {
+            const q = c;
+            i++;
+
+            while (i < text.length && text[i] !== q) {
+                i += text[i] === "\\" ? 2 : 1;
+            }
+
+            continue;
+        }
+
+        if (c === "(" || c === "{" || c === "[") {
+            depth++;
+        } else if (c === ")" || c === "}" || c === "]") {
+            depth--;
+
+            if (depth === 0) {
+                return i;
+            }
+        }
+    }
+
+    return -1;
+}
+
+function topLevel(text: string, sep: string): string[] {
+    const parts: string[] = [];
+    let depth = 0;
+    let from = 0;
+
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i]!;
+
+        if (c === "'" || c === '"' || c === "`") {
+            const end = closeOf(text, i);
+            i = end === -1 ? i : end;
+            continue;
+        }
+
+        if (c === "(" || c === "{" || c === "[") {
+            depth++;
+        } else if (c === ")" || c === "}" || c === "]") {
+            depth--;
+        } else if (c === sep && depth === 0) {
+            parts.push(text.slice(from, i));
+            from = i + 1;
+        }
+    }
+
+    parts.push(text.slice(from));
+
+    return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+/**
+ * The names a `jest.mock`/`vi.mock` factory on `line` returns: undefined when the call has no factory
+ * (an automock follows the module), null when the factory spreads an object or cannot be read.
+ */
+export function factoryNames(text: string, line: number): Set<string> | null | undefined {
+    const code = stripComments(text);
+    const call = /(?:jest\.mock|jest\.doMock|vi\.mock)\s*\(\s*(['"`])[^'"`\n]+\1\s*/g;
+    call.lastIndex = code
+        .split("\n")
+        .slice(0, line - 1)
+        .join("\n").length;
+    const m = call.exec(code);
+
+    if (!m) {
+        return null;
+    }
+
+    const after = m.index + m[0].length;
+
+    if (code[after] === ")") {
+        return undefined;
+    }
+
+    const end = closeOf(code, code.indexOf("(", m.index));
+
+    if (code[after] !== "," || end === -1) {
+        return null;
+    }
+
+    const factory = code.slice(after + 1, end);
+    const arrow = /=>\s*\(\s*\{/.exec(factory);
+    const ret = /\breturn\s*\{/.exec(factory);
+    const objStart = arrow ? factory.indexOf("{", arrow.index) : ret ? factory.indexOf("{", ret.index) : -1;
+
+    if (objStart === -1) {
+        return null;
+    }
+
+    const objEnd = closeOf(factory, objStart);
+
+    if (objEnd === -1) {
+        return null;
+    }
+
+    const names = new Set<string>();
+
+    for (const entry of topLevel(factory.slice(objStart + 1, objEnd), ",")) {
+        if (entry.startsWith("...")) {
+            return null;
+        }
+
+        const key = /^(?:get\s+|set\s+|async\s+)?(['"]?)([\w$]+)\1\s*(?:[:(,]|$)/.exec(entry);
+
+        if (key && key[2] !== "__esModule") {
+            names.add(key[2]!);
+        }
+    }
+
+    return names;
+}
+
+/** Names that the test file and the files it imports (depth 1) import from `target`, read from `tree`. */
+function codeImports(a: Analysis, tree: TreeName, testPath: string, target: string): Set<string> | null {
+    const text = a.text(tree, testPath);
+    const adapter = adapterFor(testPath);
+
+    if (!text || !adapter) {
+        return null;
+    }
+
+    const names = new Set<string>();
+    const files = new Set<string>([testPath]);
+
+    for (const ref of adapter.refs(text)) {
+        if (ref.kind === "mock" || ref.kind === "actual") {
+            continue;
+        }
+
+        const res = adapter.resolve(ref.spec, testPath, a.views[tree]);
+
+        if (res.kind === "file" && res.path !== target) {
+            files.add(res.path);
+        }
+    }
+
+    for (const file of files) {
+        const fileAdapter = adapterFor(file);
+        const fileText = a.text(tree, file);
+
+        if (!fileAdapter || !fileText) {
+            continue;
+        }
+
+        for (const ref of fileAdapter.refs(fileText)) {
+            if (ref.kind === "mock" || ref.kind === "actual" || ref.kind === "export") {
+                continue;
+            }
+
+            const res = fileAdapter.resolve(ref.spec, file, a.views[tree]);
+
+            if (res.kind === "file" && res.path === target) {
+                for (const n of ref.names ?? []) {
+                    names.add(n);
+                }
+            }
+        }
+    }
+
+    return names;
+}
+
+function lyingMock(
+    a: Analysis,
+    path: string,
+    target: string,
+    line: number,
+    side: "base" | "branch",
+    why: string
+): void {
     const f = a.add({
         key: `${path}|${target}`,
         tier: 1,
@@ -263,7 +513,7 @@ function lyingMock(a: Analysis, path: string, target: string, line: number, side
         prints: a.prints(path),
         movedTo: [],
         successors: [],
-        settledBy: `the ${side === "base" ? "base" : "branch"} changed the exports of ${target}; update the mock, then ack <id> --verdict fixed --why "<path:line> ..."`,
+        settledBy: `${why} (${target}); update the mock, then run verify again or ack <id> --verdict ok --why "<path:line> ..."`,
         group: null,
         gateKind: null,
         importProved: true,
@@ -278,13 +528,7 @@ function baseTests(a: Analysis): void {
     const tests = baseOnly(a).filter((p) => a.trees.B.has(p) && adapterFor(p) && a.role(p) === "test");
     const stems = new Set([...changed].map((p) => posix.basename(p).replace(/\..*$/, "")));
     a.blobs.load(tests.map((p) => shaOf(a.trees.B.get(p))));
-    const exportsChanged = new Set<string>();
-
-    for (const c of branchUnitChanges(a)) {
-        if (!c.unit.parent && (c.kind === "gone" || c.kind === "renamed" || c.kind === "interface")) {
-            exportsChanged.add(c.file);
-        }
-    }
+    const side: TreeName = a.quad.mode === "plan" ? "M" : "R";
 
     for (const p of tests) {
         const text = a.text("B", p) ?? "";
@@ -302,13 +546,35 @@ function baseTests(a: Analysis): void {
                 continue;
             }
 
-            if (ref.kind === "mock" && (exportsChanged.has(res.path) || !a.trees.T.has(res.path))) {
-                lyingMock(a, p, res.path, ref.line, "branch");
+            const why = ref.kind === "mock" ? branchMockLies(a, side, p, res.path, ref.line) : null;
+
+            if (why) {
+                lyingMock(a, p, res.path, ref.line, "branch", why);
             } else {
                 staleTest(a, p, `imports ${res.path}, which the branch changed`);
             }
         }
     }
+}
+
+/** A base test's mock of a module the branch changed, by the rule of `mockLies`. */
+function branchMockLies(a: Analysis, side: TreeName, testPath: string, target: string, line: number): string | null {
+    if (!a.trees.T.has(target)) {
+        return "the branch deleted the mocked module";
+    }
+
+    const lost = lostNames(a, "T", target);
+
+    if (!lost) {
+        return null;
+    }
+
+    return mockLies(
+        lost,
+        factoryNames(a.text("B", testPath) ?? "", line),
+        codeImports(a, side, testPath, target),
+        codeImports(a, "B", testPath, target)
+    );
 }
 
 /** Unit grain: RESOLVED files that are not an exact union, deviations, and clean files both sides changed (BOTH). */

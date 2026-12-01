@@ -74,6 +74,8 @@ export interface GateConfig {
     branches?: string[];
     serial?: string;
     mandatory?: boolean;
+    /** Set by `readConfig` for a mandatory gate the config does not define. */
+    placeholder?: boolean;
 }
 
 export interface SemanticsConfig {
@@ -160,6 +162,44 @@ export function now(): string {
     return new Date().toISOString();
 }
 
+const TEST_GATE: GateConfig = {
+    id: "tests",
+    cmd: "<test command>",
+    takesPaths: true,
+    covers: ["**"],
+    sees: ["body", "value", "both", "stale-test", "dep-declared"],
+    mandatory: true,
+    placeholder: true,
+};
+
+const TYPECHECK_GATE: GateConfig = {
+    id: "typecheck",
+    cmd: "<typecheck command>",
+    covers: ["**"],
+    sees: ["gone", "renamed", "interface", "dangling"],
+    mandatory: true,
+    placeholder: true,
+};
+
+/**
+ * Master 5 and 13.6: G0 (every gate that takes the test paths) and the typecheck are mandatory
+ * whatever the config says; a config without one gets a placeholder for it.
+ */
+export function withMandatoryGates(gates: GateConfig[]): GateConfig[] {
+    const isTypecheck = (g: GateConfig): boolean => g.id === "typecheck" || (g.sees ?? []).includes("interface");
+    const out = gates.map((g) => (g.takesPaths || isTypecheck(g) ? { ...g, mandatory: true } : { ...g }));
+
+    if (!out.some((g) => g.takesPaths)) {
+        out.unshift({ ...TEST_GATE });
+    }
+
+    if (!out.some(isTypecheck)) {
+        out.push({ ...TYPECHECK_GATE });
+    }
+
+    return out;
+}
+
 export function readConfig(cwd: string): SemanticsConfig {
     const top = git(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim();
     const main = dirname(commonDir(cwd));
@@ -169,37 +209,11 @@ export function readConfig(cwd: string): SemanticsConfig {
               ?.semantics ?? null)
         : null;
 
-    if (!raw) {
-        return {
-            gates: [
-                {
-                    id: "tests",
-                    cmd: "<test command>",
-                    takesPaths: true,
-                    covers: ["**"],
-                    sees: ["body", "value", "both", "stale-test", "dep-declared"],
-                    mandatory: true,
-                },
-                {
-                    id: "typecheck",
-                    cmd: "<typecheck command>",
-                    covers: ["**"],
-                    sees: ["gone", "renamed", "interface", "dangling"],
-                    mandatory: true,
-                },
-            ],
-            generated: { globs: [], regenerate: null },
-            tier1Scopes: [],
-            roles: {},
-            configured: false,
-        };
-    }
-
     return {
-        gates: raw.gates ?? [],
-        generated: { globs: raw.generated?.globs ?? [], regenerate: raw.generated?.regenerate ?? null },
-        tier1Scopes: raw.tier1Scopes ?? [],
-        roles: raw.roles ?? {},
-        configured: true,
+        gates: withMandatoryGates(raw?.gates ?? []),
+        generated: { globs: raw?.generated?.globs ?? [], regenerate: raw?.generated?.regenerate ?? null },
+        tier1Scopes: raw?.tier1Scopes ?? [],
+        roles: raw?.roles ?? {},
+        configured: raw !== null,
     };
 }

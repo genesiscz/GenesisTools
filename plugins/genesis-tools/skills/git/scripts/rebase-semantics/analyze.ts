@@ -298,9 +298,10 @@ export function fileTable(a: Analysis): void {
 
         if (role === "lock" || role === "generated") {
             if (conflict || r !== m || (o !== b && o !== t)) {
+                // Master 13.6: until the regenerate gate is green on R, a merged generated file is not only counted.
                 a.add({
                     key: p,
-                    tier: 3,
+                    tier: verify ? 2 : 3,
                     class: "GENERATED",
                     kind: role,
                     unit: null,
@@ -309,8 +310,8 @@ export function fileTable(a: Analysis): void {
                     prints: a.prints(p),
                     movedTo: [],
                     successors: [],
-                    settledBy: a.cfg.generated.regenerate ?? "regenerate it, never merge it",
-                    group: null,
+                    settledBy: `regenerate it, never merge it: the regenerate gate (${a.cfg.generated.regenerate ?? "<regenerate command>"}) green on this tree`,
+                    group: verify ? "GENERATED" : null,
                     gateKind: null,
                     importProved: false,
                     uses: 0,

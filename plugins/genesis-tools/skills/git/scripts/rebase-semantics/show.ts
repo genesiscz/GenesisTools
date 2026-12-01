@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { adapterFor, changeKind, type Unit } from "./adapters";
+import { adapterFor, changeKind, matchUnit, type Unit } from "./adapters";
 import type { Finding } from "./analyze";
 import { Blobs, git, InputError, lsTree, shaOf } from "./git";
 import type { Doc, GroupView } from "./report";
@@ -114,6 +114,17 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
         throw new InputError("a tier 1 verdict's --why must name path:line");
     }
 
+    if (finding && tier === 0 && verdict === "fixed") {
+        const newest = readJson<Doc | null>(join(at.dir, `${at.doc.layer}.verify.json`), null);
+        const still = newest?.findings?.find((f) => f.id === finding.id);
+
+        if (still && still.prints.R === finding.prints.R) {
+            throw new InputError(
+                `the newest verify of ${at.doc.layer} still holds ${finding.id} with the same R print; a fix must change R: fix it and run verify again, or ack --verdict intended`
+            );
+        }
+    }
+
     const ledger: Ledger = loadLedger(at.dir);
     const id = finding?.id ?? group!.id;
     ledger.verdicts[id] = {
@@ -215,6 +226,11 @@ export function showId(cwd: string, id: string, maxLines: number): string {
     }
 
     const blobs = new Blobs(cwd);
+
+    if (finding.class === "LYING_MOCK" && finding.unit) {
+        return showMock(cwd, at, finding, blobs, maxLines);
+    }
+
     const [file, unitKey] = (finding.unit ?? finding.path).split("#");
     const target = unitKey ? file! : finding.path;
     const trees = { O: doc.refs.O, B: doc.refs.B, T: doc.refs.T, R: doc.refs.R };
@@ -282,6 +298,47 @@ export function showId(cwd: string, id: string, maxLines: number): string {
     }
 
     out.push(`settle: ${finding.settledBy}`);
+
+    return `${out.join("\n")}\n`;
+}
+
+/** `show <id>` on a LYING_MOCK row: the export change of the mocked module, not the test file's diff. */
+function showMock(cwd: string, at: Located, finding: Finding, blobs: Blobs, maxLines: number): string {
+    const doc = at.doc;
+    const target = finding.unit!;
+    const side = finding.kind === "branch" ? "T" : "B";
+    const [o, x] = [doc.refs.O, doc.refs[side]].map((t) => shaOf(lsTree(cwd, t).get(target)));
+    blobs.load([o ?? null, x ?? null]);
+    const [uo, ux] = [o ?? null, x ?? null].map((sha) => parseBlob(at.dir, blobs, sha, target));
+    const top = (units: Unit[]): Unit[] => units.filter((u) => u.exported && !u.parent);
+    const lost: string[] = [];
+    const changed: string[] = [];
+    const diff: string[] = [];
+
+    for (const u of top(uo!)) {
+        const kind = changeKind(u, ux!);
+
+        if (!kind) {
+            continue;
+        }
+
+        (kind === "gone" || kind === "renamed" ? lost : changed).push(`${u.name} (${kind})`);
+        diff.push(...lineDiff(unitText(blobs.text(o), u), unitText(blobs.text(x), matchUnit(u, ux!))));
+    }
+
+    const before = new Set(top(uo!).map((u) => u.name));
+    const added = [...new Set(top(ux!).map((u) => u.name))].filter((n) => !before.has(n));
+    const out = [
+        `${finding.tier} ${finding.id} LYING_MOCK ${finding.kind} ${target}${finding.verdict ? ` [${finding.verdict.verdict}: ${finding.verdict.why}]` : ""}`,
+        `exports of ${target}, ${side === "B" ? "base O->B" : "branch O->T"}:`,
+        `  lost: ${lost.join(", ") || "-"}`,
+        `  added: ${added.join(", ") || "-"}`,
+        `  changed: ${changed.join(", ") || "-"}`,
+        ...diff.slice(0, maxLines).map((l) => `  ${l}`),
+        `mock: ${finding.sites.map((s) => `${s.path}${s.line ? `:${s.line}` : ""}`).join(", ")}`,
+        ...baseCommits(cwd, doc, target).map((c) => `  base commit ${c}`),
+        `settle: ${finding.settledBy}`,
+    ];
 
     return `${out.join("\n")}\n`;
 }
