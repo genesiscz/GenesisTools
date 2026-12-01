@@ -59,7 +59,8 @@ correctly, 8858 tests green, 14 commits dropped as already upstream.
    files `merge-tree` never listed: a three-way merge sees the net result, a replay sees
    intermediate states. It caps at 150 stops and logs every file decision.
 6a. **A stack layer** adds `--upstream <old parent tip>` (only the layer's own commits move);
-   **a project that keeps every commit** adds `--empty=keep`. The tree gate must end on X, or on
+   **a project that keeps every commit** adds `--empty=keep --reapply-cherry-picks` (the second
+   flag keeps a commit already upstream, as an empty one). The tree gate must end on X, or on
    X minus the fixes that policy puts in one commit on top.
 7. **The gate:** `git diff oracle/<id> HEAD^{tree}`. Empty = exact. Non-empty = read it: either
    the replay is MORE right than the merge (a hunk taken wholesale from the base that also

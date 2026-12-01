@@ -3,7 +3,8 @@
  * Rebase the checked-out branch onto <base-ref>, resolving every conflict from a tree you
  * already built and verified.
  *
- *   rebase-with-oracle.ts <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop] [--worktree <path>]
+ *   rebase-with-oracle.ts <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop]
+ *                         [--reapply-cherry-picks] [--worktree <path>]
  *   rebase-with-oracle.ts --audit-only <pre-tip-ref> <base-ref> [--upstream <ref>] [--worktree <path>]
  *
  * At each stop, every conflicted file is overwritten with `git show <oracle-ref>:<file>`,
@@ -16,8 +17,12 @@
  * `--empty=drop` (the default) passes `--empty=drop` to git and skips a commit the oracle's
  * resolution emptied. `--empty=keep` passes `--empty=keep` to git and keeps such a commit as an
  * empty one (`git commit --allow-empty -C <sha>`: the same author, date and message), for a
- * project that keeps every commit. git still drops a commit whose patch the base already holds
- * (its cherry-pick detection runs before the replay); neither mode changes that.
+ * project that keeps every commit. Without `--reapply-cherry-picks`, git still drops a commit
+ * whose patch the base already holds (its cherry-pick detection runs before the replay).
+ *
+ * `--reapply-cherry-picks` passes git's flag of that name through: such a commit is replayed
+ * too. With `--empty=keep` it survives as an empty commit, so no commit is dropped; with
+ * `--empty=drop` git drops it again as empty.
  * <oracle-ref> is normally a tag that points at a TREE (`git tag oracle/<iid>
  * $(git write-tree)` taken from a resolved, verified `git merge --no-commit`). See
  * the gt:git skill, references/oracle-merge.md.
@@ -392,6 +397,7 @@ interface ParsedArgs {
     auditOnly: boolean;
     upstream?: string;
     empty: EmptyMode;
+    reapplyCherryPicks: boolean;
 }
 
 function parseArgs(argv: string[]): ParsedArgs | null {
@@ -400,6 +406,7 @@ function parseArgs(argv: string[]): ParsedArgs | null {
     let auditOnly = false;
     let upstream: string | undefined;
     let empty: EmptyMode = "drop";
+    let reapplyCherryPicks = false;
 
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]!;
@@ -435,6 +442,11 @@ function parseArgs(argv: string[]): ParsedArgs | null {
             continue;
         }
 
+        if (arg === "--reapply-cherry-picks") {
+            reapplyCherryPicks = true;
+            continue;
+        }
+
         positional.push(arg);
     }
 
@@ -442,7 +454,7 @@ function parseArgs(argv: string[]): ParsedArgs | null {
         return null;
     }
 
-    return { oracle: positional[0]!, base: positional[1]!, cwd, auditOnly, upstream, empty };
+    return { oracle: positional[0]!, base: positional[1]!, cwd, auditOnly, upstream, empty, reapplyCherryPicks };
 }
 
 function main(argv: string[]): number {
@@ -450,12 +462,12 @@ function main(argv: string[]): number {
 
     if (!parsed) {
         process.stderr.write(
-            "usage: rebase-with-oracle.ts <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop] [--worktree <path>]\n       rebase-with-oracle.ts --audit-only <pre-tip-ref> <base-ref> [--upstream <ref>] [--worktree <path>]\n"
+            "usage: rebase-with-oracle.ts <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop] [--reapply-cherry-picks] [--worktree <path>]\n       rebase-with-oracle.ts --audit-only <pre-tip-ref> <base-ref> [--upstream <ref>] [--worktree <path>]\n"
         );
         return 2;
     }
 
-    const { oracle, base, cwd, auditOnly, upstream, empty } = parsed;
+    const { oracle, base, cwd, auditOnly, upstream, empty, reapplyCherryPicks } = parsed;
 
     if (auditOnly) {
         if (git(cwd, ["rev-parse", "--verify", "--quiet", `${oracle}^{commit}`]).status !== 0) {
@@ -490,9 +502,12 @@ function main(argv: string[]): number {
     const oracleTree = git(cwd, ["rev-parse", `${oracle}^{tree}`]).stdout.trim();
     const preTip = git(cwd, ["rev-parse", "HEAD"]).stdout.trim();
     const quietEditor = { GIT_EDITOR: "true" };
-    const rebaseArgs = upstream
-        ? ["rebase", `--empty=${empty}`, "--onto", base, upstream]
-        : ["rebase", `--empty=${empty}`, base];
+    const rebaseArgs = [
+        "rebase",
+        `--empty=${empty}`,
+        ...(reapplyCherryPicks ? ["--reapply-cherry-picks"] : []),
+        ...(upstream ? ["--onto", base, upstream] : [base]),
+    ];
     const started = git(cwd, rebaseArgs, quietEditor);
 
     // A rebase that never started (bad base, one already in progress) leaves no rebase dir, so

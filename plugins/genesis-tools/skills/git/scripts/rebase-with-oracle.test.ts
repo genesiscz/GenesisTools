@@ -129,3 +129,29 @@ describe("rebase-with-oracle --upstream", () => {
         expect(await repo.tree("HEAD")).toBe(oracleTree);
     });
 });
+
+describe("rebase-with-oracle --empty=keep --reapply-cherry-picks", () => {
+    test("a commit whose patch is already upstream survives as an empty commit", async () => {
+        repo = await TestRepo.create({ prefix: "rwo-cherry-" });
+        await repo.commit({ file: "a.txt", content: "one\n", message: "app" });
+        await repo.checkout("feat", { create: true });
+        const featSame = await repo.commit({ file: "a.txt", content: "two\n", message: "feat same" });
+        await repo.commit({ file: "b.txt", content: "b\n", message: "feat b" });
+        await repo.checkout("master");
+        await repo.commit({ file: "a.txt", content: "two\n", message: "upstream same" });
+        const oracleTree = await tagOracle(repo, "master", { "b.txt": "b\n" });
+        await repo.checkout("feat");
+
+        const res = await run(repo, ["oracle/t", "master", "--empty=keep", "--reapply-cherry-picks"]);
+
+        expect(res.exitCode).toBe(0);
+        expect(await subjects(repo, "master..HEAD")).toEqual(["feat same", "feat b"]);
+        expect(await repo.tree("HEAD")).toBe(oracleTree);
+
+        const [kept] = (await repo.git(["rev-list", "--reverse", "master..HEAD"])).split("\n");
+        expect(await repo.git(["diff-tree", "--no-commit-id", "-r", kept!])).toBe("");
+
+        const authorOf = (sha: string) => repo.git(["log", "-1", "--format=%an <%ae> %at%n%B", sha]);
+        expect(await authorOf(kept!)).toBe(await authorOf(featSame));
+    });
+});
