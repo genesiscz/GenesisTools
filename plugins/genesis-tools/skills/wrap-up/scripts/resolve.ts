@@ -84,11 +84,11 @@ const CONSUMER = "wrap-up";
 const HERE_START = "<!-- YOU-ARE-HERE:START -->";
 const HERE_END = "<!-- YOU-ARE-HERE:END -->";
 
-interface WrapUpConfig {
+type WrapUpConfig = {
     registryPath?: string;
     vaultDir?: string;
     docDir?: string;
-}
+};
 
 // One resolve invocation reads this on both the registry-path lookup and the
 // docDir fallback; caching keeps it to a single read and stops a corrupt config

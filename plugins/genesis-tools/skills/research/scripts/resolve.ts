@@ -34,12 +34,12 @@ import { dirFor, loadRegistry, rankEntries, registryPath } from "../../../lib/va
 
 const LABEL = "research";
 
-export interface ResearchConfig {
+export type ResearchConfig = {
     defaultPath?: string;
     pathKind?: "absolute" | "project-relative";
     /** Overrides the registry location, same key wrap-up uses. */
     registryPath?: string;
-}
+};
 
 let migration: Promise<unknown> | undefined;
 

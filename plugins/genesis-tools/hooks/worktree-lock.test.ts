@@ -508,11 +508,12 @@ describe("worktree-lock", () => {
                 `${session}.json.d`
             );
             const locked = join(admin, "locked");
-            const spawn = spyOn(Bun, "spawnSync").mockImplementation((command, options) => {
+            const spawn = spyOn(Bun, "spawnSync").mockImplementation((...args) => {
+                const [command] = args;
                 if (Array.isArray(command) && command[0] === "git" && command[3] === "unlock" && command[4] === wt) {
                     return failure;
                 }
-                return Array.isArray(command) ? spawnSync(command, options) : spawnSync(command);
+                return Reflect.apply(spawnSync, Bun, args);
             });
             const remove = spyOn(fs, "unlinkSync").mockImplementation((file) => {
                 if (mode === "unlock" && file === locked) {
@@ -564,14 +565,15 @@ describe("worktree-lock", () => {
             for (const mode of ["recover", "denied", "foreign"]) {
                 const reason = `claude session restore-owner pid ${me.pid} since ${new Date().toISOString()}`;
                 plantLock(reason);
-                const spawn = spyOn(Bun, "spawnSync").mockImplementation((command, options) => {
+                const spawn = spyOn(Bun, "spawnSync").mockImplementation((...args) => {
+                    const [command] = args;
                     if (Array.isArray(command) && command[0] === "git" && command[3] === "lock") {
                         if (mode === "foreign") {
                             write(locked, "manual protection\n");
                         }
                         return failure;
                     }
-                    return Array.isArray(command) ? spawnSync(command, options) : spawnSync(command);
+                    return Reflect.apply(spawnSync, Bun, args);
                 });
                 const persist = spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
                     if (file === locked && mode === "denied") {
