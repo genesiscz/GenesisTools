@@ -50,7 +50,7 @@ function scratch(): string {
 }
 
 function cli(...args: string[]): { code: number; out: string; err: string } {
-    const run = Bun.spawnSync(["bun", SCRIPT, ...args], { stderr: "pipe" });
+    const run = Bun.spawnSync(["bun", SCRIPT, ...args], { stderr: "pipe", env: process.env });
     return { code: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() };
 }
 
