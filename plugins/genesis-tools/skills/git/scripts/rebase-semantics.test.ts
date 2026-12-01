@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
 import type { Finding } from "./rebase-semantics/analyze";
 import { type Doc, type GateView, renderRows, renderText } from "./rebase-semantics/report";
+import { writeJson } from "./rebase-semantics/state";
 
 const SCRIPT = join(import.meta.dir, "rebase-semantics.ts");
 
@@ -50,6 +51,7 @@ interface DocJson {
     watch: string[];
     route: { take: string };
     blind: { unparsed: string[]; nameOnly: number };
+    refs: { O: string; B: string; T: string; M: string; R: string };
 }
 
 const repos: TestRepo[] = [];
@@ -1156,5 +1158,161 @@ describe("--result worktree", () => {
             "INVENTED:x.ts",
         ]);
         expect(await fx.repo.git(["status", "--porcelain"])).toBe(before);
+    });
+});
+
+describe("verify reads the site of a base-side row from R", () => {
+    const old = "export const x = 1;\n";
+    const gone = {
+        o: { "lib/old.ts": old, "lib/keep.ts": "export const k = 1;\n" },
+        t: { "lib/old.ts": null, "lib/new.ts": old },
+        b: { "app/use.ts": 'import { x } from "../lib/old";\nexport const y = x;\n' },
+    };
+
+    test("RELIED_ON module-gone that R ported is tier 3, settled by R", async () => {
+        const fx = await build({
+            ...gone,
+            r: { "app/use.ts": 'import { x } from "../lib/new";\nexport const y = x;\n' },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON");
+
+        expect(rows.map((f) => `${f.tier} ${f.kind} ${f.path}`)).toEqual(["3 module-gone app/use.ts"]);
+        expect(rows[0]!.settledBy).toContain("settled by R");
+    });
+
+    test("RELIED_ON module-gone that R still imports stays tier 1 at R's line", async () => {
+        const fx = await build({
+            ...gone,
+            r: {
+                "app/use.ts":
+                    'import { k } from "../lib/keep";\nimport { x } from "../lib/old";\nexport const y = x + k;\n',
+            },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON");
+
+        expect(rows.map((f) => `${f.tier} ${f.kind} ${f.path}`)).toEqual(["1 module-gone app/use.ts"]);
+        expect(rows[0]!.sites.map((s) => s.line)).toEqual([2]);
+    });
+
+    test("RELIED_ON name: a use R ported is tier 3; a use R kept stays tier 1 at R's line", async () => {
+        const lib = "export function load(): number {\n    return 1;\n}\nexport const stay = 2;\n";
+        const use = 'import { load, stay } from "../lib/actions";\nexport const z = load() + stay;\n';
+        const fx = await build({
+            o: { "lib/actions.ts": lib },
+            t: { "lib/actions.ts": "export const stay = 2;\n" },
+            b: { "app/x.ts": use, "app/w.ts": use },
+            r: {
+                "app/x.ts": 'import { stay } from "../lib/actions";\nexport const z = stay;\n',
+                "app/w.ts": `export const seed = 1;\n${use}`,
+            },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON" && f.kind === "name");
+
+        expect(rows.map((f) => `${f.tier} ${f.path} ${f.sites.map((s) => s.line).join(",")}`).sort()).toEqual([
+            "1 app/w.ts 2,3",
+            "3 app/x.ts 1,2",
+        ]);
+    });
+
+    test("LYING_MOCK of the branch's side: a mock R dropped is tier 3; a lying mock R kept stays tier 1 at R's line", async () => {
+        const svc = "export const a = () => 1;\nexport const b = () => 2;\n";
+        const mock = 'jest.mock("./svc", () => ({ a: jest.fn(), b: jest.fn() }));\n';
+        const fx = await build({
+            o: { "svc.ts": svc },
+            t: { "svc.ts": "export const a = () => 1;\n" },
+            b: { "svc.test.ts": `${mock}test("x", () => {});\n`, "svcTwin.test.ts": `${mock}test("y", () => {});\n` },
+            r: {
+                "svc.test.ts": 'test("x", () => {});\n',
+                "svcTwin.test.ts": `const seed = 1;\n${mock}test("y", () => seed);\n`,
+            },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const rows = d.findings.filter((f) => f.class === "LYING_MOCK");
+
+        expect(rows.map((f) => `${f.tier} ${f.path} ${f.sites.map((s) => s.line).join(",")}`).sort()).toEqual([
+            "1 svcTwin.test.ts 2",
+            "3 svc.test.ts 1",
+        ]);
+    });
+
+    test("show <id> on ADAPTED prints the deviation M->R, not the branch's O->T", async () => {
+        const o = "export const keep = 2;\nexport const gap = 0;\nexport const tail = 3;\n";
+        const b = o.replace("keep = 2", "keep = 20");
+        const fx = await build({
+            o: { "m.ts": o },
+            b: { "m.ts": b },
+            t: { "m.ts": o.replace("tail = 3", "tail = 30") },
+            r: { "m.ts": `${b.replace("tail = 3", "tail = 30")}// fix\n` },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const row = d.findings.find((f) => f.class === "ADAPTED")!;
+        const shown = await run(fx.repo, ["show", row.id]);
+
+        expect(shown.stdout).toContain("deviation M->R (m.ts):\n  + // fix");
+        expect(shown.stdout).not.toContain("O->T");
+    });
+});
+
+describe("the state folder", () => {
+    test("a state file is written to a temporary file and renamed into place", async () => {
+        const repo = await TestRepo.create();
+        repos.push(repo);
+        const file = join(repo.root, "state", "run.json");
+        writeJson(file, { a: 1 });
+        const before = statSync(file).ino;
+        writeJson(file, { a: 2 });
+
+        expect(statSync(file).ino).not.toBe(before);
+        expect(readdirSync(join(repo.root, "state"))).toEqual(["run.json"]);
+        expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ a: 2 });
+    });
+
+    async function pushed(): Promise<{
+        repo: TestRepo;
+        oldTip: string;
+        write: (tip?: string) => void;
+        verify: string[];
+    }> {
+        const repo = await TestRepo.create();
+        repos.push(repo);
+        await commitFiles(repo, { "a.ts": SRC, "z.ts": SRC }, "O");
+        await repo.git(["checkout", "-q", "-b", "l1"]);
+        const oldTip = await commitFiles(repo, { "a.ts": `${SRC}// l1\n` }, "l1");
+        await repo.git(["checkout", "-q", "master"]);
+        const B = await commitFiles(repo, { "z.ts": `${SRC}// base\n` }, "B");
+        await repo.git(["checkout", "-q", "l1"]);
+        await repo.git(["rebase", "-q", B]);
+        await repo.git(["checkout", "-q", "master"]);
+        const runFile = join(repo.root, "run.json");
+        const write = (tip?: string): void =>
+            writeFileSync(
+                runFile,
+                JSON.stringify({
+                    base: "master",
+                    oldBase: null,
+                    branches: [{ name: "l1", ref: "l1", parent: null, oldTip: tip }],
+                })
+            );
+
+        return { repo, oldTip, write, verify: ["verify", "--base", "master", "--run", runFile, "--layer", "l1"] };
+    }
+
+    test("a run file's oldTip is T for a move that was already pushed", async () => {
+        const { repo, oldTip, write, verify } = await pushed();
+        write(oldTip);
+
+        expect((await doc(repo, verify)).refs.T).toBe(oldTip);
+    });
+
+    test("a run file's oldTip replaces a tip recorded from the pushed ref", async () => {
+        const { repo, oldTip, write, verify } = await pushed();
+        write();
+        expect((await doc(repo, verify)).refs.T).not.toBe(oldTip);
+        write(oldTip);
+
+        expect((await doc(repo, verify)).refs.T).toBe(oldTip);
     });
 });

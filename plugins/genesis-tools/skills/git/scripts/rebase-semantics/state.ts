@@ -1,12 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { commonDir, git } from "./git";
 
 export interface RunBranch {
     name: string;
     ref: string;
     parent: string | null;
-    /** The tip before the move, recorded once by the first `plan`; never overwritten. */
+    /** The tip before the move: the run file's own value for a move already pushed, else the ref, recorded once. */
     oldTip?: string;
 }
 
@@ -107,9 +107,17 @@ export function readJson<T>(path: string, fallback: T): T {
     return JSON.parse(readFileSync(path, "utf8")) as T;
 }
 
+/** Writes a temporary file in the same folder and renames it into place: parallel runs on one state folder never leave a torn file. */
+export function writeAtomic(path: string, text: string): void {
+    const dir = dirname(path);
+    mkdirSync(dir, { recursive: true });
+    const temp = join(dir, `.${basename(path)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+    writeFileSync(temp, text);
+    renameSync(temp, path);
+}
+
 export function writeJson(path: string, value: unknown): void {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+    writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export function loadLedger(dir: string): Ledger {

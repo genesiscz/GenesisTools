@@ -1,8 +1,8 @@
 import { posix } from "node:path";
 import { adapterFor, changeKind, matchUnit, type Ref, stripComments, type Unit } from "./adapters";
-import type { Analysis, Site, TreeName } from "./analyze";
+import type { Analysis, Finding, Site, TreeName } from "./analyze";
 import { shaOf } from "./git";
-import { baseOnly, staleTest } from "./reverse";
+import { baseOnly, siteFromR, staleTest } from "./reverse";
 
 const EXIT = /\b(return|throw)\b/g;
 
@@ -501,7 +501,7 @@ function lyingMock(
     line: number,
     side: "base" | "branch",
     why: string
-): void {
+): Finding {
     const f = a.add({
         key: `${path}|${target}`,
         tier: 1,
@@ -520,6 +520,8 @@ function lyingMock(
         uses: 1,
     });
     f.settledBy = f.settledBy.replace("<id>", f.id);
+
+    return f;
 }
 
 /** The base's test files that import or mock a module the branch changed (STALE_TEST, LYING_MOCK). */
@@ -546,10 +548,11 @@ function baseTests(a: Analysis): void {
                 continue;
             }
 
-            const why = ref.kind === "mock" ? branchMockLies(a, side, p, res.path, ref.line) : null;
+            const why = ref.kind === "mock" ? branchMockLies(a, side, "B", p, res.path, ref.line) : null;
 
             if (why) {
-                lyingMock(a, p, res.path, ref.line, "branch", why);
+                const f = lyingMock(a, p, res.path, ref.line, "branch", why);
+                siteFromR(a, f, `mocks ${res.path} with a lie`, (rText) => lyingMockLines(a, p, res.path, rText));
             } else {
                 staleTest(a, p, `imports ${res.path}, which the branch changed`);
             }
@@ -557,8 +560,38 @@ function baseTests(a: Analysis): void {
     }
 }
 
-/** A base test's mock of a module the branch changed, by the rule of `mockLies`. */
-function branchMockLies(a: Analysis, side: TreeName, testPath: string, target: string, line: number): string | null {
+/** The lines of a base test's text at R whose mock of `target` still lies. */
+function lyingMockLines(a: Analysis, testPath: string, target: string, text: string): number[] {
+    const adapter = adapterFor(testPath)!;
+
+    return adapter
+        .refs(text)
+        .filter((ref) => {
+            if (ref.kind !== "mock") {
+                return false;
+            }
+
+            const atR = adapter.resolve(ref.spec, testPath, a.views.R);
+            const named = atR.kind === "missing" ? adapter.resolve(ref.spec, testPath, a.views.O) : atR;
+
+            return (
+                named.kind === "file" &&
+                named.path === target &&
+                branchMockLies(a, "R", "R", testPath, target, ref.line) !== null
+            );
+        })
+        .map((ref) => ref.line);
+}
+
+/** A base test's mock (its text read from `testTree`) of a module the branch changed, by the rule of `mockLies`. */
+function branchMockLies(
+    a: Analysis,
+    side: TreeName,
+    testTree: TreeName,
+    testPath: string,
+    target: string,
+    line: number
+): string | null {
     if (!a.trees.T.has(target)) {
         return "the branch deleted the mocked module";
     }
@@ -571,7 +604,7 @@ function branchMockLies(a: Analysis, side: TreeName, testPath: string, target: s
 
     return mockLies(
         lost,
-        factoryNames(a.text("B", testPath) ?? "", line),
+        factoryNames(a.text(testTree, testPath) ?? "", line),
         codeImports(a, side, testPath, target),
         codeImports(a, "B", testPath, target)
     );

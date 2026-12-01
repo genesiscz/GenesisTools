@@ -1,5 +1,5 @@
 import { adapterFor, changeKind, codeOfLine, moduleStem, quotedSpecs, type Unit } from "./adapters";
-import type { Analysis, Finding } from "./analyze";
+import type { Analysis, Finding, TreeName } from "./analyze";
 import { git, shaOf } from "./git";
 
 const KEYWORDS = new Set(
@@ -137,8 +137,8 @@ function lastSegment(spec: string): string {
     return moduleStem(spec.replace(/\/+$/, ""));
 }
 
-/** Files a base file imports, resolved at B. */
-function importsAtB(a: Analysis): (path: string) => Set<string> {
+/** Files a file imports, resolved at one tree. */
+function importsAt(a: Analysis, tree: TreeName): (path: string) => Set<string> {
     const memo = new Map<string, Set<string>>();
 
     return (path) => {
@@ -147,11 +147,11 @@ function importsAtB(a: Analysis): (path: string) => Set<string> {
         if (!set) {
             set = new Set();
             const adapter = adapterFor(path);
-            const text = a.text("B", path);
+            const text = a.text(tree, path);
 
             if (adapter && text) {
                 for (const ref of adapter.refs(text)) {
-                    const r = adapter.resolve(ref.spec, path, a.views.B);
+                    const r = adapter.resolve(ref.spec, path, a.views[tree]);
 
                     if (r.kind === "file") {
                         set.add(r.path);
@@ -273,6 +273,37 @@ export function staleTest(a: Analysis, path: string, why: string): void {
     });
 }
 
+/** Line numbers (1-based) of the code lines of `text` that `test` accepts. */
+function linesWhere(text: string, test: (line: string) => boolean): number[] {
+    return text.split("\n").flatMap((line, i) => (codeOfLine(line).trim() && test(line) ? [i + 1] : []));
+}
+
+/**
+ * Rule 3 for a row found on B's lines: verify reads the site from R. `lines` returns R's lines that
+ * still need what the row is about; with none left, R settled it (tier 3).
+ */
+export function siteFromR(a: Analysis, f: Finding, need: string, lines: (text: string) => number[]): void {
+    if (a.quad.mode !== "verify") {
+        return;
+    }
+
+    const text = a.text("R", f.path);
+    const at = text === null ? [] : [...new Set(lines(text))].sort((x, y) => x - y);
+
+    if (at.length === 0) {
+        f.tier = 3;
+        f.settledBy = `settled by R (${a.quad.R.slice(0, 10)}): ${
+            text === null ? `${f.path} is gone in R` : `no line of ${f.path} in R ${need}`
+        }`;
+
+        return;
+    }
+
+    const all = text!.split("\n");
+    f.sites = at.map((line) => ({ path: f.path, line, text: all[line - 1]!.trim() }));
+    f.uses = at.length;
+}
+
 /** 3.B `RELIED_ON module-gone`: base-added lines naming a module the branch deleted or moved. */
 function moduleGone(a: Analysis, scope: string[]): void {
     const { O, T } = a.trees;
@@ -349,6 +380,17 @@ function moduleGone(a: Analysis, scope: string[]): void {
     for (const f of byKey.values()) {
         f.settledBy = f.settledBy.replace("<id>", f.id);
         f.sites.sort((x, y) => (x.line ?? 0) - (y.line ?? 0));
+        const adapter = adapterFor(f.path)!;
+        const stillGone = (spec: string): boolean => {
+            const atO = adapter.resolve(spec, f.path, a.views.O);
+
+            return (
+                atO.kind === "file" &&
+                atO.path === f.unit &&
+                adapter.resolve(spec, f.path, a.views.R).kind === "missing"
+            );
+        };
+        siteFromR(a, f, `names ${f.unit}`, (text) => linesWhere(text, (line) => quotedSpecs(line).some(stillGone)));
     }
 }
 
@@ -413,24 +455,17 @@ function names(a: Analysis, scope: string[]): void {
     }
 
     const hits = addedLines(a, scope).filter((h) => words(h.text).some((w) => byName.has(w)));
-    const imports = importsAtB(a);
+    const imports = importsAt(a, "B");
     const nameOnly = new Set<string>();
+    const removedUses = new Map<Finding, UnitChange>();
 
     for (const hit of hits) {
         const code = codeOfLine(hit.text);
 
         for (const [name, list] of byName) {
-            if (!new RegExp(`(^|[^\\w$])${name.replace(/\$/g, "\\$")}($|[^\\w$])`).test(code)) {
-                continue;
-            }
-
             for (const c of list) {
-                if (c.unit.parent) {
-                    const parentName = c.unit.parent.split(".").at(-1)!;
-
-                    if (!new RegExp(`${parentName}\\s*\\??\\.\\s*${name}\\b`).test(code)) {
-                        continue;
-                    }
+                if (!usesUnit(code, c)) {
+                    continue;
                 }
 
                 if (!imports(hit.path).has(c.file)) {
@@ -461,6 +496,10 @@ function names(a: Analysis, scope: string[]): void {
                 });
                 f.settledBy = f.settledBy.replace("<id>", f.id);
 
+                if (removed) {
+                    removedUses.set(f, c);
+                }
+
                 if (!f.sites.some((s) => s.line === hit.line)) {
                     f.sites.push({ path: hit.path, line: hit.line, text: hit.text.trim() });
                     f.uses++;
@@ -474,6 +513,30 @@ function names(a: Analysis, scope: string[]): void {
     }
 
     a.blind.nameOnly += nameOnly.size;
+    const importsAtR = importsAt(a, "R");
+
+    for (const [f, c] of removedUses) {
+        siteFromR(a, f, `uses ${c.unit.key} with an import of ${c.file}`, (text) =>
+            importsAtR(f.path).has(c.file) ? linesWhere(text, (line) => usesUnit(codeOfLine(line), c)) : []
+        );
+    }
+}
+
+/** A code line names the unit; a member counts only as `<parent>.<name>`. */
+function usesUnit(code: string, c: UnitChange): boolean {
+    const name = c.unit.name;
+
+    if (!new RegExp(`(^|[^\\w$])${name.replace(/\$/g, "\\$")}($|[^\\w$])`).test(code)) {
+        return false;
+    }
+
+    if (!c.unit.parent) {
+        return true;
+    }
+
+    const parentName = c.unit.parent.split(".").at(-1)!;
+
+    return new RegExp(`${parentName}\\s*\\??\\.\\s*${name}\\b`).test(code);
 }
 
 function identifiers(line: string): string[] {
@@ -509,7 +572,7 @@ function hollow(a: Analysis, scope: string[]): void {
         }
     }
 
-    const imports = importsAtB(a);
+    const imports = importsAt(a, "B");
     const declares = (path: string, name: string): boolean =>
         new RegExp(
             `\\b(enum|const|let|var|function|class|interface|type)\\s+${name}\\b|^\\s*${name}\\s*[=:(,]`,

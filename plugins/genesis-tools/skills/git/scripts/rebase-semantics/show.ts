@@ -1,10 +1,10 @@
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { adapterFor, changeKind, matchUnit, type Unit } from "./adapters";
 import type { Finding } from "./analyze";
 import { Blobs, git, InputError, lsTree, shaOf } from "./git";
 import type { Doc, GroupView } from "./report";
-import { type Ledger, loadLedger, loadStore, now, readJson, saveLedger, stateDirs } from "./state";
+import { type Ledger, loadLedger, loadStore, now, readJson, saveLedger, stateDirs, writeAtomic } from "./state";
 
 export interface Located {
     dir: string;
@@ -197,7 +197,7 @@ function parseBlob(dir: string, blobs: Blobs, sha: string | null, path: string):
     const file = join(dir, "blobs", `${sha}.${ext}`);
 
     if (!existsSync(file)) {
-        writeFileSync(file, blobs.text(sha) ?? "");
+        writeAtomic(file, blobs.text(sha) ?? "");
     }
 
     return adapter.units([file]).get(file) ?? [];
@@ -233,15 +233,15 @@ export function showId(cwd: string, id: string, maxLines: number): string {
 
     const [file, unitKey] = (finding.unit ?? finding.path).split("#");
     const target = unitKey ? file! : finding.path;
-    const trees = { O: doc.refs.O, B: doc.refs.B, T: doc.refs.T, R: doc.refs.R };
+    const trees = { O: doc.refs.O, B: doc.refs.B, T: doc.refs.T, M: doc.refs.M, R: doc.refs.R };
     const entries = Object.fromEntries(
         Object.entries(trees).map(([k, t]) => [k, shaOf(lsTree(cwd, t).get(target))])
-    ) as Record<"O" | "B" | "T" | "R", string | null>;
+    ) as Record<keyof typeof trees, string | null>;
     blobs.load(Object.values(entries));
     const out: string[] = [
         `${finding.tier} ${finding.id} ${finding.class}${finding.kind ? ` ${finding.kind}` : ""} ${finding.unit ?? finding.path}${finding.verdict ? ` [${finding.verdict.verdict}: ${finding.verdict.why}]` : ""}`,
     ];
-    const text = (k: "O" | "B" | "T" | "R"): string => {
+    const text = (k: keyof typeof trees): string => {
         if (!unitKey) {
             return blobs.text(entries[k]) ?? "";
         }
@@ -254,11 +254,14 @@ export function showId(cwd: string, id: string, maxLines: number): string {
         );
     };
     const [o, b, t, r] = [text("O"), text("B"), text("T"), text("R")];
-    const sections: Array<[string, string, string]> = [
-        ["base O->B", o, b],
-        ["branch O->T", o, t],
-        ["result B->R", b, r],
-    ];
+    const sections: Array<[string, string, string]> =
+        finding.class === "ADAPTED"
+            ? [["deviation M->R", text("M"), r]]
+            : [
+                  ["base O->B", o, b],
+                  ["branch O->T", o, t],
+                  ["result B->R", b, r],
+              ];
     let budget = maxLines;
 
     for (const [label, before, after] of sections) {

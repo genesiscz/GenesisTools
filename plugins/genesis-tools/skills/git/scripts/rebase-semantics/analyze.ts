@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Role, roleOf, type TreeView, type Unit } from "./adapters";
@@ -17,7 +17,7 @@ import {
     shaOf,
     type TreeMap,
 } from "./git";
-import type { SemanticsConfig, VerdictRecord } from "./state";
+import { type SemanticsConfig, type VerdictRecord, writeAtomic } from "./state";
 
 export type TreeName = "O" | "B" | "T" | "M" | "R";
 
@@ -171,7 +171,7 @@ export class Analysis {
             const file = join(this.dir, "blobs", `${sha}.${ext}`);
 
             if (!existsSync(file)) {
-                writeFileSync(file, this.blobs.text(sha) ?? "");
+                writeAtomic(file, this.blobs.text(sha) ?? "");
             }
 
             files.set(file, sha);

@@ -130,7 +130,10 @@ interface Resolved {
     isLast: boolean;
 }
 
-/** Copies a run file into the state folder; the old tip of a branch is recorded once and never overwritten. */
+/**
+ * Copies a run file into the state folder. A branch's old tip is the run file's `oldTip` when it gives one
+ * (a move already pushed); otherwise its ref, recorded once and never overwritten.
+ */
 function recordRun(cwd: string, dir: string, file: RunFile): RunFile {
     const run = loadRun(dir) ?? { base: file.base, oldBase: null, branches: [], order: [] };
     run.base = file.base;
@@ -138,13 +141,19 @@ function recordRun(cwd: string, dir: string, file: RunFile): RunFile {
 
     for (const b of file.branches) {
         const known = run.branches.find((x) => x.name === b.name);
+        const given = b.oldTip ? revParse(cwd, b.oldTip) : undefined;
 
         if (known) {
             known.ref = b.ref;
             known.parent = b.parent;
-            known.oldTip ??= revParse(cwd, b.ref);
+            known.oldTip = given ?? known.oldTip ?? revParse(cwd, b.ref);
         } else {
-            run.branches.push({ name: b.name, ref: b.ref, parent: b.parent ?? null, oldTip: revParse(cwd, b.ref) });
+            run.branches.push({
+                name: b.name,
+                ref: b.ref,
+                parent: b.parent ?? null,
+                oldTip: given ?? revParse(cwd, b.ref),
+            });
         }
     }
 

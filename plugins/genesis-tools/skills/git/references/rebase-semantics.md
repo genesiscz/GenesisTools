@@ -62,6 +62,7 @@ resolved the same input triple, and for a modify/delete the other side's change 
 units with their successors. It works from O, B and T alone. Never take a modify/delete as
 "delete" before you read it. `show <id>` does the same for one finding: the unit at O, B, T and R
 (only the lines that differ), the base commits, the sites, `movedTo`, and the fix or `ack` line.
+On an `ADAPTED` row it prints the M to R diff of the path, the deviation the row is about.
 
 ## `verify` and the tiers
 
@@ -81,13 +82,16 @@ gate covers the file. `--json` prints one document (schema 1) for `plan` and `ve
   code under test (the test file and the files it imports, read from M or R) imports, or when that
   code newly imports a name the factory does not return. `show <id>` prints the mocked module's
   export change.
+- **`RELIED_ON` module-gone and name, and `LYING_MOCK` of the branch's side** are found on the
+  base's lines, and `verify` reads their site from R: R's lines that still name the gone module or
+  name (or still mock with a lie) are the sites. With none left, R settled the row: tier 3.
 
 | Tier | Meaning | Classes | Closes by |
 |---|---|---|---|
 | 0 hard | R holds old content, lost a change, leaks a layer, has a marker, or cannot load | `REVERT`, `LOST`, `INVENTED`, `MARKER`, `LAYER_LEAK`; `DANGLING` with no covering typecheck | a fix, or `ack --verdict intended --why` |
 | 1 read | no gate decides it | `ADAPTED`, `COLLISION`, `ORPHANED`, `BASE_DROPPED`, `BRANCH_DROPPED`, `RELIED_ON` module-gone and name, `HOLLOW`, `USES_CHANGED interface`, `LYING_MOCK`, `RESOLUTION_DIVERGES` | `show <id>`, then a fix or `ack --verdict ok --why "<sentence with path:line>"` |
 | 2 gate | a gate that covers the file and sees the kind decides it | `RELIED_ON changed`, `USES_CHANGED gone, value, body`, `STALE_TEST`, `BOTH`, `DEP_DECLARED`; `DANGLING` with a covering typecheck | that gate green on this tree, or one verdict for the group |
-| 3 count | deviations with a settled cause, name-only matches | | nothing; printed as numbers |
+| 3 count | deviations with a settled cause, base-side rows R settled, name-only matches | | nothing; printed as numbers |
 
 **Rise rule:** a tier 2 finding in a file no gate covers, or of a kind no covering gate sees, is tier 1.
 
@@ -136,10 +140,11 @@ A red gate with no matching finding is a break of the move when it is green on T
 
 ## Stacks, fleets and `transfer`
 
-- **Run file:** `{ "base", "oldBase", "branches": [{ "name", "ref", "parent": "<name>"|null }], "order": [names] }`.
+- **Run file:** `{ "base", "oldBase", "branches": [{ "name", "ref", "parent": "<name>"|null, "oldTip"? }], "order": [names] }`.
   The first `plan --run` records the SHA of every old tip and never overwrites one: after the first
-  force-push they exist nowhere else by name. With no `--layer` it prints one row per branch and
-  proposes the order. A fleet is the same file with no parents.
+  force-push they exist nowhere else by name. For a move that was already pushed, give each
+  branch its `oldTip` (from a backup ref): it wins over the ref and over a tip recorded from it.
+  With no `--layer` it prints one row per branch and proposes the order. A fleet is the same file with no parents.
 - **Quads:** cumulative when the layers share one trunk move; per-layer (the parent's old and new
   tip) when there is no common trunk snapshot.
 - **Order:** layers move bottom first. A finding's owner is the lowest layer that holds it. Fix it
