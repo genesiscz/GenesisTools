@@ -79,12 +79,13 @@ printed when this skill loaded (the plugin root is that directory minus `skills/
 - `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/resolve-hunks.ts" <file> theirs|ours [hunk-index …]`
   resolves every conflict block in one file to a side, with listed hunks flipped; the
   non-conflict regions survive. Refuses to write while a marker would remain.
-- `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/rebase-with-oracle.ts" <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop] [--worktree <path>]`
+- `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/rebase-with-oracle.ts" <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop] [--reapply-cherry-picks] [--worktree <path>]`
   replays a branch with `--empty=drop`, writes the oracle's copy of every conflicted file at
   each stop, and ends with the tree gate, the per-commit line audit and the lost-line check.
   `--upstream <ref>` replays only the commits after `<ref>` (`git rebase --onto <base> <ref>`, a
   stack layer with the parent's old tip). `--empty=keep` keeps a commit the resolution emptied
-  instead of skipping it. `--audit-only <pre-tip> <base>` runs the two audits with no rebase.
+  instead of skipping it; add `--reapply-cherry-picks` so a commit already upstream is kept
+  (empty) too. `--audit-only <pre-tip> <base>` runs the two audits with no rebase.
 - `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/rebase-semantics.ts" plan|verify|show|ack|transfer …`
   proves a move kept the meaning: the four trees (fork, base, old tip, result) and the mechanical
   merge, findings in tiers with what settles each, gates it prints and records but never runs.
