@@ -775,6 +775,9 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
         expect(d.findings.filter((f) => f.class === "BASE_DROPPED").map((f) => `${f.tier} ${f.unit}`)).toEqual([
             "1 c.ts#pick",
         ]);
+        const collision = d.findings.find((f) => f.class === "COLLISION") as unknown as { lineAudit: unknown };
+
+        expect(collision.lineAudit).toBeDefined();
     });
 });
 
@@ -865,5 +868,24 @@ describe("plan --run with no --layer", () => {
             "copy: 1 commits, 1 own paths, 1 both-changed, conflicts content 1, 1 covered by an earlier branch"
         );
         expect(r.stdout).toContain("order: wide, copy, solo");
+    });
+});
+
+describe("--result worktree", () => {
+    test("judges the working tree through a temporary index; the real index and the files stay as they were", async () => {
+        const fx = await build({
+            o: { "a.ts": SRC, "b.ts": SRC },
+            b: { "a.ts": `${SRC}// base\n` },
+            t: { "b.ts": `${SRC}// branch\n` },
+        });
+        fx.repo.write({ file: "b.ts", content: `${SRC}// branch\n` });
+        fx.repo.write({ file: "x.ts", content: "export const invented = 1;\n" });
+        const before = await fx.repo.git(["status", "--porcelain"]);
+        const d = await doc(fx.repo, [...verifyArgs(fx).slice(0, -1), "worktree"]);
+
+        expect(d.findings.filter((f) => f.kind !== "unit").map((f) => `${f.class}:${f.path}`)).toEqual([
+            "INVENTED:x.ts",
+        ]);
+        expect(await fx.repo.git(["status", "--porcelain"])).toBe(before);
     });
 });

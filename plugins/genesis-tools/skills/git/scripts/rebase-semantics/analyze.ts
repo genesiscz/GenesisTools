@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Role, roleOf, type TreeView, type Unit } from "./adapters";
 import {
@@ -475,6 +477,96 @@ export function watchList(a: Analysis): void {
     }
 
     a.watch.sort();
+}
+
+const MERGE_AUDIT = join(homedir(), ".claude", "skills", "merge-audit", "scripts", "merge-audit.ts");
+const LOSS = new Set(["LOST ours", "LOST theirs", "LOST both", "DELETED", "MARKER"]);
+
+/** Line audit of RESOLVED files: one unreachable merge commit of R over T and B, read by merge-audit.ts --json. */
+export function lineAudit(a: Analysis): void {
+    const rows = a.findings.filter((f) => f.class === "COLLISION" || f.class === "ORPHANED");
+
+    if (a.quad.mode !== "verify" || rows.length === 0) {
+        return;
+    }
+
+    const unavailable = (): void => {
+        for (const f of rows) {
+            f.lineAudit = "unavailable";
+        }
+    };
+
+    if (!existsSync(MERGE_AUDIT)) {
+        unavailable();
+
+        return;
+    }
+
+    const commit = must(a.cwd, [
+        "commit-tree",
+        a.quad.R,
+        "-p",
+        a.quad.T,
+        "-p",
+        a.quad.B,
+        "-m",
+        "rebase-semantics line audit",
+    ]).trim();
+    const r = spawnSync(process.execPath, [MERGE_AUDIT, "--repo", a.cwd, "--json", commit], {
+        encoding: "utf8",
+        maxBuffer: 1 << 30,
+    });
+
+    try {
+        const doc = JSON.parse(r.stdout) as {
+            merges: Array<{
+                files: Array<{ path: string; note: string | null; findings: Array<{ category: string }> }>;
+            }>;
+        };
+        const byPath = new Map(doc.merges.flatMap((m) => m.files).map((f) => [f.path, f]));
+
+        for (const f of rows) {
+            const audit = byPath.get(f.path);
+            const lost = audit?.findings.filter((x) => LOSS.has(x.category)).length ?? 0;
+            f.lineAudit = {
+                commit,
+                lost,
+                exact: !audit || (audit.findings.length === 0 && !audit.note),
+                note: audit?.note ?? null,
+            };
+        }
+    } catch {
+        unavailable();
+    }
+}
+
+/** 3.F: a row whose base cause matches a script the base added to the root manifest prints that script. */
+export function causeScripts(a: Analysis): void {
+    const scripts = (tree: TreeName): string[] => {
+        try {
+            return Object.keys(
+                (JSON.parse(a.text(tree, "package.json") ?? "{}") as { scripts?: object }).scripts ?? {}
+            );
+        } catch {
+            return [];
+        }
+    };
+    const before = new Set(scripts("O"));
+    const added = scripts("B").filter((s) => !before.has(s));
+
+    for (const f of a.findings) {
+        const words: string[] = (f.cause?.subject ?? "").toLowerCase().match(/[a-z0-9]{4,}/g) ?? [];
+        const script = added.find((s) =>
+            s
+                .toLowerCase()
+                .split(/[^a-z0-9]+/)
+                .some((t) => t.length >= 4 && words.includes(t))
+        );
+
+        if (f.tier > 0 && script) {
+            f.settledBy += `; the base added the script: bun run ${script}`;
+        }
+    }
 }
 
 /** `git cherry B T`: branch commits whose patch is already upstream. */

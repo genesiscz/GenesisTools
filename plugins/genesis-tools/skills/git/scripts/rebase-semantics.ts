@@ -38,8 +38,10 @@ import { ambient } from "./rebase-semantics/ambient";
 import {
     Analysis,
     alreadyUpstream,
+    causeScripts,
     fileTable,
     layerInvariant,
+    lineAudit,
     type Quad,
     TABLE_CLASSES,
     watchList,
@@ -364,6 +366,8 @@ export function analyzeLayer(
     const store = loadStore(dir);
     divergences(a, store);
     layerInvariant(a);
+    lineAudit(a);
+    causeScripts(a);
     unparsedRows(a);
     const gates = applicableGates(a, isLast);
     riseRule(a, gates);
