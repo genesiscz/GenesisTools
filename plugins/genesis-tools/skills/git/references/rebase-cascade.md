@@ -33,7 +33,9 @@ Every child moves with `git rebase --onto <new base> <fork point> <child>`, neve
 `git rebase <parent>`: patch-id dedup is not a guarantee once the parent's rebase changed any
 context. After each transplant the tool checks the child: byte-identical tree when its base
 tree did not change, otherwise the count of replayed commits (fewer means some were dropped as
-already upstream; it says so).
+already upstream; it says so). Verify: `rebase-semantics.ts plan --run <run.json>` once BEFORE the
+first move (it records every old tip), then after the transplants, bottom up, run `verify --run
+<run.json> --layer <branch>`, then the gates it names (`rebase-semantics.md`).
 
 ## Conflicts, resume, undo
 

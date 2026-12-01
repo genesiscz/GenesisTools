@@ -62,7 +62,9 @@ config can half-fail and still exit 0; nothing looks wrong until tsc or tests bl
    ```
    PASS = only import-path and lint/format deltas. FAIL = a functional delta → a resolution was
    botched → `git reset --hard "$BACKUP"` and redo. The gate is blind to import-line
-   correctness; tsc and tests are the real gate.
+   correctness; tsc and tests are the real gate. Then run `rebase-semantics.ts verify --base
+   origin/<base> --branch rebase/<id> --old "$BACKUP"`, then the gates it names
+   (`rebase-semantics.md`; a whole fleet: one `plan --run` before the first move).
 9. **Sidecars + index section** (templates below); parallel agents append via quoted heredoc.
 10. **Push: HELD** unless the user typed push. Report the new HEAD sha and the exact line:
     ```bash

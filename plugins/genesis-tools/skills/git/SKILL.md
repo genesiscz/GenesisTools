@@ -18,6 +18,7 @@ which order, and what to read in its output.
 | "rebase feat/x onto master", "rebase and push", "does it land empty", "retarget onto develop", "rebase PR 12 and merge it" | `references/rebase-branch.md` | git, `tools git base`, `tools github merge` |
 | "rebase my open MRs", "restack these 12 branches", "main moved, update my branches", many branches behind one base | `references/rebase-fleet.md` (GitLab fleets: also the internal plugin's `rebase-prs` skill) | worktrees + git |
 | conflicts on a branch whose PRs already merged, `git cherry` mostly `+` while the base visibly holds the features, "rebase enhancements safely", "the base already has most of this" | `references/oracle-merge.md` | `scripts/resolve-hunks.ts`, `scripts/rebase-with-oracle.ts` |
+| "did the rebase keep the meaning", "semantic check after a rebase", "check what broke outside the conflicts", "upstream sync verification", a conflict stop that needs both sides' context, a stack moving onto one new trunk | `references/rebase-semantics.md` (after every move, whatever reference did the move) | `scripts/rebase-semantics.ts` (plan, verify, show, ack, transfer) |
 | "rebase the parent and its children", "my sub-branches broke after I rebased", a stack of PRs, "cascade" | `references/rebase-cascade.md` | `tools git rebase-cascade` |
 | "recommit", "make these 40 commits into 5", "clean commits before the PR", "squash into logical commits" | `references/recommit.md` (`/gt:git-recommit`) | `scripts/recommit.ts` (log, group, check, apply), `scripts/recommit-plan-check.ts` |
 | "split this branch into three PRs", "cherry-pick the dashboard commits out into their own branch" | `references/recompose-branches.md` (`/gt:git-recompose-branches`) | `tools git rebranch plan`, then `apply`, then `verify` (bare `tools git rebranch` is the interactive variant for a person) |
@@ -78,10 +79,16 @@ printed when this skill loaded (the plugin root is that directory minus `skills/
 - `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/resolve-hunks.ts" <file> theirs|ours [hunk-index …]`
   resolves every conflict block in one file to a side, with listed hunks flipped; the
   non-conflict regions survive. Refuses to write while a marker would remain.
-- `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/rebase-with-oracle.ts" <oracle-ref> <base-ref> [--worktree <path>]`
+- `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/rebase-with-oracle.ts" <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop] [--worktree <path>]`
   replays a branch with `--empty=drop`, writes the oracle's copy of every conflicted file at
   each stop, and ends with the tree gate, the per-commit line audit and the lost-line check.
-  `--audit-only <pre-tip> <base>` runs the two audits with no rebase.
+  `--upstream <ref>` replays only the commits after `<ref>` (`git rebase --onto <base> <ref>`, a
+  stack layer with the parent's old tip). `--empty=keep` keeps a commit the resolution emptied
+  instead of skipping it. `--audit-only <pre-tip> <base>` runs the two audits with no rebase.
+- `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/rebase-semantics.ts" plan|verify|show|ack|transfer …`
+  proves a move kept the meaning: the four trees (fork, base, old tip, result) and the mechanical
+  merge, findings in tiers with what settles each, gates it prints and records but never runs.
+  It moves no ref, index or working tree. `references/rebase-semantics.md`.
 - `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/recommit-plan-check.ts" --base <sha> (--list | --plan <file>)`
   lists every changed path with rename detection off (both halves of a move), or checks a
   recommit plan in a temporary index before the first commit exists: duplicates, missing and

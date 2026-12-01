@@ -66,6 +66,8 @@ git range-diff <old-base>..bkp/rebase/<branch>-<ts> origin/<base>..<branch>   # 
 
 Run the project's typecheck and tests when the branch's files overlap with what the base gained.
 `range-diff` is blind to import-line correctness; tsc and tests are the real gate.
+Then run `rebase-semantics.ts verify --base origin/<base> --branch <branch> --old bkp/rebase/<branch>-<ts>`,
+then the gates it names (`rebase-semantics.md`).
 
 ## 5. Push — only on the word "push"
 
