@@ -177,7 +177,7 @@ export function readConfig(cwd: string): SemanticsConfig {
                     cmd: "<test command>",
                     takesPaths: true,
                     covers: ["**"],
-                    sees: ["body", "value", "both", "stale-test"],
+                    sees: ["body", "value", "both", "stale-test", "dep-declared"],
                     mandatory: true,
                 },
                 {

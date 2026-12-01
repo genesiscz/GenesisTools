@@ -34,6 +34,7 @@
 import { copyFileSync, existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { adapterFor } from "./rebase-semantics/adapters";
+import { ambient } from "./rebase-semantics/ambient";
 import {
     Analysis,
     alreadyUpstream,
@@ -353,6 +354,7 @@ export function analyzeLayer(
     orphanTargets(a);
     forward(a);
     unitGrain(a);
+    ambient(a);
 
     if (mode === "plan") {
         watchList(a);

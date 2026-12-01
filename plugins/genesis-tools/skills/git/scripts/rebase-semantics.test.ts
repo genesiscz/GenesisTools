@@ -774,3 +774,51 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
         ]);
     });
 });
+
+describe("3.D ambient", () => {
+    const plan = ["plan", "--base", "master", "--branch", "feat"];
+    const config = JSON.stringify({
+        git: {
+            semantics: {
+                gates: [{ id: "jest", cmd: "jest", takesPaths: true, sees: ["dep-declared"], mandatory: true }],
+                tier1Scopes: ["@cz.cez.cpr.restapi/*"],
+            },
+        },
+    });
+    const manifest = (pad: string, api: string) =>
+        JSON.stringify({ dependencies: { "left-pad": pad, "@cz.cez.cpr.restapi/x": api, stay: "1.0.0" } });
+
+    test("DEP_DECLARED: a package the branch imports whose declaration the base changed; a configured scope is tier 1", async () => {
+        const fx = await build({
+            o: { "package.json": manifest("1.0.0", "1.0.0"), "genesis-tools.config.json": config },
+            b: { "package.json": manifest("1.3.0", "2.0.0") },
+            t: {
+                "use.ts":
+                    'import pad from "left-pad";\nimport { x } from "@cz.cez.cpr.restapi/x/sub";\nimport { s } from "stay";\nimport { readFileSync } from "node:fs";\nexport const u = [pad, x, s, readFileSync];\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+
+        expect(
+            d.findings
+                .filter((f) => f.class === "DEP_DECLARED")
+                .map((f) => `${f.tier} ${f.unit}`)
+                .sort()
+        ).toEqual(["1 @cz.cez.cpr.restapi/x", "2 left-pad"]);
+    });
+
+    test("LOCK_ROOT_DOWN: a root lock entry the branch ran with steps down a major version", async () => {
+        const lock = (foo: string, nested: string) =>
+            `{\n  "lockfileVersion": 1,\n  "packages": {\n    "foo": ["foo@${foo}", "", {}, "sha"],\n    "bar/foo": ["foo@${nested}", "", {}, "sha"],\n  },\n}\n`;
+        const fx = await build({
+            o: { "bun.lock": lock("1.0.0", "1.0.0"), "a.ts": SRC },
+            b: { "bun.lock": lock("1.5.0", "1.0.0") },
+            t: { "bun.lock": lock("2.0.0", "3.0.0") },
+        });
+        const d = await doc(fx.repo, plan);
+
+        expect(
+            d.findings.filter((f) => f.class === "LOCK_ROOT_DOWN").map((f) => `${f.tier} ${f.unit} ${f.kind}`)
+        ).toEqual(["2 foo 2.0.0 -> 1.5.0"]);
+    });
+});
