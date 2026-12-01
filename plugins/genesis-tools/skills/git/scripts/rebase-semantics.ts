@@ -1,0 +1,445 @@
+#!/usr/bin/env bun
+/**
+ * Prove that a rebase, a stack move, a fleet move or a merge-based sync kept the meaning of the
+ * code, not only its text. Design: GenesisBrain GenesisTools/Skills/Git/RebaseSemantics.master.arena.md.
+ *
+ *   rebase-semantics.ts plan     --base <B> (--branch <ref> [--old <T>] [--fork <O>] | --run <run.json> [--layer <name>]) [--max 25] [--json]
+ *   rebase-semantics.ts verify   --base <B> (--branch <ref> [--old <T>] [--fork <O>] | --run <run.json> --layer <name>) [--result <ref>|<tree>|index|worktree] [--json]
+ *   rebase-semantics.ts show     <id> | --file <path> [--lines 80] [--json]
+ *   rebase-semantics.ts ack      <id> --verdict ok|fixed|intended --why "<sentence>"
+ *   rebase-semantics.ts ack      gate:<id> --exit <n> --tree <oid> --log <file>
+ *   rebase-semantics.ts ack      <path> --because <finding id|conflict path> [--why "<sentence>"]
+ *   rebase-semantics.ts transfer --from <layer> [--from <layer>] --to <layer>
+ *   (every subcommand takes -C <dir>; default: the current directory)
+ *
+ * Four trees: O (what the branch was written against), B (what it must live on), T (the branch
+ * before the move), R (the result). M is the mechanical merge `git merge-tree --merge-base=O B T`;
+ * before the move M stands in for R. `plan` forecasts on M, `verify` judges R: R must equal M
+ * outside the conflicts, and every other difference is old content (tier 0) or a change that names
+ * what settles it.
+ *
+ * Tiers: 0 hard (a fix, or `ack --verdict intended`), 1 read (`show`, then a fix or an `ack` whose
+ * --why names path:line), 2 gate (a covering gate green on this tree, or one verdict), 3 count.
+ * The script prints gate commands and records results; it never runs a gate.
+ *
+ * No subcommand moves a ref, the index or the working tree. merge-tree, commit-tree and transfer
+ * write unreachable objects only; state lives in <git common dir>/gt-semantics/<B sha>/
+ * (GT_SEMANTICS_STATE_DIR overrides the root). git runs through spawn with argument arrays.
+ *
+ * Exit codes: 0 PASS · 1 REVIEW (an open tier 1 row or tier 2 group, or a mandatory gate not
+ * recorded green on R's tree) · 2 FAIL (an open tier 0 row, or a gate recorded red) · 3 bad input
+ * (unknown ref, no recorded old tip, several merge bases without --fork) · 4 a file in scope did
+ * not parse and has no verdict.
+ */
+import { copyFileSync, existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { adapterFor } from "./rebase-semantics/adapters";
+import {
+    Analysis,
+    alreadyUpstream,
+    fileTable,
+    layerInvariant,
+    type Quad,
+    TABLE_CLASSES,
+    watchList,
+} from "./rebase-semantics/analyze";
+import { git, InputError, mergeBase, mergeTree, must, revParse } from "./rebase-semantics/git";
+import {
+    applicableGates,
+    applyLedger,
+    counts,
+    type Doc,
+    decide,
+    gateViews,
+    groupsOf,
+    renderText,
+    riseRule,
+} from "./rebase-semantics/report";
+import {
+    layerName,
+    loadLedger,
+    loadRun,
+    loadStore,
+    type RunBranch,
+    type RunFile,
+    readConfig,
+    readJson,
+    saveRun,
+    stateDir,
+    writeJson,
+} from "./rebase-semantics/state";
+
+const USAGE = `usage:
+  rebase-semantics.ts plan     --base <B> (--branch <ref> [--old <T>] [--fork <O>] | --run <run.json> [--layer <name>]) [--max 25] [--json]
+  rebase-semantics.ts verify   --base <B> (--branch <ref> [--old <T>] [--fork <O>] | --run <run.json> --layer <name>) [--result <ref>|<tree>|index|worktree] [--json]
+  rebase-semantics.ts show     <id> | --file <path> [--lines 80] [--json]
+  rebase-semantics.ts ack      <id> --verdict ok|fixed|intended --why "<sentence>"
+  rebase-semantics.ts ack      gate:<id> --exit <n> --tree <oid> --log <file>
+  rebase-semantics.ts ack      <path> --because <finding id|conflict path> [--why "<sentence>"]
+  rebase-semantics.ts transfer --from <layer> [--from <layer>] --to <layer>
+`;
+
+export interface Args {
+    cmd: string;
+    positional: string[];
+    flags: Map<string, string[]>;
+}
+
+const BOOLEAN = new Set(["--json"]);
+
+export function parseArgs(argv: string[]): Args {
+    const [cmd = "", ...rest] = argv;
+    const positional: string[] = [];
+    const flags = new Map<string, string[]>();
+
+    for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i]!;
+
+        if (arg.startsWith("-") && arg !== "-") {
+            const value = BOOLEAN.has(arg) ? "true" : rest[++i];
+
+            if (value === undefined) {
+                throw new InputError(`${arg} needs a value`);
+            }
+
+            flags.set(arg, [...(flags.get(arg) ?? []), value]);
+            continue;
+        }
+
+        positional.push(arg);
+    }
+
+    return { cmd, positional, flags };
+}
+
+function flag(args: Args, name: string): string | undefined {
+    return args.flags.get(name)?.at(-1);
+}
+
+interface Resolved {
+    quad: Quad;
+    dir: string;
+    run: RunFile;
+    isLast: boolean;
+}
+
+/** Copies a run file into the state folder; the old tip of a branch is recorded once and never overwritten. */
+function recordRun(cwd: string, dir: string, file: RunFile): RunFile {
+    const run = loadRun(dir) ?? { base: file.base, oldBase: null, branches: [], order: [] };
+    run.base = file.base;
+    run.oldBase = file.oldBase ? revParse(cwd, file.oldBase) : null;
+
+    for (const b of file.branches) {
+        const known = run.branches.find((x) => x.name === b.name);
+
+        if (known) {
+            known.ref = b.ref;
+            known.parent = b.parent;
+            known.oldTip ??= revParse(cwd, b.ref);
+        } else {
+            run.branches.push({ name: b.name, ref: b.ref, parent: b.parent ?? null, oldTip: revParse(cwd, b.ref) });
+        }
+    }
+
+    run.order = file.order?.length ? file.order : file.branches.map((b) => b.name);
+    saveRun(dir, run);
+
+    return run;
+}
+
+function resultTree(cwd: string, dir: string, spec: string): string {
+    if (spec === "index") {
+        const r = git(cwd, ["write-tree"]);
+
+        if (r.status !== 0) {
+            throw new InputError(`the index cannot be written as a tree (unmerged entries?): ${r.stderr.trim()}`);
+        }
+
+        return r.stdout.trim();
+    }
+
+    if (spec === "worktree") {
+        const index = resolve(cwd, must(cwd, ["rev-parse", "--git-path", "index"]).trim());
+        const temp = join(dir, "worktree.index");
+
+        if (existsSync(index)) {
+            copyFileSync(index, temp);
+        }
+
+        const env = { GIT_INDEX_FILE: temp };
+        must(cwd, ["add", "-A"], { env });
+
+        return must(cwd, ["write-tree"], { env }).trim();
+    }
+
+    return revParse(cwd, spec, "tree");
+}
+
+/** O, B, T, M and R of one layer, from the flags or the recorded run file. */
+export function resolveQuad(cwd: string, args: Args, mode: "plan" | "verify", layerOverride?: string): Resolved {
+    const baseRef = flag(args, "--base");
+
+    if (!baseRef) {
+        throw new InputError("--base <B> is required");
+    }
+
+    const trunk = revParse(cwd, baseRef);
+    const dir = stateDir(cwd, trunk);
+    const runPath = flag(args, "--run");
+    let run: RunFile;
+    let entry: RunBranch;
+
+    if (runPath) {
+        if (!existsSync(runPath)) {
+            throw new InputError(`run file ${runPath} does not exist`);
+        }
+
+        run = recordRun(
+            cwd,
+            dir,
+            readJson<RunFile>(runPath, { base: baseRef, oldBase: null, branches: [], order: [] })
+        );
+        const name = layerOverride ?? flag(args, "--layer");
+        const found = run.branches.find((b) => b.name === name);
+
+        if (!found) {
+            throw new InputError(`--layer ${name ?? "<missing>"} is not a branch of the run file`);
+        }
+
+        entry = found;
+    } else {
+        const branch = flag(args, "--branch");
+
+        if (!branch) {
+            throw new InputError("--branch <ref> or --run <run.json> is required");
+        }
+
+        run = loadRun(dir) ?? { base: trunk, oldBase: null, branches: [], order: [] };
+        const name = layerName(branch);
+        entry = run.branches.find((b) => b.name === name) ?? { name, ref: branch, parent: null };
+
+        if (!run.branches.includes(entry)) {
+            run.branches.push(entry);
+            run.order.push(name);
+        }
+
+        const old = flag(args, "--old");
+
+        if (old) {
+            entry.oldTip ??= revParse(cwd, old);
+        } else if (!entry.oldTip) {
+            if (mode === "verify") {
+                throw new InputError(`no recorded old tip for ${branch}; pass --old <T> or run plan first`);
+            }
+
+            entry.oldTip = revParse(cwd, branch);
+        }
+
+        saveRun(dir, run);
+    }
+
+    const T = flag(args, "--old") ? revParse(cwd, flag(args, "--old")!) : entry.oldTip!;
+    const parent = entry.parent ? (run.branches.find((b) => b.name === entry.parent) ?? null) : null;
+    const fork = flag(args, "--fork");
+    let O: string;
+    let B = trunk;
+    let invariant: Quad["parent"] = null;
+
+    if (run.oldBase && runPath) {
+        O = fork ? revParse(cwd, fork) : run.oldBase;
+
+        if (parent?.oldTip && mode === "verify") {
+            invariant = { name: parent.name, T: parent.oldTip, R: revParse(cwd, parent.ref, "tree") };
+        }
+    } else if (parent?.oldTip) {
+        B = revParse(cwd, parent.ref);
+        O = fork ? revParse(cwd, fork) : mergeBase(cwd, T, parent.oldTip);
+    } else {
+        O = fork ? revParse(cwd, fork) : mergeBase(cwd, T, B);
+    }
+
+    const merged = mergeTree(cwd, O, B, T);
+    const R = mode === "plan" ? merged.tree : resultTree(cwd, dir, flag(args, "--result") ?? entry.ref);
+    const order = run.order.length ? run.order : run.branches.map((b) => b.name);
+
+    return {
+        quad: { layer: entry.name, mode, O, B, T, M: merged.tree, R, conflicts: merged.conflicts, parent: invariant },
+        dir,
+        run,
+        isLast: !runPath || order.at(-1) === entry.name,
+    };
+}
+
+/** A deviation whose path is a site of a join finding, or that `ack --because` linked, has a settled cause: tier 3. */
+function linkCauses(a: Analysis, causes: Array<{ path: string; because: string }>): void {
+    for (const f of a.findings) {
+        if (f.class !== "ADAPTED") {
+            continue;
+        }
+
+        const links = a.findings
+            .filter((x) => !TABLE_CLASSES.has(x.class) && x.sites.some((s) => s.path === f.path))
+            .map((x) => x.id);
+        links.push(...causes.filter((c) => c.path === f.path).map((c) => c.because));
+        f.causeLinks = [...new Set(links)];
+
+        if (f.causeLinks.length > 0) {
+            f.tier = 3;
+        }
+    }
+}
+
+function unparsedRows(a: Analysis): void {
+    for (const path of a.blind.unparsed) {
+        a.add({
+            key: path,
+            tier: 1,
+            class: "UNPARSED",
+            kind: adapterFor(path)?.id ?? null,
+            unit: null,
+            path,
+            sites: [{ path }],
+            prints: a.prints(path),
+            movedTo: [],
+            successors: [],
+            settledBy: `read it, then ack <id> --verdict ok --why "<path:line> ..."`,
+            group: null,
+            gateKind: null,
+            importProved: false,
+            uses: 0,
+        });
+    }
+}
+
+function testPaths(a: Analysis): string[] {
+    const g0 = new Set<string>();
+
+    for (const p of a.own) {
+        if (a.trees.R.has(p) && a.role(p) === "test") {
+            g0.add(p);
+        }
+    }
+
+    for (const f of a.findings) {
+        if (f.class === "STALE_TEST") {
+            g0.add(f.path);
+        }
+    }
+
+    return [...g0].sort();
+}
+
+export function count(cwd: string, range: string): number {
+    return Number(must(cwd, ["rev-list", "--count", range]).trim());
+}
+
+/** plan and verify: the whole analysis of one layer, written as `<layer>.<mode>.json`. */
+export function analyzeLayer(cwd: string, args: Args, mode: "plan" | "verify", layer?: string): Doc {
+    const { quad, dir, isLast } = resolveQuad(cwd, args, mode, layer);
+    const cfg = readConfig(cwd);
+    const a = new Analysis(cwd, quad, cfg, dir);
+    const ledger = loadLedger(dir);
+    fileTable(a);
+
+    if (mode === "plan") {
+        watchList(a);
+    }
+
+    linkCauses(a, ledger.causes);
+    layerInvariant(a);
+    unparsedRows(a);
+    const gates = applicableGates(a, isLast);
+    riseRule(a, gates);
+    applyLedger(a, ledger);
+    const groups = groupsOf(a.findings);
+    const views = gateViews(a, gates, ledger, testPaths(a));
+    const { verdict, exit } = decide(mode, a.findings, groups, views, ledger);
+    const branchCommits = count(cwd, `${quad.O}..${quad.T}`);
+    const store = loadStore(dir);
+    const known = [...quad.conflicts.keys()].filter((p) =>
+        store.records.some(
+            (r) =>
+                r.layer !== quad.layer &&
+                r.path === p &&
+                r.triple[0] === (a.trees.O.get(p) ?? null) &&
+                r.triple[1] === (a.trees.B.get(p) ?? null) &&
+                r.triple[2] === (a.trees.T.get(p) ?? null)
+        )
+    ).length;
+    const treeFirst = (quad.conflicts.size > 0 && branchCommits >= 2) || known > 0;
+    const c = counts(a.findings, groups);
+    const doc: Doc = {
+        schema: 1,
+        mode,
+        layer: quad.layer,
+        refs: { O: quad.O, B: quad.B, T: quad.T, M: quad.M, R: quad.R },
+        sizes: {
+            baseCommits: count(cwd, `${quad.O}..${quad.B}`),
+            branchCommits,
+            ownPaths: a.own.size,
+            ownDeleted: [...a.own].filter((p) => !a.trees.T.has(p)).length,
+            bothChanged: [...a.own].filter((p) => a.trees.O.get(p) !== a.trees.B.get(p)).length,
+            conflicts: quad.conflicts.size,
+        },
+        route: {
+            take: treeFirst ? "tree-first" : "replay",
+            why: treeFirst
+                ? known > 0
+                    ? `a transfer candidate covers ${known} conflict(s)`
+                    : `${quad.conflicts.size} conflict(s) on a branch of ${branchCommits} commits`
+                : quad.conflicts.size === 0
+                  ? "no net conflict"
+                  : "one commit: a plain replay meets the conflicts once",
+        },
+        watch: a.watch,
+        alreadyUpstream: mode === "plan" ? alreadyUpstream(a) : [],
+        store: { knownConflicts: known, ofConflicts: quad.conflicts.size },
+        verdict,
+        exit,
+        tree: quad.R,
+        counts: c,
+        findings: a.findings,
+        groups,
+        gates: views,
+        blind: a.blind,
+        line: "",
+    };
+    doc.line =
+        `${verdict} ${quad.layer} ${mode}: base +${doc.sizes.baseCommits}, branch ${branchCommits} commits, ` +
+        `${a.own.size} own paths, ${quad.conflicts.size} conflict(s); tier 0 ${c.tier0}, tier 1 ${c.tier1}, ` +
+        `tier 2 ${c.tier2.groups} group(s) (${c.tier2.findings}), tier 3 ${c.tier3}; route ${doc.route.take} (${doc.route.why}).`;
+    writeJson(join(dir, `${quad.layer}.${mode}.json`), doc);
+
+    return doc;
+}
+
+function main(argv: string[]): number {
+    const args = parseArgs(argv);
+    const cwd = resolve(flag(args, "-C") ?? process.cwd());
+    const json = args.flags.has("--json");
+    const max = Number(flag(args, "--max") ?? 25);
+
+    if (args.cmd === "plan" || args.cmd === "verify") {
+        const doc = analyzeLayer(cwd, args, args.cmd);
+        process.stdout.write(json ? `${JSON.stringify(doc, null, 2)}\n` : renderText(doc, max));
+
+        return doc.exit;
+    }
+
+    process.stderr.write(USAGE);
+
+    return 3;
+}
+
+if (import.meta.main) {
+    try {
+        process.exit(main(process.argv.slice(2)));
+    } catch (err) {
+        if (err instanceof InputError) {
+            process.stderr.write(`rebase-semantics: ${err.message}\n`);
+            process.exit(3);
+        }
+
+        throw err;
+    }
+}

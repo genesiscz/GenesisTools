@@ -1,0 +1,205 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { commonDir, git } from "./git";
+
+export interface RunBranch {
+    name: string;
+    ref: string;
+    parent: string | null;
+    /** The tip before the move, recorded once by the first `plan`; never overwritten. */
+    oldTip?: string;
+}
+
+export interface RunFile {
+    base: string;
+    oldBase: string | null;
+    branches: RunBranch[];
+    order: string[];
+}
+
+export interface VerdictRecord {
+    verdict: "ok" | "fixed" | "intended";
+    why: string;
+    /** The R print the verdict judged; the verdict dies when the print changes. */
+    rPrint: string | null;
+    layer: string;
+    tier: number;
+    class: string;
+    at: string;
+}
+
+export interface GateRecord {
+    id: string;
+    exit: number;
+    tree: string;
+    log: string;
+    at: string;
+}
+
+export interface CauseRecord {
+    path: string;
+    because: string;
+    why: string | null;
+    layer: string;
+    at: string;
+}
+
+export interface Ledger {
+    verdicts: Record<string, VerdictRecord>;
+    gates: GateRecord[];
+    causes: CauseRecord[];
+}
+
+export interface DeviationRecord {
+    layer: string;
+    path: string;
+    /** Entries ("<mode> <sha>" or null) at O, B and T: the input triple. */
+    triple: [string | null, string | null, string | null];
+    result: string | null;
+    conflict: boolean;
+    causes: string[];
+}
+
+export interface Store {
+    records: DeviationRecord[];
+}
+
+export interface GateConfig {
+    id: string;
+    cmd: string;
+    takesPaths?: boolean;
+    covers?: string[];
+    sees?: string[];
+    when?: "each" | "last";
+    branches?: string[];
+    serial?: string;
+    mandatory?: boolean;
+}
+
+export interface SemanticsConfig {
+    gates: GateConfig[];
+    generated: { globs: string[]; regenerate: string | null };
+    tier1Scopes: string[];
+    roles: Record<string, string[]>;
+    /** False when the repo has no `git.semantics`; the two mandatory gates are then placeholders. */
+    configured: boolean;
+}
+
+/** The state root: `<git common dir>/gt-semantics`, or GT_SEMANTICS_STATE_DIR (tests, dry runs). */
+export function stateRoot(cwd: string): string {
+    return process.env.GT_SEMANTICS_STATE_DIR || join(commonDir(cwd), "gt-semantics");
+}
+
+export function stateDir(cwd: string, baseSha: string): string {
+    const dir = join(stateRoot(cwd), baseSha);
+    mkdirSync(join(dir, "blobs"), { recursive: true });
+
+    return dir;
+}
+
+export function readJson<T>(path: string, fallback: T): T {
+    if (!existsSync(path)) {
+        return fallback;
+    }
+
+    return JSON.parse(readFileSync(path, "utf8")) as T;
+}
+
+export function writeJson(path: string, value: unknown): void {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export function loadLedger(dir: string): Ledger {
+    return readJson<Ledger>(join(dir, "ledger.json"), { verdicts: {}, gates: [], causes: [] });
+}
+
+export function saveLedger(dir: string, ledger: Ledger): void {
+    writeJson(join(dir, "ledger.json"), ledger);
+}
+
+export function loadStore(dir: string): Store {
+    return readJson<Store>(join(dir, "store.json"), { records: [] });
+}
+
+export function saveStore(dir: string, store: Store): void {
+    writeJson(join(dir, "store.json"), store);
+}
+
+export function loadRun(dir: string): RunFile | null {
+    return readJson<RunFile | null>(join(dir, "run.json"), null);
+}
+
+export function saveRun(dir: string, run: RunFile): void {
+    writeJson(join(dir, "run.json"), run);
+}
+
+/** A layer name usable as a file name. */
+export function layerName(ref: string): string {
+    return ref
+        .replace(/^refs\/heads\//, "")
+        .replace(/[^\w.-]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+}
+
+/** Every state folder of the clone, newest first. */
+export function stateDirs(cwd: string): string[] {
+    const root = stateRoot(cwd);
+
+    if (!existsSync(root)) {
+        return [];
+    }
+
+    return readdirSync(root)
+        .map((name) => join(root, name))
+        .filter((p) => statSync(p).isDirectory())
+        .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+}
+
+export function now(): string {
+    return new Date().toISOString();
+}
+
+export function readConfig(cwd: string): SemanticsConfig {
+    const top = git(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim();
+    const main = dirname(commonDir(cwd));
+    const file = [top, main].map((d) => join(d, "genesis-tools.config.json")).find((p) => existsSync(p));
+    const raw = file
+        ? ((JSON.parse(readFileSync(file, "utf8")) as { git?: { semantics?: Partial<SemanticsConfig> } }).git
+              ?.semantics ?? null)
+        : null;
+
+    if (!raw) {
+        return {
+            gates: [
+                {
+                    id: "tests",
+                    cmd: "<test command>",
+                    takesPaths: true,
+                    covers: ["**"],
+                    sees: ["body", "value", "both", "stale-test"],
+                    mandatory: true,
+                },
+                {
+                    id: "typecheck",
+                    cmd: "<typecheck command>",
+                    covers: ["**"],
+                    sees: ["gone", "renamed", "interface", "dangling"],
+                    mandatory: true,
+                },
+            ],
+            generated: { globs: [], regenerate: null },
+            tier1Scopes: [],
+            roles: {},
+            configured: false,
+        };
+    }
+
+    return {
+        gates: raw.gates ?? [],
+        generated: { globs: raw.generated?.globs ?? [], regenerate: raw.generated?.regenerate ?? null },
+        tier1Scopes: raw.tier1Scopes ?? [],
+        roles: raw.roles ?? {},
+        configured: true,
+    };
+}

@@ -1,0 +1,319 @@
+import type { Analysis, Finding } from "./analyze";
+import { sha1 } from "./analyze";
+import type { GateConfig, GateRecord, Ledger } from "./state";
+
+export type Verdict = "PASS" | "REVIEW" | "FAIL" | "UNPARSED";
+
+export interface GateView {
+    id: string;
+    cmd: string;
+    mandatory: boolean;
+    closes: string[];
+    ran: GateRecord | null;
+    paths: string[];
+}
+
+export interface GroupView {
+    id: string;
+    class: string;
+    key: string;
+    findings: string[];
+    print: string;
+    closedBy: string | null;
+}
+
+export interface Doc {
+    schema: 1;
+    mode: "plan" | "verify";
+    layer: string;
+    refs: { O: string; B: string; T: string; M: string; R: string };
+    sizes: Record<string, number>;
+    route: { take: "tree-first" | "replay"; why: string };
+    watch: string[];
+    alreadyUpstream: string[];
+    store: { knownConflicts: number; ofConflicts: number };
+    verdict: Verdict;
+    exit: number;
+    tree: string;
+    counts: { tier0: number; tier1: number; tier2: { groups: number; findings: number }; tier3: number };
+    findings: Finding[];
+    groups: GroupView[];
+    gates: GateView[];
+    blind: { unparsed: string[]; unresolvedOnBothTrees: number; nameOnly: number };
+    line: string;
+}
+
+function matches(globs: string[] | undefined, path: string): boolean {
+    return (globs ?? ["**"]).some((g) => new Bun.Glob(g).match(path));
+}
+
+function gateSees(gate: GateConfig, f: Finding): boolean {
+    if (!f.gateKind || !(gate.sees ?? []).includes(f.gateKind)) {
+        return false;
+    }
+
+    return [f.path, ...f.sites.map((s) => s.path)].some((p) => matches(gate.covers, p));
+}
+
+/** Gates that apply to this layer (its `branches` filter; `when: last` only on the last layer). */
+export function applicableGates(a: Analysis, isLast: boolean): GateConfig[] {
+    return a.cfg.gates.filter((g) => {
+        if (g.branches && g.branches.length > 0 && !g.branches.includes(a.quad.layer)) {
+            return false;
+        }
+
+        return g.when !== "last" || isLast;
+    });
+}
+
+/** Rise rule: a tier 2 row that no gate covers, or of a kind no covering gate sees, is tier 1. */
+export function riseRule(a: Analysis, gates: GateConfig[]): void {
+    for (const f of a.findings) {
+        if (f.tier === 2 && f.gateKind && !gates.some((g) => gateSees(g, f))) {
+            f.tier = 1;
+        }
+    }
+}
+
+export function applyLedger(a: Analysis, ledger: Ledger): void {
+    for (const f of a.findings) {
+        const v = ledger.verdicts[f.id];
+
+        if (v && v.rPrint === f.prints.R) {
+            f.verdict = v;
+            f.inheritedFrom = v.layer !== a.quad.layer ? v.layer : null;
+        }
+    }
+}
+
+export function groupsOf(findings: Finding[]): GroupView[] {
+    const map = new Map<string, Finding[]>();
+
+    for (const f of findings) {
+        if (f.tier === 2 && f.group) {
+            const list = map.get(f.group) ?? [];
+            list.push(f);
+            map.set(f.group, list);
+        }
+    }
+
+    return [...map].map(([key, list]) => ({
+        id: sha1(["group", key]).slice(0, 12),
+        class: list[0]!.class,
+        key,
+        findings: list.map((f) => f.id),
+        print: sha1(list.map((f) => `${f.id}:${f.prints.R}`).sort()).slice(0, 12),
+        closedBy: null,
+    }));
+}
+
+export function gateViews(a: Analysis, gates: GateConfig[], ledger: Ledger, g0: string[]): GateView[] {
+    const views: GateView[] = [];
+    const generated = a.findings.some((f) => f.class === "GENERATED");
+
+    if (generated && a.cfg.generated.regenerate) {
+        views.push({
+            id: "regenerate",
+            cmd: a.cfg.generated.regenerate,
+            mandatory: false,
+            closes: [],
+            ran: latestGate(ledger, "regenerate", a.quad.R),
+            paths: [],
+        });
+    }
+
+    for (const g of gates) {
+        const paths = g.takesPaths ? g0.filter((p) => matches(g.covers, p)) : [];
+
+        if (g.takesPaths && paths.length === 0) {
+            continue;
+        }
+
+        views.push({
+            id: g.id,
+            cmd: g.cmd,
+            mandatory: g.mandatory === true,
+            closes: a.findings.filter((f) => gateSees(g, f)).map((f) => f.id),
+            ran: latestGate(ledger, g.id, a.quad.R),
+            paths,
+        });
+    }
+
+    return views;
+}
+
+function latestGate(ledger: Ledger, id: string, tree: string): GateRecord | null {
+    return ledger.gates.filter((g) => g.id === id && g.tree === tree).at(-1) ?? null;
+}
+
+function isOpen(f: Finding): boolean {
+    return !f.verdict;
+}
+
+/** PASS, REVIEW, FAIL or UNPARSED (exit 0, 1, 2, 4), and which groups are closed. */
+export function decide(
+    mode: "plan" | "verify",
+    findings: Finding[],
+    groups: GroupView[],
+    gates: GateView[],
+    ledger: Ledger
+): { verdict: Verdict; exit: number } {
+    const byId = new Map(findings.map((f) => [f.id, f]));
+
+    for (const g of groups) {
+        const v = ledger.verdicts[g.id];
+
+        if (v && v.rPrint === g.print) {
+            g.closedBy = `verdict ${v.verdict}`;
+        } else if (g.findings.every((id) => !isOpen(byId.get(id)!))) {
+            g.closedBy = "verdicts";
+        } else {
+            const green = gates.find(
+                (gate) => gate.ran?.exit === 0 && g.findings.every((id) => gate.closes.includes(id))
+            );
+
+            if (green) {
+                g.closedBy = `gate ${green.id}`;
+            }
+        }
+    }
+
+    const red = mode === "verify" && gates.some((g) => g.ran && g.ran.exit !== 0);
+
+    if (findings.some((f) => f.tier === 0 && isOpen(f)) || red) {
+        return { verdict: "FAIL", exit: 2 };
+    }
+
+    if (findings.some((f) => f.class === "UNPARSED" && isOpen(f))) {
+        return { verdict: "UNPARSED", exit: 4 };
+    }
+
+    const openTier1 = findings.some((f) => f.tier === 1 && isOpen(f));
+    const openGroup = groups.some((g) => !g.closedBy);
+    const gatesMissing = mode === "verify" && gates.some((g) => g.mandatory && g.ran?.exit !== 0);
+
+    if (openTier1 || openGroup || gatesMissing) {
+        return { verdict: "REVIEW", exit: 1 };
+    }
+
+    return { verdict: "PASS", exit: 0 };
+}
+
+export function counts(findings: Finding[], groups: GroupView[]): Doc["counts"] {
+    return {
+        tier0: findings.filter((f) => f.tier === 0).length,
+        tier1: findings.filter((f) => f.tier === 1).length,
+        tier2: { groups: groups.length, findings: findings.filter((f) => f.tier === 2).length },
+        tier3: findings.filter((f) => f.tier === 3).length,
+    };
+}
+
+function site(f: Finding): string {
+    const s = f.sites[0];
+
+    if (!s) {
+        return f.path;
+    }
+
+    return s.line ? `${s.path}:${s.line}` : s.path;
+}
+
+function row(f: Finding): string {
+    const unit = f.unit ?? f.kind ?? "-";
+    const closed = f.verdict ? ` [${f.verdict.verdict}${f.inheritedFrom ? ` from ${f.inheritedFrom}` : ""}]` : "";
+
+    return `${f.tier} ${f.id} ${f.class} ${unit} ${site(f)} — ${f.settledBy}${closed}`;
+}
+
+function sortKey(f: Finding, gates: GateView[]): number[] {
+    const covered = gates.some((g) => g.closes.includes(f.id)) ? 1 : 0;
+
+    return [f.tier, covered, f.importProved ? 0 : 1, -f.uses];
+}
+
+function compare(a: number[], b: number[]): number {
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) {
+            return a[i]! - b[i]!;
+        }
+    }
+
+    return 0;
+}
+
+/** The one-line rows: tier 0 in full, tier 1 collapsed by class and cause, tier 2 one row per group. */
+export function renderRows(doc: Doc, max: number): string[] {
+    const open = doc.findings.filter((f) => f.tier < 2);
+    open.sort((x, y) => compare(sortKey(x, doc.gates), sortKey(y, doc.gates)));
+    const rows: string[] = open.filter((f) => f.tier === 0).map(row);
+    const collapsed = new Map<string, Finding[]>();
+
+    for (const f of open.filter((x) => x.tier === 1)) {
+        const key = `${f.class}\0${f.cause?.commit ?? f.id}`;
+        const list = collapsed.get(key) ?? [];
+        list.push(f);
+        collapsed.set(key, list);
+    }
+
+    const tier1: string[] = [];
+
+    for (const list of collapsed.values()) {
+        const f = list[0]!;
+
+        if (list.length === 1 || !f.cause) {
+            tier1.push(...list.map(row));
+            continue;
+        }
+
+        const openCount = list.filter((x) => !x.verdict).length;
+        tier1.push(
+            `1 ${f.id} ${f.class} ×${list.length} (${openCount} open) cause ${f.cause.commit} ${f.cause.subject} — show ${f.id}; ${list
+                .slice(0, 3)
+                .map(site)
+                .join(", ")}${list.length > 3 ? ", …" : ""}`
+        );
+    }
+
+    const tier2 = doc.groups.map(
+        (g) =>
+            `2 ${g.id} ${g.class} ${g.key} ${g.findings.length} finding(s) — ${g.closedBy ?? "a covering gate green on this tree, or one verdict"}`
+    );
+    const budget = Math.max(0, max - rows.length);
+    const rest = [...tier1, ...tier2];
+    rows.push(...rest.slice(0, budget));
+
+    if (rest.length > budget) {
+        rows.push(`… ${rest.length - budget} more row(s); --json or --max for all`);
+    }
+
+    return rows;
+}
+
+export function renderText(doc: Doc, max: number): string {
+    const lines = [doc.line, ...renderRows(doc, max)];
+    const tier3 = doc.findings.filter((f) => f.tier === 3);
+
+    if (tier3.length > 0) {
+        const byClass = new Map<string, number>();
+
+        for (const f of tier3) {
+            byClass.set(f.class, (byClass.get(f.class) ?? 0) + 1);
+        }
+
+        lines.push(`tier 3: ${[...byClass].map(([c, n]) => `${c} ${n}`).join(", ")}`);
+    }
+
+    if (doc.gates.length > 0) {
+        lines.push("gates:");
+
+        for (const g of doc.gates) {
+            const mark = !g.ran ? "[ ]" : g.ran.exit === 0 ? "[x]" : "[!]";
+            const paths = g.paths.length > 0 ? ` <${g.paths.length} path(s), --json lists them>` : "";
+            lines.push(`  ${mark} ${g.id}${g.mandatory ? " (mandatory)" : ""}: ${g.cmd}${paths}`);
+        }
+
+        lines.push(`  record each: ack gate:<id> --exit <n> --tree ${doc.tree} --log <file>`);
+    }
+
+    return `${lines.join("\n")}\n`;
+}
