@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
 
@@ -150,6 +150,10 @@ describe("plan: a move with no overlap", () => {
         expect(d.verdict).toBe("PASS");
         expect(d.findings).toEqual([]);
         expect(d.route.take).toBe("replay");
+        const baseBlob = (await fx.repo.git(["rev-parse", "master:a.ts"])).trim();
+        const parsed = readdirSync(join(fx.repo.dir, ".git", "gt-semantics", fx.B, "blobs"));
+
+        expect(parsed.some((f) => f.startsWith(baseBlob))).toBe(false);
     });
 });
 
@@ -193,7 +197,7 @@ describe("3.A the file table on R", () => {
             r: { "j.ts": t, "k.ts": b },
         });
         const d = await doc(fx.repo, verifyArgs(fx));
-        const byPath = new Map(d.findings.map((f) => [f.path, f]));
+        const byPath = new Map(d.findings.filter((f) => f.kind !== "unit").map((f) => [f.path, f]));
 
         expect(byPath.get("j.ts")?.class).toBe("REVERT");
         expect(byPath.get("k.ts")?.class).toBe("LOST");
@@ -225,7 +229,7 @@ describe("3.A the file table on R", () => {
             },
         });
         const d = await doc(fx.repo, verifyArgs(fx));
-        const byPath = new Map(d.findings.map((f) => [f.path, f]));
+        const byPath = new Map(d.findings.filter((f) => f.kind !== "unit").map((f) => [f.path, f]));
 
         expect(byPath.get("l.ts")?.class).toBe("REVERT");
         expect(byPath.get("l.ts")?.kind).toBe("re-added");
@@ -644,8 +648,11 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
             r: { "c.ts": SRC },
         });
         const first = await doc(fx.repo, verifyArgs(fx));
-        const invented = first.findings.find((f) => f.class === "INVENTED")!;
-        await run(fx.repo, ["ack", invented.id, "--verdict", "intended", "--why", "c.ts:1 a new helper"]);
+        for (const f of first.findings.filter((x) => x.tier < 2)) {
+            const verdict = f.tier === 0 ? "intended" : "ok";
+            await run(fx.repo, ["ack", f.id, "--verdict", verdict, "--why", "c.ts:1 a new helper"]);
+        }
+
         await run(fx.repo, ["ack", "gate:typecheck", "--exit", "0", "--tree", first.tree, "--log", await log(fx.repo)]);
         const pass = await doc(fx.repo, verifyArgs(fx));
         const store = JSON.parse(
@@ -662,7 +669,10 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
             b: { "x.ts": SRC },
             t: { "lib.ts": SRC.replace("a = 1", "a = 5") },
         });
-        const env = { ...process.env, PATH: `/usr/bin:/bin:${join(process.execPath, "..")}` };
+        const env: Record<string, string | undefined> = {
+            ...process.env,
+            PATH: `/usr/bin:/bin:${join(process.execPath, "..")}`,
+        };
         delete env.GT_SEMANTICS_STATE_DIR;
         const proc = Bun.spawn(
             [process.execPath, SCRIPT, "plan", "--base", "master", "--branch", "feat", "-C", fx.repo.dir],
@@ -676,5 +686,91 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
 
         expect(code).toBe(4);
         expect(out).toContain("UNPARSED");
+    });
+});
+
+describe("3.C the forward walk, unit grain and BOTH", () => {
+    const plan = ["plan", "--base", "master", "--branch", "feat"];
+
+    test("uses are read from M, not T: an import the base repointed in a cleanly joined file is not DANGLING; its twin is", async () => {
+        const a =
+            'import { v } from "./old";\nexport const a1 = v;\nexport const gap1 = 0;\nexport const gap2 = 0;\nexport const a2 = 2;\n';
+        const o = { "a.ts": a, "old.ts": "export const v = 1;\n" };
+        const t = { "a.ts": a.replace("a2 = 2", "a2 = 22") };
+        const fx = await build({
+            o,
+            t,
+            b: { "a.ts": a.replace("./old", "./new"), "old.ts": null, "new.ts": "export const v = 1;\n" },
+        });
+        const twin = await build({ o, t, b: { "old.ts": null, "new.ts": "export const v = 1;\n" } });
+        const d = await doc(fx.repo, plan);
+        const tw = await doc(twin.repo, plan);
+
+        expect(d.findings.filter((f) => f.class === "DANGLING")).toEqual([]);
+        expect(tw.findings.filter((f) => f.class === "DANGLING").map((f) => `${f.tier} ${f.path}`)).toEqual(["2 a.ts"]);
+    });
+
+    test("USES_CHANGED by kind, LYING_MOCK and STALE_TEST for the branch's code", async () => {
+        const lib =
+            "export function f(a: number): number {\n    return a;\n}\nexport function g(): number {\n    return 1;\n}\n" +
+            "export function h(a: number): number {\n    const b = a + 1;\n    return b;\n}\nexport function k(): number {\n    return 3;\n}\n";
+        const libB = lib
+            .replace("f(a: number)", "f(a: number, c: string)")
+            .replace("export function g(): number {\n    return 1;\n}\n", "")
+            .replace("    const b = a + 1;", "    if (a < 0) {\n        return 0;\n    }\n    const b = a + 1;")
+            .replace("return 3;", "return 4;");
+        const fx = await build({
+            o: { "lib.ts": lib },
+            b: { "lib.ts": libB },
+            t: {
+                "use.ts": 'import { f, g, h, k } from "./lib";\nexport const u = f(1) + g() + h(1) + k();\n',
+                "use.test.ts": 'import { f } from "./lib";\njest.mock("./lib");\ntest("u", () => f(1));\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+        const uses = d.findings
+            .filter((f) => f.class === "USES_CHANGED")
+            .map((f) => `${f.tier} ${f.unit} ${f.kind}`)
+            .sort();
+
+        expect(uses).toEqual([
+            "1 lib.ts#f interface",
+            "1 lib.ts#h body, early exit",
+            "2 lib.ts#g gone",
+            "2 lib.ts#k body",
+        ]);
+        expect(d.findings.filter((f) => f.class === "LYING_MOCK").map((f) => f.path)).toEqual(["use.test.ts"]);
+        expect(d.findings.some((f) => f.class === "STALE_TEST" && f.path === "use.test.ts")).toBe(true);
+    });
+
+    test("BOTH: a unit both sides changed differently in a clean file is one tier 2 group", async () => {
+        const fn = (x: string, y: string) =>
+            `export function long(): number {\n    const one = ${x};\n    const pad1 = 0;\n    const pad2 = 0;\n    const pad3 = 0;\n    const two = ${y};\n    return one + two;\n}\n`;
+        const fx = await build({
+            o: { "both.ts": fn("1", "2") },
+            b: { "both.ts": fn("10", "2") },
+            t: { "both.ts": fn("1", "20") },
+        });
+        const d = await doc(fx.repo, plan);
+
+        expect(d.findings.filter((f) => f.class === "BOTH").map((f) => `${f.tier} ${f.unit}`)).toEqual([
+            "2 both.ts#long",
+        ]);
+        expect(d.groups.filter((g) => g.class === "BOTH")).toHaveLength(1);
+    });
+
+    test("BASE_DROPPED: a resolved conflict whose unit equals the branch's side", async () => {
+        const fn = (v: string) => `export function pick(): number {\n    return ${v};\n}\nexport const other = 1;\n`;
+        const fx = await build({
+            o: { "c.ts": fn("1") },
+            b: { "c.ts": fn("2") },
+            t: { "c.ts": fn("3") },
+            r: { "c.ts": fn("3").replace("other = 1", "other = 5") },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+
+        expect(d.findings.filter((f) => f.class === "BASE_DROPPED").map((f) => `${f.tier} ${f.unit}`)).toEqual([
+            "1 c.ts#pick",
+        ]);
     });
 });

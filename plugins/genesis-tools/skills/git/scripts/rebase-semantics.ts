@@ -43,6 +43,7 @@ import {
     TABLE_CLASSES,
     watchList,
 } from "./rebase-semantics/analyze";
+import { forward, unitGrain } from "./rebase-semantics/forward";
 import { git, InputError, mergeBase, mergeTree, must, revParse } from "./rebase-semantics/git";
 import {
     applicableGates,
@@ -350,6 +351,8 @@ export function analyzeLayer(
     fileTable(a);
     reverse(a);
     orphanTargets(a);
+    forward(a);
+    unitGrain(a);
 
     if (mode === "plan") {
         watchList(a);

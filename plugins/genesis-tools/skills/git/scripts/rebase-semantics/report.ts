@@ -66,11 +66,11 @@ export function applicableGates(a: Analysis, isLast: boolean): GateConfig[] {
     });
 }
 
-/** Rise rule: a tier 2 row that no gate covers, or of a kind no covering gate sees, is tier 1. */
+/** Rise rule: a tier 2 row that no gate covers, or of a kind no covering gate sees, is tier 1 (`DANGLING`: tier 0). */
 export function riseRule(a: Analysis, gates: GateConfig[]): void {
     for (const f of a.findings) {
         if (f.tier === 2 && f.gateKind && !gates.some((g) => gateSees(g, f))) {
-            f.tier = 1;
+            f.tier = f.class === "DANGLING" ? 0 : 1;
         }
     }
 }

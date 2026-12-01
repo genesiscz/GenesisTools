@@ -253,7 +253,7 @@ export function successors(a: Analysis, side: "T" | "B", name: string): string[]
         .map((x) => x.line);
 }
 
-function staleTest(a: Analysis, path: string, why: string): void {
+export function staleTest(a: Analysis, path: string, why: string): void {
     a.add({
         key: path,
         tier: 2,
