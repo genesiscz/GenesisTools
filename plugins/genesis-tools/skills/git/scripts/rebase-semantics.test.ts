@@ -21,8 +21,10 @@ interface FindingJson {
     tier: number;
     class: string;
     kind: string | null;
+    unit: string | null;
     path: string;
-    sites: Array<{ path: string }>;
+    movedTo: string[];
+    sites: Array<{ path: string; line?: number }>;
     causeLinks: string[];
     verdict: unknown;
     inheritedFrom: string | null;
@@ -37,7 +39,7 @@ interface DocJson {
     gates: Array<{ id: string; paths: string[]; mandatory: boolean }>;
     watch: string[];
     route: { take: string };
-    blind: { unparsed: string[] };
+    blind: { unparsed: string[]; nameOnly: number };
 }
 
 const repos: TestRepo[] = [];
@@ -331,5 +333,69 @@ describe("exit 3: bad input", () => {
 
         expect(r.exitCode).toBe(3);
         expect(r.stderr).toContain("no recorded old tip");
+    });
+});
+
+describe("3.B reverse lookups (plan)", () => {
+    const plan = ["plan", "--base", "master", "--branch", "feat"];
+
+    test("RELIED_ON module-gone: a base-added import and jest.mock of a module the branch moved, with movedTo", async () => {
+        const old = "export const x = 1;\nexport function helper(): number {\n    return x;\n}\n";
+        const fx = await build({
+            o: { "lib/old.ts": old, "lib/keep.ts": "export const k = 1;\n" },
+            t: { "lib/old.ts": null, "lib/new.ts": old },
+            b: {
+                "app/use.ts": 'import { x } from "../lib/old";\nexport const y = x;\n',
+                "app/use.test.ts": 'jest.mock("../lib/old");\ntest("y", () => {});\n',
+                "app/twin.ts": 'import { k } from "../lib/keep";\nexport const z = k;\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON");
+
+        expect(rows.map((f) => f.path).sort()).toEqual(["app/use.test.ts", "app/use.ts"]);
+        expect(rows.every((f) => f.tier === 1 && f.kind === "module-gone")).toBe(true);
+        expect(rows[0]!.movedTo).toContain("lib/new.ts");
+        expect(d.findings.some((f) => f.class === "STALE_TEST" && f.path === "app/use.test.ts")).toBe(true);
+    });
+
+    test("RELIED_ON name: a removed export and enum member with import proof; a name-only use is counted, not listed", async () => {
+        const actions =
+            'export enum Actions {\n    A_ONE = "a",\n    B_TWO = "b",\n}\nexport function load(): number {\n    return 1;\n}\nexport const stay = 2;\n';
+        const fx = await build({
+            o: { "lib/actions.ts": actions },
+            t: { "lib/actions.ts": 'export enum Actions {\n    A_ONE = "a",\n}\nexport const stay = 2;\n' },
+            b: {
+                "app/x.ts":
+                    'import { Actions, load } from "../lib/actions";\nexport const y = Actions.B_TWO;\nexport const z = load();\n',
+                "app/other.ts": "declare function load(): number;\nexport const w = load();\n",
+            },
+        });
+        const d = await doc(fx.repo, plan);
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON" && f.kind === "name");
+        const changed = d.findings.filter((f) => f.class === "RELIED_ON" && f.kind === "changed");
+
+        expect(changed.map((f) => `${f.tier} ${f.unit}`)).toEqual(["2 lib/actions.ts#Actions"]);
+        expect(rows.map((f) => f.unit).sort()).toEqual(["lib/actions.ts#Actions.B_TWO", "lib/actions.ts#load"]);
+        expect(rows.every((f) => f.path === "app/x.ts" && f.tier === 1)).toBe(true);
+        expect(d.blind.nameOnly).toBe(1);
+    });
+
+    test("HOLLOW: the base keys on a name the branch stopped using everywhere but its declaring file; the twin is silent", async () => {
+        const keys = 'export const KEY_X = "x";\nexport const local = KEY_X;\n';
+        const use = (n: string) => `import { KEY_X } from "../lib/keys";\nexport const ${n} = KEY_X;\n`;
+        const o = { "lib/keys.ts": keys, "feature/handler.ts": use("h"), "feature/other.ts": use("o") };
+        const b = { "app/new.ts": use("n") };
+        const fx = await build({
+            o,
+            b,
+            t: { "feature/handler.ts": "export const h = 1;\n", "feature/other.ts": "export const o = 1;\n" },
+        });
+        const twin = await build({ o, b, t: { "feature/handler.ts": "export const h = 1;\n" } });
+        const d = await doc(fx.repo, plan);
+        const t = await doc(twin.repo, plan);
+
+        expect(d.findings.filter((f) => f.class === "HOLLOW").map((f) => f.path)).toEqual(["app/new.ts"]);
+        expect(t.findings.filter((f) => f.class === "HOLLOW")).toEqual([]);
     });
 });

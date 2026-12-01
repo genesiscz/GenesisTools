@@ -221,9 +221,13 @@ export class Analysis {
             verdict: null,
         };
 
-        if (!this.findings.some((x) => x.id === finding.id)) {
-            this.findings.push(finding);
+        const known = this.findings.find((x) => x.id === finding.id);
+
+        if (known) {
+            return known;
         }
+
+        this.findings.push(finding);
 
         return finding;
     }

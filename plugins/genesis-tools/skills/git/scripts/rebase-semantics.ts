@@ -55,6 +55,7 @@ import {
     renderText,
     riseRule,
 } from "./rebase-semantics/report";
+import { orphanTargets, reverse } from "./rebase-semantics/reverse";
 import {
     layerName,
     loadLedger,
@@ -340,6 +341,8 @@ export function analyzeLayer(cwd: string, args: Args, mode: "plan" | "verify", l
     const a = new Analysis(cwd, quad, cfg, dir);
     const ledger = loadLedger(dir);
     fileTable(a);
+    reverse(a);
+    orphanTargets(a);
 
     if (mode === "plan") {
         watchList(a);
