@@ -1,33 +1,67 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { advise, cacheBreaks, readCalls, seatUsage } from "./arena";
+import {
+    advise,
+    anchorStarts,
+    cacheBreaks,
+    mainUsage,
+    readCalls,
+    readTrack,
+    readTranscript,
+    seatUsage,
+    signOff,
+} from "./arena";
 
-const row = (id: string, ts: string, read: number, write: number) =>
+const SCRIPT = join(import.meta.dir, "arena.ts");
+
+const row = (id: string, ts: string, read: number, write: number, output = 100, model?: string) =>
     JSON.stringify({
         type: "assistant",
         timestamp: ts,
         message: {
             id,
+            model,
             usage: {
                 input_tokens: 2,
                 cache_read_input_tokens: read,
                 cache_creation_input_tokens: write,
-                output_tokens: 100,
+                output_tokens: output,
             },
         },
     });
 
-describe("readCalls", () => {
-    test("counts a response split over several rows once", () => {
-        const dir = mkdtempSync(join(tmpdir(), "arena-"));
-        const file = join(dir, "agent-x.jsonl");
+const prompt = (ts: string, content: unknown, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: "user", timestamp: ts, message: { role: "user", content }, ...extra });
+
+const call = (ts: string, cacheRead: number, cacheWrite: number, model?: string) => ({
+    t: Date.parse(ts),
+    input: 2,
+    cacheRead,
+    cacheWrite,
+    output: 10,
+    context: 2 + cacheRead + cacheWrite,
+    model,
+});
+
+function scratch(): string {
+    return mkdtempSync(join(tmpdir(), "arena-"));
+}
+
+function cli(...args: string[]): { code: number; out: string; err: string } {
+    const run = Bun.spawnSync(["bun", SCRIPT, ...args], { stderr: "pipe" });
+    return { code: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() };
+}
+
+describe("readTranscript", () => {
+    test("counts a response split over several rows once, with the output of its last row", () => {
+        const file = join(scratch(), "agent-x.jsonl");
         writeFileSync(
             file,
             [
-                row("m1", "2026-12-01T10:00:00Z", 0, 60_000),
-                row("m1", "2026-12-01T10:00:00Z", 0, 60_000),
+                row("m1", "2026-12-01T10:00:00Z", 0, 60_000, 5),
+                row("m1", "2026-12-01T10:00:09Z", 0, 60_000, 900),
                 row("m2", "2026-12-01T10:01:00Z", 60_000, 2000),
             ].join("\n")
         );
@@ -35,49 +69,135 @@ describe("readCalls", () => {
         const calls = readCalls(file);
 
         expect(calls).toHaveLength(2);
+        expect(calls[0].output).toBe(900);
         expect(calls[1].context).toBe(62_002);
+    });
+
+    test("prompt rows are prompts and orchestrator messages, never tool results or loaded skills", () => {
+        const file = join(scratch(), "agent-p.jsonl");
+        writeFileSync(
+            file,
+            [
+                prompt("2026-12-01T10:00:00Z", "You are seat 1"),
+                prompt("2026-12-01T10:00:10Z", [{ type: "tool_result", tool_use_id: "t1", content: "ok" }]),
+                prompt("2026-12-01T10:00:20Z", [{ type: "text", text: "Base directory for this skill" }], {
+                    isMeta: true,
+                    sourceToolUseID: "t2",
+                }),
+                prompt("2026-12-01T10:05:00Z", "The coordinator sent a message", { isMeta: true, origin: {} }),
+                prompt("2026-12-01T10:09:00Z", [{ type: "text", text: "Round 1" }]),
+            ].join("\n")
+        );
+
+        expect(readTranscript(file).prompts.map((t) => new Date(t).toISOString())).toEqual([
+            "2026-12-01T10:00:00.000Z",
+            "2026-12-01T10:05:00.000Z",
+            "2026-12-01T10:09:00.000Z",
+        ]);
+    });
+
+    test("the main session keeps only its own rows inside the window", () => {
+        const file = join(scratch(), "main.jsonl");
+        const sidechain = JSON.stringify({
+            ...JSON.parse(row("s1", "2026-12-01T10:30:00Z", 0, 5000)),
+            isSidechain: true,
+        });
+        writeFileSync(
+            file,
+            [
+                row("before", "2026-12-01T09:00:00Z", 0, 5000),
+                row("in", "2026-12-01T10:30:00Z", 0, 7000),
+                sidechain,
+                row("after", "2026-12-01T12:00:00Z", 0, 5000),
+            ].join("\n")
+        );
+
+        const { calls } = readTranscript(file, {
+            mainOnly: true,
+            from: Date.parse("2026-12-01T10:00:00Z"),
+            to: Date.parse("2026-12-01T11:00:00Z"),
+        });
+
+        expect(calls.map((c) => c.cacheWrite)).toEqual([7000]);
     });
 });
 
 describe("cacheBreaks", () => {
-    test("flags a call that re-writes the context after a long gap", () => {
-        const calls = [
-            { t: 0, input: 2, cacheRead: 100_000, cacheWrite: 1000, output: 10, context: 101_002 },
-            { t: 400_000, input: 2, cacheRead: 0, cacheWrite: 101_500, output: 10, context: 101_502 },
-        ];
+    test("a break after the cache lifetime is ttl", () => {
+        const calls = [call("2026-12-01T10:00:00Z", 100_000, 1000), call("2026-12-01T10:06:40Z", 0, 101_500)];
 
         expect(cacheBreaks(calls)).toEqual([
-            { at: new Date(400_000).toISOString(), gapSeconds: 400, contextBefore: 101_002, rewritten: 101_500 },
+            {
+                at: "2026-12-01T10:06:40.000Z",
+                gapSeconds: 400,
+                contextBefore: 101_002,
+                rewritten: 101_500,
+                cause: "ttl",
+            },
         ]);
     });
 
+    test("a break after 69 s is not the cache expiring", () => {
+        const calls = [call("2026-12-01T10:00:00Z", 100_000, 1000), call("2026-12-01T10:01:09Z", 0, 101_500)];
+
+        expect(cacheBreaks(calls)[0].cause).toBe("other");
+    });
+
     test("ignores a warm call", () => {
-        const calls = [
-            { t: 0, input: 2, cacheRead: 100_000, cacheWrite: 1000, output: 10, context: 101_002 },
-            { t: 60_000, input: 2, cacheRead: 101_000, cacheWrite: 500, output: 10, context: 101_502 },
-        ];
+        const calls = [call("2026-12-01T10:00:00Z", 100_000, 1000), call("2026-12-01T10:01:00Z", 101_000, 500)];
 
         expect(cacheBreaks(calls)).toEqual([]);
     });
 });
 
 describe("advise", () => {
-    const base = { seat: 1, contextTokens: 300_000, stateTokens: 20_000, warmSeconds: 270, freshStart: 66_000 };
+    const base = { seat: 1, contextTokens: 300_000, stateTokens: 20_000, warmSeconds: 240, freshStart: 66_000 };
     const done = { ts: "2026-12-01T10:00:00Z", event: "done" as const, seat: 1, phase: "round-1" };
 
     test("resumes while the cache is warm", () => {
-        expect(advise({ ...base, lastDone: done, now: Date.parse("2026-12-01T10:03:00Z") }).advice).toBe("resume");
+        const result = advise({
+            ...base,
+            lastCallAt: Date.parse("2026-12-01T10:00:00Z"),
+            now: Date.parse("2026-12-01T10:03:00Z"),
+        });
+
+        expect(result.advice).toBe("resume");
+        expect(result.idleFrom).toBe("transcript");
     });
 
-    test("starts fresh when the cache is cold and the context is large", () => {
-        expect(advise({ ...base, lastDone: done, now: Date.parse("2026-12-01T10:10:00Z") }).advice).toBe("fresh");
+    test("measures idle from the last API call when no done was logged", () => {
+        const result = advise({
+            ...base,
+            lastCallAt: Date.parse("2026-11-10T10:00:00Z"),
+            now: Date.parse("2026-12-01T10:00:00Z"),
+        });
+
+        expect(result.idleSeconds).toBe(21 * 24 * 3600);
+        expect(result.advice).toBe("fresh");
+    });
+
+    test("a late done does not hide the idle time since the last call", () => {
+        const result = advise({
+            ...base,
+            lastCallAt: Date.parse("2026-12-01T09:50:00Z"),
+            lastDone: done,
+            now: Date.parse("2026-12-01T10:01:00Z"),
+        });
+
+        expect(result.idleSeconds).toBe(660);
+        expect(result.advice).toBe("fresh");
+    });
+
+    test("falls back to the done event without a transcript, and says when idle is unknown", () => {
+        expect(advise({ ...base, lastDone: done, now: Date.parse("2026-12-01T10:10:00Z") }).idleFrom).toBe("done");
+        expect(advise({ ...base, now: Date.parse("2026-12-01T10:10:00Z") }).idleSeconds).toBeNull();
     });
 
     test("resumes a cold seat whose context is close to a fresh start", () => {
         const result = advise({
             ...base,
             contextTokens: 90_000,
-            lastDone: done,
+            lastCallAt: Date.parse("2026-12-01T10:00:00Z"),
             now: Date.parse("2026-12-01T10:10:00Z"),
         });
 
@@ -94,37 +214,161 @@ describe("seatUsage", () => {
             { ts: "2026-12-01T10:12:00Z", event: "resume" as const, seat: 1, phase: "round-1" },
         ];
         const calls = [
-            {
-                t: Date.parse("2026-12-01T10:01:00Z"),
-                input: 2,
-                cacheRead: 0,
-                cacheWrite: 70_000,
-                output: 10,
-                context: 70_002,
-            },
-            {
-                t: Date.parse("2026-12-01T10:04:00Z"),
-                input: 2,
-                cacheRead: 70_000,
-                cacheWrite: 30_000,
-                output: 10,
-                context: 100_002,
-            },
-            {
-                t: Date.parse("2026-12-01T10:12:05Z"),
-                input: 2,
-                cacheRead: 0,
-                cacheWrite: 101_000,
-                output: 10,
-                context: 101_002,
-            },
+            call("2026-12-01T10:01:00Z", 0, 70_000, "claude-opus-5-5"),
+            call("2026-12-01T10:04:00Z", 70_000, 30_000, "claude-opus-5-5"),
+            call("2026-12-01T10:12:05Z", 0, 101_000, "claude-opus-5-5"),
         ];
 
-        const usage = seatUsage(events, 1, () => ({ calls, priced: { costUsd: 1.5 } }));
+        const usage = seatUsage(events, 1, () => ({ calls, priced: { costUsd: 1.5, output: 30 } }));
 
         expect(usage.phases.blind.calls).toBe(2);
         expect(usage.phases["round-1"].cacheWrite).toBe(101_000);
-        expect(usage.resumes).toEqual([{ phase: "round-1", idleSeconds: 420, warm: false, brokeCache: true }]);
+        expect(usage.resumes).toEqual([
+            { phase: "round-1", idleSeconds: 480, warm: false, brokeCache: true, anchored: false },
+        ]);
         expect(usage.costUsd).toBe(1.5);
+        expect(usage.costNote).toBeUndefined();
+        expect(usage.modelMismatch).toBe(false);
+    });
+
+    test("anchors late spawn and resume events to the transcript's prompt rows", () => {
+        const events = [
+            { ts: "2026-12-01T10:00:00Z", event: "seat" as const, seat: 1, model: "opus" },
+            { ts: "2026-12-01T10:00:12Z", event: "spawn" as const, seat: 1, phase: "blind", agent: "a1" },
+            { ts: "2026-12-01T10:06:00Z", event: "done" as const, seat: 1, phase: "blind" },
+            { ts: "2026-12-01T10:12:08Z", event: "resume" as const, seat: 1, phase: "round-1" },
+        ];
+        const calls = [
+            call("2026-12-01T10:00:03Z", 0, 70_000),
+            call("2026-12-01T10:04:00Z", 70_000, 770_000),
+            call("2026-12-01T10:12:03Z", 0, 840_000),
+        ];
+        const prompts = [Date.parse("2026-12-01T10:00:00Z"), Date.parse("2026-12-01T10:12:00Z")];
+
+        const usage = seatUsage(events, 1, () => ({ calls, prompts, priced: {} }));
+
+        expect(usage.phases.unknown).toBeUndefined();
+        expect(usage.phases.blind.calls).toBe(2);
+        expect(usage.phases["round-1"].cacheWrite).toBe(840_000);
+        expect(usage.resumes).toEqual([
+            { phase: "round-1", idleSeconds: 480, warm: false, brokeCache: true, anchored: true },
+        ]);
+    });
+
+    test("a prompt row more than 120 s away is not an anchor", () => {
+        const events = [{ ts: "2026-12-01T10:05:00Z", event: "spawn" as const, seat: 2, phase: "blind", agent: "b" }];
+
+        const starts = anchorStarts(events, 2, () => [Date.parse("2026-12-01T10:00:00Z")]);
+
+        expect(starts[0]).toMatchObject({ anchored: false, t: Date.parse("2026-12-01T10:05:00Z") });
+    });
+
+    test("shows the transcript's model and flags a mismatch with the declared one", () => {
+        const events = [
+            { ts: "2026-12-01T10:00:00Z", event: "seat" as const, seat: 2, model: "fable" },
+            { ts: "2026-12-01T10:00:00Z", event: "spawn" as const, seat: 2, phase: "blind", agent: "b" },
+        ];
+
+        const usage = seatUsage(events, 2, () => ({
+            calls: [call("2026-12-01T10:01:00Z", 0, 1000, "claude-opus-5-5")],
+            priced: {},
+        }));
+
+        expect(usage.models).toEqual(["claude-opus-5-5"]);
+        expect(usage.modelMismatch).toBe(true);
+    });
+
+    test("flags a report whose output tokens disagree with the transcript", () => {
+        const events = [{ ts: "2026-12-01T10:00:00Z", event: "spawn" as const, seat: 1, phase: "blind", agent: "a" }];
+        const calls = [{ ...call("2026-12-01T10:01:00Z", 0, 1000), output: 392_848 }];
+
+        const usage = seatUsage(events, 1, () => ({ calls, priced: { costUsd: 9, output: 76_863 } }));
+
+        expect(usage.costNote).toContain("76863");
+    });
+
+    test("a judge role and the orchestrator window count in the totals", () => {
+        const events = [
+            { ts: "2026-12-01T11:00:00Z", event: "spawn" as const, seat: "judge", phase: "judge", agent: "j1" },
+        ];
+        const judge = seatUsage(events, "judge", () => ({
+            calls: [call("2026-12-01T11:01:00Z", 0, 9000)],
+            priced: { costUsd: 0.5 },
+        }));
+        const main = mainUsage(
+            "s-main",
+            { from: Date.parse("2026-12-01T10:00:00Z"), to: Date.parse("2026-12-01T12:00:00Z") },
+            () => ({ calls: [call("2026-12-01T10:30:00Z", 0, 4000)], priced: { costUsd: 0.25 } })
+        );
+
+        expect(judge).toMatchObject({ seat: "judge", calls: 1, costUsd: 0.5 });
+        expect(main).toMatchObject({ seat: "main", calls: 1, costUsd: 0.25 });
+        expect(main.phases.orchestrator.cacheWrite).toBe(4000);
+    });
+});
+
+describe("signOff", () => {
+    test("reads section 5 of the seat's own file, then the old master section", () => {
+        expect(signOff("## 5. Sign-off\n\n<!-- hint -->\nconfirmed\n", "", 1)).toBe("confirmed");
+        expect(signOff("## 5. Sign-off\n\n<!-- hint -->\n", "## Sign-off seat 1\n\ndissent: R3\n", 1)).toBe(
+            "dissent: R3"
+        );
+    });
+});
+
+describe("cli", () => {
+    test("init with a session, roles, snapshots, sign-off in seat files and an untouched brief", () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T"];
+
+        expect(cli("init", ...base, "--seats", "opus:xhigh,fable:xhigh", "--session", "s-main").code).toBe(0);
+        expect(
+            cli("track", ...base, "--event", "spawn", "--seat", "judge", "--phase", "judge", "--agent", "j1").code
+        ).toBe(0);
+        expect(cli("track", ...base, "--event", "spawn", "--seat", "1", "--phase", "blind", "--agent", "a1").code).toBe(
+            0
+        );
+
+        const events = readTrack(join(dir, "T.track.jsonl"));
+        expect(events.find((e) => e.event === "session")).toMatchObject({ seat: "main", note: "s-main" });
+        expect(events.find((e) => e.seat === "judge")).toMatchObject({ agent: "j1" });
+        expect(events.find((e) => e.event === "spawn" && e.seat === 1)).toMatchObject({ agent: "a1" });
+
+        const seatFile = readFileSync(join(dir, "T.1.arena.md"), "utf8");
+        expect(seatFile).toContain("## 5. Sign-off");
+
+        expect(cli("snapshot", ...base, "--round", "0").code).toBe(0);
+        expect(existsSync(join(dir, "rounds", "T.1.r0.md"))).toBe(true);
+        expect(existsSync(join(dir, "rounds", "T.2.r0.md"))).toBe(true);
+        expect(cli("snapshot", ...base, "--round", "0").code).toBe(1);
+        expect(cli("snapshot", ...base, "--round", "0", "--force").code).toBe(0);
+
+        appendFileSync(join(dir, "T.1.arena.md"), "confirmed\n");
+        const status = cli("status", ...base).out;
+
+        expect(status).toContain("brief 1: template only");
+        expect(status).toContain("snapshots: r0");
+        expect(status).toContain("judge: last spawn judge");
+        expect(status).toContain("seat 1: confirmed");
+        expect(status).toContain("seat 2: missing");
+    });
+
+    test("keeps reading an existing track with numeric seats and no new fields", () => {
+        const dir = scratch();
+        writeFileSync(
+            join(dir, "T.track.jsonl"),
+            `${[
+                '{"ts":"2026-12-01T12:35:11.116Z","event":"seat","seat":1,"model":"opus","effort":"xhigh"}',
+                '{"ts":"2026-12-01T12:35:11.116Z","event":"seat","seat":2,"model":"fable","effort":"xhigh"}',
+                '{"ts":"2026-12-01T12:36:28.458Z","event":"spawn","seat":1,"phase":"blind","agent":"a1ec3916231f8eb93"}',
+            ].join("\n")}\n`
+        );
+
+        const status = cli("status", "--dir", dir, "--topic", "T");
+
+        expect(status.code).toBe(0);
+        expect(status.out).toContain("seat 1 (opus, xhigh)");
+        expect(cli("track", "--dir", dir, "--topic", "T", "--event", "session", "--note", "s-main").code).toBe(0);
+        expect(readTrack(join(dir, "T.track.jsonl")).at(-1)).toMatchObject({ event: "session", seat: "main" });
     });
 });

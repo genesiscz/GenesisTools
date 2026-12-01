@@ -1,35 +1,52 @@
 #!/usr/bin/env bun
 /**
- * Bookkeeping for a consensus arena: seat files, an event log, cache-aware resume advice,
- * and token usage per seat and phase, read from the seats' own transcripts.
+ * Bookkeeping for a consensus arena: seat files, an event log, frozen round snapshots, cache-aware resume
+ * advice, and token usage per seat, role and phase, read from the agents' own transcripts.
  *
- *   arena.ts init   --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--case <name>]
- *   arena.ts track  --dir <d> --topic <T> --event spawn|resume|fresh|done|note --seat <n>
- *                   --phase <p> [--agent <id>] [--note <text>]
- *   arena.ts advise --dir <d> --topic <T> --seat <n> [--warm-seconds 270] [--fresh-start 66000]
- *   arena.ts status --dir <d> --topic <T>
- *   arena.ts usage  --dir <d> --topic <T> [--json] [--write] [--record]
+ *   arena.ts init     --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--case <name>] [--session <id>]
+ *   arena.ts track    --dir <d> --topic <T> --event spawn|resume|fresh|done|note --seat <n|role>
+ *                     --phase <p> [--agent <id>] [--model <m>] [--note <text>]
+ *   arena.ts track    --dir <d> --topic <T> --event session --note <main session id>
+ *   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds 240] [--fresh-start 66000]
+ *   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
+ *   arena.ts status   --dir <d> --topic <T>
+ *   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds 240]
  *
- * The event log (<T>.track.jsonl) is the only state this script owns. `advise` answers
- * "resume this seat or start a fresh one": a resumed agent re-reads its whole context, which
- * is cheap only while the prompt cache (5 minutes for Claude subagents) is warm. `usage`
- * reads Claude Code subagent transcripts (~/.claude/projects/<p>/<session>/subagents/
- * agent-<id>.jsonl) and, when `tools` is on PATH, prices them with `tools ai sessions report`.
+ * The event log (<T>.track.jsonl) is the only state this script owns. A seat is a number; a role that is
+ * not a seat (a judge) is a word; the orchestrator's own session is the `session` event. `advise` answers
+ * "resume this seat or start a fresh one": a resumed agent re-reads its whole context, which is cheap only
+ * while the prompt cache (5 minutes for Claude subagents) is warm, and idle time is measured from the
+ * agent's last API call in its transcript. `usage` reads Claude Code transcripts (subagents under
+ * ~/.claude/projects/<p>/<session>/subagents/agent-<id>.jsonl, the orchestrator in <p>/<session>.jsonl
+ * limited to the arena's time window) and, when `tools` is on PATH, prices them with
+ * `tools ai sessions report`; a report whose output tokens differ from this script's own count is flagged.
  *
- * Exit codes: 0 ok · 1 a lookup failed (no seat, no transcript) · 2 usage.
+ * Exit codes: 0 ok · 1 a lookup failed (no seat, no transcript, a frozen snapshot) · 2 usage.
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import {
+    appendFileSync,
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Glob } from "bun";
 
-type EventKind = "seat" | "spawn" | "resume" | "fresh" | "done" | "note";
+type EventKind = "seat" | "session" | "spawn" | "resume" | "fresh" | "done" | "note";
+type SeatKey = number | string;
 
 interface TrackEvent {
     ts: string;
     event: EventKind;
-    seat: number;
+    seat: SeatKey;
     phase?: string;
     agent?: string;
     model?: string;
@@ -44,6 +61,12 @@ interface Call {
     cacheWrite: number;
     output: number;
     context: number;
+    model?: string;
+}
+
+interface Transcript {
+    calls: Call[];
+    prompts: number[];
 }
 
 interface CacheBreak {
@@ -51,14 +74,25 @@ interface CacheBreak {
     gapSeconds: number;
     contextBefore: number;
     rewritten: number;
+    cause: "ttl" | "other";
 }
 
+const WARM_SECONDS = 240;
+const ANCHOR_MS = 120_000;
+const MAIN = "main";
+const ARENA = "arena";
+const START_EVENTS: EventKind[] = ["spawn", "resume", "fresh"];
+const BRIEF1_BODY = "## Task\n\n## Rubric\n\n1. \n\n## Output\n\nWrite section 1 of your seat file only.\n";
+const BRIEF2_BODY = "Read this only after section 1 of your seat file is written.\n";
+
 const USAGE = `usage:
-  arena.ts init   --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--case <name>]
-  arena.ts track  --dir <d> --topic <T> --event spawn|resume|fresh|done|note --seat <n> --phase <p> [--agent <id>] [--note <text>]
-  arena.ts advise --dir <d> --topic <T> --seat <n> [--warm-seconds 270] [--fresh-start 66000]
-  arena.ts status --dir <d> --topic <T>
-  arena.ts usage  --dir <d> --topic <T> [--json] [--write] [--record]
+  arena.ts init     --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--case <name>] [--session <main session id>]
+  arena.ts track    --dir <d> --topic <T> --event spawn|resume|fresh|done|note --seat <n|role> --phase <p> [--agent <id>] [--model <m>] [--note <text>]
+  arena.ts track    --dir <d> --topic <T> --event session --note <main session id>
+  arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds ${WARM_SECONDS}] [--fresh-start 66000]
+  arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
+  arena.ts status   --dir <d> --topic <T>
+  arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds ${WARM_SECONDS}]
 `;
 
 function fail(message: string, code = 2): never {
@@ -100,6 +134,11 @@ function need(flags: Map<string, string>, name: string): string {
     return value;
 }
 
+/** A seat is a number; any other word is a role (judge, builder). */
+function parseSeat(value: string): SeatKey {
+    return /^\d+$/.test(value) ? Number(value) : value;
+}
+
 function paths(dir: string, topic: string) {
     return {
         brief1: join(dir, `${topic}.brief.1.md`),
@@ -108,7 +147,9 @@ function paths(dir: string, topic: string) {
         master: join(dir, `${topic}.master.arena.md`),
         track: join(dir, `${topic}.track.jsonl`),
         usage: join(dir, `${topic}.usage.md`),
+        rounds: join(dir, "rounds"),
         seat: (n: number) => join(dir, `${topic}.${n}.arena.md`),
+        snapshot: (n: number, round: number) => join(dir, "rounds", `${topic}.${n}.r${round}.md`),
     };
 }
 
@@ -123,7 +164,25 @@ export function readTrack(file: string): TrackEvent[] {
         .map((line) => JSON.parse(line) as TrackEvent);
 }
 
-function seatFile(topic: string, n: number, model: string, effort: string, caseName: string): string {
+function seatNumbers(events: TrackEvent[]): number[] {
+    return events.filter((e) => e.event === "seat").map((e) => Number(e.seat));
+}
+
+/** Roles that are not seats but ran an agent in the arena (a judge, a builder). */
+function roleKeys(events: TrackEvent[]): string[] {
+    const roles = events
+        .filter((e) => typeof e.seat === "string" && e.seat !== MAIN && e.seat !== ARENA && e.agent)
+        .map((e) => e.seat as string);
+
+    return [...new Set(roles)];
+}
+
+/** True when a brief still holds only the text `init` wrote under its heading. */
+export function isTemplate(text: string, body: string): boolean {
+    return text.replace(/^#[^\n]*\n/, "").trim() === body.trim();
+}
+
+export function seatFile(topic: string, n: number, model: string, effort: string, caseName: string): string {
     return `---
 seat: ${n}
 model: ${model}
@@ -145,11 +204,15 @@ status: waiting
 
 ## 3. Current design
 
-<!-- Rewritten in full at the end of every review round. This is what peers and the master read. -->
+<!-- Rewritten in full at the end of every review round. Peers read the frozen copy in rounds/, never this live section. -->
 
 ## 4. Round log
 
 <!-- One "### Round R" per review round: for each peer, agree / disagree (with evidence) / adopt, then your position on every open ledger row. -->
+
+## 5. Sign-off
+
+<!-- Phase 4 only. First line: "confirmed" or "dissent". Then: do you agree with the master as THE design to build, and does it hold every settled ledger row? Reasons for a dissent. -->
 `;
 }
 
@@ -157,6 +220,7 @@ function cmdInit(flags: Map<string, string>): void {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
     const caseName = flags.get("case") ?? "the real case";
+    const session = flags.get("session");
     const seats = need(flags, "seats")
         .split(",")
         .map((spec) => spec.trim())
@@ -180,14 +244,8 @@ function cmdInit(flags: Map<string, string>): void {
         }
     };
 
-    writeIfMissing(
-        p.brief1,
-        `# ${topic}: brief 1 (the task, no project context)\n\n## Task\n\n## Rubric\n\n1. \n\n## Output\n\nWrite section 1 of your seat file only.\n`
-    );
-    writeIfMissing(
-        p.brief2,
-        `# ${topic}: brief 2 (grounding in ${caseName})\n\nRead this only after section 1 of your seat file is written.\n`
-    );
+    writeIfMissing(p.brief1, `# ${topic}: brief 1 (the task, no project context)\n\n${BRIEF1_BODY}`);
+    writeIfMissing(p.brief2, `# ${topic}: brief 2 (grounding in ${caseName})\n\n${BRIEF2_BODY}`);
 
     const seatHeader = seats.map((_, i) => `Seat ${i + 1}`).join(" | ");
     const seatRule = seats.map(() => "---").join("|");
@@ -200,13 +258,20 @@ function cmdInit(flags: Map<string, string>): void {
         writeIfMissing(p.seat(i + 1), seatFile(topic, i + 1, seat.model, seat.effort, caseName));
     }
 
-    if (readTrack(p.track).length === 0) {
-        const now = new Date().toISOString();
+    const existing = readTrack(p.track);
+    const now = new Date().toISOString();
+
+    if (existing.length === 0) {
         const rows = seats.map((seat, i) =>
             JSON.stringify({ ts: now, event: "seat", seat: i + 1, model: seat.model, effort: seat.effort })
         );
         appendFileSync(p.track, `${rows.join("\n")}\n`);
         created.push(p.track);
+    }
+
+    if (session && !existing.some((e) => e.event === "session")) {
+        appendFileSync(p.track, `${JSON.stringify({ ts: now, event: "session", seat: MAIN, note: session })}\n`);
+        created.push(`${p.track} (session ${session})`);
     }
 
     process.stdout.write(
@@ -218,28 +283,42 @@ function cmdTrack(flags: Map<string, string>): void {
     const p = paths(need(flags, "dir"), need(flags, "topic"));
     const event = need(flags, "event") as EventKind;
 
-    if (!["spawn", "resume", "fresh", "done", "note"].includes(event)) {
+    if (!["session", "spawn", "resume", "fresh", "done", "note"].includes(event)) {
         fail(`unknown --event ${event}`);
     }
 
-    const row: TrackEvent = {
-        ts: new Date().toISOString(),
-        event,
-        seat: Number(need(flags, "seat")),
-        phase: need(flags, "phase"),
-    };
-    const agent = flags.get("agent");
-    const note = flags.get("note");
+    const ts = new Date().toISOString();
 
-    if (agent) {
-        row.agent = agent;
+    if (event === "session") {
+        const id = flags.get("note") ?? flags.get("agent");
+
+        if (!id) {
+            fail("--event session needs --note <main session id>");
+        }
+
+        const row: TrackEvent = { ts, event, seat: MAIN, note: id };
+        appendFileSync(p.track, `${JSON.stringify(row)}\n`);
+        process.stdout.write(`${JSON.stringify(row)}\n`);
+        return;
     }
 
-    if (note) {
-        row.note = note;
+    const seat = parseSeat(need(flags, "seat"));
+
+    if (seat === MAIN || seat === ARENA) {
+        fail(`--seat ${seat} is reserved; the orchestrator's session is --event session --note <id>`);
     }
 
-    if ((event === "spawn" || event === "fresh") && !agent) {
+    const row: TrackEvent = { ts, event, seat, phase: need(flags, "phase") };
+
+    for (const key of ["agent", "model", "note"] as const) {
+        const value = flags.get(key);
+
+        if (value) {
+            row[key] = value;
+        }
+    }
+
+    if ((event === "spawn" || event === "fresh") && !row.agent) {
         fail(`--event ${event} needs --agent <id>: usage reads that agent's transcript`);
     }
 
@@ -247,18 +326,16 @@ function cmdTrack(flags: Map<string, string>): void {
     process.stdout.write(`${JSON.stringify(row)}\n`);
 }
 
-export function findTranscript(agentId: string): string | undefined {
+function newestMatch(pattern: string): string | undefined {
     const root = join(homedir(), ".claude", "projects");
 
     if (!existsSync(root)) {
         return undefined;
     }
 
-    const id = agentId.replace(/^agent-/, "");
-    const glob = new Glob(`*/*/subagents/agent-${id}.jsonl`);
     let newest: { file: string; mtime: number } | undefined;
 
-    for (const rel of glob.scanSync({ cwd: root, onlyFiles: true })) {
+    for (const rel of new Glob(pattern).scanSync({ cwd: root, onlyFiles: true })) {
         const file = join(root, rel);
         const mtime = statSync(file).mtimeMs;
 
@@ -270,56 +347,120 @@ export function findTranscript(agentId: string): string | undefined {
     return newest?.file;
 }
 
-/** One row per API response: a response split over several transcript rows shares one message id. */
-export function readCalls(file: string): Call[] {
+export function findTranscript(agentId: string): string | undefined {
+    return newestMatch(`*/*/subagents/agent-${agentId.replace(/^agent-/, "")}.jsonl`);
+}
+
+export function findSessionTranscript(sessionId: string): string | undefined {
+    return newestMatch(`*/${sessionId}.jsonl`);
+}
+
+interface Row {
+    type?: string;
+    timestamp?: string;
+    isSidechain?: boolean;
+    isMeta?: boolean;
+    origin?: unknown;
+    sourceToolUseID?: string;
+    message?: { id?: string; model?: string; usage?: Record<string, number>; content?: unknown };
+}
+
+function parseRow(line: string): Row | undefined {
+    try {
+        const row: unknown = JSON.parse(line);
+        return typeof row === "object" && row !== null ? (row as Row) : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** A row that hands the agent work: its first prompt or an orchestrator message. Not a tool result, not a loaded skill. */
+function isPrompt(row: Row): boolean {
+    if (row.type !== "user" || row.sourceToolUseID || (row.isMeta && row.origin === undefined)) {
+        return false;
+    }
+
+    const content = row.message?.content;
+
+    if (typeof content === "string") {
+        return true;
+    }
+
+    return (
+        Array.isArray(content) &&
+        !content.some((block) => typeof block === "object" && block !== null && block.type === "tool_result")
+    );
+}
+
+/**
+ * One call per API response: a response split over several transcript rows shares one message id, and the
+ * output count grows while it streams, so the last row of an id wins. `mainOnly` skips sidechain rows;
+ * `from` and `to` (ms) keep only rows inside a time window.
+ */
+export function readTranscript(
+    file: string,
+    opts: { mainOnly?: boolean; from?: number; to?: number } = {}
+): Transcript {
     const byId = new Map<string, Call>();
+    const prompts: number[] = [];
 
     for (const line of readFileSync(file, "utf8").split("\n")) {
-        if (!line.includes('"assistant"')) {
+        if (!line.includes('"assistant"') && !line.includes('"user"')) {
             continue;
         }
 
-        let row: unknown;
+        const row = parseRow(line);
 
-        try {
-            row = JSON.parse(line);
-        } catch {
+        if (!row?.timestamp || (opts.mainOnly && row.isSidechain)) {
             continue;
         }
 
-        if (typeof row !== "object" || row === null) {
+        const t = Date.parse(row.timestamp);
+
+        if ((opts.from !== undefined && t < opts.from) || (opts.to !== undefined && t > opts.to)) {
             continue;
         }
 
-        const r = row as {
-            type?: string;
-            timestamp?: string;
-            message?: { id?: string; usage?: Record<string, number> };
-        };
-
-        if (r.type !== "assistant" || !r.message?.usage || !r.timestamp) {
+        if (isPrompt(row)) {
+            prompts.push(t);
             continue;
         }
 
-        const u = r.message.usage;
+        const message = row.message;
+
+        if (row.type !== "assistant" || !message?.usage || message.model === "<synthetic>") {
+            continue;
+        }
+
+        const u = message.usage;
         const input = u.input_tokens ?? 0;
         const cacheRead = u.cache_read_input_tokens ?? 0;
         const cacheWrite = u.cache_creation_input_tokens ?? 0;
-        byId.set(r.message.id ?? `${r.timestamp}-${byId.size}`, {
-            t: Date.parse(r.timestamp),
+        byId.set(message.id ?? `${row.timestamp}-${byId.size}`, {
+            t,
             input,
             cacheRead,
             cacheWrite,
             output: u.output_tokens ?? 0,
             context: input + cacheRead + cacheWrite,
+            model: message.model,
         });
     }
 
-    return [...byId.values()].sort((a, b) => a.t - b.t);
+    return { calls: [...byId.values()].sort((a, b) => a.t - b.t), prompts: prompts.sort((a, b) => a - b) };
 }
 
-/** A call that re-wrote most of the context the previous call had cached. */
-export function cacheBreaks(calls: Call[], minContext = 20_000): CacheBreak[] {
+export function readCalls(file: string): Call[] {
+    return readTranscript(file).calls;
+}
+
+/**
+ * A call that re-wrote most of the context the previous call had cached. `ttl` when the gap reached the cache
+ * lifetime; `other` when the cache broke sooner (a context edit, a changed system prompt or tool list).
+ */
+export function cacheBreaks(calls: Call[], opts: { minContext?: number; ttlSeconds?: number } = {}): CacheBreak[] {
+    const minContext = opts.minContext ?? 20_000;
+    const ttlSeconds = opts.ttlSeconds ?? WARM_SECONDS;
     const breaks: CacheBreak[] = [];
 
     for (let i = 1; i < calls.length; i++) {
@@ -327,11 +468,13 @@ export function cacheBreaks(calls: Call[], minContext = 20_000): CacheBreak[] {
         const now = calls[i];
 
         if (before.context >= minContext && now.cacheRead < before.context * 0.5) {
+            const gapSeconds = Math.round((now.t - before.t) / 1000);
             breaks.push({
                 at: new Date(now.t).toISOString(),
-                gapSeconds: Math.round((now.t - before.t) / 1000),
+                gapSeconds,
                 contextBefore: before.context,
                 rewritten: now.cacheWrite,
+                cause: gapSeconds >= ttlSeconds ? "ttl" : "other",
             });
         }
     }
@@ -340,9 +483,10 @@ export function cacheBreaks(calls: Call[], minContext = 20_000): CacheBreak[] {
 }
 
 export interface Advice {
-    seat: number;
+    seat: SeatKey;
     agent?: string;
-    idleSeconds: number;
+    idleSeconds: number | null;
+    idleFrom: "transcript" | "done" | "unknown";
     warmUntil?: string;
     contextTokens: number;
     freshTokens: number;
@@ -350,8 +494,10 @@ export interface Advice {
     why: string;
 }
 
+/** Idle time runs from the agent's last API call; the `done` event is only the fallback when no transcript exists. */
 export function advise(opts: {
-    seat: number;
+    seat: SeatKey;
+    lastCallAt?: number;
     lastDone?: TrackEvent;
     agent?: string;
     contextTokens: number;
@@ -360,17 +506,24 @@ export function advise(opts: {
     warmSeconds: number;
     freshStart: number;
 }): Advice {
-    const doneAt = opts.lastDone ? Date.parse(opts.lastDone.ts) : opts.now;
-    const idleSeconds = Math.round((opts.now - doneAt) / 1000);
+    const anchor = opts.lastCallAt ?? (opts.lastDone ? Date.parse(opts.lastDone.ts) : undefined);
+    const idleFrom: Advice["idleFrom"] =
+        opts.lastCallAt !== undefined ? "transcript" : opts.lastDone ? "done" : "unknown";
+    const idleSeconds = anchor === undefined ? null : Math.round((opts.now - anchor) / 1000);
     const freshTokens = opts.freshStart + opts.stateTokens;
     const base = {
         seat: opts.seat,
         agent: opts.agent,
         idleSeconds,
-        warmUntil: opts.lastDone ? new Date(doneAt + opts.warmSeconds * 1000).toISOString() : undefined,
+        idleFrom,
+        warmUntil: anchor === undefined ? undefined : new Date(anchor + opts.warmSeconds * 1000).toISOString(),
         contextTokens: opts.contextTokens,
         freshTokens,
     };
+
+    if (idleSeconds === null) {
+        return { ...base, advice: "resume", why: "idle unknown: no transcript and no done event for this seat" };
+    }
 
     if (idleSeconds <= opts.warmSeconds) {
         return { ...base, advice: "resume", why: `cache still warm (idle ${idleSeconds}s of ${opts.warmSeconds}s)` };
@@ -380,24 +533,24 @@ export function advise(opts: {
         return {
             ...base,
             advice: "fresh",
-            why: `cache cold; a resume re-writes ${opts.contextTokens} tokens, a fresh seat reads about ${freshTokens}`,
+            why: `cache cold (idle ${idleSeconds}s); a resume re-writes ${opts.contextTokens} tokens, a fresh seat reads about ${freshTokens}`,
         };
     }
 
     return {
         ...base,
         advice: "resume",
-        why: `cache cold, but the context (${opts.contextTokens}) is not much larger than a fresh start (${freshTokens})`,
+        why: `cache cold (idle ${idleSeconds}s), but the context (${opts.contextTokens}) is not much larger than a fresh start (${freshTokens})`,
     };
 }
 
-function seatAgents(events: TrackEvent[], seat: number): string[] {
+function seatAgents(events: TrackEvent[], seat: SeatKey): string[] {
     return [...new Set(events.filter((e) => e.seat === seat && e.agent).map((e) => e.agent as string))];
 }
 
-function arenaStateTokens(dir: string, topic: string, seats: number): number {
+function arenaStateTokens(dir: string, topic: string, seats: number[]): number {
     const p = paths(dir, topic);
-    const files = [p.brief1, p.brief2, p.ledger, p.master, ...Array.from({ length: seats }, (_, i) => p.seat(i + 1))];
+    const files = [p.brief1, p.brief2, p.ledger, p.master, ...seats.map((n) => p.seat(n))];
 
     return Math.round(files.filter(existsSync).reduce((sum, f) => sum + statSync(f).size, 0) / 4);
 }
@@ -405,31 +558,142 @@ function arenaStateTokens(dir: string, topic: string, seats: number): number {
 function cmdAdvise(flags: Map<string, string>): void {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
-    const seat = Number(need(flags, "seat"));
+    const seat = parseSeat(need(flags, "seat"));
     const events = readTrack(paths(dir, topic).track);
-    const seats = events.filter((e) => e.event === "seat").length;
 
     if (!events.some((e) => e.seat === seat)) {
         fail(`seat ${seat} is not in the track`, 1);
     }
 
-    const agents = seatAgents(events, seat);
-    const agent = agents.at(-1);
+    const agent = seatAgents(events, seat).at(-1);
     const transcript = agent ? findTranscript(agent) : undefined;
     const calls = transcript ? readCalls(transcript) : [];
-    const lastDone = events.filter((e) => e.seat === seat && e.event === "done").at(-1);
     const result = advise({
         seat,
-        lastDone,
+        lastCallAt: calls.at(-1)?.t,
+        lastDone: events.filter((e) => e.seat === seat && e.event === "done").at(-1),
         agent,
         contextTokens: calls.at(-1)?.context ?? 0,
-        stateTokens: arenaStateTokens(dir, topic, seats),
+        stateTokens: arenaStateTokens(dir, topic, seatNumbers(events)),
         now: Date.now(),
-        warmSeconds: Number(flags.get("warm-seconds") ?? 270),
+        warmSeconds: Number(flags.get("warm-seconds") ?? WARM_SECONDS),
         freshStart: Number(flags.get("fresh-start") ?? 66_000),
     });
 
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
+function cmdSnapshot(flags: Map<string, string>): void {
+    const dir = need(flags, "dir");
+    const topic = need(flags, "topic");
+    const round = Number(need(flags, "round"));
+
+    if (!Number.isInteger(round) || round < 0) {
+        fail("--round must be a whole number, 0 or more");
+    }
+
+    const p = paths(dir, topic);
+    const seats = seatNumbers(readTrack(p.track));
+
+    if (seats.length === 0) {
+        fail(`no seats in ${p.track}; run init first`, 1);
+    }
+
+    for (const n of seats) {
+        if (!existsSync(p.seat(n))) {
+            fail(`seat file ${p.seat(n)} is missing`, 1);
+        }
+
+        if (existsSync(p.snapshot(n, round)) && !flags.has("force")) {
+            fail(`${p.snapshot(n, round)} exists; a snapshot is frozen (--force replaces it)`, 1);
+        }
+    }
+
+    mkdirSync(p.rounds, { recursive: true });
+
+    for (const n of seats) {
+        copyFileSync(p.seat(n), p.snapshot(n, round));
+    }
+
+    const row: TrackEvent = {
+        ts: new Date().toISOString(),
+        event: "note",
+        seat: ARENA,
+        phase: `round-${round}`,
+        note: `snapshot r${round}`,
+    };
+    appendFileSync(p.track, `${JSON.stringify(row)}\n`);
+    process.stdout.write(`froze round ${round}:\n${seats.map((n) => `  ${p.snapshot(n, round)}`).join("\n")}\n`);
+}
+
+/** The body under a `## ` heading, up to the next `## `, with HTML comments removed. */
+function sectionBody(text: string, heading: string): string | undefined {
+    const start = text.indexOf(heading);
+
+    if (start < 0) {
+        return undefined;
+    }
+
+    const afterHeadingLine = text.slice(start).replace(/^[^\n]*\n?/, "");
+    const end = afterHeadingLine.search(/^## /m);
+    const body = end < 0 ? afterHeadingLine : afterHeadingLine.slice(0, end);
+
+    return body.replace(/<!--[\s\S]*?-->/g, "").trim();
+}
+
+/** A seat's verdict: the first line of "## 5. Sign-off" in its own file, else the old master section. */
+export function signOff(seatText: string, masterText: string, seat: number): string | undefined {
+    const own = sectionBody(seatText, "## 5. Sign-off");
+
+    if (own) {
+        return own.split("\n")[0].slice(0, 60);
+    }
+
+    const m = masterText.match(new RegExp(`^## Sign-off seat ${seat}[^\\n]*\\n+([^\\n]*)`, "m"));
+
+    return m ? m[1].slice(0, 60) : undefined;
+}
+
+function ledgerCounts(file: string): Record<"rows" | "open" | "settled" | "decided" | "dropped", number> | undefined {
+    if (!existsSync(file)) {
+        return undefined;
+    }
+
+    const rows = readFileSync(file, "utf8")
+        .split("\n")
+        .filter((l) => /^\|\s*[A-Z]*\d+\s*\|/.test(l));
+    const count = (status: string) => rows.filter((l) => new RegExp(`\\|\\s*${status}\\s*\\|`, "i").test(l)).length;
+
+    return {
+        rows: rows.length,
+        open: count("open"),
+        settled: count("settled"),
+        decided: count("decided"),
+        dropped: count("dropped"),
+    };
+}
+
+function roundsDone(p: ReturnType<typeof paths>, seats: number[]): number {
+    const counts = seats.map((n) =>
+        existsSync(p.seat(n)) ? (readFileSync(p.seat(n), "utf8").match(/^### Round \d+/gm) ?? []).length : 0
+    );
+
+    return Math.max(0, ...counts);
+}
+
+function snapshotRounds(p: ReturnType<typeof paths>, topic: string): number[] {
+    if (!existsSync(p.rounds)) {
+        return [];
+    }
+
+    const prefix = `${topic}.`;
+    const rounds = readdirSync(p.rounds)
+        .filter((f) => f.startsWith(prefix))
+        .map((f) => f.slice(prefix.length).match(/^\d+\.r(\d+)\.md$/))
+        .filter((m): m is RegExpMatchArray => m !== null)
+        .map((m) => Number(m[1]));
+
+    return [...new Set(rounds)].sort((a, b) => a - b);
 }
 
 function cmdStatus(flags: Map<string, string>): void {
@@ -439,51 +703,58 @@ function cmdStatus(flags: Map<string, string>): void {
     const events = readTrack(p.track);
     const seats = events.filter((e) => e.event === "seat");
     const lines: string[] = [`arena ${topic} in ${dir}`];
-    const has = (file: string) => (existsSync(file) ? "yes" : "NO");
-
-    lines.push(`brief 1: ${has(p.brief1)} · brief 2: ${has(p.brief2)} · master: ${has(p.master)}`);
-
-    const filled = (text: string, heading: string) => {
-        const start = text.indexOf(heading);
-
-        if (start < 0) {
-            return false;
+    const has = (file: string, body?: string) => {
+        if (!existsSync(file)) {
+            return "NO";
         }
 
-        const afterHeadingLine = text.slice(start).replace(/^[^\n]*\n?/, "");
-        const end = afterHeadingLine.search(/^## /m);
-        const body = end < 0 ? afterHeadingLine : afterHeadingLine.slice(0, end);
-
-        return body.replace(/<!--[\s\S]*?-->/g, "").trim().length > 0;
+        return body && isTemplate(readFileSync(file, "utf8"), body) ? "template only" : "yes";
     };
 
+    lines.push(
+        `brief 1: ${has(p.brief1, BRIEF1_BODY)} · brief 2: ${has(p.brief2, BRIEF2_BODY)} · master: ${has(p.master)}`
+    );
+
+    const session = events.filter((e) => e.event === "session").at(-1);
+
+    if (session) {
+        lines.push(`orchestrator session: ${session.note}`);
+    }
+
+    const filled = (text: string, heading: string) => ((sectionBody(text, heading) ?? "").length > 0 ? "yes" : "no");
+    const masterText = existsSync(p.master) ? readFileSync(p.master, "utf8") : "";
+    const verdicts: string[] = [];
+
     for (const s of seats) {
-        const file = p.seat(s.seat);
+        const n = Number(s.seat);
+        const file = p.seat(n);
         const text = existsSync(file) ? readFileSync(file, "utf8") : "";
         const rounds = (text.match(/^### Round \d+/gm) ?? []).length;
         const last = events.filter((e) => e.seat === s.seat && e.event !== "seat").at(-1);
         lines.push(
-            `seat ${s.seat} (${s.model}, ${s.effort}): original ${filled(text, "## 1. Original design") ? "yes" : "no"} · grounded ${filled(text, "## 2. Design with") ? "yes" : "no"} · current ${filled(text, "## 3. Current design") ? "yes" : "no"} · rounds ${rounds} · last ${last ? `${last.event} ${last.phase ?? ""} ${last.ts}` : "none"}`
+            `seat ${n} (${s.model}, ${s.effort}): original ${filled(text, "## 1. Original design")} · grounded ${filled(text, "## 2. Design with")} · current ${filled(text, "## 3. Current design")} · rounds ${rounds} · last ${last ? `${last.event} ${last.phase ?? ""} ${last.ts}` : "none"}`
         );
+        verdicts.push(`seat ${n}: ${signOff(text, masterText, n) ?? "missing"}`);
     }
 
-    if (existsSync(p.ledger)) {
-        const rows = readFileSync(p.ledger, "utf8")
-            .split("\n")
-            .filter((l) => /^\|\s*[A-Z]*\d+\s*\|/.test(l));
-        const count = (status: string) => rows.filter((l) => new RegExp(`\\|\\s*${status}\\s*\\|`, "i").test(l)).length;
+    for (const role of roleKeys(events)) {
+        const last = events.filter((e) => e.seat === role).at(-1);
+        lines.push(`${role}: last ${last ? `${last.event} ${last.phase ?? ""} ${last.ts}` : "none"}`);
+    }
+
+    const snapshots = snapshotRounds(p, topic);
+    lines.push(`snapshots: ${snapshots.length ? snapshots.map((r) => `r${r}`).join(" ") : "none"}`);
+
+    const ledger = ledgerCounts(p.ledger);
+
+    if (ledger) {
         lines.push(
-            `ledger: ${rows.length} rows · open ${count("open")} · settled ${count("settled")} · decided ${count("decided")} · dropped ${count("dropped")}`
+            `ledger: ${ledger.rows} rows · open ${ledger.open} · settled ${ledger.settled} · decided ${ledger.decided} · dropped ${ledger.dropped}`
         );
     }
 
-    if (existsSync(p.master)) {
-        const text = readFileSync(p.master, "utf8");
-        const signoffs = seats.map((s) => {
-            const m = text.match(new RegExp(`^## Sign-off seat ${s.seat}[^\\n]*\\n+([^\\n]*)`, "m"));
-            return `seat ${s.seat}: ${m ? m[1].slice(0, 60) : "missing"}`;
-        });
-        lines.push(`sign-off: ${signoffs.join(" · ")}`);
+    if (masterText || verdicts.some((v) => !v.endsWith("missing"))) {
+        lines.push(`sign-off: ${verdicts.join(" · ")}`);
     }
 
     process.stdout.write(`${lines.join("\n")}\n`);
@@ -491,11 +762,13 @@ function cmdStatus(flags: Map<string, string>): void {
 
 interface Priced {
     costUsd?: number;
-    losses?: number;
+    output?: number;
 }
 
 function priceWithTools(file: string): Priced {
-    const run = Bun.spawnSync(["tools", "ai", "sessions", "report", file, "--json"], { stderr: "pipe" });
+    const run = Bun.spawnSync(["tools", "ai", "sessions", "report", file, "--provider", "claude", "--json"], {
+        stderr: "pipe",
+    });
 
     if (run.exitCode !== 0) {
         return {};
@@ -503,17 +776,111 @@ function priceWithTools(file: string): Priced {
 
     try {
         const data = JSON.parse(run.stdout.toString()) as {
-            report?: { cost?: { totalUsd?: number }; cache?: { losses?: number } };
+            report?: { cost?: { totalUsd?: number }; tokens?: { output?: number } };
         };
-        return { costUsd: data.report?.cost?.totalUsd, losses: data.report?.cache?.losses };
+        return { costUsd: data.report?.cost?.totalUsd, output: data.report?.tokens?.output };
     } catch {
         return {};
     }
 }
 
-interface SeatUsage {
-    seat: number;
-    model?: string;
+/** Prices only the main-loop rows inside the window: a copy of those rows goes to a temporary file. */
+function priceWindow(file: string, sessionId: string, from: number, to: number): Priced {
+    const dir = mkdtempSync(join(tmpdir(), "arena-main-"));
+    const copy = join(dir, `${sessionId}.jsonl`);
+    const rows = readFileSync(file, "utf8")
+        .split("\n")
+        .filter((line) => {
+            const row = line.trim() ? parseRow(line) : undefined;
+            const t = row?.timestamp ? Date.parse(row.timestamp) : Number.NaN;
+
+            return row !== undefined && !row.isSidechain && t >= from && t <= to;
+        });
+
+    try {
+        writeFileSync(copy, `${rows.join("\n")}\n`);
+        return priceWithTools(copy);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+interface LoadedAgent {
+    calls: Call[];
+    prompts?: number[];
+    priced: Priced;
+}
+
+interface Start {
+    event: EventKind;
+    phase?: string;
+    agent?: string;
+    t: number;
+    anchored: boolean;
+}
+
+/**
+ * The seat's start events (spawn, resume, fresh) in log order, each moved to the prompt row of its agent's
+ * transcript nearest the logged time, within 120 s either side. A resume without --agent belongs to the
+ * seat's latest agent. Unmatched starts keep their logged time.
+ */
+export function anchorStarts(events: TrackEvent[], seat: SeatKey, promptsOf: (agent: string) => number[]): Start[] {
+    const used = new Set<string>();
+    const starts: Start[] = [];
+    let current: string | undefined;
+
+    for (const e of events.filter((x) => x.seat === seat && START_EVENTS.includes(x.event))) {
+        const logged = Date.parse(e.ts);
+        const agent = e.agent ?? current;
+        current = agent;
+        let best: number | undefined;
+
+        for (const t of agent ? promptsOf(agent) : []) {
+            const distance = Math.abs(t - logged);
+
+            if (distance > ANCHOR_MS || used.has(`${agent}@${t}`)) {
+                continue;
+            }
+
+            if (best === undefined || distance < Math.abs(best - logged)) {
+                best = t;
+            }
+        }
+
+        if (best !== undefined) {
+            used.add(`${agent}@${best}`);
+        }
+
+        starts.push({ event: e.event, phase: e.phase, agent, t: best ?? logged, anchored: best !== undefined });
+    }
+
+    return starts.sort((a, b) => a.t - b.t);
+}
+
+function phaseAt(starts: Start[], agent: string, t: number): string {
+    return starts.filter((s) => s.t <= t && (!s.agent || s.agent === agent)).at(-1)?.phase ?? "unknown";
+}
+
+interface PhaseTotals {
+    calls: number;
+    cacheWrite: number;
+    cacheRead: number;
+    output: number;
+}
+
+export interface Resume {
+    phase?: string;
+    idleSeconds: number | null;
+    warm: boolean;
+    brokeCache: boolean;
+    anchored: boolean;
+}
+
+export interface SeatUsage {
+    seat: SeatKey;
+    declaredModel?: string;
+    models: string[];
+    modelMismatch: boolean;
     agents: string[];
     missing: string[];
     calls: number;
@@ -522,34 +889,27 @@ interface SeatUsage {
     cacheWrite: number;
     output: number;
     costUsd?: number;
-    phases: Record<string, { calls: number; cacheWrite: number; cacheRead: number; output: number }>;
+    costNote?: string;
+    phases: Record<string, PhaseTotals>;
     breaks: CacheBreak[];
-    resumes: { phase?: string; idleSeconds: number; warm: boolean; brokeCache: boolean }[];
+    resumes: Resume[];
     fresh: number;
-}
-
-function phaseAt(events: TrackEvent[], seat: number, agent: string, t: number): string {
-    const starts = events.filter(
-        (e) =>
-            e.seat === seat &&
-            ["spawn", "resume", "fresh"].includes(e.event) &&
-            Date.parse(e.ts) <= t &&
-            (!e.agent || e.agent === agent)
-    );
-
-    return starts.at(-1)?.phase ?? "unknown";
 }
 
 export function seatUsage(
     events: TrackEvent[],
-    seat: number,
-    load: (agent: string) => { calls: Call[]; priced: Priced } | undefined
+    seat: SeatKey,
+    load: (agent: string) => LoadedAgent | undefined,
+    opts: { warmSeconds?: number } = {}
 ): SeatUsage {
-    const seatRow = events.find((e) => e.event === "seat" && e.seat === seat);
+    const warmSeconds = opts.warmSeconds ?? WARM_SECONDS;
+    const declaredModel = events.find((e) => e.seat === seat && e.model)?.model;
     const agents = seatAgents(events, seat);
     const usage: SeatUsage = {
         seat,
-        model: seatRow?.model,
+        declaredModel,
+        models: [],
+        modelMismatch: false,
         agents,
         missing: [],
         calls: 0,
@@ -562,30 +922,49 @@ export function seatUsage(
         resumes: [],
         fresh: events.filter((e) => e.seat === seat && e.event === "fresh").length,
     };
-    const allCalls: Call[] = [];
+    const loaded = new Map<string, LoadedAgent>();
 
     for (const agent of agents) {
-        const loaded = load(agent);
+        const one = load(agent);
 
-        if (!loaded) {
+        if (one) {
+            loaded.set(agent, one);
+        } else {
             usage.missing.push(agent);
-            continue;
+        }
+    }
+
+    const starts = anchorStarts(events, seat, (agent) => loaded.get(agent)?.prompts ?? []);
+    const models = new Set<string>();
+    const notes: string[] = [];
+    let priced = 0;
+
+    for (const [agent, one] of loaded) {
+        const output = one.calls.reduce((sum, call) => sum + call.output, 0);
+
+        if (one.priced.costUsd !== undefined) {
+            usage.costUsd = (usage.costUsd ?? 0) + one.priced.costUsd;
+            priced++;
         }
 
-        if (loaded.priced.costUsd !== undefined) {
-            usage.costUsd = (usage.costUsd ?? 0) + loaded.priced.costUsd;
+        if (one.priced.output !== undefined && Math.abs(one.priced.output - output) > Math.max(100, output * 0.01)) {
+            notes.push(`report counts ${one.priced.output} output tokens for ${agent}, the transcript ${output}`);
         }
 
-        usage.breaks.push(...cacheBreaks(loaded.calls));
+        usage.breaks.push(...cacheBreaks(one.calls, { ttlSeconds: warmSeconds }));
 
-        for (const call of loaded.calls) {
-            allCalls.push(call);
+        for (const call of one.calls) {
             usage.calls++;
             usage.input += call.input;
             usage.cacheRead += call.cacheRead;
             usage.cacheWrite += call.cacheWrite;
             usage.output += call.output;
-            const phase = phaseAt(events, seat, agent, call.t);
+
+            if (call.model) {
+                models.add(call.model);
+            }
+
+            const phase = phaseAt(starts, agent, call.t);
             usage.phases[phase] ??= { calls: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
             const bucket = usage.phases[phase];
             bucket.calls++;
@@ -595,85 +974,184 @@ export function seatUsage(
         }
     }
 
-    allCalls.sort((a, b) => a.t - b.t);
-    const seatEvents = events.filter((e) => e.seat === seat);
+    if (priced > 0 && priced < loaded.size) {
+        notes.push(`cost covers ${priced} of ${loaded.size} transcripts`);
+    }
 
-    for (const resume of seatEvents.filter((e) => e.event === "resume")) {
-        const at = Date.parse(resume.ts);
-        const done = seatEvents.filter((e) => e.event === "done" && Date.parse(e.ts) <= at).at(-1);
-        const idleSeconds = done ? Math.round((at - Date.parse(done.ts)) / 1000) : 0;
-        const before = allCalls.filter((c) => c.t <= at).at(-1);
-        const after = allCalls.find((c) => c.t > at);
-        const brokeCache = Boolean(before && after && after.cacheRead < before.context * 0.5);
-        usage.resumes.push({ phase: resume.phase, idleSeconds, warm: idleSeconds <= 300, brokeCache });
+    if (usage.costUsd !== undefined && notes.length) {
+        usage.costNote = notes.join("; ");
+    }
+
+    usage.models = [...models];
+    usage.modelMismatch = Boolean(
+        declaredModel &&
+            usage.models.length > 0 &&
+            !usage.models.some((m) => m.toLowerCase().includes(declaredModel.toLowerCase()))
+    );
+
+    for (const start of starts.filter((s) => s.event === "resume")) {
+        const calls = start.agent ? (loaded.get(start.agent)?.calls ?? []) : [];
+        const before = calls.filter((c) => c.t < start.t).at(-1);
+        const after = calls.find((c) => c.t > start.t);
+        const done = events.filter((e) => e.seat === seat && e.event === "done" && Date.parse(e.ts) <= start.t).at(-1);
+        const idleFrom = before?.t ?? (done ? Date.parse(done.ts) : undefined);
+        const idleSeconds = idleFrom === undefined ? null : Math.round((start.t - idleFrom) / 1000);
+        usage.resumes.push({
+            phase: start.phase,
+            idleSeconds,
+            warm: idleSeconds !== null && idleSeconds <= warmSeconds,
+            brokeCache: Boolean(before && after && after.cacheRead < before.context * 0.5),
+            anchored: start.anchored,
+        });
     }
 
     return usage;
+}
+
+/** The orchestrator's own calls inside the arena window, as one row with phase "orchestrator". */
+export function mainUsage(
+    sessionId: string,
+    window: { from: number; to: number },
+    load: () => LoadedAgent | undefined,
+    opts: { warmSeconds?: number } = {}
+): SeatUsage {
+    const spawn: TrackEvent = {
+        ts: new Date(window.from).toISOString(),
+        event: "spawn",
+        seat: MAIN,
+        phase: "orchestrator",
+        agent: sessionId,
+    };
+
+    return seatUsage([spawn], MAIN, load, opts);
 }
 
 function fmt(n: number): string {
     return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
 
-function renderUsage(topic: string, seats: SeatUsage[]): string {
+function label(seat: SeatKey): string {
+    return typeof seat === "number" ? `seat ${seat}` : seat;
+}
+
+function modelCell(s: SeatUsage): string {
+    if (s.models.length === 0) {
+        return s.declaredModel ? `${s.declaredModel} (declared)` : "?";
+    }
+
+    const seen = s.models.join(", ");
+
+    return s.modelMismatch ? `${seen} (declared ${s.declaredModel}: MISMATCH)` : seen;
+}
+
+interface Totals {
+    calls: number;
+    cacheRead: number;
+    cacheWrite: number;
+    output: number;
+    costUsd: number;
+    costComplete: boolean;
+    breaksTtl: number;
+    breaksOther: number;
+}
+
+function totalsOf(rows: SeatUsage[]): Totals {
+    return rows.reduce<Totals>(
+        (acc, s) => ({
+            calls: acc.calls + s.calls,
+            cacheRead: acc.cacheRead + s.cacheRead,
+            cacheWrite: acc.cacheWrite + s.cacheWrite,
+            output: acc.output + s.output,
+            costUsd: acc.costUsd + (s.costUsd ?? 0),
+            costComplete: acc.costComplete && (s.calls === 0 || (s.costUsd !== undefined && !s.costNote)),
+            breaksTtl: acc.breaksTtl + s.breaks.filter((b) => b.cause === "ttl").length,
+            breaksOther: acc.breaksOther + s.breaks.filter((b) => b.cause === "other").length,
+        }),
+        {
+            calls: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            output: 0,
+            costUsd: 0,
+            costComplete: true,
+            breaksTtl: 0,
+            breaksOther: 0,
+        }
+    );
+}
+
+function renderUsage(topic: string, rows: SeatUsage[], window: { from: number; to: number }): string {
+    const minutes = Math.round((window.to - window.from) / 60_000);
     const out: string[] = [
         `# ${topic}: arena usage`,
         "",
-        `Generated ${new Date().toISOString()} by arena.ts usage.`,
+        `Generated ${new Date().toISOString()} by arena.ts usage. Arena window ${new Date(window.from).toISOString()} to ${new Date(window.to).toISOString()} (${minutes} min).`,
         "",
+        "| Who | Model (transcript) | Agents | Calls | Cache read | Cache write | Output | Cost | Breaks ttl / other | Resumes warm / cold | Fresh |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ];
-    out.push(
-        "| Seat | Model | Agents | Calls | Cache read | Cache write | Output | Cost | Cache breaks | Resumes warm / cold | Fresh |"
-    );
-    out.push("|---|---|---|---|---|---|---|---|---|---|---|");
 
-    for (const s of seats) {
+    for (const s of rows) {
         const warm = s.resumes.filter((r) => r.warm).length;
+        const ttl = s.breaks.filter((b) => b.cause === "ttl").length;
+        const cost = s.costUsd === undefined ? "n/a" : `$${s.costUsd.toFixed(2)}${s.costNote ? " (see notes)" : ""}`;
         out.push(
-            `| ${s.seat} | ${s.model ?? "?"} | ${s.agents.length}${s.missing.length ? ` (${s.missing.length} missing)` : ""} | ${s.calls} | ${fmt(s.cacheRead)} | ${fmt(s.cacheWrite)} | ${fmt(s.output)} | ${s.costUsd === undefined ? "n/a" : `$${s.costUsd.toFixed(2)}`} | ${s.breaks.length} | ${warm} / ${s.resumes.length - warm} | ${s.fresh} |`
+            `| ${label(s.seat)} | ${modelCell(s)} | ${s.agents.length}${s.missing.length ? ` (${s.missing.length} missing)` : ""} | ${s.calls} | ${fmt(s.cacheRead)} | ${fmt(s.cacheWrite)} | ${fmt(s.output)} | ${cost} | ${ttl} / ${s.breaks.length - ttl} | ${warm} / ${s.resumes.length - warm} | ${s.fresh} |`
         );
     }
 
-    const total = seats.reduce(
-        (acc, s) => ({
-            cost: acc.cost + (s.costUsd ?? 0),
-            write: acc.write + s.cacheWrite,
-            breaks: acc.breaks + s.breaks.length,
-        }),
-        { cost: 0, write: 0, breaks: 0 }
-    );
+    const total = totalsOf(rows);
     out.push(
         "",
-        `Total: $${total.cost.toFixed(2)} · cache written ${fmt(total.write)} · cache breaks ${total.breaks}`,
+        `Total: ${total.calls} calls · cache read ${fmt(total.cacheRead)} · cache written ${fmt(total.cacheWrite)} · output ${fmt(total.output)} · cost $${total.costUsd.toFixed(2)}${total.costComplete ? "" : " (incomplete: see notes)"} · cache breaks ${total.breaksTtl} ttl / ${total.breaksOther} other`,
         ""
     );
+
+    const notes = rows.flatMap((s) => {
+        const why = [
+            s.costNote,
+            s.missing.length ? `no transcript for ${s.missing.join(", ")}` : undefined,
+            s.agents.length > s.missing.length && s.calls === 0 ? "no calls in the transcript" : undefined,
+            s.calls > 0 && s.costUsd === undefined
+                ? "not priced: `tools ai sessions report` failed or is not on PATH"
+                : undefined,
+        ].filter(Boolean);
+
+        return why.length ? [`- ${label(s.seat)}: ${why.join("; ")}`] : [];
+    });
+
+    if (notes.length) {
+        out.push("## Notes", "", ...notes, "");
+    }
+
     out.push(
         "## By phase",
         "",
-        "| Seat | Phase | Calls | Cache read | Cache write | Output |",
+        "| Who | Phase | Calls | Cache read | Cache write | Output |",
         "|---|---|---|---|---|---|"
     );
 
-    for (const s of seats) {
+    for (const s of rows) {
         for (const [phase, b] of Object.entries(s.phases)) {
             out.push(
-                `| ${s.seat} | ${phase} | ${b.calls} | ${fmt(b.cacheRead)} | ${fmt(b.cacheWrite)} | ${fmt(b.output)} |`
+                `| ${label(s.seat)} | ${phase} | ${b.calls} | ${fmt(b.cacheRead)} | ${fmt(b.cacheWrite)} | ${fmt(b.output)} |`
             );
         }
     }
 
     out.push("", "## Resumes and cache breaks", "");
 
-    for (const s of seats) {
+    for (const s of rows) {
         for (const r of s.resumes) {
+            const idle = r.idleSeconds === null ? "idle unknown" : `idle ${r.idleSeconds}s`;
             out.push(
-                `- seat ${s.seat}, ${r.phase ?? "?"}: idle ${r.idleSeconds}s, ${r.warm ? "warm" : "COLD"}${r.brokeCache ? ", cache broke" : ""}`
+                `- ${label(s.seat)}, ${r.phase ?? "?"}: ${idle}, ${r.warm ? "warm" : "COLD"}${r.brokeCache ? ", cache broke" : ""}${r.anchored ? "" : ", no prompt row found (logged time used)"}`
             );
         }
 
         for (const b of s.breaks) {
             out.push(
-                `- seat ${s.seat}: cache break at ${b.at} after ${b.gapSeconds}s, ${fmt(b.contextBefore)} context, ${fmt(b.rewritten)} re-written`
+                `- ${label(s.seat)}: cache break (${b.cause}) at ${b.at} after ${b.gapSeconds}s, ${fmt(b.contextBefore)} context, ${fmt(b.rewritten)} re-written`
             );
         }
     }
@@ -686,22 +1164,44 @@ function cmdUsage(flags: Map<string, string>): void {
     const topic = need(flags, "topic");
     const p = paths(dir, topic);
     const events = readTrack(p.track);
-    const seats = events.filter((e) => e.event === "seat").map((e) => e.seat);
+    const seats = seatNumbers(events);
 
     if (seats.length === 0) {
         fail(`no seats in ${p.track}; run init first`, 1);
     }
 
-    const load = (agent: string) => {
+    const warmSeconds = Number(flags.get("warm-seconds") ?? WARM_SECONDS);
+    const times = events.map((e) => Date.parse(e.ts));
+    const window = { from: Math.min(...times), to: Math.max(...times) };
+    const load = (agent: string): LoadedAgent | undefined => {
         const file = findTranscript(agent);
-        return file ? { calls: readCalls(file), priced: priceWithTools(file) } : undefined;
+        return file ? { ...readTranscript(file), priced: priceWithTools(file) } : undefined;
     };
-    const result = seats.map((seat) => seatUsage(events, seat, load));
+    const rows = [...seats, ...roleKeys(events)].map((seat) => seatUsage(events, seat, load, { warmSeconds }));
+    const session = events.filter((e) => e.event === "session").at(-1)?.note;
+
+    if (session) {
+        const loadMain = (): LoadedAgent | undefined => {
+            const file = findSessionTranscript(session);
+
+            if (!file) {
+                return undefined;
+            }
+
+            const { calls } = readTranscript(file, { mainOnly: true, ...window });
+            return { calls, priced: priceWindow(file, session, window.from, window.to) };
+        };
+        rows.push(mainUsage(session, window, loadMain, { warmSeconds }));
+    }
+
+    const totals = totalsOf(rows);
 
     if (flags.has("json")) {
-        process.stdout.write(`${JSON.stringify({ schema: "arena.usage@1", topic, dir, seats: result }, null, 2)}\n`);
+        process.stdout.write(
+            `${JSON.stringify({ schema: "arena.usage@2", topic, dir, window, rows, totals }, null, 2)}\n`
+        );
     } else {
-        const text = renderUsage(topic, result);
+        const text = renderUsage(topic, rows, window);
         process.stdout.write(text);
 
         if (flags.has("write")) {
@@ -714,16 +1214,23 @@ function cmdUsage(flags: Map<string, string>): void {
         const logDir = join(homedir(), ".genesis-tools", "arena");
         mkdirSync(logDir, { recursive: true });
         const summary = {
+            schema: "arena.run@2",
             ts: new Date().toISOString(),
             topic,
             dir,
-            seats: result.map((s) => ({
+            wallSeconds: Math.round((window.to - window.from) / 1000),
+            rounds: roundsDone(p, seats),
+            ledger: ledgerCounts(p.ledger),
+            totals,
+            seats: rows.map((s) => ({
                 seat: s.seat,
-                model: s.model,
+                model: s.models.join(", ") || s.declaredModel,
                 calls: s.calls,
                 costUsd: s.costUsd,
                 cacheWrite: s.cacheWrite,
-                breaks: s.breaks.length,
+                output: s.output,
+                breaksTtl: s.breaks.filter((b) => b.cause === "ttl").length,
+                breaksOther: s.breaks.filter((b) => b.cause === "other").length,
                 resumesWarm: s.resumes.filter((r) => r.warm).length,
                 resumesCold: s.resumes.filter((r) => !r.warm).length,
                 fresh: s.fresh,
@@ -740,6 +1247,7 @@ if (import.meta.main) {
         init: cmdInit,
         track: cmdTrack,
         advise: cmdAdvise,
+        snapshot: cmdSnapshot,
         status: cmdStatus,
         usage: cmdUsage,
     };

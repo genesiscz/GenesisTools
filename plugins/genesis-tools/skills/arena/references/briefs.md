@@ -6,9 +6,9 @@ the real output.
 
 ## Phase 1: blind draft (spawn)
 
-> You are seat <n> of a design arena on <Topic>. Two to four other seats, on other models, work on
-> the same task at the same time. Later you will read and critique each other's designs, so write
-> for a peer who will look for holes.
+> You are seat <n> of a design arena on <Topic>. The other <k> seats, on other models, work on the
+> same task at the same time. Later you will read and critique each other's designs, so write for a
+> peer who will look for holes.
 >
 > Read `<dir>/<Topic>.brief.1.md`. Do NOT open `<Topic>.brief.2.md` or any other seat's file yet:
 > this phase is blind on purpose.
@@ -30,9 +30,10 @@ the real output.
 
 ## Phase 3: review round R (resume, or fresh when `advise` says so)
 
-> Round <R> of the review. Read the other seats' files: <list of paths>. Read the ledger
-> `<dir>/<Topic>.ledger.md`. <For R > 1: The open rows are <ids>; argue only those, plus any hole
-> you found that no row covers yet.>
+> Round <R> of the review. Read the other seats' frozen copies from the end of the previous round:
+> <list of `<dir>/rounds/<Topic>.<k>.r<R-1>.md` paths>. Do not read their live files; they may be
+> rewriting them now. Read the ledger `<dir>/<Topic>.ledger.md`. <For R > 1: The open rows are
+> <ids>; argue only those, plus any hole you found that no row covers yet.>
 >
 > In your own file, append "### Round <R>" under "## 4. Round log": for each peer, what you agree
 > with, what you disagree with and the evidence (a scenario, a measurement, a file), and what you
@@ -47,21 +48,25 @@ the real output.
 
 > You take over seat <n> of a design arena on <Topic>; the previous agent's cache went cold, and all
 > its state is in the files. Read `<dir>/<Topic>.brief.1.md`, `<dir>/<Topic>.brief.2.md`, your seat
-> file `<dir>/<Topic>.<n>.arena.md` (you write only this file), the ledger, and <the peers' files
-> when the step needs them>. Then do this step: <the phase 3 or phase 4 brief>.
+> file `<dir>/<Topic>.<n>.arena.md` (you write only this file), the ledger, and <the peers'
+> snapshots in `<dir>/rounds/` when the step needs them>. Then do this step: <the phase 3 or phase
+> 4 brief>.
 
 ## Phase 4: sign-off
 
-> Read the master `<dir>/<Topic>.master.arena.md` and the ledger. Check that every settled and
-> decided row is in the master as the ledger states it, that the master adds no decision the ledger
-> does not hold, and that your own design's settled parts survived. Append to the master
-> "## Sign-off seat <n>" followed by `confirmed`, or by a numbered list of mismatches, each with the
-> ledger row or the section it contradicts. Edit nothing else in the master.
+> Read the master `<dir>/<Topic>.master.arena.md` and the ledger. Answer two questions. First: do
+> you agree with the master as THE design to build, the one you would defend? Second: is every
+> settled and decided row in the master as the ledger states it, with no decision the ledger does
+> not hold, and did your own design's settled parts survive?
+>
+> Write "## 5. Sign-off" in YOUR seat file `<dir>/<Topic>.<n>.arena.md` (not in the master). First
+> line: `confirmed` or `dissent`. For a dissent, a numbered list of reasons, each with the master
+> section and the ledger row or the evidence it contradicts. Edit nothing else.
 
 ## Phase 6: judge (a new agent, never a seat)
 
 > Compare a design with what was built from it. Design: `<master path>`, ledger `<ledger path>`.
 > Build: <paths, commits>. For every master item: built as stated, built differently (how), or
 > missing. List what the build adds that the master did not decide. Run the scripts and tests the
-> build ships and report their real output. Verdict: MATCHES, MATCHES WITH GAPS (list), or DOES NOT
-> MATCH. Change nothing.
+> build ships and report their real output. Verdict: VERIFIED, VERIFIED WITH CAVEATS (list), or
+> REFUTED (list). Change nothing.
