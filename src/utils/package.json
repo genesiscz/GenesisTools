@@ -213,6 +213,11 @@
             "types": "./compress/index.ts",
             "default": "./compress/index.ts"
         },
+        "./feed/parse": {
+            "bun": "./feed/parse.ts",
+            "types": "./feed/parse.ts",
+            "default": "./feed/parse.ts"
+        },
         "./fs": {
             "bun": "./fs/index.ts",
             "types": "./fs/index.ts",

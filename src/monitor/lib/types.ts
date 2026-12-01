@@ -1,4 +1,8 @@
+import type { ParsedFeedItem } from "@genesiscz/utils/feed/parse";
 import type { ChannelName } from "@genesiscz/utils/notifications";
+
+export type { ParsedFeedItem } from "@genesiscz/utils/feed/parse";
+
 /** One version for the CLI `--version` and the server `/healthz`. */
 export const MONITOR_VERSION = "1.1.0";
 
@@ -64,14 +68,6 @@ export interface FeedItem {
     publishedAt: string | null;
     seenAt: string;
     delivered: boolean;
-}
-
-export interface ParsedFeedItem {
-    guid: string;
-    title: string;
-    link: string | null;
-    summary: string | null;
-    publishedAt: string | null;
 }
 
 export interface Watcher {
