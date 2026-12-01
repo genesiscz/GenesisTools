@@ -119,13 +119,13 @@ export function transfer(a: Analysis, plan: Doc, from: string[]): TransferResult
     const store = loadStore(a.dir);
     const sources = from.flatMap((layer) => store.records.filter((r) => r.layer === layer));
     const sites = new Set<string>([...a.quad.conflicts.keys()]);
-    const ids = new Set(plan.findings.map((f) => f.id));
+    // A cause is a join finding that asks for an edit (tier 0 or 1); a tier 2 row is settled by a gate run.
+    const causes = plan.findings.filter((f) => f.tier <= 1 && !TABLE_CLASSES.has(f.class));
+    const ids = new Set(causes.map((f) => f.id));
 
-    for (const f of plan.findings) {
-        if (!TABLE_CLASSES.has(f.class)) {
-            for (const s of f.sites) {
-                sites.add(s.path);
-            }
+    for (const f of causes) {
+        for (const s of f.sites) {
+            sites.add(s.path);
         }
     }
 
