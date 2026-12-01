@@ -114,3 +114,4 @@ Benchmark `scripts/benchmarks/meetings/speaker-precision.ts`.
 | Number | Decision | Status | Date | Source |
 | --- | --- | --- | --- | --- |
 | 0051 | [Share device pairing, publication kinds and transports across tools](0051-pairing-and-publishing-layer.md) | Accepted | 2026-11-26 | Pairing and publishing build spec |
+| 0052 | [Watch classified ads in a new tool with typed source chains and a completeness-gated event history](0052-bazar-source-chains-and-event-history.md) | Accepted | 2026-12-01 | PS5 Pro monitor arena |
