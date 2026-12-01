@@ -3,11 +3,21 @@
  * Rebase the checked-out branch onto <base-ref>, resolving every conflict from a tree you
  * already built and verified.
  *
- *   rebase-with-oracle.ts <oracle-ref> <base-ref> [--worktree <path>]
- *   rebase-with-oracle.ts --audit-only <pre-tip-ref> <base-ref> [--worktree <path>]
+ *   rebase-with-oracle.ts <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop] [--worktree <path>]
+ *   rebase-with-oracle.ts --audit-only <pre-tip-ref> <base-ref> [--upstream <ref>] [--worktree <path>]
  *
  * At each stop, every conflicted file is overwritten with `git show <oracle-ref>:<file>`,
  * then the rebase continues (or skips the commit when that resolution left it empty).
+ *
+ * `--upstream <ref>` runs `git rebase --onto <base-ref> <ref>` instead of `git rebase <base-ref>`:
+ * only the commits after <ref> move. A stack layer needs it, with <ref> = the parent's old tip.
+ * The line audit and the lost-line check then read the old history from <ref>, not from the base.
+ *
+ * `--empty=drop` (the default) passes `--empty=drop` to git and skips a commit the oracle's
+ * resolution emptied. `--empty=keep` passes `--empty=keep` to git and keeps such a commit as an
+ * empty one (`git commit --allow-empty -C <sha>`: the same author, date and message), for a
+ * project that keeps every commit. git still drops a commit whose patch the base already holds
+ * (its cherry-pick detection runs before the replay); neither mode changes that.
  * <oracle-ref> is normally a tag that points at a TREE (`git tag oracle/<iid>
  * $(git write-tree)` taken from a resolved, verified `git merge --no-commit`). See
  * the gt:git skill, references/oracle-merge.md.
@@ -34,6 +44,7 @@
  *
  * `--audit-only <pre-tip-ref> <base-ref>` skips the rebase and runs the two audits between a
  * saved pre-rebase ref (a backup tag) and HEAD — "compare it with the state two rebases ago".
+ * `--empty` does not apply there; `--upstream` does (the parent's old tip of a stack layer).
  *
  * Exit codes: 0 tree == oracle · 1 tree differs (read the diff before pushing) ·
  * 2 usage or precondition · 3 stop cap reached (rebase left in progress).
@@ -211,8 +222,8 @@ function cancelPairs(cwd: string, after: CommitStat[]): string[] {
  * Per-commit line audit: the pre-rebase history against the result, matched by subject in order
  * (a repeated subject matches its n-th occurrence). Prints every row that is not line-identical.
  */
-function printLineAudit(cwd: string, base: string, preTip: string): number {
-    const before = commitStats(cwd, `${base}..${preTip}`);
+function printLineAudit(cwd: string, base: string, preTip: string, upstream?: string): number {
+    const before = commitStats(cwd, `${upstream ?? base}..${preTip}`);
     const after = commitStats(cwd, `${base}..HEAD`);
     const seen = new Map<string, number>();
     const key = (c: CommitStat, counter: Map<string, number>): string => {
@@ -316,8 +327,8 @@ function fileLines(cwd: string, spec: string): Set<string> | null {
  * (trimmed, so a re-indent is not a loss). A file the base never touched since the fork and
  * that still lost lines is a real loss; a file the base rewrote is reported as a count only.
  */
-function printLostLines(cwd: string, base: string, preTip: string): number {
-    const mergeBase = git(cwd, ["merge-base", base, preTip]).stdout.trim();
+function printLostLines(cwd: string, base: string, preTip: string, upstream?: string): number {
+    const mergeBase = upstream ?? git(cwd, ["merge-base", base, preTip]).stdout.trim();
     const files = git(cwd, ["diff", "--name-only", "--no-renames", mergeBase, preTip])
         .stdout.split("\n")
         .filter(Boolean);
@@ -372,30 +383,66 @@ function printLostLines(cwd: string, base: string, preTip: string): number {
     return realLoss;
 }
 
-function parseArgs(argv: string[]): { oracle: string; base: string; cwd: string; auditOnly: boolean } | null {
+type EmptyMode = "keep" | "drop";
+
+interface ParsedArgs {
+    oracle: string;
+    base: string;
+    cwd: string;
+    auditOnly: boolean;
+    upstream?: string;
+    empty: EmptyMode;
+}
+
+function parseArgs(argv: string[]): ParsedArgs | null {
     const positional: string[] = [];
     let cwd = process.cwd();
     let auditOnly = false;
+    let upstream: string | undefined;
+    let empty: EmptyMode = "drop";
 
     for (let i = 0; i < argv.length; i++) {
-        if (argv[i] === "--worktree") {
+        const arg = argv[i]!;
+
+        if (arg === "--worktree") {
             cwd = argv[++i] ?? "";
             continue;
         }
 
-        if (argv[i] === "--audit-only") {
+        if (arg === "--audit-only") {
             auditOnly = true;
             continue;
         }
 
-        positional.push(argv[i]!);
+        if (arg === "--upstream") {
+            upstream = argv[++i] ?? "";
+
+            if (!upstream) {
+                return null;
+            }
+
+            continue;
+        }
+
+        if (arg.startsWith("--empty=")) {
+            const mode = arg.slice("--empty=".length);
+
+            if (mode !== "keep" && mode !== "drop") {
+                return null;
+            }
+
+            empty = mode;
+            continue;
+        }
+
+        positional.push(arg);
     }
 
     if (positional.length !== 2 || !cwd) {
         return null;
     }
 
-    return { oracle: positional[0]!, base: positional[1]!, cwd, auditOnly };
+    return { oracle: positional[0]!, base: positional[1]!, cwd, auditOnly, upstream, empty };
 }
 
 function main(argv: string[]): number {
@@ -403,12 +450,12 @@ function main(argv: string[]): number {
 
     if (!parsed) {
         process.stderr.write(
-            "usage: rebase-with-oracle.ts <oracle-ref> <base-ref> [--worktree <path>]\n       rebase-with-oracle.ts --audit-only <pre-tip-ref> <base-ref> [--worktree <path>]\n"
+            "usage: rebase-with-oracle.ts <oracle-ref> <base-ref> [--upstream <ref>] [--empty=keep|drop] [--worktree <path>]\n       rebase-with-oracle.ts --audit-only <pre-tip-ref> <base-ref> [--upstream <ref>] [--worktree <path>]\n"
         );
         return 2;
     }
 
-    const { oracle, base, cwd, auditOnly } = parsed;
+    const { oracle, base, cwd, auditOnly, upstream, empty } = parsed;
 
     if (auditOnly) {
         if (git(cwd, ["rev-parse", "--verify", "--quiet", `${oracle}^{commit}`]).status !== 0) {
@@ -417,8 +464,8 @@ function main(argv: string[]): number {
         }
 
         const preTipRef = git(cwd, ["rev-parse", oracle]).stdout.trim();
-        const shrunk = printLineAudit(cwd, base, preTipRef);
-        const lost = printLostLines(cwd, base, preTipRef);
+        const shrunk = printLineAudit(cwd, base, preTipRef, upstream);
+        const lost = printLostLines(cwd, base, preTipRef, upstream);
         return shrunk + lost > 0 ? 1 : 0;
     }
     const gitDir = git(cwd, ["rev-parse", "--absolute-git-dir"]);
@@ -443,13 +490,16 @@ function main(argv: string[]): number {
     const oracleTree = git(cwd, ["rev-parse", `${oracle}^{tree}`]).stdout.trim();
     const preTip = git(cwd, ["rev-parse", "HEAD"]).stdout.trim();
     const quietEditor = { GIT_EDITOR: "true" };
-    const started = git(cwd, ["rebase", "--empty=drop", base], quietEditor);
+    const rebaseArgs = upstream
+        ? ["rebase", `--empty=${empty}`, "--onto", base, upstream]
+        : ["rebase", `--empty=${empty}`, base];
+    const started = git(cwd, rebaseArgs, quietEditor);
 
     // A rebase that never started (bad base, one already in progress) leaves no rebase dir, so
     // the loop below is skipped and the tree gate would compare HEAD against the oracle and
     // "pass" without a single commit having moved.
     if (started.status !== 0 && !existsSync(rebaseDir)) {
-        process.stderr.write(`::error:: git rebase ${base} failed to start: ${started.stderr.trim()}\n`);
+        process.stderr.write(`::error:: git ${rebaseArgs.join(" ")} failed to start: ${started.stderr.trim()}\n`);
         return 2;
     }
 
@@ -463,13 +513,15 @@ function main(argv: string[]): number {
             return 3;
         }
 
-        let stoppedSha = "?";
+        let stoppedFull = "";
 
         try {
-            stoppedSha = readFileSync(join(rebaseDir, "stopped-sha"), "utf8").trim().slice(0, 9);
+            stoppedFull = readFileSync(join(rebaseDir, "stopped-sha"), "utf8").trim();
         } catch {
-            // The merge backend always writes it; a missing file only costs the label.
+            // The merge backend always writes it; a missing file costs the label (and --empty=keep).
         }
+
+        const stoppedSha = stoppedFull ? stoppedFull.slice(0, 9) : "?";
 
         const subject = git(cwd, ["log", "-1", "--format=%s", stoppedSha]).stdout.trim().slice(0, 72);
         const files = git(cwd, ["diff", "-z", "--name-only", "--diff-filter=U"]).stdout.split("\0").filter(Boolean);
@@ -492,14 +544,27 @@ function main(argv: string[]): number {
             process.stdout.write(`    ${file} <- not in oracle (removed; copy in ${dropped})\n`);
         }
 
-        const empty = git(cwd, ["diff", "--cached", "--quiet", "HEAD"]).status === 0;
+        const emptied = git(cwd, ["diff", "--cached", "--quiet", "HEAD"]).status === 0;
 
-        if (empty) {
+        if (emptied && empty === "drop") {
             process.stdout.write("    (resolution left this commit empty -> skip)\n");
             git(cwd, ["rebase", "--skip"], quietEditor);
-        } else {
-            git(cwd, ["rebase", "--continue"], quietEditor);
+            continue;
         }
+
+        if (emptied) {
+            process.stdout.write("    (resolution left this commit empty -> keep it empty, --empty=keep)\n");
+            const kept = git(cwd, ["commit", "-q", "--allow-empty", "-C", stoppedFull], quietEditor);
+
+            if (kept.status !== 0) {
+                process.stderr.write(
+                    `::error:: could not keep ${stoppedSha} as an empty commit: ${kept.stderr.trim()}; rebase left in progress\n`
+                );
+                return 2;
+            }
+        }
+
+        git(cwd, ["rebase", "--continue"], quietEditor);
     }
 
     const head = git(cwd, ["log", "--oneline", "-1"]).stdout.trim().slice(0, 80);
@@ -516,8 +581,8 @@ function main(argv: string[]): number {
         process.stdout.write(git(cwd, ["diff", "--stat", oracle, "HEAD^{tree}"]).stdout);
     }
 
-    printLineAudit(cwd, base, preTip);
-    printLostLines(cwd, base, preTip);
+    printLineAudit(cwd, base, preTip, upstream);
+    printLostLines(cwd, base, preTip, upstream);
     return treeOk ? 0 : 1;
 }
 
