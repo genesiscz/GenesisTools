@@ -124,6 +124,11 @@ paired server for commands without `--target`. `share sync --all` uses each note
 never-sent notes to the default target. `share sync --prune` removes stale server copies. The Mac serves
 live pages under `/share/<id>`.
 
+For each note, `share sync` prints its state and its file on this Mac, then its link: `new` (the target's first
+copy), `updated` (the note file changed since the last send), `unchanged` (the same version, sent again) or
+`failed`. The state comes from the note file's modification time, so a changed image alone does not make a note
+`updated`. The link goes to stdout and the rest to stderr. `-v` also shows each upload.
+
 Setup saves servers and publishing targets together in `~/.genesis-tools/share/config.json`. It can install a
 systemd service on Linux or a launchd agent on macOS. For a reverse proxy it prints the routing snippet and
 checks the origin. `share-server status --json` checks each configured listener, admin socket, snapshot count,

@@ -91,3 +91,11 @@ export function isEditedAfterSync(editedAt: string | undefined, sync: SyncRecord
 
     return Date.parse(editedAt) - Date.parse(sync.sourceModifiedAt) > SAME_EDIT_MS;
 }
+
+/**
+ * True when a source with this modification time is another version than the one a target holds. An older time
+ * counts too: a file restored from a backup is another version.
+ */
+export function isOtherVersionThanSync(editedAt: string, sync: SyncRecord): boolean {
+    return Math.abs(Date.parse(editedAt) - Date.parse(sync.sourceModifiedAt)) > SAME_EDIT_MS;
+}

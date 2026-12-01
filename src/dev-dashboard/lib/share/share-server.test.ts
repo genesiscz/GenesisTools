@@ -264,7 +264,7 @@ describe("published note snapshots", () => {
             }));
             const { note, outcomes } = await shareToTargets({ vaultPath: "Note.md", targetNames: [] });
             const url = `https://share.example.com/md/${note.slug}`;
-            expect(outcomes).toEqual([{ target: "remote", url }]);
+            expect(outcomes).toEqual([{ target: "remote", url, change: "first" }]);
             const publication = await findPublication({ kind: "md", id: note.slug });
             const sync = publication?.syncs.remote;
             expect(sync).toEqual({ syncedAt: expect.any(String), sourceModifiedAt: expect.any(String) });

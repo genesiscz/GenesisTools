@@ -80,12 +80,13 @@ describe("shareNote", () => {
         const first = await shareNote("Widgets/Design/Note.md");
 
         expect(first.vaultPath).toBe("Widgets/Design/Note.md");
-        expect(first.outcomes).toEqual([{ target: "mac", url: `https://mac.example.com/share/${first.slug}` }]);
+        const url = `https://mac.example.com/share/${first.slug}`;
+        expect(first.outcomes).toEqual([{ target: "mac", url, change: "first" }]);
         expect(first.slug.length).toBeGreaterThan(8);
 
         const second = await shareNote(join(vault, "Widgets", "Design", "Note.md"));
         expect(second.slug).toBe(first.slug);
-        expect(second.outcomes).toEqual(first.outcomes);
+        expect(second.outcomes).toEqual([{ target: "mac", url, change: "unchanged" }]);
     });
 
     test("records the targets a note went to, and refuses a target that is not configured", async () => {

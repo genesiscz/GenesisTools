@@ -1310,7 +1310,7 @@ test("publishes the built artifact to a paired server and reuses its id on repub
 
         const first = await publishArtifact(input);
         const url = `${server.url}/artifact/${first.id}`;
-        expect(first.outcomes).toEqual([{ target: "remote", url }]);
+        expect(first.outcomes).toEqual([{ target: "remote", url, change: "first" }]);
         const page = await fetch(url);
         expect(page.status).toBe(200);
         const body = await page.text();
@@ -1329,7 +1329,7 @@ test("publishes the built artifact to a paired server and reuses its id on repub
         utimesSync(entry, later, later);
         expect((await listPublishedArtifacts())[0]?.stale).toBe(true);
         const second = await publishArtifact(input);
-        expect(second).toEqual(first);
+        expect(second).toEqual({ ...first, outcomes: [{ target: "remote", url, change: "unchanged" }] });
         expect((await listPublishedArtifacts())[0]?.stale).toBe(false);
         await updateShareConfig((config) => ({
             ...config,

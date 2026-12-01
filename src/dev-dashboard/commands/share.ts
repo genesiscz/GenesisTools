@@ -1,11 +1,18 @@
 import { resolvePublishedSlug, shareNote } from "@app/dev-dashboard/lib/obsidian/share-note";
 import { loadSharePublishConfig } from "@app/dev-dashboard/lib/share/legacy-share";
-import { pruneTargets, syncShares, type TargetOutcome, unshareFromTargets } from "@app/dev-dashboard/lib/share/targets";
+import {
+    type NoteSyncResult,
+    pruneTargets,
+    syncShares,
+    type TargetOutcome,
+    unshareFromTargets,
+} from "@app/dev-dashboard/lib/share/targets";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { formatMissingEnumHelp, suggestCommand } from "@genesiscz/utils/cli/executor";
 import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
 import { copyToClipboard } from "@genesiscz/utils/clipboard";
 import { out } from "@genesiscz/utils/logger";
+import pc from "picocolors";
 
 const SHARE_TOOL = "tools dev-dashboard";
 
@@ -88,6 +95,66 @@ function printOutcomes(outcomes: TargetOutcome[]): boolean {
     return !failed;
 }
 
+type SyncLabel = "new" | "updated" | "unchanged" | "sent" | "failed" | "mixed" | "not sent";
+
+const SYNC_LABEL_WIDTH = 10;
+const SYNC_LABEL_PAINT: Record<SyncLabel, (text: string) => string> = {
+    new: pc.green,
+    updated: pc.green,
+    unchanged: pc.dim,
+    sent: pc.green,
+    failed: pc.red,
+    mixed: pc.yellow,
+    "not sent": pc.yellow,
+};
+/** The order of the counts in the closing line of a sync. */
+const SYNC_SUMMARY_LABELS: readonly SyncLabel[] = ["updated", "new", "unchanged", "sent", "failed"];
+
+/** What one send did, in the words a sync prints: `new` is a target's first copy, `sent` a send nothing could compare. */
+function syncLabel(outcome: TargetOutcome): SyncLabel {
+    if (outcome.error) {
+        return "failed";
+    }
+
+    if (outcome.change === "first") {
+        return "new";
+    }
+
+    return outcome.change ?? "sent";
+}
+
+/**
+ * One synced note: its state and its file on this Mac on stderr, then its link per target on stdout. Targets that
+ * disagree make the state `mixed`, with each target's own state after the path.
+ */
+function printSyncResult(result: NoteSyncResult): boolean {
+    const labels = result.outcomes.map(syncLabel);
+    const [first, ...others] = [...new Set(labels)];
+    const label: SyncLabel = first === undefined ? "not sent" : others.length > 0 ? "mixed" : first;
+    const detail =
+        label === "mixed"
+            ? `  (${result.outcomes.map(({ target }, index) => `${target} ${labels[index]}`).join(", ")})`
+            : "";
+    out.printlnErr(
+        `${SYNC_LABEL_PAINT[label](label.padEnd(SYNC_LABEL_WIDTH))} ${result.path ?? result.note.vaultPath}${detail}`
+    );
+
+    return printOutcomes(result.outcomes);
+}
+
+function syncSummary(results: NoteSyncResult[]): string {
+    const labels = results.flatMap(({ outcomes }) => outcomes.map(syncLabel));
+    const counts = SYNC_SUMMARY_LABELS.map((label) => ({
+        label,
+        count: labels.filter((item) => item === label).length,
+    }))
+        .filter(({ count }) => count > 0)
+        .map(({ label, count }) => `${count} ${label}`);
+    const sends = labels.length === results.length ? "" : `, ${labels.length} sends`;
+
+    return `${results.length} notes${sends}: ${counts.join(", ") || "nothing sent"}`;
+}
+
 async function guarded(fn: () => Promise<boolean>): Promise<void> {
     try {
         if (!(await fn())) {
@@ -129,7 +196,10 @@ export async function runShare(path: string, opts: ShareCommandOptions): Promise
     });
 }
 
-/** `share sync [notes...] [--all] [--target <name>] [--prune]`: send published notes again. */
+/**
+ * `share sync [notes...] [--all] [--target <name>] [--prune]`: send published notes again. Each note is reported when
+ * it is sent: its state (new, updated, unchanged, failed), its file on this Mac, and its link per target.
+ */
 export async function runShareSync(
     notes: string[],
     opts: { all: boolean; targets: string[]; prune: boolean; changed?: boolean }
@@ -161,6 +231,9 @@ export async function runShareSync(
                     needsTarget = !picked;
                     return picked;
                 },
+                onResult: (result) => {
+                    ok = printSyncResult(result) && ok;
+                },
             });
             if (needsTarget) {
                 return false;
@@ -170,10 +243,8 @@ export async function runShareSync(
                 out.printlnErr("nothing changed since the last sync");
             }
 
-            for (const { note, outcomes } of results) {
-                out.printlnErr(`${note.vaultPath} (${note.slug})`);
-
-                ok = printOutcomes(outcomes) && ok;
+            if (results.length > 1) {
+                out.printlnErr(syncSummary(results));
             }
         }
 

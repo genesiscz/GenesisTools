@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { logger } from "@genesiscz/utils/logger";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { auditClientOperation } from "../../publish/audit";
-import type { SyncRecord } from "../../publish/freshness";
+import { isOtherVersionThanSync, type SyncRecord } from "../../publish/freshness";
 import { isSnapshotId, newSnapshotId } from "../../publish/ids";
 import type { PublishedKind } from "../../publish/kind";
 import { checkSnapshotDir } from "../../publish/snapshot-store";
@@ -20,10 +20,18 @@ import {
 
 const { log } = logger.scoped("publisher");
 
+/**
+ * What a send did to the copy a target holds: its first copy, another version of the source, or the same version
+ * again.
+ */
+export type SendChange = "first" | "updated" | "unchanged";
+
 export interface TargetOutcome {
     target: string;
     url?: string;
     error?: string;
+    /** Set after a send that worked; absent when the source gave no fingerprint and no modification time to compare. */
+    change?: SendChange;
 }
 
 export interface PublishInput {
@@ -68,6 +76,30 @@ export function publisher(kind: PublishedKind): Publisher {
     };
 }
 
+function heldSync(previous: Publication | undefined, target: string): SyncRecord | undefined {
+    return previous && Object.hasOwn(previous.syncs, target) ? previous.syncs[target] : undefined;
+}
+
+/**
+ * Compares this send with the target's last sync record: by fingerprint when both have one, else by the source's
+ * modification time.
+ */
+function sendChange(before: SyncRecord | undefined, input: PublishInput): SendChange | undefined {
+    if (!before) {
+        return "first";
+    }
+
+    if (input.sourceFingerprint !== undefined && before.sourceFingerprint !== undefined) {
+        return input.sourceFingerprint === before.sourceFingerprint ? "unchanged" : "updated";
+    }
+
+    if (input.sourceModifiedAt === undefined) {
+        return undefined;
+    }
+
+    return isOtherVersionThanSync(input.sourceModifiedAt, before) ? "updated" : "unchanged";
+}
+
 async function publish(kind: PublishedKind, input: PublishInput): Promise<PublishResult> {
     const config = await loadShareConfig();
     const targets = resolveTargets({
@@ -110,7 +142,7 @@ async function publish(kind: PublishedKind, input: PublishInput): Promise<Publis
                 await auditClientOperation({ action: "send", target: target.name, kind: kind.id, id }, () =>
                     transport.send({ ...location, dir, maxUploadBytes: kind.maxUploadBytes })
                 );
-                outcomes.push({ target: target.name, url });
+                outcomes.push({ target: target.name, url, change: sendChange(heldSync(previous, target.name), input) });
                 synced.push([
                     target.name,
                     {
