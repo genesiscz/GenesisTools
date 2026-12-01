@@ -15,6 +15,15 @@ import type { Command } from "commander";
 
 const DETAIL_DEADLINE_MS = 2 * 60_000;
 
+interface DetailClassRow {
+    class: string;
+    likely: string | null;
+    confidence: number;
+    decidedBy: string;
+    inputHash: string;
+    flagsJson: string;
+}
+
 export function registerToolCommands(program: Command): void {
     program
         .command("detail")
@@ -77,7 +86,16 @@ export function registerToolCommands(program: Command): void {
                         runId,
                         at: new Date().toISOString(),
                     });
-                    return { ok: true as const, stats, listing: getListingByKey(db.raw, key) };
+                    const refreshed = getListingByKey(db.raw, key);
+                    // The fetched text changes the input hash: a verdict must use this one, not the brief's.
+                    const classification = refreshed
+                        ? db.raw
+                              .query<DetailClassRow, [number, string]>(
+                                  "SELECT class, likely, confidence, decided_by AS decidedBy, input_hash AS inputHash, flags_json AS flagsJson FROM listing_class WHERE listing_id = ? AND profile = ?"
+                              )
+                              .get(refreshed.id, ctx.id)
+                        : null;
+                    return { ok: true as const, stats, listing: refreshed, classification };
                 } finally {
                     await step.close();
                     db.close();
