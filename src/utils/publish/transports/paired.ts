@@ -121,7 +121,7 @@ export function createPairedTransport(
             });
             await requireOk(res, `uploading ${id} to ${target.name}`);
             await res.body?.cancel();
-            log.info({ target: target.name, kind, id }, "snapshot uploaded");
+            log.debug({ target: target.name, kind, id }, "snapshot uploaded");
         },
         remove: async ({ target, kind, id }) => {
             const paired = targetWith(target, "paired");

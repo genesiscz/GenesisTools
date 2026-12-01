@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { getConfig, type PublishedNote, saveConfig, withConfigMutation } from "@app/dev-dashboard/config";
 import { findPublishedBySlug, publishNote, unpublishNote } from "@app/dev-dashboard/lib/obsidian/publish";
 import { mdKind } from "@app/dev-dashboard/lib/share/kind";
@@ -78,6 +79,14 @@ export async function shareToTargets(options: {
     return { note, outcomes: await sendNote(note, options.targetNames) };
 }
 
+/** One note of a sync: its file on this Mac and what each target answered. */
+export interface NoteSyncResult {
+    note: PublishedNote;
+    /** The note's file in the vault on this Mac; absent when no vault is configured. */
+    path?: string;
+    outcomes: TargetOutcome[];
+}
+
 export async function syncShares(options: {
     slugs: readonly string[];
     all: boolean;
@@ -85,9 +94,15 @@ export async function syncShares(options: {
     pickFallback?: (candidates: string[]) => Promise<string | null>;
     /** Only notes edited since their last sync to each target (or never sent there); a note whose vault file is gone is skipped. */
     changedOnly?: boolean;
-}): Promise<Array<{ note: PublishedNote; outcomes: TargetOutcome[] }>> {
+    /** Called after each note, so a caller can report it while the next notes are still sent. */
+    onResult?: (result: NoteSyncResult) => void;
+}): Promise<NoteSyncResult[]> {
     await importLegacyShare();
-    const [{ publishedNotes }, config, ledger] = await Promise.all([getConfig(), loadShareConfig(), md.list()]);
+    const [{ publishedNotes, obsidianVault }, config, ledger] = await Promise.all([
+        getConfig(),
+        loadShareConfig(),
+        md.list(),
+    ]);
     const published = new Set(publishedNotes.map((note) => note.slug));
     const missing = options.slugs.filter((slug) => !published.has(slug));
     if (missing.length > 0) {
@@ -127,7 +142,7 @@ export async function syncShares(options: {
         fallback = picked ? [picked] : [];
     }
 
-    const results: Array<{ note: PublishedNote; outcomes: TargetOutcome[] }> = [];
+    const results: NoteSyncResult[] = [];
     for (const note of notes) {
         const previous = previousTargets(note);
         if (fallbackCancelled && !options.targetNames.length && !previous.length) {
@@ -152,14 +167,23 @@ export async function syncShares(options: {
         }
 
         // One note that cannot be built (its vault file moved or was deleted) must not stop the notes after it.
+        let outcomes: TargetOutcome[];
         try {
-            results.push({ note, outcomes: await sendNote(note, targetNames) });
+            outcomes = await sendNote(note, targetNames);
         } catch (error) {
             // The outcome line below already tells the user; the stack goes to the day log only.
             log.debug({ error, slug: note.slug, vaultPath: note.vaultPath }, "share sync: note not sent");
             const reason = error instanceof Error ? error.message : String(error);
-            results.push({ note, outcomes: [{ target: targetNames.join(", ") || "default target", error: reason }] });
+            outcomes = [{ target: targetNames.join(", ") || "default target", error: reason }];
         }
+
+        const result: NoteSyncResult = {
+            note,
+            path: obsidianVault ? resolve(obsidianVault, note.vaultPath) : undefined,
+            outcomes,
+        };
+        results.push(result);
+        options.onResult?.(result);
     }
 
     return results;

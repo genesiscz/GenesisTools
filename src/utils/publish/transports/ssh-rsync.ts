@@ -153,7 +153,7 @@ export function createSshRsyncTransport(
                 await rm(empty, { recursive: true, force: true });
             }
 
-            log.info({ target: target.name, kind, id }, "snapshot uploaded with rsync");
+            log.debug({ target: target.name, kind, id }, "snapshot uploaded with rsync");
         },
         remove: async ({ target, kind, id }) => {
             const { host, dataDir } = targetWith(target, "ssh-rsync").transport;

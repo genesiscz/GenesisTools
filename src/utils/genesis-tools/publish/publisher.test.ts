@@ -169,7 +169,7 @@ test("a successful send writes one sync record and a failed target leaves its ou
     expect(builds).toBe(1);
     expect(result.outcomes).toEqual([
         { target: "unpaired", error: 'publish target "unpaired" has no token in the vault; pair it again' },
-        { target: "live", url: `https://live.example.com/preview/${result.id}` },
+        { target: "live", url: `https://live.example.com/preview/${result.id}`, change: "first" },
     ]);
     const stored = SafeJSON.parse(await readFile(publicationsPath(), "utf8"));
     expect(stored).toEqual({
@@ -202,4 +202,40 @@ test("a successful send writes one sync record and a failed target leaves its ou
         ["client", "prune", undefined, 404],
     ]);
     expect(audit.find((entry) => entry.action === "publish")).toMatchObject({ kind: "artifact", id: result.id });
+});
+
+test("a send names what it did to the target's copy: first, updated or unchanged", async () => {
+    const live: PublishTarget = {
+        name: "live",
+        publicBase: "https://live.example.com",
+        transport: { kind: "mac-live", mounts: { artifact: "/preview" } },
+    };
+    await updateShareConfig((config) => ({ ...config, defaults: { target: "live" }, targets: [live] }));
+    const artifacts = publisher(artifactKind);
+    const title = "Weekly report";
+    const send = async (version: { sourceModifiedAt?: string; sourceFingerprint?: string }) => {
+        const { outcomes } = await artifacts.publish({
+            id: "weekly",
+            source: join(dir, "weekly.html"),
+            title,
+            ...version,
+            targetNames: [],
+            build: async ({ dir, id }) => {
+                await writeArtifactSnapshot({ dir, id, title, sourceName: "weekly.html", html: new Uint8Array() });
+            },
+        });
+
+        return outcomes.map(({ change }) => change);
+    };
+
+    expect(await send({ sourceModifiedAt: "2026-01-01T00:00:00.000Z" })).toEqual(["first"]);
+    expect(await send({ sourceModifiedAt: "2026-01-01T00:00:00.400Z" })).toEqual(["unchanged"]);
+    expect(await send({ sourceModifiedAt: "2026-01-01T00:05:00.000Z" })).toEqual(["updated"]);
+    // An older time is another version too: a file restored from a backup.
+    expect(await send({ sourceModifiedAt: "2026-01-01T00:00:00.000Z" })).toEqual(["updated"]);
+    expect(await send({})).toEqual([undefined]);
+    // A fingerprint on both sides decides, whatever the times say.
+    expect(await send({ sourceModifiedAt: "2026-01-02T00:00:00.000Z", sourceFingerprint: "a" })).toEqual(["updated"]);
+    expect(await send({ sourceModifiedAt: "2026-01-03T00:00:00.000Z", sourceFingerprint: "a" })).toEqual(["unchanged"]);
+    expect(await send({ sourceModifiedAt: "2026-01-03T00:00:00.000Z", sourceFingerprint: "b" })).toEqual(["updated"]);
 });

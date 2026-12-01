@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDevDashboardStorage, resetDevDashboardStorage } from "@app/dev-dashboard/lib/storage";
@@ -9,6 +9,7 @@ import { out } from "@genesiscz/utils/logger";
 import { makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
 import { getBackend, setBackend } from "@genesiscz/utils/prompts/p/backend";
 import type { PublishTarget } from "@genesiscz/utils/publish/targets";
+import { stripAnsi } from "@genesiscz/utils/string";
 import { syncShares } from "../lib/share/targets";
 import { resolveShareTargetFlags, runShare, runShareSync } from "./share";
 
@@ -56,6 +57,33 @@ test("share sync --all sends a never-sent note to the configured default", async
     await runShareSync([], { all: true, targets: [], prune: false });
     expect((await listPublications("md")).map(({ syncs }) => Object.keys(syncs))).toEqual([["desk"], ["desk"]]);
     expect(process.exitCode).toBe(0);
+});
+
+test("share sync prints each note's state, its file on this Mac and its link", async () => {
+    await updateShareConfig((config) => ({ ...config, defaults: { target: "desk" } }));
+    const status = spyOn(out, "printlnErr");
+    const links = spyOn(out, "println");
+    const printed = () => status.mock.calls.flat().map((line) => stripAnsi(String(line)));
+    const alpha = join(dir, "vault", "Alpha.md");
+    const beta = join(dir, "vault", "Beta.md");
+    const line = (state: string, path: string) => `${state.padEnd(10)} ${path}`;
+    try {
+        await runShareSync([], { all: true, targets: [], prune: false });
+        expect(printed()).toEqual([line("new", alpha), line("new", beta), "2 notes: 2 new"]);
+        const edited = new Date(statSync(alpha).mtimeMs + 60_000);
+        utimesSync(alpha, edited, edited);
+        status.mockClear();
+        links.mockClear();
+        await runShareSync([], { all: true, targets: [], prune: false });
+        expect(printed()).toEqual([line("updated", alpha), line("unchanged", beta), "2 notes: 1 updated, 1 unchanged"]);
+        expect(links.mock.calls.flat()).toEqual([
+            "https://live.example.com/share/Alpha",
+            "https://live.example.com/share/Beta",
+        ]);
+    } finally {
+        status.mockRestore();
+        links.mockRestore();
+    }
 });
 
 test("non-interactive sync without a default suggests one command with both targets", async () => {
