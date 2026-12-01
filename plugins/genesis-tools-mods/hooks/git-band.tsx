@@ -387,7 +387,7 @@ async function rowPrs(
 ): Promise<BandPr[]> {
     const { project } = await checkoutOf(host, at.cwd);
 
-    // gh answers only for GitHub: a GitLab checkout failed every 2 minutes in each session that showed it (one col-fe
+    // gh answers only for GitHub: a GitLab checkout failed every 2 minutes in each session that showed it (one work
     // checkout 1,916 times on 2026-11-24 and 25). A checkout with no known forge still asks, and its failure is held.
     if (project && project.kind !== "github") {
         return [];
