@@ -32,7 +32,7 @@
  * not parse and has no verdict.
  */
 import { copyFileSync, existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { adapterFor } from "./rebase-semantics/adapters";
 import {
     Analysis,
@@ -69,6 +69,7 @@ import {
     stateDir,
     writeJson,
 } from "./rebase-semantics/state";
+import { divergences, renderTransfer, storeRecords, transfer, transferDir } from "./rebase-semantics/transfer";
 
 const USAGE = `usage:
   rebase-semantics.ts plan     --base <B> (--branch <ref> [--old <T>] [--fork <O>] | --run <run.json> [--layer <name>]) [--max 25] [--json]
@@ -335,7 +336,12 @@ export function count(cwd: string, range: string): number {
 }
 
 /** plan and verify: the whole analysis of one layer, written as `<layer>.<mode>.json`. */
-export function analyzeLayer(cwd: string, args: Args, mode: "plan" | "verify", layer?: string): Doc {
+export function analyzeLayer(
+    cwd: string,
+    args: Args,
+    mode: "plan" | "verify",
+    layer?: string
+): { doc: Doc; a: Analysis } {
     const { quad, dir, isLast } = resolveQuad(cwd, args, mode, layer);
     const cfg = readConfig(cwd);
     const a = new Analysis(cwd, quad, cfg, dir);
@@ -349,6 +355,8 @@ export function analyzeLayer(cwd: string, args: Args, mode: "plan" | "verify", l
     }
 
     linkCauses(a, ledger.causes);
+    const store = loadStore(dir);
+    divergences(a, store);
     layerInvariant(a);
     unparsedRows(a);
     const gates = applicableGates(a, isLast);
@@ -358,7 +366,6 @@ export function analyzeLayer(cwd: string, args: Args, mode: "plan" | "verify", l
     const views = gateViews(a, gates, ledger, testPaths(a));
     const { verdict, exit } = decide(mode, a.findings, groups, views, ledger);
     const branchCommits = count(cwd, `${quad.O}..${quad.T}`);
-    const store = loadStore(dir);
     const known = [...quad.conflicts.keys()].filter((p) =>
         store.records.some(
             (r) =>
@@ -413,7 +420,11 @@ export function analyzeLayer(cwd: string, args: Args, mode: "plan" | "verify", l
         `tier 2 ${c.tier2.groups} group(s) (${c.tier2.findings}), tier 3 ${c.tier3}; route ${doc.route.take} (${doc.route.why}).`;
     writeJson(join(dir, `${quad.layer}.${mode}.json`), doc);
 
-    return doc;
+    if (mode === "verify" && verdict === "PASS") {
+        storeRecords(a, ledger.causes);
+    }
+
+    return { doc, a };
 }
 
 function main(argv: string[]): number {
@@ -423,10 +434,32 @@ function main(argv: string[]): number {
     const max = Number(flag(args, "--max") ?? 25);
 
     if (args.cmd === "plan" || args.cmd === "verify") {
-        const doc = analyzeLayer(cwd, args, args.cmd);
+        const { doc } = analyzeLayer(cwd, args, args.cmd);
         process.stdout.write(json ? `${JSON.stringify(doc, null, 2)}\n` : renderText(doc, max));
 
         return doc.exit;
+    }
+
+    if (args.cmd === "transfer") {
+        const from = args.flags.get("--from") ?? [];
+        const to = flag(args, "--to");
+
+        if (from.length === 0 || !to) {
+            throw new InputError("transfer needs --from <layer> and --to <layer>");
+        }
+
+        const dir = transferDir(cwd, from, to);
+
+        if (!dir) {
+            throw new InputError(`no state folder holds layer ${to} and stored records of ${from.join(", ")}`);
+        }
+
+        const layerArgs = parseArgs(["plan", "--base", basename(dir), "--run", join(dir, "run.json"), "--layer", to]);
+        const { doc, a } = analyzeLayer(cwd, layerArgs, "plan");
+        const result = transfer(a, doc, from);
+        process.stdout.write(json ? `${JSON.stringify(result, null, 2)}\n` : renderTransfer(result));
+
+        return 0;
     }
 
     process.stderr.write(USAGE);

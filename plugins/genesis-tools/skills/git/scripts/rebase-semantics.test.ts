@@ -399,3 +399,126 @@ describe("3.B reverse lookups (plan)", () => {
         expect(t.findings.filter((f) => f.class === "HOLLOW")).toEqual([]);
     });
 });
+
+describe("3.E the triple store and transfer", () => {
+    const C_O = "export const one = 1;\nexport const two = 2;\nexport const three = 3;\n";
+    const OLD = "export const x = 1;\n";
+
+    async function fleet(): Promise<{ repo: TestRepo; B: string; storeDir: string }> {
+        const repo = await TestRepo.create();
+        repos.push(repo);
+        await commitFiles(
+            repo,
+            {
+                "c.ts": C_O,
+                "d.ts": C_O,
+                "lib/old.ts": OLD,
+                "comp.ts": "export const comp = 1;\n",
+                "comp.test.ts": 'import { comp } from "./comp";\ntest("c", () => comp);\n',
+            },
+            "O"
+        );
+        const branchChange = {
+            "c.ts": C_O.replace("two = 2", "two = 22"),
+            "lib/old.ts": null,
+            "lib/new.ts": OLD,
+        };
+        await repo.git(["checkout", "-q", "-b", "src"]);
+        await commitFiles(repo, { ...branchChange, "d.ts": C_O.replace("two = 2", "two = 23") }, "src");
+        await repo.git(["checkout", "-q", "master"]);
+        await repo.git(["checkout", "-q", "-b", "dst"]);
+        await commitFiles(repo, { ...branchChange, "d.ts": C_O.replace("two = 2", "two = 24") }, "dst");
+        await repo.git(["checkout", "-q", "master"]);
+        const B = await commitFiles(
+            repo,
+            {
+                "c.ts": C_O.replace("two = 2", "two = 20"),
+                "d.ts": C_O.replace("two = 2", "two = 20"),
+                "app/use.ts": 'import { x } from "../lib/old";\nexport const y = x;\n',
+                "app/other.ts": "export const other = 1;\n",
+            },
+            "B"
+        );
+        const planned = await run(repo, ["plan", "--base", "master", "--branch", "dst"]);
+        expect(planned.exitCode).toBe(1);
+
+        return { repo, B, storeDir: join(repo.dir, ".git", "gt-semantics", B) };
+    }
+
+    async function entry(repo: TestRepo, ref: string, path: string): Promise<string | null> {
+        const out = (await repo.git(["ls-tree", ref, "--", path])).trim();
+
+        return out ? `${out.split(/\s+/)[0]} ${out.split(/\s+/)[2]}` : null;
+    }
+
+    async function blob(repo: TestRepo, content: string): Promise<string> {
+        const file = join(repo.root, "blob.txt");
+        writeFileSync(file, content);
+
+        return `100644 ${(await repo.git(["hash-object", "-w", file])).trim()}`;
+    }
+
+    async function storeFromSrc(repo: TestRepo, storeDir: string, B: string): Promise<void> {
+        const O = (await repo.git(["merge-base", "src", B])).trim();
+        const triple = async (p: string) => [
+            await entry(repo, O, p),
+            await entry(repo, B, p),
+            await entry(repo, "src", p),
+        ];
+        const rec = async (path: string, content: string, conflict: boolean, causes: string[]) => ({
+            layer: "src",
+            path,
+            triple: await triple(path),
+            result: await blob(repo, content),
+            conflict,
+            causes,
+        });
+        const records = [
+            await rec("c.ts", C_O.replace("two = 2", "two = 2022"), true, []),
+            await rec("d.ts", C_O.replace("two = 2", "two = 2023"), true, []),
+            await rec("app/use.ts", 'import { x } from "../lib/new";\nexport const y = x;\n', false, ["someid"]),
+            await rec("app/other.ts", "export const other = 2;\n", false, []),
+            await rec("comp.ts", "export const comp = 2;\n", false, ["c.ts"]),
+            await rec("comp.test.ts", 'import { comp } from "./comp";\ntest("c", () => comp + 1);\n', false, []),
+        ];
+        writeFileSync(join(storeDir, "store.json"), JSON.stringify({ records }));
+    }
+
+    test("copies conflicts, finding sites, companions and their tests; not a fix whose cause the target lacks, not another triple", async () => {
+        const { repo, B, storeDir } = await fleet();
+        await storeFromSrc(repo, storeDir, B);
+        const r = await run(repo, ["transfer", "--from", "src", "--to", "dst", "--json"]);
+        const out = JSON.parse(r.stdout) as {
+            tree: string;
+            copied: Array<{ path: string; why: string }>;
+            unmatched: Array<{ path: string; why: string }>;
+        };
+
+        expect(r.exitCode).toBe(0);
+        expect(out.copied.map((c) => `${c.path} ${c.why}`).sort()).toEqual([
+            "app/use.ts finding site",
+            "c.ts conflict",
+            "comp.test.ts test of a copied path",
+            "comp.ts companion of a copied path",
+        ]);
+        expect(out.unmatched.map((u) => `${u.path} ${u.why}`).sort()).toEqual([
+            "app/other.ts the target does not hold the cause",
+            "d.ts a conflict with no stored result: resolve it by hand",
+            "d.ts the input triple differs",
+        ]);
+        expect(await repo.git(["show", `${out.tree}:c.ts`])).toContain("two = 2022");
+    });
+
+    test("verify: a conflict resolved otherwise than a stored identical triple is RESOLUTION_DIVERGES, tier 1", async () => {
+        const { repo, B, storeDir } = await fleet();
+        await storeFromSrc(repo, storeDir, B);
+        await repo.git(["checkout", "-q", "-b", "result", B]);
+        await repo.git(["merge", "-q", "--no-edit", "-X", "theirs", "dst"]);
+        await repo.git(["checkout", "-q", "master"]);
+        const d = await doc(repo, ["verify", "--base", "master", "--branch", "dst", "--result", "result"]);
+
+        expect(d.findings.filter((f) => f.class === "RESOLUTION_DIVERGES").map((f) => `${f.tier} ${f.path}`)).toEqual([
+            "1 c.ts",
+        ]);
+    });
+});
