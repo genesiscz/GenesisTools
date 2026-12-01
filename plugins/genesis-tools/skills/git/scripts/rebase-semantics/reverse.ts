@@ -253,8 +253,15 @@ export function successors(a: Analysis, side: "T" | "B", name: string): string[]
         .map((x) => x.line);
 }
 
-export function staleTest(a: Analysis, path: string, why: string): void {
-    a.add({
+/** What keeps a STALE_TEST row open: a row R re-reads, R's lines that still need `unit`, or null (R cannot tell). */
+export type StaleCause = Finding | { unit: string; lines: (text: string) => number[] } | null;
+
+const staleCauses = new WeakMap<Finding, StaleCause[]>();
+/** The R reading of each row `siteFromR` re-read. */
+const rLines = new WeakMap<Finding, (text: string) => number[]>();
+
+export function staleTest(a: Analysis, path: string, why: string, cause: StaleCause = null): void {
+    const f = a.add({
         key: path,
         tier: 2,
         class: "STALE_TEST",
@@ -271,6 +278,37 @@ export function staleTest(a: Analysis, path: string, why: string): void {
         importProved: true,
         uses: 1,
     });
+    staleCauses.set(f, [...(staleCauses.get(f) ?? []), cause]);
+}
+
+/** A STALE_TEST row whose every cause R can read gets the same reading: settled by R when no cause is left. */
+export function staleFromR(a: Analysis): void {
+    for (const f of a.findings) {
+        const needs = f.class === "STALE_TEST" ? (staleCauses.get(f) ?? []).map(needOf) : [];
+
+        if (needs.length === 0 || needs.some((n) => n === null)) {
+            continue;
+        }
+
+        const known = needs as Array<{ unit: string; lines: (text: string) => number[] }>;
+        siteFromR(a, f, `needs ${[...new Set(known.map((n) => n.unit))].join(", ")}`, (text) =>
+            known.flatMap((n) => n.lines(text))
+        );
+    }
+}
+
+function needOf(cause: StaleCause): { unit: string; lines: (text: string) => number[] } | null {
+    if (cause === null) {
+        return null;
+    }
+
+    if (!("class" in cause)) {
+        return cause;
+    }
+
+    const lines = rLines.get(cause);
+
+    return lines ? { unit: cause.unit ?? cause.path, lines } : null;
 }
 
 /** Line numbers (1-based) of the code lines of `text` that `test` accepts. */
@@ -287,6 +325,7 @@ export function siteFromR(a: Analysis, f: Finding, need: string, lines: (text: s
         return;
     }
 
+    rLines.set(f, lines);
     const text = a.text("R", f.path);
     const at = text === null ? [] : [...new Set(lines(text))].sort((x, y) => x - y);
 
@@ -372,7 +411,7 @@ function moduleGone(a: Analysis, scope: string[]): void {
             byKey.set(key, f);
 
             if (a.role(hit.path) === "test") {
-                staleTest(a, hit.path, `${spec} is gone`);
+                staleTest(a, hit.path, `${spec} is gone`, f);
             }
         }
     }
@@ -506,7 +545,7 @@ function names(a: Analysis, scope: string[]): void {
                 }
 
                 if (a.role(hit.path) === "test") {
-                    staleTest(a, hit.path, `${c.unit.key} ${c.kind}`);
+                    staleTest(a, hit.path, `${c.unit.key} ${c.kind}`, f);
                 }
             }
         }

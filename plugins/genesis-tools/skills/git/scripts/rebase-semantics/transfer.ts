@@ -3,7 +3,7 @@ import { adapterFor } from "./adapters";
 import { type Analysis, TABLE_CLASSES } from "./analyze";
 import { must, shaOf } from "./git";
 import type { Doc } from "./report";
-import { type DeviationRecord, loadRun, loadStore, type Store, saveStore, stateDirs, writeJson } from "./state";
+import { type DeviationRecord, loadRun, loadStore, type Store, stateDirs, updateStore, writeJson } from "./state";
 
 function sameTriple(r: DeviationRecord, a: Analysis, path: string): boolean {
     return (
@@ -15,7 +15,6 @@ function sameTriple(r: DeviationRecord, a: Analysis, path: string): boolean {
 
 /** `verify` stores a passed layer's deviation records: every path where R differs from M. */
 export function storeRecords(a: Analysis, causes: Array<{ path: string; because: string }>): void {
-    const store = loadStore(a.dir);
     const { M, R } = a.trees;
     const records: DeviationRecord[] = [];
 
@@ -40,8 +39,9 @@ export function storeRecords(a: Analysis, causes: Array<{ path: string; because:
         });
     }
 
-    store.records = [...store.records.filter((r) => r.layer !== a.quad.layer), ...records];
-    saveStore(a.dir, store);
+    updateStore(a.dir, (store) => {
+        store.records = [...store.records.filter((r) => r.layer !== a.quad.layer), ...records];
+    });
 }
 
 /** `RESOLUTION_DIVERGES`: a conflict file (or a deviation with a shared cause) whose stored triple has another result. */

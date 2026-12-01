@@ -4,7 +4,7 @@ import { adapterFor, changeKind, matchUnit, type Unit } from "./adapters";
 import type { Finding } from "./analyze";
 import { Blobs, git, InputError, lsTree, shaOf } from "./git";
 import type { Doc, GroupView } from "./report";
-import { type Ledger, loadLedger, loadStore, now, readJson, saveLedger, stateDirs, writeAtomic } from "./state";
+import { loadStore, now, readJson, stateDirs, updateLedger, writeAtomic } from "./state";
 
 export interface Located {
     dir: string;
@@ -69,9 +69,9 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
             throw new InputError("no plan or verify document yet; run verify first");
         }
 
-        const ledger = loadLedger(at.dir);
-        ledger.gates.push({ id: target.slice(5), exit: Number(exit), tree, log, at: now() });
-        saveLedger(at.dir, ledger);
+        updateLedger(at.dir, (ledger) => {
+            ledger.gates.push({ id: target.slice(5), exit: Number(exit), tree, log, at: now() });
+        });
 
         return `recorded gate ${target.slice(5)} exit ${exit} on tree ${tree}\n`;
     }
@@ -85,9 +85,9 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
             throw new InputError("no plan or verify document yet");
         }
 
-        const ledger = loadLedger(at.dir);
-        ledger.causes.push({ path: target, because, why: get("--why") ?? null, layer: at.doc.layer, at: now() });
-        saveLedger(at.dir, ledger);
+        updateLedger(at.dir, (ledger) => {
+            ledger.causes.push({ path: target, because, why: get("--why") ?? null, layer: at.doc.layer, at: now() });
+        });
 
         return `recorded: ${target} was edited because of ${because}\n`;
     }
@@ -125,18 +125,18 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
         }
     }
 
-    const ledger: Ledger = loadLedger(at.dir);
     const id = finding?.id ?? group!.id;
-    ledger.verdicts[id] = {
-        verdict,
-        why,
-        rPrint: finding ? finding.prints.R : group!.print,
-        layer: at.doc.layer,
-        tier,
-        class: finding?.class ?? group!.class,
-        at: now(),
-    };
-    saveLedger(at.dir, ledger);
+    updateLedger(at.dir, (ledger) => {
+        ledger.verdicts[id] = {
+            verdict,
+            why,
+            rPrint: finding ? finding.prints.R : group!.print,
+            layer: at.doc.layer,
+            tier,
+            class: finding?.class ?? group!.class,
+            at: now(),
+        };
+    });
 
     return `recorded ${verdict} for ${id} (${finding?.class ?? group!.class}) on ${at.doc.layer}\n`;
 }

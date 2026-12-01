@@ -84,7 +84,9 @@ gate covers the file. `--json` prints one document (schema 1) for `plan` and `ve
   export change.
 - **`RELIED_ON` module-gone and name, and `LYING_MOCK` of the branch's side** are found on the
   base's lines, and `verify` reads their site from R: R's lines that still name the gone module or
-  name (or still mock with a lie) are the sites. With none left, R settled the row: tier 3.
+  name (or still mock with a lie) are the sites. With none left, R settled the row: tier 3. A
+  `STALE_TEST` row is read the same way when R can read every reason for it (those rows, or the
+  base test's import of a module the branch changed); a reason R cannot read keeps it at tier 2.
 
 | Tier | Meaning | Classes | Closes by |
 |---|---|---|---|
@@ -196,7 +198,9 @@ placeholder for it, and the output names the placeholders.
 `takesPaths` means the printed command gets the file list. `serial` names a group whose gates run
 one after another. `branches` limits a gate to those branches. `tier1Scopes` raises `DEP_DECLARED`
 to tier 1 for those package scopes. State lives in `<git common dir>/gt-semantics/<B sha>/`, so
-every worktree of the clone shares it.
+every worktree of the clone shares it. Parallel runs on one state folder are safe: each file is
+renamed into place, and each read, change and write of `run.json`, `ledger.json` and `store.json`
+holds a `<file>.lock`.
 
 ## Adding a language
 

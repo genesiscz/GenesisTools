@@ -31,7 +31,7 @@
  * (unknown ref, no recorded old tip, several merge bases without --fork) · 4 a file in scope did
  * not parse and has no verdict.
  */
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, unlinkSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { adapterFor } from "./rebase-semantics/adapters";
 import { ambient } from "./rebase-semantics/ambient";
@@ -59,19 +59,18 @@ import {
     renderText,
     riseRule,
 } from "./rebase-semantics/report";
-import { orphanTargets, reverse } from "./rebase-semantics/reverse";
+import { orphanTargets, reverse, staleFromR } from "./rebase-semantics/reverse";
 import { ack, showFile, showId } from "./rebase-semantics/show";
 import {
     layerName,
     loadLedger,
-    loadRun,
     loadStore,
     type RunBranch,
     type RunFile,
     readConfig,
     readJson,
-    saveRun,
     stateDir,
+    updateRun,
     writeJson,
 } from "./rebase-semantics/state";
 import { divergences, renderTransfer, storeRecords, transfer, transferDir } from "./rebase-semantics/transfer";
@@ -135,32 +134,30 @@ interface Resolved {
  * (a move already pushed); otherwise its ref, recorded once and never overwritten.
  */
 function recordRun(cwd: string, dir: string, file: RunFile): RunFile {
-    const run = loadRun(dir) ?? { base: file.base, oldBase: null, branches: [], order: [] };
-    run.base = file.base;
-    run.oldBase = file.oldBase ? revParse(cwd, file.oldBase) : null;
+    return updateRun(dir, { base: file.base, oldBase: null, branches: [], order: [] }, (run) => {
+        run.base = file.base;
+        run.oldBase = file.oldBase ? revParse(cwd, file.oldBase) : null;
 
-    for (const b of file.branches) {
-        const known = run.branches.find((x) => x.name === b.name);
-        const given = b.oldTip ? revParse(cwd, b.oldTip) : undefined;
+        for (const b of file.branches) {
+            const known = run.branches.find((x) => x.name === b.name);
+            const given = b.oldTip ? revParse(cwd, b.oldTip) : undefined;
 
-        if (known) {
-            known.ref = b.ref;
-            known.parent = b.parent;
-            known.oldTip = given ?? known.oldTip ?? revParse(cwd, b.ref);
-        } else {
-            run.branches.push({
-                name: b.name,
-                ref: b.ref,
-                parent: b.parent ?? null,
-                oldTip: given ?? revParse(cwd, b.ref),
-            });
+            if (known) {
+                known.ref = b.ref;
+                known.parent = b.parent;
+                known.oldTip = given ?? known.oldTip ?? revParse(cwd, b.ref);
+            } else {
+                run.branches.push({
+                    name: b.name,
+                    ref: b.ref,
+                    parent: b.parent ?? null,
+                    oldTip: given ?? revParse(cwd, b.ref),
+                });
+            }
         }
-    }
 
-    run.order = file.order?.length ? file.order : file.branches.map((b) => b.name);
-    saveRun(dir, run);
-
-    return run;
+        run.order = file.order?.length ? file.order : file.branches.map((b) => b.name);
+    });
 }
 
 function resultTree(cwd: string, dir: string, spec: string): string {
@@ -176,16 +173,22 @@ function resultTree(cwd: string, dir: string, spec: string): string {
 
     if (spec === "worktree") {
         const index = resolve(cwd, must(cwd, ["rev-parse", "--git-path", "index"]).trim());
-        const temp = join(dir, "worktree.index");
+        const temp = join(dir, `worktree.${process.pid}.index`);
 
         if (existsSync(index)) {
             copyFileSync(index, temp);
         }
 
-        const env = { GIT_INDEX_FILE: temp };
-        must(cwd, ["add", "-A"], { env });
+        try {
+            const env = { GIT_INDEX_FILE: temp };
+            must(cwd, ["add", "-A"], { env });
 
-        return must(cwd, ["write-tree"], { env }).trim();
+            return must(cwd, ["write-tree"], { env }).trim();
+        } finally {
+            if (existsSync(temp)) {
+                unlinkSync(temp);
+            }
+        }
     }
 
     return revParse(cwd, spec, "tree");
@@ -230,28 +233,28 @@ export function resolveQuad(cwd: string, args: Args, mode: "plan" | "verify", la
             throw new InputError("--branch <ref> or --run <run.json> is required");
         }
 
-        run = loadRun(dir) ?? { base: trunk, oldBase: null, branches: [], order: [] };
         const name = layerName(branch);
-        entry = run.branches.find((b) => b.name === name) ?? { name, ref: branch, parent: null };
-
-        if (!run.branches.includes(entry)) {
-            run.branches.push(entry);
-            run.order.push(name);
-        }
-
         const old = flag(args, "--old");
+        run = updateRun(dir, { base: trunk, oldBase: null, branches: [], order: [] }, (r) => {
+            let known = r.branches.find((b) => b.name === name);
 
-        if (old) {
-            entry.oldTip ??= revParse(cwd, old);
-        } else if (!entry.oldTip) {
-            if (mode === "verify") {
-                throw new InputError(`no recorded old tip for ${branch}; pass --old <T> or run plan first`);
+            if (!known) {
+                known = { name, ref: branch, parent: null };
+                r.branches.push(known);
+                r.order.push(name);
             }
 
-            entry.oldTip = revParse(cwd, branch);
-        }
+            if (old) {
+                known.oldTip ??= revParse(cwd, old);
+            } else if (!known.oldTip) {
+                if (mode === "verify") {
+                    throw new InputError(`no recorded old tip for ${branch}; pass --old <T> or run plan first`);
+                }
 
-        saveRun(dir, run);
+                known.oldTip = revParse(cwd, branch);
+            }
+        });
+        entry = run.branches.find((b) => b.name === name)!;
     }
 
     const T = flag(args, "--old") ? revParse(cwd, flag(args, "--old")!) : entry.oldTip!;
@@ -364,6 +367,7 @@ export function analyzeLayer(
     reverse(a);
     orphanTargets(a);
     forward(a);
+    staleFromR(a);
     unitGrain(a);
     ambient(a);
 

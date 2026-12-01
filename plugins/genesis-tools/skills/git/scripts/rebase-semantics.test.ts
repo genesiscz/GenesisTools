@@ -4,8 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
 import type { Finding } from "./rebase-semantics/analyze";
+import { commonDir } from "./rebase-semantics/git";
 import { type Doc, type GateView, renderRows, renderText } from "./rebase-semantics/report";
-import { writeJson } from "./rebase-semantics/state";
+import { loadLedger, updateLedger, writeJson } from "./rebase-semantics/state";
 
 const SCRIPT = join(import.meta.dir, "rebase-semantics.ts");
 
@@ -1158,6 +1159,9 @@ describe("--result worktree", () => {
             "INVENTED:x.ts",
         ]);
         expect(await fx.repo.git(["status", "--porcelain"])).toBe(before);
+        expect(
+            readdirSync(join(commonDir(fx.repo.dir), "gt-semantics", fx.B)).filter((n) => n.includes("index"))
+        ).toEqual([]);
     });
 });
 
@@ -1238,6 +1242,27 @@ describe("verify reads the site of a base-side row from R", () => {
         ]);
     });
 
+    test("STALE_TEST from the base line of a RELIED_ON row R settled is tier 3; a test R did not port stays tier 2 at R's line", async () => {
+        const use = 'import { x } from "../lib/old";\ntest("y", () => expect(x).toBe(1));\n';
+        const fx = await build({
+            o: gone.o,
+            t: gone.t,
+            b: { "app/use.test.ts": use, "app/keep.test.ts": use },
+            r: {
+                "app/use.test.ts": use.replace("../lib/old", "../lib/new"),
+                "app/keep.test.ts": `const seed = 1;\n${use}`,
+            },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const rows = d.findings.filter((f) => f.class === "STALE_TEST");
+
+        expect(rows.map((f) => `${f.tier} ${f.path} ${f.sites.map((s) => s.line ?? "-").join(",")}`).sort()).toEqual([
+            "2 app/keep.test.ts 2",
+            "3 app/use.test.ts -",
+        ]);
+        expect(rows.find((f) => f.tier === 3)!.settledBy).toContain("settled by R");
+    });
+
     test("show <id> on ADAPTED prints the deviation M->R, not the branch's O->T", async () => {
         const o = "export const keep = 2;\nexport const gap = 0;\nexport const tail = 3;\n";
         const b = o.replace("keep = 2", "keep = 20");
@@ -1268,6 +1293,36 @@ describe("the state folder", () => {
         expect(statSync(file).ino).not.toBe(before);
         expect(readdirSync(join(repo.root, "state"))).toEqual(["run.json"]);
         expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ a: 2 });
+    });
+
+    test("parallel ledger updates lose no verdict: a second process waits for the lock", async () => {
+        const o = "export const keep = 2;\nexport const gap = 0;\nexport const tail = 3;\n";
+        const b = o.replace("keep = 2", "keep = 20");
+        const fx = await build({
+            o: { "m.ts": o },
+            b: { "m.ts": b },
+            t: { "m.ts": o.replace("tail = 3", "tail = 30") },
+            r: { "m.ts": `${b.replace("tail = 3", "tail = 30")}// fix\n` },
+        });
+        const row = (await doc(fx.repo, verifyArgs(fx))).findings.find((f) => f.class === "ADAPTED")!;
+        const dir = join(commonDir(fx.repo.dir), "gt-semantics", fx.B);
+        const others: Array<Promise<{ exitCode: number; stderr: string }>> = [];
+        updateLedger(dir, (ledger) => {
+            others.push(run(fx.repo, ["ack", row.id, "--verdict", "ok", "--why", "m.ts:4 the fix is intended"]));
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+            ledger.verdicts.mine = {
+                verdict: "ok",
+                why: "m.ts:1 held under the lock",
+                rPrint: null,
+                layer: "feat",
+                tier: 1,
+                class: "ADAPTED",
+                at: "now",
+            };
+        });
+
+        expect((await others[0]!).exitCode).toBe(0);
+        expect(Object.keys(loadLedger(dir).verdicts).sort()).toEqual([row.id, "mine"].sort());
     });
 
     async function pushed(): Promise<{

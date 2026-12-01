@@ -554,32 +554,31 @@ function baseTests(a: Analysis): void {
                 const f = lyingMock(a, p, res.path, ref.line, "branch", why);
                 siteFromR(a, f, `mocks ${res.path} with a lie`, (rText) => lyingMockLines(a, p, res.path, rText));
             } else {
-                staleTest(a, p, `imports ${res.path}, which the branch changed`);
+                staleTest(a, p, `imports ${res.path}, which the branch changed`, {
+                    unit: res.path,
+                    lines: (rText) => refsTo(a, p, res.path, rText).map((r) => r.line),
+                });
             }
         }
     }
 }
 
-/** The lines of a base test's text at R whose mock of `target` still lies. */
-function lyingMockLines(a: Analysis, testPath: string, target: string, text: string): number[] {
+/** The refs of a base test's text at R that still point at `target` (resolved at R, or at O when R lacks it). */
+function refsTo(a: Analysis, testPath: string, target: string, text: string): Ref[] {
     const adapter = adapterFor(testPath)!;
 
-    return adapter
-        .refs(text)
-        .filter((ref) => {
-            if (ref.kind !== "mock") {
-                return false;
-            }
+    return adapter.refs(text).filter((ref) => {
+        const atR = adapter.resolve(ref.spec, testPath, a.views.R);
+        const named = atR.kind === "missing" ? adapter.resolve(ref.spec, testPath, a.views.O) : atR;
 
-            const atR = adapter.resolve(ref.spec, testPath, a.views.R);
-            const named = atR.kind === "missing" ? adapter.resolve(ref.spec, testPath, a.views.O) : atR;
+        return named.kind === "file" && named.path === target;
+    });
+}
 
-            return (
-                named.kind === "file" &&
-                named.path === target &&
-                branchMockLies(a, "R", "R", testPath, target, ref.line) !== null
-            );
-        })
+/** The lines of a base test's text at R whose mock of `target` still lies. */
+function lyingMockLines(a: Analysis, testPath: string, target: string, text: string): number[] {
+    return refsTo(a, testPath, target, text)
+        .filter((ref) => ref.kind === "mock" && branchMockLies(a, "R", "R", testPath, target, ref.line) !== null)
         .map((ref) => ref.line);
 }
 

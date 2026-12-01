@@ -1,4 +1,15 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+    closeSync,
+    existsSync,
+    mkdirSync,
+    openSync,
+    readdirSync,
+    readFileSync,
+    renameSync,
+    statSync,
+    unlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { commonDir, git } from "./git";
 
@@ -120,28 +131,93 @@ export function writeJson(path: string, value: unknown): void {
     writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-export function loadLedger(dir: string): Ledger {
-    return readJson<Ledger>(join(dir, "ledger.json"), { verdicts: {}, gates: [], causes: [] });
+const LOCK_WAIT_MS = 90_000;
+/** Every hold is one read, change and write; a lock older than this was left by a process that died. */
+const LOCK_STALE_MS = 30_000;
+const pause = new Int32Array(new SharedArrayBuffer(4));
+
+/** Runs `fn` while this process holds `<path>.lock`, a file only one process can create at a time. */
+function withLock<T>(path: string, fn: () => T): T {
+    const lock = `${path}.lock`;
+    mkdirSync(dirname(path), { recursive: true });
+    const deadline = Date.now() + LOCK_WAIT_MS;
+
+    for (;;) {
+        try {
+            closeSync(openSync(lock, "wx"));
+            break;
+        } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
+                throw err;
+            }
+        }
+
+        const held = statSync(lock, { throwIfNoEntry: false });
+
+        if (held && Date.now() - held.mtimeMs > LOCK_STALE_MS) {
+            const aside = `${lock}.${process.pid}.stale`;
+
+            try {
+                renameSync(lock, aside);
+                unlinkSync(aside);
+            } catch (err) {
+                if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+                    throw err;
+                }
+            }
+
+            continue;
+        }
+
+        if (Date.now() > deadline) {
+            throw new Error(`${lock} was held for ${LOCK_WAIT_MS / 1000} s by another run on this state folder`);
+        }
+
+        Atomics.wait(pause, 0, 0, 25);
+    }
+
+    try {
+        return fn();
+    } finally {
+        unlinkSync(lock);
+    }
 }
 
-export function saveLedger(dir: string, ledger: Ledger): void {
-    writeJson(join(dir, "ledger.json"), ledger);
+/** Reads a state file, changes it and writes it back under its lock, so parallel runs lose no update. */
+function updateJson<T>(path: string, fallback: () => T, change: (value: T) => void): T {
+    return withLock(path, () => {
+        const value = readJson<T>(path, fallback());
+        change(value);
+        writeJson(path, value);
+
+        return value;
+    });
+}
+
+const emptyLedger = (): Ledger => ({ verdicts: {}, gates: [], causes: [] });
+
+export function loadLedger(dir: string): Ledger {
+    return readJson<Ledger>(join(dir, "ledger.json"), emptyLedger());
+}
+
+export function updateLedger(dir: string, change: (ledger: Ledger) => void): Ledger {
+    return updateJson(join(dir, "ledger.json"), emptyLedger, change);
 }
 
 export function loadStore(dir: string): Store {
     return readJson<Store>(join(dir, "store.json"), { records: [] });
 }
 
-export function saveStore(dir: string, store: Store): void {
-    writeJson(join(dir, "store.json"), store);
+export function updateStore(dir: string, change: (store: Store) => void): Store {
+    return updateJson<Store>(join(dir, "store.json"), () => ({ records: [] }), change);
 }
 
 export function loadRun(dir: string): RunFile | null {
     return readJson<RunFile | null>(join(dir, "run.json"), null);
 }
 
-export function saveRun(dir: string, run: RunFile): void {
-    writeJson(join(dir, "run.json"), run);
+export function updateRun(dir: string, fallback: RunFile, change: (run: RunFile) => void): RunFile {
+    return updateJson(join(dir, "run.json"), () => fallback, change);
 }
 
 /** A layer name usable as a file name. */
