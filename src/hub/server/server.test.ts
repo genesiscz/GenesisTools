@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { getEventListeners } from "node:events";
-import { mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,6 +13,7 @@ import { currentTraceId } from "@genesiscz/utils/trace";
 import { healthDistribution } from "../../../scripts/benchmarks/hub/health-latency";
 import { parseArgv } from "./argv";
 import { askHubServer, callHubServer } from "./client";
+import { enterHubServerWorkingDir } from "./command";
 import {
     answerDoorJob,
     type DoorReply,
@@ -1238,5 +1239,25 @@ describe("DoorWorkerRunner", () => {
         expect((await answer).stdout).toBe("worker");
         expect(ran).toBe(0);
         runner.stop();
+    });
+});
+
+describe("the serve process's working folder", () => {
+    it("moves to a folder of its own, so a starter folder that is removed later cannot break a door's spawn", () => {
+        const before = process.cwd();
+        const starter = mkdtempSync(join(tmpdir(), "hub-starter-"));
+        const own = join(mkdtempSync(join(tmpdir(), "hub-own-")), "server", "cwd");
+        try {
+            process.chdir(starter);
+            enterHubServerWorkingDir(own);
+            rmdirSync(starter);
+            expect(realpathSync(process.cwd())).toBe(realpathSync(own));
+            // What every door's execTool does: a spawn with this process's folder as its cwd.
+            const spawned = Bun.spawnSync(["/bin/pwd"], { cwd: process.cwd(), env: process.env });
+            expect(spawned.exitCode).toBe(0);
+            expect(realpathSync(spawned.stdout.toString().trim())).toBe(realpathSync(own));
+        } finally {
+            process.chdir(before);
+        }
     });
 });

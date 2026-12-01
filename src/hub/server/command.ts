@@ -1,10 +1,11 @@
+import { mkdirSync } from "node:fs";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { env } from "@genesiscz/utils/env";
 import { logger, out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { askHubServer } from "./client";
 import { HUB_SERVER_DOORS } from "./doors";
-import { hubServerSocketPath } from "./paths";
+import { hubServerSocketPath, hubServerWorkingDir } from "./paths";
 import { startHubServer } from "./server";
 import { watchHubStalls } from "./stall-watch";
 
@@ -30,6 +31,19 @@ function maxFootprintBytes(): number {
     return (configured > 0 ? configured : DEFAULT_MAX_MB) * 1024 * 1024;
 }
 
+/**
+ * Moves the server to a folder of its own. The server lives for hours, and the folder its starter worked in may not:
+ * the usage daemon starts it from a run folder and removes that folder when the run ends. A door that starts a tool
+ * gives the child this process's folder, and a spawn into a missing folder fails with
+ * `ENOENT … posix_spawn '<the launcher>'`, which names the program and not the folder (2026-12-01: Focus in the
+ * session window). The folder stays empty, so the app's vault check never reads it as changed after a child's start
+ * (`untrustedBunfigPreloads` in VaultUnlock.swift).
+ */
+export function enterHubServerWorkingDir(dir: string = hubServerWorkingDir()): void {
+    mkdirSync(dir, { recursive: true });
+    process.chdir(dir);
+}
+
 async function serve(flags: ServeFlags): Promise<void> {
     if (flags.status || flags.drain) {
         const probe = await askHubServer(flags.drain ? "drain" : "health", { timeoutMs: 2000 });
@@ -53,6 +67,12 @@ async function serve(flags: ServeFlags): Promise<void> {
         }
 
         return;
+    }
+
+    try {
+        enterHubServerWorkingDir();
+    } catch (error) {
+        logger.warn({ error, dir: hubServerWorkingDir() }, "hub server stays in its starter's folder");
     }
 
     await withInterrupt(async (signal) => {
