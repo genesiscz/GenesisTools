@@ -1,0 +1,373 @@
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { adapterFor, changeKind, type Unit } from "./adapters";
+import type { Finding } from "./analyze";
+import { Blobs, git, InputError, lsTree, shaOf } from "./git";
+import type { Doc, GroupView } from "./report";
+import { type Ledger, loadLedger, loadStore, now, readJson, saveLedger, stateDirs } from "./state";
+
+export interface Located {
+    dir: string;
+    doc: Doc;
+}
+
+/** Every plan and verify document of the clone, newest first. */
+export function documents(cwd: string): Located[] {
+    const out: Array<Located & { at: number }> = [];
+
+    for (const dir of stateDirs(cwd)) {
+        for (const name of readdirSync(dir)) {
+            if (name.endsWith(".plan.json") || name.endsWith(".verify.json")) {
+                const path = join(dir, name);
+                out.push({ dir, doc: readJson<Doc>(path, {} as Doc), at: statSync(path).mtimeMs });
+            }
+        }
+    }
+
+    return out.sort((a, b) => b.at - a.at);
+}
+
+function findById(cwd: string, id: string): { at: Located; finding: Finding | null; group: GroupView | null } {
+    for (const at of documents(cwd)) {
+        const finding = at.doc.findings?.find((f) => f.id === id || f.id.startsWith(id)) ?? null;
+        const group = at.doc.groups?.find((g) => g.id === id || g.id.startsWith(id)) ?? null;
+
+        if (finding || group) {
+            return { at, finding, group };
+        }
+    }
+
+    throw new InputError(`no plan or verify document holds the id ${id}`);
+}
+
+const PATH_LINE = /\S+:\d+/;
+
+/** `ack <id> --verdict`, `ack gate:<id>` and `ack <path> --because`. */
+export function ack(cwd: string, target: string, flags: Map<string, string[]>): string {
+    const get = (name: string): string | undefined => flags.get(name)?.at(-1);
+
+    if (target.startsWith("gate:")) {
+        const exit = get("--exit");
+        const tree = get("--tree");
+        const log = get("--log");
+
+        if (exit === undefined || !tree || !log) {
+            throw new InputError("ack gate:<id> needs --exit <n> --tree <oid> --log <file>");
+        }
+
+        if (git(cwd, ["cat-file", "-t", tree]).stdout.trim() !== "tree") {
+            throw new InputError(`${tree} is not a tree`);
+        }
+
+        if (!existsSync(log)) {
+            throw new InputError(`the log ${log} does not exist`);
+        }
+
+        const at = documents(cwd).find((d) => d.doc.tree === tree) ?? documents(cwd)[0];
+
+        if (!at) {
+            throw new InputError("no plan or verify document yet; run verify first");
+        }
+
+        const ledger = loadLedger(at.dir);
+        ledger.gates.push({ id: target.slice(5), exit: Number(exit), tree, log, at: now() });
+        saveLedger(at.dir, ledger);
+
+        return `recorded gate ${target.slice(5)} exit ${exit} on tree ${tree}\n`;
+    }
+
+    const because = get("--because");
+
+    if (because) {
+        const at = documents(cwd).find((d) => d.doc.findings?.some((f) => f.path === target)) ?? documents(cwd)[0];
+
+        if (!at) {
+            throw new InputError("no plan or verify document yet");
+        }
+
+        const ledger = loadLedger(at.dir);
+        ledger.causes.push({ path: target, because, why: get("--why") ?? null, layer: at.doc.layer, at: now() });
+        saveLedger(at.dir, ledger);
+
+        return `recorded: ${target} was edited because of ${because}\n`;
+    }
+
+    const verdict = get("--verdict");
+    const why = get("--why");
+
+    if (verdict !== "ok" && verdict !== "fixed" && verdict !== "intended") {
+        throw new InputError("--verdict must be ok, fixed or intended");
+    }
+
+    if (!why) {
+        throw new InputError("--why <sentence> is required");
+    }
+
+    const { at, finding, group } = findById(cwd, target);
+    const tier = finding?.tier ?? 2;
+
+    if (tier === 0 && verdict === "ok") {
+        throw new InputError("a tier 0 row closes by a fix or by --verdict intended, never ok");
+    }
+
+    if (tier === 1 && !PATH_LINE.test(why)) {
+        throw new InputError("a tier 1 verdict's --why must name path:line");
+    }
+
+    const ledger: Ledger = loadLedger(at.dir);
+    const id = finding?.id ?? group!.id;
+    ledger.verdicts[id] = {
+        verdict,
+        why,
+        rPrint: finding ? finding.prints.R : group!.print,
+        layer: at.doc.layer,
+        tier,
+        class: finding?.class ?? group!.class,
+        at: now(),
+    };
+    saveLedger(at.dir, ledger);
+
+    return `recorded ${verdict} for ${id} (${finding?.class ?? group!.class}) on ${at.doc.layer}\n`;
+}
+
+/** Lines of `after` not in `before` (+) and of `before` not in `after` (-), as multisets. */
+function lineDiff(before: string, after: string): string[] {
+    const count = (t: string): Map<string, number> => {
+        const m = new Map<string, number>();
+
+        for (const l of t.split("\n")) {
+            m.set(l, (m.get(l) ?? 0) + 1);
+        }
+
+        return m;
+    };
+    const b = count(before);
+    const a = count(after);
+    const out: string[] = [];
+
+    for (const l of before.split("\n")) {
+        if ((a.get(l) ?? 0) < (b.get(l) ?? 0)) {
+            out.push(`- ${l}`);
+            b.set(l, (b.get(l) ?? 0) - 1);
+        }
+    }
+
+    const b2 = count(before);
+
+    for (const l of after.split("\n")) {
+        if ((b2.get(l) ?? 0) < (a.get(l) ?? 0)) {
+            out.push(`+ ${l}`);
+            a.set(l, (a.get(l) ?? 0) - 1);
+        }
+    }
+
+    return out;
+}
+
+function unitText(text: string | null, unit: Unit | undefined): string {
+    if (!text || !unit) {
+        return "";
+    }
+
+    return text
+        .split("\n")
+        .slice(unit.start - 1, unit.end)
+        .join("\n");
+}
+
+function parseBlob(dir: string, blobs: Blobs, sha: string | null, path: string): Unit[] {
+    const adapter = adapterFor(path);
+
+    if (!sha || !adapter) {
+        return [];
+    }
+
+    const ext = /\.([\w]+)$/.exec(path)?.[1] ?? "ts";
+    const file = join(dir, "blobs", `${sha}.${ext}`);
+
+    if (!existsSync(file)) {
+        writeFileSync(file, blobs.text(sha) ?? "");
+    }
+
+    return adapter.units([file]).get(file) ?? [];
+}
+
+function baseCommits(cwd: string, doc: Doc, path: string, name?: string): string[] {
+    const args = ["log", "--format=%h %s", `${doc.refs.O}..${doc.refs.B}`];
+
+    if (name && /^[\w$]{3,}$/.test(name)) {
+        args.push(`-S${name}`);
+    }
+
+    return git(cwd, [...args, "--", path])
+        .stdout.split("\n")
+        .filter(Boolean)
+        .slice(0, 5);
+}
+
+/** `show <id>`: the unit at O, B, T, R, only the lines that differ; base commits; sites; successors; the fix or ack line. */
+export function showId(cwd: string, id: string, maxLines: number): string {
+    const { at, finding, group } = findById(cwd, id);
+    const doc = at.doc;
+
+    if (!finding) {
+        return `${group!.id} ${group!.class} group ${group!.key}: ${group!.findings.length} finding(s): ${group!.findings.join(", ")}\nclose: a covering gate green on ${doc.tree}, or ack ${group!.id} --verdict ok --why "<sentence>"\n`;
+    }
+
+    const blobs = new Blobs(cwd);
+    const [file, unitKey] = (finding.unit ?? finding.path).split("#");
+    const target = unitKey ? file! : finding.path;
+    const trees = { O: doc.refs.O, B: doc.refs.B, T: doc.refs.T, R: doc.refs.R };
+    const entries = Object.fromEntries(
+        Object.entries(trees).map(([k, t]) => [k, shaOf(lsTree(cwd, t).get(target))])
+    ) as Record<"O" | "B" | "T" | "R", string | null>;
+    blobs.load(Object.values(entries));
+    const out: string[] = [
+        `${finding.tier} ${finding.id} ${finding.class}${finding.kind ? ` ${finding.kind}` : ""} ${finding.unit ?? finding.path}${finding.verdict ? ` [${finding.verdict.verdict}: ${finding.verdict.why}]` : ""}`,
+    ];
+    const text = (k: "O" | "B" | "T" | "R"): string => {
+        if (!unitKey) {
+            return blobs.text(entries[k]) ?? "";
+        }
+
+        const units = parseBlob(at.dir, blobs, entries[k], target);
+
+        return unitText(
+            blobs.text(entries[k]),
+            units.find((u) => u.key === unitKey)
+        );
+    };
+    const [o, b, t, r] = [text("O"), text("B"), text("T"), text("R")];
+    const sections: Array<[string, string, string]> = [
+        ["base O->B", o, b],
+        ["branch O->T", o, t],
+        ["result B->R", b, r],
+    ];
+    let budget = maxLines;
+
+    for (const [label, before, after] of sections) {
+        const diff = lineDiff(before, after);
+
+        if (diff.length === 0 || budget <= 0) {
+            continue;
+        }
+
+        out.push(`${label} (${target}${unitKey ? `#${unitKey}` : ""}):`, ...diff.slice(0, budget).map((l) => `  ${l}`));
+        budget -= diff.length;
+    }
+
+    const commits = baseCommits(cwd, doc, target, unitKey?.split(".").at(-1));
+
+    if (commits.length > 0) {
+        out.push("base commits:", ...commits.map((c) => `  ${c}`));
+    }
+
+    out.push(
+        "sites:",
+        ...finding.sites
+            .slice(0, 10)
+            .map((s) => `  ${s.path}${s.line ? `:${s.line}` : ""}${s.text ? `  ${s.text}` : ""}`)
+    );
+
+    if (finding.movedTo.length > 0) {
+        out.push(`movedTo: ${finding.movedTo.join(", ")}`);
+    }
+
+    if (finding.successors.length > 0) {
+        out.push("successors:", ...finding.successors.map((s) => `  ${s}`));
+    }
+
+    if (finding.causeLinks.length > 0) {
+        out.push(`cause links: ${finding.causeLinks.join(", ")}`);
+    }
+
+    out.push(`settle: ${finding.settledBy}`);
+
+    return `${out.join("\n")}\n`;
+}
+
+/** `show --file <path>` at a conflict: the units both sides changed, the base commits for each, the stored result. */
+export function showFile(cwd: string, path: string, maxLines: number): string {
+    const at = documents(cwd).find((d) => d.doc.findings?.some((f) => f.path === path));
+
+    if (!at) {
+        throw new InputError(`no plan or verify document names ${path}; run plan first`);
+    }
+
+    const doc = at.doc;
+    const blobs = new Blobs(cwd);
+    const entry = (tree: string): string | null => lsTree(cwd, tree).get(path) ?? null;
+    const [o, b, t] = [entry(doc.refs.O), entry(doc.refs.B), entry(doc.refs.T)];
+    blobs.load([shaOf(o ?? undefined), shaOf(b ?? undefined), shaOf(t ?? undefined)]);
+    const [uo, ub, ut] = [o, b, t].map((e) => parseBlob(at.dir, blobs, shaOf(e ?? undefined), path));
+    const out: string[] = [
+        `${path} in ${doc.layer}: O ${o ? "present" : "absent"}, B ${b ? "present" : "absent"}, T ${t ? "present" : "absent"}`,
+    ];
+    let budget = maxLines;
+
+    for (const u of uo!) {
+        const kb = changeKind(u, ub!);
+        const kt = changeKind(u, ut!);
+
+        if (!kb || !kt || budget <= 0) {
+            continue;
+        }
+
+        const name = u.key.split(".").at(-1)!;
+        out.push(`unit ${u.key}: base ${kb}, branch ${kt}`);
+        const unitAt = (units: Unit[], e: string | null): string =>
+            unitText(
+                blobs.text(shaOf(e ?? undefined)),
+                units.find((x) => x.key === u.key)
+            );
+        const base = lineDiff(unitAt(uo!, o), unitAt(ub!, b));
+        const branch = lineDiff(unitAt(uo!, o), unitAt(ut!, t));
+        out.push(...base.slice(0, budget).map((l) => `  base   ${l}`));
+        budget -= base.length;
+        out.push(...branch.slice(0, Math.max(0, budget)).map((l) => `  branch ${l}`));
+        budget -= branch.length;
+        out.push(...baseCommits(cwd, doc, path, name).map((c) => `  base commit ${c}`));
+    }
+
+    if (!t && o) {
+        out.push("the branch deleted this file; the base's change to it:");
+        out.push(
+            ...lineDiff(blobs.text(shaOf(o)) ?? "", blobs.text(shaOf(b ?? undefined)) ?? "")
+                .slice(0, Math.max(0, budget))
+                .map((l) => `  ${l}`)
+        );
+    }
+
+    if (!b && o) {
+        out.push("the base deleted this file; the branch's change to it:");
+        out.push(
+            ...lineDiff(blobs.text(shaOf(o)) ?? "", blobs.text(shaOf(t ?? undefined)) ?? "")
+                .slice(0, Math.max(0, budget))
+                .map((l) => `  ${l}`)
+        );
+    }
+
+    const finding = doc.findings.find((f) => f.path === path && (f.class === "ORPHANED" || f.class === "COLLISION"));
+
+    if (finding?.movedTo.length) {
+        out.push(`movedTo: ${finding.movedTo.join(", ")}`);
+    }
+
+    if (finding?.successors.length) {
+        out.push("successors:", ...finding.successors.map((s) => `  ${s}`));
+    }
+
+    const stored = loadStore(at.dir).records.filter(
+        (r) => r.path === path && r.triple[0] === o && r.triple[1] === b && r.triple[2] === t
+    );
+
+    for (const r of stored) {
+        out.push(
+            `stored result from ${r.layer}: ${r.result ?? "deleted"} (git cat-file -p ${shaOf(r.result ?? undefined) ?? "-"})`
+        );
+    }
+
+    out.push(`commits of the base on this file:`, ...baseCommits(cwd, doc, path).map((c) => `  ${c}`));
+
+    return `${out.join("\n")}\n`;
+}

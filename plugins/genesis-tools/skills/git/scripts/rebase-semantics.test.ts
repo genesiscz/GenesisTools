@@ -522,3 +522,159 @@ describe("3.E the triple store and transfer", () => {
         ]);
     });
 });
+
+describe("4 tiers, the ledger, gates and exit codes", () => {
+    const o =
+        "export const keep = 2;\nexport const gap1 = 0;\nexport const gap2 = 0;\nexport const gap3 = 0;\nexport const tail = 3;\n";
+    const b = o.replace("keep = 2", "keep = 20");
+    const t = o.replace("tail = 3", "tail = 30");
+
+    async function adapted(extra: string): Promise<Fx> {
+        return build({
+            o: { "m.ts": o },
+            b: { "m.ts": b },
+            t: { "m.ts": t },
+            r: { "m.ts": `${b.replace("tail = 3", "tail = 30")}${extra}` },
+        });
+    }
+
+    async function log(repo: TestRepo): Promise<string> {
+        const file = join(repo.root, "gate.log");
+        writeFileSync(file, "ok\n");
+
+        return file;
+    }
+
+    test("PASS needs the mandatory gate green on R's tree; a red gate is FAIL", async () => {
+        const fx = await build({
+            o: { "a.ts": SRC, "b.ts": SRC },
+            b: { "a.ts": `${SRC}// base\n` },
+            t: { "b.ts": `${SRC}// branch\n` },
+            r: {},
+        });
+        const before = await doc(fx.repo, verifyArgs(fx));
+
+        expect(before.exitCode).toBe(1);
+        expect(before.gates.map((g) => g.id)).toEqual(["typecheck"]);
+        const file = await log(fx.repo);
+        expect(
+            (await run(fx.repo, ["ack", "gate:typecheck", "--exit", "0", "--tree", before.tree, "--log", file]))
+                .exitCode
+        ).toBe(0);
+        const pass = await doc(fx.repo, verifyArgs(fx));
+
+        expect(pass.verdict).toBe("PASS");
+        expect(pass.exitCode).toBe(0);
+        await run(fx.repo, ["ack", "gate:typecheck", "--exit", "1", "--tree", before.tree, "--log", file]);
+        const red = await doc(fx.repo, verifyArgs(fx));
+
+        expect(red.exitCode).toBe(2);
+    });
+
+    test("ack refuses ok on tier 0 and a tier 1 --why without path:line", async () => {
+        const fx = await build({
+            o: { "a.ts": SRC },
+            b: { "a.ts": `${SRC}// base\n` },
+            t: { "z.ts": SRC },
+            r: { "a.ts": SRC },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const revert = d.findings.find((f) => f.class === "REVERT")!;
+        const refused = await run(fx.repo, ["ack", revert.id, "--verdict", "ok", "--why", "a.ts:1 fine"]);
+
+        expect(refused.exitCode).toBe(3);
+        const fx2 = await adapted("// fix\n");
+        const d2 = await doc(fx2.repo, verifyArgs(fx2));
+        const row = d2.findings.find((f) => f.class === "ADAPTED")!;
+
+        expect((await run(fx2.repo, ["ack", row.id, "--verdict", "ok", "--why", "looks fine"])).exitCode).toBe(3);
+        expect((await run(fx2.repo, ["ack", row.id, "--verdict", "ok", "--why", "m.ts:7 a comment"])).exitCode).toBe(0);
+    });
+
+    test("a verdict holds while the R print matches and dies when it changes", async () => {
+        const fx = await adapted("// fix\n");
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const row = d.findings.find((f) => f.class === "ADAPTED")!;
+        await run(fx.repo, ["ack", row.id, "--verdict", "ok", "--why", "m.ts:6 a comment"]);
+        const kept = await doc(fx.repo, verifyArgs(fx));
+
+        expect(kept.findings.find((f) => f.id === row.id)?.verdict).not.toBeNull();
+        await fx.repo.git(["checkout", "-q", "result"]);
+        await commitFiles(fx.repo, { "m.ts": `${b.replace("tail = 3", "tail = 30")}// other fix\n` }, "R2");
+        await fx.repo.git(["checkout", "-q", "master"]);
+        const died = await doc(fx.repo, verifyArgs(fx));
+
+        expect(died.findings.find((f) => f.id === row.id)?.verdict).toBeNull();
+    });
+
+    test("ack --because links a companion edit: the deviation drops to tier 3", async () => {
+        const fx = await adapted("// fix\n");
+        await doc(fx.repo, verifyArgs(fx));
+        await run(fx.repo, ["ack", "m.ts", "--because", "x.ts"]);
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const row = d.findings.find((f) => f.class === "ADAPTED")!;
+
+        expect(row.tier).toBe(3);
+        expect(row.causeLinks).toEqual(["x.ts"]);
+    });
+
+    test("the id stays equal from plan to verify; show <id> and show --file print the conflict", async () => {
+        const fx = await build({
+            o: { "a.ts": SRC },
+            b: { "a.ts": SRC.replace("return 2", "return 3") },
+            t: { "a.ts": SRC.replace("return 2", "return 4") },
+            t2: { "z.ts": SRC },
+            r: { "a.ts": SRC.replace("return 2", "return 7") },
+        });
+        const plan = await doc(fx.repo, ["plan", "--base", "master", "--branch", "feat"]);
+        const verify = await doc(fx.repo, ["verify", "--base", "master", "--branch", "feat", "--result", "result"]);
+
+        expect(plan.findings.map((f) => f.id)).toEqual(verify.findings.map((f) => f.id));
+        const shown = await run(fx.repo, ["show", verify.findings[0]!.id]);
+        expect(shown.stdout).toContain("settle:");
+        const file = await run(fx.repo, ["show", "--file", "a.ts"]);
+        expect(file.stdout).toContain("unit f: base body, branch body");
+    });
+
+    test("verify stores the deviation records of a passed layer", async () => {
+        const fx = await build({
+            o: { "a.ts": SRC, "b.ts": SRC },
+            b: { "a.ts": `${SRC}// base\n` },
+            t: { "b.ts": `${SRC}// branch\n` },
+            r: { "c.ts": SRC },
+        });
+        const first = await doc(fx.repo, verifyArgs(fx));
+        const invented = first.findings.find((f) => f.class === "INVENTED")!;
+        await run(fx.repo, ["ack", invented.id, "--verdict", "intended", "--why", "c.ts:1 a new helper"]);
+        await run(fx.repo, ["ack", "gate:typecheck", "--exit", "0", "--tree", first.tree, "--log", await log(fx.repo)]);
+        const pass = await doc(fx.repo, verifyArgs(fx));
+        const store = JSON.parse(
+            await Bun.file(join(fx.repo.dir, ".git", "gt-semantics", fx.B, "store.json")).text()
+        ) as { records: Array<{ layer: string; path: string }> };
+
+        expect(pass.verdict).toBe("PASS");
+        expect(store.records.map((r) => `${r.layer} ${r.path}`)).toEqual(["feat c.ts"]);
+    });
+
+    test("exit 4: a file in scope that does not parse, with no verdict", async () => {
+        const fx = await build({
+            o: { "lib.ts": SRC },
+            b: { "x.ts": SRC },
+            t: { "lib.ts": SRC.replace("a = 1", "a = 5") },
+        });
+        const env = { ...process.env, PATH: `/usr/bin:/bin:${join(process.execPath, "..")}` };
+        delete env.GT_SEMANTICS_STATE_DIR;
+        const proc = Bun.spawn(
+            [process.execPath, SCRIPT, "plan", "--base", "master", "--branch", "feat", "-C", fx.repo.dir],
+            {
+                env,
+                stdout: "pipe",
+                stderr: "pipe",
+            }
+        );
+        const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+
+        expect(code).toBe(4);
+        expect(out).toContain("UNPARSED");
+    });
+});

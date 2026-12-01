@@ -56,6 +56,7 @@ import {
     riseRule,
 } from "./rebase-semantics/report";
 import { orphanTargets, reverse } from "./rebase-semantics/reverse";
+import { ack, showFile, showId } from "./rebase-semantics/show";
 import {
     layerName,
     loadLedger,
@@ -438,6 +439,33 @@ function main(argv: string[]): number {
         process.stdout.write(json ? `${JSON.stringify(doc, null, 2)}\n` : renderText(doc, max));
 
         return doc.exit;
+    }
+
+    if (args.cmd === "show") {
+        const file = flag(args, "--file");
+        const lines = Number(flag(args, "--lines") ?? 80);
+        const id = args.positional[0];
+
+        if (!file && !id) {
+            throw new InputError("show needs <id> or --file <path>");
+        }
+
+        const text = file ? showFile(cwd, file, lines) : showId(cwd, id!, lines);
+        process.stdout.write(json ? `${JSON.stringify({ target: file ?? id, text }, null, 2)}\n` : text);
+
+        return 0;
+    }
+
+    if (args.cmd === "ack") {
+        const target = args.positional[0];
+
+        if (!target) {
+            throw new InputError("ack needs <id>, gate:<id> or <path>");
+        }
+
+        process.stdout.write(ack(cwd, target, args.flags));
+
+        return 0;
     }
 
     if (args.cmd === "transfer") {
