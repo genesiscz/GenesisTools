@@ -1,5 +1,6 @@
 import type { Logger, StepContext } from "@app/bazar/lib/pipeline/define";
 import { createPacedHttp, type PacingStore } from "@app/bazar/lib/pipeline/pacing";
+import type { RequestRecorder } from "@app/bazar/lib/pipeline/request-log";
 import type { PacingConfig } from "@app/bazar/lib/sources/types";
 import { logger } from "@genesiscz/utils/logger";
 
@@ -27,6 +28,9 @@ export function createStepContext(input: {
     store: PacingStore;
     signal: AbortSignal;
     now?: () => Date;
+    recorder?: RequestRecorder;
+    runId?: number | null;
+    timeoutMs?: number;
 }): BazarStepContext {
     const now = input.now ?? (() => new Date());
     const http = createPacedHttp({
@@ -35,6 +39,9 @@ export function createStepContext(input: {
         store: input.store,
         signal: input.signal,
         now,
+        recorder: input.recorder,
+        runId: input.runId,
+        timeoutMs: input.timeoutMs,
     });
     return {
         source: input.source,

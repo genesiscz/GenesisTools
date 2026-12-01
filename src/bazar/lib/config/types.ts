@@ -22,6 +22,8 @@ export interface GlobalConfig {
     };
     http: { timeoutMs: number };
     snapshots: { keepAllDays: number; keepDailyDays: number };
+    /** Every fetch in full (request, response headers and body, timing, error) under requests/<day>/. */
+    requestLog: { enabled: boolean; keepDays: number };
 }
 
 /** The same meaning for every source. options is the source's own type, parsed by the source. */

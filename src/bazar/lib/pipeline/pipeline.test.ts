@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Coverage, Step, StepOutput } from "@app/bazar/lib/pipeline/define";
 import {
     emptyCoverage,
@@ -9,6 +12,13 @@ import {
     SourceSchemaError,
 } from "@app/bazar/lib/pipeline/define";
 import { createPacedHttp, memoryPacingStore, SourceCooldownError } from "@app/bazar/lib/pipeline/pacing";
+import {
+    createRequestRecorder,
+    expiredRequestDays,
+    memoryRequestRecorder,
+    readRequestFile,
+    recordingTransports,
+} from "@app/bazar/lib/pipeline/request-log";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { fakeFetcher, testContext } from "@app/bazar/lib/pipeline/test-context";
 import { htmlAttrJson } from "@app/bazar/lib/pipeline/types/html-attr-json";
@@ -17,8 +27,10 @@ import { rss } from "@app/bazar/lib/pipeline/types/rss";
 import { bazos } from "@app/bazar/lib/sources/bazos";
 import { defineSource, defineSources } from "@app/bazar/lib/sources/define";
 import { sbazar } from "@app/bazar/lib/sources/sbazar";
+import { openBazarDb } from "@app/bazar/lib/store/db";
 import type { RawListing } from "@app/bazar/lib/types";
-import { FetchBlockedError } from "@app/fetch/lib/fetcher";
+import { FetchBlockedError, Fetcher, FetchHttpError } from "@app/fetch/lib/fetcher";
+import type { HttpTransport, TransportRequest, TransportResponse } from "@app/fetch/lib/types";
 import { z } from "zod";
 
 const T0 = new Date("2026-12-01T00:00:00.000Z");
@@ -299,5 +311,114 @@ describe("html-attr-json", () => {
         const out = await step.run([page(tile('{ "id": "a", "name": "n" }', "/a")), page("<html></html>")], ctx);
 
         expect(out.coverage?.complete).toBe(false);
+    });
+});
+
+function fakeTransport(answer: (request: TransportRequest) => TransportResponse | Error): HttpTransport {
+    return {
+        name: "plain",
+        async send(request) {
+            const result = answer(request);
+
+            if (result instanceof Error) {
+                throw result;
+            }
+
+            return result;
+        },
+        async close() {},
+    };
+}
+
+describe("request log", () => {
+    test("a 200, a 404 with its body and a timeout are each recorded in full", async () => {
+        const recorder = memoryRequestRecorder();
+        const plain = fakeTransport((request): TransportResponse | Error => {
+            if (request.url.endsWith("/ok")) {
+                return { status: 200, headers: { "x-total-count": "3" }, body: "[1,2,3]" };
+            }
+
+            if (request.url.endsWith("/gone")) {
+                return { status: 410, headers: {}, body: '{"status":"deleted"}' };
+            }
+
+            const timeout = new Error("The operation timed out.");
+            timeout.name = "TimeoutError";
+            return timeout;
+        });
+        const fetcher = new Fetcher({
+            transports: recordingTransports({ source: "bazos", runId: 7, recorder, inner: { plain } }),
+        });
+
+        await fetcher.get({ url: "https://example.com/ok", transport: "plain", headers: { "user-agent": "t" } });
+        await expect(fetcher.get({ url: "https://example.com/gone", transport: "plain" })).rejects.toBeInstanceOf(
+            FetchHttpError
+        );
+        await expect(fetcher.get({ url: "https://example.com/slow", transport: "plain" })).rejects.toThrow("timed out");
+
+        const [ok, gone, slow] = recorder.entries;
+        expect(ok.response).toEqual({ status: 200, headers: { "x-total-count": "3" }, body: "[1,2,3]" });
+        expect(ok.request.headers["user-agent"]).toBe("t");
+        expect(ok.request.headers.Accept).toContain("text/html");
+        expect(ok.runId).toBe(7);
+        expect(gone.response?.body).toBe('{"status":"deleted"}');
+        expect(slow.response).toBeNull();
+        expect(slow.error).toEqual({ name: "TimeoutError", message: "The operation timed out." });
+    });
+
+    test("a request refused by a cooldown is recorded as not sent", async () => {
+        const recorder = memoryRequestRecorder();
+        const store = memoryPacingStore({ s: { nextAllowedAt: null, cooldownUntil: "2026-12-01T01:00:00.000Z" } });
+        const http = createPacedHttp({
+            source: "s",
+            pacing: { minGapMs: 0, jitterMs: 0, cooldownMinutes: 10 },
+            store,
+            fetcher: fakeFetcher(() => ({ body: "never" })),
+            now: () => T0,
+            recorder,
+        });
+
+        await expect(http.get({ url: "https://example.com/x" })).rejects.toBeInstanceOf(SourceCooldownError);
+        expect(recorder.entries).toHaveLength(1);
+        expect(recorder.entries[0].sent).toBe(false);
+        expect(recorder.entries[0].note).toContain("cooldown until");
+    });
+
+    test("the file recorder writes the full entry and an index row", () => {
+        const root = mkdtempSync(join(tmpdir(), "bazar-requests-"));
+        const db = openBazarDb({ path: ":memory:" });
+
+        try {
+            const recorder = createRequestRecorder({ root, sql: db.raw });
+            recorder.record({
+                at: "2026-12-01T08:00:00.000Z",
+                source: "sbazar",
+                runId: 3,
+                transport: "plain",
+                sent: true,
+                request: { url: "https://example.com/a", method: "GET", headers: {}, timeoutMs: 20000 },
+                response: { status: 200, headers: { "content-type": "application/json" }, body: '{"results":[]}' },
+                error: null,
+                durationMs: 120,
+                note: null,
+            });
+            const row = db.raw
+                .query<{ file: string; status: number; response_bytes: number }, []>(
+                    "SELECT file, status, response_bytes FROM requests"
+                )
+                .get();
+            expect(row?.status).toBe(200);
+            expect(row?.response_bytes).toBe(14);
+            expect(readRequestFile(row?.file ?? "").response?.body).toBe('{"results":[]}');
+        } finally {
+            db.close();
+        }
+    });
+
+    test("only day folders older than the keep window expire", () => {
+        const days = ["2026-11-20", "2026-11-24", "2026-11-30", "notes"];
+        expect(expiredRequestDays({ days, now: new Date("2026-12-01T12:00:00.000Z"), keepDays: 7 })).toEqual([
+            "2026-11-20",
+        ]);
     });
 });

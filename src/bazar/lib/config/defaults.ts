@@ -22,6 +22,7 @@ export const DEFAULT_CONFIG: BazarConfig = {
         run: { confirmPerRun: 40, detailPerRun: 20, minRowsShare: 0.5, maxSkipShare: 0.2 },
         http: { timeoutMs: 20_000 },
         snapshots: { keepAllDays: 14, keepDailyDays: 365 },
+        requestLog: { enabled: true, keepDays: 7 },
     },
     sources: {
         bazos: {

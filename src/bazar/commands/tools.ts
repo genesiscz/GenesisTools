@@ -3,6 +3,7 @@ import { classifierInput, classifyListings, profileWithBands } from "@app/bazar/
 import { fetchDetails } from "@app/bazar/lib/engine/detail";
 import { diffSnapshots } from "@app/bazar/lib/engine/snapshot-diff";
 import { createStepContext } from "@app/bazar/lib/pipeline/context";
+import { createRequestRecorder } from "@app/bazar/lib/pipeline/request-log";
 import { classify, explainClassification } from "@app/bazar/lib/profiles/engine";
 import { SOURCES } from "@app/bazar/lib/sources/index";
 import { getListingByKey, parseListingKey } from "@app/bazar/lib/store/listings";
@@ -55,6 +56,9 @@ export function registerToolCommands(program: Command): void {
                     pacing: { ...source.defaults.pacing, ...ctx.config.sources[source.id]?.pacing },
                     store: createSourceStateStore(db.raw),
                     signal: AbortSignal.timeout(DETAIL_DEADLINE_MS),
+                    recorder: createRequestRecorder({ sql: db.raw, enabled: ctx.config.global.requestLog.enabled }),
+                    runId: runForOutOfRunEvent(db.raw),
+                    timeoutMs: ctx.config.global.http.timeoutMs,
                 });
 
                 try {

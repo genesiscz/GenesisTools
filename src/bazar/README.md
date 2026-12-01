@@ -54,6 +54,28 @@ Readers (never write; a missing database reads as empty):
 - The class of a listing is the newest verdict whose input hash still matches its text, else the ladder answer.
   When the seller edits the text, the verdict goes stale and the listing returns to `needsVerdict`.
 
+## Request log
+
+Every fetch is logged in full, so a block, a timeout or a changed page can be triaged later:
+
+- one compressed file per wire request under `~/.genesis-tools/bazar/requests/<day>/`: the URL, the headers that went
+  out, the response status, headers and whole body, the time it took, and the error when there was no answer (a
+  timeout, a reset, an abort by the run deadline). Each redirect hop and each chrome retry is its own entry, and a
+  404 or 410 keeps its body;
+- a request the pacing layer refused before the network (a cooldown, the wait limit) is logged with `sent: false`;
+- an index row in `bazar.db` (table `requests`) and one `bazar request` line in the day log.
+
+```bash
+tools bazar requests --since 2h            # status, ms, bytes and URL of each request, newest first
+tools bazar requests --errors --since 1d   # only failed, refused or non-2xx requests
+tools bazar requests --run 12              # the requests of one run
+tools bazar requests show 345              # one request in full (add --json for the stored entry)
+```
+
+The log keeps `global.requestLog.keepDays` days (default 7); each run removes older day folders. Set
+`global.requestLog.enabled` to false to keep only the day-log lines. `global.http.timeoutMs` (default 20 s) is the
+per-request timeout.
+
 ## The agent loop
 
 ```bash

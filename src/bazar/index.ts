@@ -24,6 +24,10 @@ const REGISTRARS: LazyRegistrar[] = [
         load: async () => (await import("@app/bazar/commands/tools")).registerToolCommands,
     },
     {
+        names: ["requests"],
+        load: async () => (await import("@app/bazar/commands/requests")).registerRequestCommands,
+    },
+    {
         names: ["notify", "doctor", "config", "daemon", "prune"],
         load: async () => (await import("@app/bazar/commands/admin")).registerAdminCommands,
     },

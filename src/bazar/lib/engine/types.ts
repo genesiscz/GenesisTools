@@ -3,6 +3,7 @@ import type { BazarStepContext } from "@app/bazar/lib/pipeline/context";
 import type { ReadDepth, StepContext } from "@app/bazar/lib/pipeline/define";
 import type { PacingStore } from "@app/bazar/lib/pipeline/pacing";
 import type { SourceRead } from "@app/bazar/lib/pipeline/read";
+import type { RequestRecorder } from "@app/bazar/lib/pipeline/request-log";
 import type { Classification, ClassifierInput, ProductProfile } from "@app/bazar/lib/profiles/types";
 import type { Source } from "@app/bazar/lib/sources/types";
 import type { DispatchReport } from "@genesiscz/utils/notifications";
@@ -40,6 +41,10 @@ export interface EngineDeps {
         config: SourceConfig;
         pacing: PacingStore;
         signal: AbortSignal;
+        /** Every fetch of the run, logged in full (file, index row, day-log line). */
+        recorder: RequestRecorder;
+        runId: number | null;
+        timeoutMs: number;
     }): BazarStepContext;
     dispatch: Dispatch;
     toolVersion: string;

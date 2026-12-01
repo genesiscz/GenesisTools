@@ -14,12 +14,15 @@ export function defaultEngineDeps(): EngineDeps {
         profiles: PROFILES,
         runRead,
         classify,
-        context: ({ source, config, pacing, signal }) =>
+        context: ({ source, config, pacing, signal, recorder, runId, timeoutMs }) =>
             createStepContext({
                 source: source.id,
                 pacing: { ...source.defaults.pacing, ...config.pacing },
                 store: pacing,
                 signal,
+                recorder,
+                runId,
+                timeoutMs,
             }),
         dispatch: dispatchNotificationReport,
         toolVersion: BAZAR_VERSION,

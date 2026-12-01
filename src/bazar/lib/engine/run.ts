@@ -15,6 +15,7 @@ import { type SendStats, sendPlanned, sendReserved } from "@app/bazar/lib/notify
 import type { BazarStepContext } from "@app/bazar/lib/pipeline/context";
 import { emptyCoverage, type ReadDepth } from "@app/bazar/lib/pipeline/define";
 import type { SourceRead } from "@app/bazar/lib/pipeline/read";
+import { createRequestRecorder, pruneRequestLog, type RequestRecorder } from "@app/bazar/lib/pipeline/request-log";
 import type { Source } from "@app/bazar/lib/sources/types";
 import { staleLadderListingIds } from "@app/bazar/lib/store/classifications";
 import { type BazarDb, bazarDbPath, openBazarDb, type Sql } from "@app/bazar/lib/store/db";
@@ -66,6 +67,8 @@ export interface RunOnceInput {
     lockFile?: string;
     /** Where snapshots go. Default toolDataDir("bazar", "snapshots"). */
     snapshotRoot?: string;
+    /** Where the full request log goes (tests pass a scratch folder). */
+    requestLogRoot?: string;
 }
 
 export interface RunReadSummary {
@@ -149,12 +152,18 @@ function routeOf(source: Source, config: SourceConfig): string {
 class RunContexts {
     private readonly open = new Map<string, BazarStepContext>();
     private readonly signal = AbortSignal.timeout(RUN_DEADLINE_MS);
+    private readonly recorder: RequestRecorder;
+    /** Set once the run row exists, before the first source context is opened. */
+    runId: number | null = null;
 
     constructor(
         private readonly deps: EngineDeps,
         private readonly sql: Sql,
-        private readonly config: BazarConfig
-    ) {}
+        private readonly config: BazarConfig,
+        requestLogRoot?: string
+    ) {
+        this.recorder = createRequestRecorder({ root: requestLogRoot, sql, enabled: config.global.requestLog.enabled });
+    }
 
     of(source: Source): BazarStepContext {
         const existing = this.open.get(source.id);
@@ -168,6 +177,9 @@ class RunContexts {
             config: sourceConfigOf(this.config, source),
             pacing: createSourceStateStore(this.sql),
             signal: this.signal,
+            recorder: this.recorder,
+            runId: this.runId,
+            timeoutMs: this.config.global.http.timeoutMs,
         });
         this.open.set(source.id, ctx);
         return ctx;
@@ -188,7 +200,7 @@ class RunContexts {
 
 async function runLocked(input: RunOnceInput, deps: EngineDeps, db: BazarDb): Promise<RunOnceResult> {
     const config = input.config ?? (await loadBazarConfig());
-    const contexts = new RunContexts(deps, db.raw, config);
+    const contexts = new RunContexts(deps, db.raw, config, input.requestLogRoot);
 
     try {
         return await runWithContexts({ ...input, config }, deps, db, contexts);
@@ -231,6 +243,7 @@ async function runWithContexts(
         toolVersion: deps.toolVersion,
         profile: input.profile,
     });
+    contexts.runId = runId;
     log.debug(
         { runId, profile: input.profile, trigger: input.trigger, replay: Boolean(input.replay) },
         "bazar run started"
@@ -389,6 +402,19 @@ async function runWithContexts(
     }
 
     finishRun(sql, runId, now().toISOString());
+
+    if (!input.replay) {
+        const prunedDays = pruneRequestLog({
+            root: input.requestLogRoot,
+            sql,
+            keepDays: config.global.requestLog.keepDays,
+            now: now(),
+        });
+
+        if (prunedDays > 0) {
+            log.debug({ prunedDays }, "old request log days removed");
+        }
+    }
     const events = countEvents(sql, runId);
     log.debug({ runId, reads: reads.length, events }, "bazar run finished");
     return {

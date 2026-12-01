@@ -53,7 +53,7 @@ async function boundedText(response: Response, url: string, maxBytes: number): P
 }
 
 /** A desktop Chrome User-Agent for the plain transport. The chrome transport sends libcurl-impersonate's own, matching set. */
-const PLAIN_HEADERS = {
+export const PLAIN_HEADERS = {
     "User-Agent":
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
     Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",

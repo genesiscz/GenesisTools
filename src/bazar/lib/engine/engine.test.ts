@@ -231,6 +231,7 @@ function harness(sources: Source[], config?: BazarConfig): Harness {
                     now,
                     lockFile: join(tmp, `lock-${dbs.length}`),
                     snapshotRoot: join(tmp, "snapshots"),
+                    requestLogRoot: join(tmp, "requests"),
                     notify: extra.notify ?? false,
                     depth: extra.depth,
                 },

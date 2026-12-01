@@ -1,5 +1,6 @@
 import type { HttpGetRequest, PacedHttp } from "@app/bazar/lib/pipeline/define";
 import { SourceBlockedError } from "@app/bazar/lib/pipeline/define";
+import { type RequestRecorder, recordingTransports } from "@app/bazar/lib/pipeline/request-log";
 import type { PacingConfig } from "@app/bazar/lib/sources/types";
 import { FetchBlockedError, Fetcher, FetchHttpError } from "@app/fetch/lib/fetcher";
 import type { FetchedPage } from "@app/fetch/lib/types";
@@ -59,6 +60,11 @@ export interface PacedHttpOptions {
     /** 0..1, for the jitter. Tests pass a constant. */
     random?: () => number;
     maxWaitMs?: number;
+    /** Records every wire request in full, and every request this layer refuses before the network. */
+    recorder?: RequestRecorder;
+    runId?: number | null;
+    /** Per-request timeout handed to Fetcher (its own default is used when absent). */
+    timeoutMs?: number;
 }
 
 export interface PacedHttpHandle extends PacedHttp {
@@ -86,7 +92,12 @@ function blockReason(error: unknown): string | null {
  */
 export function createPacedHttp(options: PacedHttpOptions): PacedHttpHandle {
     const { source, pacing, store, signal } = options;
-    const fetcher = options.fetcher ?? new Fetcher();
+    const runId = options.runId ?? null;
+    const fetcher =
+        options.fetcher ??
+        new Fetcher(
+            options.recorder ? { transports: recordingTransports({ source, runId, recorder: options.recorder }) } : {}
+        );
     const ownsFetcher = options.fetcher === undefined;
     const now = options.now ?? (() => new Date());
     const random = options.random ?? Math.random;
@@ -99,8 +110,29 @@ export function createPacedHttp(options: PacedHttpOptions): PacedHttpHandle {
         throw new SourceBlockedError(source, reason);
     }
 
+    function refused(request: HttpGetRequest, note: string): void {
+        options.recorder?.record({
+            at: now().toISOString(),
+            source,
+            runId,
+            transport: null,
+            sent: false,
+            request: {
+                url: request.url,
+                method: "GET",
+                headers: request.headers ?? {},
+                timeoutMs: options.timeoutMs ?? null,
+            },
+            response: null,
+            error: null,
+            durationMs: 0,
+            note,
+        });
+    }
+
     async function one(request: HttpGetRequest): Promise<FetchedPage> {
         if (request.method === "POST") {
+            refused(request, "POST is not supported");
             throw new Error(`${source}: POST is not supported, because Fetcher only sends GET`);
         }
 
@@ -108,12 +140,14 @@ export function createPacedHttp(options: PacedHttpOptions): PacedHttpHandle {
         const startMs = now().getTime();
 
         if (state.cooldownUntil && Date.parse(state.cooldownUntil) > startMs) {
+            refused(request, `cooldown until ${state.cooldownUntil}`);
             throw new SourceCooldownError(source, state.cooldownUntil);
         }
 
         const waitMs = state.nextAllowedAt ? Date.parse(state.nextAllowedAt) - startMs : 0;
 
         if (waitMs > maxWaitMs) {
+            refused(request, `next request allowed in ${Math.round(waitMs / 1000)} s, past the wait limit`);
             throw new Error(
                 `${source}: the next request is allowed in ${Math.round(waitMs / 1000)} s, past the wait limit`
             );
@@ -133,6 +167,7 @@ export function createPacedHttp(options: PacedHttpOptions): PacedHttpHandle {
                 transport: request.transport ?? "plain",
                 headers: request.headers,
                 maxBytes: request.maxBytes,
+                timeoutMs: options.timeoutMs,
                 signal,
             });
         } catch (error) {

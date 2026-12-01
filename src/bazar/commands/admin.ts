@@ -14,6 +14,7 @@ import { notifyCandidates, notifyHistory } from "@app/bazar/lib/notify/candidate
 import { planNotifications } from "@app/bazar/lib/notify/plan";
 import { renderNotification } from "@app/bazar/lib/notify/render";
 import { createStepContext } from "@app/bazar/lib/pipeline/context";
+import { createRequestRecorder, pruneRequestLog } from "@app/bazar/lib/pipeline/request-log";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { SOURCES } from "@app/bazar/lib/sources/index";
 import { bazarDbPath } from "@app/bazar/lib/store/db";
@@ -41,7 +42,7 @@ export function registerAdminCommands(program: Command): void {
         .option("--json", "print JSON")
         .option("--db <path>", "database path")
         .action(async (opts: { dryRun?: boolean; json?: boolean; db?: string }) => {
-            const { snapshots } = (await loadBazarConfig()).global;
+            const { snapshots, requestLog } = (await loadBazarConfig()).global;
             const result = await withRunLock(async () => {
                 const db = opts.dryRun ? openReader(opts.db) : openWriter(opts.db);
 
@@ -53,10 +54,14 @@ export function registerAdminCommands(program: Command): void {
                         keepDailyDays: snapshots.keepDailyDays,
                     });
                     const applied = opts.dryRun ? null : applyPrune(db.raw, plan);
+                    const requestDays = opts.dryRun
+                        ? 0
+                        : pruneRequestLog({ sql: db.raw, keepDays: requestLog.keepDays, now: new Date() });
                     return {
                         kept: plan.keep.length,
                         toRemove: plan.remove.length,
                         applied,
+                        requestDays,
                         dryRun: Boolean(opts.dryRun),
                     };
                 } finally {
@@ -71,6 +76,10 @@ export function registerAdminCommands(program: Command): void {
 
             const verb = result.dryRun ? "would remove" : "removed";
             out.println(`Snapshots: ${result.kept} kept, ${result.toRemove} ${verb}.`);
+
+            if (!result.dryRun) {
+                out.println(`Request log: ${result.requestDays} day folder(s) older than the keep window removed.`);
+            }
         });
 
     program
@@ -199,6 +208,9 @@ export function registerAdminCommands(program: Command): void {
                             pacing: { ...source.defaults.pacing, ...sourceConfig?.pacing },
                             store: createSourceStateStore(db.raw, { readonly: true }),
                             signal: AbortSignal.timeout(CANARY_DEADLINE_MS),
+                            // A diagnostic writes no index row: the request goes to the log files and the day log only.
+                            recorder: createRequestRecorder({ sql: null, enabled: config.global.requestLog.enabled }),
+                            timeoutMs: config.global.http.timeoutMs,
                         });
 
                         try {
