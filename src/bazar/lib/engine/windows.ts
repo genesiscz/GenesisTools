@@ -1,0 +1,333 @@
+import type { SQLQueryBindings } from "bun:sqlite";
+import { getCursor } from "@app/bazar/lib/store/cursors";
+import type { Sql } from "@app/bazar/lib/store/db";
+import { fromJson } from "@app/bazar/lib/store/json";
+import type { EventRow, ReadRow } from "@app/bazar/lib/store/schema";
+import { getSourceState } from "@app/bazar/lib/store/source-state";
+import type { EventKind } from "@app/bazar/lib/types";
+
+type Params = SQLQueryBindings[];
+
+export type WindowSpec =
+    | { mode: "runs"; n: number }
+    | { mode: "since"; cutoff: Date }
+    | { mode: "sinceRun"; runId: number }
+    | { mode: "cursor"; name: string };
+
+export interface ResolvedWindow {
+    spec: WindowSpec;
+    /** Exclusive lower run bound for run-based windows; for a cursor, the run of the acknowledged event. */
+    baselineRunId: number;
+    /** The newest finished run when the window was resolved. Inclusive. */
+    headRunId: number;
+    /** Finished runs in (baseline, head]. A crashed or running run is never in it (G8). */
+    runIds: number[];
+    /** Cursor windows: events after this id (G4). 0 for run-based windows. */
+    afterEventId: number;
+    from: string | null;
+    to: string | null;
+}
+
+function single(sql: Sql, query: string, params: Params): number | null {
+    const row = sql.query<{ id: number | null }, Params>(query).get(...params);
+    return row?.id ?? null;
+}
+
+/** Every window becomes (baselineRunId, headRunId] over finished runs; a cursor adds an event-id floor. */
+export function resolveWindow(sql: Sql, spec: WindowSpec): ResolvedWindow {
+    const head = single(sql, "SELECT id FROM runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1", []) ?? 0;
+    let baseline = 0;
+    let afterEventId = 0;
+
+    if (spec.mode === "runs") {
+        baseline =
+            single(sql, "SELECT id FROM runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1 OFFSET ?", [
+                Math.max(1, spec.n),
+            ]) ?? 0;
+    } else if (spec.mode === "since") {
+        baseline =
+            single(sql, "SELECT MAX(id) AS id FROM runs WHERE finished_at IS NOT NULL AND finished_at <= ?", [
+                spec.cutoff.toISOString(),
+            ]) ?? 0;
+    } else if (spec.mode === "sinceRun") {
+        baseline = spec.runId;
+    } else {
+        afterEventId = getCursor(sql, spec.name)?.last_event_id ?? 0;
+        baseline =
+            afterEventId === 0 ? 0 : (single(sql, "SELECT run_id AS id FROM events WHERE id = ?", [afterEventId]) ?? 0);
+    }
+
+    baseline = Math.min(baseline, head);
+    const runIds = sql
+        .query<{ id: number }, Params>(
+            "SELECT id FROM runs WHERE finished_at IS NOT NULL AND id > ? AND id <= ? ORDER BY id"
+        )
+        .all(baseline, head)
+        .map((r) => r.id);
+    const first = runIds[0];
+    const from =
+        first === undefined
+            ? null
+            : (sql.query<{ started_at: string }, Params>("SELECT started_at FROM runs WHERE id = ?").get(first)
+                  ?.started_at ?? null);
+    const to =
+        head === 0
+            ? null
+            : (sql.query<{ finished_at: string | null }, Params>("SELECT finished_at FROM runs WHERE id = ?").get(head)
+                  ?.finished_at ?? null);
+
+    return { spec, baselineRunId: baseline, headRunId: head, runIds, afterEventId, from, to };
+}
+
+export interface WindowEvent extends EventRow {
+    source: string;
+    source_id: string;
+    current_class: string | null;
+    decided_by: string | null;
+}
+
+export interface WindowChanges {
+    events: WindowEvent[];
+    /** Rows the SQL returned: the proof that the bound sits in the query, not in a filter after it. */
+    rowsRead: number;
+    hasMore: boolean;
+}
+
+/** One query for all four modes, bounded in SQL by the finished-run set, the cursor floor and the limit. */
+export function readChanges(
+    sql: Sql,
+    input: {
+        window: ResolvedWindow;
+        profile: string;
+        kinds?: readonly EventKind[];
+        classes?: readonly string[];
+        limit: number;
+    }
+): WindowChanges {
+    const w = input.window;
+    const cursor = w.spec.mode === "cursor";
+    const params: Params = [input.profile, cursor ? 0 : w.baselineRunId, w.headRunId, w.afterEventId, input.profile];
+    const where: string[] = [];
+
+    if (input.kinds && input.kinds.length > 0) {
+        where.push(`e.kind IN (${input.kinds.map(() => "?").join(", ")})`);
+        params.push(...input.kinds);
+    }
+
+    if (input.classes && input.classes.length > 0) {
+        const marks = input.classes.map(() => "?").join(", ");
+        where.push(`(e.class_at_event IN (${marks}) OR lc.class IN (${marks}))`);
+        params.push(...input.classes, ...input.classes);
+    }
+
+    params.push(input.limit + 1);
+    const rows = sql
+        .query<WindowEvent, Params>(
+            `SELECT e.*, l.source, l.source_id, lc.class AS current_class, lc.decided_by
+             FROM events e
+             JOIN listings l ON l.id = e.listing_id
+             LEFT JOIN listing_class lc ON lc.listing_id = e.listing_id AND lc.profile = ?
+             WHERE e.run_id IN (SELECT id FROM runs WHERE finished_at IS NOT NULL AND id > ? AND id <= ?)
+               AND e.id > ? AND e.profile IN ('', ?)
+               ${where.map((w) => `AND ${w}`).join(" ")}
+             ORDER BY e.id LIMIT ?`
+        )
+        .all(...params);
+    const hasMore = rows.length > input.limit;
+    return { events: hasMore ? rows.slice(0, input.limit) : rows, rowsRead: rows.length, hasMore };
+}
+
+export type NetKind =
+    | "came_and_went"
+    | "created"
+    | "removed"
+    | "delisted"
+    | "relisted"
+    | "restocked"
+    | "sold_out"
+    | "price_changed"
+    | "reserved"
+    | "unreserved"
+    | "repost_linked"
+    | "reclassified"
+    | "edited"
+    | "bumped";
+
+const NET_PRIORITY: readonly NetKind[] = [
+    "relisted",
+    "restocked",
+    "sold_out",
+    "price_changed",
+    "reserved",
+    "unreserved",
+    "repost_linked",
+    "reclassified",
+    "edited",
+    "bumped",
+];
+
+export interface NetChange {
+    key: string;
+    listingId: number;
+    net: NetKind;
+    kinds: string[];
+    eventIds: number[];
+    firstEventId: number;
+    lastEventId: number;
+    runId: number;
+    at: string;
+    classAtEvent: string | null;
+    old?: unknown;
+    new?: unknown;
+    steps?: number;
+    reason?: string;
+    daysListed?: number;
+    lastPrice?: unknown;
+}
+
+function asObj(value: unknown): Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value))
+        : {};
+}
+
+/** One entry per listing: created then removed is came_and_went; three price changes are one entry with steps 3. */
+export function netChanges(events: readonly WindowEvent[]): NetChange[] {
+    const byListing = new Map<number, WindowEvent[]>();
+
+    for (const event of events) {
+        const list = byListing.get(event.listing_id) ?? [];
+        list.push(event);
+        byListing.set(event.listing_id, list);
+    }
+
+    const out: NetChange[] = [];
+
+    for (const [listingId, list] of byListing) {
+        const kinds = list.map((e) => e.kind);
+        const last = list[list.length - 1];
+        const base: NetChange = {
+            key: `${last.source}:${last.source_id}`,
+            listingId,
+            net: "edited",
+            kinds,
+            eventIds: list.map((e) => e.id),
+            firstEventId: list[0].id,
+            lastEventId: last.id,
+            runId: last.run_id,
+            at: last.at,
+            classAtEvent: last.class_at_event,
+        };
+        const created = list.find((e) => e.kind === "created");
+        const gone = list.find((e) => e.kind === "removed" || e.kind === "delisted");
+
+        if (created && gone) {
+            out.push({ ...base, net: "came_and_went", lastPrice: asObj(fromJson(gone.old_json)).price });
+            continue;
+        }
+
+        if (created) {
+            out.push({ ...base, net: "created", new: asObj(fromJson(created.new_json)).price });
+            continue;
+        }
+
+        if (gone) {
+            const old = asObj(fromJson(gone.old_json));
+            const firstSeen = typeof old.firstSeenAt === "string" ? Date.parse(old.firstSeenAt) : Number.NaN;
+            const reason = asObj(fromJson(gone.new_json)).reason;
+            out.push({
+                ...base,
+                net: gone.kind === "delisted" ? "delisted" : "removed",
+                reason: typeof reason === "string" ? reason : undefined,
+                lastPrice: old.price,
+                daysListed: Number.isNaN(firstSeen)
+                    ? undefined
+                    : Math.max(0, Math.round((Date.parse(gone.at) - firstSeen) / 86_400_000)),
+            });
+            continue;
+        }
+
+        const net = NET_PRIORITY.find((kind) => kinds.includes(kind)) ?? "edited";
+        const ofKind = list.filter((e) => e.kind === net);
+        const firstOfKind = ofKind[0];
+        const lastOfKind = ofKind[ofKind.length - 1];
+        out.push({
+            ...base,
+            net,
+            old: firstOfKind ? fromJson(firstOfKind.old_json) : undefined,
+            new: lastOfKind ? fromJson(lastOfKind.new_json) : undefined,
+            steps: ofKind.length > 1 ? ofKind.length : undefined,
+        });
+    }
+
+    return out.sort((a, b) => a.firstEventId - b.firstEventId);
+}
+
+export type RemovalsKnown = "yes" | "partly" | "no";
+
+export interface SourceCoverage {
+    reads: number;
+    completeReads: number;
+    lastStatus: string | null;
+    lastCompleteRunId: number | null;
+    removalsKnown: RemovalsKnown;
+    missingUnconfirmed: number;
+    cooldownUntil: string | null;
+}
+
+/** Per source, from the reads of the window's runs (bounded in SQL by the same run range). */
+export function windowCoverage(
+    sql: Sql,
+    input: { window: ResolvedWindow; sources: readonly string[]; now: Date }
+): Record<string, SourceCoverage> {
+    const w = input.window;
+    const floor = w.baselineRunId;
+    const reads = sql
+        .query<ReadRow, Params>(
+            `SELECT * FROM reads WHERE run_id > ? AND run_id <= ?
+             AND run_id IN (SELECT id FROM runs WHERE finished_at IS NOT NULL) ORDER BY run_id`
+        )
+        .all(floor, w.headRunId);
+    const out: Record<string, SourceCoverage> = {};
+    const names = new Set([...input.sources, ...reads.map((r) => r.source)]);
+
+    for (const source of names) {
+        const mine = reads.filter((r) => r.source === source);
+        const newestPerQuery = new Map<number, ReadRow>();
+
+        for (const read of mine) {
+            newestPerQuery.set(read.query_id, read);
+        }
+
+        const completeReads = mine.filter((r) => r.complete === 1).length;
+        const missingUnconfirmed =
+            sql
+                .query<{ n: number }, Params>(
+                    "SELECT COUNT(*) AS n FROM listings WHERE source = ? AND state = 'missing'"
+                )
+                .get(source)?.n ?? 0;
+        const allNewestComplete =
+            newestPerQuery.size > 0 && [...newestPerQuery.values()].every((r) => r.complete === 1);
+        const removalsKnown: RemovalsKnown =
+            allNewestComplete && missingUnconfirmed === 0 ? "yes" : completeReads > 0 ? "partly" : "no";
+        const state = getSourceState(sql, source);
+        const cooldown = state?.cooldown_until ?? null;
+        const lastComplete = sql
+            .query<{ id: number | null }, Params>(
+                "SELECT MAX(run_id) AS id FROM reads WHERE source = ? AND complete = 1"
+            )
+            .get(source);
+
+        out[source] = {
+            reads: mine.length,
+            completeReads,
+            lastStatus: mine.length > 0 ? mine[mine.length - 1].status : null,
+            lastCompleteRunId: lastComplete?.id ?? null,
+            removalsKnown,
+            missingUnconfirmed,
+            cooldownUntil: cooldown !== null && Date.parse(cooldown) > input.now.getTime() ? cooldown : null,
+        };
+    }
+
+    return out;
+}

@@ -1,0 +1,135 @@
+{
+  "result": {
+    "approval_admin": "unchecked",
+    "buyer_protection": false,
+    "category": {
+      "id": 816,
+      "name": "Herní konzole",
+      "seo_name": "816-herni-konzole"
+    },
+    "create_date": "2026-11-29T22:27:30",
+    "custom_id": null,
+    "deactivation_reason": null,
+    "description": "!V CENĚ PS5, ÚČET S GTA 6, Elden Eing, Dark Souls 3, Sekiro, Modern Warfare 4 atd. - BEZ ÚČTU LEVNĚJI! Zdravím, prodám 5 měsíců používané PS5 Pro. Záruka je samozřejmostí, dále mohu dodat účet s GTA 6 a mnoha dalšími hrami (lze zakoupit bez účtu). Nyní nemám na hry čas, není problém vyzkoušet, staral jsem se o něho dobře :) Jsem schopen smlouvat. UPOZORNĚNÍ - Nemám k němu originální ovladač, tudíž přikládám Dualshock od Sony s pádly (původní cena 6000,-)",
+    "dont_show_phone": false,
+    "edit_date": "2026-11-30T23:11:06",
+    "id": 236378116,
+    "images": [
+      {
+        "id": 1245551254,
+        "image_kind": 0,
+        "url": "//d46-a.sdn.cz/d_46/c_img_qH_C/kPXU1fy4LrDgKF23MPIf4ssi/9a49.jpeg"
+      },
+      {
+        "id": 1245553342,
+        "image_kind": 0,
+        "url": "//d46-a.sdn.cz/d_46/c_img_qH_C/kPXU1fy4LrBH1sbBLnmIf5czR/07e0.jpeg"
+      },
+      {
+        "id": 1245551266,
+        "image_kind": 0,
+        "url": "//d46-a.sdn.cz/d_46/c_img_qH_C/kPXU1fy4LrCswbMBCsaIf4tMC/b743.jpeg"
+      },
+      {
+        "id": 1245551305,
+        "image_kind": 0,
+        "url": "//d46-a.sdn.cz/d_46/c_img_qH_C/kPXU1fy4LrBvJtc6n6If4uDC/92bc.png"
+      }
+    ],
+    "is_orderable": false,
+    "is_reserved": false,
+    "latest_order_data": null,
+    "localities": [
+      {
+        "id": 42151086,
+        "locality": {
+          "address": "",
+          "address_id": 0,
+          "citypart": "",
+          "country_id": 112,
+          "district": "Plzeň-město",
+          "district_id": 12,
+          "district_seo_name": "plzen-mesto",
+          "entity_id": 1243,
+          "entity_type": "municipality",
+          "housenumber": "",
+          "municipality": "Plzeň",
+          "municipality_id": 1243,
+          "municipality_seo_name": "plzen",
+          "quarter": "",
+          "quarter_id": 0,
+          "region": "Plzeňský kraj",
+          "region_id": 2,
+          "region_seo_name": "plzensky-kraj",
+          "source": "regionserver",
+          "street": "",
+          "street_id": 0,
+          "streetnumber": "",
+          "ward": "",
+          "ward_id": 0,
+          "zip": ""
+        },
+        "main": true
+      }
+    ],
+    "locality": {
+      "address": "",
+      "address_id": 0,
+      "citypart": "",
+      "country_id": 112,
+      "district": "Plzeň-město",
+      "district_id": 12,
+      "district_seo_name": "plzen-mesto",
+      "entity_id": 1243,
+      "entity_type": "municipality",
+      "housenumber": "",
+      "municipality": "Plzeň",
+      "municipality_id": 1243,
+      "municipality_seo_name": "plzen",
+      "quarter": "",
+      "quarter_id": 0,
+      "region": "Plzeňský kraj",
+      "region_id": 2,
+      "region_seo_name": "plzensky-kraj",
+      "source": "regionserver",
+      "street": "",
+      "street_id": 0,
+      "streetnumber": "",
+      "ward": "",
+      "ward_id": 0,
+      "zip": ""
+    },
+    "mirroring_id": null,
+    "name": "Playstation/PS5 Pro + účet",
+    "old_id": null,
+    "phone_obfuscated": true,
+    "price": 29500,
+    "price_by_agreement": false,
+    "price_original": 29500,
+    "recommendation_data": null,
+    "seo_name": "236378116-playstationps5-pro-ucet",
+    "sorting_date": "2026-11-29T22:31:45",
+    "source": "web_source",
+    "status": "active",
+    "topped": false,
+    "user": {
+      "enabled": true,
+      "id": 2001,
+      "user_service": {
+        "created_date": "2026-11-29",
+        "service_enabled": true,
+        "service_name": "sbazar",
+        "shop_description": "",
+        "shop_name": "Alice Example",
+        "shop_url": "alice-example"
+      },
+      "verification": "unverified",
+      "portrait_url": "https://example.com/portrait.png",
+      "unique_url": "00000000000000000000000000000000"
+    },
+    "valid_to": "2027-01-29T23:11:06",
+    "videos": []
+  },
+  "status_code": 200,
+  "status_message": "OK"
+}
