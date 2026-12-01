@@ -9,7 +9,7 @@ import type { Price } from "@app/bazar/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 
 /** Bump together with ps5Profile.version whenever fold, tiers or flags change. */
-const PINNED = { version: 4, fingerprint: "c88e340bc4cabed7358cb9acc2473a0e2f779120bc96c6eff678582e81395844" };
+const PINNED = { version: 5, fingerprint: "15928992edf732727bf9ecaa896f91a238d31db4c7e22983c0c895233a498a2f" };
 
 interface CorpusRow {
     source: string;

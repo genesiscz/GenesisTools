@@ -33,6 +33,7 @@ export const RISK_FLAGS = [
     "accessory_word",
     "broken",
     "from_description",
+    "deposit_price",
 ];
 
 export interface BriefLimits {

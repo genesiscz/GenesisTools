@@ -395,6 +395,8 @@ const PS5_TIERS: readonly LadderTier<Ps5Class>[] = [
             {
                 id: "name.pro",
                 pattern: /\b(?<q>ps5[\s,/-]*pro)\b/,
+                // "Přešel jsem na PS5 Pro": the seller moved up to a Pro and sells the older console.
+                unless: /\b(?:presel|preshel|prechazim|upgradoval|upgrade|podarilo se mi (?:zakoupit|koupit|sehnat))(?:\s+(?:jsem|sem|se mi|si))*(?:\s+(?:na|novou|nove))?\s+ps5[\s,/-]*pro\b/,
                 means: "ps5_pro",
                 confidence: 0.9,
                 negatable: true,
@@ -437,6 +439,8 @@ const PS5_TIERS: readonly LadderTier<Ps5Class>[] = [
             {
                 id: "storage.2tb",
                 pattern: /\b(?<q>2\s?tb)\b/,
+                // A named extra SSD ("+ WD Black SN850P 2TB") is an upgrade, not a Pro.
+                unless: /\b(?:ssd|nvme|m\.?2|sn ?\d{3}|wd black|samsung|kingston|crucial|navic|externi)\b/,
                 means: "ps5_pro",
                 confidence: 0.7,
                 negatable: true,
@@ -493,6 +497,12 @@ const PS5_FLAGS: readonly FlagRule[] = [
     { id: "reserved_in_title", pattern: /\b(?:rezervovano|zamluveno|rezervace)\b/, fields: ["title"] },
     { id: "sold_in_title", pattern: /\bprodano\b/, fields: ["title"] },
     { id: "account_share", pattern: /\bsdilen[iy]\s+uct\w*|\bucet\b/, fields: ["title"] },
+    {
+        // "Na prodejně doplatíte 28 746 Kč": the listed price is a reservation deposit, not the price.
+        id: "deposit_price",
+        pattern: /\b(?:doplatit\w*|doplatite|doplati|zaloh[auy]|rezervacni poplatek)\b/,
+        fields: ["title", "description"],
+    },
     { id: "broken", pattern: /\b(?:nefunkcni|na (?:nahradni )?dily|vadn[aey]|rozbit\w*)\b/, fields: ["title"] },
     {
         // "PS5 Pro kryt" may be a cover for a Pro, not a Pro: the class stays (recall first), the agent decides.
@@ -505,7 +515,7 @@ const PS5_FLAGS: readonly FlagRule[] = [
 
 export const ps5Profile: ProductProfile<Ps5Class> = {
     id: "ps5",
-    version: 4,
+    version: 5,
     classes: PS5_CLASSES,
     targets: ["ps5_pro"],
     unknownClass: "ps5_unknown",
