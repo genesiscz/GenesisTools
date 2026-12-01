@@ -63,7 +63,8 @@ Every fetch is logged in full, so a block, a timeout or a changed page can be tr
   timeout, a reset, an abort by the run deadline). Each redirect hop and each chrome retry is its own entry, and a
   404 or 410 keeps its body;
 - a request the pacing layer refused before the network (a cooldown, the wait limit) is logged with `sent: false`;
-- an index row in `bazar.db` (table `requests`) and one `bazar request` line in the day log.
+- an index row in `bazar.db` (table `requests`) and one `bazar request` line in the day log. A timeout, a reset, a
+  refusal, a 403, a 429 or a 5xx is a warning, so it also shows on the console.
 
 ```bash
 tools bazar requests --since 2h            # status, ms, bytes and URL of each request, newest first

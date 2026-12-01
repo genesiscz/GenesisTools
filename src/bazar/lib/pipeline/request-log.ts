@@ -135,6 +135,27 @@ function dayOf(at: string): string {
     return at.slice(0, 10);
 }
 
+/** A request that needs a look shows on the console; a normal one (a 404 or 410 included: a probe's "gone") stays in the day log. */
+function needsAttention(entry: RequestLogEntry): boolean {
+    const status = entry.response?.status;
+    return (
+        !entry.sent ||
+        entry.error !== null ||
+        status === 403 ||
+        status === 429 ||
+        (status !== undefined && status >= 500)
+    );
+}
+
+function logLine(entry: RequestLogEntry, line: Record<string, unknown>): void {
+    if (needsAttention(entry)) {
+        log.warn(line, "bazar request needs attention");
+        return;
+    }
+
+    log.debug(line, "bazar request");
+}
+
 /**
  * Writes each entry as a compressed JSON file under requests/<day>/, adds an index row to bazar.db when a writer
  * handle is given (a read-only command passes none), and puts one line in the day log so rg finds it there too.
@@ -160,7 +181,7 @@ export function createRequestRecorder(input: { root?: string; sql?: Sql | null; 
             };
 
             if (input.enabled === false) {
-                log.info(line, "bazar request");
+                logLine(entry, line);
                 return;
             }
 
@@ -207,7 +228,7 @@ export function createRequestRecorder(input: { root?: string; sql?: Sql | null; 
                         bytes,
                         file
                     );
-                log.info({ ...line, file }, "bazar request");
+                logLine(entry, { ...line, file });
             } catch (err) {
                 log.warn({ err, ...line }, "bazar request could not be logged; the fetch goes on");
             }
