@@ -13,8 +13,9 @@ import { collectContext } from "./claude-context";
 import { collectResumes } from "./claude-resumes";
 
 /**
- * Claude's analysis facts. Calls are the assistant rows with usage, deduplicated by message id (Claude Code writes one
- * row per content block, each carrying the same usage). A compaction is a system row of subtype `compact_boundary`.
+ * Claude's analysis facts. Calls are the assistant rows with usage, one per message id. Claude Code writes one row per
+ * content block, and the output count grows as the response streams, so the last row of an id carries the final usage;
+ * the call keeps the time of its first row. A compaction is a system row of subtype `compact_boundary`.
  * Claude transcripts carry no quota reading: the limits live in response headers the CLI does not write down.
  */
 export const claudeAnalysis: SessionAnalysisReader = {
@@ -26,7 +27,7 @@ export const claudeAnalysis: SessionAnalysisReader = {
         return readClaudeLoops(path, selection, collectResumes);
     },
     async callTrace(transcriptPath) {
-        const seen = new Set<string>();
+        const indexOf = new Map<string, number>();
         const items: SessionCall[] = [];
 
         const failed = await forEachTranscriptLine(transcriptPath, (line) => {
@@ -36,12 +37,19 @@ export const claudeAnalysis: SessionAnalysisReader = {
 
             const row = decodeClaudeRow(line, transcriptPath);
             const call = row && claudeCall(row);
-            if (!call || seen.has(call.id)) {
+            if (!call) {
                 return;
             }
 
-            seen.add(call.id);
-            items.push(call);
+            const at = indexOf.get(call.id);
+
+            if (at === undefined) {
+                indexOf.set(call.id, items.length);
+                items.push(call);
+                return;
+            }
+
+            items[at] = { ...call, t: items[at].t };
         });
 
         return factsOrFailure(items, failed);

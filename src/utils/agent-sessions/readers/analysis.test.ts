@@ -243,6 +243,33 @@ describe("the analysis members of the three readers", () => {
         expect(quota.supported).toBe(false);
     });
 
+    test("Claude: a streamed response counts the output of its last row and keeps the time of its first", async () => {
+        const usage = (output: number) => ({
+            input_tokens: 2,
+            output_tokens: output,
+            cache_read_input_tokens: 900,
+            cache_creation_input_tokens: 0,
+        });
+        const path = transcript("streamed.jsonl", [
+            {
+                type: "assistant",
+                timestamp: "2026-11-01T10:00:05Z",
+                message: { id: "m1", model: "m-a", usage: usage(5) },
+            },
+            {
+                type: "assistant",
+                timestamp: "2026-11-01T10:00:40Z",
+                message: { id: "m1", model: "m-a", usage: usage(1200) },
+            },
+        ]);
+
+        const calls = await claudeHistoryReader.analysis.callTrace(path);
+
+        expect(calls.supported && calls.items.map((call) => [call.id, call.output, call.t])).toEqual([
+            ["m1", 1200, "2026-11-01T10:00:05.000Z"],
+        ]);
+    });
+
     test("Codex: token_count calls, a compacted item and each change of a rate_limits reading", async () => {
         const limits = (used: number) => ({
             primary: { used_percent: used, window_minutes: 10_080, resets_at: 1_793_802_282 },
