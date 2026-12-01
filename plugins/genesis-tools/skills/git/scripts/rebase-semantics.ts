@@ -45,7 +45,7 @@ import {
     watchList,
 } from "./rebase-semantics/analyze";
 import { forward, unitGrain } from "./rebase-semantics/forward";
-import { git, InputError, mergeBase, mergeTree, must, revParse } from "./rebase-semantics/git";
+import { git, InputError, lsTree, mergeBase, mergeTree, must, revParse } from "./rebase-semantics/git";
 import {
     applicableGates,
     applyLedger,
@@ -433,11 +433,96 @@ export function analyzeLayer(
     return { doc, a };
 }
 
+interface SummaryRow {
+    name: string;
+    commits: number;
+    ownPaths: number;
+    bothChanged: number;
+    conflicts: Record<string, number>;
+    coveredByEarlier: number;
+    covers: number;
+}
+
+/** `plan --run` with no --layer: one row per branch and the proposed order. Records every old tip once. */
+export function runSummary(cwd: string, args: Args): { schema: 1; mode: "plan"; rows: SummaryRow[]; order: string[] } {
+    const runPath = flag(args, "--run")!;
+    const names = readJson<RunFile>(runPath, { base: "", oldBase: null, branches: [], order: [] }).branches.map(
+        (b) => b.name
+    );
+    const triples = new Map<string, Set<string>>();
+    const rows: SummaryRow[] = [];
+    let order: string[] = names;
+
+    for (const name of names) {
+        const { quad, run } = resolveQuad(cwd, args, "plan", name);
+        order = run.order.length ? run.order : names;
+        const [O, B, T] = [lsTree(cwd, quad.O), lsTree(cwd, quad.B), lsTree(cwd, quad.T)];
+        const own = [...new Set([...O.keys(), ...T.keys()])].filter((p) => O.get(p) !== T.get(p));
+        const conflicts: Record<string, number> = {};
+        const mine = new Set<string>();
+
+        for (const [p, type] of quad.conflicts) {
+            conflicts[type] = (conflicts[type] ?? 0) + 1;
+            mine.add([p, O.get(p), B.get(p), T.get(p)].join("\0"));
+        }
+
+        triples.set(name, mine);
+        rows.push({
+            name,
+            commits: count(cwd, `${quad.O}..${quad.T}`),
+            ownPaths: own.length,
+            bothChanged: own.filter((p) => O.get(p) !== B.get(p)).length,
+            conflicts,
+            coveredByEarlier: 0,
+            covers: 0,
+        });
+    }
+
+    const ranked = order.filter((n) => triples.has(n));
+
+    for (const row of rows) {
+        const mine = triples.get(row.name)!;
+        const earlier = ranked.slice(0, ranked.indexOf(row.name));
+        row.coveredByEarlier = [...mine].filter((t) => earlier.some((e) => triples.get(e)!.has(t))).length;
+        row.covers = [...triples]
+            .filter(([n]) => n !== row.name)
+            .reduce((sum, [, set]) => sum + [...set].filter((t) => mine.has(t)).length, 0);
+    }
+
+    const proposed = [...ranked].sort(
+        (x, y) =>
+            rows.find((r) => r.name === y)!.covers - rows.find((r) => r.name === x)!.covers ||
+            ranked.indexOf(x) - ranked.indexOf(y)
+    );
+
+    return { schema: 1, mode: "plan", rows, order: proposed };
+}
+
+function renderSummary(s: { rows: SummaryRow[]; order: string[] }): string {
+    const lines = s.rows.map(
+        (r) =>
+            `${r.name}: ${r.commits} commits, ${r.ownPaths} own paths, ${r.bothChanged} both-changed, conflicts ${
+                Object.entries(r.conflicts)
+                    .map(([t, n]) => `${t} ${n}`)
+                    .join(", ") || "0"
+            }, ${r.coveredByEarlier} covered by an earlier branch, covers ${r.covers} of the others`
+    );
+
+    return `${[...lines, `order: ${s.order.join(", ")}`].join("\n")}\n`;
+}
+
 function main(argv: string[]): number {
     const args = parseArgs(argv);
     const cwd = resolve(flag(args, "-C") ?? process.cwd());
     const json = args.flags.has("--json");
     const max = Number(flag(args, "--max") ?? 25);
+
+    if (args.cmd === "plan" && flag(args, "--run") && !flag(args, "--layer")) {
+        const summary = runSummary(cwd, args);
+        process.stdout.write(json ? `${JSON.stringify(summary, null, 2)}\n` : renderSummary(summary));
+
+        return 0;
+    }
 
     if (args.cmd === "plan" || args.cmd === "verify") {
         const { doc } = analyzeLayer(cwd, args, args.cmd);

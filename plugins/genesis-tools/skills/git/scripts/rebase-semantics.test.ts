@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
 
 const SCRIPT = join(import.meta.dir, "rebase-semantics.ts");
+
+/** Each case builds a repository and runs the CLI two to five times as real processes. */
+setDefaultTimeout(30_000);
 
 type Files = Record<string, string | null>;
 
@@ -820,5 +823,47 @@ describe("3.D ambient", () => {
         expect(
             d.findings.filter((f) => f.class === "LOCK_ROOT_DOWN").map((f) => `${f.tier} ${f.unit} ${f.kind}`)
         ).toEqual(["2 foo 2.0.0 -> 1.5.0"]);
+    });
+});
+
+describe("plan --run with no --layer", () => {
+    test("prints one row per branch and puts the branch whose conflict triples cover the most others first", async () => {
+        const repo = await TestRepo.create();
+        repos.push(repo);
+        const c = "export const one = 1;\nexport const two = 2;\n";
+        const O = await commitFiles(repo, { "c.ts": c, "d.ts": c }, "O");
+
+        for (const [name, files] of [
+            ["solo", { "d.ts": c.replace("two = 2", "two = 9") }],
+            ["wide", { "c.ts": c.replace("two = 2", "two = 3") }],
+            ["copy", { "c.ts": c.replace("two = 2", "two = 3") }],
+        ] as const) {
+            await repo.git(["checkout", "-q", "-b", name, O]);
+            await commitFiles(repo, files, name);
+        }
+
+        await repo.git(["checkout", "-q", "master"]);
+        await commitFiles(
+            repo,
+            { "c.ts": c.replace("two = 2", "two = 4"), "d.ts": c.replace("two = 2", "two = 5") },
+            "B"
+        );
+        const runFile = join(repo.root, "run.json");
+        writeFileSync(
+            runFile,
+            JSON.stringify({
+                base: "master",
+                oldBase: O,
+                branches: ["solo", "wide", "copy"].map((name) => ({ name, ref: name, parent: null })),
+                order: ["solo", "wide", "copy"],
+            })
+        );
+        const r = await run(repo, ["plan", "--base", "master", "--run", runFile]);
+
+        expect(r.exitCode).toBe(0);
+        expect(r.stdout).toContain(
+            "copy: 1 commits, 1 own paths, 1 both-changed, conflicts content 1, 1 covered by an earlier branch"
+        );
+        expect(r.stdout).toContain("order: wide, copy, solo");
     });
 });
