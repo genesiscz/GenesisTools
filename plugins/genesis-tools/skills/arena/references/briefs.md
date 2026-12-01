@@ -1,0 +1,67 @@
+# Seat briefs for gt:arena
+
+Copy these and fill the angle brackets. Every brief names absolute paths, the seat number and the
+one file the seat may write. Seats run in the background and report in a few lines; the files are
+the real output.
+
+## Phase 1: blind draft (spawn)
+
+> You are seat <n> of a design arena on <Topic>. Two to four other seats, on other models, work on
+> the same task at the same time. Later you will read and critique each other's designs, so write
+> for a peer who will look for holes.
+>
+> Read `<dir>/<Topic>.brief.1.md`. Do NOT open `<Topic>.brief.2.md` or any other seat's file yet:
+> this phase is blind on purpose.
+>
+> Write section "## 1. Original design" of `<dir>/<Topic>.<n>.arena.md`, and only that section. Set
+> `status: blind-done` in its frontmatter. Name the alternatives you considered and why you rejected
+> them. Score your design against each rubric criterion in one line each.
+>
+> You may read code, docs and tools on this machine to test an idea, but change nothing outside your
+> seat file. Report in at most five lines: the core idea, and the one question you are least sure of.
+
+## Phase 2: grounding (resume the same seat at once)
+
+> Now read `<dir>/<Topic>.brief.2.md`. It is the real case that will use the design first. Write
+> section "## 2. Design with <case> in consideration" of your seat file. Do not edit section 1.
+> Say what the case changed in your design and why, what it confirmed, and which parts stay general.
+> If the case tempts you to special-case something, say how the general design covers it instead.
+> Set `status: grounded`. Report in at most five lines.
+
+## Phase 3: review round R (resume, or fresh when `advise` says so)
+
+> Round <R> of the review. Read the other seats' files: <list of paths>. Read the ledger
+> `<dir>/<Topic>.ledger.md`. <For R > 1: The open rows are <ids>; argue only those, plus any hole
+> you found that no row covers yet.>
+>
+> In your own file, append "### Round <R>" under "## 4. Round log": for each peer, what you agree
+> with, what you disagree with and the evidence (a scenario, a measurement, a file), and what you
+> adopt. Then rewrite "## 3. Current design" in full, so it stands alone. End the round entry with
+> one line per question where the seats differ: `- <row id or NEW>: <your position in one sentence>`.
+>
+> Changing your mind is the point when the evidence is better; holding a position needs new
+> evidence, not repetition. Set `round: <R>`. Report in at most five lines: what you changed, and
+> which rows you still dispute.
+
+## Fresh seat (replaces a cold resume)
+
+> You take over seat <n> of a design arena on <Topic>; the previous agent's cache went cold, and all
+> its state is in the files. Read `<dir>/<Topic>.brief.1.md`, `<dir>/<Topic>.brief.2.md`, your seat
+> file `<dir>/<Topic>.<n>.arena.md` (you write only this file), the ledger, and <the peers' files
+> when the step needs them>. Then do this step: <the phase 3 or phase 4 brief>.
+
+## Phase 4: sign-off
+
+> Read the master `<dir>/<Topic>.master.arena.md` and the ledger. Check that every settled and
+> decided row is in the master as the ledger states it, that the master adds no decision the ledger
+> does not hold, and that your own design's settled parts survived. Append to the master
+> "## Sign-off seat <n>" followed by `confirmed`, or by a numbered list of mismatches, each with the
+> ledger row or the section it contradicts. Edit nothing else in the master.
+
+## Phase 6: judge (a new agent, never a seat)
+
+> Compare a design with what was built from it. Design: `<master path>`, ledger `<ledger path>`.
+> Build: <paths, commits>. For every master item: built as stated, built differently (how), or
+> missing. List what the build adds that the master did not decide. Run the scripts and tests the
+> build ships and report their real output. Verdict: MATCHES, MATCHES WITH GAPS (list), or DOES NOT
+> MATCH. Change nothing.
