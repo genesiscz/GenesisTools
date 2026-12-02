@@ -22,10 +22,10 @@ import { type BazarDb, bazarDbPath, immediate, openBazarDb, type Sql } from "@ap
 import { eventsOfRun, fillClassAtEvent } from "@app/bazar/lib/store/events";
 import {
     finishRun,
+    freshCoverage,
     insertRun,
     lastCompleteReadOf,
     lastReadOf,
-    latestFinishedRun,
     setRunSnapshot,
     upsertQuery,
 } from "@app/bazar/lib/store/runs";
@@ -227,9 +227,15 @@ async function runWithContexts(
     }
 
     if (input.maxAgeMinutes !== undefined) {
-        const last = latestFinishedRun(sql);
+        // Fresh only when every source this run would read was read recently, at the depth it forces.
+        const last = freshCoverage(sql, {
+            profile: input.profile,
+            sources: activeSources({ deps, config, profileConfig, only: input.sources }).map((source) => source.id),
+            since: new Date(now().getTime() - input.maxAgeMinutes * 60_000).toISOString(),
+            ...(input.depth ? { depth: input.depth } : {}),
+        });
 
-        if (last?.finished_at && now().getTime() - Date.parse(last.finished_at) < input.maxAgeMinutes * 60_000) {
+        if (last?.finished_at) {
             log.info({ runId: last.id, finishedAt: last.finished_at }, "a run finished recently; no fetch");
             return { status: "fresh", runId: last.id, finishedAt: last.finished_at };
         }

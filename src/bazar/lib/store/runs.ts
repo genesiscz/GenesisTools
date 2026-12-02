@@ -31,6 +31,36 @@ export function latestFinishedRun(sql: Sql): RunRow | null {
     return sql.query<RunRow, Params>("SELECT * FROM runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1").get();
 }
 
+/**
+ * The newest finished run of `profile` when every one of `sources` was read by a finished run of that profile since
+ * `since` (any status: a failed or a cooldown read was tried too); with `depth: "full"` only full reads count. Null
+ * when a source was not read: a `--source` run never stands in for a run over all of them.
+ */
+export function freshCoverage(
+    sql: Sql,
+    input: { profile: string; sources: readonly string[]; since: string; depth?: "head" | "full" }
+): RunRow | null {
+    const full = input.depth === "full";
+    const rows = sql
+        .query<{ source: string; run_id: number }, Params>(
+            `SELECT r.source, MAX(r.run_id) AS run_id FROM reads r JOIN runs u ON u.id = r.run_id
+             WHERE u.finished_at IS NOT NULL AND u.finished_at >= ? AND u.profile = ?${full ? " AND r.depth = 'full'" : ""}
+             GROUP BY r.source`
+        )
+        .all(input.since, input.profile);
+    const read = new Map(rows.map((row) => [row.source, row.run_id]));
+
+    if (input.sources.length === 0 || !input.sources.every((source) => read.has(source))) {
+        return null;
+    }
+
+    return sql
+        .query<RunRow, Params>(
+            "SELECT * FROM runs WHERE finished_at IS NOT NULL AND profile = ? ORDER BY id DESC LIMIT 1"
+        )
+        .get(input.profile);
+}
+
 /** The run a verdict-time event belongs to: the newest finished run, else the newest run of any kind. */
 export function runForOutOfRunEvent(sql: Sql): number | null {
     const finished = latestFinishedRun(sql);
