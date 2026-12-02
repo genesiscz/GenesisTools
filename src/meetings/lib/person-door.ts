@@ -75,6 +75,8 @@ export interface VoiceSampleAsk {
     person: string;
     /** The physical source channel of a legacy enrolment (`voices enroll`). */
     channel?: 0 | 1;
+    /** The source track that is that channel (`source-mic` or `source-call`): Play and the fallback play it. */
+    track?: "source-mic" | "source-call";
     /** What saves the sample; an agent runs it again after the user confirmed in the window. */
     rerun: string;
 }
@@ -93,7 +95,7 @@ export type VoiceSampleConfirmation =
     | { confirmed: false; instructions: AgentInstructions };
 
 /** One person request per meeting, interval, person and channel: an agent's run again reads the user's answer. */
-export function voiceSampleRequestId(ask: Omit<VoiceSampleAsk, "rerun">): string {
+export function voiceSampleRequestId(ask: Omit<VoiceSampleAsk, "rerun" | "track">): string {
     return `voice-sample:${sha256Json([ask.record.id, ask.fromSec, ask.toSec, ask.person.trim(), ask.channel ?? null])}`;
 }
 
@@ -111,8 +113,9 @@ export function userConfirmedVoiceSample(
 }
 
 /** The command that plays the interval, so the user hears it before confirming. */
-export function voiceSamplePlayCommand(ask: Pick<VoiceSampleAsk, "record" | "fromSec" | "toSec">): string {
-    return `${TOOL} play ${shellWord(ask.record.id)} --at ${formatClock(ask.fromSec)} --to ${formatClock(Math.ceil(ask.toSec))}`;
+export function voiceSamplePlayCommand(ask: Pick<VoiceSampleAsk, "record" | "fromSec" | "toSec" | "track">): string {
+    const track = ask.track ? ` --track ${ask.track}` : "";
+    return `${TOOL} play ${shellWord(ask.record.id)} --at ${formatClock(ask.fromSec)} --to ${formatClock(Math.ceil(ask.toSec))}${track}`;
 }
 
 /** The words on the window's answering buttons. */
@@ -147,6 +150,8 @@ function voiceSampleRequest(
                 meeting: ask.record.id,
                 fromSec: ask.fromSec,
                 toSec: ask.toSec,
+                // The channel being saved, so the user hears the voice the sample will hold, not the mix.
+                ...(ask.track ? { track: ask.track } : {}),
             },
         ],
         buttons: { confirm: CONFIRM_SAMPLE, decline: NOT_NOW },

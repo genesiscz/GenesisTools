@@ -900,14 +900,29 @@ export function relayedActor(options: {
         );
     }
 
-    const rows = new Set((request.rows ?? []).map((row) => row.id));
-    const picked = new Set(request.picked ?? rows);
+    // Only a relay window this code rendered counts: another request could carry the row id with other words.
+    if (!request.id.startsWith("relayed:")) {
+        throw new Error(`Request ${request.id} is not a relay confirmation, so it cannot name the user.`);
+    }
+
+    const stored = new Map((request.rows ?? []).map((row) => [row.id, row]));
+    const picked = new Set(request.picked ?? stored.keys());
+    const quote = relayedQuote(earlier)?.slice(0, 2000);
+    const decided = earlier.action.kind === "answer" ? ` · ${earlier.action.answer}` : null;
 
     for (const item of items) {
         const id = relayedRowId(meeting, item, earlier.token);
+        const row = stored.get(id);
 
-        if (!rows.has(id) || !picked.has(id)) {
+        if (!row || !picked.has(id)) {
             throw new Error(`The user did not confirm ${item} in request ${request.id}.`);
+        }
+
+        // The row the user ticked must show the relayed words and answer, as `requestRow` renders them.
+        const shownAnswer = decided === null || row.title.length >= 200 || row.title.endsWith(decided);
+
+        if (row.quote !== quote || !shownAnswer) {
+            throw new Error(`Request ${request.id} did not show the relayed decision of ${item} to the user.`);
         }
     }
 

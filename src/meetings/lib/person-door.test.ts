@@ -177,6 +177,19 @@ describe("an agent's voice sample asks the user to confirm it (D443)", () => {
         expect(instructions?.text).toContain(sample.rerun);
     });
 
+    test("a sample of one channel plays that channel's source track, in the window and in the fallback command", async () => {
+        const onCall: VoiceSampleAsk = { ...sample, channel: 1, track: "source-call" };
+        const gt = door({ status: "done", reason: null });
+        await confirmVoiceSample({ actor: agent, confirmed: true, ask: () => onCall, gt });
+        const posted = gt.person.confirm.mock.calls[0]?.[0];
+        const refused = await confirmVoiceSample({ actor: agent, confirmed: false, ask: () => onCall, gt });
+
+        expect(posted?.actions?.[0]).toMatchObject({ kind: "play-meeting", track: "source-call" });
+        expect(refused.confirmed ? "" : refused.instructions.text).toContain("--track source-call");
+        // The track names the same channel, so it is no part of the request's identity.
+        expect(voiceSampleRequestId(onCall)).toBe(voiceSampleRequestId({ ...sample, channel: 1 }));
+    });
+
     test("the user's confirmation in the window saves, named by its request and how the user answered", async () => {
         const gt = door({ status: "done", reason: null, via: "app-window", method: "click" });
         const result = await confirmVoiceSample({ actor: agent, confirmed: true, ask, gt });
