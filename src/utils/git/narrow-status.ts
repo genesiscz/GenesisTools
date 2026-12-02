@@ -178,6 +178,9 @@ export function admitWorktree(
 ): { admission: NarrowAdmission | null; status: GitRead<StatusSummary> } {
     const before = indexHash(facts.gitDir);
     const status = readHookStatus(root);
+    // A gitlink can sit in the index with no .gitmodules (an embedded repo added by `git add`), and a clean one is in
+    // no status entry. Read inside the hash window, so a racing writer discards this admission too.
+    const staged = runGitSync(root, ["ls-files", "--stage", "-z"]);
     const after = indexHash(facts.gitDir);
     const head = status.ok ? (status.value.branch?.oid ?? facts.head) : facts.head;
     const refuse = (refusal: NarrowRefusal): NarrowAdmission => ({
@@ -205,7 +208,14 @@ export function admitWorktree(
         return { admission: null, status };
     }
 
-    const refusal = layoutRefusal(root, facts.gitDir) ?? entryRefusal(status.value.entries);
+    if (!staged.ok) {
+        return { admission: refuse("git-failed"), status };
+    }
+
+    const refusal =
+        layoutRefusal(root, facts.gitDir) ??
+        entryRefusal(status.value.entries) ??
+        (staged.value.split("\0").some((entry) => entry.startsWith("160000 ")) ? "gitlink" : null);
 
     if (refusal) {
         return { admission: refuse(refusal), status };
