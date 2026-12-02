@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { appliedLine, itemWhat } from "@app/meetings/lib/item-text";
 import { agentInstructionsResult } from "@genesiscz/utils/ai/agent-instructions";
 import { isInteractive } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { createQuietSpinner } from "@genesiscz/utils/cli/quiet-spinner";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -49,16 +50,7 @@ import { missingProjectWarning, projectRequired, resolveProject } from "../lib/p
 import { questionLabel, questionWarnings } from "../lib/questions";
 import { type ReviewRow, type RowPart, reviewRow } from "../lib/review-rows";
 import { withMeetingsClient } from "../lib/service/client";
-import {
-    errorText,
-    fail,
-    formatFlag,
-    hintIfSeatsUnset,
-    listingFormat,
-    resolveEnum,
-    TOOL,
-    unknownMeetingText,
-} from "../lib/shared";
+import { errorText, fail, formatFlag, hintIfSeatsUnset, listingFormat, TOOL, unknownMeetingText } from "../lib/shared";
 import { linkedSource, localMeetingTranscript, meetingTranscript } from "../lib/sources";
 import { printSpeakerStats } from "../lib/speakers-view";
 import { isSuggestRule, SUGGEST_RULES } from "../lib/suggest";
@@ -285,8 +277,9 @@ async function suggest(
     const wordCheckChoice =
         opts.wordCheck === undefined
             ? undefined
-            : await resolveEnum({
-                  value: opts.wordCheck,
+            : await pickEnumFlag({
+                  tool: TOOL,
+                  given: opts.wordCheck,
                   values: WORD_CHECKS,
                   flag: "--word-check",
                   subcommand: ["suggest"],
@@ -321,7 +314,7 @@ async function suggest(
             rules,
             attendance: opts.attendance,
             attendanceId: opts.attendanceId,
-            wordCheck: wordCheckChoice,
+            wordCheck: wordCheckChoice ?? undefined,
             actor: callerActor(),
             onProgress: quiet
                 ? undefined
@@ -402,7 +395,13 @@ async function items(
     const status =
         opts.status === undefined
             ? undefined
-            : await resolveEnum({ value: opts.status, values: ITEM_STATUSES, flag: "--status", subcommand: ["items"] });
+            : await pickEnumFlag({
+                  tool: TOOL,
+                  given: opts.status,
+                  values: ITEM_STATUSES,
+                  flag: "--status",
+                  subcommand: ["items"],
+              });
 
     if (opts.status !== undefined && !status) {
         return;
@@ -411,7 +410,13 @@ async function items(
     const kind =
         opts.kind === undefined
             ? undefined
-            : await resolveEnum({ value: opts.kind, values: FINDING_KINDS, flag: "--kind", subcommand: ["items"] });
+            : await pickEnumFlag({
+                  tool: TOOL,
+                  given: opts.kind,
+                  values: FINDING_KINDS,
+                  flag: "--kind",
+                  subcommand: ["items"],
+              });
 
     if (opts.kind !== undefined && !kind) {
         return;
@@ -513,13 +518,19 @@ async function addItems(ref: string, own: AddOptions, command: Command): Promise
     const kind =
         given === undefined
             ? undefined
-            : await resolveEnum({ value: given, values: FINDING_KINDS, flag: "--kind", subcommand: ["items", "add"] });
+            : await pickEnumFlag({
+                  tool: TOOL,
+                  given: given,
+                  values: FINDING_KINDS,
+                  flag: "--kind",
+                  subcommand: ["items", "add"],
+              });
 
     if (given !== undefined && !kind) {
         return;
     }
 
-    const opts: AddOptions = { ...own, kind };
+    const opts: AddOptions = { ...own, kind: kind ?? undefined };
     const store = new MeetingStore();
     const record = requireMeeting(store, ref);
 
@@ -665,7 +676,13 @@ async function decide(
     const kind =
         opts.kind === undefined
             ? undefined
-            : await resolveEnum({ value: opts.kind, values: FINDING_KINDS, flag: "--kind", subcommand: ["reject"] });
+            : await pickEnumFlag({
+                  tool: TOOL,
+                  given: opts.kind,
+                  values: FINDING_KINDS,
+                  flag: "--kind",
+                  subcommand: ["reject"],
+              });
 
     if (opts.kind !== undefined && !kind) {
         return;
@@ -681,7 +698,7 @@ async function decide(
     // The filter goes with the reject, so the journal checks it again under its lock: an item confirmed or changed
     // between this pick and the save keeps its newer state.
     const filter: RejectFilter | undefined =
-        status === "rejected" && (kind || opts.where) ? { kind, where: opts.where } : undefined;
+        status === "rejected" && (kind || opts.where) ? { kind: kind ?? undefined, where: opts.where } : undefined;
 
     if (filter) {
         if (ids.length > 0 || opts.minConfidence !== undefined) {
@@ -931,8 +948,9 @@ async function transcript(
         return;
     }
 
-    const format = await resolveEnum({
-        value: flag.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: flag.format,
         fallback: "md",
         values: TRANSCRIPT_FORMATS,
         flag: "--format",
@@ -1042,7 +1060,7 @@ export function registerItemCommands(program: Command): void {
             "who was in the call and when, for rule RA: a platform (teams) or its export file (teams:<file>)"
         )
         .option(
-            "--word-check <provider>",
+            "--word-check [provider]",
             `${WORD_CHECKS.join(" | ")}: tells ordinary Czech words from unknown ones for the term rules; the dictionaries download on first use (default: each language's languages.<code>.wordCheck, else ${DEFAULT_WORD_CHECK})`
         )
         .option("--json", "print the new items")

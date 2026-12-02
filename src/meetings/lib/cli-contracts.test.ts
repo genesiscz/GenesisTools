@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { agentInstructionsResult, formatAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { addGlobalVerboseOption } from "@genesiscz/utils/cli/commander";
+import { suggestEnumFlag } from "@genesiscz/utils/cli/executor";
 import { registerRequestedTrees } from "@genesiscz/utils/cli/lazy-registrars";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
@@ -54,7 +55,7 @@ import { InProcessMeetingsClient } from "./service/client";
 import { MeetingsServiceError } from "./service/handlers";
 import * as momentHandlers from "./service/moment-handlers";
 import { meetingsToolsetApi } from "./service/toolset-api";
-import { enumHint, errorJSON, errorText, fail, formatFlag } from "./shared";
+import { errorJSON, errorText, fail, formatFlag, TOOL } from "./shared";
 import * as soundModule from "./sound";
 import { appendAudioRow, meetingSound } from "./sound";
 import { cutSlice, playbackRange, playSoundSlice, slicePlaybackPlan } from "./sound-playback";
@@ -2245,9 +2246,7 @@ describe("enum refusals print a command that runs", () => {
 
     test("a flag value keeps the subcommand and the meeting", () => {
         typed("items", "m1", "--status", "bogus");
-        const hint = enumHint({
-            flag: "--status",
-            values: ["suggested", "confirmed"],
+        const hint = suggestEnumFlag(TOOL, "--status", ["suggested", "confirmed"], {
             subcommand: ["items"],
             given: "bogus",
         });
@@ -2259,9 +2258,7 @@ describe("enum refusals print a command that runs", () => {
 
     test("a two-word subcommand keeps both words", () => {
         typed("dictionary", "add", "foo", "--type", "bogus");
-        const hint = enumHint({
-            flag: "--type",
-            values: ["fix", "abbr"],
+        const hint = suggestEnumFlag(TOOL, "--type", ["fix", "abbr"], {
             subcommand: ["dictionary", "add"],
             given: "bogus",
         });
@@ -2271,9 +2268,7 @@ describe("enum refusals print a command that runs", () => {
 
     test("a positional value is replaced in place", () => {
         typed("dictionary", "expansion", "bogus", "--project", "work");
-        const hint = enumHint({
-            flag: "<mode>",
-            values: ["every", "first", "off"],
+        const hint = suggestEnumFlag(TOOL, "<mode>", ["every", "first", "off"], {
             subcommand: ["dictionary", "expansion"],
             given: "bogus",
         });

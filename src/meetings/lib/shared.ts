@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { formatMissingEnumHelp, isInteractive, suggestCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { redactCurrentRunText } from "@genesiscz/utils/cli/failures/watch";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { env } from "@genesiscz/utils/env";
@@ -13,7 +13,6 @@ import {
     type MeetingStore,
     missingMeetingText,
 } from "@genesiscz/utils/meetings/record";
-import * as p from "@genesiscz/utils/prompts/p";
 import { sharedTempRoot } from "@genesiscz/utils/rm/paths";
 import { scratchRootNames } from "@genesiscz/utils/rm/scratch-dirs";
 import { rpcErrorBody } from "@genesiscz/utils/rpc/errors";
@@ -146,9 +145,12 @@ export function locateMeeting(options: {
 
 /**
  * `--json` is the short form of `--format json`, as on every other meetings command (MC19). The `--format` value for
- * `resolveEnum`, or undefined (exit 1) when `--json` comes with another format.
+ * `pickEnumFlag`, or undefined (exit 1) when `--json` comes with another format.
  */
-export function formatFlag(opts: { format?: string | boolean; json?: boolean }): { format: unknown } | undefined {
+export function formatFlag(opts: {
+    format?: string | boolean;
+    json?: boolean;
+}): { format: string | boolean | undefined } | undefined {
     if (!opts.json) {
         return { format: opts.format };
     }
@@ -173,79 +175,21 @@ export async function listingFormat<T extends string>(options: {
     values: readonly ("table" | T)[];
     piped: T;
     subcommand: string[];
-}): Promise<"table" | T | undefined> {
+}): Promise<"table" | T | null | undefined> {
     const flag = formatFlag(options.opts);
 
     if (!flag) {
         return undefined;
     }
 
-    return resolveEnum<"table" | T>({
-        value: flag.format,
+    return pickEnumFlag<"table" | T>({
+        tool: TOOL,
+        given: flag.format,
         fallback: process.stdout.isTTY ? "table" : options.piped,
         values: options.values,
         flag: "--format",
         subcommand: options.subcommand,
     });
-}
-
-/**
- * An enumerated flag declared `--flag [value]`: a value is checked, a bare flag prompts in a
- * terminal, and anything else prints the possible values with a ready command.
- */
-export async function resolveEnum<T extends string>(options: {
-    value: unknown;
-    fallback?: T;
-    values: readonly T[];
-    flag: string;
-    subcommand: string[];
-}): Promise<T | undefined> {
-    const { value, values, flag, subcommand } = options;
-
-    if (value === undefined && options.fallback !== undefined) {
-        return options.fallback;
-    }
-
-    if (typeof value === "string" && (values as readonly string[]).includes(value)) {
-        return value as T;
-    }
-
-    if ((value === true || value === undefined) && isInteractive()) {
-        const picked = await p.select({ message: flag, options: values.map((v) => ({ value: v, label: v })) });
-
-        if (p.isCancel(picked)) {
-            process.exitCode = 1;
-            return undefined;
-        }
-
-        return picked as T;
-    }
-
-    ui.err(enumHint({ flag, values, subcommand, given: typeof value === "string" ? value : undefined }));
-    process.exitCode = 1;
-    return undefined;
-}
-
-/**
- * The refusal of an enumerated value, with a command that runs: the subcommand words stay in it (`suggestCommand`
- * strips them from argv, so they belong in the tool name), and a positional value (`<mode>`) is replaced in place.
- */
-export function enumHint(options: {
-    flag: string;
-    values: readonly string[];
-    subcommand: string[];
-    given?: string;
-}): string {
-    const { flag, values, subcommand, given } = options;
-    const example = values[0] ?? "<value>";
-    const positional = flag.startsWith("<");
-    const suggestion = suggestCommand([TOOL, ...subcommand].join(" "), {
-        subcommand,
-        remove: positional ? (given ? [given] : []) : [flag],
-        add: positional ? [example] : [flag, example],
-    });
-
-    return formatMissingEnumHelp({ flag, values, given, suggestion });
 }
 
 /** `YYYY-MM-DD-HHMM` in local time, for the name of a backup a person finds by its time. */

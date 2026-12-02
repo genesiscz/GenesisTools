@@ -1,5 +1,6 @@
 import { outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { addGlobalVerboseOption } from "@genesiscz/utils/cli/commander";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { tsvLine } from "@genesiscz/utils/format";
@@ -16,7 +17,7 @@ import { callerActor } from "../lib/decision-journal";
 import { confirmVoiceSample } from "../lib/person-door";
 import { type MeetingsParams, type MeetingsResult, voicesReject } from "../lib/service/api";
 import { withMeetingsClient } from "../lib/service/client";
-import { fail, listingFormat, resolveEnum, TOOL } from "../lib/shared";
+import { fail, listingFormat, TOOL } from "../lib/shared";
 import { playSoundSlice } from "../lib/sound-playback";
 import { addVoiceSample, applyVoices, previewVoices } from "../lib/voices";
 import { registerLegacyVoiceCommands } from "./acoustic";
@@ -661,8 +662,9 @@ export function registerVoicesCommand(program: Command): void {
         .option("--json", "print the correction receipt or refusal")
         .action((person: string, opts: VoiceOptions & { sample: string; reason?: string | boolean }) =>
             guarded(async () => {
-                const reason = await resolveEnum({
-                    value: opts.reason,
+                const reason = await pickEnumFlag({
+                    tool: TOOL,
+                    given: opts.reason ?? true,
                     values: voicesReject.params.shape.reason.options,
                     flag: "--reason",
                     subcommand: ["voices", "reject", person],

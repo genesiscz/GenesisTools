@@ -52,11 +52,10 @@ import {
     renderPrReviewMarkdown,
 } from "@app/gitlab/lib/pr-review-output";
 import { collectThreadContext, type Discussion } from "@app/gitlab/lib/review-render";
-import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
-import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
 
 const FORMATS = ["json", "md", "llm", "summary"] as const;
@@ -277,7 +276,7 @@ async function runReview(iid: string, opts: Options, cmd: Command): Promise<void
     // `--format` with no value asks, as it does in give mode, instead of falling back to the configured format.
     const receiveFormat =
         opts.format === true
-            ? await pickEnum({ values: FETCH_FORMATS, value: true, flag: "--format", mode: "--receive" })
+            ? await pickEnumFlag({ ...reviewFlag("--receive"), flag: "--format", given: true, values: FETCH_FORMATS })
             : null;
 
     if (opts.format === true && !receiveFormat) {
@@ -315,37 +314,9 @@ async function withStoredRefs(api: ProjectApi, key: FactsKey, facts: PrReviewFac
     return withIds;
 }
 
-async function pickEnum<T extends string>(options: {
-    values: readonly T[];
-    value: string | true;
-    flag: string;
-    mode: "--give" | "--receive";
-}): Promise<T | null> {
-    const { values, value, flag } = options;
-    const match = values.find((candidate) => candidate === value);
-
-    if (match) {
-        return match;
-    }
-
-    if (value === true && isInteractive()) {
-        const picked = await p.select({
-            message: flag,
-            options: values.map((v) => ({ value: v, label: v })),
-            cancel: "back",
-        });
-
-        return p.isCancel(picked) ? null : (values.find((v) => v === picked) ?? null);
-    }
-
-    out.log.error(
-        suggestEnumFlag(toolCommand("gitlab pr"), flag, values, {
-            subcommand: ["<iid>", "review", options.mode],
-            given: typeof value === "string" ? value : undefined,
-        })
-    );
-
-    return null;
+/** Where an enumerated flag of `gitlab pr <iid> review` sits, for the command its refusal prints. */
+function reviewFlag(mode: "--give" | "--receive") {
+    return { tool: toolCommand("gitlab pr"), subcommand: ["<iid>", "review", mode] };
 }
 
 async function pickFormat(opts: Options, door: ReviewDoor): Promise<Format | null> {
@@ -366,7 +337,10 @@ async function pickFormat(opts: Options, door: ReviewDoor): Promise<Format | nul
         return door.format;
     }
 
-    return pickEnum({ values: FORMATS, value: value ?? true, flag: "--format", mode: "--give" });
+    return (
+        (await pickEnumFlag({ ...reviewFlag("--give"), flag: "--format", given: value ?? true, values: FORMATS })) ??
+        null
+    );
 }
 
 /** The checkout at `cwd`, or null outside a git repository. */
@@ -459,11 +433,11 @@ async function runPrReview(mrIid: string, opts: Options, door: ReviewDoor): Prom
     const impactSource =
         opts.impactSource === undefined
             ? (await loadConfig()).review.impactSource
-            : await pickEnum({
-                  values: IMPACT_SOURCES,
-                  value: opts.impactSource,
+            : await pickEnumFlag({
+                  ...reviewFlag("--give"),
                   flag: "--impact-source",
-                  mode: "--give",
+                  given: opts.impactSource,
+                  values: IMPACT_SOURCES,
               });
 
     if (!format || !impactSource) {

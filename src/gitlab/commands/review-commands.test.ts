@@ -1579,6 +1579,8 @@ describe("pr <iid> review --give: the command line", () => {
     test("a wrong flag stops before any GitLab request: two outputs, an unknown --format, a --receive flag, a bad number, --repo with --cwd", async () => {
         const fake = giveFake(98);
         const errors = spyOn(out.log, "error").mockImplementation(() => undefined);
+        // The refusal of an enumerated value is pickEnumFlag's, on stderr through out.printlnErr.
+        const refused = spyOn(out, "printlnErr").mockImplementation(() => undefined);
 
         try {
             const both = await runGitlab(fake, "pr", "98", "review", "--give", "--md", "--llm", ...TARGET);
@@ -1592,9 +1594,10 @@ describe("pr <iid> review --give: the command line", () => {
 
             expect(unknown.stdout).toBe("");
             expect(process.exitCode).toBe(1);
-            expect(String(errors.mock.calls.at(-1)?.[0])).toContain("json, md, llm, summary");
+            expect(String(refused.mock.calls.at(-1)?.[0])).toContain("json, md, llm, summary");
         } finally {
             errors.mockRestore();
+            refused.mockRestore();
         }
 
         await expect(runGitlab(fake, "pr", "98", "review", "--give", "--no-anchors", ...TARGET)).rejects.toThrow(

@@ -1,13 +1,14 @@
 import { NativeControlDriver, parseSeeDepth } from "@app/control/lib/decision/native";
 import { selectedProvider } from "@genesiscz/utils/ai/evaluation/cli";
 import { createEvaluator } from "@genesiscz/utils/ai/evaluation/service";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { createWriter } from "../lib/browser/writer";
-import { failPlain, parseEnum, printResult, withSigint } from "../lib/cli-output";
+import { failPlain, printResult, withSigint } from "../lib/cli-output";
 import { createAutoSurface } from "../lib/loop/auto";
 import { createAxSurface } from "../lib/loop/ax";
 import { createBrowserSurface } from "../lib/loop/browser";
@@ -86,7 +87,7 @@ export function registerLoop(program: Command): void {
         });
 }
 
-function resolveSurface(options: LoopOptions): Surface | undefined {
+async function resolveSurface(options: LoopOptions): Promise<Surface | null | undefined> {
     const requested = typeof options.surface === "string" ? options.surface : undefined;
     const kind = requested ?? (options.browser ? "browser" : options.app ? "ax" : undefined);
     if (kind === undefined) {
@@ -95,11 +96,17 @@ function resolveSurface(options: LoopOptions): Surface | undefined {
         return undefined;
     }
 
-    return parseEnum(kind, SURFACES, "--surface", toolCommand("jev loop"));
+    return pickEnumFlag({
+        tool: toolCommand("jev", "loop"),
+        subcommand: ["loop"],
+        flag: "--surface",
+        given: kind,
+        values: SURFACES,
+    });
 }
 
 async function runLoop(program: Command, options: LoopOptions): Promise<void> {
-    const surfaceKind = resolveSurface(options);
+    const surfaceKind = await resolveSurface(options);
     if (!surfaceKind) {
         return;
     }

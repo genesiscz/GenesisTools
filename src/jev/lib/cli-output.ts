@@ -1,4 +1,3 @@
-import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { logger, out } from "@genesiscz/utils/logger";
@@ -37,19 +36,4 @@ export function failPlain(error: unknown, context?: Record<string, unknown>): vo
  */
 export async function withSigint<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
     return withInterrupt(fn, { onInterrupt: () => logger.info("SIGINT received; aborting the jev command") });
-}
-
-export function parseEnum<T extends readonly string[]>(
-    value: string | boolean | undefined,
-    values: T,
-    flag: string,
-    command: string
-): T[number] | undefined {
-    if (typeof value === "string" && (values as readonly string[]).includes(value)) {
-        return value;
-    }
-
-    ui.err(suggestEnumFlag(command, flag, [...values]));
-    process.exitCode = 1;
-    return undefined;
 }

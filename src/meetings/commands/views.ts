@@ -1,3 +1,4 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { formatBytes } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -10,7 +11,7 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import { exportMeeting } from "../lib/export";
 import type { MeetingBadges } from "../lib/overview";
-import { fail, resolveEnum, unknownMeetingText } from "../lib/shared";
+import { fail, TOOL, unknownMeetingText } from "../lib/shared";
 import { isWindowTab, openMeetingsWindow, WINDOW_TABS } from "../lib/window";
 import { overviewRead, windowJson } from "../lib/window-reads";
 
@@ -70,8 +71,9 @@ async function exportCommand(
     const ifEdited =
         opts.ifEdited === undefined
             ? undefined
-            : await resolveEnum({
-                  value: opts.ifEdited,
+            : await pickEnumFlag({
+                  tool: TOOL,
+                  given: opts.ifEdited,
                   values: EXPORT_IF_EDITED,
                   flag: "--if-edited",
                   subcommand: ["export"],

@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -21,7 +22,7 @@ import { writeGuarded } from "../lib/output";
 import { type RenderOptions, renderMarkdown, renderSrt, renderText, renderVtt, showMarkdown } from "../lib/render";
 import { loadMeeting, resolveMeetingRef } from "../lib/source";
 import type { Meeting, MeetingSummary, SourceChoice, SourceName } from "../lib/types";
-import { errorText, fail, parseSource, reportSource, resolveEnum, TOOL } from "./shared";
+import { errorText, fail, parseSource, reportSource, TOOL } from "./shared";
 
 const LIST_FORMATS = ["table", "json"] as const;
 const SHOW_FORMATS = ["md", "json", "txt"] as const;
@@ -71,8 +72,9 @@ function printMeetings(rows: MeetingSummary[], source: SourceName): void {
 
 async function listMeetings(query: string | undefined, opts: Record<string, unknown>): Promise<void> {
     const source = parseSource(opts.source, ["meetings", "list"]);
-    const format = await resolveEnum({
-        value: opts.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.format,
         fallback: "table",
         values: LIST_FORMATS,
         flag: "--format",
@@ -175,8 +177,9 @@ function deliver(content: string, opts: { output?: string; confirm?: boolean; ke
 
 async function transcript(ref: string, opts: TranscriptOpts): Promise<void> {
     const subcommand = ["meetings", "transcript"];
-    const format = await resolveEnum({
-        value: opts.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.format,
         fallback: "md",
         values: TRANSCRIPT_FORMATS,
         flag: "--format",
@@ -248,8 +251,9 @@ async function speakers(ref: string, opts: { source?: string }): Promise<void> {
 
 async function show(ref: string, opts: Record<string, unknown>): Promise<void> {
     const subcommand = ["meetings", "show"];
-    const format = await resolveEnum({
-        value: opts.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.format,
         fallback: "md",
         values: SHOW_FORMATS,
         flag: "--format",
@@ -406,8 +410,9 @@ async function importMeeting(folder: string, opts: { force?: boolean; json?: boo
 }
 
 async function series(ref: string, opts: Record<string, unknown>): Promise<void> {
-    const format = await resolveEnum({
-        value: opts.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.format,
         fallback: "table",
         values: LIST_FORMATS,
         flag: "--format",

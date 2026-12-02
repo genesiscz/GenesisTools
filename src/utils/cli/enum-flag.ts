@@ -7,7 +7,8 @@ interface EnumFlagInput<T extends string> {
     tool: string;
     subcommand: string[];
     flag: string;
-    given: string | boolean | undefined;
+    /** The commander value: a string, true for a bare flag, undefined or false when absent; anything else is refused. */
+    given: unknown;
     values: readonly T[];
     /** A narrower check than membership in `values`; membership when omitted. */
     accepts?: (value: string) => value is T;

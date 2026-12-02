@@ -1,8 +1,9 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { localTime } from "@genesiscz/utils/transcribe/render";
 import type { Command } from "commander";
-import { fail, resolveEnum } from "../lib/shared";
+import { fail, TOOL } from "../lib/shared";
 import { watchOnce } from "../lib/watch";
 import { recordingAutostart, runWatcher } from "../lib/watcher";
 
@@ -26,8 +27,9 @@ async function watch(opts: { once?: boolean }): Promise<void> {
 const MODES = ["on", "off", "status"] as const;
 
 async function autostart(mode: string | undefined): Promise<void> {
-    const picked = await resolveEnum({
-        value: mode,
+    const picked = await pickEnumFlag({
+        tool: TOOL,
+        given: mode,
         fallback: "status",
         values: MODES,
         flag: "<mode>",

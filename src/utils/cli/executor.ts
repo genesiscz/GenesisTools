@@ -424,7 +424,8 @@ export function formatMissingEnumHelp(opts: {
 }
 
 /**
- * `formatMissingEnumHelp` plus a `suggestCommand` line that fills the first possible value.
+ * `formatMissingEnumHelp` plus a `suggestCommand` line that fills the first possible value. A positional (`flag`
+ * is `<mode>`) is replaced in place: the given value leaves the command and the example takes its place.
  */
 export function suggestEnumFlag(
     toolName: string,
@@ -433,13 +434,15 @@ export function suggestEnumFlag(
     modifications?: { subcommand?: string[]; given?: string }
 ): string {
     const example = values[0] ?? "<value>";
+    const given = modifications?.given;
+    const positional = flag.startsWith("<");
     return formatMissingEnumHelp({
         flag,
         values,
-        given: modifications?.given,
+        given,
         suggestion: suggestCommand(toolName, {
-            remove: [flag],
-            add: [flag, example],
+            remove: positional ? (given ? [given] : []) : [flag],
+            add: positional ? [example] : [flag, example],
             subcommand: modifications?.subcommand,
         }),
     });

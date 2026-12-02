@@ -1,3 +1,4 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -8,7 +9,7 @@ import pc from "picocolors";
 import { listLocalCalendar, localAvailable } from "../lib/local";
 import { listMcpUpcoming, searchMcpCalendar } from "../lib/mcp";
 import type { CalendarEvent, SourceName } from "../lib/types";
-import { errorText, fail, parseSource, reportSource, resolveEnum } from "./shared";
+import { errorText, fail, parseSource, reportSource, TOOL } from "./shared";
 
 const FORMATS = ["table", "json"] as const;
 const HOUR_MS = 3_600_000;
@@ -44,8 +45,9 @@ async function load(
     remote: () => Promise<CalendarEvent[]>
 ): Promise<void> {
     const source = parseSource(opts.source, subcommand);
-    const format = await resolveEnum({
-        value: opts.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.format,
         fallback: "table",
         values: FORMATS,
         flag: "--format",

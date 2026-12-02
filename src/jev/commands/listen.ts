@@ -17,6 +17,7 @@ import {
     STT_PROVIDER_IDS,
 } from "@genesiscz/utils/ai/stt";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -24,7 +25,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { openVoiceCapsule } from "@genesiscz/utils/macos/voice-capsule";
 import { profiler } from "@genesiscz/utils/profile";
 import type { Command } from "commander";
-import { failPlain, parseEnum, printResult, withSigint } from "../lib/cli-output";
+import { failPlain, printResult, withSigint } from "../lib/cli-output";
 import { pumpAudio, resolveCapsule, showOnCapsule } from "../lib/listen/audio";
 import { createBrowserListenSurface } from "../lib/listen/browser-surface";
 import { actOnSurface } from "../lib/listen/dispatch";
@@ -150,8 +151,22 @@ async function runListen(program: Command, options: ListenOptions): Promise<void
     const provider = parseSttProvider(
         providerRaw ?? (options.transcript ? "fixture" : isInteractive() ? (saved.stt ?? "deepgram") : "")
     );
-    const wakeMode = parseEnum(options.wakeMode, WAKE_MODES, "--wake-mode", toolCommand("jev listen"));
-    const surface = parseEnum(options.surface ?? "ax", SURFACES, "--surface", toolCommand("jev listen"));
+    const enumFlag = { tool: toolCommand("jev", "listen"), subcommand: ["listen"] };
+    const wakeMode = await pickEnumFlag({
+        ...enumFlag,
+        flag: "--wake-mode",
+        given: options.wakeMode ?? true,
+        values: WAKE_MODES,
+    });
+    const surface = wakeMode
+        ? await pickEnumFlag({
+              ...enumFlag,
+              flag: "--surface",
+              given: options.surface,
+              values: SURFACES,
+              fallback: "ax",
+          })
+        : null;
     if (!wakeMode || !surface) {
         return;
     }
@@ -175,7 +190,13 @@ async function runListen(program: Command, options: ListenOptions): Promise<void
         return;
     }
 
-    const scope = parseEnum(options.scope ?? saved.scope ?? "auto", SCOPES, "--scope", toolCommand("jev listen"));
+    const scope = await pickEnumFlag({
+        ...enumFlag,
+        flag: "--scope",
+        given: options.scope ?? saved.scope,
+        values: SCOPES,
+        fallback: "auto",
+    });
     if (!scope) {
         return;
     }

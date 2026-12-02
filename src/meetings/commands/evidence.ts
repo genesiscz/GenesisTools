@@ -1,3 +1,4 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
@@ -27,7 +28,7 @@ import {
     screenRecordFacts,
     screenRecordLine,
 } from "../lib/screen-leads";
-import { fail, formatFlag, resolveEnum, unknownMeetingText } from "../lib/shared";
+import { fail, formatFlag, TOOL, unknownMeetingText } from "../lib/shared";
 import { meetingVoices } from "../lib/voice";
 import { voiceReadiness } from "../lib/voice-readiness";
 import { DEFAULT_WORD_CHECK, WORD_CHECKS } from "../lib/word-check";
@@ -68,8 +69,9 @@ async function evidence(
         return;
     }
 
-    const format = await resolveEnum({
-        value: flag.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: flag.format,
         fallback: "table",
         values: FORMATS,
         flag: "--format",
@@ -166,8 +168,9 @@ async function evidence(
             const choice =
                 opts.wordCheck === undefined
                     ? undefined
-                    : await resolveEnum({
-                          value: opts.wordCheck,
+                    : await pickEnumFlag({
+                          tool: TOOL,
+                          given: opts.wordCheck,
                           values: WORD_CHECKS,
                           flag: "--word-check",
                           subcommand: ["evidence"],
@@ -445,7 +448,7 @@ export function registerEvidenceCommand(program: Command): void {
             "the facts per line as JSON, with no rule or confidence: who, channel, platform, present, terms, summary"
         )
         .option(
-            "--word-check <provider>",
+            "--word-check [provider]",
             `--raw: ${WORD_CHECKS.join(" | ")} for the term part (default: each language's languages.<code>.wordCheck, else ${DEFAULT_WORD_CHECK})`
         )
         .option(

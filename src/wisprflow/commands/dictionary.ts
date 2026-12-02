@@ -1,3 +1,4 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -6,13 +7,14 @@ import { createBoxTable, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { dictionaryRows, localAvailable } from "../lib/local";
-import { errorText, fail, resolveEnum } from "./shared";
+import { errorText, fail, TOOL } from "./shared";
 
 const FORMATS = ["table", "json"] as const;
 
 async function list(opts: { format?: string | boolean; snippets?: boolean }): Promise<void> {
-    const format = await resolveEnum({
-        value: opts.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.format,
         fallback: "table",
         values: FORMATS,
         flag: "--format",

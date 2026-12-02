@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { agentInstructionsResult } from "@genesiscz/utils/ai/agent-instructions";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -70,7 +71,7 @@ import {
 } from "../lib/questions";
 import { speakerAnswerScores } from "../lib/review-rows";
 import { openMeetingsClient } from "../lib/service/client";
-import { fail, resolveEnum, TOOL, unknownMeetingText } from "../lib/shared";
+import { fail, TOOL, unknownMeetingText } from "../lib/shared";
 import { printRelayed, runConfirmRelayed } from "./relayed";
 
 const PAD_CHOICES = [5, 10] as const;
@@ -972,8 +973,9 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
         const learn =
             opts.learn === undefined
                 ? undefined
-                : await resolveEnum({
-                      value: opts.learn,
+                : await pickEnumFlag({
+                      tool: TOOL,
+                      given: opts.learn,
                       values: LEARN_MODES,
                       flag: "--learn",
                       subcommand: ["listen"],

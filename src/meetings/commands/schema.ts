@@ -1,12 +1,14 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { MEETING_OUTPUT_NAMES, outputSchemaText, SCHEMA_FORMATS } from "../lib/output-types";
-import { fail, resolveEnum } from "../lib/shared";
+import { fail, TOOL } from "../lib/shared";
 
 async function schema(name: string | undefined, opts: { format?: string | boolean }): Promise<void> {
     try {
-        const format = await resolveEnum({
-            value: opts.format,
+        const format = await pickEnumFlag({
+            tool: TOOL,
+            given: opts.format,
             fallback: "ts",
             values: SCHEMA_FORMATS,
             flag: "--format",
@@ -22,8 +24,9 @@ async function schema(name: string | undefined, opts: { format?: string | boolea
             return;
         }
 
-        const output = await resolveEnum({
-            value: name,
+        const output = await pickEnumFlag({
+            tool: TOOL,
+            given: name ?? true,
             values: MEETING_OUTPUT_NAMES,
             flag: "<output>",
             subcommand: ["schema"],

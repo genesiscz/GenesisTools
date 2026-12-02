@@ -1,3 +1,4 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -11,7 +12,7 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import { suggestDictionary } from "../lib/dictionary-suggest";
 import { withMeetingsClient } from "../lib/service/client";
-import { fail, resolveEnum, TOOL } from "../lib/shared";
+import { fail, TOOL } from "../lib/shared";
 import { isMeetingSourceId, meetingSource } from "../lib/sources";
 import { windowJson } from "../lib/window-reads";
 
@@ -67,8 +68,9 @@ async function add(
         ifAbsent?: boolean;
     }
 ): Promise<void> {
-    const type = await resolveEnum({
-        value: opts.type,
+    const type = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.type ?? true,
         values: ENTRY_TYPES,
         flag: "--type",
         subcommand: ["dictionary", "add"],
@@ -153,8 +155,9 @@ async function expansion(mode: string | undefined, opts: { project?: string }): 
         return;
     }
 
-    const picked = await resolveEnum({
-        value: mode,
+    const picked = await pickEnumFlag({
+        tool: TOOL,
+        given: mode ?? true,
         values: ABBR_EXPANSIONS,
         flag: "<mode>",
         subcommand: ["dictionary", "expansion"],

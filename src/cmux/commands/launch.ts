@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { AiConfigStore, defaultAccountName } from "@genesiscz/utils/ai/config/AiConfigStore";
-import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { focusedPlace, launchTarget, openCommandAt } from "@genesiscz/utils/cmux/open-command";
 import { logger, out } from "@genesiscz/utils/logger";
-import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
 import { buildCmuxCommand, type ClaudeLaunch } from "../lib/launchers/claudeLauncher";
 
@@ -68,18 +67,23 @@ export function registerLaunchCommand(program: Command): void {
             try {
                 // Only claude has a launcher so far (src/cmux/lib/launchers/claudeLauncher.ts).
                 assertLauncherExists(options.agent);
-                const agent = await pickEnum({
+                const enumFlag = { tool: toolCommand("cmux", "launch"), subcommand: ["launch"] };
+                const agent = await pickEnumFlag({
+                    ...enumFlag,
                     flag: "--agent",
-                    raw: options.agent,
+                    given: blankIsAbsent(options.agent),
                     values: AGENTS,
                     fallback: "claude",
                 });
-                const surface = await pickEnum({
-                    flag: "--surface",
-                    raw: options.surface,
-                    values: SURFACES,
-                    fallback: "new",
-                });
+                const surface = agent
+                    ? await pickEnumFlag({
+                          ...enumFlag,
+                          flag: "--surface",
+                          given: blankIsAbsent(options.surface),
+                          values: SURFACES,
+                          fallback: "new",
+                      })
+                    : null;
 
                 if (!agent || !surface) {
                     return;
@@ -177,49 +181,7 @@ async function defaultClaudeAccount(): Promise<string> {
     return account;
 }
 
-/**
- * A closed-set flag. Omitted or empty is the default: a link whose `{surface}` placeholder was not
- * filled passes `--surface ""`. A bare flag or an unknown value opens a picker on a TTY; otherwise it
- * prints the values with a filled command and fails. Null means stop (cancelled or reported).
- */
-async function pickEnum<T extends string>({
-    flag,
-    raw,
-    values,
-    fallback,
-}: {
-    flag: string;
-    raw: string | true | undefined;
-    values: readonly T[];
-    fallback: T;
-}): Promise<T | null> {
-    const given = typeof raw === "string" ? raw.trim() : raw;
-
-    if (given === undefined || given === "") {
-        return fallback;
-    }
-
-    const known = values.find((value) => value === given);
-
-    if (known) {
-        return known;
-    }
-
-    if (isInteractive()) {
-        const picked = await p.select<string>({
-            message: `Pick ${flag}`,
-            options: values.map((value): { value: string; label: string } => ({ value, label: value })),
-            cancel: "back",
-        });
-        return p.isCancel(picked) ? null : (values.find((value) => value === picked) ?? null);
-    }
-
-    out.error(
-        suggestEnumFlag("tools cmux launch", flag, values, {
-            subcommand: ["launch"],
-            given: typeof given === "string" ? given : undefined,
-        })
-    );
-    process.exitCode = 1;
-    return null;
+/** A link whose `{surface}` placeholder was not filled passes `--surface ""`: empty is the default, as omitted is. */
+function blankIsAbsent(raw: string | true | undefined): string | true | undefined {
+    return typeof raw === "string" && raw.trim() === "" ? undefined : raw;
 }

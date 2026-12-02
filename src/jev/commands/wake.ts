@@ -6,11 +6,12 @@ import {
     STT_PROVIDER_IDS,
 } from "@genesiscz/utils/ai/stt";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { logger } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
-import { failPlain, parseEnum, printResult } from "../lib/cli-output";
+import { failPlain, printResult } from "../lib/cli-output";
 import {
     DEFAULT_WAKE_GATE,
     disableWakeGate,
@@ -63,7 +64,7 @@ export function registerWake(program: Command): void {
         .option("--language <codes>", "Comma-separated ISO 639-1 codes in priority order, e.g. cs,en")
         .option("--yes", "Allow non-TTY enable when a marker already exists")
         .action(
-            (options: {
+            async (options: {
                 word: string;
                 mode?: string | boolean;
                 stt?: string | boolean;
@@ -72,7 +73,7 @@ export function registerWake(program: Command): void {
                 yes?: boolean;
             }) => {
                 try {
-                    enable(options);
+                    await enable(options);
                 } catch (error) {
                     failPlain(error, { command: "jev wake enable" });
                 }
@@ -107,21 +108,27 @@ export function registerWake(program: Command): void {
         });
 }
 
-function enable(options: {
+async function enable(options: {
     word: string;
     mode?: string | boolean;
     stt?: string | boolean;
     account?: string;
     language?: string;
     yes?: boolean;
-}): void {
+}): Promise<void> {
     if (wakeBlockedByEnv()) {
         ui.err("GENESIS_TOOLS_NO_WAKE=1 forbids enabling the wake-word gate.");
         process.exitCode = 1;
         return;
     }
 
-    const mode = parseEnum(options.mode, WAKE_MODES, "--mode", `${toolCommand("jev wake enable")}`);
+    const mode = await pickEnumFlag({
+        tool: toolCommand("jev", "wake", "enable"),
+        subcommand: ["wake", "enable"],
+        flag: "--mode",
+        given: options.mode ?? true,
+        values: WAKE_MODES,
+    });
     if (!mode) {
         return;
     }

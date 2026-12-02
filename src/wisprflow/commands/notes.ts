@@ -1,3 +1,4 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -8,15 +9,16 @@ import pc from "picocolors";
 import { getLocalNote, listLocalNotes, localAvailable } from "../lib/local";
 import { getMcpNote, listMcpNotes } from "../lib/mcp";
 import type { ScratchpadNote, SourceName } from "../lib/types";
-import { errorText, fail, parseSource, reportSource, resolveEnum, TOOL } from "./shared";
+import { errorText, fail, parseSource, reportSource, TOOL } from "./shared";
 
 const FORMATS = ["table", "json"] as const;
 const SHOW_FORMATS = ["md", "json"] as const;
 
 async function list(query: string | undefined, opts: Record<string, unknown>): Promise<void> {
     const source = parseSource(opts.source, ["notes", "list"]);
-    const format = await resolveEnum({
-        value: opts.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.format,
         fallback: "table",
         values: FORMATS,
         flag: "--format",
@@ -63,8 +65,9 @@ async function list(query: string | undefined, opts: Record<string, unknown>): P
 
 async function show(id: string, opts: Record<string, unknown>): Promise<void> {
     const source = parseSource(opts.source, ["notes", "show"]);
-    const format = await resolveEnum({
-        value: opts.format,
+    const format = await pickEnumFlag({
+        tool: TOOL,
+        given: opts.format,
         fallback: "md",
         values: SHOW_FORMATS,
         flag: "--format",
