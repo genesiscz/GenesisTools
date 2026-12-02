@@ -982,15 +982,27 @@ function walkNamed({ command, bases, readings }: { command: string; bases: strin
 
     const known = new Map<string, string>();
     let current = bases[0];
+    // The folders a `cd` that failed leaves the shell in: `cd ./missing || touch x` writes x where the shell was.
+    // Only an `&&` right after the `cd` proves it moved, and drops them.
+    let unmoved: string[] = [];
+    let afterCd: number | null = null;
 
     for (const unit of scanned.units) {
         for (const statement of unit) {
+            if (afterCd !== null) {
+                if (command.slice(afterCd, statement.start).includes("&&")) {
+                    unmoved = [];
+                }
+
+                afterCd = null;
+            }
+
             const elements = splitPipeline(statement);
 
             for (const element of elements) {
                 const tokens = tokenize(element);
                 const gitDir = gitDirectory({ command, tokens, bases: current ? [current] : bases, known });
-                const elementBases = current ? [current] : bases;
+                const elementBases = current ? [...new Set([current, ...unmoved])] : bases;
                 const program = tokens[commandTokenIndex(tokens, command)];
                 const targets: DirTarget[] = [];
                 if (program) {
@@ -1037,7 +1049,9 @@ function walkNamed({ command, bases, readings }: { command: string; bases: strin
                             known
                         );
                         if (value) {
+                            unmoved = [...new Set([...(current ? [current] : bases), ...unmoved])];
                             current = resolve(current ?? bases[0] ?? ".", value);
+                            afterCd = statement.start + statement.text.length;
                         }
                     }
                     applyAssignments({ command, tokens, known });

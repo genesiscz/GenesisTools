@@ -28,6 +28,8 @@ export interface StatusRequest {
     need: StatusNeed;
     head: string | null;
     mark: string | null;
+    /** A diagnostic read (`modes try`): no arm writes a record or asks the service to start. */
+    readOnly?: boolean;
 }
 
 export type StatusAnswer =

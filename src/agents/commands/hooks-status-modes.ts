@@ -137,7 +137,7 @@ function ms(value: number | null): string {
     return value === null ? "—" : value.toFixed(1);
 }
 
-async function tryArms(rootArg: string | undefined, flags: { json?: boolean }): Promise<void> {
+async function tryArms(rootArg: string | undefined, flags: { json?: boolean; warm?: boolean }): Promise<void> {
     const dir = resolve(rootArg ?? ".");
     const root = gitOut(dir, ["rev-parse", "--show-toplevel"]).trim();
 
@@ -152,7 +152,8 @@ async function tryArms(rootArg: string | undefined, flags: { json?: boolean }): 
     const ordered = [arms.reference, arms.active, ...arms.shadow].filter(
         (arm, index, all) => all.findIndex((other) => other.id === arm.id) === index
     );
-    const request: StatusRequest = { phase: "pre", root, need: "all", head, mark: null };
+    // A diagnostic: without --warm no arm writes the admission record or starts the service.
+    const request: StatusRequest = { phase: "pre", root, need: "all", head, mark: null, readOnly: flags.warm !== true };
     const reference = await observe(arms.reference, request);
     const rows = [];
 
@@ -415,10 +416,14 @@ export function registerStatusModeCommands(diff: Command, name = "modes"): void 
     modes
         .command("try [root]")
         .description(
-            "Read the Git state of one worktree once with every arm (every mode and driver) and compare each to the git arm. It may open a watch in the GenesisTools service, ask the service to start when none runs, and write the narrow-git admission record"
+            "Read the Git state of one worktree once with every arm (every mode and driver) and compare each to the git arm. It writes nothing and starts nothing; a snapshot arm with no running service answers unavailable unless --warm is given"
         )
         .option("--json", "print the answer as JSON")
-        .action((root: string | undefined, flags: { json?: boolean }) => tryArms(root, flags));
+        .option(
+            "--warm",
+            "ask the GenesisTools service to start when none runs, and write the narrow-git admission record"
+        )
+        .action((root: string | undefined, flags: { json?: boolean; warm?: boolean }) => tryArms(root, flags));
 
     modes
         .command("report")

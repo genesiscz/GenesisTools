@@ -44,7 +44,7 @@ export function snapshotArm(
             };
 
             if (!call.ok) {
-                if (call.reason === "no-service") {
+                if (call.reason === "no-service" && !request.readOnly) {
                     requestServiceStart(options.serviceDir ? { dir: options.serviceDir } : {});
                 }
 
