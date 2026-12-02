@@ -303,6 +303,7 @@ describe("the mods section", () => {
             bottomRow: true,
             filesOnly: false,
             foldAfterLines: 20,
+            scriptWrites: "full",
         });
         expect(read.idleCompact).toEqual({ enabled: false, minutes: 40, minTokens: 200_000 });
         expect(read.agentModel).toEqual({ enabled: false, format: "short" });

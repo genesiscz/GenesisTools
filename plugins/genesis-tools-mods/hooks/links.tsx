@@ -27,7 +27,7 @@ import {
     sameOwner,
     titleMatches,
 } from "./pr-repos";
-import { agentsDir, type Host, isRecord, logMod, logReading, timedPart } from "./shared";
+import { agentsDir, type Host, isRecord, logMod, logReading, sessionMessages, timedPart } from "./shared";
 import { cliLacks } from "./shared-run";
 
 const DOC = new Set(["md", "mdx", "json", "jsonl", "yaml", "yml", "toml", "log", "txt", "csv"]);
@@ -1032,7 +1032,7 @@ async function contextOf(host: Host, messageCount: number): Promise<LinkContext>
     const sessionId = await host.sessionId();
     const { root, project } = await checkoutOf(host, cwd);
     const repo = project?.path;
-    const messages = (await timedPart(host, "links.messages", host.messages())).slice(0, messageCount);
+    const messages = (await timedPart(host, "links.messages", sessionMessages(host))).slice(0, messageCount);
     const scan = scanHistory(messages, sessionId, project?.kind === "github" ? project.host : "github.com");
     const askedBefore = new Set(scan.askedBefore);
     const linked = new Map(scan.linked);

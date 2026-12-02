@@ -24,6 +24,15 @@ export const WORKTREE_UNAVAILABLE = [
 ] as const;
 export type WorktreeUnavailable = (typeof WORKTREE_UNAVAILABLE)[number];
 
+/** The cost of one answer: the Git children of the call plus the service's own CPU while it ran. */
+export interface WorktreeCost extends InventoryCost {
+    /**
+     * Other service work (another call, a background seed or reconcile) ran during this call, so the service's share of
+     * `cpuMs` may hold some of it. Absent from a service older than this field.
+     */
+    cpuShared?: boolean;
+}
+
 export type WorktreeSnapshot =
     | {
           state: "ok";
@@ -35,7 +44,7 @@ export type WorktreeSnapshot =
           reseed?: ReseedReason;
           changed: WatchChange[] | null;
           verifiedMsAgo: number;
-          cost: InventoryCost;
+          cost: WorktreeCost;
       }
     | { state: "unavailable"; reason: WorktreeUnavailable };
 

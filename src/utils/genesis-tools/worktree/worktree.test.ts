@@ -238,3 +238,77 @@ describe("worktree.snapshot through the service and the thin client", () => {
         expect((await callWorktreeSnapshot({ root: repo.dir, driver: "watchman" }, { deadlineMs: 50 })).ok).toBe(false);
     });
 });
+
+describe("the worktree service's cooldown and CPU share", () => {
+    let repo: TestRepo;
+    const live = new AbortController().signal;
+
+    beforeAll(async () => {
+        repo = await TestRepo.create({ prefix: "worktree-cooldown-" });
+        await repo.commitMany({ files: { "a.txt": "a\n" }, message: "base" });
+    });
+
+    afterAll(() => {
+        repo.cleanup();
+    });
+
+    const ready = async (service: ReturnType<typeof createWorktreeService>) => {
+        const params = { root: repo.dir, driver: "watchman" as const };
+        let answer = await service.snapshot(params, live);
+
+        for (let tries = 0; tries < 100 && answer.state !== "ok"; tries++) {
+            await Bun.sleep(20);
+            answer = await service.snapshot(params, live);
+        }
+
+        expect(answer.state).toBe("ok");
+        return params;
+    };
+
+    it("a caller that left starts no cooldown; a fence the driver gave up on does", async () => {
+        const driver = fakeDriver();
+        const service = createWorktreeService({ drivers: { watchman: driver }, fenceCooldownMs: 60_000 });
+
+        try {
+            const params = await ready(service);
+            const release = driver.hold(repo.dir);
+            const left = new AbortController();
+            const pending = service.snapshot({ ...params, fenceMs: 2_000 }, left.signal);
+            left.abort();
+            expect(await pending).toEqual({ state: "unavailable", reason: "fence-timeout" });
+            release();
+            expect((await service.snapshot(params, live)).state).toBe("ok");
+
+            const stuck = driver.hold(repo.dir);
+            expect(await service.snapshot({ ...params, fenceMs: 20 }, live)).toEqual({
+                state: "unavailable",
+                reason: "fence-timeout",
+            });
+            stuck();
+            expect(await service.snapshot(params, live)).toEqual({ state: "unavailable", reason: "fence-timeout" });
+        } finally {
+            await service.dispose();
+        }
+    });
+
+    it("marks the CPU of calls that overlapped as shared, and a lone call as its own", async () => {
+        const driver = fakeDriver();
+        const service = createWorktreeService({ drivers: { watchman: driver } });
+
+        try {
+            const params = await ready(service);
+            const release = driver.hold(repo.dir);
+            const first = service.snapshot({ ...params, fenceMs: 2_000 }, live);
+            const second = service.snapshot({ ...params, fenceMs: 2_000 }, live);
+            release();
+            const answers = await Promise.all([first, second]);
+            expect(answers.map((answer) => answer.state === "ok" && answer.cost.cpuShared)).toEqual([true, true]);
+
+            await Bun.sleep(10);
+            const lone = await service.snapshot(params, live);
+            expect(lone.state === "ok" && lone.cost.cpuShared).toBe(false);
+        } finally {
+            await service.dispose();
+        }
+    });
+});

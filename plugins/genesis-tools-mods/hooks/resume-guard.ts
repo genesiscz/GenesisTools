@@ -39,6 +39,7 @@ import {
     logMod,
     type ModsSettings,
     serialByKey,
+    sessionMessages,
     settingsOf,
 } from "./shared";
 
@@ -721,7 +722,7 @@ const NOT_A_PERSON = /^\s*(?:<|\[|The genesis-tools-mods )/;
 
 /** How many messages the person wrote in this session so far; undefined when the session's messages cannot be read. */
 async function personMessageCount(host: Host): Promise<number | undefined> {
-    const messages = await host.messages().catch(() => undefined);
+    const messages = await sessionMessages(host).catch(() => undefined);
 
     if (!messages) {
         return undefined;

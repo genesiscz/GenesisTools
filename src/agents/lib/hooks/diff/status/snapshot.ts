@@ -9,7 +9,8 @@ import type { SnapshotModeSettings, StatusArm, StatusCost, StatusModeModule } fr
  * nothing in this version.
  *
  * `cpuMs` is the hook's CPU for the call plus, on an answer, the CPU the service spent on it (`serviceCpuMs`, its git
- * children included). The service's CPU outside a call (the watcher) is not in it.
+ * children included). The service's CPU outside a call (the watcher) is not in it. `serviceCpuShared` passes on the
+ * service's word that other work ran beside the call, so its share may hold some of theirs.
  *
  * `serviceDir` is for a test with an isolated service; the hooks never pass it.
  */
@@ -66,6 +67,7 @@ export function snapshotArm(
                     ...base,
                     cpuMs: base.cpuMs + result.cost.cpuMs,
                     serviceCpuMs: result.cost.cpuMs,
+                    ...(result.cost.cpuShared === undefined ? {} : { serviceCpuShared: result.cost.cpuShared }),
                     fullStatus: result.cost.fullStatus,
                 },
             };

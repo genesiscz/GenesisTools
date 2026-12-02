@@ -16,13 +16,17 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
  * repository and cannot import it, so `scripts/gen-harness-plugin.ts` writes the CLI's defaults into `mods-defaults.ts`.
  */
 export interface ModsSettings {
-    /** `foldAfterLines`: a diff past this many lines draws its first lines and `show all`; 0 never folds. */
+    /**
+     * `foldAfterLines`: a diff past this many lines draws its first lines and `show all`; 0 never folds.
+     * `scriptWrites`: a code-mode script's Write result draws as the engine draws it (`full`) or as one line (`line`).
+     */
     diff: {
         fullDiff: boolean;
         collapseGitSync: boolean;
         bottomRow: boolean;
         filesOnly: boolean;
         foldAfterLines: number;
+        scriptWrites: "full" | "line";
     };
     idleCompact: { enabled: boolean; minutes: number; minTokens: number };
     agentModel: { enabled: boolean; format: "label" | "short" | "version" };
@@ -158,6 +162,8 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             bottomRow: bool(diff.bottomRow, d.diff.bottomRow),
             filesOnly: bool(diff.filesOnly, d.diff.filesOnly),
             foldAfterLines: whole(diff.foldAfterLines, 0, 10_000, d.diff.foldAfterLines),
+            scriptWrites:
+                diff.scriptWrites === "full" || diff.scriptWrites === "line" ? diff.scriptWrites : d.diff.scriptWrites,
         },
         idleCompact: {
             enabled: bool(idle.enabled, legacyIdle ?? d.idleCompact.enabled),

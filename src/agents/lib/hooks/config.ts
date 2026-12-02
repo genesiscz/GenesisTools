@@ -335,6 +335,12 @@ export interface ModsConfig {
          * mod's own diff blocks under a shell call. 0 never folds. Claude Code already folds a new file by itself.
          */
         foldAfterLines: number;
+        /**
+         * How the result of a Write that a code-mode (REPL) script made is drawn: `full` as Claude Code draws it (its
+         * summary and a preview of the content), `line` as one line with the file's line count and path. A script
+         * that loops `write()` over many files draws one row per file, each with its preview, in `full`.
+         */
+        scriptWrites: "full" | "line";
     };
     /**
      * Compact an idle Claude session `minutes` after its last turn, before the 1-hour prompt cache expires, when

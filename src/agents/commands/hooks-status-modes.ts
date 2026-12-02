@@ -294,7 +294,17 @@ function printReport(report: StatusReport, gateRows: typeof import("../lib/hooks
 
     out.println(parityTable.toString());
     renderCliSection("Cost per phase (ms)");
-    const costTable = createBoxTable(["ARM", "PHASE", "OBS", "CPU p50", "CPU p90", "WALL p50", "WALL p90", "WALL p99"]);
+    const costTable = createBoxTable([
+        "ARM",
+        "PHASE",
+        "OBS",
+        "CPU SHARED",
+        "CPU p50",
+        "CPU p90",
+        "WALL p50",
+        "WALL p90",
+        "WALL p99",
+    ]);
 
     for (const arm of report.arms) {
         for (const phase of ["pre", "post"] as const) {
@@ -303,6 +313,7 @@ function printReport(report: StatusReport, gateRows: typeof import("../lib/hooks
                 pc.white(arm.arm),
                 phase,
                 String(cost.observations),
+                String(cost.cpuShared),
                 String(cost.cpuMs.p50),
                 String(cost.cpuMs.p90),
                 String(cost.wallMs.p50),

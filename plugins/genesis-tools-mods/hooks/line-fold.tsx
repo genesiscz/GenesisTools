@@ -199,6 +199,50 @@ export function openEdit(
     );
 }
 
+/** A Write's file and how many lines it holds, from the stored result; undefined for a write held for review. */
+export function writtenFile(output: unknown): { path: string; lines: number } | undefined {
+    if (
+        !isRecord(output) ||
+        typeof output.filePath !== "string" ||
+        typeof output.content !== "string" ||
+        output.staged === true
+    ) {
+        return undefined;
+    }
+
+    const { content } = output;
+    const count = content === "" ? 0 : content.split("\n").length;
+
+    return { path: output.filePath, lines: content.endsWith("\n") ? count - 1 : count };
+}
+
+/** A path inside the session's folder as the engine names it, relative to that folder; any other path stays whole. */
+export function shownPath(path: string, cwd: string | undefined): string {
+    const dir = cwd?.replace(/[\\/]+$/, "");
+
+    return dir && path.startsWith(`${dir}/`) ? path.slice(dir.length + 1) : path;
+}
+
+/**
+ * `mods.diff.scriptWrites` `line`: the result of a Write a code-mode script made, as one line under its row (`Wrote
+ * 12 lines to src/a.ts`) with no preview of the content. A script that loops `write()` over 20 files draws a row per
+ * file (2026-12-02: 1,008 such calls in one session), and the engine's preview made each row several lines high.
+ */
+export function scriptWriteLine(ui: ElementTable, row: { path: string; lines: number }): RenderElement {
+    const { Box, Text } = ui;
+
+    return (
+        <Box flexDirection="row">
+            <Text dimColor>{"  ⎿  "}</Text>
+            <Text>
+                {"Wrote "}
+                <Text bold>{grouped(row.lines)}</Text>
+                {` ${row.lines === 1 ? "line" : "lines"} to ${row.path}`}
+            </Text>
+        </Box>
+    );
+}
+
 /**
  * The engine draws a file of the session's scratchpad folder as its summary line alone, so the fold leaves those
  * rows to it. Asked only for a diff past the limit, and an answer of the engine's own: no process runs.

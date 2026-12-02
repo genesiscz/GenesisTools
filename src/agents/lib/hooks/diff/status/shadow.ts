@@ -264,6 +264,7 @@ export function recordArm(options: {
         digest: viewDigest(answer),
         gitSpawns: answer.cost.gitSpawns,
         serviceCpuMs: answer.cost.serviceCpuMs,
+        serviceCpuShared: answer.cost.serviceCpuShared ?? null,
         fullStatus: answer.cost.fullStatus,
         session: call.sessionId,
         toolUseId: call.toolUseId,

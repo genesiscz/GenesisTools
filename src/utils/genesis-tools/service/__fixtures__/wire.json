@@ -9854,6 +9854,10 @@
     "method": "work.sync",
     "params": {
       "release": "fixture",
+      "all": true,
+      "resolve": "fixture",
+      "take": "ours",
+      "facts": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -9886,6 +9890,12 @@
     "method": "work.sync",
     "params": {
       "release": "fixture",
+      "all": true,
+      "resolve": "fixture",
+      "take": "ours",
+      "facts": [
+        "title"
+      ],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -9946,6 +9956,10 @@
     "method": "work.sync",
     "params": {
       "release": "fixture",
+      "all": true,
+      "resolve": "fixture",
+      "take": "ours",
+      "facts": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -9985,6 +9999,10 @@
     "method": "work.sync",
     "params": {
       "release": "fixture",
+      "all": true,
+      "resolve": "fixture",
+      "take": "ours",
+      "facts": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -10003,6 +10021,10 @@
     "method": "work.sync",
     "params": {
       "release": "fixture",
+      "all": true,
+      "resolve": "fixture",
+      "take": "ours",
+      "facts": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -10031,6 +10053,10 @@
     "method": "work.sync",
     "params": {
       "release": "fixture",
+      "all": true,
+      "resolve": "fixture",
+      "take": "ours",
+      "facts": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -15167,7 +15193,8 @@
         "cpuMs": 1,
         "gitRuns": 1,
         "fullStatus": true,
-        "fenceMs": 1
+        "fenceMs": 1,
+        "cpuShared": true
       }
     }
   },
@@ -15207,7 +15234,8 @@
         "cpuMs": 1,
         "gitRuns": 1,
         "fullStatus": true,
-        "fenceMs": 1
+        "fenceMs": 1,
+        "cpuShared": true
       }
     }
   },
@@ -15232,7 +15260,8 @@
         "cpuMs": 1,
         "gitRuns": 1,
         "fullStatus": true,
-        "fenceMs": 1
+        "fenceMs": 1,
+        "cpuShared": true
       }
     }
   },

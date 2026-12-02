@@ -866,6 +866,17 @@ describe("applySetting", () => {
         expect(problems).toHaveLength(1);
     });
 
+    it("mods.diff.scriptWrites: full by default, line draws a script's Write as one line, anything else is refused", () => {
+        const set = (value: string) => applySetting(DEFAULT_HOOKS_CONFIG, "mods.diff.scriptWrites", value).mods.diff;
+        const problems: string[] = [];
+
+        expect(DEFAULT_HOOKS_CONFIG.mods.diff.scriptWrites).toBe("full");
+        expect(set("line").scriptWrites).toBe("line");
+        expect(set("full").scriptWrites).toBe("full");
+        expect(() => set("short")).toThrow("full or line");
+        expect(HOOK_CONFIG_SECTIONS.mods.merge({ diff: { scriptWrites: 3 } }, problems).diff.scriptWrites).toBe("full");
+    });
+
     it("mods.resumeGuard: off by default, bounded, and set by a named value or any number in range", () => {
         const set = (key: string, value: string) => applySetting(DEFAULT_HOOKS_CONFIG, key, value).mods.resumeGuard;
 

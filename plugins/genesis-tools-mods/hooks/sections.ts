@@ -193,6 +193,156 @@ export function noteReader({
     };
 }
 
+/** The notes folder is listed at most this often, and only while a group shows a call whose note is not known yet. */
+export const NOTE_LIST_MS = 2_000;
+/**
+ * A call is taken to have no note once a listing made this long after its first ask still lacks it: the hook writes a
+ * note as the call ends, and a group's calls have ended when their notes are asked for.
+ */
+export const NOTE_SETTLED_MS = 60_000;
+
+/** The calls of `ids` that have a note, in their order; undefined when the folder could not be listed yet. */
+export type NoteIndex = (
+    ids: readonly string[],
+    list: () => Promise<readonly string[]>
+) => Promise<string[] | undefined>;
+
+/**
+ * Which calls have a note, from a listing of the notes folder instead of a read per call. Most calls never get a note
+ * (they changed nothing), and the backoff of `noteReader` still asked for each missing note again every 30 s at most:
+ * a session of 7,400 shell calls kept up to 4,000 misses, so every group redraw read again what fell out of that
+ * list, and `group.diffs` parts of 3 to 32 s went on after the backoff shipped (2026-12-02 19:01-19:11, 176 parts
+ * over 3 s in one session, with every band row of that minute waiting 5 to 9 s behind them). One listing answers all
+ * of a group's calls; it runs again after `NOTE_LIST_MS` only while a call is still open, and a call that a listing
+ * `NOTE_SETTLED_MS` after its first ask still lacks is settled and never asks again. A failed listing keeps the last
+ * one; with none yet, the caller reads each note as before.
+ */
+export function noteIndex({ now = Date.now, kept = 20_000 }: { now?: () => number; kept?: number } = {}): NoteIndex {
+    let names = new Set<string>();
+    let listedAt: number | undefined;
+    let listing: Promise<void> | undefined;
+    const asked = new Map<string, number>();
+    const settled = new Set<string>();
+    const bounded = <T>(map: Map<string, T> | Set<string>) => {
+        while (map.size > kept) {
+            const first = map.keys().next().value;
+
+            if (first === undefined) {
+                break;
+            }
+
+            map.delete(first);
+        }
+    };
+    const relist = (list: () => Promise<readonly string[]>) => {
+        listing ??= (async () => {
+            const at = now();
+
+            try {
+                names = new Set(await list());
+                listedAt = at;
+            } finally {
+                listing = undefined;
+            }
+        })();
+
+        return listing;
+    };
+
+    return async (ids, list) => {
+        const open = () => ids.filter((id) => !names.has(id) && !settled.has(id));
+
+        if (open().length > 0 && (listedAt === undefined || now() - listedAt >= NOTE_LIST_MS)) {
+            await relist(list).catch(() => undefined);
+        }
+
+        if (listedAt === undefined) {
+            return undefined;
+        }
+
+        for (const id of open()) {
+            const first = asked.get(id);
+
+            if (first === undefined) {
+                asked.set(id, now());
+                bounded(asked);
+            } else if (listedAt - first >= NOTE_SETTLED_MS) {
+                asked.delete(id);
+                settled.add(id);
+                bounded(settled);
+            }
+        }
+
+        return ids.filter((id) => names.has(id));
+    };
+}
+
+/** What a render draws at once from `heldByKey`, and the read that refreshes it while one runs. */
+export interface Held<T> {
+    value: T | undefined;
+    /** Resolves true when the read changed what is held; false when it did not, or failed (an abort, a missing file). */
+    refresh: Promise<boolean> | undefined;
+}
+
+/** Asks for a key's value (`heldByKey`), reading it again when it is old; `peek` only looks. */
+export interface HeldTable<T> {
+    (key: string, read: () => Promise<T>): Held<T>;
+    /** The value held for `key`, with no read. */
+    peek: (key: string) => T | undefined;
+}
+
+/**
+ * Values a render draws without waiting: each key's last read value, read again in the background once it is
+ * `freshMs` old (0: at every ask), one read per key at a time. A render never waits on the read; it draws what is
+ * held and asks for a redraw when `refresh` says the value changed. A failed read keeps the last value, and the next
+ * ask reads again. The newest `kept` keys are held.
+ */
+export function heldByKey<T>({
+    freshMs,
+    same,
+    now = Date.now,
+    kept = 500,
+}: {
+    freshMs: number;
+    same: (held: T, read: T) => boolean;
+    now?: () => number;
+    kept?: number;
+}): HeldTable<T> {
+    const values = new Map<string, { at: number; value: T }>();
+    const running = new Map<string, Promise<boolean>>();
+
+    const ask = (key: string, read: () => Promise<T>): Held<T> => {
+        const held = values.get(key);
+        const shared = running.get(key);
+
+        if (shared || (held && now() - held.at < freshMs)) {
+            return { value: held?.value, refresh: shared };
+        }
+
+        const refresh = read()
+            .then(
+                (value) => {
+                    const before = values.get(key);
+                    values.delete(key);
+                    values.set(key, { at: now(), value });
+
+                    if (values.size > kept) {
+                        values.delete(values.keys().next().value ?? key);
+                    }
+
+                    return before === undefined || !same(before.value, value);
+                },
+                () => false
+            )
+            .finally(() => running.delete(key));
+        running.set(key, refresh);
+
+        return { value: held?.value, refresh };
+    };
+
+    return Object.assign(ask, { peek: (key: string) => values.get(key)?.value });
+}
+
 /**
  * The sections of several calls' notes, in call order, while their patches fit `maxChars` together.
  * A call with no note (the hook did not cut its message, or it changed nothing) adds nothing. The notes are read

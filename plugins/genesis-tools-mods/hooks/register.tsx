@@ -40,8 +40,11 @@ import {
     isInScratchpad,
     openEdit,
     openedDiffs,
+    scriptWriteLine,
     setWhole,
     showAllLabel,
+    shownPath,
+    writtenFile,
 } from "./line-fold";
 import {
     appendLinkedPullRequestNote,
@@ -62,7 +65,11 @@ import {
     fromTop,
     fullDiffEnabled,
     gitSyncOf,
+    type Held,
+    heldByKey,
     isDeletion,
+    NOTE_LIST_MS,
+    noteIndex,
     noteReader,
     openByDefault,
     sectionsOfCalls,
@@ -77,7 +84,9 @@ import {
     readHooksFile,
     settingsNow,
     settingsOf,
+    stoppable,
     timedPart,
+    watchClockLag,
 } from "./shared";
 import { focusOf, forgetFocus, noteFocus } from "./sidebar";
 import { progressSuffix, spinner } from "./spinner";
@@ -119,6 +128,144 @@ interface Diffs {
  * read at most every 5 seconds.
  */
 const readNote = noteReader();
+const notesOf = noteIndex();
+
+/**
+ * A row's diffs as last read, read again in the background once they are `NOTE_LIST_MS` old (`heldByKey`). A render
+ * draws what is held and never waits on the read: each read is engine calls in a row (the agents folder from two
+ * variables, the hooks file, the notes listing, the notes), and a busy engine answered them seconds late, every waiting
+ * row at the same moment (2026-12-02 18:43Z: eight group renders of 3 to 8 calls ended within 6 ms of each other
+ * after 3.2 to 5.7 s, while the engine clock ticked on time). A read that changes what a row draws asks for a redraw.
+ */
+const heldDiffs = heldByKey<Diffs>({ freshMs: NOTE_LIST_MS, same: sameDiffs });
+/** Reads whose end already asks for a redraw, so rows that share one read ask once. */
+const redrawAfter = new WeakSet<Promise<boolean>>();
+/** How long a row with nothing held waits for its first read before it draws without diffs and redraws when they come. */
+const FIRST_DRAW_MS = 100;
+
+/** A band chip: its drawing and the columns it takes. */
+type BandChip = { element: RenderElement; width: number };
+/** Whether two reads of a band part draw the same: a Button's handle is new at every read, so it is left out. */
+function sameDrawing(held: unknown, read: unknown): boolean {
+    const shape = (value: unknown) =>
+        JSON.stringify(value, (key, field: unknown) => (key === "handle" ? undefined : field));
+
+    return shape(held) === shape(read);
+}
+/**
+ * The band's parts above the prompt as last read, read again behind every draw (`heldByKey` with `freshMs` 0): each
+ * part reads files, state and processes through engine calls, and a busy engine answered them 4.7 to 9.7 s late, the
+ * band waiting for all of them (2026-12-02 18:10Z in mods-log/slow.jsonl). A read that changes a part asks for one
+ * redraw; a part's own times still move, one redraw behind.
+ */
+const heldBandRows = heldByKey<RenderElement | null>({ freshMs: 0, same: sameDrawing });
+const heldBandChips = heldByKey<BandChip | null>({ freshMs: 0, same: sameDrawing });
+const heldBandGit = heldByKey<RenderElement[]>({ freshMs: 0, same: sameDrawing });
+/**
+ * The host of `session.start`: the diff reads run through it, since the engine cuts a render's own calls when a newer
+ * render replaces that one, which happens every second while a live time shows. Unset (a test that mounts a row with
+ * no session start), a row reads through its own render.
+ */
+let backgroundHost: Host | undefined;
+
+/** Whether a read of a row's diffs draws the same as the held one; a note never changes, so its size stands for it. */
+function sameDiffs(held: Diffs, read: Diffs): boolean {
+    const shape = (diffs: Diffs) =>
+        JSON.stringify([
+            diffs.sections.map((section) => [
+                section.call,
+                section.path,
+                section.added,
+                section.removed,
+                section.patch.length,
+            ]),
+            [...diffs.syncs],
+            diffs.omitted,
+            diffs.bottomRow,
+            diffs.filesOnly,
+            diffs.foldAfterLines,
+        ]);
+
+    return shape(held) === shape(read);
+}
+
+/** Asks for one redraw when `refresh` changes what is held; draws that share one read ask once. */
+function redrawOnChange(reader: Host, refresh: Promise<boolean>): void {
+    if (!redrawAfter.has(refresh)) {
+        redrawAfter.add(refresh);
+        void refresh.then((changed) => {
+            if (changed) {
+                reader.redraw();
+            }
+        });
+    }
+}
+
+/**
+ * Waits up to `FIRST_DRAW_MS` for the reads of values a draw holds none of yet (its first draw), so an engine that
+ * answers at once draws them in this pass. Every read still running then asks for a redraw when it changes a value.
+ * With no engine clock (a test that mocks none), those first reads are waited for.
+ */
+async function firstReads(host: Host, reader: Host, reads: readonly Held<unknown>[]): Promise<void> {
+    const ended = new Set<Promise<boolean>>();
+    const missing = reads.flatMap((held) => (held.value === undefined && held.refresh ? [held.refresh] : []));
+
+    if (missing.length > 0) {
+        for (const refresh of missing) {
+            void refresh.then(() => ended.add(refresh));
+        }
+
+        const all = Promise.all(missing).then(() => undefined);
+        await Promise.race([
+            all,
+            (host.sleep?.(FIRST_DRAW_MS) ?? Promise.reject(new Error("no clock"))).then(
+                () => undefined,
+                () => all
+            ),
+        ]);
+    }
+
+    for (const held of reads) {
+        // A first read that ended in the wait is drawn by this pass: no redraw for it.
+        if (held.refresh && !(held.value === undefined && ended.has(held.refresh))) {
+            redrawOnChange(reader, held.refresh);
+        }
+    }
+}
+
+/**
+ * The diffs a row draws now: the held ones, or for a row with none held its first read when that ends within
+ * `FIRST_DRAW_MS`. A read still running then asks for a redraw when it changes what the row draws.
+ */
+async function diffsToDraw(host: Host, calls: readonly { id: string; input: unknown }[]): Promise<Diffs | undefined> {
+    if (calls.length === 0) {
+        return undefined;
+    }
+
+    const reader = backgroundHost ?? host;
+    const key = calls.map((call) => call.id).join(" ");
+    const held = heldDiffs(key, () =>
+        timedPart(reader, "diffs.read", fullDiffs(reader, calls), { calls: calls.length })
+    );
+    await firstReads(host, reader, [held]);
+
+    return held.value ?? heldDiffs.peek(key);
+}
+
+/** The call ids that have a note in `notes`; a missing folder has none, and an aborted listing is not an answer. */
+async function listNotes(host: Host, notes: string): Promise<string[]> {
+    try {
+        return (await host.list(notes)).flatMap((entry) =>
+            entry.name.endsWith(".md") ? [entry.name.slice(0, -3)] : []
+        );
+    } catch (error) {
+        if (/abort/i.test(String(error))) {
+            throw error;
+        }
+
+        return [];
+    }
+}
 let hooksFileHeld: { at: number; dir: string; text: string | undefined } | undefined;
 
 async function hooksFileOf(host: Host, dir: string): Promise<string | undefined> {
@@ -134,7 +281,7 @@ async function hooksFileOf(host: Host, dir: string): Promise<string | undefined>
     return text;
 }
 
-async function fullDiffs($: EngineInterface, calls: readonly { id: string; input: unknown }[]): Promise<Diffs> {
+async function fullDiffs(host: Host, calls: readonly { id: string; input: unknown }[]): Promise<Diffs> {
     const none: Diffs = {
         sections: [],
         syncs: new Map(),
@@ -143,7 +290,6 @@ async function fullDiffs($: EngineInterface, calls: readonly { id: string; input
         filesOnly: false,
         foldAfterLines: 0,
     };
-    const host = hostOf($);
     const dir = calls.length > 0 ? await agentsDir(host) : undefined;
 
     if (!dir) {
@@ -158,9 +304,10 @@ async function fullDiffs($: EngineInterface, calls: readonly { id: string; input
 
     const ids = calls.map((call) => call.id);
     const note = (id: string) => `${dir}/hook-diffs/${id}.md`;
+    const noted = await notesOf(ids, () => listNotes(host, `${dir}/hook-diffs`));
     const { sections, omitted } = await sectionsOfCalls({
-        ids,
-        read: (id) => readNote(note(id), () => $.fs.read(note(id))),
+        ids: noted ?? ids,
+        read: (id) => readNote(note(id), () => host.read(note(id))),
         maxChars: MAX_CHARS,
     });
     const syncs = new Map<string, string>();
@@ -268,7 +415,14 @@ async function drawDiffs(
     drawn: RenderElement
 ): Promise<RenderElement> {
     const { Box, Button, Code, Text } = ui;
-    const shown = new Set(await read($, shownCalls));
+    // One engine round for the four answers this row reads (each read also subscribes the row to its changes).
+    const [shownList, flippedList, foldedAll, opened] = await Promise.all([
+        read($, shownCalls),
+        read($, flipped),
+        read($, foldAll),
+        openedDiffs($),
+    ]);
+    const shown = new Set(shownList);
     const callKey = (call: string) => `${row}|${call}`;
     const isHidden = (call: string) => diffs.syncs.has(call) && !shown.has(callKey(call));
     const sections = diffs.sections.filter((section) => !isHidden(section.call));
@@ -280,9 +434,9 @@ async function drawDiffs(
             [...list.filter((item) => item !== key), ...(on ? [key] : [])].slice(-500)
         );
     };
-    const flips = new Set(await read($, flipped));
+    const flips = new Set(flippedList);
     const keys = sections.map((section) => fileKey(row, section));
-    const everywhere = (await read($, foldAll)) ?? diffs.filesOnly;
+    const everywhere = foldedAll ?? diffs.filesOnly;
     // Folded everywhere: no file starts open, also not the ones `openByDefault` would open.
     const defaults = everywhere ? sections.map(() => false) : openByDefault(sections);
     const isOpen = (index: number) => (defaults[index] ?? true) !== flips.has(keys[index] ?? "");
@@ -324,7 +478,6 @@ async function drawDiffs(
         </Button>
     );
     const hasOpen = keys.some((_, index) => isOpen(index));
-    const opened = await openedDiffs($);
     const limit = diffs.foldAfterLines;
     /** An open file's diff: whole at or under the limit, else its first lines and a Button that opens or folds it. */
     const fileDiff = (section: CallSection, key: string) => {
@@ -696,7 +849,7 @@ function hostOf($: EngineInterface): Host {
         cwd: () => $.session.cwd(),
         sessionId: () => $.session.id(),
         model: () => $.session.model(),
-        messages: () => $.session.messages(),
+        messages: (range) => (range === undefined ? $.session.messages() : $.session.messages(range)),
         agents: () => $.agent.list(),
         every: (ms, fn) => {
             $.clock.every(ms, fn);
@@ -851,6 +1004,7 @@ async function guardOf(host: Host, e: ToolCallInput): Promise<string | undefined
 export const register: Register = (on) => {
     on("session.start", async ($, e, next) => {
         const host = hostOf($);
+        backgroundHost = host;
         isWatched = e.isInteractive;
         // The mark survives a reload in the process environment, so a session that has it is reloading, not starting.
         const isReload =
@@ -862,6 +1016,8 @@ export const register: Register = (on) => {
         startLiveClock(host);
         // Which genesis.tools links open here, asked outside any render (a newer render aborts an older one's runs).
         primeGenesisProbe(host);
+        // A stalled worker or engine shows as a late clock tick in mods-log/slow.jsonl.
+        watchClockLag(host);
 
         for (const feature of liveFeatures()) {
             for (const command of feature.commands ?? []) {
@@ -1110,74 +1266,116 @@ export const register: Register = (on) => {
         return result;
     });
 
-    on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
-        if (e.props.hasSurvey) {
-            return next(e);
-        }
+    on("ui.render", { component: "AbovePrompt" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            async () => {
+                if (e.props.hasSurvey) {
+                    return next(e);
+                }
 
-        docksPanes = e.viewport?.isFullscreen ?? docksPanes;
-        terminalRows = e.viewport?.rows ?? terminalRows;
-        await notePanes($);
-        const host = hostOf($);
-        const ui = $.ui.resolve(e);
-        const columns = e.props.bodyColumns;
-        const [hooks, decisionsAt, inboxAt, ...rest] = await Promise.all([
-            timedPart(host, "band.hooks", hooksChip(host, ui)),
-            timedPart(host, "band.decisions", decisionsChip(host, ui)),
-            timedPart(host, "band.inbox", inboxChip(host, ui)),
-            timedPart(host, "band.stall", stallRow(host, ui)),
-            timedPart(host, "band.cache", cacheRow(host, ui)),
-            timedPart(host, "band.agents", agentsRow(host, ui, columns)),
-            timedPart(host, "band.tmp", tmpRow(host, ui)),
-        ]);
-        const chips = [decisionsAt, inboxAt, hooks ? { element: hooks, width: hooksChipWidth() } : null].filter(
-            (chip) => chip !== null
-        );
-        // The first row gives the chips their text and a column before each. `bodyColumns` already leaves out the
-        // engine's five columns at the right end, which hold its `[-]`.
-        const reserve = chips.reduce((sum, chip) => sum + chip.width + 1, 0);
-        const git = await timedPart(host, "band.git", gitRows(host, ui, { columns, firstReserve: reserve }));
+                docksPanes = e.viewport?.isFullscreen ?? docksPanes;
+                terminalRows = e.viewport?.rows ?? terminalRows;
+                // The panes a press reads later; this drawing does not wait for them.
+                void notePanes($);
+                const host = hostOf($);
+                const reader = backgroundHost ?? host;
+                const ui = $.ui.resolve(e);
+                const columns = e.props.bodyColumns;
+                // Each part as last read, read again behind this draw (`heldBand`); the key names the drawing's surface
+                // and the width the part fits.
+                const at = (part: string) => `${e.surface} ${part}`;
+                const row = (part: string, draw: () => Promise<RenderElement | null>) =>
+                    heldBandRows(at(part), () => timedPart(reader, `band.${part}`, draw()));
+                const chip = (part: string, draw: () => Promise<BandChip | null>) =>
+                    heldBandChips(at(part), () => timedPart(reader, `band.${part}`, draw()));
+                const parts = {
+                    hooks: row("hooks", () => hooksChip(reader, ui)),
+                    decisions: chip("decisions", () => decisionsChip(reader, ui)),
+                    inbox: chip("inbox", () => inboxChip(reader, ui)),
+                    stall: row("stall", () => stallRow(reader, ui)),
+                    cache: row("cache", () => cacheRow(reader, ui)),
+                    agents: row(`agents ${columns}`, () => agentsRow(reader, ui, columns)),
+                    tmp: row("tmp", () => tmpRow(reader, ui)),
+                };
+                await firstReads(host, reader, Object.values(parts));
+                const shownRow = (held: Held<RenderElement | null>, part: string) =>
+                    held.value ?? heldBandRows.peek(at(part)) ?? null;
+                const shownChip = (held: Held<BandChip | null>, part: string) =>
+                    held.value ?? heldBandChips.peek(at(part)) ?? null;
+                const hooks = shownRow(parts.hooks, "hooks");
+                const rest = [
+                    shownRow(parts.stall, "stall"),
+                    shownRow(parts.cache, "cache"),
+                    shownRow(parts.agents, `agents ${columns}`),
+                    shownRow(parts.tmp, "tmp"),
+                ];
+                const chips = [
+                    shownChip(parts.decisions, "decisions"),
+                    shownChip(parts.inbox, "inbox"),
+                    hooks ? { element: hooks, width: hooksChipWidth() } : null,
+                ].filter((held) => held !== null);
+                // The first row gives the chips their text and a column before each. `bodyColumns` already leaves out the
+                // engine's five columns at the right end, which hold its `[-]`.
+                const reserve = chips.reduce((sum, held) => sum + held.width + 1, 0);
+                const gitKey = at(`git ${columns} ${reserve}`);
+                const gitHeld = heldBandGit(gitKey, () =>
+                    timedPart(reader, "band.git", gitRows(reader, ui, { columns, firstReserve: reserve }))
+                );
+                await firstReads(host, reader, [gitHeld]);
+                const git = gitHeld.value ?? heldBandGit.peek(gitKey) ?? [];
 
-        // The chips share the first git row; every other checkout's row has the whole width.
-        return bandTree(
-            ui,
-            [
-                topRow(
+                // The chips share the first git row; every other checkout's row has the whole width.
+                return bandTree(
                     ui,
-                    git[0] ?? null,
-                    chips.map((chip) => chip.element)
-                ),
-                ...git.slice(1),
-                ...rest,
-            ],
-            await next(e)
-        );
-    });
+                    [
+                        topRow(
+                            ui,
+                            git[0] ?? null,
+                            chips.map((chip) => chip.element)
+                        ),
+                        ...git.slice(1),
+                        ...rest,
+                    ],
+                    await next(e)
+                );
+            },
+            () => abandoned($, e)
+        )
+    );
 
     // Every feature's sidebar (`Feature.sidebars`), by the pane's id; another plugin's panes pass on.
-    on("ui.render", { component: "Pane" }, async ($, e, next) => {
-        const sidebar = FEATURES.flatMap((feature) => feature.sidebars ?? []).find((held) => held.id === e.requestId);
+    on("ui.render", { component: "Pane" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            async () => {
+                const sidebar = FEATURES.flatMap((feature) => feature.sidebars ?? []).find(
+                    (held) => held.id === e.requestId
+                );
 
-        if (!sidebar) {
-            return next(e);
-        }
+                if (!sidebar) {
+                    return next(e);
+                }
 
-        const host = hostOf($);
-        await notePanes($);
-        const kit = {
-            ui: $.ui.resolve(e),
-            columns: Math.max(1, e.props.bodyColumns - (e.props.placement === "dock" ? 1 : 0)),
-            rows: e.props.scroll.bodyRows,
-            placement: e.props.placement,
-            isFocused: e.props.isFocused,
-            focused: focusOf(e.requestId).key,
-            isOnEngineStop: focusOf(e.requestId).onEngineStop,
-            hints: (await settingsOf(host)).sidebar.hints,
-            pressables: [],
-        };
+                const host = hostOf($);
+                await notePanes($);
+                const kit = {
+                    ui: $.ui.resolve(e),
+                    columns: Math.max(1, e.props.bodyColumns - (e.props.placement === "dock" ? 1 : 0)),
+                    rows: e.props.scroll.bodyRows,
+                    placement: e.props.placement,
+                    isFocused: e.props.isFocused,
+                    focused: focusOf(e.requestId).key,
+                    isOnEngineStop: focusOf(e.requestId).onEngineStop,
+                    hints: (await settingsOf(host)).sidebar.hints,
+                    pressables: [],
+                };
 
-        return sidebar.draw(host, kit);
-    });
+                return sidebar.draw(host, kit);
+            },
+            () => abandoned($, e)
+        )
+    );
 
     // Where a sidebar's focus ring is, so the line under a row of Buttons says what the focused one does.
     on("ui.focus", { component: "Pane" }, async ($, e, next) => {
@@ -1199,103 +1397,159 @@ export const register: Register = (on) => {
         return mine.length > 0 ? { suggestions: [...mine, ...below.suggestions] } : below;
     });
 
-    on("ui.render", { component: "Spinner" }, async ($, e, next) => {
-        if (!(await settingsOf(hostOf($))).spinner.enabled) {
-            return next(e);
-        }
+    on("ui.render", { component: "Spinner" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            async () => {
+                if (!(await settingsOf(hostOf($))).spinner.enabled) {
+                    return next(e);
+                }
 
-        return next({ ...e, props: { ...e.props, suffix: progressSuffix(e.props.suffix, Date.now()) } });
-    });
+                return next({ ...e, props: { ...e.props, suffix: progressSuffix(e.props.suffix, Date.now()) } });
+            },
+            () => abandoned($, e)
+        )
+    );
 
-    on("ui.render", { component: "ToolGroup" }, async ($, e, next) => {
-        const ui = $.ui.resolve(e);
-        await announceScriptRows(
-            $,
-            e.props.calls.map((call) => call.tool_use_id)
-        );
-        const drawn = await timedPart(
-            hostOf($),
-            "group.diffs",
-            withGroupDiffs($, e.props, e.requestId, ui, await next(e)),
-            { calls: e.props.calls.length }
-        );
-        const calls = e.props.calls.map((call) => ({ tool: call.tool, input: call.input }));
+    on("ui.render", { component: "ToolGroup" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            async () => {
+                const ui = $.ui.resolve(e);
+                // The mark is for the diff hook of later calls; this drawing does not wait for it.
+                void announceScriptRows(
+                    $,
+                    e.props.calls.map((call) => call.tool_use_id)
+                );
+                const drawn = await timedPart(
+                    hostOf($),
+                    "group.diffs",
+                    withGroupDiffs($, e.props, e.requestId, ui, await next(e)),
+                    { calls: e.props.calls.length }
+                );
+                const calls = e.props.calls.map((call) => ({ tool: call.tool, input: call.input }));
 
-        // An unfolded group's rows draw their own times.
-        const time = e.props.isExpanded
-            ? undefined
-            : await callTimeOf(
-                  $,
-                  hostOf($),
-                  e.props.calls.map((call) => call.tool_use_id)
-              );
+                // An unfolded group's rows draw their own times.
+                const time = e.props.isExpanded
+                    ? undefined
+                    : await callTimeOf(
+                          $,
+                          hostOf($),
+                          e.props.calls.map((call) => call.tool_use_id)
+                      );
 
-        return askOnRow(hostOf($), ui, drawn, {
-            id: e.requestId,
-            isRunning: e.props.isActive || e.props.isExpanded,
-            calls,
-            time,
-        });
-    });
+                return askOnRow(hostOf($), ui, drawn, {
+                    id: e.requestId,
+                    isRunning: e.props.isActive || e.props.isExpanded,
+                    calls,
+                    time,
+                });
+            },
+            () => abandoned($, e)
+        )
+    );
 
-    on("ui.render", { component: "ToolUse" }, async ($, e, next) => {
-        const ui = $.ui.resolve(e);
-        const { tool, input, output, tool_use_id, isRunning } = e.props;
-        await announceScriptRows($, [tool_use_id]);
-        const drawn = await timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, await next(e)));
+    on("ui.render", { component: "ToolUse" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            async () => {
+                const ui = $.ui.resolve(e);
+                const { tool, input, output, tool_use_id, isRunning } = e.props;
+                void announceScriptRows($, [tool_use_id]);
+                const drawn = await timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, await next(e)));
 
-        const time = await callTimeOf($, hostOf($), [tool_use_id]);
+                const time = await callTimeOf($, hostOf($), [tool_use_id]);
 
-        return askOnRow(hostOf($), ui, drawn, { id: tool_use_id, isRunning, calls: [{ tool, input, output }], time });
-    });
+                return askOnRow(hostOf($), ui, drawn, {
+                    id: tool_use_id,
+                    isRunning,
+                    calls: [{ tool, input, output }],
+                    time,
+                });
+            },
+            () => abandoned($, e)
+        )
+    );
 
     // The line fold (`line-fold.tsx`): a Write over an existing file or an Edit whose diff is past
     // `mods.diff.foldAfterLines` draws its first lines and `show all`, also when a REPL script made the call (its
-    // calls are rows of their own). The ctrl+o transcript and `--verbose` draw it whole, as the engine does.
+    // calls are rows of their own). With `mods.diff.scriptWrites` `line`, a script's Write is one line instead. The ctrl+o transcript and `--verbose` draw it whole, as the engine does.
     on(
         "ui.render",
         { component: "ToolResult", surface: "terminal", props: { tool: ["Write", "Edit"] } },
-        async ($, e, next) => {
-            // The setting and a count from the stored hunks come first: a redraw with the fold off, or a diff under the
-            // limit, never builds the whole patch only to drop it.
-            if (e.props.isErrored || e.props.isExpanded) {
-                return next(e);
-            }
+        ($, e, next) =>
+            stoppable(
+                next.signal,
+                async () => {
+                    // The setting and a count from the stored hunks come first: a redraw with the fold off, or a diff under the
+                    // limit, never builds the whole patch only to drop it.
+                    if (e.props.isErrored || e.props.isExpanded) {
+                        return next(e);
+                    }
 
-            const limit = (await settingsOf(hostOf($))).diff.foldAfterLines;
-            const count = limit === 0 ? undefined : editDiffLineCount(e.props.tool, e.props.output);
+                    const settings = (await settingsOf(hostOf($))).diff;
 
-            if (count === undefined || count <= limit) {
-                return next(e);
-            }
+                    // `mods.diff.scriptWrites` `line`: a code-mode script's Write draws as one line, whatever its diff.
+                    const written =
+                        e.props.tool === "Write" && e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
+                            ? writtenFile(e.props.output)
+                            : undefined;
 
-            const diff = editDiffOf(e.props.tool, e.props.output);
+                    if (written && settings.scriptWrites === "line") {
+                        const cwd = await $.session.cwd().catch(() => undefined);
 
-            if (!diff || diff.lines <= limit || (await isInScratchpad($, diff.path))) {
-                return next(e);
-            }
+                        return scriptWriteLine($.ui.resolve(e), {
+                            lines: written.lines,
+                            path: shownPath(written.path, cwd),
+                        });
+                    }
 
-            const ui = $.ui.resolve(e);
-            const id = e.props.tool_use_id;
+                    const limit = settings.foldAfterLines;
+                    const count = limit === 0 ? undefined : editDiffLineCount(e.props.tool, e.props.output);
 
-            if ((await openedDiffs($)).has(id)) {
-                return openEdit(ui, {
-                    id,
-                    limit,
-                    drawn: await next(e),
-                    fold: () =>
-                        fromTop(
-                            (target) => hostOf($).scroll(target),
+                    if (count === undefined || count <= limit) {
+                        return next(e);
+                    }
+
+                    const diff = editDiffOf(e.props.tool, e.props.output);
+
+                    if (!diff || diff.lines <= limit || (await isInScratchpad($, diff.path))) {
+                        return next(e);
+                    }
+
+                    const ui = $.ui.resolve(e);
+                    const id = e.props.tool_use_id;
+
+                    if ((await openedDiffs($)).has(id)) {
+                        return openEdit(ui, {
                             id,
-                            () => setWhole($, id, false)
-                        ),
-                });
-            }
+                            limit,
+                            drawn: await next(e),
+                            fold: () =>
+                                fromTop(
+                                    (target) => hostOf($).scroll(target),
+                                    id,
+                                    () => setWhole($, id, false)
+                                ),
+                        });
+                    }
 
-            return foldedEdit(ui, { id, diff, limit, open: () => setWhole($, id, true) });
-        }
+                    return foldedEdit(ui, { id, diff, limit, open: () => setWhole($, id, true) });
+                },
+                () => abandoned($, e)
+            )
     );
 };
+/**
+ * What a render answers once the engine abandoned its dispatch (`stoppable`): the engine has gone on without the hook,
+ * so nothing draws it, and an empty Box needs no engine call.
+ */
+function abandoned($: EngineInterface, e: Parameters<EngineInterface["ui"]["resolve"]>[0]): RenderElement {
+    const { Box } = $.ui.resolve(e);
+
+    return <Box />;
+}
+
 /** The band's first row: the git row at the left, the chips (decisions, inbox, hooks) at the right edge. */
 function topRow(ui: ElementTable, git: RenderElement | null, chips: readonly RenderElement[]): RenderElement | null {
     if (chips.length === 0) {
@@ -1344,9 +1598,9 @@ async function withGroupDiffs(
             ? [{ id: call.tool_use_id, input: call.input }]
             : []
     );
-    const diffs = await fullDiffs($, calls);
+    const diffs = await diffsToDraw(hostOf($), calls);
 
-    if (diffs.sections.length === 0 && diffs.omitted.length === 0) {
+    if (!diffs || (diffs.sections.length === 0 && diffs.omitted.length === 0)) {
         return drawn;
     }
 
@@ -1363,9 +1617,9 @@ async function withCallDiffs(
         return drawn;
     }
 
-    const diffs = await fullDiffs($, [{ id: props.tool_use_id, input: props.input }]);
+    const diffs = await diffsToDraw(hostOf($), [{ id: props.tool_use_id, input: props.input }]);
 
-    if (diffs.sections.length === 0 && diffs.omitted.length === 0) {
+    if (!diffs || (diffs.sections.length === 0 && diffs.omitted.length === 0)) {
         return drawn;
     }
 

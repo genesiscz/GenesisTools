@@ -25,6 +25,7 @@ const inventoryCostSchema = z.object({
     gitRuns: z.number(),
     fullStatus: z.boolean(),
     fenceMs: z.number(),
+    cpuShared: z.boolean().optional(),
 });
 export const worktreeSnapshotSchema = z.union([
     z.object({

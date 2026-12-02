@@ -50,6 +50,13 @@ export async function readJsonFile(host: Host, path: string): Promise<unknown> {
     return jsonOf(await host.read(path).catch(() => undefined));
 }
 
+/** A message of the session as the mods read it; a ranged read adds the row's `uuid`. */
+export interface ChatMessage {
+    role: string;
+    text: string;
+    uuid?: string;
+}
+
 export interface Host {
     run: (argv: readonly string[], init?: ProcessRunInit) => Promise<ProcessRunResult>;
     read: (path: string) => Promise<string>;
@@ -65,7 +72,12 @@ export interface Host {
     sessionId: () => Promise<string>;
     /** The model the main loop runs on now. */
     model: () => Promise<string>;
-    messages: () => Promise<readonly { role: string; text: string }[]>;
+    /**
+     * The session's messages: the newest 4096 with no range, the newest `last`, or the ones after the row `after`
+     * (each row then carries its `uuid`). `{ deny }` when `after` names a row the session no longer holds (a
+     * compaction, a rewind). Read through `sessionMessages`, which keeps what it read and asks only for the rest.
+     */
+    messages: (range?: { last: number } | { after: string }) => Promise<readonly ChatMessage[] | { deny: string }>;
     agents: () => Promise<AgentInfo[]>;
     every: (ms: number, fn: () => void) => void;
     /** Resolves after `ms` on the engine clock. Optional so a test host may leave it out; without it nothing waits. */
@@ -106,8 +118,13 @@ export async function readHooksFile(host: Host, dir: string | undefined): Promis
 }
 
 let cached: { at: number; value: ModsSettings } | undefined;
+let settingsRead: Promise<void> | undefined;
 
-/** `modsSettings` of the hooks file, read at most every 10 s: a band redraws often, and the file changes rarely. */
+/**
+ * `modsSettings` of the hooks file, read at most every 10 s: a band redraws often, and the file changes rarely. Once
+ * read, an older answer is given at once and the file is read again in the background: the read is three engine calls
+ * in a row, and a render must not wait on a busy engine for them.
+ */
 export async function settingsOf(host: Host): Promise<ModsSettings> {
     const now = Date.now();
 
@@ -115,10 +132,39 @@ export async function settingsOf(host: Host): Promise<ModsSettings> {
         return cached.value;
     }
 
+    if (cached) {
+        if (!settingsRead) {
+            settingsRead = readSettingsAgain(host).finally(() => {
+                settingsRead = undefined;
+            });
+        }
+
+        return cached.value;
+    }
+
     const value = modsSettings(await readHooksFile(host, await agentsDir(host)));
     cached = { at: now, value };
 
     return value;
+}
+
+/** Reads the hooks file into the held settings; a read the engine aborted keeps them, and the next call reads again. */
+async function readSettingsAgain(host: Host): Promise<void> {
+    try {
+        const dir = await agentsDir(host);
+        const text = dir
+            ? await host.read(`${dir}/hooks.json`).catch((error: unknown) => {
+                  if (/abort/i.test(String(error))) {
+                      throw error;
+                  }
+
+                  return undefined;
+              })
+            : undefined;
+        cached = { at: Date.now(), value: modsSettings(text) };
+    } catch {
+        // Aborted: the settings held stay.
+    }
 }
 
 /**
@@ -209,13 +255,18 @@ export async function logMod(host: Host, feature: string, record: Record<string,
 const SLOW_PART_MS = 3_000;
 const STUCK_PART_MS = 10_000;
 
-/** A part being timed: when it began, whether its "running" record was written, and how to write it. */
+/**
+ * A part being timed: its name, when it began, whether its "running" record was written, and how to write it (with
+ * the other parts that ran beside it).
+ */
 interface RunningPart {
+    part: string;
     startedAt: number;
     logged: boolean;
-    log: (state: "running") => Promise<unknown>;
+    log: (state: "running", others?: string[]) => Promise<unknown>;
 }
 
+/** The timed parts that run now, so the watchdog finds a stuck one and its record names what ran beside it. */
 const runningParts = new Set<RunningPart>();
 let watchdogArmed = false;
 
@@ -246,7 +297,7 @@ function armWatchdog(host: Host, delayMs: number): void {
 
                 if (age >= STUCK_PART_MS) {
                     part.logged = true;
-                    void part.log("running");
+                    void part.log("running", othersThan(part));
                 } else {
                     next = Math.min(next, STUCK_PART_MS - age);
                 }
@@ -256,6 +307,80 @@ function armWatchdog(host: Host, delayMs: number): void {
                 armWatchdog(host, next);
             }
         });
+}
+
+/** The other parts that run beside `running`, oldest first, with their age: `group.diffs 12s`. */
+function othersThan(running: { part: string; startedAt: number }): string[] {
+    const now = Date.now();
+
+    return [...runningParts]
+        .filter((other) => other !== running)
+        .slice(0, 20)
+        .map((other) => `${other.part} ${Math.round((now - other.startedAt) / 1000)}s`);
+}
+
+/** A tick of the engine clock this late (it asks every second) is logged as `clock.lag`. */
+const CLOCK_LAG_MS = 4_000;
+let clockWatched = false;
+
+/**
+ * Logs a late engine clock tick into `mods-log/slow.jsonl` as `clock.lag`, with the parts that ran then. The engine
+ * unloads the mods when the hooks worker answers no heartbeat ("it crashed the hooks worker", six times in one long
+ * session from 2026-11-18 to 11-30, each 5 to 10 s after a ui.render ran past its 30 s budget), and a worker
+ * that does not answer cannot log the part that held it. A late tick says that the worker or the engine stalled, how
+ * long, and what was running when it came back.
+ */
+export function watchClockLag(host: Host): void {
+    if (clockWatched) {
+        return;
+    }
+
+    clockWatched = true;
+    let last = Date.now();
+    host.every(1_000, () => {
+        const now = Date.now();
+        const late = now - last - 1_000;
+        last = now;
+
+        if (late >= CLOCK_LAG_MS) {
+            void logMod(host, "slow", {
+                at: new Date(now).toISOString(),
+                part: "clock.lag",
+                state: "ended",
+                ms: late,
+                others: othersThan({ part: "", startedAt: now }),
+            }).catch(() => undefined);
+        }
+    });
+}
+
+/**
+ * A render hook's work, settled at once when the engine abandons the hook's dispatch (`next.signal`: the person
+ * interrupted the turn, a newer render replaced this one, or a hook above settled first). The engine has gone on
+ * without the hook by then and reports one still running 5 s later (`HookBudget.lingerMs`): "ui.render call rejected:
+ * its hook did not stop within 5s of the turn being interrupted" (2026-12-02, while a group's diffs waited 3 to 6 s on
+ * engine reads). So the hook answers `abandoned()`, which nothing draws, and the work runs on beside it: what it reads
+ * still fills the caches for the next render. A work that fails after that is dropped.
+ */
+export function stoppable<T>(signal: AbortSignal, work: () => Promise<T>, abandoned: () => T): Promise<T> {
+    if (signal.aborted) {
+        return Promise.resolve(abandoned());
+    }
+
+    return new Promise<T>((resolve, reject) => {
+        const stop = () => resolve(abandoned());
+        signal.addEventListener("abort", stop, { once: true });
+        work().then(
+            (value) => {
+                signal.removeEventListener("abort", stop);
+                resolve(value);
+            },
+            (error: unknown) => {
+                signal.removeEventListener("abort", stop);
+                reject(error);
+            }
+        );
+    });
 }
 
 /**
@@ -271,7 +396,7 @@ export async function timedPart<T>(
 ): Promise<T> {
     const startedAt = Date.now();
     // The session and the part's own numbers (a group's call count): a burst of slow parts named neither.
-    const log = async (state: "running" | "ended") =>
+    const log = async (state: "running" | "ended", others?: string[]) =>
         logMod(host, "slow", {
             at: new Date().toISOString(),
             session: await host.sessionId().catch(() => undefined),
@@ -279,8 +404,9 @@ export async function timedPart<T>(
             state,
             ms: Date.now() - startedAt,
             ...detail,
+            ...(others && others.length > 0 ? { others } : {}),
         }).catch(() => undefined);
-    const running: RunningPart = { startedAt, logged: false, log };
+    const running: RunningPart = { part, startedAt, logged: false, log };
     runningParts.add(running);
     armWatchdog(host, STUCK_PART_MS);
 
@@ -294,6 +420,97 @@ export async function timedPart<T>(
             void log("ended");
         }
     }
+}
+
+/**
+ * The newest rows the first read of a session takes. Every later read asks only for the rows after the newest one held
+ * (`after`), which is what the engine's documentation asks of a follower: a read without a range returns 4096 rows with
+ * every tool result in them (30 MB in a long session on 2026-12-02), and the decisions mod read that at each
+ * turn's end, the links mod at each reply, the resume guard at each send.
+ */
+export const HISTORY_SEED_ROWS = 1_000;
+/** The rows kept at most: past this and a margin the oldest go, so a long session does not grow the copy without end. */
+const HISTORY_KEPT_ROWS = 4_096;
+const HISTORY_PAGE_ROWS = 4_096;
+
+let history: { sessionId: string; rows: ChatMessage[]; seen: string | undefined } | undefined;
+let historyRead: Promise<unknown> = Promise.resolve();
+
+function plainMessage(row: ChatMessage): ChatMessage {
+    return row.uuid === undefined
+        ? { role: row.role, text: row.text }
+        : { role: row.role, text: row.text, uuid: row.uuid };
+}
+
+async function seedHistory(host: Host, sessionId: string): Promise<ChatMessage[]> {
+    const seed = await host.messages({ last: HISTORY_SEED_ROWS });
+    const rows = "deny" in seed ? [] : seed.map(plainMessage);
+    history = { sessionId, rows, seen: rows.at(-1)?.uuid };
+
+    return rows;
+}
+
+async function readHistory(host: Host): Promise<ChatMessage[]> {
+    const sessionId = await host.sessionId().catch(() => "");
+    const held = history?.sessionId === sessionId ? history : undefined;
+
+    if (held?.seen === undefined) {
+        return seedHistory(host, sessionId);
+    }
+
+    const added: ChatMessage[] = [];
+    let after = held.seen;
+
+    for (;;) {
+        const page = await host.messages({ after });
+
+        // The row is gone (a compaction, a rewind): read the newest rows again.
+        if ("deny" in page) {
+            return seedHistory(host, sessionId);
+        }
+
+        // A reader that gives no uuid answered the whole history: take it as it is.
+        if (page.some((row) => row.uuid === undefined)) {
+            const rows = page.map(plainMessage);
+            history = { sessionId, rows, seen: undefined };
+
+            return rows;
+        }
+
+        added.push(...page.map(plainMessage));
+        const last = page.at(-1)?.uuid;
+
+        if (page.length < HISTORY_PAGE_ROWS || last === undefined) {
+            break;
+        }
+
+        after = last;
+    }
+
+    const rows = [...held.rows, ...added];
+    history = {
+        sessionId,
+        rows: rows.length > HISTORY_KEPT_ROWS + 512 ? rows.slice(-HISTORY_KEPT_ROWS) : rows,
+        seen: added.at(-1)?.uuid ?? held.seen,
+    };
+
+    return history.rows;
+}
+
+/**
+ * The session's messages, oldest first: the newest `HISTORY_SEED_ROWS` at the first read, then every row since. Reads
+ * run one after another, so a caller never gets an answer that started before it asked.
+ */
+export function sessionMessages(host: Host): Promise<readonly ChatMessage[]> {
+    const read = historyRead.catch(() => undefined).then(() => readHistory(host));
+    historyRead = read;
+
+    return read.then((rows) => [...rows]);
+}
+
+/** Forgets the messages held: a test starts over. */
+export function forgetSessionMessages(): void {
+    history = undefined;
 }
 
 /** A routine reading (a refresh's rows, a measure): logged only with `mods.log.readings` on. */

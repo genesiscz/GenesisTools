@@ -48,16 +48,35 @@ function markPrefix(entry: RootEntry): string {
 /**
  * One inventory per driver and canonical root. The first call for a root answers `opening` at once and opens and
  * seeds in the background, so no caller waits for a crawl. At most `maxRoots` per driver, the least recently used
- * closed first. After a fence timeout the root answers `fence-timeout` for `fenceCooldownMs` without a wait. No timer
- * runs for an idle root.
+ * closed first. After a fence the driver gave up on, the root answers `fence-timeout` for `fenceCooldownMs` (5 s)
+ * without a wait. A call whose caller left (its deadline closed the socket and aborted `signal`) and a driver error
+ * cool nothing down: they say nothing about the next fence, and a 30 s cooldown after them refused about half of all
+ * sampled boundaries (w_oijilj9q). No timer runs for an idle root.
+ *
+ * `cost.cpuMs` adds the service's own CPU over the call to the Git children's. `cost.cpuShared` says that other service
+ * work (another call, a background seed or reconcile) ran during it, so that share may hold some of theirs; the
+ * watchers' event callbacks are not tracked and stay in it.
  */
 export function createWorktreeService(
     options: { drivers?: Partial<Record<WatchDriverId, WatchDriver>>; maxRoots?: number; fenceCooldownMs?: number } = {}
 ): WorktreeService {
     const maxRoots = options.maxRoots ?? 16;
-    const fenceCooldownMs = options.fenceCooldownMs ?? 30_000;
+    const fenceCooldownMs = options.fenceCooldownMs ?? 5_000;
     const drivers = new Map<WatchDriverId, Promise<WatchDriver>>();
     const roots = new Map<string, RootEntry>();
+    /** The service work running now; a span that saw another one start or run is `shared`. */
+    const running = new Set<{ shared: boolean }>();
+
+    const begin = (): { shared: boolean } => {
+        const span = { shared: running.size > 0 };
+
+        for (const other of running) {
+            other.shared = true;
+        }
+
+        running.add(span);
+        return span;
+    };
 
     for (const [id, driver] of Object.entries(options.drivers ?? {})) {
         const known = Object.keys(WATCH_DRIVERS).find((name): name is WatchDriverId => name === id);
@@ -160,102 +179,122 @@ export function createWorktreeService(
         }
     };
 
+    const snapshotOf = async (
+        params: WorktreeSnapshotParams,
+        signal: AbortSignal,
+        span: { shared: boolean }
+    ): Promise<WorktreeSnapshot> => {
+        const cpuBefore = process.cpuUsage();
+        let root: string;
+
+        try {
+            root = realpathSync(params.root);
+        } catch {
+            return { state: "unavailable", reason: "not-a-worktree" };
+        }
+
+        const gitDir = worktreeGitDir(root);
+
+        if (!gitDir) {
+            return { state: "unavailable", reason: "not-a-worktree" };
+        }
+
+        const key = `${params.driver}\0${root}`;
+        let entry = roots.get(key);
+
+        if (entry?.state === "failed" && Date.now() - entry.failedAt > RETRY_FAILED_MS) {
+            closeEntry(key, entry);
+            entry = undefined;
+        }
+
+        if (!entry) {
+            if (!makeRoom(params.driver)) {
+                return { state: "unavailable", reason: "over-capacity" };
+            }
+
+            entry = {
+                driver: params.driver,
+                root,
+                generation: generationOf(root, gitDir),
+                state: "opening",
+                closed: false,
+                failure: null,
+                failedAt: 0,
+                watched: null,
+                inventory: null,
+                openedAt: new Date().toISOString(),
+                lastAnswerAt: null,
+                lastUsed: Date.now(),
+                busy: 0,
+                cooldownUntil: 0,
+            };
+            roots.set(key, entry);
+            const seeding = begin();
+            void open(entry, gitDir).finally(() => running.delete(seeding));
+            return { state: "unavailable", reason: "opening" };
+        }
+
+        entry.lastUsed = Date.now();
+
+        if (entry.state === "opening") {
+            return { state: "unavailable", reason: "opening" };
+        }
+
+        if (entry.state === "failed" || !entry.inventory) {
+            return { state: "unavailable", reason: entry.failure ?? "no-driver" };
+        }
+
+        if (Date.now() < entry.cooldownUntil) {
+            return { state: "unavailable", reason: "fence-timeout" };
+        }
+
+        const prefix = markPrefix(entry);
+        const since = params.since?.startsWith(prefix) ? params.since.slice(prefix.length) : null;
+        entry.busy += 1;
+
+        try {
+            const snap = await entry.inventory.snapshot({
+                since,
+                fenceMs: params.fenceMs ?? DEFAULT_FENCE_MS,
+                signal,
+            });
+
+            if (snap.state !== "ok") {
+                if (snap.loss === "fence-timeout" && !signal.aborted) {
+                    entry.cooldownUntil = Date.now() + fenceCooldownMs;
+                }
+
+                return { state: "unavailable", reason: snap.reason };
+            }
+
+            entry.lastAnswerAt = new Date().toISOString();
+            const used = process.cpuUsage(cpuBefore);
+            const shared = span.shared;
+            const inventory = entry.inventory;
+            const reconciling = begin();
+            void inventory
+                .reconcileIfDue()
+                .catch((error) => log.debug({ error, root }, "reconcile failed"))
+                .finally(() => running.delete(reconciling));
+            const { clock, ...rest } = snap;
+            return {
+                ...rest,
+                mark: `${markPrefix(entry)}${clock}`,
+                cost: { ...snap.cost, cpuMs: snap.cost.cpuMs + (used.user + used.system) / 1000, cpuShared: shared },
+            };
+        } finally {
+            entry.busy -= 1;
+        }
+    };
+
     return {
         async snapshot(params, signal): Promise<WorktreeSnapshot> {
-            const cpuBefore = process.cpuUsage();
-            let root: string;
+            const span = begin();
 
             try {
-                root = realpathSync(params.root);
-            } catch {
-                return { state: "unavailable", reason: "not-a-worktree" };
-            }
-
-            const gitDir = worktreeGitDir(root);
-
-            if (!gitDir) {
-                return { state: "unavailable", reason: "not-a-worktree" };
-            }
-
-            const key = `${params.driver}\0${root}`;
-            let entry = roots.get(key);
-
-            if (entry?.state === "failed" && Date.now() - entry.failedAt > RETRY_FAILED_MS) {
-                closeEntry(key, entry);
-                entry = undefined;
-            }
-
-            if (!entry) {
-                if (!makeRoom(params.driver)) {
-                    return { state: "unavailable", reason: "over-capacity" };
-                }
-
-                entry = {
-                    driver: params.driver,
-                    root,
-                    generation: generationOf(root, gitDir),
-                    state: "opening",
-                    closed: false,
-                    failure: null,
-                    failedAt: 0,
-                    watched: null,
-                    inventory: null,
-                    openedAt: new Date().toISOString(),
-                    lastAnswerAt: null,
-                    lastUsed: Date.now(),
-                    busy: 0,
-                    cooldownUntil: 0,
-                };
-                roots.set(key, entry);
-                void open(entry, gitDir);
-                return { state: "unavailable", reason: "opening" };
-            }
-
-            entry.lastUsed = Date.now();
-
-            if (entry.state === "opening") {
-                return { state: "unavailable", reason: "opening" };
-            }
-
-            if (entry.state === "failed" || !entry.inventory) {
-                return { state: "unavailable", reason: entry.failure ?? "no-driver" };
-            }
-
-            if (Date.now() < entry.cooldownUntil) {
-                return { state: "unavailable", reason: "fence-timeout" };
-            }
-
-            const prefix = markPrefix(entry);
-            const since = params.since?.startsWith(prefix) ? params.since.slice(prefix.length) : null;
-            entry.busy += 1;
-
-            try {
-                const snap = await entry.inventory.snapshot({
-                    since,
-                    fenceMs: params.fenceMs ?? DEFAULT_FENCE_MS,
-                    signal,
-                });
-
-                if (snap.state !== "ok") {
-                    if (snap.reason === "fence-timeout") {
-                        entry.cooldownUntil = Date.now() + fenceCooldownMs;
-                    }
-
-                    return { state: "unavailable", reason: snap.reason };
-                }
-
-                entry.lastAnswerAt = new Date().toISOString();
-                const inventory = entry.inventory;
-                void inventory.reconcileIfDue().catch((error) => log.debug({ error, root }, "reconcile failed"));
-                const used = process.cpuUsage(cpuBefore);
-                const { clock, ...rest } = snap;
-                return {
-                    ...rest,
-                    mark: `${markPrefix(entry)}${clock}`,
-                    cost: { ...snap.cost, cpuMs: snap.cost.cpuMs + (used.user + used.system) / 1000 },
-                };
+                return await snapshotOf(params, signal, span);
             } finally {
-                entry.busy -= 1;
+                running.delete(span);
             }
         },
         watchers() {

@@ -90,6 +90,7 @@ import {
     recordCheckout,
     refresh as refreshGit,
     toggle as toggleGit,
+    withUntracked,
     wordingFor,
 } from "../hooks/git-band";
 import { dedupeEntry, ledgerOf, tokensText } from "../hooks/hook-ledger";
@@ -117,7 +118,17 @@ import {
     urlProject,
 } from "../hooks/pr-repos";
 import { modsSettings } from "../hooks/settings";
-import { afterTools, appendJsonl, flushModLogs, forgetSettings, type Host, isRecord } from "../hooks/shared";
+import {
+    afterTools,
+    appendJsonl,
+    flushModLogs,
+    forgetSessionMessages,
+    forgetSettings,
+    HISTORY_SEED_ROWS,
+    type Host,
+    isRecord,
+    sessionMessages,
+} from "../hooks/shared";
 import { cliLacks, sharedRun, sharedRunClock, sharedRunFiles } from "../hooks/shared-run";
 import { toolLabel } from "../hooks/spinner";
 import {
@@ -567,6 +578,66 @@ const ASK_16_OPTIONS = {
         { letter: "c", text: "z" },
     ],
 };
+
+test("session messages: the first read takes the newest rows, later reads only the rows after, and a gone row reads the newest again", async () => {
+    // A read with no range carried 4096 rows with every tool result (30 MB in a long session on 2026-12-02), at each
+    // turn's end, reply and send.
+    forgetSessionMessages();
+    const rows = (from: number, to: number) =>
+        Array.from({ length: to - from }, (_, i) => ({
+            role: "user",
+            text: `m${from + i}`,
+            uuid: `u${from + i}`,
+            toolUses: [],
+        }));
+    let all = rows(0, 1500);
+    const asked: unknown[] = [];
+    let gone = false;
+    const host: Host = {
+        ...checkoutHost(),
+        async sessionId() {
+            return "s-follow";
+        },
+        async messages(range) {
+            asked.push(range);
+
+            if (range && "last" in range) {
+                return all.slice(-range.last);
+            }
+
+            if (range && "after" in range) {
+                if (gone) {
+                    return { deny: `no row ${range.after}` };
+                }
+
+                const at = all.findIndex((row) => row.uuid === range.after);
+
+                return all.slice(at + 1, at + 1 + 4096);
+            }
+
+            return all.slice(-4096);
+        },
+    };
+
+    const first = await sessionMessages(host);
+    expect(first).toHaveLength(HISTORY_SEED_ROWS);
+    expect(first[0]).toEqual({ role: "user", text: "m500", uuid: "u500" });
+    expect(asked).toEqual([{ last: HISTORY_SEED_ROWS }]);
+
+    all = [...all, ...rows(1500, 1503)];
+    const [second, third] = await Promise.all([sessionMessages(host), sessionMessages(host)]);
+    expect(second.at(-1)?.text).toBe("m1502");
+    expect(second).toHaveLength(HISTORY_SEED_ROWS + 3);
+    expect(third).toEqual(second);
+    // The two reads ran one after the other, the second from where the first ended.
+    expect(asked.slice(1)).toEqual([{ after: "u1499" }, { after: "u1502" }]);
+
+    gone = true;
+    const fourth = await sessionMessages(host);
+    expect(asked.slice(-2)).toEqual([{ after: "u1502" }, { last: HISTORY_SEED_ROWS }]);
+    expect(fourth.at(-1)?.text).toBe("m1502");
+    forgetSessionMessages();
+});
 
 test("decisions sidebar: ticks on an unlogged several-letter ask reach the prompt once, as one line", async () => {
     forgetAnswers();
@@ -5552,6 +5623,67 @@ test("takesSeveral: the plugin's copy follows the source's rules", () => {
     expect(takesSeveral({ prompt: "Tick all that apply.", options: ["x", "y"] })).toBe(true);
 });
 
+test("git band: a shared status asks -uno each time and takes the untracked files from a whole status held 10 minutes", async () => {
+    // 2026-12-02: the mods' git status runs had a p90 of 1.9 s, most of it the untracked search of big checkouts.
+    const base = checkoutHost();
+    const spawns: string[] = [];
+    let untracked = "?? new.ts\n?? staged.ts\n";
+    // The shared answers, as sessions keep them in mods-state/shared-runs.
+    const shares = new Map<string, string>();
+    const host: Host = {
+        ...base,
+        async read(path) {
+            const held = shares.get(path);
+
+            return held ?? (path.includes("/shared-runs/") ? Promise.reject(new Error("ENOENT")) : base.read(path));
+        },
+        async write(path, text) {
+            if (path.includes("/shared-runs/")) {
+                shares.set(path, text);
+                return;
+            }
+
+            return base.write(path, text);
+        },
+        async run(argv, init) {
+            if (init?.cwd === "/work/big-wt" && argv[0] === "git") {
+                spawns.push(argv.slice(2).join(" "));
+                const uno = argv.includes("-uno");
+
+                return {
+                    exitCode: 0,
+                    stdout: `## main...origin/main [ahead 1]\n M a.ts\nA  staged.ts\n${uno ? "" : untracked}`,
+                    stderr: "",
+                    isStdoutTruncated: false,
+                    isStderrTruncated: false,
+                };
+            }
+
+            return base.run(argv, init);
+        },
+    };
+
+    const shared = await checkoutStatus(host, "/work/big-wt", 60_000);
+    expect(shared).toBe("## main...origin/main [ahead 1]\n M a.ts\nA  staged.ts\n?? new.ts\n");
+    expect(spawns).toEqual(["status --porcelain --branch -uno", "status --porcelain --branch"]);
+
+    // The next shared read within the hold starts no whole status; a fresh read runs one, and the shared reads take it.
+    untracked = "?? later.ts\n";
+    sharedRunClock.now = () => Date.now() + 2 * 60_000;
+    try {
+        expect(await checkoutStatus(host, "/work/big-wt", 60_000)).toContain("?? new.ts");
+        expect(spawns.slice(2)).toEqual(["status --porcelain --branch -uno"]);
+        expect(await checkoutStatus(host, "/work/big-wt", 0)).toContain("?? later.ts");
+        expect(await checkoutStatus(host, "/work/big-wt", 60_000)).toContain("?? later.ts");
+        expect(spawns.slice(3)).toEqual(["status --porcelain --branch"]);
+    } finally {
+        sharedRunClock.now = () => Date.now();
+    }
+
+    expect(withUntracked("## main", undefined)).toBe("## main");
+    expect(withUntracked("## main", "## main\n?? x\n")).toBe("## main\n?? x\n");
+});
+
 test("git band: a checkout whose folder is gone gets one git status, then only an exists until it is back", async () => {
     // 2026-12-02: 15 removed worktrees kept their rows, and each pass started `git status` in a folder that is not there.
     const base = checkoutHost();
@@ -5616,3 +5748,124 @@ function agentRow(id: string, description: string, status: AgentRow["status"]): 
         hasRow: true,
     };
 }
+
+test("the band above the prompt draws while every engine call of its rows is held, and redraws when the held reads end", async ($, on) => {
+    const clock = mock.clock(on);
+    mock.store(on);
+    let isHeld = false;
+    let held = 0;
+    let release: () => void = () => undefined;
+    let gate = Promise.resolve();
+    const hold = () => {
+        isHeld = true;
+        gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+    };
+    const answer = async <T,>(value: T): Promise<{ value: T }> => {
+        if (isHeld) {
+            held += 1;
+            await gate;
+        }
+
+        return { value };
+    };
+    const hooksFile = JSON.stringify({
+        mods: {
+            decisions: { enabled: true },
+            inbox: { enabled: true },
+            git: { enabled: true },
+            hooks: { enabled: true },
+            cacheBand: { enabled: true },
+            tmpUsage: { enabled: true },
+            agentsBand: { enabled: true },
+            stall: { enabled: true },
+        },
+    });
+    on("env.get", async (_$, e) => answer(e.name === "HOME" ? "/home/test" : undefined));
+    on("fs.read", async (_$, e) => {
+        if (!e.path.endsWith("/hooks.json")) {
+            throw new Error(`no file ${e.path}`);
+        }
+
+        return answer(hooksFile);
+    });
+    on("fs.list", async () => answer([]));
+    on("fs.exists", async () => answer(false));
+    on("fs.stat", async (_$, e) => {
+        throw new Error(`no file ${e.path}`);
+    });
+    on("session.id", async () => answer("sess-band"));
+    on("session.cwd", async () => answer("/repo"));
+    on("session.messages", async () => answer([]));
+    on("agent.list", async () => answer([]));
+    on("ui.panes", async () => answer([]));
+    on("ui.status", async () => ({ value: undefined }));
+    on("process.run", async () =>
+        answer({ exitCode: 0, stdout: "", stderr: "", isStdoutTruncated: false, isStderrTruncated: false })
+    );
+    on("session.start", async (_$, e) => ({ cwd: e.cwd }));
+    on("command.register", async (_$, e) => ({ value: { command: e.name } }));
+    let draws = 0;
+    on("ui.render", { component: "AbovePrompt" }, async ($, e) => {
+        draws += 1;
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>engine band</Text>;
+    });
+
+    await $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true });
+    await clock.settle();
+
+    // From here every engine call of the band's rows waits until the test releases it.
+    hold();
+    let isMounted = false;
+    const mounting = $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "AbovePrompt",
+        props: {
+            hasSurvey: false,
+            isCollapsed: false,
+            isWorking: true,
+            maxRows: 10,
+            bodyColumns: 120,
+            scroll: { offset: 0, bodyRows: 10 },
+            view: {},
+        },
+        requestId: "band",
+    });
+    void mounting.then(() => {
+        isMounted = true;
+    });
+
+    // With nothing read yet, the rows get the first-draw wait of 100 ms (and the git row its own after the chips).
+    await clock.advance(200);
+    expect(isMounted).toBe(true);
+    expect(held).toBeGreaterThan(0);
+    const ui = await mounting;
+
+    // The held reads end and change what the rows show: the band is drawn again, by itself.
+    const drawn = draws;
+    isHeld = false;
+    release();
+    await clock.advance(100);
+    expect(draws).toBeGreaterThan(drawn);
+
+    // With every row read once, a draw waits for none of the engine calls of its new reads: no clock time passes.
+    hold();
+    const asked = held;
+    const redrawn = ui.redraw();
+    await clock.settle();
+    let isRedrawn = false;
+    void redrawn.then(() => {
+        isRedrawn = true;
+    });
+    await clock.settle();
+    expect(isRedrawn).toBe(true);
+    expect(held).toBeGreaterThan(asked);
+    isHeld = false;
+    release();
+    await clock.advance(100);
+    await ui.unmount();
+});

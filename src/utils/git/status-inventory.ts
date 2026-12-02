@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { WatchChange, WatchedRoot } from "../fs/watch-driver/types";
+import type { WatchChange, WatchedRoot, WatchLoss } from "../fs/watch-driver/types";
 import { HOOK_GIT_TIMEOUT_MS, readHookStatusAsync, readStreamCapped } from "./hook-status";
-import type { StatusEntry } from "./porcelain";
+import type { StatusEntry, StatusEntryKind } from "./porcelain";
 
 export const RESEED_REASONS = [
     "git-state",
@@ -34,7 +34,12 @@ export type InventorySnapshot =
           verifiedMsAgo: number;
           cost: InventoryCost;
       }
-    | { state: "unavailable"; reason: "fence-timeout" | "git-failed" };
+    | {
+          state: "unavailable";
+          reason: "fence-timeout" | "git-failed";
+          /** The driver's loss behind a `fence-timeout`; absent when the caller had left before the call began. */
+          loss?: WatchLoss;
+      };
 
 export interface InventoryCounters {
     answers: number;
@@ -116,13 +121,41 @@ function isIgnoreRuleChange(path: string): boolean {
     return IGNORE_FILES.has(base);
 }
 
-function entryGroup(entry: StatusEntry): number {
-    return entry.kind === "untracked" ? 1 : entry.kind === "ignored" ? 2 : 0;
+/** The groups of `git status --porcelain=v2` (`wt_porcelain_v2_print`): changed, then unmerged, untracked, ignored. */
+const ENTRY_GROUP: Record<StatusEntryKind, number> = { changed: 0, renamed: 0, unmerged: 1, untracked: 2, ignored: 3 };
+
+function isSurrogate(unit: number): boolean {
+    return unit >= 0xd800 && unit <= 0xdfff;
 }
 
-/** Git's order: tracked entries by path, then untracked, then ignored. */
+/**
+ * Git's `strcmp` on the UTF-8 bytes. It equals code point order, so a character above U+FFFF (a surrogate pair in a JS
+ * string) sorts after U+E000 to U+FFFF, where a plain `<` on UTF-16 units puts it before them.
+ */
+function byteOrder(a: string, b: string): number {
+    const length = Math.min(a.length, b.length);
+
+    for (let i = 0; i < length; i++) {
+        const x = a.charCodeAt(i);
+        const y = b.charCodeAt(i);
+
+        if (x === y) {
+            continue;
+        }
+
+        if (isSurrogate(x) !== isSurrogate(y)) {
+            return isSurrogate(x) ? 1 : -1;
+        }
+
+        return x - y;
+    }
+
+    return a.length - b.length;
+}
+
+/** Git's order: each group of `ENTRY_GROUP` by path, compared byte by byte. */
 function sortEntries(entries: StatusEntry[]): StatusEntry[] {
-    return entries.sort((a, b) => entryGroup(a) - entryGroup(b) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return entries.sort((a, b) => ENTRY_GROUP[a.kind] - ENTRY_GROUP[b.kind] || byteOrder(a.path, b.path));
 }
 
 function underPoint(entryPath: string, point: string): boolean {
@@ -347,11 +380,11 @@ export class StatusInventory {
         fenceMs: number,
         cost: InventoryCost,
         signal?: AbortSignal
-    ): Promise<"ok" | "fence-timeout" | "git-failed"> {
+    ): Promise<"ok" | "git-failed" | { lost: WatchLoss }> {
         const start = await this.watched.changesSince(null, { fenceMs, signal });
 
         if (start.kind === "lost") {
-            return "fence-timeout";
+            return { lost: start.reason };
         }
 
         cost.fenceMs += start.fenceMs;
@@ -441,9 +474,13 @@ export class StatusInventory {
         const reseed = async (reason: ReseedReason | null): Promise<InventorySnapshot> => {
             const seeded = await this.seed(options.fenceMs, cost, options.signal);
 
+            if (seeded === "git-failed") {
+                return { state: "unavailable", reason: "git-failed" };
+            }
+
             if (seeded !== "ok") {
-                this.count.fenceTimeouts += seeded === "fence-timeout" ? 1 : 0;
-                return { state: "unavailable", reason: seeded };
+                this.count.fenceTimeouts += seeded.lost === "fence-timeout" ? 1 : 0;
+                return { state: "unavailable", reason: "fence-timeout", loss: seeded.lost };
             }
 
             if (reason) {
@@ -454,6 +491,11 @@ export class StatusInventory {
             this.count.seeds += 1;
             return this.answer({ since: options.since, source: "seed", cost });
         };
+
+        // The caller left while this call waited behind an earlier one: no fence, no Git, and no loss to report.
+        if (options.signal?.aborted) {
+            return { state: "unavailable", reason: "fence-timeout" };
+        }
 
         if (this.entries === null || this.clock === null) {
             return reseed(null);
@@ -474,7 +516,7 @@ export class StatusInventory {
             }
 
             this.count.fenceTimeouts += boundary.reason === "fence-timeout" ? 1 : 0;
-            return { state: "unavailable", reason: "fence-timeout" };
+            return { state: "unavailable", reason: "fence-timeout", loss: boundary.reason };
         }
 
         cost.fenceMs += boundary.fenceMs;

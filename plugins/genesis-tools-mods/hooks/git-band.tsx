@@ -508,8 +508,43 @@ async function gitText(host: Host, argv: string[], root: string, ttlMs: number):
 const goneRoots = new Set<string>();
 
 /**
+ * How long the untracked part of a checkout's status is shared, when the read may be shared at all. The search for
+ * untracked files is most of what `git status` costs in a big checkout: 28 worktrees of one 11,355-file repository,
+ * read at once as a pass does, took 2.0 to 3.2 s each with it and 0.95 s with `-uno` (measured 2026-12-02), and the
+ * mods' status runs had a p90 of 1.9 s over 14,131 runs that day (1,242 over 2 s). A shared read now asks git for the
+ * tracked files with `-uno` and takes the untracked lines from a whole status up to this old. A read that must be
+ * fresh (after this session's own tool call, a press) runs the whole status, and later reads share it. An untracked
+ * file made or removed outside every session shows up to this late.
+ */
+export const UNTRACKED_HOLD_MS = 10 * 60_000;
+
+const STATUS_ARGV = ["git", "--no-optional-locks", "status", "--porcelain", "--branch"];
+
+/**
+ * `tracked` (a status read with `-uno`) with the untracked lines of `whole` (a whole status read earlier) after it,
+ * as one `git status --porcelain --branch` would print them. An untracked path that `tracked` already names (staged
+ * since) counts once.
+ */
+export function withUntracked(tracked: string, whole: string | undefined): string {
+    const named = new Set(
+        tracked
+            .split("\n")
+            .slice(1)
+            .map((line) => line.slice(3))
+    );
+    const untracked = (whole ?? "").split("\n").filter((line) => line.startsWith("?? ") && !named.has(line.slice(3)));
+
+    if (untracked.length === 0) {
+        return tracked;
+    }
+
+    return `${tracked.endsWith("\n") ? tracked : `${tracked}\n`}${untracked.join("\n")}\n`;
+}
+
+/**
  * A checkout's `git status --porcelain --branch`, shared with every session (and the /tmp usage mod) that reads the
- * same checkout. `--no-optional-locks`: a background read never takes the index lock a commit or a stage needs.
+ * same checkout. `--no-optional-locks`: a background read never takes the index lock a commit or a stage needs. A
+ * shared read (`ttlMs` above 0) is `-uno` with the untracked lines of a whole status `UNTRACKED_HOLD_MS` old at most.
  */
 export async function checkoutStatus(host: Host, root: string, ttlMs = TIMER_SHARED_MS): Promise<string | undefined> {
     const isThere = () => host.exists(root).catch(() => true);
@@ -522,12 +557,13 @@ export async function checkoutStatus(host: Host, root: string, ttlMs = TIMER_SHA
         goneRoots.delete(root);
     }
 
-    const status = await gitText(
-        host,
-        ["git", "--no-optional-locks", "status", "--porcelain", "--branch"],
-        root,
-        ttlMs
-    );
+    const status =
+        ttlMs === 0
+            ? await gitText(host, STATUS_ARGV, root, 0)
+            : await Promise.all([
+                  gitText(host, [...STATUS_ARGV, "-uno"], root, ttlMs),
+                  gitText(host, STATUS_ARGV, root, Math.max(ttlMs, UNTRACKED_HOLD_MS)),
+              ]).then(([tracked, whole]) => (tracked === undefined ? undefined : withUntracked(tracked, whole)));
 
     if (status === undefined && !(await isThere())) {
         goneRoots.add(root);

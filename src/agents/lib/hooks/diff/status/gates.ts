@@ -8,6 +8,8 @@ import { STATUS_MODE_IDS, type StatusModeId, type StatusPhase } from "./types";
 export interface PhaseCost {
     /** Answered observations of this phase. */
     observations: number;
+    /** Answered observations left out of `cpuMs`: the service ran other work beside them (`serviceCpuShared`). */
+    cpuShared: number;
     cpuMs: { p50: number; p90: number };
     wallMs: { p50: number; p90: number; p99: number };
 }
@@ -237,6 +239,7 @@ interface Observation {
     call: string | null;
     fullStatus: boolean;
     cpuMs: number;
+    cpuShared: boolean;
     differences: ParityDifference[];
 }
 
@@ -268,6 +271,7 @@ function observationOf(row: MetricEventRow): Observation | null {
         call: session || toolUse ? `${session ?? ""}/${toolUse ?? ""}` : null,
         fullStatus: context.fullStatus === true,
         cpuMs: row.value,
+        cpuShared: context.serviceCpuShared === true,
         differences: differencesOf(context),
     };
 }
@@ -350,16 +354,20 @@ function armReport(arm: string, observations: readonly Observation[], walls: Map
     }
 
     const answeredOnes = observations.filter((observation) => observation.outcome === "answered");
+    // A shared sample's service CPU holds other calls' work too, so the CPU figures use the unshared ones only.
+    const ownCpu = (list: readonly Observation[]) =>
+        list.filter((observation) => !observation.cpuShared).map((observation) => observation.cpuMs);
     const phaseCost = (phase: StatusPhase): PhaseCost => {
         const own = answeredOnes.filter((observation) => observation.phase === phase);
-        const cpu = spread(own.map((observation) => observation.cpuMs));
+        const cpu = spread(ownCpu(own));
         return {
             observations: own.length,
+            cpuShared: own.filter((observation) => observation.cpuShared).length,
             cpuMs: { p50: cpu.p50, p90: cpu.p90 },
             wallMs: spread(walls.get(`${arm}\0${phase}`) ?? []),
         };
     };
-    const cpu = spread(answeredOnes.map((observation) => observation.cpuMs));
+    const cpu = spread(ownCpu(answeredOnes));
 
     return {
         arm,

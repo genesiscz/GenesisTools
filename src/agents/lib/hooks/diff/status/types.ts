@@ -17,6 +17,8 @@ export interface StatusCost {
     wallMs: number;
     gitSpawns: number;
     serviceCpuMs: number | null;
+    /** The service ran other work beside this call, so `serviceCpuMs` may hold some of it; absent when nobody said. */
+    serviceCpuShared?: boolean;
     fullStatus: boolean;
 }
 

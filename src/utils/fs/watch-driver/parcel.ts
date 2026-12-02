@@ -128,6 +128,13 @@ export function parcelDriver(options: { maxEvents?: number } = {}): WatchDriver 
                 };
                 const timer = setTimeout(() => finish(false), fenceMs);
                 waiters.set(cookie, () => finish(true));
+
+                // A listener added to a signal that already aborted never runs; the fence would wait its whole time.
+                if (signal?.aborted) {
+                    finish(false);
+                    return;
+                }
+
                 signal?.addEventListener("abort", onAbort, { once: true });
 
                 try {

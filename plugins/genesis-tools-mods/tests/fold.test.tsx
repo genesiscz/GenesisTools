@@ -5,13 +5,17 @@ import {
     drawable,
     foldedPatch,
     fromTop,
+    NOTE_LIST_MS,
     NOTE_MISS_FIRST_MS,
     NOTE_MISS_MAX_MS,
+    NOTE_SETTLED_MS,
+    noteIndex,
     noteReader,
     sectionsOf,
     sectionsOfCalls,
 } from "../hooks/sections";
 import { MODS_DEFAULTS, modsSettings } from "../hooks/settings";
+import { stoppable } from "../hooks/shared";
 
 // Run with `claude plugin test plugins/genesis-tools-mods`; the repo's bun runner skips this folder.
 
@@ -64,6 +68,18 @@ function engine(on: On, files: Record<string, string>): void {
 
         return { value: text };
     });
+    // The diff mod lists the notes folder to learn which calls have a note.
+    on("fs.list", async (_$, e) => ({
+        value: Object.keys(files)
+            .filter((path) => path.startsWith(`${e.path}/`) && !path.slice(e.path.length + 1).includes("/"))
+            .map((path) => ({
+                name: path.slice(e.path.length + 1),
+                kind: "file" as const,
+                size: 0,
+                mtimeMs: 0,
+                isLink: false,
+            })),
+    }));
     on("ui.render", { component: "ToolGroup" }, async ($, e) => {
         const { Text } = $.ui.resolve(e);
 
@@ -511,6 +527,46 @@ test("a Write past the limit into the session's scratchpad folder is left to the
     await beside.unmount();
 });
 
+test("mods.diff.scriptWrites line draws a code-mode script's Write as one line; full and a Write tool call draw as the engine does", async ($, on) => {
+    resultEngine(on, { "/home/test/.genesis-tools/agents/hooks.json": '{"mods":{"diff":{"scriptWrites":"line"}}}' });
+
+    const mount = (props: Record<string, unknown>, id: string) =>
+        $.ui.mount({
+            plugin: "genesis-tools-mods",
+            surface: "terminal",
+            component: "ToolResult",
+            props: { ...RESULT, ...props, tool_use_id: id },
+            requestId: id,
+        });
+    const created = { type: "create", filePath: "/repo/out/a.ts", content: "one\ntwo\nthree\n", structuredPatch: [] };
+
+    const script = await mount({ output: created }, "repl_1");
+    expect(await script.find({ text: "engine diff" })).toBeUndefined();
+    expect(await script.find({ text: "Wrote 3 lines to /repo/out/a.ts" })).toBeDefined();
+    await script.unmount();
+
+    // A Write over an existing file is one line too, past the fold limit or not.
+    const updated = await mount({ output: { ...writeResult(25), content: "x" } }, "repl_2");
+    expect(await updated.find({ text: "Wrote 1 line to /tmp/cc/test/lines.tsv" })).toBeDefined();
+    expect(await updated.find({ key: "repl_2:lines" })).toBeUndefined();
+    await updated.unmount();
+
+    // The session's own Write call, an errored write and the ctrl+o view keep the engine's drawing.
+    for (const [props, id] of [
+        [{ output: created }, "toolu_own"],
+        [{ output: created, isErrored: true }, "repl_3"],
+        [{ output: created, isExpanded: true }, "repl_4"],
+    ] as const) {
+        const ui = await mount(props, id);
+        expect(await ui.find({ text: "engine diff" })).toBeDefined();
+        await ui.unmount();
+    }
+
+    expect(MODS_DEFAULTS.diff.scriptWrites).toBe("full");
+    expect(modsSettings('{"mods":{"diff":{"scriptWrites":"line"}}}').diff.scriptWrites).toBe("line");
+    expect(modsSettings('{"mods":{"diff":{"scriptWrites":"short"}}}').diff.scriptWrites).toBe("full");
+});
+
 test("mods.diff.foldAfterLines 0 never folds a Write, and a shell block's file draws whole", async ($, on) => {
     resultEngine(on, {
         [NOTE_PATH]: longNote(40),
@@ -749,6 +805,48 @@ test("a missing note waits before it is read again, a found one is read once, an
     expect(shared).toBe(1);
 });
 
+test("one listing names a group's notes, runs again only for an open call, and a call it never lists settles", async () => {
+    // 2026-12-02 19:01-19:11: 176 group.diffs parts over 3 s in one session after the read backoff, because a session
+    // of 7,400 shell calls kept only 4,000 misses and each redraw read the rest again.
+    let clock = 0;
+    const notes = noteIndex({ now: () => clock });
+    let listed = ["a"];
+    let lists = 0;
+    const list = async () => {
+        lists += 1;
+
+        return listed;
+    };
+
+    expect(await notes(["a", "b", "c"], list)).toEqual(["a"]);
+    expect(lists).toBe(1);
+
+    // Within NOTE_LIST_MS nothing is listed again, and a group whose calls are all known never lists.
+    clock += NOTE_LIST_MS - 1;
+    expect(await notes(["a", "b"], list)).toEqual(["a"]);
+    expect(await notes(["a"], list)).toEqual(["a"]);
+    expect(lists).toBe(1);
+
+    // A note the hook wrote late shows at the next listing.
+    listed = ["a", "b"];
+    clock += 1;
+    expect(await notes(["a", "b", "c"], list)).toEqual(["a", "b"]);
+    expect(lists).toBe(2);
+
+    // A listing NOTE_SETTLED_MS after its first ask settles c: it asks for no listing after that.
+    clock += NOTE_SETTLED_MS;
+    expect(await notes(["c"], list)).toEqual([]);
+    clock += NOTE_LIST_MS;
+    expect(await notes(["c"], list)).toEqual([]);
+    expect(lists).toBe(3);
+
+    // A failed listing keeps the last one; with none yet, the caller reads each note itself.
+    const failing = async (): Promise<string[]> => Promise.reject(new Error("$.fs.list aborted"));
+    clock += NOTE_LIST_MS;
+    expect(await notes(["a", "d"], failing)).toEqual(["a"]);
+    expect(await noteIndex()(["a"], failing)).toBeUndefined();
+});
+
 test("a group's notes are read together and their sections stay in call order", async () => {
     let open = 0;
     let most = 0;
@@ -780,4 +878,127 @@ test("a diff with a control character is drawn with its control picture, since t
     const note = ["## /repo/crlf.txt (+1 -1)", "", "```diff", "@@ -1,1 +1,1 @@", "-old\r", "+new\r", "```"].join("\n");
 
     expect(sectionsOf(note).map((section) => section.patch)).toEqual(["@@ -1,1 +1,1 @@\n-old\u240d\n+new\u240d"]);
+});
+
+test("an abandoned render answers at once while its part still waits, and the part's late end is dropped", async () => {
+    const stop = new AbortController();
+    let release: (text: string) => void = () => undefined;
+    let fail: (error: Error) => void = () => undefined;
+    const part = new Promise<string>((resolve, reject) => {
+        release = resolve;
+        fail = reject;
+    });
+    const drawing = stoppable(
+        stop.signal,
+        async () => `drawn ${await part}`,
+        () => "abandoned"
+    );
+
+    const at = Date.now();
+    stop.abort();
+
+    expect(await drawing).toBe("abandoned");
+    expect(Date.now() - at).toBeLessThan(20);
+
+    // The part ends after the answer: neither its value nor a rejection reaches anyone.
+    release("late");
+    fail(new Error("$.fs.read aborted"));
+    expect(await drawing).toBe("abandoned");
+});
+
+test("a render that ends before any abort answers its drawing, and one abandoned before it starts never starts", async () => {
+    expect(
+        await stoppable(
+            new AbortController().signal,
+            async () => "drawn",
+            () => "abandoned"
+        )
+    ).toBe("drawn");
+
+    const gone = new AbortController();
+    gone.abort();
+    let started = false;
+
+    expect(
+        await stoppable(
+            gone.signal,
+            async () => {
+                started = true;
+
+                return "drawn";
+            },
+            () => "abandoned"
+        )
+    ).toBe("abandoned");
+    expect(started).toBe(false);
+});
+
+test("a group of many calls draws at once while its notes are read, and draws their diffs when the read ends", async ($, on) => {
+    mock.env(on, { HOME: "/home/test" });
+    const clock = mock.clock(on);
+    const notes = "/home/test/.genesis-tools/agents/hook-diffs";
+    const calls = Array.from({ length: 60 }, (_, index) => ({ ...CALL, tool_use_id: `toolu_${index}` }));
+    const noted = new Set(calls.slice(0, 10).map((call) => call.tool_use_id));
+    let release: () => void = () => undefined;
+    const notesRead = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let reads = 0;
+    on("fs.read", async (_$, e) => {
+        if (!e.path.startsWith(`${notes}/`)) {
+            throw new Error(`no file ${e.path}`);
+        }
+
+        reads += 1;
+        await notesRead;
+
+        return { value: NOTE };
+    });
+    on("fs.list", async () => ({
+        value: [...noted].map((id) => ({
+            name: `${id}.md`,
+            kind: "file" as const,
+            size: 0,
+            mtimeMs: 0,
+            isLink: false,
+        })),
+    }));
+    on("ui.render", { component: "ToolGroup" }, async ($, e) => {
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>ran 60 shell commands</Text>;
+    });
+
+    let isMounted = false;
+    const mounting = $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolGroup",
+        props: { ...GROUP, calls },
+        requestId: "group-many",
+    });
+    void mounting.then(() => {
+        isMounted = true;
+    });
+
+    // The row waits for its notes no longer than the first-draw wait of 100 ms, and draws with the reads still running.
+    await clock.advance(99);
+    expect(isMounted).toBe(false);
+    await clock.advance(1);
+    const ui = await mounting;
+    expect(reads).toBe(10);
+    expect(await ui.find({ text: "ran 60 shell commands" })).toBeDefined();
+    expect(await ui.findAll({ type: "Code" })).toHaveLength(0);
+
+    release();
+    let codes = 0;
+
+    for (let tries = 0; tries < 200 && codes === 0; tries += 1) {
+        codes = (await ui.findAll({ type: "Code" })).length;
+    }
+
+    // The ended read asked for the redraw: every noted call's two files, and no read again.
+    expect(codes).toBe(20);
+    expect(reads).toBe(10);
+    await ui.unmount();
 });

@@ -1015,6 +1015,13 @@ show it whole, and a file in the session's scratchpad folder keeps Claude Code's
 fewer looks as before. `config set mods.diff.foldAfterLines 40 --write` sets another limit (0 to 10,000), and `0`
 never folds.
 
+A code-mode (REPL) script's calls are rows of their own, so a script that loops `write()` over 20 files draws 20
+Write rows, each with Claude Code's summary and a preview of the content (2026-12-02: 1,008 such calls in one
+session). `config set mods.diff.scriptWrites line --write` draws the result of such a Write as one line,
+`Wrote 12 lines to src/a.ts`, with no preview; a Write over an existing file gets the same line instead of its diff.
+The session's own Write calls, an errored write and the ctrl+o transcript are drawn as before. `full`, the default,
+draws every Write as Claude Code does. The mod knows a script's call by its id, which starts with `repl_`.
+
 #### The idle-compaction mod (`mods.idleCompact`, on)
 
 The plugin compacts an idle Claude session 56 minutes after its last turn (`mods.idleCompact.minutes`, 1 to 59),

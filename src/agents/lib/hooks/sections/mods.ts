@@ -14,7 +14,14 @@ import type { ModsConfig } from "../config";
 
 // Every mod past the full diff and the idle compaction starts off: `tools agents hooks mods enable <name> --write`.
 const DEFAULT_MODS: ModsConfig = {
-    diff: { fullDiff: true, collapseGitSync: true, bottomRow: true, filesOnly: false, foldAfterLines: 20 },
+    diff: {
+        fullDiff: true,
+        collapseGitSync: true,
+        bottomRow: true,
+        filesOnly: false,
+        foldAfterLines: 20,
+        scriptWrites: "full",
+    },
     idleCompact: { enabled: true, minutes: 56, minTokens: 200_000 },
     agentModel: { enabled: false, format: "label" },
     agentRow: { enabled: false, format: "version", effort: true },
@@ -81,6 +88,7 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             bottomRow: boolOr(diff.bottomRow, base.diff.bottomRow),
             filesOnly: boolOr(diff.filesOnly, base.diff.filesOnly),
             foldAfterLines: limitedOr(problems, "diff.foldAfterLines", diff.foldAfterLines, base.diff.foldAfterLines),
+            scriptWrites: oneOf(diff.scriptWrites, ["full", "line"], base.diff.scriptWrites),
         },
         idleCompact: {
             enabled: boolOr(idle.enabled, legacyIdle ?? base.idleCompact.enabled),
@@ -298,6 +306,7 @@ const MOD_PRESETS: Record<string, readonly ConfigPreset[]> = {
 
 /** The values each text mods field takes, as `--help` and an error list them. */
 const MOD_CHOICES: Record<string, readonly string[]> = {
+    "diff.scriptWrites": ["full", "line"],
     "agentModel.format": ["label", "short", "version"],
     "agentRow.format": ["label", "short", "version"],
     "decisions.chip": ["any", "waiting", "off"],
@@ -366,7 +375,7 @@ export const MODS_HOOK_SECTION: HookConfigSection<ModsConfig> = {
     defaults: () => structuredClone(DEFAULT_MODS),
     merge: mergeMods,
     settable: [
-        "mods.diff.<fullDiff|collapseGitSync|bottomRow|filesOnly|foldAfterLines>",
+        "mods.diff.<fullDiff|collapseGitSync|bottomRow|filesOnly|foldAfterLines|scriptWrites>",
         "mods.idleCompact.<enabled|minutes|minTokens>",
         "mods.agentModel.<enabled|format>",
         "mods.agentRow.<enabled|format|effort>",

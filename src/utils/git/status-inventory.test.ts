@@ -158,3 +158,73 @@ describe("StatusInventory", () => {
         expect(inventory.counters().drifts).toBe(1);
     });
 });
+
+describe("StatusInventory order", () => {
+    it("keeps Git's order: changed, then unmerged, untracked, ignored, each by UTF-8 bytes", async () => {
+        const repo = await TestRepo.create({ prefix: "status-inventory-order-" });
+
+        try {
+            const high = "\u{E000}";
+            const astral = "\u{1F600}";
+            await repo.commitMany({
+                files: {
+                    "a.txt": "base\n",
+                    [`c${high}.txt`]: "base\n",
+                    [`c${astral}.txt`]: "base\n",
+                    "m.txt": "base\n",
+                    "x.txt": "base\n",
+                    "z.txt": "base\n",
+                },
+                message: "base",
+            });
+            await repo.checkout("side", { create: true });
+            await repo.commitMany({ files: { "m.txt": "side\n", "z.txt": "side\n" }, message: "side" });
+            await repo.checkout("-");
+            await repo.commitMany({ files: { "m.txt": "main\n", "z.txt": "main\n" }, message: "main" });
+            await repo.git(["cherry-pick", "side"], { allowFail: true });
+
+            for (const path of ["a.txt", `c${high}.txt`, `c${astral}.txt`, "x.txt"]) {
+                appendFileSync(join(repo.dir, path), "edit\n");
+            }
+
+            for (const path of [`u${astral}.txt`, `u${high}.txt`, "b.txt"]) {
+                writeFileSync(join(repo.dir, path), "new\n");
+            }
+
+            const driver = fakeDriver();
+            const opened = await driver.open({ root: repo.dir, gitDir: join(repo.dir, ".git") });
+
+            if (!opened.ok) {
+                throw new Error("fake open failed");
+            }
+
+            const inventory = new StatusInventory({
+                root: repo.dir,
+                gitDir: join(repo.dir, ".git"),
+                watched: opened.watched,
+            });
+            const seeded = await inventory.snapshot({ since: null, fenceMs: 50 });
+            const full = readHookStatus(repo.dir);
+            expect(seeded.state === "ok" && full.ok).toBe(true);
+
+            if (seeded.state !== "ok" || !full.ok) {
+                return;
+            }
+
+            expect(seeded.entries.map((entry) => `${entry.kind} ${entry.path}`)).toEqual([
+                "changed a.txt",
+                `changed c${high}.txt`,
+                `changed c${astral}.txt`,
+                "changed x.txt",
+                "unmerged m.txt",
+                "unmerged z.txt",
+                "untracked b.txt",
+                `untracked u${high}.txt`,
+                `untracked u${astral}.txt`,
+            ]);
+            expect(shape(seeded.entries)).toEqual(shape(full.value.entries));
+        } finally {
+            repo.cleanup();
+        }
+    });
+});
