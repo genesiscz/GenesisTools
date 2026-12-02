@@ -285,7 +285,7 @@ const PS5_TIERS: readonly LadderTier<Ps5Class>[] = [
             {
                 id: "subject.no_console_word",
                 pattern: /^(?![\s\S]*\bps5)[\s\S]+$/,
-                unless: /\b(?:dualsense|vr2|psvr ?2|cfi-[127][0-2x][0-9x]{2})\b/,
+                unless: /\b(?:(?:dualsense|vr2|psvr ?2)\b|cfi-[127][0-2x][0-9x]{2}(?![0-9]))/,
                 means: "not_a_console",
                 confidence: 0.9,
                 negatable: false,

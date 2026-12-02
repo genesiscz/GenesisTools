@@ -22,6 +22,18 @@ const SCHEMA_CONDITION = new Map<string, Condition>([
     ["DamagedCondition", "used"],
 ]);
 
+const DATART_HOST = "www.datart.cz";
+
+/** A Datart storefront link: https on the shop's own host. Another host, plain http, javascript: or data: is null. */
+export function datartUrl(value: string | null | undefined, base = `https://${DATART_HOST}/`): string | null {
+    if (!value || !URL.canParse(value, base)) {
+        return null;
+    }
+
+    const url = new URL(value, base);
+    return url.protocol === "https:" && url.hostname === DATART_HOST ? url.href : null;
+}
+
 /** No stated condition is "new" (Datart sells new goods); a stated one this table does not know is "unknown". */
 export function datartCondition(condition: string | null | undefined): Condition {
     if (!condition) {
@@ -54,8 +66,10 @@ export function datartAvailability(state: string | undefined): Availability {
 export function tileToListing(row: HtmlAttrRow<DatartTile>, _observedAt: Date): RawListing | Skip {
     const tile = row.value;
 
-    if (!row.href) {
-        return { skip: "tile_without_link" };
+    const url = datartUrl(row.href);
+
+    if (!url) {
+        return { skip: "tile_without_link", blocksComplete: true };
     }
 
     const attributes: Record<string, string> = { sku: tile.item_id };
@@ -74,7 +88,7 @@ export function tileToListing(row: HtmlAttrRow<DatartTile>, _observedAt: Date): 
 
     return {
         sourceId: tile.item_id,
-        url: row.href,
+        url,
         title: tile.item_name,
         description: null,
         descriptionComplete: false,
@@ -110,7 +124,7 @@ export function productToListing(input: { id: string; url: string; product: Json
 
     return {
         sourceId: id,
-        url: product.url ?? url,
+        url: datartUrl(product.url, url) ?? url,
         title: product.name ?? id,
         description: product.description,
         descriptionComplete: false,

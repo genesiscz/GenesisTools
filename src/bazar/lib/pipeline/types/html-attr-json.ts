@@ -6,8 +6,23 @@ import type { z } from "zod";
 
 /** How far after an attribute the tile's own link and image are looked for, when its element does not close sooner. */
 const TILE_CHARS = 8000;
-const LINK = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i;
-const IMAGE = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/i;
+/** Elements that never hold content: a tile carried by one has no body. */
+const VOID_ELEMENTS = new Set([
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+]);
 
 /** One decoded attribute value, with the first link and image inside the element that carries the attribute. */
 export interface HtmlAttrRow<T> {
@@ -80,24 +95,37 @@ function tileElement(input: { body: string; tagAt: number; tagEnd: number; limit
         return body.slice(tagEnd, limit);
     }
 
-    const tags = new RegExp(`<(/?)${name}\\b[^>]*>`, "gi");
-    tags.lastIndex = tagEnd;
+    if (VOID_ELEMENTS.has(name.toLowerCase()) || body[tagEnd - 2] === "/") {
+        return "";
+    }
+
+    // Only the bounded slice is searched, and a longer name (div-widget for div) is another element.
+    const scope = body.slice(tagEnd, limit);
+    const tags = new RegExp(`<(/?)${name}(?![\\w:-])[^>]*>`, "gi");
     let depth = 1;
 
-    for (let tag = tags.exec(body); tag && tag.index < limit; tag = tags.exec(body)) {
+    for (let tag = tags.exec(scope); tag; tag = tags.exec(scope)) {
         depth += tag[1] ? -1 : 1;
 
         if (depth === 0) {
-            return body.slice(tagEnd, tag.index);
+            return scope.slice(0, tag.index);
         }
     }
 
-    return body.slice(tagEnd, limit);
+    return scope;
 }
 
-function firstUrl(tile: string, pattern: RegExp, base: string): string | null {
-    const match = tile.match(pattern);
-    return absolute(match?.[1] ?? match?.[2], base);
+/** The first element called name that carries the attribute, read with exact attribute lookup, as an absolute web URL. */
+function tileUrl(input: { tile: string; name: string; attribute: string; base: string }): string | null {
+    for (const open of openTags(input.tile)) {
+        const value = open.name === input.name ? tagAttributes(open.attributes).get(input.attribute) : undefined;
+
+        if (value) {
+            return absolute(value, input.base);
+        }
+    }
+
+    return null;
 }
 
 function absolute(href: string | undefined, base: string): string | null {
@@ -139,13 +167,6 @@ export const htmlAttrJson = defineSourceType(
                     examined += matches.length;
 
                     for (const [index, match] of matches.entries()) {
-                        const next = matches[index + 1]?.tagAt;
-                        const tile = tileElement({
-                            body: markup,
-                            tagAt: match.tagAt,
-                            tagEnd: match.tagEnd,
-                            limit: Math.min(next ?? Number.POSITIVE_INFINITY, match.tagEnd + TILE_CHARS),
-                        });
                         let parsed: unknown;
 
                         try {
@@ -173,11 +194,19 @@ export const htmlAttrJson = defineSourceType(
                             continue;
                         }
 
+                        const next = matches[index + 1]?.tagAt;
+                        const tile = tileElement({
+                            body: markup,
+                            tagAt: match.tagAt,
+                            tagEnd: match.tagEnd,
+                            limit: Math.min(next ?? Number.POSITIVE_INFINITY, match.tagEnd + TILE_CHARS),
+                        });
+
                         rows.set(key, {
                             value: result.data,
                             pageUrl: page.url,
-                            href: firstUrl(tile, LINK, page.url),
-                            imageUrl: firstUrl(tile, IMAGE, page.url),
+                            href: tileUrl({ tile, name: "a", attribute: "href", base: page.url }),
+                            imageUrl: tileUrl({ tile, name: "img", attribute: "src", base: page.url }),
                         });
                     }
 

@@ -116,14 +116,16 @@ export function readsOfRun(sql: Sql, runId: number): ReadRow[] {
 
 /** Reads of a set of runs, bounded in SQL by the run list. */
 export function readsOfRuns(sql: Sql, runIds: readonly number[]): ReadRow[] {
-    if (runIds.length === 0) {
-        return [];
+    const rows: ReadRow[] = [];
+
+    // One placeholder per id: chunked, so a long history stays below SQLite's bind-variable limit.
+    for (let i = 0; i < runIds.length; i += 500) {
+        const chunk = runIds.slice(i, i + 500);
+        const marks = chunk.map(() => "?").join(", ");
+        rows.push(...sql.query<ReadRow, Params>(`SELECT * FROM reads WHERE run_id IN (${marks})`).all(...chunk));
     }
 
-    const marks = runIds.map(() => "?").join(", ");
-    return sql
-        .query<ReadRow, Params>(`SELECT * FROM reads WHERE run_id IN (${marks}) ORDER BY run_id, query_id`)
-        .all(...runIds);
+    return rows.sort((a, b) => a.run_id - b.run_id || a.query_id - b.query_id);
 }
 
 export function lastCompleteRunOfSource(sql: Sql, source: string): number | null {

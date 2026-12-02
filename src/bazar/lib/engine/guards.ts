@@ -14,6 +14,8 @@ const SUSTAINED = 3;
  * because an empty read marks every listing of the query missing; a bazaar ad still needs a probe to be removed.
  */
 const EMPTY_SUSTAINED = HISTORY;
+/** How many of a query's newest reads are scanned for the read that restarted its baseline. */
+const RESET_SCAN = 40;
 
 export interface GuardedRead {
     read: SourceRead;
@@ -26,6 +28,25 @@ function median(values: readonly number[]): number {
     const sorted = [...values].sort((a, b) => a - b);
     const mid = Math.floor(sorted.length / 2);
     return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** The run of the newest complete read that followed SUSTAINED guard downgrades in a row: the baseline restarts there. */
+function baselineStartRun(sql: Sql, queryId: number): number {
+    const reads = sql
+        .query<{ run_id: number; complete: number; error: string | null }, SQLQueryBindings[]>(
+            "SELECT run_id, complete, error FROM reads WHERE query_id = ? ORDER BY run_id DESC LIMIT ?"
+        )
+        .all(queryId, RESET_SCAN);
+
+    for (let i = 0; i < reads.length - SUSTAINED; i++) {
+        const streak = reads.slice(i + 1, i + 1 + SUSTAINED);
+
+        if (reads[i].complete === 1 && streak.every((r) => r.error === ROW_SHARE_GUARD)) {
+            return reads[i].run_id;
+        }
+    }
+
+    return 0;
 }
 
 /**
@@ -48,9 +69,9 @@ export function guardRowShare(
 
     const rows = sql
         .query<{ rows_seen: number }, SQLQueryBindings[]>(
-            "SELECT rows_seen FROM reads WHERE query_id = ? AND complete = 1 ORDER BY run_id DESC LIMIT ?"
+            "SELECT rows_seen FROM reads WHERE query_id = ? AND complete = 1 AND run_id >= ? ORDER BY run_id DESC LIMIT ?"
         )
-        .all(input.queryId, HISTORY)
+        .all(input.queryId, baselineStartRun(sql, input.queryId), HISTORY)
         .map((r) => r.rows_seen);
 
     if (rows.length === 0) {

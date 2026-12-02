@@ -279,12 +279,19 @@ function logLine(entry: RequestLogEntry, line: Record<string, unknown>): void {
 }
 
 /** Compresses and writes one archive file off the fetch path. A failure is logged, never thrown. */
-async function writeArchive(input: { dir: string; file: string; text: string; line: Record<string, unknown> }) {
+async function writeArchive(input: {
+    dir: string;
+    file: string;
+    text: string;
+    line: Record<string, unknown>;
+}): Promise<boolean> {
     try {
         await mkdir(input.dir, { recursive: true });
         await writeFile(input.file, await Bun.zstdCompress(Buffer.from(input.text), { level: DEFAULT_ZSTD_LEVEL }));
+        return true;
     } catch (err) {
         log.warn({ err, ...input.line, file: input.file }, "bazar request file could not be written");
+        return false;
     }
 }
 
@@ -341,47 +348,59 @@ export function createRequestRecorder(input: {
                 );
                 const text = SafeJSON.stringify(entry, { strict: true });
 
+                const indexRow = () =>
+                    input.sql
+                        ?.query<
+                            never,
+                            [
+                                string,
+                                number | null,
+                                string,
+                                string | null,
+                                number,
+                                string,
+                                number | null,
+                                number,
+                                string | null,
+                                number,
+                                string,
+                            ]
+                        >(
+                            `INSERT INTO requests (at, run_id, source, transport, sent, url, status, duration_ms, error, response_bytes, file)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                        )
+                        .run(
+                            entry.at,
+                            entry.runId,
+                            entry.source,
+                            entry.transport,
+                            entry.sent ? 1 : 0,
+                            entry.request.url,
+                            entry.response?.status ?? null,
+                            entry.durationMs,
+                            entry.error ? `${entry.error.name}: ${entry.error.message}` : null,
+                            bytes,
+                            file
+                        );
+
                 if (pending.size < MAX_PENDING_WRITES) {
-                    const write = writeArchive({ dir, file, text, line }).finally(() => pending.delete(write));
+                    const write = writeArchive({ dir, file, text, line })
+                        .then((written) => {
+                            if (written) {
+                                indexRow();
+                            }
+                        })
+                        .catch((err) => {
+                            log.warn({ err, ...line, file }, "bazar request could not be indexed");
+                        })
+                        .finally(() => pending.delete(write));
                     pending.add(write);
                 } else {
                     mkdirSync(dir, { recursive: true });
                     writeFileSync(file, compressBytes(text));
+                    indexRow();
                 }
 
-                input.sql
-                    ?.query<
-                        never,
-                        [
-                            string,
-                            number | null,
-                            string,
-                            string | null,
-                            number,
-                            string,
-                            number | null,
-                            number,
-                            string | null,
-                            number,
-                            string,
-                        ]
-                    >(
-                        `INSERT INTO requests (at, run_id, source, transport, sent, url, status, duration_ms, error, response_bytes, file)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-                    )
-                    .run(
-                        entry.at,
-                        entry.runId,
-                        entry.source,
-                        entry.transport,
-                        entry.sent ? 1 : 0,
-                        entry.request.url,
-                        entry.response?.status ?? null,
-                        entry.durationMs,
-                        entry.error ? `${entry.error.name}: ${entry.error.message}` : null,
-                        bytes,
-                        file
-                    );
                 logLine(entry, { ...line, file });
             } catch (err) {
                 log.warn({ err, ...line }, "bazar request could not be logged; the fetch goes on");

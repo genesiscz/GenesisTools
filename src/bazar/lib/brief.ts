@@ -12,7 +12,7 @@ import {
     type WindowSpec,
     windowCoverage,
 } from "@app/bazar/lib/engine/windows";
-import type { Sql } from "@app/bazar/lib/store/db";
+import { type Sql, snapshot } from "@app/bazar/lib/store/db";
 import { fromJson, stringArray, toJson } from "@app/bazar/lib/store/json";
 import { listingKey, rowPrice } from "@app/bazar/lib/store/listings";
 import type { ListingRow } from "@app/bazar/lib/store/schema";
@@ -587,6 +587,10 @@ export function briefFilePath(input: { profile: string; headRunId: number; label
  * without it, only the rows the bounded brief can show are read and hydrated.
  */
 export function buildBrief(input: BuildBriefInput): { brief: Brief; full: Brief | null; bytes: number } {
+    return snapshot(input.sql, () => buildBriefIn(input));
+}
+
+function buildBriefIn(input: BuildBriefInput): { brief: Brief; full: Brief | null; bytes: number } {
     const { sql } = input;
     const maxBytes = input.maxBytes ?? DEFAULT_BRIEF_MAX_BYTES;
 

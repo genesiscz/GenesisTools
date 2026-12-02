@@ -127,7 +127,7 @@ export const bazosAds = defineSourceType(
                 throw new SourceSchemaError(ctx.source, `page 1 is empty while x-total-count is ${total}`);
             }
 
-            let complete = first.sent >= Math.min(limit, total);
+            let complete = first.sent === Math.min(limit, total);
 
             if (repeatedFirst > 0) {
                 ctx.log.warn("bazos: the first page repeats an id", { repeated: repeatedFirst });
@@ -165,8 +165,8 @@ export const bazosAds = defineSourceType(
                     complete = false;
                 }
 
-                if (page.sent < Math.min(limit, total - offset)) {
-                    ctx.log.warn("bazos: short page", {
+                if (page.sent !== Math.min(limit, total - offset)) {
+                    ctx.log.warn("bazos: page length differs from the expected rows", {
                         offset,
                         sent: page.sent,
                         expected: Math.min(limit, total - offset),
@@ -293,6 +293,14 @@ export async function bazosDetail(
 
         if (!detail.success) {
             return { sourceId, state: "unknown", why: `detail does not match its schema: ${detail.error.message}` };
+        }
+
+        if (detail.data.id !== sourceId) {
+            return {
+                sourceId,
+                state: "unknown",
+                why: `the detail answer is for ad ${detail.data.id}, not ${sourceId}`,
+            };
         }
 
         return { sourceId, state: "alive", listing: detailToListing(detail.data) };
