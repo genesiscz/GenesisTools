@@ -830,6 +830,30 @@ describe("the recorder swapped the user's label and another person's for a stret
         index % 2 === 0 ? { label: USER, mic: 0.05 } : { label: "Bob Example", mic: 0.95 }
     );
 
+    test("a label the source gives no origin swaps too when it is a roster participant, from the first line on", () => {
+        // The shape of 2026-11-30: the swap runs from the start of the meeting, and the source names no label's origin.
+        const { meeting, evidence, share } = scene([...swapped, ...normal]);
+        const unnamed = { ...meeting, speakers: [] };
+        const others = record.participants.filter((person) => person.name !== "Bob Example");
+        const swapsOf = (participants: typeof record.participants) =>
+            ranges(
+                suggestItems({
+                    ...base,
+                    record: { ...record, participants },
+                    meeting: unnamed,
+                    evidence,
+                    energyMicShare: share,
+                })
+            ).filter((item) => item.rules.includes("R20"));
+
+        const swaps = swapsOf([...others, { name: "Bob Example", from: ["platform-roster"] }]);
+        expect(swaps).toHaveLength(60);
+        expect(swaps.every((item) => item.fromSec < 600)).toBe(true);
+        expect(swaps.filter((item) => item.speaker === USER)).toHaveLength(30);
+        // A label nobody in the roster carries is no person to swap with.
+        expect(swapsOf(others)).toEqual([]);
+    });
+
     test("each agreeing line gets a swap, and no competing per-line rule speaks there", () => {
         const { meeting, evidence, share } = scene([...normal, ...swapped]);
         const found = ranges(suggestItems({ ...base, meeting, evidence, energyMicShare: share }));

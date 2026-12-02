@@ -1084,9 +1084,16 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
             : shown;
     });
     const swapRanges: NewItem[] = [];
-    const platformLabels = new Set(
-        options.meeting.speakers.filter((speaker) => speaker.origin === "platform").map((speaker) => speaker.name)
-    );
+    // A label the platform named, or one that is a roster participant's own name or account: a source that gives
+    // its speakers no origin still labels lines with roster names, and such a label can be swapped with the user's.
+    const rosterName = participantNamer(options.record.participants, {
+        labels: options.meeting.speakers.map((speaker) => speaker.name),
+    });
+    const rosterPeople = new Set(options.record.participants.map((person) => rosterName(person.name)));
+    const platformLabels = new Set([
+        ...options.meeting.speakers.filter((speaker) => speaker.origin === "platform").map((speaker) => speaker.name),
+        ...lines.map((line) => line.label).filter((label) => rosterPeople.has(rosterName(label))),
+    ]);
     const swapLines = lines.map((line) =>
         line.energyMicRaw === undefined ? line : { ...line, energyMic: line.energyMicRaw }
     );
