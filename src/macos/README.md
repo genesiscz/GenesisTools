@@ -117,7 +117,7 @@ tools macos mail index --provider ollama           # a non-interactive run must 
 | `calendar doctor [--json] [--request-access]` | Status, calendar count, host app and TCC rows (read-only) |
 | `calendar list-calendars` | Every calendar |
 | `calendar list [name] [--from] [--to] [-f table\|json\|md]` | Events, of one calendar or all |
-| `calendar search <query> [--calendar] [--from] [--to]` | Events by title, notes or location |
+| `calendar search <query> [--calendar] [--from] [--to]` | Events by title, notes or location. Without `--from` and `--to` it reads from now to 30 days later, so an event that already happened needs `--from`; an empty result names the range it read |
 | `calendar add <title> --start <datetime>` | New event |
 | `calendar update <event-id>` | Change an event's fields |
 | `calendar delete <event-id>` | Delete one event |

@@ -159,6 +159,19 @@ export interface UpdateEventOptions {
     availability?: "free" | "busy" | "tentative" | "unavailable";
 }
 
+/** How far after its start a search for events looks when it gets no end. */
+export const DEFAULT_EVENT_WINDOW_DAYS = 30;
+
+/**
+ * The range `listEvents` reads: `from` is now when none is given, and `to` is `DEFAULT_EVENT_WINDOW_DAYS` days after `from`.
+ * A command that prints the range it searched calls this and passes the result on, so the text and the search agree.
+ */
+export function eventRange(options: { from?: Date; to?: Date }, now: Date = new Date()): { from: Date; to: Date } {
+    const from = options.from ?? now;
+
+    return { from, to: options.to ?? new Date(from.getTime() + DEFAULT_EVENT_WINDOW_DAYS * 24 * 60 * 60_000) };
+}
+
 export class MacCalendar {
     /** Current status, read-only: never shows the macOS prompt (diagnostics use this). */
     static async authorizationStatus(): Promise<CalendarAuthorizedResult> {
@@ -187,8 +200,7 @@ export class MacCalendar {
     static async listEvents(options: { calendarName?: string; from?: Date; to?: Date }): Promise<CalendarEventInfo[]> {
         await MacCalendar.ensureReadAccess();
         const dk = getDarwinKit();
-        const from = options.from ?? new Date();
-        const to = options.to ?? new Date(from.getTime() + 30 * 24 * 60 * 60_000);
+        const { from, to } = eventRange(options);
 
         let calendarIdentifiers: string[] | undefined;
 

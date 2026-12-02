@@ -4,6 +4,8 @@ import {
     CALENDAR_PLACEHOLDER_IDENTIFIER,
     type CalendarAuthClient,
     CalendarPermissionError,
+    DEFAULT_EVENT_WINDOW_DAYS,
+    eventRange,
     fetchCalendarSources,
     isPlaceholderCalendarList,
     resolveCalendarReadAccess,
@@ -191,5 +193,22 @@ describe("fetchCalendarSources", () => {
         const error = (await rejection(fetchCalendarSources(auth, fetchSources))) as Error;
         expect(error.message).not.toContain("calendar.authorized first");
         expect(error.message).toContain("Calendar");
+    });
+});
+
+describe("eventRange", () => {
+    const now = new Date("2026-12-02T10:00:00.000Z");
+
+    it("reads from now to 30 days later when it gets no range", () => {
+        expect(DEFAULT_EVENT_WINDOW_DAYS).toBe(30);
+        expect(eventRange({}, now)).toEqual({ from: now, to: new Date("2027-01-01T10:00:00.000Z") });
+    });
+
+    it("counts the default end from a given start, and keeps a given end", () => {
+        const from = new Date("2026-11-25T00:00:00.000Z");
+        const to = new Date("2026-11-30T00:00:00.000Z");
+
+        expect(eventRange({ from }, now).to).toEqual(new Date("2026-12-25T00:00:00.000Z"));
+        expect(eventRange({ from, to }, now)).toEqual({ from, to });
     });
 });
