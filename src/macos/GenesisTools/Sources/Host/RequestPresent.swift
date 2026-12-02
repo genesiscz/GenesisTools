@@ -204,13 +204,14 @@ final class RequestPresenter {
                     other.stopPlaying()
                 }
             }
-            action.prepare()
         }
+        let stopPreparing = RequestActions.prepare(every)
         var answered = false
         let finish: (RequestPresentResultStatus, String?, [String]?) -> Void = { [weak self] status, reason, picked in
             guard !answered, let self else { return }
             answered = true
-            // A clip still playing stops with the window.
+            // A clip still playing stops with the window, and the checks that still wait never start.
+            stopPreparing()
             every.forEach { $0.close() }
             cancelTimeout?()
             cancelTimeout = nil
