@@ -38,17 +38,20 @@ function eventCountsOfRuns(sql: Sql, runIds: readonly number[]): Map<number, Rec
         return counts;
     }
 
-    const rows = sql
-        .query<{ run_id: number; kind: string; n: number }, number[]>(
-            `SELECT run_id, kind, COUNT(*) AS n FROM events WHERE run_id IN (${runIds.map(() => "?").join(", ")})
-             GROUP BY run_id, kind`
-        )
-        .all(...runIds);
+    for (let i = 0; i < runIds.length; i += 500) {
+        const chunk = runIds.slice(i, i + 500);
+        const rows = sql
+            .query<{ run_id: number; kind: string; n: number }, number[]>(
+                `SELECT run_id, kind, COUNT(*) AS n FROM events WHERE run_id IN (${chunk.map(() => "?").join(", ")})
+                 GROUP BY run_id, kind`
+            )
+            .all(...chunk);
 
-    for (const row of rows) {
-        const forRun = counts.get(row.run_id) ?? {};
-        forRun[row.kind] = row.n;
-        counts.set(row.run_id, forRun);
+        for (const row of rows) {
+            const forRun = counts.get(row.run_id) ?? {};
+            forRun[row.kind] = row.n;
+            counts.set(row.run_id, forRun);
+        }
     }
 
     return counts;

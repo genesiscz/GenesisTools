@@ -86,6 +86,8 @@ export function mapStep<In, Out>(kind: string, fn: (input: In) => Out): Step<In,
 
 export interface Skip {
     skip: string;
+    /** The row exists but cannot be listed: a read that skipped it must not count as complete, or it reads as absent. */
+    blocksComplete?: boolean;
 }
 
 /** Never drops a row silently: a refused row returns its reason, and the reason is counted in Coverage.skipped. */
@@ -174,19 +176,22 @@ function makeChain<In, Out>(kinds: readonly string[], run: StepRun<In, Out>): Ch
                     const observedAt = ctx.now();
                     const listings: RawListing[] = [];
                     const skipped: Record<string, number> = {};
+                    let blocking = false;
 
                     for (const row of result.data) {
                         const mapped = fn(row, observedAt);
 
                         if (isSkip(mapped)) {
                             skipped[mapped.skip] = (skipped[mapped.skip] ?? 0) + 1;
+                            blocking ||= mapped.blocksComplete === true;
                         } else {
                             listings.push(mapped);
                         }
                     }
 
                     const base = mergeCoverage(emptyCoverage(), result.coverage, result.data.length);
-                    return { data: listings, coverage: mergeCoverage(base, { skipped }, listings.length) };
+                    const extra: Partial<Coverage> = blocking ? { skipped, complete: false } : { skipped };
+                    return { data: listings, coverage: mergeCoverage(base, extra, listings.length) };
                 },
             };
         },

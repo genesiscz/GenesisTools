@@ -145,25 +145,34 @@ function toIso(value: string | null): string | null {
  * the daemon free of an XML dependency.
  */
 export function parseFeed(xml: string): { title: string | null; items: ParsedFeedItem[] } {
-    const isAtom = /<feed[\s>]/i.test(xml) && !/<rss[\s>]/i.test(xml);
+    const markup = markupOnly(xml);
+    const isAtom = /<feed[\s>]/i.test(markup) && !/<rss[\s>]/i.test(markup);
     const itemTag = isAtom ? "entry" : "item";
-    const blocks = xml.matchAll(new RegExp(`<${itemTag}(?:\\s[^>]*)?>${CONTENT}</${itemTag}>`, "gi"));
+    // Comments and CDATA are blanked in markup, so an element-shaped string there is no item and ends none.
+    const blocks = markup.matchAll(new RegExp(`<${itemTag}(?:\\s[^>]*)?>${CONTENT}</${itemTag}>`, "gid"));
     // `search` answers -1 when the item tag is absent, and -1 is truthy: a
     // `|| xml.length` fallback there sliced the last byte off the document
     // instead of reading all of it.
-    const itemAt = xml.search(new RegExp(`<${itemTag}[\\s>]`, "i"));
+    const itemAt = markup.search(new RegExp(`<${itemTag}[\\s>]`, "i"));
     const head = itemAt === -1 ? xml : xml.slice(0, itemAt);
     const title = tag(head, "title");
     const items: ParsedFeedItem[] = [];
     let read = 0;
 
     // The matches are read lazily, so a long feed is scanned only up to its first MAX_ITEMS items.
-    for (const [, block] of blocks) {
+    for (const match of blocks) {
+        const span = match.indices?.[1];
+
+        if (!span) {
+            continue;
+        }
+
         if (read === MAX_ITEMS) {
             break;
         }
 
         read++;
+        const block = xml.slice(span[0], span[1]);
         const itemTitle = stripTags(tag(block, "title") ?? "");
         const link = isAtom
             ? (atomLink(block) ?? stripTags(tag(block, "link") ?? ""))

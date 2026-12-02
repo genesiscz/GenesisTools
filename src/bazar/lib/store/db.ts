@@ -53,6 +53,11 @@ export function immediate<T>(sql: Sql, fn: () => T): T {
     return sql.transaction(fn).immediate();
 }
 
+/** One deferred transaction: every read inside sees one database snapshot, and a read-only handle may open it. */
+export function snapshot<T>(sql: Sql, fn: () => T): T {
+    return sql.transaction(fn)();
+}
+
 export function nowIso(now: Date): string {
     return now.toISOString();
 }

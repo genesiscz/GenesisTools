@@ -112,7 +112,7 @@ export const sbazarSearch = defineSourceType(
                 throw new SourceSchemaError(ctx.source, `page 1 is empty while pagination.total is ${total}`);
             }
 
-            let complete = first.sent >= Math.min(limit, total);
+            let complete = first.sent === Math.min(limit, total);
             let reached = first.sent;
 
             if (repeatedFirst > 0) {
@@ -152,8 +152,8 @@ export const sbazarSearch = defineSourceType(
                     complete = false;
                 }
 
-                if (page.sent < Math.min(limit, total - offset)) {
-                    ctx.log.warn("sbazar: short page", { offset, sent: page.sent });
+                if (page.sent !== Math.min(limit, total - offset)) {
+                    ctx.log.warn("sbazar: page length differs from the expected rows", { offset, sent: page.sent });
                     complete = false;
                 }
             }
@@ -161,7 +161,7 @@ export const sbazarSearch = defineSourceType(
             return {
                 data: [...rows.values()],
                 coverage: {
-                    complete: complete && reached >= total && refused === 0,
+                    complete: complete && reached === total && refused === 0,
                     totalReported: total,
                     requests,
                     skipped: { row_schema: refused },
