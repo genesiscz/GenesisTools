@@ -155,3 +155,15 @@ describe("rebase-with-oracle --empty=keep --reapply-cherry-picks", () => {
         expect(await authorOf(kept!)).toBe(await authorOf(featSame));
     });
 });
+
+describe("rebase-with-oracle --audit-only --upstream", () => {
+    test("an --upstream that does not resolve is a precondition error, not a clean audit", async () => {
+        repo = await TestRepo.create({ prefix: "rwo-audit-" });
+        await repo.commit({ file: "a.txt", content: "one\n", message: "app" });
+
+        const res = await run(repo, ["--audit-only", "HEAD", "master", "--upstream", "no-such-ref"]);
+
+        expect(res.exitCode).toBe(2);
+        expect(res.stderr).toContain("no-such-ref does not resolve to a commit");
+    });
+});

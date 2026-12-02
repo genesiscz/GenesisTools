@@ -105,7 +105,13 @@ function commitStats(cwd: string, range: string): CommitStat[] {
     const out: CommitStat[] = [];
     let cur: CommitStat | null = null;
 
-    for (const line of git(cwd, ["log", "--reverse", "--format=%x01%h%x02%s", "--numstat", range]).stdout.split("\n")) {
+    const log = git(cwd, ["log", "--reverse", "--format=%x01%h%x02%s", "--numstat", range]);
+
+    if (log.status !== 0) {
+        throw new Error(`git log ${range} failed: ${log.stderr.trim()}`);
+    }
+
+    for (const line of log.stdout.split("\n")) {
         if (line.startsWith("\u0001")) {
             if (cur) {
                 out.push(cur);
@@ -334,9 +340,13 @@ function fileLines(cwd: string, spec: string): Set<string> | null {
  */
 function printLostLines(cwd: string, base: string, preTip: string, upstream?: string): number {
     const mergeBase = upstream ?? git(cwd, ["merge-base", base, preTip]).stdout.trim();
-    const files = git(cwd, ["diff", "--name-only", "--no-renames", mergeBase, preTip])
-        .stdout.split("\n")
-        .filter(Boolean);
+    const diff = git(cwd, ["diff", "--name-only", "--no-renames", mergeBase, preTip]);
+
+    if (!mergeBase || diff.status !== 0) {
+        throw new Error(`git diff ${mergeBase || "<no merge base>"} ${preTip} failed: ${diff.stderr.trim()}`);
+    }
+
+    const files = diff.stdout.split("\n").filter(Boolean);
     let realLoss = 0;
     let rewritten = 0;
     let rewrittenLines = 0;
@@ -475,10 +485,24 @@ function main(argv: string[]): number {
             return 2;
         }
 
+        for (const ref of upstream ? [base, upstream] : [base]) {
+            if (git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).status !== 0) {
+                process.stderr.write(`::error:: ${ref} does not resolve to a commit\n`);
+                return 2;
+            }
+        }
+
         const preTipRef = git(cwd, ["rev-parse", oracle]).stdout.trim();
-        const shrunk = printLineAudit(cwd, base, preTipRef, upstream);
-        const lost = printLostLines(cwd, base, preTipRef, upstream);
-        return shrunk + lost > 0 ? 1 : 0;
+        const upstreamSha = upstream ? git(cwd, ["rev-parse", `${upstream}^{commit}`]).stdout.trim() : undefined;
+
+        try {
+            const shrunk = printLineAudit(cwd, base, preTipRef, upstreamSha);
+            const lost = printLostLines(cwd, base, preTipRef, upstreamSha);
+            return shrunk + lost > 0 ? 1 : 0;
+        } catch (err) {
+            process.stderr.write(`::error:: audit failed: ${err instanceof Error ? err.message : String(err)}\n`);
+            return 2;
+        }
     }
     const gitDir = git(cwd, ["rev-parse", "--absolute-git-dir"]);
 
@@ -596,8 +620,14 @@ function main(argv: string[]): number {
         process.stdout.write(git(cwd, ["diff", "--stat", oracle, "HEAD^{tree}"]).stdout);
     }
 
-    printLineAudit(cwd, base, preTip, upstream);
-    printLostLines(cwd, base, preTip, upstream);
+    try {
+        printLineAudit(cwd, base, preTip, upstream);
+        printLostLines(cwd, base, preTip, upstream);
+    } catch (err) {
+        process.stderr.write(`::error:: audit failed: ${err instanceof Error ? err.message : String(err)}\n`);
+        return 1;
+    }
+
     return treeOk ? 0 : 1;
 }
 
