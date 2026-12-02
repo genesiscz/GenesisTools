@@ -43,7 +43,10 @@ if (import.meta.main) {
         if (opened.status === "connected") {
             opened.client.close();
         } else {
-            logger.warn({ status: opened.status }, "[compress] the metrics service did not start, the spool waits");
+            logger.warn(
+                { status: opened.status, reason: opened.reason },
+                "[compress] the metrics service did not start, the spool waits"
+            );
         }
     } catch (err) {
         logger.warn({ err }, "[compress] the metrics spool drain failed");
