@@ -192,6 +192,7 @@ struct WorkMain: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("work.main.body")
         VStack(spacing: 0) {
             header
             if screen.pane == .notify, screen.project != nil, screen.itemRef == nil {

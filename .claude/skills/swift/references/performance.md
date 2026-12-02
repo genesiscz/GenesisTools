@@ -600,3 +600,25 @@ The full account is in `.claude/skills/performance/references/loaded-machine.md`
   `git`).
 - Not solved: the app cannot tell a silent hub server from a slow call. The server answers `{"op":"health"}`, and
   no client sends it while a call waits.
+
+## The hub's Work list: a section of 169 rows with buttons (2026-12-02 20:55)
+
+Bench: `HubWorkScrollBench` (`WORK_SCROLL_BENCH=1 bun run app:test -- --filter HubWorkScrollBench`; `WORK_SCROLL_LIVE=1` reads
+the live service, `WORK_SCROLL_SAMPLE=<folder>` samples the bench itself, `WORK_SCROLL_SHOT=<png>` saves the top of the
+list). The hub's `WorkMain` in the tests' invisible window, 57 handoffs and 169 spotted items with three lines and three
+buttons each, debug build, main-thread CPU.
+
+### A non-lazy section hit-tests every row on every wheel event
+- The Spotted section was a plain `VStack` so that a routed row far below the fold had a place to scroll to. Every
+  wheel event routed through `NSHostingView.hitTest` → `PlatformHitTestingManager` → `MultiViewResponder.containsGlobalPoints`
+  over every responder of all 169 rows (430 of 676 main-thread samples), and every publish of the screen model updated
+  the display list of every row (`DisplayList.ViewUpdater.updateInheritedView`). A `LazyVStack` builds the rows near
+  the viewport; `ScrollViewReader.scrollTo` still reaches an unbuilt row by its `ForEach` ID. **Measured:** 130 wheel
+  events 2134 → 477 ms (p50 15.7 → 2.1 ms), a publish with the same rows 41 → 8.6 ms.
+- The cost: the lazy stack estimates the rows it has not built. On the live project (162 spotted) the document started
+  at 42,109 pt and became the true 14,889 pt after one pass, so the scroller's thumb starts small and grows.
+
+### A `@FocusState` in a row's button re-runs the button whenever focus changes anywhere
+- The reason button kept the popover editor's `@FocusState`. Each row the lazy stack built moved the window's focus
+  store, and every button on screen ran its body again: 4,255 button bodies for 161 rows built over one scroll. The
+  editor now owns the focus state (`WorkReasonPrompt`): 161 bodies for 161 rows.

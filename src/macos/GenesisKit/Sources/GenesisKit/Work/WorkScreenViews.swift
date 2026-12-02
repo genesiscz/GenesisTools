@@ -123,6 +123,7 @@ public struct WorkItemsView: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("work.items.body")
         let items = items
         VStack(alignment: .leading, spacing: 22) {
             if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil {
@@ -179,7 +180,7 @@ public struct WorkItemsView: View {
         }
         if filter.requiresIndex {
             disclosure(Self.archiveTitle, count: items.archiveCount) {
-                VStack(alignment: .leading, spacing: 8) {
+                LazyVStack(alignment: .leading, spacing: 8) {
                     if indexLoading {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
@@ -238,8 +239,10 @@ public struct WorkItemsView: View {
                 Text(filter.isActive ? "No match in \(title)" : empty)
                     .font(.system(size: 12)).foregroundStyle(KitPalette.faint)
             } else {
-                // Not lazy: a routed or keyboard-selected row far below the fold needs a place to scroll to.
-                VStack(alignment: .leading, spacing: 4) { content() }
+                // Lazy: a section of 169 rows built every row's controls up front, and every wheel event hit-tested
+                // and laid them all out. A routed or keyboard-selected row far below the fold still scrolls to its place
+                // by its ForEach ID, which a lazy stack knows before the row is built.
+                LazyVStack(alignment: .leading, spacing: 4) { content() }
             }
         }
     }
@@ -306,6 +309,7 @@ public struct WorkItemsView: View {
         }
 
         var body: some View {
+            let _ = RenderProbe.hit("work.container.body")
             let value = container.value
             let summary = filtered ? "\(container.matchingCount) of \(value.total) tasks match" : value.progressLabel
             VStack(alignment: .leading, spacing: 2) {
@@ -372,6 +376,7 @@ public struct WorkItemsView: View {
         }
 
         var body: some View {
+            let _ = RenderProbe.hit("work.row.body")
             VStack(alignment: .leading, spacing: 2) {
                 Group {
                     if selectable {
@@ -640,13 +645,14 @@ struct WorkReasonButton: View {
     /// The editor's own copy of the draft: typing redraws this button only, never the row or the list around it.
     @State private var draft = ""
     @State private var presentation = UUID()
-    @FocusState private var typing: Bool
 
     private var id: String { identifier ?? "work.reason.\(kind.purpose)" }
     /// The editor and the caller's draft change together.
     private var editor: Binding<String> { Binding(get: { draft }, set: { draft = $0; text = $0 }) }
 
     var body: some View {
+        let _ = RenderProbe.hit("work.reasonButton.body")
+        let _ = RenderProbe.explaining ? Self._printChanges() : ()
         Group {
             if plain {
                 Button(action: toggle) { Label(kind.rawValue, systemImage: kind.label.symbol) }
@@ -662,32 +668,8 @@ struct WorkReasonButton: View {
         .accessibilityIdentifier(id)
         .disabled(busy || saving)
         .popover(isPresented: $asking, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(verbatim: "\(kind.rawValue) “\(title)”").font(.headline)
-                Text(kind.label.prompt).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                TextEditor(text: $draft)
-                    .font(.body)
-                    .frame(minHeight: 58, maxHeight: 88)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(.secondary.opacity(0.4)).allowsHitTesting(false))
-                    .accessibilityLabel(kind == .finish ? "Proof" : "Reason")
-                    .accessibilityIdentifier("\(id).text")
-                    .focused($typing)
-                    // The popover only asks for this text: it takes the keys at once, no second click.
-                    .onAppear { draft = text; typing = true }
-                    .onChange(of: draft) { _, value in if text != value { text = value } }
-                if refused { Text("Your text is here. Check the failure details in Work and try again.").font(.caption) }
-                Text("Return adds a line. ⌘Return submits.").font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Spacer()
-                    Button("Cancel") { asking = false }.keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("\(id).cancel")
-                    Button(saving ? "Saving…" : kind.rawValue, action: confirm)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(saving || busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("\(id).save")
-                }
-            }
-            .frame(width: 320).padding(14)
+            WorkReasonPrompt(kind: kind, title: title, id: id, busy: busy, saving: saving, refused: refused,
+                             draft: $draft, text: $text, cancel: { asking = false }, confirm: confirm)
         }
     }
 
@@ -717,5 +699,50 @@ struct WorkReasonButton: View {
         guard !value.isEmpty, await action(value) else { return false }
         if text.wrappedValue == submitted { text.wrappedValue = "" }
         return true
+    }
+}
+
+/// The reason popover's editor. It owns the focus state: a `@FocusState` in the button made every row's button run its
+/// body again whenever focus moved anywhere in the window, and a lazy list moves it on every row it builds as it scrolls.
+private struct WorkReasonPrompt: View {
+    let kind: WorkReasonButton.Kind
+    let title: String
+    let id: String
+    let busy: Bool
+    let saving: Bool
+    let refused: Bool
+    @Binding var draft: String
+    @Binding var text: String
+    let cancel: () -> Void
+    let confirm: () -> Void
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: "\(kind.rawValue) “\(title)”").font(.headline)
+            Text(kind.label.prompt).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $draft)
+                .font(.body)
+                .frame(minHeight: 58, maxHeight: 88)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.secondary.opacity(0.4)).allowsHitTesting(false))
+                .accessibilityLabel(kind == .finish ? "Proof" : "Reason")
+                .accessibilityIdentifier("\(id).text")
+                .focused($typing)
+                // The popover only asks for this text: it takes the keys at once, no second click.
+                .onAppear { draft = text; typing = true }
+                .onChange(of: draft) { _, value in if text != value { text = value } }
+            if refused { Text("Your text is here. Check the failure details in Work and try again.").font(.caption) }
+            Text("Return adds a line. ⌘Return submits.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("\(id).cancel")
+                Button(saving ? "Saving…" : kind.rawValue, action: confirm)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(saving || busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("\(id).save")
+            }
+        }
+        .frame(width: 320).padding(14)
     }
 }
