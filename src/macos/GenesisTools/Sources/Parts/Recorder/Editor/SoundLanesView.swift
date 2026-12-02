@@ -77,6 +77,8 @@ struct SoundLanesView: View {
     let model: EditorModel
     /// Nil in the Audio inspector, which uses the very same controls without the waveform.
     var scale: TimelineScale?
+    /// The timeline's x range the waveforms draw (nil: all of it).
+    var drawnX: ClosedRange<CGFloat>? = nil
     @FocusState private var focus: String?
 
     var body: some View {
@@ -85,7 +87,7 @@ struct SoundLanesView: View {
             ForEach(model.soundRows) { row in
                 let prefix = scale == nil ? "recorder.audio.sound." : "recorder.timeline.sound."
                 let id = prefix + row.id
-                SoundLaneRow(id: id, row: row, scale: scale, clips: scale == nil ? [] : model.rowClips,
+                SoundLaneRow(id: id, row: row, scale: scale, drawnX: drawnX, clips: scale == nil ? [] : model.rowClips,
                              selected: focus == row.id, toggleMute: { model.toggleMute(row) },
                              setVolume: { volume in model.edit([.audioLane(.init(id: row.id, volume: volume))]) })
                 .equatable()
@@ -137,6 +139,7 @@ private struct SoundLaneRow: View, Equatable {
     let id: String
     let row: EditorSoundRow
     let scale: TimelineScale?
+    let drawnX: ClosedRange<CGFloat>?
     let clips: [TimelineMap.Placed]
     let selected: Bool
     let toggleMute: () -> Void
@@ -144,7 +147,7 @@ private struct SoundLaneRow: View, Equatable {
 
     // Closures belong to the stable lane ID in this editor.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.row == rhs.row && lhs.scale == rhs.scale
+        lhs.id == rhs.id && lhs.row == rhs.row && lhs.scale == rhs.scale && lhs.drawnX == rhs.drawnX
             && lhs.clips == rhs.clips && lhs.selected == rhs.selected
     }
 
@@ -177,7 +180,7 @@ private struct SoundLaneRow: View, Equatable {
         .frame(height: TimelineView.sourceRowHeight)
         .background(alignment: .bottom) {
             if let scale {
-                LaneWaveform(row: row, placed: clips, scale: scale).frame(height: 9)
+                LaneWaveform(row: row, placed: clips, scale: scale, drawnX: drawnX).frame(height: 9)
             }
         }
         .background(selected ? Color.accentColor.opacity(0.16) : Color.clear)
@@ -221,6 +224,7 @@ private struct LaneWaveform: View {
     let row: EditorSoundRow
     let placed: [TimelineMap.Placed]
     let scale: TimelineScale
+    let drawnX: ClosedRange<CGFloat>?
 
     var body: some View {
         let ready = row.waveform.hasAudio
@@ -230,7 +234,8 @@ private struct LaneWaveform: View {
             for clip in placed {
                 let width = scale.width(clip.clip.outputDurationUs)
                 let count = max(1, Int(width / 3))
-                for i in 0..<count {
+                // Only the bars near the scroll view: a zoomed long recording would build a path of every bar per row.
+                for i in TimelineScale.bars(x: scale.x(clip.outStartUs), width: width, count: count, in: drawnX) {
                     let a = Double(i) / Double(count), b = Double(i + 1) / Double(count)
                     func span(start: Int64, length: Int64) -> Range<Int64> {
                         (start + Int64(Double(length) * a))..<(start + Int64(Double(length) * b))
