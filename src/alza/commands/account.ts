@@ -6,6 +6,7 @@ import { formatItemLines } from "@genesiscz/utils/watch/items";
 import type { Command } from "commander";
 import { type AccountStatus, afterSignIn, openAccountContext } from "../lib/account";
 import { REDIRECT_URI } from "../lib/auth";
+import { alzaRequests } from "../lib/requests";
 import { watchdogItems, watchdogsOf } from "../lib/watchdog-items";
 import { parseIntArg, parseNumberArg, resolveStorefront, runAccountOperation, TOOL } from "./run";
 
@@ -121,7 +122,11 @@ async function logout(command: Command): Promise<void> {
     const ctx = openAccountContext({ storefront });
     try {
         const { removed } = await ctx.auth.logout();
+        const cleared = alzaRequests.clearPersonal();
         out.log.success(removed ? "Signed out: the stored Alza tokens are gone." : "Nobody was signed in.");
+        if (cleared) {
+            out.log.info("The cached account answers (purchased goods, order archive, order details) are gone too.");
+        }
     } finally {
         await ctx.close({ save: false });
     }

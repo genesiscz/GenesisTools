@@ -72,6 +72,8 @@ export interface JsonRequestInit {
     noCookies?: boolean;
     /** Serve a stored answer at most this many seconds old, and store a fresh one. Unset: never cached. */
     cacheSeconds?: number;
+    /** The disk-cache identity, when the URL carries a per-run part (the visitor id) that does not change the answer. */
+    cacheKey?: string;
 }
 
 export interface SearchBody {
@@ -190,6 +192,8 @@ export class AlzaApi {
         });
         return this.json(whisperResponseSchema, `${WEBAPI}/api/anonymous/search/whisperer/v1/whisper?${query}`, {
             cacheSeconds: ALZA_CACHE_SECONDS.listing,
+            // The visitor id is new on every CLI run and does not change the suggestions, so it stays out of the key.
+            cacheKey: `json GET whisper ${this.storefront.country} ${term}`,
         });
     }
 
@@ -251,10 +255,20 @@ export class AlzaApi {
         const method = init.method ?? "GET";
         const body = init.body === undefined ? undefined : SafeJSON.stringify(init.body);
         const text = await this.requests.get({
-            key: `json ${method} ${url} ${body ?? ""}`,
+            key: init.cacheKey ?? `json ${method} ${url} ${body ?? ""}`,
             maxAgeSeconds: init.cacheSeconds,
+            // An answer read with the token belongs to the account: owner-only on disk, removed at sign-out.
+            personal: Boolean(token),
             fetch: async () => {
-                const response = await this.http.request({ url, method, headers, body, noCookies: init.noCookies });
+                // A request that carries the token follows no redirect: a hop could take the token to another host.
+                const response = await this.http.request({
+                    url,
+                    method,
+                    headers,
+                    body,
+                    noCookies: init.noCookies,
+                    followRedirects: !token,
+                });
                 if (!init.noCookies) {
                     this.options.cookies?.absorb(response.headers["set-cookie"]);
                 }

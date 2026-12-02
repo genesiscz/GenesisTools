@@ -41,6 +41,7 @@ tools alza search monitor --page 0 --skip 20              # continue at the "nex
 tools alza category 18851284 --brand 15529 --filter 15361:239455089
 tools alza category 18886023 --black-friday --all            # every Black Friday product of a category (same as --campaign y0)
 tools alza category https://www.alza.cz/vitaminy/black-friday/18886023-y0.htm --all   # a category URL or path works too
+tools alza category 18886023 --all --page 61               # past the 60-page cap: continue at the "next" page of the answer
 tools alza product AUPR65708                              # code, numeric id or product URL
 tools alza reviews AUPR65708 --limit 100                  # newest first, with pros, cons and the star distribution
 tools alza questions AUPR65708 --no-answers               # the questions without the answers
@@ -127,7 +128,7 @@ tools alza auth login --no-open          # the same, but prints the URL instead 
 tools alza auth login --print-url        # step 1 without a terminal prompt: print the sign-in URL and exit …
 tools alza auth login --redirect-url 'alza://identity?code=…&state=…'   # … step 2: finish with the pasted URL
 tools alza auth status                   # reads only: expiry, user id, one check that Alza accepts the token
-tools alza auth logout                   # forget the tokens; the visitor basket stays
+tools alza auth logout                   # forget the tokens and the cached account answers; the visitor basket stays
 ```
 
 After the sign-in the browser tries to open `alza://identity?code=…` and cannot; that is expected. Copy that URL from
@@ -157,7 +158,7 @@ tools alza orders list --active-only               # leave the archive out
 tools alza orders list --hide-cancelled --limit 20 # archive page size up to 100
 tools alza orders list --all                       # the whole archive: one request per 100 orders
 tools alza orders list --offset 100 --limit 100    # one archive page further in
-tools alza purchased                               # everything you bought: orders, last order date
+tools alza purchased                               # everything you bought: orders, last order date (says when a page limit cut it short)
 tools alza purchased --with-orders                 # adds the last price (reads each order once, archived ones cached for good)
 tools alza orders show 1012345678                  # one order: parts, status, dates (--json for the full answer)
 tools alza orders search 1012                      # search by order number or product words; shows invoice links
@@ -286,6 +287,7 @@ mode 0600:
 | `visitors/<storefront>.json` | The visitor id and its `IDOX` and `VST` cookies, one file per storefront |
 | `state.json` | An older single-visitor file, read as the `cz` visitor until that visitor is saved again |
 | `cache/http/` | The disk cache of read-only answers (see Request budget); safe to delete |
+| `cache/http/personal/` | The cached answers of the signed-in account (purchased goods, order archive pages, order details), each file mode 0600; `auth logout` removes it |
 
 The anonymous basket is keyed by the `IDOX` cookie, not by the visitor id, and alza.cz and alza.sk set their own
 cookies, so each storefront has its own visitor. There is one `tokens.json` for every storefront. The HTTP library

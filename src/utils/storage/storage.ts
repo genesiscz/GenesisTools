@@ -289,8 +289,9 @@ export class Storage {
      * @param relativePath - Relative path within cache directory
      * @param data - Data to cache (will be JSON stringified)
      * @param ttl - TTL string (expiration checked via file mtime)
+     * @param options.mode - File mode (0o600 for a file that holds personal data); unset leaves it to the umask
      */
-    async putCacheFile<T>(relativePath: string, data: T, _ttl: TTLString): Promise<void> {
+    async putCacheFile<T>(relativePath: string, data: T, _ttl: TTLString, options?: { mode?: number }): Promise<void> {
         await this.ensureDirs();
         const filePath = this.getCacheFilePath(relativePath);
 
@@ -305,7 +306,7 @@ export class Storage {
         // truncate publishes the prefix of a document to every one of them. The
         // parse then fails and `getCacheFile` answers null, which callers read as
         // "nothing cached" rather than as the corruption it is.
-        this.atomicWrite(filePath, SafeJSON.stringify(data, null, 2));
+        this.atomicWrite(filePath, SafeJSON.stringify(data, null, 2), options);
         logger.debug(`Cache written: ${filePath}`);
     }
 

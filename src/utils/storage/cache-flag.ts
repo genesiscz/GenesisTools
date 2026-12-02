@@ -19,6 +19,7 @@ type CacheStorage = Pick<Storage, "getCacheFile" | "putCacheFile">;
  * writes the fresh result, so a later call with a max age can use it. `isValid` adds a check beyond
  * age (a head sha, a file fingerprint); `shouldStore` keeps an answer out of the cache (unfinished).
  * A failed cache write (full disk, unwritable dir) is logged, never thrown: the fetched value stands.
+ * `fileMode` sets the stored file's mode (0o600 for a personal answer); unset leaves it to the umask.
  * `shareInFlight` names the call across processes: when the caller accepts a cached answer, identical calls that miss
  * together run `fetch` once and wait for its answer (`singleFlight`), instead of each running it.
  */
@@ -30,6 +31,7 @@ export async function cached<T>({
     isValid,
     shouldStore,
     shareInFlight,
+    fileMode,
 }: {
     storage: CacheStorage;
     key: string;
@@ -38,6 +40,7 @@ export async function cached<T>({
     isValid?: (hit: T) => boolean;
     shouldStore?: (value: T) => boolean;
     shareInFlight?: string;
+    fileMode?: number;
 }): Promise<{ value: T; hit: boolean }> {
     let miss = "fresh asked";
 
@@ -60,7 +63,12 @@ export async function cached<T>({
 
     if (!shouldStore || shouldStore(value)) {
         try {
-            await storage.putCacheFile(key, value, `${Math.max(1, Math.ceil(maxAgeSeconds ?? 0))} seconds`);
+            await storage.putCacheFile(
+                key,
+                value,
+                `${Math.max(1, Math.ceil(maxAgeSeconds ?? 0))} seconds`,
+                fileMode === undefined ? undefined : { mode: fileMode }
+            );
         } catch (error) {
             logger.warn({ error, key }, "cache write failed; the fetched answer is returned uncached");
         }

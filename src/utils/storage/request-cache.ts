@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { cached } from "./cache-flag";
 import { Storage } from "./storage";
 
 /** An answer that never changes (an archived order): cached for about a century. */
 export const FOREVER_SECONDS = 100 * 365 * 24 * 3600;
+/** The sub-folder of the personal answers (a signed-in account's lists and orders), written owner-only. */
+const PERSONAL_FOLDER = "personal";
+const PERSONAL_FILE_MODE = 0o600;
 
 export interface RequestCacheStats {
     /** Requests that went to the network. */
@@ -32,12 +37,15 @@ export class RequestCache {
     /**
      * `fetch()`, or the stored answer of `key` at most `maxAgeSeconds` old. Without `maxAgeSeconds` the answer is
      * neither read nor stored (a personal or moving answer). Every `fetch()` counts as one request, unless
-     * `derived` says it only combines other cached calls (a query resolved through a cached search).
+     * `derived` says it only combines other cached calls (a query resolved through a cached search). `personal` marks an
+     * answer of a signed-in account: it is stored with mode 0600 under `<folder>/personal/`, which `clearPersonal()`
+     * removes.
      */
     async get<T>(opts: {
         key: string;
         maxAgeSeconds?: number;
         derived?: boolean;
+        personal?: boolean;
         fetch: () => Promise<T>;
     }): Promise<T> {
         const fetch = async () => {
@@ -54,8 +62,9 @@ export class RequestCache {
 
         const { value, hit } = await cached({
             storage: this.storage,
-            key: this.pathOf(opts.key),
+            key: this.pathOf(opts.key, opts.personal),
             maxAgeSeconds: this.enabled ? opts.maxAgeSeconds : 0,
+            fileMode: opts.personal ? PERSONAL_FILE_MODE : undefined,
             fetch,
         });
         if (hit && !opts.derived) {
@@ -70,8 +79,19 @@ export class RequestCache {
         return `requests: ${this.stats.requests} (cache hits: ${this.stats.cacheHits})`;
     }
 
-    private pathOf(key: string): string {
+    /** Removes every personal answer (at sign-out). True when there were any. */
+    clearPersonal(): boolean {
+        const dir = join(this.storage.getCacheDir(), this.folder, PERSONAL_FOLDER);
+        if (!existsSync(dir)) {
+            return false;
+        }
+
+        rmSync(dir, { recursive: true, force: true });
+        return true;
+    }
+
+    private pathOf(key: string, personal = false): string {
         const hash = createHash("sha256").update(key).digest("hex");
-        return `${this.folder}/${hash.slice(0, 2)}/${hash}.json`;
+        return `${this.folder}/${personal ? `${PERSONAL_FOLDER}/` : ""}${hash.slice(0, 2)}/${hash}.json`;
     }
 }

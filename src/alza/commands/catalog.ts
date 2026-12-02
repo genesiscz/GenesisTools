@@ -115,7 +115,7 @@ export function registerCatalogCommands(program: Command): void {
             .option("--page <n>", "First page, 1-based", parseIntArg)
             .option("--campaign <code>", "Campaign filter segment, e.g. y0 (Black Friday)")
             .option("--black-friday", "Same as --campaign y0")
-            .option("--all", "Read every page (at most 60, three at once); --limit does not apply")
+            .option("--all", "Read every page from --page on (at most 60, three at once); --limit does not apply")
             .option(
                 "--filter <paramId:valueId>",
                 `Parameter filter, repeatable (see \`${toolCommand("alza filters")}\`)`,

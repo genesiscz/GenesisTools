@@ -1,6 +1,13 @@
 import { mapPool } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
-import { type AccountContext, listArchivedOrders, type OrderSummary, showOrder, userId } from "./account";
+import {
+    type AccountContext,
+    listArchivedOrders,
+    type OrderSummary,
+    showOrder,
+    trustedContinuation,
+    userId,
+} from "./account";
 import { purchasedPageSchema } from "./account-schemas";
 import { ALZA_CACHE_SECONDS } from "./requests";
 
@@ -40,6 +47,12 @@ export interface PurchasedResult {
     size?: number;
     /** Order details read for prices (0 without `withOrders`). */
     orderDetails: number;
+    /**
+     * False where a page limit (or a paging link that left the list) stopped a read: `list` the purchased goods
+     * themselves (products are missing), `archive` the order archive they are joined with (pieces, dates and prices
+     * can be missing).
+     */
+    complete: { list: boolean; archive: boolean };
 }
 
 /** "4 objednávky" → 4, "Objednávka 183 110 363" → 1, anything else → 1. */
@@ -94,8 +107,12 @@ export function joinPurchased(
             }
 
             const list = byProduct.get(key) ?? [];
-            if (!list.some((known) => known.order.id === order.id)) {
+            const known = list.find((held) => held.order.id === order.id);
+            if (!known) {
                 list.push({ order, count: line.count });
+            } else if (line.count !== undefined) {
+                // One product on several lines of one order (split into parts): every line's pieces count.
+                known.count = (known.count ?? 0) + line.count;
             }
 
             byProduct.set(key, list);
@@ -112,7 +129,11 @@ export function joinPurchased(
 
         const pieces = held.reduce((sum, h) => sum + (h.count ?? 0), 0);
         const lastPrice = orderIds
-            .map((id) => details.get(id)?.items?.find((line) => productKey(line.url) === key)?.price)
+            .map(
+                (id) =>
+                    details.get(id)?.items?.find((line) => productKey(line.url) === key && line.price !== undefined)
+                        ?.price
+            )
             .find((price) => price !== undefined);
         return {
             name: item.name,
@@ -137,8 +158,9 @@ export async function listPurchased(
 ): Promise<PurchasedResult> {
     const uid = await userId(ctx);
     const raw: PurchasedRaw[] = [];
-    let url: string | undefined =
-        `/api/users/${uid}/v2/commodities/purchased?limit=${PURCHASED_PAGE_SIZE}&offset=0&productFilterType=1`;
+    const listPath = `/api/users/${uid}/v2/commodities/purchased`;
+    let url: string | undefined = `${listPath}?limit=${PURCHASED_PAGE_SIZE}&offset=0&productFilterType=1`;
+    let refusedLink = false;
     let size: number | undefined;
     let pages = 0;
     while (url && pages < PURCHASED_MAX_PAGES) {
@@ -148,8 +170,12 @@ export async function listPurchased(
         pages++;
         raw.push(...page.items);
         size = page.size ?? size;
-        url = page.items.length > 0 ? page.next : undefined;
+        const next = page.items.length > 0 ? page.next : undefined;
+        url = trustedContinuation(ctx.api.storefront.baseUrl, next, listPath);
+        refusedLink = next !== undefined && url === undefined;
     }
+
+    const listComplete = url === undefined && !refusedLink;
 
     const archive = await listArchivedOrders(ctx, {
         all: true,
@@ -174,12 +200,24 @@ export async function listPurchased(
         { pages, items: raw.length, size, archived: archive.orders.length, details: details.size },
         "alza purchased goods"
     );
-    return { items: joinPurchased(raw, archive.orders, details), size, orderDetails: details.size };
+    return {
+        items: joinPurchased(raw, archive.orders, details),
+        size,
+        orderDetails: details.size,
+        complete: { list: listComplete, archive: !archive.hasMore },
+    };
 }
 
 export function purchasedMarkdown(result: PurchasedResult): string {
+    const gaps = [
+        result.complete.list ? undefined : "the purchased list stopped at its page limit, so some products are missing",
+        result.complete.archive
+            ? undefined
+            : "the order archive stopped at its page limit, so pieces, dates and prices can be missing",
+    ].filter(Boolean);
+    const gapLine = gaps.length ? `_Incomplete: ${gaps.join("; ")}._` : undefined;
     if (result.items.length === 0) {
-        return "No purchased goods.";
+        return gapLine ? `No purchased goods read. ${gapLine}` : "No purchased goods.";
     }
 
     const lines = result.items.map((item) => {
@@ -192,6 +230,7 @@ export function purchasedMarkdown(result: PurchasedResult): string {
     });
     return [
         `**${result.items.length} purchased products**${result.size ? ` (Alza counts ${result.size})` : ""}`,
+        ...(gapLine ? [gapLine] : []),
         ...lines,
     ].join("\n");
 }

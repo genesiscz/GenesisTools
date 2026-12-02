@@ -410,16 +410,22 @@ export function parseCategoryRef(ref: string): CategoryRef | undefined {
     };
 }
 
-/** Every page of a category listing: page 1 names the last page, the rest are read LISTING_JOBS at once. */
+/**
+ * Every page of a category listing from `opts.page` (default 1) on, at most CATEGORY_ALL_MAX_PAGES: the first page read
+ * names the last page, the rest are read LISTING_JOBS at once. `next` is the page after the cap, so `--all --page <next>`
+ * continues.
+ */
 async function listCategoryAll(api: AlzaApi, opts: CategoryListingOptions): Promise<ListingPage> {
     const read = async (page: number) => {
         const { html } = await api.html(categoryListingPath(opts, page), { cacheSeconds: ALZA_CACHE_SECONDS.listing });
         return parseListingCards(html, api.storefront.currency, api.storefront.baseUrl);
     };
-    const first = await read(1);
+    const start = Math.max(1, opts.page ?? 1);
+    const first = await read(start);
     const perPage = Math.max(1, first.items.length);
-    const lastPage = Math.max(1, ...first.pages, first.total ? Math.ceil(first.total / perPage) : 1);
-    const pages = Array.from({ length: Math.min(lastPage, CATEGORY_ALL_MAX_PAGES) - 1 }, (_, i) => i + 2);
+    const lastPage = Math.max(start, ...first.pages, first.total ? Math.ceil(first.total / perPage) : 1);
+    const end = Math.min(lastPage, start + CATEGORY_ALL_MAX_PAGES - 1);
+    const pages = Array.from({ length: end - start }, (_, i) => start + 1 + i);
     const rest = await mapPool({ items: pages, jobs: LISTING_JOBS, task: (page) => read(page) });
     const seen = new Set<number>();
     const items = [first, ...rest]
@@ -432,16 +438,23 @@ async function listCategoryAll(api: AlzaApi, opts: CategoryListingOptions): Prom
             seen.add(item.id);
             return true;
         });
-    const capped = lastPage > CATEGORY_ALL_MAX_PAGES;
+    const capped = lastPage > end;
     logger.debug(
-        { categoryId: opts.categoryId, suffix: opts.suffix, pages: pages.length + 1, lastPage, kept: items.length },
+        {
+            categoryId: opts.categoryId,
+            suffix: opts.suffix,
+            start,
+            pages: pages.length + 1,
+            lastPage,
+            kept: items.length,
+        },
         "alza category (all pages)"
     );
     return {
         total: first.total,
-        page: 1,
+        page: start,
         hasMore: capped,
-        next: capped ? { page: CATEGORY_ALL_MAX_PAGES + 1, skip: 0 } : undefined,
+        next: capped ? { page: end + 1, skip: 0 } : undefined,
         items,
     };
 }

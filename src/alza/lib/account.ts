@@ -498,9 +498,10 @@ function orderIdFromHref(href: string | undefined): string | undefined {
 export function parseOrders(
     raw: unknown,
     list: OrderListName
-): { orders: OrderSummary[]; hasMore: boolean; next?: string; size?: number } {
+): { orders: OrderSummary[]; rows: number; hasMore: boolean; next?: string; size?: number } {
     const page = ordersPageSchema.parse(raw);
-    const orders = [...(page.value ?? []), ...(page.orders ?? [])].flatMap((item) => {
+    const rows = [...(page.value ?? []), ...(page.orders ?? [])];
+    const orders = rows.flatMap((item) => {
         const parsed = orderSchema.safeParse(item);
         if (!parsed.success) {
             logger.warn(
@@ -519,7 +520,38 @@ export function parseOrders(
         return [{ ...summary, list }];
     });
     const next = hrefOf(page.paging?.next);
-    return { orders, hasMore: Boolean(next), next, size: page.paging?.size ?? undefined };
+    return { orders, rows: rows.length, hasMore: Boolean(next), next, size: page.paging?.size ?? undefined };
+}
+
+/**
+ * A `paging.next` link that may be followed with the account's token: HTTPS, on the storefront's own origin, and on
+ * the list's own path (`listPath`, only the query may differ). Anything else is logged and refused (undefined), so a
+ * link in an answer can never take the token to another host or another route.
+ */
+export function trustedContinuation(baseUrl: string, next: string | undefined, listPath: string): string | undefined {
+    if (!next) {
+        return undefined;
+    }
+
+    let url: URL;
+    try {
+        url = new URL(next, baseUrl);
+    } catch (error) {
+        logger.warn({ error, next }, "alza paging link is not a URL; the list stops here");
+        return undefined;
+    }
+
+    const trimSlash = (path: string) => path.replace(/\/+$/, "");
+    if (
+        url.protocol !== "https:" ||
+        url.origin !== new URL(baseUrl).origin ||
+        trimSlash(url.pathname) !== trimSlash(listPath)
+    ) {
+        logger.warn({ next, listPath }, "alza paging link leaves the list; the list stops here");
+        return undefined;
+    }
+
+    return url.toString();
 }
 
 /** The archive answers at most 100 orders a page and links the next page (`paging.next`, an offset). */
@@ -559,20 +591,34 @@ export async function listArchivedOrders(
     }
 
     const orders: OrderSummary[] = [];
-    let url: string | undefined = `/api/users/${uid}/v1/orders/archive?${query}`;
+    const seen = new Set<string>();
+    const visited = new Set<string>();
+    const listPath = `/api/users/${uid}/v1/orders/archive`;
+    let url: string | undefined = `${listPath}?${query}`;
     let pages = 0;
     let hasMore = false;
     let size: number | undefined;
-    while (url && pages < ARCHIVE_MAX_PAGES) {
+    while (url && pages < ARCHIVE_MAX_PAGES && !visited.has(url)) {
+        visited.add(url);
         const page = parseOrders(
             await ctx.api.json(z.unknown(), url, { withToken: true, cacheSeconds: opts.cacheSeconds }),
             "archive"
         );
         pages++;
         size = page.size ?? size;
-        orders.push(...page.orders.filter((order) => !orders.some((known) => known.id === order.id)));
+        for (const order of page.orders) {
+            if (!seen.has(order.id)) {
+                seen.add(order.id);
+                orders.push(order);
+            }
+        }
+
         hasMore = page.hasMore;
-        url = opts.all && page.orders.length > 0 ? page.next : undefined;
+        // A page whose rows were all skipped (an unknown shape) still links on: only an empty page ends the archive.
+        url =
+            opts.all && page.rows > 0
+                ? trustedContinuation(ctx.api.storefront.baseUrl, page.next, listPath)
+                : undefined;
     }
 
     logger.debug({ pages, orders: orders.length, size, hasMore, all: opts.all }, "alza order archive");
@@ -593,7 +639,8 @@ export async function listOrders(
     }
 
     const archive = await listArchivedOrders(ctx, opts);
-    result.orders.push(...archive.orders.filter((order) => !result.orders.some((a) => a.id === order.id)));
+    const activeIds = new Set(result.orders.map((order) => order.id));
+    result.orders.push(...archive.orders.filter((order) => !activeIds.has(order.id)));
     return { orders: result.orders, hasMoreArchive: archive.hasMore, archiveSize: archive.size };
 }
 

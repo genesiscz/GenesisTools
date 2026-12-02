@@ -15,11 +15,13 @@ import {
     type AccountContext,
     accountStatus,
     findCartLine,
+    type OrderSummary,
     parseCart,
     parseOrders,
     parseWatchdogDialog,
     parseWatchdogList,
     toOrderSummary,
+    trustedContinuation,
     userId,
 } from "./account";
 import { orderDocument, validateDocumentUrl } from "./account-extras";
@@ -440,6 +442,49 @@ describe("purchased goods", () => {
         const again = signedIn(requests);
         await listPurchased(again.ctx, { withOrders: true });
         expect(again.http.requests.map((r) => r.url)).toEqual([expect.stringContaining("/v1/orders/1000000003?")]);
+    });
+
+    test("joinPurchased sums a product split over lines of one order and takes a priced line's price", () => {
+        const order: OrderSummary = {
+            id: "1000000005",
+            parts: [],
+            items: [
+                { url: "https://www.alza.cz/kettle-d1.htm", count: 1 },
+                { url: "https://www.alza.cz/kettle-d1.htm", count: 2 },
+            ],
+        };
+        const detail: OrderSummary = {
+            id: "1000000005",
+            parts: [],
+            items: [
+                { url: "https://www.alza.cz/kettle-d1.htm" },
+                { url: "https://www.alza.cz/kettle-d1.htm", price: "300 Kč" },
+            ],
+        };
+        const [item] = joinPurchased(
+            [{ name: "Kettle", url: "https://www.alza.cz/kettle-d1.htm", orderCount: 1 }],
+            [order],
+            new Map([[detail.id, detail]])
+        );
+        expect(item?.pieces).toBe(3);
+        expect(item?.lastPrice).toBe("300 Kč");
+    });
+
+    test("a paging link is followed only on the storefront's origin and the list's own path", () => {
+        const list = "/api/users/42/v1/orders/archive";
+        expect(trustedContinuation("https://www.alza.cz", `https://www.alza.cz${list}?offset=100`, list)).toBe(
+            `https://www.alza.cz${list}?offset=100`
+        );
+        expect(trustedContinuation("https://www.alza.cz", `${list}?offset=100`, list)).toBe(
+            `https://www.alza.cz${list}?offset=100`
+        );
+        expect(
+            trustedContinuation("https://www.alza.cz", `https://evil.example${list}?offset=100`, list)
+        ).toBeUndefined();
+        expect(
+            trustedContinuation("https://www.alza.cz", `http://www.alza.cz${list}?offset=100`, list)
+        ).toBeUndefined();
+        expect(trustedContinuation("https://www.alza.cz", "/api/users/42/v1/orders/active", list)).toBeUndefined();
     });
 
     test("joinPurchased keeps an item no archived order holds", () => {
