@@ -1367,7 +1367,7 @@ final class WidgetDecisionSurfacesTests: XCTestCase {
             WidgetInboxRender.settle()
             XCTAssertTrue(model.stagedForLeave.contains { $0.sourceId == "d3" })
             let drawn = WidgetInboxFeedTests.recognized(view)
-            let sendAll = try XCTUnwrap(drawn.first { $0.text.contains("Send now") }, "no Send now in \(drawn.map(\.text))")
+            let sendAll = try XCTUnwrap(drawn.first { $0.text.contains("Send now (all") }, "no Send now (all N) in \(drawn.map(\.text))")
             WidgetInboxFeedTests.click(sendAll.box, in: window, host: view)
             WidgetInboxRender.settle()
             let sent = calls.compactMap { value -> [WidgetJSON]? in
