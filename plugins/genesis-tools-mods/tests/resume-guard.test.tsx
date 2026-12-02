@@ -108,7 +108,22 @@ function fixture(mods: Record<string, unknown> = { resumeGuard: { enabled: true 
 }
 
 function agent(id: string, fields: Partial<AgentInfo> = {}): AgentInfo {
-    return { id, description: "Read the parser", type: "general-purpose", status: "completed", name: id, ...fields };
+    return {
+        id,
+        description: "Read the parser",
+        type: "general-purpose",
+        status: "completed",
+        name: id,
+        kind: "local_agent",
+        taskStatus: "completed",
+        label: id,
+        startTime: 0,
+        cwd: "/work",
+        tokenCount: 0,
+        tokenSamples: [],
+        hasRow: true,
+        ...fields,
+    };
 }
 
 /** The agent's last model call held `tokens`, `minutesAgo` minutes ago. */
@@ -132,7 +147,8 @@ function ranBefore(host: Host, agentId: string, minutesAgo: number, tokens?: num
 }
 
 function send(to: string, message: string | { type: "shutdown_request" } = "Check one more file"): ToolCallInput {
-    return { tool: "SendMessage", tool_use_id: "toolu_send", to, message };
+    // The engine's type gives a text message only; a shutdown request arrives as an object, and the guard must pass it.
+    return { tool: "SendMessage", tool_use_id: "toolu_send", to, message } as ToolCallInput;
 }
 
 function guardLog(lines: Fixture["lines"]): Record<string, unknown>[] {
@@ -555,7 +571,14 @@ test("resume guard: names, buckets and the transcript's last usage", () => {
     ]);
     expect(lastContextOf('{"cut row "usage": 5\n{"message":{"usage":{"input_tokens":0}}}')).toBeUndefined();
     const settings = { enabled: true, idleSeconds: 295, minTokens: 150_000, teammates: true };
-    const cold = { status: "completed", isTeammate: false, idleMs: 20 * MINUTE, tokens: 400_000, isRefused: false };
+    const cold = {
+        status: "completed",
+        isTeammate: false,
+        idleMs: 20 * MINUTE,
+        tokens: 400_000,
+        isRefused: false,
+        isCacheLost: false,
+    };
     expect(decideResume(settings, cold)).toEqual({ refuse: true, reason: "cold-and-large", outcome: "refused" });
     expect(decideResume(settings, { ...cold, idleMs: 294_999 }).reason).toBe("warm");
     expect(decideResume(settings, { ...cold, idleMs: 295_000 }).refuse).toBe(true);

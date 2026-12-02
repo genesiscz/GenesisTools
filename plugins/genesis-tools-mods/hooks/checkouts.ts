@@ -625,10 +625,11 @@ export function recordToolCall(host: Host, facts: ToolCallFacts): Promise<boolea
         }
 
         const now = facts.at;
-        const heads = await Promise.all(roots.map((root) => facts.heads.get(root) ?? headOf(host, root)));
+        const heads = await Promise.all(
+            roots.map(async (root) => ({ root, head: facts.heads.get(root) ?? (await headOf(host, root)) }))
+        );
         const before = await sessionCheckouts(host);
-        const fresh = roots.map((root, index): Touch => {
-            const head = heads[index];
+        const fresh = heads.map(({ root, head }): Touch => {
             const previous = before.find((touch) => touch.root === root);
 
             return {

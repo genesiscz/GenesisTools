@@ -139,7 +139,9 @@ export const agentsBand: Feature = {
         await refreshAgentDetails(host);
     },
     beforeTool(host, e) {
-        if (!startsWorkers && typeof e.command === "string" && SPAWNS_WORKERS.test(e.command)) {
+        const command = "command" in e ? e.command : undefined;
+
+        if (!startsWorkers && typeof command === "string" && SPAWNS_WORKERS.test(command)) {
             startsWorkers = true;
             workersAt = 0;
             void rememberStartsWorkers(host, true);

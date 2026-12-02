@@ -316,7 +316,7 @@ test("session files restore measured sizes, persist new sizes and pace known wor
     const base = checkoutHost();
     const now = Date.now();
     let walks = 0;
-    const paths = ["/work/restored-future", "/work/expired-a", "/work/expired-b", "/work/first-measure"];
+    const paths = ["/work/restored-future", "/work/expired-a", "/work/expired-b", "/work/first-measure"] as const;
     const done = (stdout: string) => ({
         stdout,
         stderr: "",
@@ -348,7 +348,8 @@ test("session files restore measured sizes, persist new sizes and pace known wor
         expect(await worktreeSize(host, paths[3], "clean")).toBe(200);
         expect(walks).toBe(2);
         const saved = await base.storeGet("tmpUsage.worktreeKb");
-        expect(isRecord(saved) && isRecord(saved[paths[3]]) && saved[paths[3]].kb).toBe(200);
+        const measured = isRecord(saved) ? saved[paths[3]] : undefined;
+        expect(isRecord(measured) && measured.kb).toBe(200);
     } finally {
         forgetGenesisProbe();
     }
@@ -778,7 +779,7 @@ test("decisions sidebar: a tick on an unlogged several-letter ask shows [send], 
     mock.env(on, { HOME: "/home/test" });
     mock.store(on);
     mock.clock(on);
-    on("ui.open", async () => ({ value: undefined }));
+    on("ui.open", async () => ({ value: { isPlaced: true } }));
     on("fs.read", async (_$, e) => {
         if (e.path === "/home/test/.genesis-tools/agents/hooks.json") {
             return { value: JSON.stringify({ mods: { decisions: { enabled: true } } }) };
@@ -3182,10 +3183,10 @@ test("stall catcher: a stop with nothing pending shows the row, a pending task d
     const { background_tasks: _dropped, ...noList } = stop({});
     await noteStop(host, noList);
     expect(stallNow()).toBeUndefined();
-    agents = [{ id: "a1", description: "x", type: "general-purpose", status: "running" }];
+    agents = [agentRow("a1", "x", "running")];
     await noteStop(host, stop({}));
     expect(stallNow()).toBeUndefined();
-    agents = [{ id: "a1", description: "x", type: "general-purpose", status: "completed" }];
+    agents = [agentRow("a1", "x", "completed")];
 
     await noteStop(host, stop({}));
     expect(stallNow()?.sentence).toBe("Next I'll run the tests.");
@@ -4143,7 +4144,7 @@ function answerLogHost(): { host: Host; fixture: AnswerLogFixture } {
             }
 
             if (argv[0] === "tail" && argv[1] === "-c") {
-                const file = argv[3];
+                const file = argv[3] ?? "";
                 const count = Number(argv[2]);
                 const content = fixture.files.get(file)?.text ?? "";
                 const offset = Math.max(0, content.length - count);
@@ -4259,9 +4260,7 @@ test("agent details retry aborted metadata reads and rendering facts starts no d
     forgetAgentDetails();
     forgetSettings();
     const base = checkoutHost();
-    const agents: Awaited<ReturnType<Host["agents"]>> = [
-        { id: "resumed", description: "Resumed worker", type: "general-purpose", status: "running" },
-    ];
+    const agents: Awaited<ReturnType<Host["agents"]>> = [agentRow("resumed", "Resumed worker", "running")];
     let metaReads = 0;
     let tailReads = 0;
     const host: Host = {
@@ -4313,14 +4312,9 @@ test("agent details retry aborted metadata reads and rendering facts starts no d
     expect(facts[0]?.model).toBeDefined();
     expect(facts[0]?.startedAt).toBe(123);
     expect(facts[0]?.late).toBe(true);
-    const waiting = await factsOf(host, [
-        { id: "resumed", description: "Resumed worker", type: "general-purpose", status: "waiting" },
-    ]);
+    const waiting = await factsOf(host, [agentRow("resumed", "Resumed worker", "waiting")]);
     expect(waiting[0]?.late).toBe(false);
-    await factsOf(host, [
-        ...agents,
-        { id: "not-discovered", description: "Unknown worker", type: "general-purpose", status: "running" },
-    ]);
+    await factsOf(host, [...agents, agentRow("not-discovered", "Unknown worker", "running")]);
     expect(metaReads).toBe(2);
     expect(tailReads).toBe(1);
     forgetAgentDetails();
@@ -4905,7 +4899,7 @@ function sharedRunHost(files: Map<string, string>, ms: number) {
         async write(path, text) {
             files.set(path, text);
         },
-        sleep: (wait) => new Promise((resolve) => setTimeout(resolve, wait)),
+        sleep: (wait) => new Promise((resolve) => setTimeout(() => resolve(), wait)),
     };
 
     return { host, runs };
@@ -5598,3 +5592,27 @@ test("git band: a checkout whose folder is gone gets one git status, then only a
     expect(await checkoutStatus(host, "/work/gone-wt", 0)).toBe("## main\n");
     expect(spawns).toHaveLength(2);
 });
+
+// The plugin's tsconfig loads the engine's types only (lib es2023), which declare no timers; Bun has them.
+declare function setTimeout(fn: (value: unknown) => void, ms?: number): unknown;
+declare function clearTimeout(id: unknown): void;
+
+type AgentRow = Awaited<ReturnType<Host["agents"]>>[number];
+
+/** One row of `host.agents()` with the fields the engine always sends. */
+function agentRow(id: string, description: string, status: AgentRow["status"]): AgentRow {
+    return {
+        id,
+        description,
+        type: "general-purpose",
+        status,
+        kind: "local_agent",
+        taskStatus: "running",
+        label: description,
+        startTime: 0,
+        cwd: "/work",
+        tokenCount: 0,
+        tokenSamples: [],
+        hasRow: true,
+    };
+}

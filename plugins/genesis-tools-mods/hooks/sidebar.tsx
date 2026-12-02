@@ -18,7 +18,7 @@ export interface Kit {
     ui: ElementTable;
     columns: number;
     rows: number;
-    placement: "dock" | "inline";
+    placement: "dock" | "inline" | "widget";
     /** Whether the pane holds the keyboard. */
     isFocused?: boolean;
     /** The key of the element the pane's focus ring is on. */
