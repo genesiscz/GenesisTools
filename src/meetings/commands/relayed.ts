@@ -41,6 +41,39 @@ export async function runConfirmRelayed(options: {
     );
 }
 
+/** The window failed, but the decision before it is saved: what to print beside it, and the command to ask again. */
+export interface RelayFailure {
+    message: string;
+    rerun: string;
+}
+
+/**
+ * `runConfirmRelayed` for a caller that already saved a decision: a failure of the window or the service is returned
+ * beside it, never thrown, so the saved result and its undo token are still printed and nobody retries the decision.
+ */
+export async function tryConfirmRelayed(options: {
+    store: MeetingStore;
+    meeting: string;
+    items: readonly string[];
+}): Promise<{ relayed: RelayedResult; failure?: undefined } | { relayed?: undefined; failure: RelayFailure }> {
+    try {
+        return { relayed: await runConfirmRelayed(options) };
+    } catch (error) {
+        return {
+            failure: {
+                message: error instanceof Error ? error.message : String(error),
+                rerun: confirmRelayedCommand(options.meeting, options.items),
+            },
+        };
+    }
+}
+
+/** The decision stays saved; the user's confirmation did not open. Exits 1 so an agent notices. */
+export function printRelayFailure(failure: RelayFailure): void {
+    process.exitCode = 1;
+    ui.err(`The window that asks the user could not open: ${failure.message}. Ask again with: ${failure.rerun}`);
+}
+
 /**
  * Prints a relayed confirmation: each adopted decision with its Undo, the rows the user left out, and the FOR AGENTS
  * block when there is one (a stop exits 1). `lead` goes before the block (what the agent's own command already

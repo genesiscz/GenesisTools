@@ -73,7 +73,7 @@ import {
 import { speakerAnswerScores } from "../lib/review-rows";
 import { openMeetingsClient } from "../lib/service/client";
 import { fail, TOOL, unknownMeetingText } from "../lib/shared";
-import { printRelayed, runConfirmRelayed } from "./relayed";
+import { printRelayed, printRelayFailure, runConfirmRelayed, tryConfirmRelayed } from "./relayed";
 
 const PAD_CHOICES = [5, 10] as const;
 const AGAIN = "\u0000again";
@@ -1034,10 +1034,11 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                 ...(opts.reason ? { reason: opts.reason } : {}),
             });
             // An agent relays what the user said: a window asks the user whether the answer is theirs (D443).
-            const relayed =
+            const relay =
                 result.entry && callerActor().kind === "agent"
-                    ? await runConfirmRelayed({ store, meeting: meeting.id, items: [opts.item] })
+                    ? await tryConfirmRelayed({ store, meeting: meeting.id, items: [opts.item] })
                     : undefined;
+            const relayed = relay?.relayed;
             const lead = result.entry
                 ? `The answer is saved as the agent's answer (undo: ${TOOL} reopen ${meeting.id} --token ${result.entry.token}).`
                 : undefined;
@@ -1065,7 +1066,14 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                     );
                     process.exitCode = instructions?.stop ? 1 : 0;
                 } else {
-                    out.result(SafeJSON.stringify(result.entry, null, 2));
+                    out.result(
+                        SafeJSON.stringify(
+                            { ...result.entry, ...(relay?.failure ? { relayedFailure: relay.failure } : {}) },
+                            null,
+                            2
+                        )
+                    );
+                    process.exitCode = relay?.failure ? 1 : 0;
                 }
             } else {
                 const entry = result.entry;
@@ -1084,6 +1092,10 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
 
                 if (relayed) {
                     printRelayed(relayed, { lead });
+                }
+
+                if (relay?.failure) {
+                    printRelayFailure(relay.failure);
                 }
             }
             for (const warning of result.warnings ?? []) {

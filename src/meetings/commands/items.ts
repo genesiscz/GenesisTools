@@ -742,21 +742,23 @@ async function decide(
             ));
         const result = decideResult(decided);
         // An agent relays what the user said (--relayed): a window asks the user whether the decision is theirs.
-        const relayed =
+        const relay =
             opts.relayed && decided.entry && result.decided.length > 0 && callerActor().kind === "agent"
-                ? await runConfirmRelayed({ store, meeting: record.id, items: result.decided })
+                ? await tryConfirmRelayed({ store, meeting: record.id, items: result.decided })
                 : undefined;
+        const relayed = relay?.relayed;
         const lead = `The decision is saved as the agent's (undo: ${TOOL} reopen ${record.id} --token ${result.token}).`;
 
         if (opts.json) {
             // `entry`: the decision journal entry, with who decided and the items before and after.
-            const { instructions, ...relay } = relayed ?? {};
+            const { instructions, ...relayRest } = relayed ?? {};
             out.result(
                 SafeJSON.stringify(
                     {
                         ...result,
                         ...(decided.entry ? { entry: decided.entry } : {}),
-                        ...(relayed ? { relayed: relay } : {}),
+                        ...(relayed ? { relayed: relayRest } : {}),
+                        ...(relay?.failure ? { relayedFailure: relay.failure } : {}),
                         ...(instructions
                             ? agentInstructionsResult({ ...instructions, text: `${lead}\n${instructions.text}` })
                             : {}),
@@ -765,7 +767,8 @@ async function decide(
                     2
                 )
             );
-            process.exitCode = (result.decided.length === 0 && failed(result.skipped)) || instructions?.stop ? 1 : 0;
+            process.exitCode =
+                (result.decided.length === 0 && failed(result.skipped)) || instructions?.stop || relay?.failure ? 1 : 0;
             return;
         }
 
@@ -786,6 +789,10 @@ async function decide(
 
         if (relayed) {
             printRelayed(relayed, { lead });
+        }
+
+        if (relay?.failure) {
+            printRelayFailure(relay.failure);
         }
     } catch (err) {
         fail(new Error(errorText(err).replace(/^minConfidence/, "--min-confidence"), { cause: err }));
@@ -924,7 +931,7 @@ function reportOutcomes(outcomes: CorrectionOutcome[]): void {
 }
 
 import { qualityLines, thresholdProbe } from "../lib/listen-quality";
-import { printRelayed, runConfirmRelayed } from "./relayed";
+import { printRelayed, printRelayFailure, tryConfirmRelayed } from "./relayed";
 
 async function transcript(
     ref: string,
