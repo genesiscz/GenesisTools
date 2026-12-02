@@ -117,7 +117,7 @@ export async function readCaptureBlockers(
     if (result.status !== 0) {
         throw new CaptureError(
             "unavailable",
-            `ax-tool capture-blockers exited ${result.status}: ${result.stderr.trim().slice(-300) || "no output"}`
+            `ax-tool capture-blockers exited ${result.status}: ${(result.stderr.trim() || result.stdout.trim()).slice(-300) || "no output"}`
         );
     }
 
