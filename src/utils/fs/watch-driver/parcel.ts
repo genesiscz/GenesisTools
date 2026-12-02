@@ -107,6 +107,7 @@ export function parcelDriver(options: { maxEvents?: number } = {}): WatchDriver 
                 cookieCount += 1;
                 const cookie = join(gitDir, `${COOKIE_PREFIX}${instance}-${cookieCount}`);
                 let settled = false;
+                const onAbort = () => finish(false);
                 const finish = (ok: boolean) => {
                     if (settled) {
                         return;
@@ -114,6 +115,7 @@ export function parcelDriver(options: { maxEvents?: number } = {}): WatchDriver 
 
                     settled = true;
                     clearTimeout(timer);
+                    signal?.removeEventListener("abort", onAbort);
                     waiters.delete(cookie);
 
                     try {
@@ -126,7 +128,7 @@ export function parcelDriver(options: { maxEvents?: number } = {}): WatchDriver 
                 };
                 const timer = setTimeout(() => finish(false), fenceMs);
                 waiters.set(cookie, () => finish(true));
-                signal?.addEventListener("abort", () => finish(false), { once: true });
+                signal?.addEventListener("abort", onAbort, { once: true });
 
                 try {
                     closeSync(openSync(cookie, "w"));

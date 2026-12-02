@@ -147,11 +147,23 @@ describe("worktree.snapshot through the service and the thin client", () => {
             }),
         };
         const service = createWorktreeService({ drivers: { watchman: failing } });
-        await service.snapshot({ root: repo.dir, driver: "watchman" }, new AbortController().signal);
-        await failedSeed;
-        expect(closed).toBe(1);
-        expect(service.watchers()).toEqual([]);
-        await service.dispose();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            await service.snapshot({ root: repo.dir, driver: "watchman" }, new AbortController().signal);
+            // A deadline, so a regression that never closes the watch fails here with a reason instead of hanging.
+            const outcome = await Promise.race([
+                failedSeed.then(() => "closed" as const),
+                new Promise<"no close">((resolve) => {
+                    timer = setTimeout(() => resolve("no close"), 2_000);
+                }),
+            ]);
+            expect(outcome).toBe("closed");
+            expect(closed).toBe(1);
+            expect(service.watchers()).toEqual([]);
+        } finally {
+            clearTimeout(timer);
+            await service.dispose();
+        }
     });
 
     it("a peer cannot retain an unterminated oversized response", async () => {

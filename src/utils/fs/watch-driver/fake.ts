@@ -50,16 +50,22 @@ export function fakeDriver(): FakeWatchDriver {
         }
 
         return new Promise((resolve) => {
-            const timer = setTimeout(() => resolve(false), fenceMs);
-            const done = () => {
+            // Release, timeout and abort all settle through `finish`, which also drops the release callback and the
+            // abort listener, so a root held across many timed-out fences keeps none of them.
+            const finish = (ok: boolean) => {
                 clearTimeout(timer);
-                resolve(true);
+                signal?.removeEventListener("abort", onAbort);
+                const index = state.releases.indexOf(done);
+                if (index >= 0) {
+                    state.releases.splice(index, 1);
+                }
+                resolve(ok);
             };
+            const done = () => finish(true);
+            const onAbort = () => finish(false);
+            const timer = setTimeout(() => finish(false), fenceMs);
             state.releases.push(done);
-            signal?.addEventListener("abort", () => {
-                clearTimeout(timer);
-                resolve(false);
-            });
+            signal?.addEventListener("abort", onAbort, { once: true });
         });
     };
 
