@@ -26,7 +26,22 @@ const SECTION = /^## (.+?) \(\+(\d+) -(\d+)\)\n\n```diff\n([\s\S]*?)\n```$/gm;
 function hunksOf(patch: string): string {
     const at = patch.search(/^@@ /m);
 
-    return at < 0 ? "" : patch.slice(at);
+    return at < 0 ? "" : drawable(patch.slice(at));
+}
+
+/**
+ * Text a Code element takes: tab and newline are the only control characters it allows, and the engine refuses the
+ * whole row's tree for any other ("Code source holds a control character": six rows lost their diff between
+ * 2026-11-11 and 11-18, a file with CRLF line ends or an escape sequence is enough). Each one is drawn as its control
+ * picture (`␍`, `␛`), so the diff still shows that it is there.
+ */
+export function drawable(text: string): string {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are what this replaces
+    return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, (char) => {
+        const code = char.charCodeAt(0);
+
+        return code < 0x20 ? String.fromCharCode(0x2400 + code) : code === 0x7f ? "\u2421" : "\ufffd";
+    });
 }
 
 export function sectionsOf(text: string): Section[] {

@@ -1,7 +1,7 @@
 import type { ElementTable, EngineInterface, RenderElement } from "claude-code";
 import { atom, read, update } from "claude-code";
 import type { WholeDiffs } from "../types";
-import { diffLines, foldedPatch } from "./sections";
+import { diffLines, drawable, foldedPatch } from "./sections";
 import { isRecord } from "./settings";
 
 // The line fold of the diff mod (`mods.diff.foldAfterLines`, 20). Claude Code draws a Write over an existing file and
@@ -84,11 +84,15 @@ export function editDiffOf(tool: string, output: unknown): EditDiff | undefined 
 
     const hunks = output.structuredPatch.filter(isHunk);
     const body = hunks.flatMap((hunk) => hunk.lines);
-    const patch = hunks
-        .map((hunk) =>
-            [`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`, ...hunk.lines].join("\n")
-        )
-        .join("\n");
+    const patch = drawable(
+        hunks
+            .map((hunk) =>
+                [`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`, ...hunk.lines].join(
+                    "\n"
+                )
+            )
+            .join("\n")
+    );
 
     return {
         path: output.filePath,

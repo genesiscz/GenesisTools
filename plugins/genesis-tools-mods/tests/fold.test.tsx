@@ -2,11 +2,13 @@ import type { On } from "claude-code";
 import { expect, mock, test } from "claude-code/testing";
 import {
     diffLines,
+    drawable,
     foldedPatch,
     fromTop,
     NOTE_MISS_FIRST_MS,
     NOTE_MISS_MAX_MS,
     noteReader,
+    sectionsOf,
     sectionsOfCalls,
 } from "../hooks/sections";
 import { MODS_DEFAULTS, modsSettings } from "../hooks/settings";
@@ -770,4 +772,12 @@ test("a group's notes are read together and their sections stay in call order", 
 
     expect(sections.map((section) => section.call)).toEqual(["call-3", "call-30"]);
     expect(most).toBe(16);
+});
+
+test("a diff with a control character is drawn with its control picture, since the engine refuses the row's tree for one", () => {
+    expect(drawable("a\tb\r\n\u001b[31mred\u0000\u007f\u0085")).toBe("a\tb\u240d\n\u241b[31mred\u2400\u2421\ufffd");
+
+    const note = ["## /repo/crlf.txt (+1 -1)", "", "```diff", "@@ -1,1 +1,1 @@", "-old\r", "+new\r", "```"].join("\n");
+
+    expect(sectionsOf(note).map((section) => section.patch)).toEqual(["@@ -1,1 +1,1 @@\n-old\u240d\n+new\u240d"]);
 });
