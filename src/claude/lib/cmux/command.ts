@@ -59,35 +59,53 @@ function ranOnNamedKeychain(session: PlannedSession): boolean {
  * session's directory after claude exits, ready for a relaunch.
  */
 export function buildLaunchCommand(session: PlannedSession, opts: LaunchCommandOptions = {}): string {
+    const words = launchWords(session, opts).map((word) => (word.value ? shellQuote(word.text) : word.text));
+    const mode = opts.codeMode ? "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 " : "";
+    return `cd -- ${shellQuote(session.candidate.cwd)} && ${mode}${words.join(" ")}`;
+}
+
+/**
+ * The words of the launch, unquoted: `claude …` for a keychain session (`viaTools` false), else `tools claude start …`.
+ * A caller that runs it here passes `argv.slice(1)` to `execToolInteractive`, so the checkout that runs it is this one.
+ */
+export function launchArgv(
+    session: PlannedSession,
+    opts: LaunchCommandOptions = {}
+): { argv: string[]; viaTools: boolean } {
+    return { argv: launchWords(session, opts).map((word) => word.text), viaTools: !ranOnBareKeychain(session) };
+}
+
+/** Each word of the launch; `value` marks the ones that come from the session and are quoted in a shell line. */
+function launchWords(session: PlannedSession, opts: LaunchCommandOptions): { text: string; value?: true }[] {
     const keychain = ranOnBareKeychain(session);
-    const parts = keychain ? ["claude"] : ["tools", "claude", "start"];
+    const parts: { text: string; value?: true }[] = (keychain ? ["claude"] : ["tools", "claude", "start"]).map(
+        (text) => ({ text })
+    );
 
     if (session.account) {
-        parts.push(shellQuote(session.account));
+        parts.push({ text: session.account, value: true });
 
         // Same account, same auth mode: `--keychain` injects the account's secondary
         // login instead of exporting its token, which is how the session ran.
         if (ranOnNamedKeychain(session)) {
-            parts.push("--keychain");
+            parts.push({ text: "--keychain" });
         }
     } else if (opts.autopick && !session.candidate.pinned) {
-        parts.push("-a");
+        parts.push({ text: "-a" });
     }
 
     if (session.model) {
         // `-m` is the wrapper's flag; claude itself spells it `--model`.
-        parts.push(keychain ? "--model" : "-m", shellQuote(session.model));
+        parts.push({ text: keychain ? "--model" : "-m" }, { text: session.model, value: true });
     }
 
     // A bare `claude` takes `--resume` directly; only the wrapper needs the separator.
     if (!keychain) {
-        parts.push("--");
+        parts.push({ text: "--" });
     }
 
-    parts.push("--resume", shellQuote(session.candidate.sessionId));
-
-    const mode = opts.codeMode ? "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 " : "";
-    return `cd -- ${shellQuote(session.candidate.cwd)} && ${mode}${parts.join(" ")}`;
+    parts.push({ text: "--resume" }, { text: session.candidate.sessionId, value: true });
+    return parts;
 }
 
 /** Tab title for a restored pane: short and identifying, since panes get narrow. */

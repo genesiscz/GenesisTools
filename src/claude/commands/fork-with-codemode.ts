@@ -1,5 +1,6 @@
 import { focusRunningSession, runningTarget } from "@app/claude/commands/cmux/focus";
 import { CLAUDE_WHO_SOURCE } from "@app/claude/lib/active-sessions";
+import { launchArgv } from "@app/claude/lib/cmux/command";
 import { openSessionAt, sessionLaunch } from "@app/claude/lib/cmux/open-session";
 import {
     type CodeModeForkOptions,
@@ -13,7 +14,7 @@ import {
 } from "@app/claude/lib/code-mode-fork";
 import type { PairCheck } from "@genesiscz/utils/agent-sessions/readers/claude-fork";
 import { listRunningCmuxSessions, type RunningCmuxSession } from "@genesiscz/utils/ai/active-sessions";
-import { isInteractive } from "@genesiscz/utils/cli";
+import { execToolInteractive, isInteractive } from "@genesiscz/utils/cli";
 import type { OpenSessionTarget } from "@genesiscz/utils/cmux/open-command";
 import { fetchCmuxTree } from "@genesiscz/utils/cmux/tree";
 import { env } from "@genesiscz/utils/env";
@@ -36,10 +37,22 @@ type BusyChoice = "restart" | "focus" | "kill" | "cancel";
 /** How long a focused session may stay open before the command gives up waiting for it to close. */
 const CLOSE_WAIT_MS = 15 * 60_000;
 
-/** Resumes a session here, under the account and model it ran on, and exits with Claude Code's exit code. */
+/**
+ * Resumes a session here, under the account and model it ran on, and exits with Claude Code's exit code. The wrapper
+ * runs through `execToolInteractive`, so it is this checkout's `tools`, not the one on PATH; a keychain session runs
+ * a bare `claude` through the shell, as it first ran.
+ */
 async function resumeHere(sessionId: string, codeMode: boolean): Promise<never> {
-    const { command } = await sessionLaunch(sessionId, { codeMode });
+    const { command, planned, candidate } = await sessionLaunch(sessionId, { codeMode });
     out.log.info(pc.dim(command));
+    const { argv, viaTools } = launchArgv(planned, { codeMode });
+    const modeEnv: Record<string, string> = codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {};
+
+    if (viaTools) {
+        const result = await execToolInteractive(argv.slice(1), { cwd: candidate.cwd, env: modeEnv });
+        process.exit(result.exitCode);
+    }
+
     const proc = Bun.spawn({
         cmd: [env.paths.getShell("/bin/sh"), "-ic", command],
         stdio: ["inherit", "inherit", "inherit"],
