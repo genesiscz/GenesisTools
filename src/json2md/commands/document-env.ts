@@ -7,6 +7,7 @@ import type { DocumentHints } from "@genesiscz/utils/json2md/document-file";
 import { type DocumentEnvironment, shortPath } from "@genesiscz/utils/json2md/environment";
 import { out } from "@genesiscz/utils/logger";
 import {
+    installRootFor,
     nearestConfigFor,
     PACKAGE_NAME,
     packageImporterDirs,
@@ -65,12 +66,20 @@ function reportPackageNotLinked(moduleDir: string, severity: "warn" | "error"): 
         // on, and a cwd-relative form renders it as `../../..`, which tells them
         // nothing. The same reasoning governs every path `tools link` prints.
         out.log.info(`${shadowedBy} is nearer, and Bun reads only the nearest tsconfig.`);
-        out.log.info("So it hides any mapping above it. Install into that project instead:");
-        out.log.info(
-            suggestCommand("tools link", {
-                replaceCommand: ["install", "--root", dirname(shadowedBy)],
-            })
-        );
+        const installRoot = installRootFor(moduleDir, shadowedBy);
+
+        if (installRoot === null) {
+            out.log.info(
+                "So it hides any mapping above it, and it gets its `paths` through `extends`: add the mapping to the config that defines `paths`."
+            );
+        } else {
+            out.log.info(
+                installRoot === dirname(shadowedBy)
+                    ? "So it hides any mapping above it. Install into that project instead:"
+                    : "So it hides any mapping above it, and it gets its `paths` through `extends`. Install into the module's own folder instead:"
+            );
+            out.log.info(suggestCommand("tools link", { replaceCommand: ["install", "--root", installRoot] }));
+        }
     }
 }
 

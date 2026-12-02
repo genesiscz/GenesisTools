@@ -23,6 +23,7 @@ import { runTool, suggestCommand } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger, out } from "@genesiscz/utils/logger";
 import {
+    installRootFor,
     linkStatusFor,
     linkUtilsPackage,
     PACKAGE_NAME,
@@ -91,11 +92,23 @@ program
 
             out.log.warn(`${status.shadowedBy} is nearer, and carries no mapping of ours.`);
             out.log.info("Bun reads only the nearest tsconfig, so that file hides the one above it.");
-            out.log.info(
-                suggestCommand("tools link", {
-                    replaceCommand: ["install", "--root", dirname(status.shadowedBy)],
-                })
-            );
+
+            const installRoot = installRootFor(root, status.shadowedBy);
+
+            if (installRoot === null) {
+                out.log.info(
+                    "It extends another config and gets its `paths` from there, so no install fixes this folder. Add the mapping to the config that defines `paths`."
+                );
+                continue;
+            }
+
+            if (installRoot !== dirname(status.shadowedBy)) {
+                out.log.info(
+                    "It extends another config and gets its `paths` from there, so it cannot take the mapping. A config of its own in this root can:"
+                );
+            }
+
+            out.log.info(suggestCommand("tools link", { replaceCommand: ["install", "--root", installRoot] }));
         }
 
         renderCliSection("Columns");

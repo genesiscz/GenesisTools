@@ -7,6 +7,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import {
     configPathFor,
     importsPackage,
+    installRootFor,
     linkIsSound,
     linkStatusFor,
     linkUtilsPackage,
@@ -525,6 +526,29 @@ describe("shadowing", () => {
 
         expect(result.outcome).toBe("inherits-paths");
         expect(readFileSync(configPathFor(project), "utf8")).toBe(child);
+    });
+
+    test("the install root is the shadowing project, or the folder itself below a config that inherits its paths", () => {
+        const root = scratch();
+        const plain = nest(root, "plain");
+        const plainNotes = nest(plain, "notes");
+        const extending = nest(root, "extending");
+        const extendingNotes = nest(extending, "notes", "day");
+        linkUtilsPackage({ root });
+        writeFileSync(configPathFor(plain), '{ "compilerOptions": { "strict": true } }');
+        writeFileSync(
+            join(extending, "tsconfig.base.json"),
+            '{ "compilerOptions": { "paths": { "@app/*": ["./src/*"] } } }'
+        );
+        writeFileSync(configPathFor(extending), '{ "extends": "./tsconfig.base.json" }');
+
+        expect(installRootFor(plainNotes, configPathFor(plain))).toBe(plain);
+        expect(installRootFor(extendingNotes, configPathFor(extending))).toBe(extendingNotes);
+        expect(installRootFor(extending, configPathFor(extending))).toBeNull();
+
+        // The recommended root is one where the install works, and the shadow is gone after it.
+        expect(linkUtilsPackage({ root: extendingNotes }).outcome).toBe("created");
+        expect(shadowedByFor(extendingNotes)).toBeNull();
     });
 
     test("still merges into an extending config that sets its own paths", () => {

@@ -108,6 +108,15 @@ function readConfig(configPath: string): ReadOutcome {
  * the raw string to an absolute path reports every relative mapping as another checkout — this
  * repo's own tsconfig says `./src/utils`, and the status table called it "other checkout".
  */
+/**
+ * TypeScript and Bun merge `compilerOptions` from an `extends` chain option by option, and a child `paths` replaces
+ * the inherited one whole. Writing our two keys into a child that inherits its `paths` would silently cut off every
+ * alias the base config defines.
+ */
+function inheritsPaths(config: TsConfigShape): boolean {
+    return config.extends !== undefined && config.compilerOptions?.paths === undefined;
+}
+
 function mappedPackageDir(config: TsConfigShape, configPath: string): string | null {
     const entry = config.compilerOptions?.paths?.[WILDCARD_KEY];
     const first = Array.isArray(entry) ? entry[0] : undefined;
@@ -188,6 +197,28 @@ export function shadowedByFor(dir: string): string | null {
 
         current = parent;
     }
+}
+
+/**
+ * The root where `tools link install --root` works for files in `dir` that `shadowedBy` hides the mapping from, or
+ * null when no install can fix it.
+ *
+ * The folder of the shadowing config is the answer while that config can take the mapping. One that inherits its
+ * `paths` through `extends` (or is not a JSON object) refuses it, so recommending its folder names a command that
+ * fails. Then `dir` itself is the root, when it lies below that folder: a config of its own there is nearer than the
+ * project's and holds only the mapping. Files in `dir` lose the project's aliases with it, which is why this is the
+ * second choice. With `dir` being the project folder itself there is nothing to recommend.
+ */
+export function installRootFor(dir: string, shadowedBy: string): string | null {
+    const read = readConfig(shadowedBy);
+
+    if (read.state === "absent" || (read.state === "parsed" && !inheritsPaths(read.config))) {
+        return dirname(shadowedBy);
+    }
+
+    const own = resolve(dir);
+
+    return own === dirname(shadowedBy) ? null : own;
 }
 
 /**
@@ -346,10 +377,7 @@ export function linkUtilsPackage(options: LinkOptions = {}): LinkResult {
 
     const compilerOptions = config.compilerOptions ?? {};
 
-    // TypeScript and Bun merge `compilerOptions` from an `extends` chain option by option, and a
-    // child `paths` replaces the inherited one whole. Writing our two keys into a child that
-    // inherits its `paths` would silently cut off every alias the base config defines.
-    if (config.extends !== undefined && compilerOptions.paths === undefined) {
+    if (inheritsPaths(config)) {
         return { outcome: "inherits-paths", configPath, target, resolves: false };
     }
 
