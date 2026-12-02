@@ -1042,6 +1042,59 @@ describe("the platform roster of a Wispr meeting", () => {
         expect(roster).toHaveLength(1);
         expect("self" in (roster[0] ?? {})).toBe(false);
     });
+
+    const rosterOf = (...rows: Array<{ pid: string; name: string; firstSeenMs: number; self?: boolean }>) =>
+        parseRoster(rows.map((participant) => SafeJSON.stringify({ participant })).join("\n"));
+
+    test("a leave notice ends the named person's stay at its time and is no person of its own", () => {
+        const roster = rosterOf(
+            { pid: "p1", name: "alice@example.com", firstSeenMs: 0, self: true },
+            { pid: "p2", name: "Ann Lee", firstSeenMs: 309_000 },
+            { pid: "p3", name: "Ann Lee left the meeting", firstSeenMs: 2_225_000 }
+        );
+
+        expect(roster.map((person) => person.name)).toEqual(["alice@example.com", "Ann Lee"]);
+        expect(roster[1]).toEqual({
+            name: "Ann Lee",
+            firstSeenSec: 309,
+            from: ["platform-roster"],
+            stays: [
+                { fromSec: 309, toSec: 2225, source: "platform-roster", leaveSource: "platform-roster", confidence: 1 },
+            ],
+        });
+        // The recording user and a person with no notice keep an open stay.
+        expect(roster[0]?.stays).toBeUndefined();
+    });
+
+    test("a notice about someone the roster never listed is a bounded stay, never one to the end of the call", () => {
+        const [guest] = rosterOf({ pid: "p3", name: "Ann Lee Guest opustil(a) schůzku", firstSeenMs: 60_000 });
+
+        expect(guest).toEqual({
+            name: "Ann Lee Guest",
+            from: ["platform-roster"],
+            stays: [
+                { fromSec: 0, toSec: 60, source: "platform-roster", leaveSource: "platform-roster", confidence: 1 },
+            ],
+        });
+        expect(guest?.firstSeenSec).toBeUndefined();
+    });
+
+    test("a join notice starts the stay, and a join after a leave is a second stay", () => {
+        const [late] = rosterOf({ pid: "p1", name: "Bob Roe joined the meeting", firstSeenMs: 90_000 });
+        const [back] = rosterOf(
+            { pid: "p1", name: "Bob Roe", firstSeenMs: 10_000 },
+            { pid: "p2", name: "Bob Roe left the meeting", firstSeenMs: 50_000 },
+            { pid: "p3", name: "Bob Roe se připojila ke schůzce", firstSeenMs: 80_000 }
+        );
+
+        expect(late).toEqual({ name: "Bob Roe", firstSeenSec: 90, from: ["platform-roster"] });
+        expect(back?.stays).toEqual([
+            { fromSec: 10, toSec: 50, source: "platform-roster", leaveSource: "platform-roster", confidence: 1 },
+            { fromSec: 80, source: "platform-roster", confidence: 1 },
+        ]);
+        expect(participantName("Bob Roe se připojil ke schůzce")).toBe("Bob Roe");
+        expect(participantName("Roe Bob (left the meeting room)")).toBe("Roe Bob (left the meeting room)");
+    });
 });
 
 describe("an export imported from another Mac", () => {

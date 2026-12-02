@@ -10,11 +10,36 @@ import { parseLive } from "./live";
 const { log } = logger.scoped("wisprflow-evidence");
 
 /**
+ * The notice a call platform writes after a name in its roster when the person leaves or joins, in English and in
+ * Czech ("Ann Lee left the meeting", "Ann Lee opustil(a) schůzku", "Ann Lee se připojil(a) ke schůzce").
+ */
+const ROSTER_NOTICES: ReadonlyArray<{ kind: "left" | "joined"; words: RegExp }> = [
+    { kind: "left", words: /\s+(?:has\s+)?left the meeting\s*$/i },
+    { kind: "joined", words: /\s+(?:has\s+)?joined the meeting\s*$/i },
+    { kind: "left", words: /\s+(?:opustil(?:a|\(a\))?\s+schůzku|odeš(?:el|la)\s+ze\s+schůzky)\s*$/iu },
+    { kind: "joined", words: /\s+se\s+připojil(?:a|\(a\))?\s+ke\s+schůzce\s*$/iu },
+];
+
+/** A roster name that is a leave or join notice: the notice's kind and the name without it. */
+export function rosterNotice(raw: string): { kind: "left" | "joined"; name: string } | undefined {
+    const text = raw.normalize("NFC");
+
+    for (const notice of ROSTER_NOTICES) {
+        if (notice.words.test(text)) {
+            return { kind: notice.kind, name: text.replace(notice.words, "") };
+        }
+    }
+
+    return undefined;
+}
+
+/**
  * Teams adds status text to a participant's name ("Bob Example External unfamiliar left the meeting"); the person is the
  * name before it.
  */
 export function participantName(raw: string): string {
-    return raw.replace(/(?:\s+External)?(?:\s+unfamiliar)?(?:\s+left the meeting)?\s*$/i, "").trim();
+    const name = rosterNotice(raw)?.name ?? raw;
+    return name.replace(/(?:\s+External)?(?:\s+unfamiliar)?\s*$/i, "").trim();
 }
 
 const observationLine = z.union([
@@ -80,26 +105,82 @@ export function parseObservations(raw: string, selfName?: string): SpeakingObser
     }));
 }
 
+/**
+ * The people of the call's roster. A row whose name is a notice ("Ann Lee left the meeting") is no person of its own:
+ * its time is when the roster showed the notice, so the named person's stay ends (or starts) there. Read as a person,
+ * such a row was someone present from the notice to the end of the call.
+ */
 export function parseRoster(raw: string, selfName?: string): NonNullable<MeetingEvidence["participants"]> {
-    return raw.split("\n").flatMap((row) => {
+    type Person = NonNullable<MeetingEvidence["participants"]>[number];
+    const people: Person[] = [];
+    const notices: Array<{ kind: "left" | "joined"; name: string; atSec: number }> = [];
+    const keyOf = (name: string) => name.normalize("NFC").trim().toLowerCase();
+
+    for (const row of raw.split("\n")) {
         if (!row.trim()) {
-            return [];
+            continue;
         }
         const parsed = observationLine.safeParse(SafeJSON.parse(row, { strict: true }));
         if (!parsed.success || !("participant" in parsed.data)) {
-            return [];
+            continue;
         }
         const person = parsed.data.participant;
-        return [
-            {
-                name: person.self && selfName ? selfName : participantName(person.name),
-                // A roster row without the field says nothing about self: no key, so a merge keeps a known marker.
-                ...(person.self !== undefined ? { self: person.self } : {}),
-                firstSeenSec: (person.firstSeenMs ?? 0) / 1000,
-                from: ["platform-roster"],
-            },
+        const notice = person.self ? undefined : rosterNotice(person.name);
+
+        if (notice) {
+            notices.push({
+                kind: notice.kind,
+                name: participantName(person.name),
+                atSec: (person.firstSeenMs ?? 0) / 1000,
+            });
+            continue;
+        }
+
+        people.push({
+            name: person.self && selfName ? selfName : participantName(person.name),
+            // A roster row without the field says nothing about self: no key, so a merge keeps a known marker.
+            ...(person.self !== undefined ? { self: person.self } : {}),
+            firstSeenSec: (person.firstSeenMs ?? 0) / 1000,
+            from: ["platform-roster"],
+        });
+    }
+
+    for (const notice of notices.sort((a, b) => a.atSec - b.atSec)) {
+        let known = people.find((person) => keyOf(person.name) === keyOf(notice.name));
+
+        if (!known) {
+            // The roster never listed the person by the plain name: they are known only from the notice.
+            known = { name: notice.name, from: ["platform-roster"] };
+            people.push(known);
+        }
+
+        if (notice.kind === "joined") {
+            const open = known.stays?.at(-1);
+
+            if (known.stays && open?.toSec !== undefined) {
+                // Back after a leave: a second stay.
+                known.stays.push({ fromSec: notice.atSec, source: "platform-roster", confidence: 1 });
+            } else if (!known.stays) {
+                known.firstSeenSec = Math.min(known.firstSeenSec ?? notice.atSec, notice.atSec);
+            }
+
+            continue;
+        }
+
+        const stays = known.stays ?? [
+            { fromSec: known.firstSeenSec ?? 0, source: "platform-roster" as const, confidence: 1 },
         ];
-    });
+        const last = stays.at(-1);
+
+        if (last && last.toSec === undefined && notice.atSec >= last.fromSec) {
+            last.toSec = notice.atSec;
+            last.leaveSource = "platform-roster";
+        }
+
+        known.stays = stays;
+    }
+
+    return people;
 }
 
 const metaSchema = z.object({ meta: z.object({ platform: z.string().optional() }) });
