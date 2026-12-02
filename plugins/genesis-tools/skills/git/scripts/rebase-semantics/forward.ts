@@ -68,6 +68,8 @@ interface Mock {
     path: string;
     target: string;
     line: number;
+    /** The module string of a `jest.mock` call, so two calls on one line are told apart. */
+    spec?: string;
     /** A `__mocks__/<name>` file rather than a `jest.mock` call. */
     manual: boolean;
 }
@@ -120,7 +122,7 @@ export function forward(a: Analysis): void {
             }
 
             if (ref.kind === "mock") {
-                mocks.push({ path: p, target: res.path, line: ref.line, manual: false });
+                mocks.push({ path: p, target: res.path, line: ref.line, spec: ref.spec, manual: false });
             }
 
             // A re-export (`export { x } from`, `export * from`) depends on the names it passes on, like an import.
@@ -270,7 +272,7 @@ function lyingMocks(a: Analysis, side: TreeName, mocks: Mock[], uses: Map<string
               )
             : mockLies(
                   lost,
-                  factoryNames(a.text(side, m.path) ?? "", m.line),
+                  factoryNames(a.text(side, m.path) ?? "", m.line, m.spec),
                   codeImports(a, side, m.path, m.target),
                   codeImports(a, "T", m.path, m.target)
               );
@@ -456,16 +458,22 @@ function topLevel(text: string, sep: string): string[] {
  * The names a `jest.mock`/`vi.mock` factory on `line` returns: undefined when the call has no factory
  * (an automock follows the module), null when the factory spreads an object or cannot be read.
  */
-export function factoryNames(text: string, line: number): Set<string> | null | undefined {
+export function factoryNames(text: string, line: number, spec?: string): Set<string> | null | undefined {
     const code = stripComments(text);
-    const call = /(?:jest\.mock|jest\.doMock|vi\.mock)\s*\(\s*(['"`])[^'"`\n]+\1\s*/g;
+    const call = /(?:jest\.mock|jest\.doMock|vi\.mock)\s*\(\s*(['"`])([^'"`\n]+)\1\s*/g;
     call.lastIndex = code
         .split("\n")
         .slice(0, line - 1)
         .join("\n").length;
-    const m = call.exec(code);
+    const lineEnd = code.indexOf("\n", call.lastIndex + 1);
+    let m = call.exec(code);
 
-    if (!m) {
+    // Two mock calls on one line: take the one for this module, not the first one.
+    while (m && spec !== undefined && m[2] !== spec && (lineEnd === -1 || m.index < lineEnd)) {
+        m = call.exec(code);
+    }
+
+    if (!m || (spec !== undefined && m[2] !== spec)) {
         return null;
     }
 

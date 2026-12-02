@@ -5,6 +5,7 @@ import { isolatedGitEnv, TestRepo } from "@genesiscz/utils/git/test-repo";
 import { matchUnit, resolveSpec, scanRefs, type TreeView, type Unit } from "./rebase-semantics/adapters";
 import { rootLockVersions } from "./rebase-semantics/ambient";
 import type { Finding } from "./rebase-semantics/analyze";
+import { factoryNames } from "./rebase-semantics/forward";
 import { commonDir } from "./rebase-semantics/git";
 import { type Doc, type GateView, renderRows, renderText } from "./rebase-semantics/report";
 import { loadLedger, updateLedger, writeJson } from "./rebase-semantics/state";
@@ -1641,5 +1642,15 @@ describe("PR 881 review: the forward walk", () => {
         const d = await doc(fx.repo, verifyArgs(fx));
 
         expect(d.findings.filter((f) => f.class === "BASE_DROPPED").map((f) => f.unit)).toContain("c.ts#g");
+    });
+});
+
+describe("PR 821 review: two mock calls on one line", () => {
+    test("reads the factory of the call for the asked module, not the first call on the line", () => {
+        const text = 'jest.mock("./a", () => ({ alpha: 1 })); jest.mock("./b", () => ({ beta: 2 }));\n';
+
+        expect(factoryNames(text, 1, "./b")).toEqual(new Set(["beta"]));
+        expect(factoryNames(text, 1, "./a")).toEqual(new Set(["alpha"]));
+        expect(factoryNames(text, 1, "./c")).toBeNull();
     });
 });
