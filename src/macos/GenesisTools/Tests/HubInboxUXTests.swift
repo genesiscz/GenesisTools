@@ -820,10 +820,10 @@ final class HubInboxUXTests: XCTestCase {
     func testTheCardsSendSendsItsOwnDecisionAndAChangedNoteFirst() async throws {
         for changed in [nil, "changed"] as [String?] {
             let (inbox, item, session) = try await stagedNote("keep", result: ProcessCapture(status: 0, stdout: Data(), stderr: Data()))
-            let writes = WriteLog()
-            let sends = WriteLog()
+            // One ordered trace: a write is recorded when it returns, a send when it starts.
+            let trace = WriteLog()
             inbox.captureWrite = { args in
-                writes.append(args)
+                trace.append(["write"] + args)
                 return ProcessCapture(status: 0, stdout: Data("{}".utf8), stderr: Data())
             }
             inbox.reloadAfterWrite = {}
@@ -831,7 +831,7 @@ final class HubInboxUXTests: XCTestCase {
             inbox.runSend = { request, ids, _, _ in
                 guard case .object(let fields) = request, case .string(let action) = fields["action"],
                       case .object(let targets) = fields["targets"] else { return .cancelled }
-                sends.append([action] + ids + targets.keys.sorted())
+                trace.append(["send", action] + ids + targets.keys.sorted())
                 sent.fulfill()
                 return .cancelled
             }
@@ -840,10 +840,38 @@ final class HubInboxUXTests: XCTestCase {
                                             note: { changed })
             host.send()
             await fulfillment(of: [sent], timeout: 3)
-            XCTAssertEqual(sends.all, [["send-staged", item.id, "s1"]], "Send sends this decision to its own session")
-            let noteWrites = writes.all.filter { args in args.contains { $0.contains("changed") } }
-            XCTAssertEqual(noteWrites.isEmpty, changed == nil, "a changed note is written before the send: \(writes.all)")
+            let send = ["send", "send-staged", item.id, "s1"]
+            guard let changed else {
+                XCTAssertEqual(trace.all, [send], "an unchanged note sends at once, with no write")
+                continue
+            }
+            XCTAssertEqual(trace.all.count, 2, "one write, then the send: \(trace.all)")
+            XCTAssertEqual(trace.all.first.map { Array($0.prefix(10)) },
+                           ["write", "question", "inbox", "draft", "--session", "s1", "--decision", "4", "--text", changed],
+                           "the changed note of this decision is written first")
+            XCTAssertEqual(trace.all.last, send, "the send starts after the write returned")
         }
+    }
+
+    /// A changed note the decision log refuses is not sent: the send would carry the stored, older note.
+    @MainActor
+    func testTheCardsSendDoesNotSendWhenTheChangedNoteIsRefused() async throws {
+        let (inbox, item, session) = try await stagedNote("keep", result: ProcessCapture(status: 0, stdout: Data(), stderr: Data()))
+        let trace = WriteLog()
+        inbox.captureWrite = { args in
+            trace.append(["write"] + args)
+            return ProcessCapture(status: 1, stdout: Data(#"{"error":"DECISION 4 changed"}"#.utf8), stderr: Data())
+        }
+        let settled = expectation(description: "the refused write settled")
+        inbox.reloadAfterWrite = { settled.fulfill() }
+        inbox.runSend = { _, ids, _, _ in
+            trace.append(["send"] + ids)
+            return .cancelled
+        }
+        HubInboxDecisionHost(inbox: inbox, session: session, item: item,
+                             state: inbox.cardState(for: item, in: session, hubSession: nil), note: { "changed" }).send()
+        await fulfillment(of: [settled], timeout: 3)
+        XCTAssertEqual(trace.all.map(\.first), ["write"], "nothing is sent after the refusal: \(trace.all)")
     }
 
     @MainActor
