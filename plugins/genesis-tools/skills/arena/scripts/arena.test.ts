@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+    activeAgent,
     advise,
     anchorStarts,
     cacheBreaks,
@@ -64,6 +65,33 @@ function cli(...args: string[]): { code: number; out: string; err: string } {
 }
 
 describe("readTranscript", () => {
+    test("counts a write recorded only in the nested cache_creation split and carries its 1-hour lifetime", () => {
+        const file = join(scratch(), "agent-n.jsonl");
+        const nested = (id: string, ts: string, hour: number) =>
+            JSON.stringify({
+                type: "assistant",
+                timestamp: ts,
+                message: {
+                    id,
+                    usage: {
+                        input_tokens: 2,
+                        cache_read_input_tokens: 0,
+                        cache_creation: { ephemeral_1h_input_tokens: hour },
+                        output_tokens: 10,
+                    },
+                },
+            });
+        writeFileSync(
+            file,
+            [nested("n1", "2026-12-01T10:00:00Z", 100_000), nested("n2", "2026-12-01T10:10:00Z", 0)].join("\n")
+        );
+
+        const { calls } = readTranscript(file);
+
+        expect(calls[0]).toMatchObject({ cacheWrite: 100_000, context: 100_002, cacheTtlSeconds: 3600 });
+        expect(cacheBreaks(calls)[0].cause).toBe("other");
+    });
+
     test("counts a response split over several rows once, with the output of its last row", () => {
         const file = join(scratch(), "agent-x.jsonl");
         writeFileSync(
@@ -81,6 +109,20 @@ describe("readTranscript", () => {
         expect(calls[0].output).toBe(900);
         expect(calls[0].t).toBe(Date.parse("2026-12-01T10:00:00Z"));
         expect(calls[1].context).toBe(62_002);
+    });
+
+    test("decodes an assistant row whose message is a JSON string", () => {
+        const file = join(scratch(), "agent-s.jsonl");
+        const message = JSON.stringify({
+            id: "s1",
+            usage: { input_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 500, output_tokens: 7 },
+        });
+        writeFileSync(file, JSON.stringify({ type: "assistant", timestamp: "2026-12-01T10:00:00Z", message }));
+
+        const { calls } = readTranscript(file);
+
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatchObject({ cacheWrite: 500, output: 7 });
     });
 
     test("a window keeps a call that started inside it whole, and drops one that started before it", () => {
@@ -185,10 +227,36 @@ describe("cacheBreaks", () => {
         expect(cacheBreaks(calls)[0].cause).toBe("other");
     });
 
+    test("a small call that read and wrote nothing is not a break", () => {
+        const calls = [call("2026-12-01T10:00:00Z", 100_000, 1000), call("2026-12-01T10:06:40Z", 0, 0)];
+
+        expect(cacheBreaks(calls)).toEqual([]);
+    });
+
     test("ignores a warm call", () => {
         const calls = [call("2026-12-01T10:00:00Z", 100_000, 1000), call("2026-12-01T10:01:00Z", 101_000, 500)];
 
         expect(cacheBreaks(calls)).toEqual([]);
+    });
+});
+
+describe("activeAgent", () => {
+    const at = (event: "spawn" | "resume" | "fresh" | "done" | "note", agent?: string) => ({
+        ts: "2026-12-01T10:00:00Z",
+        event,
+        seat: 1,
+        phase: "round-1",
+        agent,
+    });
+
+    test("the latest start that names an agent wins, even when it resumes an earlier one", () => {
+        expect(activeAgent([at("spawn", "a1"), at("fresh", "b2"), at("resume", "a1")], 1)).toBe("a1");
+    });
+
+    test("a resume without an id, a done and a note that carries an id keep the current agent", () => {
+        const events = [at("spawn", "a1"), at("resume"), at("note", "z9"), at("done")];
+
+        expect(activeAgent(events, 1)).toBe("a1");
     });
 });
 
