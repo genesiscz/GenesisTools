@@ -157,6 +157,9 @@ extension DecisionAnswering {
         /// The newest change made here for each decision. It outlives the pending entry while a write of the decision
         /// runs or waits, so work that waited for a write can tell whether a newer change came meanwhile.
         private var versions: [String: UUID] = [:]
+        /// The newest change made here for each decision after a snapshot confirmed it (and `versions` let it go), so
+        /// a send can still tell the stage it took from one staged and confirmed during it. `forget` clears it.
+        private var settledVersions: [String: UUID] = [:]
         private var holds: [String: (action: DecisionLogAction, task: Task<Void, Never>?,
                                      ended: ((DecisionLogAnswer) -> Void)?)] = [:]
 
@@ -186,6 +189,12 @@ extension DecisionAnswering {
         /// or a write of the decision runs. A surface compares it to tell its own change from a newer one.
         public func version(_ id: String) -> UUID? {
             versions[id]
+        }
+
+        /// The version of the newest change made here for `id`, also after a snapshot confirmed it: what a send takes
+        /// and what it is compared with, so a stage made and confirmed during a send never reads as the one it took.
+        public func lastVersion(_ id: String) -> UUID? {
+            versions[id] ?? settledVersions[id]
         }
 
         /// Stages `option` and `note` for `ref`, shown at once, and returns the change's version. `then` runs once
@@ -232,8 +241,9 @@ extension DecisionAnswering {
 
         /// The pick staged here as `version` went out with a send: it stops showing as pending. A newer one stays.
         public func forget(_ id: String, version: UUID) {
-            guard versions[id] == version else { return }
+            guard lastVersion(id) == version else { return }
             versions[id] = nil
+            settledVersions[id] = nil
             if pending[id] != nil { pending[id] = nil }
         }
 
@@ -302,7 +312,12 @@ extension DecisionAnswering {
                 if confirmed || overtaken || expired { next[id] = nil }
             }
             if next != pending { pending = next }
+            for (id, version) in versions where next[id] == nil && !isWriting(id) {
+                settledVersions[id] = version
+            }
             versions = versions.filter { next[$0.key] != nil || isWriting($0.key) }
+            // A decision the snapshot no longer lists needs no identity: nothing can be sent for it.
+            settledVersions = settledVersions.filter { rows[$0.key] != nil || versions[$0.key] != nil }
         }
 
         /// Runs `write` for `id` now, or after the writes running and waiting for it. A stage behind a waiting stage
@@ -399,7 +414,7 @@ extension DecisionAnswering {
             drained?(id)
             waiting.forEach { $0() }
             for owned in Set(write.versions.keys).union([id]) where pending[owned] == nil && !isWriting(owned) {
-                versions[owned] = nil
+                if let version = versions.removeValue(forKey: owned) { settledVersions[owned] = version }
             }
         }
     }
