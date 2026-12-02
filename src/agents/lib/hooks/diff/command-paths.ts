@@ -473,23 +473,22 @@ function walkDirs(command: string, cwd: string, withPrograms: boolean): { dirs: 
     let current = cwd;
     let previousElement: number | undefined;
     let gitCurrent = cwd;
+    // `repositoryTop` stats and walks up to a `.git`: probe each candidate once per command, and stop at the first hit.
+    const tops = new Map<string, string | null>();
 
     for (const target of dirTargets(command, withPrograms)) {
         const from = target.git && target.element === previousElement ? gitCurrent : current;
         previousElement = target.element;
         const candidates = isAbsolute(target.path)
             ? [target.path]
-            : [resolve(from, target.path), resolve(cwd, target.path)];
+            : [...new Set([resolve(from, target.path), resolve(cwd, target.path)])];
 
         if (target.kind !== "cd") {
             if (!withPrograms) {
                 continue;
             }
 
-            const dir =
-                target.kind === "flag"
-                    ? candidates.find(isDirectory)
-                    : candidates.map(repositoryTop).find((top) => top !== null);
+            const dir = target.kind === "flag" ? candidates.find(isDirectory) : firstRepositoryTop(candidates, tops);
 
             if (dir && target.git) {
                 gitCurrent = dir;
@@ -532,6 +531,24 @@ function walkDirs(command: string, cwd: string, withPrograms: boolean): { dirs: 
 }
 
 /** The top folder of the git repository that holds `dir`: the nearest folder up with a `.git`, by `stat` alone. */
+/** The first candidate inside a repository gives the answer; each candidate is probed at most once per command. */
+function firstRepositoryTop(candidates: readonly string[], tops: Map<string, string | null>): string | undefined {
+    for (const candidate of candidates) {
+        let top = tops.get(candidate);
+
+        if (top === undefined) {
+            top = repositoryTop(candidate);
+            tops.set(candidate, top);
+        }
+
+        if (top !== null) {
+            return top;
+        }
+    }
+
+    return undefined;
+}
+
 function repositoryTop(dir: string): string | null {
     if (!isDirectory(dir)) {
         return null;
@@ -977,7 +994,13 @@ function walkNamed({ command, bases, readings }: { command: string; bases: strin
                     folder && program && commandWord(program.text) !== "git"
                         ? resolve(current ?? bases[0] ?? ".", folder.path)
                         : undefined;
-                const from = gitDir ? [gitDir] : programDir ? [programDir] : elementBases;
+                // A program's folder flag (`--root`, `--dir`) names a folder it may work in, not its cwd: an operand
+                // such as `./local.md` can still resolve in the shell's cwd, so the flag's folder is one more base.
+                const from = gitDir
+                    ? [gitDir]
+                    : programDir
+                      ? [...new Set([programDir, ...elementBases])]
+                      : elementBases;
 
                 for (const token of tokens) {
                     for (const word of [
