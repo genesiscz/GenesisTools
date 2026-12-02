@@ -38,6 +38,8 @@ export interface TaskSessionMeta {
     exitCode?: number;
     durationMs?: number;
     exitedAt?: string;
+    /** Why the run failed before its command started. Set together with `exitCode: 1`; absent for a run that started. */
+    startFailure?: string;
     /** Deliberately stopped via `tools task stop` — distinct from a process exit so the UI never reports a signal's exit code (130/143) as if the child chose it. */
     stopped?: boolean;
     stoppedAt?: string;
@@ -88,6 +90,11 @@ export interface MarkExitedInput {
     name: string;
     exitCode: number;
     durationMs: number;
+}
+
+export interface MarkStartFailedInput {
+    name: string;
+    reason: string;
 }
 
 export interface MarkStoppedInput {

@@ -40,6 +40,11 @@ export async function getSessionInfo(session: string): Promise<void> {
     out.printlnErr(`╔ task session: ${session} ${"═".repeat(Math.max(0, 58 - session.length))}╗`);
     out.printlnErr("║ STATUS");
     out.printlnErr(`║   State:     ${formatSessionState(meta)}`);
+
+    if (meta?.startFailure !== undefined) {
+        out.printlnErr(`║   Reason:    ${meta.startFailure}`);
+    }
+
     out.printlnErr(`║   Mode:      ${modeLabel}`);
 
     if (meta?.mode === "pty") {

@@ -11,6 +11,7 @@ import {
 import { buildTimestampedSessionName, isRelatedSessionName } from "@app/task/lib/session-name";
 import type {
     MarkExitedInput,
+    MarkStartFailedInput,
     MarkStoppedInput,
     PrepareSessionInput,
     ResolvedRunSession,
@@ -435,6 +436,22 @@ export class TaskSessionStore {
     }
 
     /**
+     * Record a run that failed before its command started: an exit code of 1 and the reason. Every reader
+     * that looks at exit codes sees a finished session; `startFailure` makes the state read "failed to start".
+     */
+    async markStartFailed(input: MarkStartFailedInput): Promise<void> {
+        await this.mutateMeta(input.name, (meta) => {
+            const now = Date.now();
+
+            meta.startFailure = input.reason;
+            meta.exitCode = 1;
+            meta.durationMs = 0;
+            meta.exitedAt = new Date(now).toISOString();
+            meta.lastActivityAt = now;
+        });
+    }
+
+    /**
      * Record a deliberate `tools task stop`, distinct from `markExited`: no `exitCode` is
      * written, so the session never reports the signal's exit code (130/143) as if the
      * child chose it. `reconcileSessionState`'s fast path treats `stopped` exactly like a
@@ -467,6 +484,12 @@ export class TaskSessionStore {
         meta.pidCommand = readProcessCommand(pid) ?? undefined;
         meta.pidStartedAt = processStartMs(pid) ?? undefined;
         await this.writeSessionMeta(meta);
+    }
+
+    async isSessionRunning(name: string): Promise<boolean> {
+        const meta = await this.reconcileSessionState(name);
+
+        return meta !== null && isRunning(meta);
     }
 
     async getActiveSessions(): Promise<TaskSessionMeta[]> {

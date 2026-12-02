@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { setupTaskIntegrationHome, type TaskRunResult } from "./task-integration-env";
 
@@ -68,4 +70,36 @@ test("stop and clean take the exact name and delete nothing for a guess", async 
 
     expect(taskEnv.task(["clean", "--session", SESSION]).code).toBe(0);
     expect(taskEnv.task(["sessions", "--json"]).stdout).not.toContain(SESSION);
+}, 60_000);
+
+test("a run that fails before its command starts leaves a session that reads failed to start", async () => {
+    const noCommand = "zzp-1-fail";
+    const noBinary = "zzp-1-nobin";
+    const [emptyRun, missingBinary] = await Promise.all([
+        taskAsync(["run", "--session", noCommand, "--no-tty", "--"]),
+        taskAsync(["run", "--session", noBinary, "--no-tty", "--", "/nonexistent/zzp-binary"]),
+    ]);
+
+    expect(emptyRun.code).toBe(1);
+    expect(emptyRun.stderr).toContain("Command required after --");
+    expect(missingBinary.code).toBe(1);
+    expect(missingBinary.stderr).toContain("ENOENT");
+
+    const [emptyGet, binaryGet, sessions] = await Promise.all([
+        taskAsync(["get", "--session", noCommand]),
+        taskAsync(["get", "--session", noBinary]),
+        taskAsync(["sessions"]),
+    ]);
+
+    expect(emptyGet.code).toBe(0);
+    expect(emptyGet.stderr).toContain("State:     failed to start");
+    expect(emptyGet.stderr).toContain("Reason:    Command required after --");
+    expect(binaryGet.code).toBe(0);
+    expect(binaryGet.stderr).toContain("State:     failed to start");
+    expect(binaryGet.stderr).toMatch(/Reason: {4}ENOENT/);
+    expect(sessions.stderr).toContain(noCommand);
+    expect(sessions.stderr).toContain(noBinary);
+
+    const errLog = readFileSync(join(taskEnv.sessionsDir(), `${noCommand}.err.log`), "utf8");
+    expect(errLog.split("\n")[0]).toBe("Command required after --");
 }, 60_000);

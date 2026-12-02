@@ -3,10 +3,13 @@ import * as fs from "node:fs";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadTaskToolConfig, saveTaskToolConfig } from "@app/task/lib/config";
-import { pollSessionExit } from "@app/task/lib/detached-run";
-import { jsonlPath, sessionFilePaths } from "@app/task/lib/paths";
+import { describeLostWorker, pollSessionExit, superviseDetachedRun } from "@app/task/lib/detached-run";
+import { formatSessionState } from "@app/task/lib/format-session-state";
+import { jsonlPath, sessionFilePaths, workerLogPath } from "@app/task/lib/paths";
 import { TaskSessionStore } from "@app/task/lib/session-store";
+import { recordStartFailure } from "@app/task/lib/start-failure";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { readJsonlFile } from "@genesiscz/utils/log-session/jsonl-reader";
 import type { JsonlExitRecord } from "@genesiscz/utils/log-session/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
 
@@ -488,6 +491,132 @@ describe("TaskSessionStore.resolveNamedSession", () => {
         expect((await store.resolveNamedSession("zq4-lint", { exactOnly: true })).session).toBe("zq4-lint");
         await expect(store.resolveNamedSession("zq4-lin", { exactOnly: true })).rejects.toThrow(
             /takes the exact name, and "zq4-lint" is the only name that contains it/
+        );
+    });
+});
+
+describe("recordStartFailure", () => {
+    beforeEach(resetTaskConfig);
+
+    it("leaves a session that reads failed to start, with the reason first in its err.log", async () => {
+        const result = await recordStartFailure({
+            session: "sf-fresh",
+            command: [],
+            mode: "pipe",
+            reason: "Command required\nafter --",
+        });
+        const store = new TaskSessionStore();
+        const meta = await store.reconcileSessionState("sf-fresh");
+        const paths = sessionFilePaths("sf-fresh");
+        const records = await readJsonlFile(paths.jsonl);
+
+        expect(result).toBe("recorded");
+        expect(await store.listSessionNames()).toContain("sf-fresh");
+        expect(formatSessionState(meta)).toBe("failed to start");
+        expect(meta?.startFailure).toBe("Command required after --");
+        expect(meta?.exitCode).toBe(1);
+        expect(readFileSync(paths.stderr, "utf8").split("\n")[0]).toBe("Command required after --");
+        expect(records.map((record) => record.type)).toEqual(["meta", "line", "exit"]);
+        expect(records.find((record) => record.type === "line")).toMatchObject({ out: "stderr", seq: 1 });
+        expect(records.at(-1)).toMatchObject({ type: "exit", code: 1 });
+    });
+
+    it("continues an ended session in append mode and keeps its lines", async () => {
+        const store = new TaskSessionStore();
+        await store.prepareSession({ name: "sf-ended", command: "echo old", mode: "pipe", cwd: "/tmp" });
+        writeFileSync(
+            jsonlPath("sf-ended"),
+            [
+                '{"type":"meta","session":"sf-ended","command":"echo old","mode":"pipe","cwd":"/tmp","startedAt":"2026-01-01T00:00:00.000Z"}',
+                '{"type":"line","seq":3,"out":"stdout","ts":1,"text":"old line"}',
+                '{"type":"exit","code":0,"durationMs":5,"ts":"2026-01-01T00:00:01.000Z"}',
+                "",
+            ].join("\n")
+        );
+        await store.markExited({ name: "sf-ended", exitCode: 0, durationMs: 5 });
+
+        const result = await recordStartFailure({
+            session: "sf-ended",
+            command: [],
+            mode: "pipe",
+            reason: "no command",
+        });
+        const records = await readJsonlFile(jsonlPath("sf-ended"));
+        const lines = records.filter((record) => record.type === "line");
+
+        expect(result).toBe("recorded");
+        expect(lines.map((line) => (line as { text: string }).text)).toEqual(["old line", "no command"]);
+        expect(lines.map((line) => (line as { seq: number }).seq)).toEqual([3, 4]);
+        expect(records.filter((record) => record.type === "exit")).toHaveLength(1);
+        expect(records.at(-1)).toMatchObject({ type: "exit", code: 1 });
+        expect(formatSessionState(await store.getSessionMeta("sf-ended"))).toBe("failed to start");
+    });
+
+    it("leaves a session that is still running alone, unless the run is known to be gone", async () => {
+        const store = new TaskSessionStore();
+        await store.prepareSession({ name: "sf-live", command: "sleep 99", mode: "pipe", cwd: "/tmp" });
+        await store.updatePid("sf-live", process.pid);
+        writeFileSync(jsonlPath("sf-live"), '{"type":"meta"}\n');
+
+        expect(await recordStartFailure({ session: "sf-live", command: [], mode: "pipe", reason: "x" })).toBe(
+            "session-running"
+        );
+        expect((await store.getSessionMeta("sf-live"))?.startFailure).toBeUndefined();
+        expect(readFileSync(jsonlPath("sf-live"), "utf8")).toBe('{"type":"meta"}\n');
+
+        expect(
+            await recordStartFailure({
+                session: "sf-live",
+                command: [],
+                mode: "pipe",
+                reason: "x",
+                overwriteRunning: true,
+            })
+        ).toBe("recorded");
+        expect(formatSessionState(await store.getSessionMeta("sf-live"))).toBe("failed to start");
+    });
+});
+
+describe("superviseDetachedRun", () => {
+    beforeEach(resetTaskConfig);
+
+    it("reports a worker that ended without an exit record as lost, without polling forever", async () => {
+        const outcome = await superviseDetachedRun({
+            session: "sv-none",
+            workerExited: Promise.resolve(7),
+            pollMs: 20,
+        });
+
+        expect(outcome).toEqual({ kind: "worker-lost", workerExitCode: 7 });
+    });
+
+    it("returns the exit record when the worker wrote it just before it ended", async () => {
+        const session = "sv-late";
+        const workerExited = (async () => {
+            await Bun.sleep(100);
+            writeFileSync(
+                jsonlPath(session),
+                `${SafeJSON.stringify({ type: "exit", code: 3, durationMs: 9, ts: new Date().toISOString() })}\n`
+            );
+
+            return 0;
+        })();
+
+        const outcome = await superviseDetachedRun({ session, workerExited, pollMs: 5000 });
+
+        expect(outcome).toMatchObject({ kind: "exit", exit: { code: 3, durationMs: 9 } });
+    });
+
+    it("says whether the command had started and quotes the worker's last line", async () => {
+        const store = new TaskSessionStore();
+        await store.getSessionsDir();
+        writeFileSync(workerLogPath("sv-log"), "first line\nerror: bunfig.toml is invalid\n\n");
+
+        expect(await describeLostWorker({ session: "sv-log", workerExitCode: 1, commandStarted: false })).toBe(
+            "the run worker exited with code 1 before the command started: error: bunfig.toml is invalid"
+        );
+        expect(await describeLostWorker({ session: "sv-nolog", workerExitCode: 9, commandStarted: true })).toBe(
+            `the run worker exited with code 9 before it recorded the command's exit (worker output: ${workerLogPath("sv-nolog")})`
         );
     });
 });

@@ -99,7 +99,12 @@ async function multiplexPipeStreams(
     }
 }
 
-async function runPipeMode(opts: RunTaskOptions, writer: OrderedCaptureWriter): Promise<number> {
+/** Set once the command's process exists: a throw before that is a run that failed to start. */
+interface RunProgress {
+    spawned: boolean;
+}
+
+async function runPipeMode(opts: RunTaskOptions, writer: OrderedCaptureWriter, progress: RunProgress): Promise<number> {
     const detachChild = !process.stdin.isTTY;
     const proc = Bun.spawn(opts.command, {
         cwd: opts.cwd,
@@ -109,6 +114,7 @@ async function runPipeMode(opts: RunTaskOptions, writer: OrderedCaptureWriter): 
         env: env.getProcessEnv(),
         detached: detachChild,
     });
+    progress.spawned = true;
 
     const store = new TaskSessionStore();
     await store.updatePid(opts.session, proc.pid);
@@ -149,7 +155,7 @@ async function runPipeMode(opts: RunTaskOptions, writer: OrderedCaptureWriter): 
     return exitCode;
 }
 
-async function runPtyMode(opts: RunTaskOptions, writer: OrderedCaptureWriter): Promise<number> {
+async function runPtyMode(opts: RunTaskOptions, writer: OrderedCaptureWriter, progress: RunProgress): Promise<number> {
     const cols = process.stdout.columns ?? 80;
     const rows = process.stdout.rows ?? 24;
     const ptyDecoder = new TextDecoder();
@@ -167,6 +173,7 @@ async function runPtyMode(opts: RunTaskOptions, writer: OrderedCaptureWriter): P
             },
         },
     });
+    progress.spawned = true;
 
     const store = new TaskSessionStore();
     await store.updatePid(opts.session, proc.pid);
@@ -286,15 +293,22 @@ export async function runTask(opts: RunTaskOptions): Promise<RunTaskResult> {
     let exitCode = 1;
     let durationMs = 0;
     let spawnFailed = false;
+    let startFailure: string | undefined;
+    const progress: RunProgress = { spawned: false };
 
     try {
         if (opts.mode === "pty") {
-            exitCode = await runPtyMode({ ...opts, session }, writer);
+            exitCode = await runPtyMode({ ...opts, session }, writer, progress);
         } else {
-            exitCode = await runPipeMode({ ...opts, session }, writer);
+            exitCode = await runPipeMode({ ...opts, session }, writer, progress);
         }
     } catch (err) {
         spawnFailed = true;
+
+        if (!progress.spawned) {
+            startFailure = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").trim();
+        }
+
         log.warn({ err, session }, "task run failed");
         throw err;
     } finally {
@@ -304,6 +318,16 @@ export async function runTask(opts: RunTaskOptions): Promise<RunTaskResult> {
         // exit code stays at 1 (the initial value) which matches the rethrown
         // error path the caller will see.
         durationMs = Date.now() - startMs;
+
+        if (startFailure !== undefined) {
+            try {
+                writer.enqueue("stderr", `${startFailure}\n`);
+                await writer.flush();
+            } catch (err) {
+                log.warn({ err, session }, "failed to write the start failure to the err log");
+            }
+        }
+
         try {
             jsonl.append({
                 type: "exit",
@@ -316,7 +340,11 @@ export async function runTask(opts: RunTaskOptions): Promise<RunTaskResult> {
         }
 
         try {
-            await store.markExited({ name: session, exitCode, durationMs });
+            if (startFailure !== undefined) {
+                await store.markStartFailed({ name: session, reason: startFailure });
+            } else {
+                await store.markExited({ name: session, exitCode, durationMs });
+            }
         } catch (err) {
             log.warn({ err, session }, "failed to mark session exited");
         }

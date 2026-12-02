@@ -61,6 +61,10 @@ tools task run --session <name> [--tty | --no-tty] -- <command> [args...]
 - Put the command after `--`, so `tools task` does not read the command's own flags.
 - The exit code of `run` is the exit code of the command. It is 1 when the command is missing or cannot start, or
   when `--session` is missing outside a terminal.
+- A run that fails before its command starts (nothing after `--`, a program that does not exist, a detached worker
+  that dies) leaves its session in the state `failed to start`. The reason is the first line of the session's
+  `.err.log` and it goes to stderr, and `get` shows it as `Reason:`. The recording needs a session name. A name that
+  belongs to a session that is still running is left alone.
 - Before the command starts, a banner with the log paths and the next commands goes to stderr. At the end,
   `Session <name> ended (code N, 12s)` goes to stderr.
 - In a terminal, Ctrl+C reaches the command in both modes.
@@ -418,6 +422,7 @@ than an hour is not picked by itself; pass `--session`. `tools task sessions` li
 | `active (running 3m 12s)` | No exit recorded, and the recorded process is alive |
 | `exited (code N, 1m 4s)` | The command ended |
 | `stopped (1m 4s)` | `tools task stop` ended it |
+| `failed to start` | The run failed before its command started. `get` shows the reason. The exit code is 1 |
 | `unknown` | The tool cannot read the session's metadata |
 
 `run` records the command's pid with its command line and start time. When that pid is gone, or now belongs to

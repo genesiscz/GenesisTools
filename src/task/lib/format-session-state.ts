@@ -17,6 +17,10 @@ export function formatSessionState(meta: TaskSessionMeta | null): string {
         return "unknown";
     }
 
+    if (meta.startFailure !== undefined) {
+        return "failed to start";
+    }
+
     if (meta.stopped) {
         return `stopped (${formatDurationMs(meta.durationMs ?? Date.now() - meta.createdAt)})`;
     }

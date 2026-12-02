@@ -23,6 +23,23 @@ describe("formatSessionState", () => {
         expect(formatSessionState(meta)).toBe("exited (code 42, 5s)");
     });
 
+    it("returns failed to start for a run that never started its command, whatever exit code it recorded", () => {
+        const meta: TaskSessionMeta = {
+            name: "metro",
+            command: "(none)",
+            mode: "pipe",
+            cwd: "/tmp",
+            createdAt: Date.now(),
+            lastActivityAt: Date.now(),
+            startedAt: new Date().toISOString(),
+            exitCode: 1,
+            durationMs: 0,
+            startFailure: "Command required after --",
+        };
+
+        expect(formatSessionState(meta)).toBe("failed to start");
+    });
+
     it("returns stopped with duration, never the signal's exit code", () => {
         const meta: TaskSessionMeta = {
             name: "metro",

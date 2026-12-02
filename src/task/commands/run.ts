@@ -1,11 +1,17 @@
 import { printRunBanner, printRunExitSummary } from "@app/task/lib/banner";
 import { loadTaskToolConfig } from "@app/task/lib/config";
-import { pollSessionExit, shouldSuperviseDetachedRun, spawnDetachedRunWorker } from "@app/task/lib/detached-run";
+import {
+    describeLostWorker,
+    shouldSuperviseDetachedRun,
+    spawnDetachedRunWorker,
+    superviseDetachedRun,
+} from "@app/task/lib/detached-run";
 import { runSessionGc } from "@app/task/lib/gc";
 import { resolveRunSession } from "@app/task/lib/resolve-run-session";
 import { resolveRunMode } from "@app/task/lib/run-mode";
 import { runTask } from "@app/task/lib/runner";
 import { TaskSessionStore } from "@app/task/lib/session-store";
+import { recordStartFailure, type StartFailureRecording } from "@app/task/lib/start-failure";
 import { suggestClearOlderThanSeq, suggestTail } from "@app/task/lib/suggest-flags";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli/executor";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -28,6 +34,14 @@ function printExplicitReuseWarnings(session: string, previousLastSeq: number | u
     }
 }
 
+function printStartFailureRecording(session: string, recording: StartFailureRecording): void {
+    if (recording === "recorded") {
+        out.printlnErr(pc.dim(`info: the failure is recorded: ${toolCommand("task get", "--session", session)}`));
+    } else if (recording === "session-running") {
+        out.printlnErr(pc.dim(`info: session "${session}" is still running, so it does not record this failure`));
+    }
+}
+
 export function registerRunCommand(program: Command): void {
     program
         .command("run")
@@ -43,10 +57,25 @@ export function registerRunCommand(program: Command): void {
             const command = commandParts.filter(Boolean);
 
             if (command.length === 0) {
-                out.printlnErr("error: Command required after --");
+                const reason = "Command required after --";
+                out.printlnErr(`error: ${reason}`);
                 out.printlnErr(
                     `error: Example: ${toolCommand("task run", "--session", "metro", "--", "bash", "-c", "echo hi")}`
                 );
+
+                const named = opts.session ?? globalOpts.session;
+
+                if (named) {
+                    const recording = await recordStartFailure({
+                        session: named,
+                        command,
+                        mode: resolveRunMode({ tty: opts.tty }),
+                        reason,
+                    });
+
+                    printStartFailureRecording(named, recording);
+                }
+
                 await out.flush();
                 process.exit(1);
             }
@@ -130,7 +159,42 @@ export function registerRunCommand(program: Command): void {
                 });
                 worker.unref();
 
-                const exit = await pollSessionExit(resolved.session);
+                const outcome = await superviseDetachedRun({ session: resolved.session, workerExited: worker.exited });
+
+                if (outcome.kind === "worker-lost") {
+                    const commandStarted = (await store.getSessionMeta(resolved.session))?.pid !== undefined;
+                    const reason = await describeLostWorker({
+                        session: resolved.session,
+                        workerExitCode: outcome.workerExitCode,
+                        commandStarted,
+                    });
+
+                    if (!commandStarted) {
+                        printStartFailureRecording(
+                            resolved.session,
+                            await recordStartFailure({
+                                session: resolved.session,
+                                command,
+                                mode,
+                                reason,
+                                overwriteRunning: true,
+                            })
+                        );
+                    }
+
+                    out.printlnErr(`error: ${reason}`);
+                    await out.flush();
+                    process.exit(1);
+                }
+
+                const exit = outcome.exit;
+                const startFailure =
+                    exit.code === 0 ? undefined : (await store.getSessionMeta(resolved.session))?.startFailure;
+
+                if (startFailure !== undefined) {
+                    out.printlnErr(`error: ${startFailure}`);
+                }
+
                 printRunExitSummary({
                     session: resolved.session,
                     exitCode: exit.code,
