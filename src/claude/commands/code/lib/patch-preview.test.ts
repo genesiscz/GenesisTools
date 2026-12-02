@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as childProcess from "node:child_process";
 import { definePatch } from "../../../lib/patches/define-patch";
-import { renderPatchPreview, renderRecoveryPreview } from "./patch-preview";
+import { MAX_FORMAT_BYTES, renderPatchPreview, renderRecoveryPreview } from "./patch-preview";
 
 const patch = definePatch({
     id: "preview-test",
@@ -44,6 +45,28 @@ test("formats the module for an edit outside any function or guard", () => {
 
     expect(preview).toContain("+let n = 1;");
     expect(preview).toContain("console.log(n);");
+});
+
+test("an edit in a module too large to format shows its raw source offsets, not a formatted module", () => {
+    const filler = `var pad=${"0".repeat(MAX_FORMAT_BYTES)};`;
+    const source = `let n=${original};${filler}`;
+    const start = source.indexOf(original);
+    const formatter = spyOn(childProcess, "spawnSync");
+
+    try {
+        const preview = renderPatchPreview({
+            patch,
+            source,
+            module: "main.js",
+            edit: { start, end: start + original.length, replacement },
+            applied: false,
+        });
+
+        expect(preview).toContain(`source offsets ${start}`);
+        expect(formatter).not.toHaveBeenCalled();
+    } finally {
+        formatter.mockRestore();
+    }
 });
 
 test("recovery preview compares installed code with the rebuilt selection", () => {

@@ -7,6 +7,8 @@ import { parseSync, type Span, Visitor } from "oxc-parser";
 import type { ManagedEdit } from "./managed-patches";
 
 const MAX_CONTEXT_BYTES = 24_000;
+/** A span larger than this is never formatted for a preview: a whole bundle would cost seconds and hundreds of MB twice. */
+export const MAX_FORMAT_BYTES = 512_000;
 
 function enclosingCode(source: string, edit: Span): Span | undefined {
     const parsed = parseSync("bundle.mjs", source);
@@ -73,6 +75,10 @@ export function renderPatchPreview({ patch, source, edit, module, applied }: Man
     const moduleSpan = { start: 0, end: source.length };
 
     for (const span of enclosing ? [enclosing, moduleSpan] : [moduleSpan]) {
+        if (span.end - span.start > MAX_FORMAT_BYTES) {
+            continue;
+        }
+
         const prefix = source.slice(span.start, edit.start);
         const suffix = source.slice(edit.end, span.end);
         const originalCode = formatSnippet(prefix + original + suffix);
