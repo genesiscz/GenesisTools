@@ -27,6 +27,7 @@ import { formatStack } from "./fill-brief-stack";
 import { earlierVerdicts, PRE_PUSH_GUARDS, postingExitCode } from "./integrate";
 import { recordLandingPush } from "./land";
 import { appendEvent, readEvents, renderMarkdown } from "./ledger";
+import { type Pr, trainOrder, trainRows } from "./merge-train";
 import { continueVersionPick } from "./pick-unified";
 import { summarize, testEvidence } from "./plant";
 import { hitsInAddedLines, probeAddedLines } from "./probe";
@@ -7155,5 +7156,65 @@ describe("brief stack", () => {
         expect(text).toContain("#6 feature/b");
         expect(text).toContain("cycle");
         expect(text).not.toContain("#5 feature/a");
+    });
+});
+
+describe("merge-train gate and order", () => {
+    const reviewers = new Set(["eve-bot-lovinka", "coderabbitai[bot]"]);
+    const pr = (over: Partial<Pr> & { threads?: string[]; reviewer?: string; morePages?: boolean } = {}): Pr => ({
+        number: 1,
+        title: "fixture",
+        isDraft: false,
+        baseRefName: "master",
+        headRefName: "feat/a",
+        headRefOid: "h1",
+        isCrossRepository: false,
+        mergeable: "MERGEABLE",
+        additions: 1,
+        deletions: 1,
+        reviews: {
+            nodes: [
+                { author: { login: over.reviewer ?? "eve-bot-lovinka" }, state: "APPROVED", commit: { oid: "h1" } },
+            ],
+            pageInfo: { hasPreviousPage: false },
+        },
+        commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+        reviewThreads: {
+            nodes: (over.threads ?? []).map((body) => ({
+                isResolved: false,
+                comments: { nodes: [{ author: { login: "eve-bot-lovinka" }, body }] },
+            })),
+            pageInfo: { hasNextPage: over.morePages ?? false },
+        },
+        ...over,
+    });
+    const rows = (prs: Pr[]) => trainRows(prs, { trunk: "master", reviewers });
+
+    test("a PR whose threads continue on a page the query did not read is incomplete, never ready", () => {
+        expect(rows([pr()])[0]?.ready).toBe(true);
+        const [row] = rows([pr({ morePages: true })]);
+        expect(row?.complete).toBe(false);
+        expect(row?.ready).toBe(false);
+    });
+
+    test("only the declared severity blocks: prose that says high does not, a CodeRabbit Major does", () => {
+        const prose = "🧹 Quality | 🟡 Medium · confidence 80/100\n\nThis has a high cost for nobody.";
+        expect(rows([pr({ threads: [prose] })])[0]?.blocking).toBe(0);
+        const major = "_⚠️ Potential issue_ | _🟠 Major_\n\n**The lock is never released.**";
+        expect(rows([pr({ threads: [major] })])[0]?.blocking).toBe(1);
+    });
+
+    test("an approval by an ordinary account whose name contains bot does not open the gate", () => {
+        expect(rows([pr({ reviewer: "robotfan" })])[0]?.ready).toBe(false);
+    });
+
+    test("a fork PR from the trunk and a base loop sort without throwing and are named as invalid stacks", () => {
+        const fork = pr({ number: 2, headRefName: "master", isCrossRepository: true });
+        const a = pr({ number: 3, headRefName: "x", baseRefName: "y" });
+        const b = pr({ number: 4, headRefName: "y", baseRefName: "x" });
+        const all = rows([fork, a, b]);
+        const { order, cyclic } = trainOrder(all, "master");
+        expect(order.map((row) => row.number)).toEqual([2]);
+        expect([...cyclic].sort()).toEqual([3, 4]);
     });
 });

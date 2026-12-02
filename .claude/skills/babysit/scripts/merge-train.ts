@@ -13,6 +13,7 @@
  * Proposed order (printed last): ready PRs that merge clean, smallest first; then ready PRs that conflict, each
  * resolved once against the base that already holds the first group; then stacks bottom-up.
  */
+import { classifyReviewComment } from "@app/github/lib/review-threads";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { flag, has } from "./run";
 
@@ -21,23 +22,24 @@ interface Thread {
     comments: { nodes: { author: { login: string } | null; body: string }[] };
 }
 
-interface Pr {
+export interface Pr {
     number: number;
     title: string;
     isDraft: boolean;
     baseRefName: string;
     headRefName: string;
     headRefOid: string;
+    isCrossRepository: boolean;
     mergeable: string;
     additions: number;
     deletions: number;
-    reviews: { nodes: { author: { login: string } | null; state: string; commit: { oid: string } | null }[] };
+    reviews: {
+        nodes: { author: { login: string } | null; state: string; commit: { oid: string } | null }[];
+        pageInfo: { hasPreviousPage: boolean };
+    };
     commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
-    reviewThreads: { nodes: Thread[] };
+    reviewThreads: { nodes: Thread[]; pageInfo: { hasNextPage: boolean } };
 }
-
-const BLOCKING = /\b(critical|high|security)\b/i;
-const SEVERITY = /\b(critical|high|major|security|medium|minor|low)\b/i;
 
 async function gh(args: string[]): Promise<string> {
     const proc = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
@@ -54,93 +56,176 @@ async function gh(args: string[]): Promise<string> {
     return out;
 }
 
-const repo = flag("--repo") ?? (await gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])).trim();
-const [owner, name] = repo.split("/");
-const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequests(states:OPEN,first:60){nodes{number title isDraft baseRefName headRefName headRefOid mergeable additions deletions reviews(last:40){nodes{author{login} state commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{state}}}} reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login} body}}}}}}}}`;
-const data = SafeJSON.parse(
-    await gh(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`]),
-    { strict: true }
-).data.repository;
-const trunk: string = data.defaultBranchRef.name;
-const rows = (data.pullRequests.nodes as Pr[])
-    .filter((pr) => has("--drafts") || !pr.isDraft)
-    .map((pr) => {
-        const open = pr.reviewThreads.nodes.filter((thread) => !thread.isResolved);
-        const severities: Record<string, number> = {};
-        let blocking = 0;
+export function trainRows(
+    prs: readonly Pr[],
+    input: { trunk: string; reviewers: ReadonlySet<string>; drafts?: boolean }
+) {
+    return prs
+        .filter((pr) => input.drafts || !pr.isDraft)
+        .map((pr) => {
+            const open = pr.reviewThreads.nodes.filter((thread) => !thread.isResolved);
+            // A page the query did not read could hold the blocker, or the bot's newest review: such a PR is never ready.
+            const complete = !pr.reviewThreads.pageInfo.hasNextPage && !pr.reviews.pageInfo.hasPreviousPage;
+            const severities: Record<string, number> = {};
+            let blocking = 0;
 
-        for (const thread of open) {
-            const head = (thread.comments.nodes[0]?.body ?? "").slice(0, 400);
-            const severity = SEVERITY.exec(head)?.[1]?.toLowerCase() ?? "unknown";
-            severities[severity] = (severities[severity] ?? 0) + 1;
+            for (const thread of open) {
+                const { severity, category } = classifyReviewComment(thread.comments.nodes[0]?.body ?? "");
+                const label = category === "security" ? "security" : severity;
+                severities[label] = (severities[label] ?? 0) + 1;
 
-            if (BLOCKING.test(head)) {
-                blocking++;
+                if (severity === "high" || category === "security") {
+                    blocking++;
+                }
             }
+
+            const bots = new Map<string, string>();
+
+            for (const review of pr.reviews.nodes) {
+                const login = review.author?.login ?? "";
+
+                if (input.reviewers.has(login)) {
+                    bots.set(login, `${review.state}${review.commit?.oid === pr.headRefOid ? "@head" : "@old"}`);
+                }
+            }
+
+            const ci = pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? "NONE";
+            const approvedHead = [...bots.values()].some((state) => state === "APPROVED@head");
+
+            return {
+                number: pr.number,
+                title: pr.title,
+                base: pr.baseRefName,
+                head: pr.headRefName,
+                fork: pr.isCrossRepository,
+                stacked: pr.baseRefName !== input.trunk,
+                mergeable: pr.mergeable,
+                lines: pr.additions + pr.deletions,
+                ci,
+                bots: Object.fromEntries(bots),
+                open: open.length,
+                severities,
+                blocking,
+                complete,
+                ready: complete && approvedHead && ci === "SUCCESS" && blocking === 0,
+            };
+        });
+}
+
+export type TrainRow = ReturnType<typeof trainRows>[number];
+
+/** The proposed order (ready PRs, clean ones first, smallest first, stacks bottom-up) and the PRs whose bases loop. */
+export function trainOrder(rows: readonly TrainRow[], trunk: string): { order: TrainRow[]; cyclic: Set<number> } {
+    // A head name is unique only inside one repository: a fork's branch is never the parent of a base with that name.
+    const heads = new Map(rows.filter((row) => !row.fork && row.head !== trunk).map((row) => [row.head, row]));
+    const cyclic = new Set<number>();
+    const depth = (row: TrainRow, seen = new Set<number>()): number => {
+        const parent = row.base === trunk ? undefined : heads.get(row.base);
+
+        if (!parent) {
+            return 0;
         }
 
-        const bots = new Map<string, string>();
-
-        for (const review of pr.reviews.nodes) {
-            const login = review.author?.login ?? "";
-
-            if (login.endsWith("[bot]") || /bot|rabbit/i.test(login)) {
-                bots.set(login, `${review.state}${review.commit?.oid === pr.headRefOid ? "@head" : "@old"}`);
-            }
+        if (parent === row || seen.has(parent.number)) {
+            cyclic.add(row.number);
+            return 0;
         }
 
-        const ci = pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? "NONE";
-        const approvedHead = [...bots.values()].some((state) => state === "APPROVED@head");
+        return depth(parent, seen.add(row.number)) + 1;
+    };
 
-        return {
-            number: pr.number,
-            title: pr.title,
-            base: pr.baseRefName,
-            head: pr.headRefName,
-            stacked: pr.baseRefName !== trunk,
-            mergeable: pr.mergeable,
-            lines: pr.additions + pr.deletions,
-            ci,
-            bots: Object.fromEntries(bots),
-            open: open.length,
-            severities,
-            blocking,
-            ready: approvedHead && ci === "SUCCESS" && blocking === 0,
-        };
-    });
-
-const heads = new Map(rows.map((row) => [row.head, row]));
-const depth = (row: (typeof rows)[number]): number => {
-    const parent = heads.get(row.base);
-    return parent ? depth(parent) + 1 : 0;
-};
-const order = rows
-    .filter((row) => row.ready || (row.stacked && heads.get(row.base)?.ready))
-    .sort(
-        (a, b) =>
-            depth(a) - depth(b) ||
-            Number(a.mergeable !== "MERGEABLE") - Number(b.mergeable !== "MERGEABLE") ||
-            a.lines - b.lines
-    );
-
-if (has("--json")) {
-    console.log(
-        SafeJSON.stringify({ repo, trunk, rows, order: order.map((row) => row.number) }, { strict: true, space: 2 })
-    );
-} else {
-    for (const row of [...rows].sort((a, b) => a.number - b.number)) {
-        const severities = Object.entries(row.severities)
-            .map(([key, count]) => `${count} ${key}`)
-            .join(", ");
-        const bots = Object.entries(row.bots)
-            .map(([login, state]) => `${login.replace("[bot]", "")} ${state}`)
-            .join("; ");
-        console.log(
-            `#${row.number} ${row.ready ? "READY" : "wait "} base=${row.base} ${row.mergeable} ${row.lines} lines ci=${row.ci} open=${row.open}${severities ? ` (${severities})` : ""} | ${bots || "no bot review"} | ${row.title.slice(0, 70)}`
-        );
+    for (const row of rows) {
+        depth(row);
     }
 
-    console.log(
-        `\nproposed order: ${order.map((row) => `#${row.number}`).join(" -> ") || "(nothing passes the gate)"}`
+    const order = rows
+        .filter((row) => !cyclic.has(row.number) && (row.ready || (row.stacked && heads.get(row.base)?.ready)))
+        .sort(
+            (a, b) =>
+                depth(a) - depth(b) ||
+                Number(a.mergeable !== "MERGEABLE") - Number(b.mergeable !== "MERGEABLE") ||
+                a.lines - b.lines
+        );
+
+    return { order, cyclic };
+}
+
+async function main(): Promise<void> {
+    const repo =
+        flag("--repo") ?? (await gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])).trim();
+    const [owner, name] = repo.split("/");
+    const query = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequests(states:OPEN,first:50,after:$after){pageInfo{hasNextPage endCursor} nodes{number title isDraft baseRefName headRefName headRefOid isCrossRepository mergeable additions deletions reviews(last:100){pageInfo{hasPreviousPage} nodes{author{login} state commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{state}}}} reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved comments(first:1){nodes{author{login} body}}}}}}}}`;
+    const allPrs: Pr[] = [];
+    let trunk = "";
+    let after: string | null = null;
+
+    for (;;) {
+        const data = SafeJSON.parse(
+            await gh([
+                "api",
+                "graphql",
+                "-f",
+                `query=${query}`,
+                "-f",
+                `owner=${owner}`,
+                "-f",
+                `name=${name}`,
+                ...(after ? ["-f", `after=${after}`] : []),
+            ]),
+            { strict: true }
+        ).data.repository;
+        trunk = data.defaultBranchRef.name;
+        allPrs.push(...(data.pullRequests.nodes as Pr[]));
+
+        if (!data.pullRequests.pageInfo.hasNextPage) {
+            break;
+        }
+
+        after = data.pullRequests.pageInfo.endCursor;
+    }
+
+    // The accounts whose approval opens the gate: a login that merely contains "bot" is an ordinary user.
+    const REVIEWERS = new Set(
+        (flag("--bots") ?? "eve-bot-lovinka,coderabbitai,coderabbitai[bot]")
+            .split(",")
+            .map((login) => login.trim())
+            .filter((login) => login !== "")
     );
+    const rows = trainRows(allPrs, { trunk, reviewers: REVIEWERS, drafts: has("--drafts") });
+    const { order, cyclic } = trainOrder(rows, trunk);
+
+    if (has("--json")) {
+        console.log(
+            SafeJSON.stringify(
+                { repo, trunk, rows, order: order.map((row) => row.number), invalidStacks: [...cyclic] },
+                { strict: true, space: 2 }
+            )
+        );
+    } else {
+        for (const row of [...rows].sort((a, b) => a.number - b.number)) {
+            const severities = Object.entries(row.severities)
+                .map(([key, count]) => `${count} ${key}`)
+                .join(", ");
+            const bots = Object.entries(row.bots)
+                .map(([login, state]) => `${login.replace("[bot]", "")} ${state}`)
+                .join("; ");
+            console.log(
+                `#${row.number} ${row.ready ? "READY" : row.complete ? "wait " : "INCOMPLETE"} base=${row.base} ${row.mergeable} ${row.lines} lines ci=${row.ci} open=${row.open}${severities ? ` (${severities})` : ""} | ${bots || "no bot review"} | ${row.title.slice(0, 70)}`
+            );
+        }
+
+        console.log(
+            `\nproposed order: ${order.map((row) => `#${row.number}`).join(" -> ") || "(nothing passes the gate)"}`
+        );
+
+        if (cyclic.size > 0) {
+            console.log(
+                `invalid stack (the bases loop, left out of the order): ${[...cyclic].map((number) => `#${number}`).join(", ")}`
+            );
+        }
+    }
+}
+
+if (import.meta.main) {
+    await main();
 }
