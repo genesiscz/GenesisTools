@@ -318,6 +318,27 @@ describe("the write rules", () => {
         expect(db.query("SELECT COUNT(*) AS n FROM items").get()).toEqual({ n: 0 });
     });
 
+    test("an edit that turns an item into a bug checks the bug's required fields", async () => {
+        const spotted = await write(ctx("s1", { rules: strict }), {
+            verb: "spot",
+            title: "x",
+            type: "task",
+            fields: {},
+        });
+        const id = spotted.ok ? spotted.data.items[0].id : "";
+        const refused = await write(ctx("s1", { rules: strict }), { verb: "edit", ref: id, type: "bug" });
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics[0]).toMatchObject({ code: "FIELD_REQUIRED", field: "where" });
+
+        const allowed = await write(ctx("s1", { rules: strict }), {
+            verb: "edit",
+            ref: id,
+            type: "bug",
+            fields: { where: "a.ts:1" },
+        });
+        expect(allowed.ok).toBe(true);
+    });
+
     test("a missing recommended field writes and warns", async () => {
         const reply = await write(ctx("s1", { rules: strict }), {
             verb: "spot",

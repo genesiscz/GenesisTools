@@ -497,6 +497,34 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
     return { ok: true, changes, legacy, items: [id], diagnostics: [], next: [] };
 }
 
+/** A type change checks the new type's required fields against the item as it will be after this command. */
+function typeChangeErrors(env: WriteEnv, item: Item, set: ItemPatch, title: string | undefined): Diagnostic[] | null {
+    if (set.type === undefined) {
+        return null;
+    }
+
+    const severity = set.severity ?? item.severity;
+    const owner = set.for ?? item.for;
+    const checked = checkFields({
+        rules: rulesFor(env, item.project),
+        type: set.type,
+        values: fieldValues(
+            {
+                title: title ?? item.title,
+                ...(item.body !== undefined ? { body: item.body } : {}),
+                ...(item.acceptance !== undefined ? { acceptance: item.acceptance } : {}),
+                ...(severity !== undefined ? { severity } : {}),
+                ...(owner !== undefined ? { for: owner } : {}),
+            },
+            { ...item.fields, ...set.fields }
+        ),
+        id: item.id,
+        recommend: false,
+    });
+
+    return checked.errors.length > 0 ? checked.errors : null;
+}
+
 function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView, env: WriteEnv): Decision {
     const resolved = view.resolve(cmd.ref);
 
@@ -554,6 +582,12 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
         } else {
             set.title = cmd.title.trim();
         }
+    }
+
+    const typeErrors = typeChangeErrors(env, item, set, cmd.title?.trim() || undefined);
+
+    if (typeErrors) {
+        return { ok: false, diagnostics: typeErrors, next: [] };
     }
 
     if (Object.keys(set).length > 0) {
@@ -699,6 +733,12 @@ function decideAccept(cmd: Extract<WorkCommand, { verb: "accept" }>, view: Store
 
         if (cmd.severity !== undefined && cmd.severity !== item.severity) {
             set.severity = cmd.severity;
+        }
+
+        const typeErrors = typeChangeErrors(env, item, set, undefined);
+
+        if (typeErrors) {
+            return { ok: false, diagnostics: typeErrors, next: [] };
         }
 
         if (Object.keys(set).length > 0) {
