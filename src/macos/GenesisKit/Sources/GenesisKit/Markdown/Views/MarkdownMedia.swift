@@ -63,8 +63,10 @@ enum MarkdownMedia {
         return (s.removingPercentEncoding ?? s).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // `![[x.webp\|200]]` is how a note writes the size inside a table cell: the backslash before the pipe is no part
+    // of the name, or the page asks for `x.webp` and finds no picture under that key.
     private static let wikilinkPattern = try! NSRegularExpression(
-        pattern: #"(!?)\[\[([^\]\|#]+)(?:#[^\]\|]*)?(?:\|[^\]]*)?\]\]"#)
+        pattern: #"(!?)\[\[([^\]\|#]+?)\\?(?:#[^\]\|]*)?(?:\|[^\]]*)?\]\]"#)
     // The destination may hold one level of balanced parentheses (`photo(1).png`), as markdown-it reads it, and a
     // label one level of balanced brackets. Images and links are separate passes: in `[![a](small.png)](full.png)`
     // the link's label holds the image, and one combined pass consumed the image inside the link's match.

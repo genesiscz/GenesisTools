@@ -429,8 +429,10 @@
         if (src.charCodeAt(pos) !== 0x5b && !(src.charCodeAt(pos) === 0x21 && src.charCodeAt(pos + 1) === 0x5b)) {
             return false;
         }
-        // The note may be empty: [[#Heading]] points into this note.
-        var m = /^!?\[\[([^\]|#]*)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]/.exec(src.slice(pos));
+        // The note may be empty: [[#Heading]] points into this note. `[[x.png\|200]]` is how a note writes the pipe
+        // inside a table cell; Obsidian reads the escaped pipe as the alias pipe anywhere, so the backslash is no part
+        // of the target or the heading.
+        var m = /^!?\[\[([^\]|#]*?)\\?(?:#([^\]|]+?)\\?)?(?:\|([^\]]+))?\]\]/.exec(src.slice(pos));
         if (!m || (!m[1].trim() && !m[2])) {
             return false;
         }
@@ -694,7 +696,19 @@
         escapeHTML: gnEsc,
         slug: gnSlug,
         numberLines: gnNumberLines,
-        render: (markdown) => gnRenderText(markdown),
+        // `media` is the map the host sends with a render (`gnRenderNow`), for a render outside the page.
+        render: (markdown, media) => {
+            if (!media) {
+                return gnRenderText(markdown);
+            }
+            var keep = gnMedia;
+            gnMedia = media;
+            try {
+                return gnRenderText(markdown);
+            } finally {
+                gnMedia = keep;
+            }
+        },
     };
     if (!document) {
         return textPasses;

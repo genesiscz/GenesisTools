@@ -398,6 +398,36 @@ final class MarkdownWebSecurityTests: XCTestCase {
         XCTAssertEqual(widths?.prefix(2), ["30|by-name.png", "25|caption"])
     }
 
+    /// `![[x.png\|20]]` is how a note writes a picture's size inside a table cell (a bare `|` ends the cell). The
+    /// backslash went into the reference's name, so the page found no picture under `x.png` and showed "Picture not
+    /// found" for a file that was there. Obsidian reads the escaped pipe as the size pipe, in a table and outside.
+    func testAnEscapedSizePipeInATableCellRendersThePictureAtThatWidth() async throws {
+        XCTAssertEqual(MarkdownMedia.references(in: "| a |\n|---|\n| ![[near/rel pic.png\\|20]] |").map(\.key),
+                       ["near/rel pic.png"])
+        let v = try makeMediaVault()
+        let markdown = """
+        | Shot | Note |
+        |---|---|
+        | ![[near/rel pic.png\\|20]] | near |
+        | ![[by-name.png\\|30]] | by name |
+
+        ![[abs.png\\|25]]
+        """
+        let (page, _) = try await mediaPage(v, markdown)
+        var shown: [String] = []
+        for _ in 0..<60 {
+            shown = try await page.evaluateJavaScript("""
+            Array.from(document.querySelectorAll('#gn-article img')).map(function(i){
+              return (i.closest('td')?'td:':'p:')+i.getAttribute('width')+':'+(i.complete?i.naturalWidth+'x'+i.naturalHeight:'loading');})
+            """) as? [String] ?? []
+            if shown.count == 3, shown.allSatisfy({ $0.hasSuffix("30x20") }) { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertEqual(shown, ["td:20:30x20", "td:30:30x20", "p:25:30x20"])
+        let missing = try await page.evaluateJavaScript("document.querySelectorAll('#gn-article .gn-img-missing').length") as? Int
+        XCTAssertEqual(missing, 0)
+    }
+
     /// A picture that shows nothing says why, in its own sentence with the file's path: outside the folders it may come
     /// from (with a button to the setting), missing, unreadable, a type the viewer does not show, too big.
     func testAPictureThatShowsNothingSaysWhy() async throws {

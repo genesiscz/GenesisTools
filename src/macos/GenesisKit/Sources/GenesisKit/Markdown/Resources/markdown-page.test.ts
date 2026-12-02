@@ -38,6 +38,18 @@ describe("markdown page text passes", () => {
         expect(text.render("![[Other]]")).toContain('data-wikilink="Other"');
     });
 
+    test("reads an escaped pipe in a picture embed as the size pipe, in a table cell and outside one", () => {
+        const text = createMarkdownText(markdownit);
+        const media = { "shots/img.webp": { kind: "image", name: "img.webp", token: "t", src: "gnmedia://m/t" } };
+        const table = text.render("| Shot | Note |\n|---|---|\n| ![[shots/img.webp\\|200]] | x |", media);
+        expect(table).toContain('<td><img data-gn-ref="shots/img.webp" alt="shots/img.webp" width="200"></td>');
+        expect(table).not.toContain("Picture not found");
+        expect(text.render("![[shots/img.webp\\|200]]", media)).toContain(
+            '<img data-gn-ref="shots/img.webp" alt="shots/img.webp" width="200">'
+        );
+        expect(text.render("| a |\n|---|\n| [[Note#Part\\|Alias]] |")).toContain('data-wikilink="Note#Part">Alias</a>');
+    });
+
     test("renders task boxes at their original lines, including callout bodies", () => {
         const html = createMarkdownText(markdownit).render("> [!note]\n> - [x] Quoted\n\n- [ ] Open\n\nCode: [x] text");
         expect(html).toContain('data-task-line="1" data-task-text="Quoted" checked disabled');
