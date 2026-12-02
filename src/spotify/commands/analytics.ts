@@ -48,6 +48,8 @@ import { renderCalendar, renderClock, renderSeasons, renderTimeline } from "@app
 import { renderTop } from "@app/spotify/render/top";
 import { renderWrapped } from "@app/spotify/render/wrapped";
 import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
@@ -85,6 +87,20 @@ async function writeTopCsv(report: TopReport, path: string): Promise<void> {
     out.printlnErr(pc.gray(`\n  full ranking (${rows.count} rows) written to ${path}`));
 }
 
+const BY_METRICS = ["plays", "hours"] as const;
+
+/** `--by plays|hours`; null after a refusal (a typo used to rank by plays). */
+function byFlag(given: string | boolean | undefined, subcommand: string) {
+    return pickEnumFlag({
+        tool: toolCommand("spotify", "analytics", subcommand),
+        subcommand: ["analytics", subcommand],
+        flag: "--by",
+        given,
+        values: BY_METRICS,
+        fallback: "plays",
+    });
+}
+
 export function registerAnalytics(program: Command): void {
     common(
         program
@@ -99,12 +115,17 @@ export function registerAnalytics(program: Command): void {
         program
             .command("top [what]")
             .description("ranked tracks | songs | artists | albums | genres by how much you actually played them")
-            .option("--by <metric>", "plays or hours", "plays")
+            .option("--by [metric]", "plays or hours", "plays")
             .option("--min <n>", "drop rows below this many plays", "1")
             .option("--csv <path>", "write the FULL ranking to a CSV file")
             .option("--no-trend", "skip the trend sparkline column")
     ).action(async (what: string | undefined, o: TopOpts & { csv?: string }) => {
-        const report = topReport({ ...o, kind: what });
+        const by = await byFlag(o.by, "top");
+        if (!by) {
+            return;
+        }
+
+        const report = topReport({ ...o, by, kind: what });
         emit(o.json, report, renderTop);
         if (o.csv) {
             await writeTopCsv(report, o.csv);
@@ -116,9 +137,14 @@ export function registerAnalytics(program: Command): void {
             .command("timeline")
             .description("plays over time, bucketed and drawn")
             .option("-b, --bucket <size>", "day | week | month | quarter | year (default: fits the window)")
-            .option("--by <metric>", "plays or hours", "plays")
-    ).action((o: TimelineOpts) => {
-        emit(o.json, timelineReport(o), renderTimeline);
+            .option("--by [metric]", "plays or hours", "plays")
+    ).action(async (o: TimelineOpts) => {
+        const by = await byFlag(o.by, "timeline");
+        if (!by) {
+            return;
+        }
+
+        emit(o.json, timelineReport({ ...o, by }), renderTimeline);
     });
 
     common(program.command("clock").description("the weekly heatmap: which hours of which days you listen")).action(

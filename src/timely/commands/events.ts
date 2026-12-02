@@ -2,6 +2,7 @@ import type { TimelyService } from "@app/timely/api/service";
 import type { OAuth2Tokens, TimelyEntry, TimelyEvent, TimelyEventSlim } from "@app/timely/types";
 import { formatDuration } from "@app/timely/utils/date";
 import { buildSubEntryMap, fetchMemoriesForDates } from "@app/timely/utils/memories";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { FuzzyMatchResult } from "@genesiscz/utils/fuzzy-match";
 import { fuzzyMatchBest } from "@genesiscz/utils/fuzzy-match";
@@ -15,7 +16,7 @@ export function registerEventsCommand(program: Command, storage: Storage, servic
     program
         .command("events")
         .description("List time entries (with linked memories by default)")
-        .option("-f, --format <format>", "Output format: json, table, csv", "table")
+        .option("-f, --format [format]", "Output format: json, table, csv", "table")
         .option("-a, --account <id>", "Override account ID")
         .option("--from <date>", "Start date (YYYY-MM-DD)")
         .option("--to <date>", "End date (YYYY-MM-DD)")
@@ -26,9 +27,23 @@ export function registerEventsCommand(program: Command, storage: Storage, servic
         .option("--without-entries", "Skip fetching linked memories and unlinked analysis")
         .option("--force", "Bypass memory cache, fetch fresh from API")
         .action(async (options) => {
-            await eventsAction(storage, service, options);
+            const format = await pickEnumFlag({
+                tool: toolCommand("timely", "events"),
+                subcommand: ["events"],
+                flag: "--format",
+                given: options.format,
+                values: EVENT_FORMATS,
+                fallback: "table",
+            });
+            if (!format) {
+                return;
+            }
+
+            await eventsAction(storage, service, { ...options, format });
         });
 }
+
+const EVENT_FORMATS = ["json", "table", "csv"] as const;
 
 interface EventsOptions {
     format?: string;

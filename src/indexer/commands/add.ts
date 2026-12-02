@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseVariadic } from "@genesiscz/utils/cli/variadic";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -11,12 +12,16 @@ import { EMBED_MODEL_REGISTRY, getModelsForType } from "../lib/model-registry";
 import { createProgressCallbacks } from "../lib/progress";
 import type { IndexConfig } from "../lib/types";
 
+const INDEX_TYPES = ["code", "files", "mail", "chat"] as const;
+const CHUNKING_MODES = ["ast", "line", "auto"] as const;
+const STORAGE_DRIVERS = ["sqlite", "orama", "turbopuffer"] as const;
+
 interface AddOptions {
     name?: string;
-    type?: "code" | "files" | "mail" | "chat";
-    chunking?: "ast" | "line" | "heading" | "message" | "json" | "auto";
+    type?: string | boolean;
+    chunking?: string | boolean;
     model?: string;
-    storage?: "sqlite" | "orama" | "turbopuffer";
+    storage?: string | boolean;
     watch?: boolean;
     embed?: boolean;
     ignore?: string[];
@@ -226,11 +231,11 @@ export function registerAddCommand(program: Command): void {
         .description("Add and index a directory")
         .argument("[path]", "Path to directory to index")
         .option("--name <name>", "Index name (default: directory basename)")
-        .option("--type <type>", "Index type: code, files, mail, chat (default: auto-detect)")
-        .option("--chunking <mode>", "Chunking strategy: ast, line, auto (default: auto)")
+        .option("--type [type]", "Index type: code, files, mail, chat (default: auto-detect)")
+        .option("--chunking [mode]", "Chunking strategy: ast, line, auto (default: auto)")
         .option("--model <id>", `Embedding model ID (see: ${toolCommand("indexer models")})`)
         .option("--no-embed", "Disable embeddings (fulltext-only search)")
-        .option("--storage <driver>", "Storage driver: sqlite, orama, turbopuffer (default: sqlite)")
+        .option("--storage [driver]", "Storage driver: sqlite, orama, turbopuffer (default: sqlite)")
         .option("--watch", "Enable watch mode after indexing")
         .option("--ignore <patterns>", "Additional ignore patterns (comma-separated)", parseVariadic)
         .option("--include <suffixes>", "File suffixes to include (comma-separated)", parseVariadic)
@@ -258,8 +263,36 @@ export function registerAddCommand(program: Command): void {
                     process.exit(1);
                 }
 
+                const enumFlag = { tool: toolCommand("indexer", "add"), subcommand: ["add"] };
+                const type = await pickEnumFlag({
+                    ...enumFlag,
+                    flag: "--type",
+                    given: opts.type,
+                    values: INDEX_TYPES,
+                    fallback: autoDetectType(absPath),
+                });
+                const chunking = type
+                    ? await pickEnumFlag({
+                          ...enumFlag,
+                          flag: "--chunking",
+                          given: opts.chunking,
+                          values: CHUNKING_MODES,
+                          fallback: "auto",
+                      })
+                    : null;
+                const storage = chunking
+                    ? await pickEnumFlag({
+                          ...enumFlag,
+                          flag: "--storage",
+                          given: opts.storage,
+                          values: STORAGE_DRIVERS,
+                      })
+                    : null;
+                if (!type || !chunking || storage === null) {
+                    return;
+                }
+
                 const name = opts.name ?? basename(absPath);
-                const type = opts.type ?? autoDetectType(absPath);
                 let model = opts.model;
                 let provider = model ? resolveProvider(model) : undefined;
 
@@ -317,14 +350,14 @@ export function registerAddCommand(program: Command): void {
                     p.log.info(`Embeddings: ${pc.dim("disabled (no model selected)")}`);
                 }
 
-                p.log.info(`Chunking: ${pc.bold(opts.chunking ?? "auto")}`);
+                p.log.info(`Chunking: ${pc.bold(chunking)}`);
 
                 config = {
                     name,
                     baseDir: absPath,
                     type,
                     respectGitIgnore: type === "code",
-                    chunking: opts.chunking ?? "auto",
+                    chunking,
                     ignoredPaths: opts.ignore,
                     includedSuffixes: opts.include,
                     embedding: {
@@ -334,8 +367,8 @@ export function registerAddCommand(program: Command): void {
                     },
                 };
 
-                if (opts.storage) {
-                    config.storage = { driver: opts.storage };
+                if (storage) {
+                    config.storage = { driver: storage };
                 }
 
                 if (opts.watch) {

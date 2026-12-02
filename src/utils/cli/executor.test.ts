@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enhanceHelp } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import {
     DEFAULT_EXEC_TIMEOUT_MS,
     deadlineMessage,
@@ -308,6 +309,74 @@ describe("suggestEnumFlag", () => {
         } finally {
             process.argv = saved;
         }
+    });
+});
+
+describe("pickEnumFlag", () => {
+    /** Runs a pick with no terminal on stdin and the given argv; returns the result, stderr and exit code. */
+    async function pickWithoutTerminal<T>(argv: string[], run: () => Promise<T>) {
+        const saved = {
+            write: process.stderr.write.bind(process.stderr),
+            tty: process.stdin.isTTY,
+            exitCode: process.exitCode,
+            argv: process.argv,
+        };
+        const stderr: string[] = [];
+        process.stderr.write = ((chunk: unknown) => {
+            stderr.push(String(chunk));
+            return true;
+        }) as unknown as typeof process.stderr.write;
+        process.stdin.isTTY = false;
+        process.argv = ["bun", "script", ...argv];
+        process.exitCode = 0;
+
+        try {
+            const value = await run();
+            return { value, stderr: stderr.join(""), exitCode: process.exitCode };
+        } finally {
+            process.stderr.write = saved.write;
+            process.stdin.isTTY = saved.tty;
+            process.argv = saved.argv;
+            process.exitCode = saved.exitCode;
+        }
+    }
+
+    const flag = {
+        tool: "tools question ask",
+        subcommand: ["ask"],
+        flag: "--format",
+        values: ["human", "json"] as const,
+    };
+
+    test("absent gives the fallback, or undefined without one; a known value passes", async () => {
+        const run = await pickWithoutTerminal(["ask"], async () => [
+            await pickEnumFlag({ ...flag, given: undefined, fallback: "human" }),
+            await pickEnumFlag({ ...flag, given: undefined }),
+            await pickEnumFlag({ ...flag, given: "json" }),
+        ]);
+
+        expect(run.value).toEqual(["human", undefined, "json"]);
+        expect(run.exitCode).toBe(0);
+        expect(run.stderr).toBe("");
+    });
+
+    test("a typo is refused with the values and a filled command, exit 1, never the default", async () => {
+        const run = await pickWithoutTerminal(["ask", "--format", "jsno"], () =>
+            pickEnumFlag({ ...flag, given: "jsno", fallback: "human" })
+        );
+
+        expect(run.value).toBeNull();
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain('--format does not accept "jsno". Possible: human, json');
+        expect(run.stderr).toContain("--format human");
+    });
+
+    test("a bare flag without a terminal asks for a value, exit 1", async () => {
+        const run = await pickWithoutTerminal(["ask", "--format"], () => pickEnumFlag({ ...flag, given: true }));
+
+        expect(run.value).toBeNull();
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain("--format requires a value. Possible: human, json");
     });
 });
 

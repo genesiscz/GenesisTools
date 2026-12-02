@@ -1,9 +1,13 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { formatQaEntry } from "../lib/format";
 import { openReadModel, type QueryOpts, queryEntries } from "../lib/read-model";
+
+const LOG_FORMATS = ["ai", "json"] as const;
 
 export function defaultDbPath(): string {
     return toolDataDir("question", "qa.db");
@@ -32,7 +36,7 @@ export function registerLogCommand(program: Command): void {
         .option("--session <id>", "filter by originating session")
         .option("--unread", "only unread")
         .option("-l, --limit <n>", "limit", (v) => Number.parseInt(v, 10))
-        .option("--format <fmt>", "ai|json", "ai")
+        .option("--format [fmt]", "ai|json", "ai")
         .action(
             async (o: {
                 project?: string;
@@ -40,11 +44,23 @@ export function registerLogCommand(program: Command): void {
                 tag?: string;
                 unread?: boolean;
                 limit?: number;
-                format?: string;
+                format?: string | boolean;
             }) => {
+                const format = await pickEnumFlag({
+                    tool: toolCommand("question", "log"),
+                    subcommand: ["log"],
+                    flag: "--format",
+                    given: o.format,
+                    values: LOG_FORMATS,
+                    fallback: "ai",
+                });
+                if (!format) {
+                    return;
+                }
+
                 const query = { ...o, sessionId: o.session };
                 const dbPath = defaultDbPath();
-                if (o.format === "json") {
+                if (format === "json") {
                     const db = openReadModel(dbPath);
                     try {
                         out.result(queryEntries(db, query));

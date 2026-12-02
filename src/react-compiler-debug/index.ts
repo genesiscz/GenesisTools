@@ -19,6 +19,7 @@ import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
 import * as t from "@babel/types";
 import { isVerbose, runTool } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { copyToClipboard } from "@genesiscz/utils/clipboard";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -50,6 +51,8 @@ interface ProgramOptions {
     raw?: boolean;
 }
 
+const REACT_TARGETS = ["17", "18", "19"] as const;
+
 const program = new Command();
 
 program
@@ -59,27 +62,44 @@ program
     .option("-c, --code <code>", "Compile inline code snippet")
     .option("-s, --stdin", "Read code from stdin")
     .option("--clipboard", "Copy output to clipboard")
-    .option("-t, --target <version>", "React version target (17, 18, 19)", "19")
+    .option("-t, --target [version]", "React version target (17, 18, 19)", "19")
     .option("-m, --mode <mode>", "Compilation mode (infer, all, annotation, syntax)", "infer")
     .option("--with-original", "Include original code before compiled output")
     .option("--raw", "Output raw compiler output without prettification")
-    .action(async (fileArg: string | undefined, options: ProgramOptions) => {
-        try {
-            await main(fileArg, options);
-        } catch (error) {
-            if (error instanceof Error) {
-                out.error(chalk.red("Error:"), error.message);
-                if (isVerbose()) {
-                    out.error(error.stack);
-                }
+    .action(
+        async (
+            fileArg: string | undefined,
+            options: Omit<ProgramOptions, "target"> & { target?: string | boolean }
+        ) => {
+            const target = await pickEnumFlag({
+                tool: toolCommand("react-compiler-debug"),
+                subcommand: [],
+                flag: "--target",
+                given: options.target,
+                values: REACT_TARGETS,
+                fallback: "19",
+            });
+            if (!target) {
+                return;
             }
-            process.exit(1);
+
+            try {
+                await main(fileArg, { ...options, target });
+            } catch (error) {
+                if (error instanceof Error) {
+                    out.error(chalk.red("Error:"), error.message);
+                    if (isVerbose()) {
+                        out.error(error.stack);
+                    }
+                }
+                process.exit(1);
+            }
         }
-    });
+    );
 
 function createCompilerOptions(options: ProgramOptions): CompilerOptions {
     const compilerOptions: CompilerOptions = {
-        target: (options.target as "17" | "18" | "19") || "19",
+        target: options.target || "19",
         compilationMode: options.mode || "infer",
     };
 

@@ -1,7 +1,7 @@
 import type { ThinkingPresentationMode, ThinkingRule } from "@app/ai-proxy/lib/types";
 import { logger } from "@genesiscz/utils/logger";
 
-const THINKING_MODES: ThinkingPresentationMode[] = ["raw", "cursor", "folded"];
+export const THINKING_MODES: readonly ThinkingPresentationMode[] = ["raw", "cursor", "folded"];
 
 export function normalizeThinkingMode(value: string | undefined | null): ThinkingPresentationMode | null {
     if (!value) {

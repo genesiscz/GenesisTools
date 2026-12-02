@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { agentRecordHere } from "@genesiscz/utils/agent/caller-identity";
 import { type SourceMessage, sourceMessageSchema } from "@genesiscz/utils/agent/source-anchor";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
@@ -20,6 +21,20 @@ import { type AskAnswer, type AskForm, DEFAULT_WAIT_BUDGET_MS, type WaiterStatus
 import { questionTokenRegistry } from "../lib/transclude";
 import { type PostQuestionResult, pollQuestions, postQuestion, type QuestionVerbDeps } from "../lib/verbs";
 import { collect } from "./options";
+
+const OUTPUT_FORMATS = ["human", "json"] as const;
+
+/** `--format human|json`; null after a refusal (a typo used to print the human form). */
+function formatFlag(given: unknown, subcommand: string) {
+    return pickEnumFlag({
+        tool: toolCommand("question", subcommand),
+        subcommand: [subcommand],
+        flag: "--format",
+        given: typeof given === "string" || typeof given === "boolean" ? given : undefined,
+        values: OUTPUT_FORMATS,
+        fallback: "human",
+    });
+}
 
 const { log } = logger.scoped("question-ask");
 
@@ -430,9 +445,14 @@ export function registerAskCommand(program: Command): void {
             "--supersedes <id>",
             "replace this open or drafted decision/todo with the one decision/todo item posted"
         )
-        .option("--format <fmt>", "human|json", "human")
+        .option("--format [fmt]", "human|json", "human")
         .addHelpText("after", () => `${ASK_JSON_HELP}${formatTransclusionHelp(questionTokenRegistry())}\n`)
         .action(async (opts: Record<string, unknown>) => {
+            const format = await formatFlag(opts.format, "ask");
+            if (!format) {
+                return;
+            }
+
             let posted: Awaited<ReturnType<typeof postFromCli>>;
 
             try {
@@ -449,7 +469,7 @@ export function registerAskCommand(program: Command): void {
             const note = agentNote();
 
             if (!result.form) {
-                if (opts.format === "json") {
+                if (format === "json") {
                     out.result(SafeJSON.stringify({ ...result.posted, ...transclusions, agentNote: note }, null, 2));
                 } else {
                     out.print(result.posted.markdown);
@@ -460,7 +480,7 @@ export function registerAskCommand(program: Command): void {
             }
 
             if (!result.wait) {
-                if (opts.format === "json") {
+                if (format === "json") {
                     out.result(
                         SafeJSON.stringify(
                             { form: result.form, ...result.posted, ...transclusions, agentNote: note },
@@ -484,7 +504,7 @@ export function registerAskCommand(program: Command): void {
             const waited = result.wait;
             log.debug({ id: result.form.id, waiter: waited.waiter }, "ask --wait finished");
 
-            if (opts.format === "json") {
+            if (format === "json") {
                 out.result(SafeJSON.stringify(waited, null, 2));
             } else {
                 out.printlnErr(pc.dim(`waiter: ${waited.waiter}`));
@@ -501,8 +521,13 @@ export function registerAskCommand(program: Command): void {
         .command("wait <id>")
         .description("Block until a pending ask form is answered, cancelled or times out")
         .option("--timeout <ms>", "how long to block before giving up", parseMs)
-        .option("--format <fmt>", "human|json", "human")
-        .action(async (id: string, opts: { timeout?: number; format?: string }) => {
+        .option("--format [fmt]", "human|json", "human")
+        .action(async (id: string, opts: { timeout?: number; format?: string | boolean }) => {
+            const format = await formatFlag(opts.format, "wait");
+            if (!format) {
+                return;
+            }
+
             const result = await waitForAskForm(id, opts.timeout ?? DEFAULT_WAIT_BUDGET_MS);
 
             if (!result.form) {
@@ -510,7 +535,7 @@ export function registerAskCommand(program: Command): void {
                 process.exit(1);
             }
 
-            if (opts.format === "json") {
+            if (format === "json") {
                 out.result(SafeJSON.stringify(result, null, 2));
             } else {
                 out.printlnErr(pc.dim(`waiter: ${result.waiter}`));
@@ -525,12 +550,17 @@ export function registerAskCommand(program: Command): void {
         .description(
             "Show pending ask forms and this session's unacknowledged answers, or the status of the form, decision and todo ids you name"
         )
-        .option("--format <fmt>", "human|json", "human")
-        .action((ids: string[], opts: { format?: string }) => {
+        .option("--format [fmt]", "human|json", "human")
+        .action(async (ids: string[], opts: { format?: string | boolean }) => {
+            const format = await formatFlag(opts.format, "poll");
+            if (!format) {
+                return;
+            }
+
             const polled = pollQuestions({ ids });
 
             if (polled.kind === "pending") {
-                if (opts.format === "json") {
+                if (format === "json") {
                     out.result(SafeJSON.stringify({ forms: polled.forms, answered: polled.answered }, null, 2));
                 } else {
                     renderPendingList(polled.forms);
@@ -540,7 +570,7 @@ export function registerAskCommand(program: Command): void {
                 process.exit(0);
             }
 
-            if (opts.format === "json") {
+            if (format === "json") {
                 const decisions = Object.fromEntries(polled.decisions.map(({ id, row }) => [id, row]));
                 out.result(SafeJSON.stringify({ forms: polled.forms, decisions }, null, 2));
                 process.exit(0);
@@ -571,7 +601,7 @@ export function registerAskCommand(program: Command): void {
         .option("--file <path>", "@file tag, relative to the form cwd (repeatable)", collect, [])
         .option("--item <itemId>", "which item this answers (single-item forms default to the only one)")
         .option("--json <answers>", "answer several items at once: a JSON array of AskAnswer objects")
-        .option("--format <fmt>", "human|json", "human")
+        .option("--format [fmt]", "human|json", "human")
         .action(
             async (
                 id: string,
@@ -582,9 +612,14 @@ export function registerAskCommand(program: Command): void {
                     file: string[];
                     item?: string;
                     json?: string;
-                    format?: string;
+                    format?: string | boolean;
                 }
             ) => {
+                const format = await formatFlag(opts.format, "answer");
+                if (!format) {
+                    return;
+                }
+
                 const decision = decisionAddress(id);
 
                 if (decision) {
@@ -654,7 +689,7 @@ export function registerAskCommand(program: Command): void {
                     process.exit(1);
                 }
 
-                if (opts.format === "json") {
+                if (format === "json") {
                     out.result(SafeJSON.stringify({ form: outcome.form, entryId: outcome.entryId }, null, 2));
                 } else {
                     out.printlnErr(`${pc.green("✔")} answered ${id} ${pc.dim(`(logged as ${outcome.entryId})`)}`);
@@ -668,8 +703,13 @@ export function registerAskCommand(program: Command): void {
     program
         .command("cancel <id>")
         .description("Withdraw a pending ask form; a blocked waiter is released as cancelled")
-        .option("--format <fmt>", "human|json", "human")
-        .action((id: string, opts: { format?: string }) => {
+        .option("--format [fmt]", "human|json", "human")
+        .action(async (id: string, opts: { format?: string | boolean }) => {
+            const format = await formatFlag(opts.format, "cancel");
+            if (!format) {
+                return;
+            }
+
             const form = cancelAskForm(id);
 
             if (!form) {
@@ -677,7 +717,7 @@ export function registerAskCommand(program: Command): void {
                 process.exit(1);
             }
 
-            if (opts.format === "json") {
+            if (format === "json") {
                 out.result(SafeJSON.stringify({ form }, null, 2));
             } else {
                 out.printlnErr(`${pc.green("✔")} cancelled ${id}`);

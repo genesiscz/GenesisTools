@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { discoverEmbeddingProviders } from "@genesiscz/utils/ai/embedding-selection";
 import { Embedder } from "@genesiscz/utils/ai/tasks/Embedder";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatBytes, formatDuration } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -80,6 +82,7 @@ const TARGET_300K = 300_000;
 // ── Sample text generators ──
 
 type SampleType = "mail" | "code" | "general";
+const SAMPLE_TYPES: readonly SampleType[] = ["mail", "code", "general"];
 
 function generateSampleTexts(count: number, type: SampleType): string[] {
     const texts: string[] = [];
@@ -292,7 +295,7 @@ export function registerBenchmarkCommand(program: Command): void {
         .option("--compare-models", "Benchmark all models for a provider (default: ollama)")
         .option("--duration <seconds>", "Seconds per provider in comparison mode", "30")
         .option("--sample-count <n>", "Number of sample texts to generate", "500")
-        .option("--sample-type <type>", "Sample text type: mail, code, general", "mail")
+        .option("--sample-type [type]", "Sample text type: mail, code, general", "mail")
         .action(
             async (
                 dir: string | undefined,
@@ -305,16 +308,28 @@ export function registerBenchmarkCommand(program: Command): void {
                     compareModels?: boolean;
                     duration?: string;
                     sampleCount?: string;
-                    sampleType?: string;
+                    sampleType?: string | boolean;
                 }
             ) => {
+                const sampleType = await pickEnumFlag({
+                    tool: toolCommand("indexer", "benchmark"),
+                    subcommand: ["benchmark"],
+                    flag: "--sample-type",
+                    given: opts.sampleType,
+                    values: SAMPLE_TYPES,
+                    fallback: "mail",
+                });
+                if (!sampleType) {
+                    return;
+                }
+
                 if (opts.compareModels) {
-                    await runCompareModels(opts);
+                    await runCompareModels({ ...opts, sampleType });
                     return;
                 }
 
                 if (opts.compareProviders) {
-                    await runCompareProviders(opts);
+                    await runCompareProviders({ ...opts, sampleType });
                     return;
                 }
 
@@ -333,12 +348,12 @@ export function registerBenchmarkCommand(program: Command): void {
 async function runCompareProviders(opts: {
     duration?: string;
     sampleCount?: string;
-    sampleType?: string;
+    sampleType?: SampleType;
     output?: string;
 }): Promise<void> {
     const durationSec = Number.parseInt(opts.duration ?? "30", 10);
     const sampleCount = Number.parseInt(opts.sampleCount ?? "500", 10);
-    const sampleType = (opts.sampleType ?? "mail") as SampleType;
+    const sampleType = opts.sampleType ?? "mail";
 
     p.intro(pc.bgCyan(pc.white(" benchmark --compare-providers ")));
 
@@ -464,13 +479,13 @@ async function runCompareModels(opts: {
     provider?: string;
     duration?: string;
     sampleCount?: string;
-    sampleType?: string;
+    sampleType?: SampleType;
     output?: string;
 }): Promise<void> {
     const provider = opts.provider ?? "ollama";
     const durationSec = Number.parseInt(opts.duration ?? "30", 10);
     const sampleCount = Number.parseInt(opts.sampleCount ?? "500", 10);
-    const sampleType = (opts.sampleType ?? "mail") as SampleType;
+    const sampleType = opts.sampleType ?? "mail";
 
     p.intro(pc.bgCyan(pc.white(` benchmark --compare-models (${provider}) `)));
 

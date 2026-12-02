@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { maintainObjectStore, summaryLine } from "@genesiscz/utils/agents/objects/maintain";
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import {
     type DailyPassReport,
@@ -26,7 +27,7 @@ interface LedgerOptions {
     path?: string;
     since?: string;
     until?: string;
-    preset?: string;
+    preset?: string | boolean;
     op?: string;
     caller?: string;
     minSize?: string;
@@ -34,10 +35,21 @@ interface LedgerOptions {
     json?: boolean;
 }
 
-function runLedger(options: LedgerOptions): void {
+async function runLedger(options: LedgerOptions): Promise<void> {
     if (options.op && !(OPS as readonly string[]).includes(options.op)) {
         out.printlnErr(suggestEnumFlag(toolCommand("compress"), "--op", OPS, { subcommand: ["ledger"] }));
         process.exitCode = 1;
+        return;
+    }
+
+    const preset = await pickEnumFlag({
+        tool: toolCommand("compress", "ledger"),
+        subcommand: ["ledger"],
+        flag: "--preset",
+        given: options.preset,
+        values: PRESET_NAMES,
+    });
+    if (preset === null) {
         return;
     }
 
@@ -54,7 +66,7 @@ function runLedger(options: LedgerOptions): void {
         path: options.path,
         since,
         until,
-        preset: options.preset,
+        preset,
         op: options.op as LedgerOp | undefined,
         caller: options.caller,
         minBytes: options.minSize ? Number(options.minSize) : undefined,
@@ -266,7 +278,7 @@ export function registerLedgerCommands(program: Command): void {
         .option("--path <text>", "source or target path contains this")
         .option("--since <when>", "on or after (a date, ISO time or HH:MM)")
         .option("--until <when>", "on or before")
-        .option("--preset <name>", `one of: ${PRESET_NAMES.join(", ")}`)
+        .option("--preset [name]", `one of: ${PRESET_NAMES.join(", ")}`)
         .option("--op [op]", `one of: ${OPS.join(", ")}`)
         .option("--caller <name>", "cli, logs, ai-proxy-transcripts, codex-migrate-home, app-retired")
         .option("--min-size <bytes>", "source at least this many bytes")

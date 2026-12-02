@@ -1,6 +1,13 @@
 import { runConfigDetect, runConfigInit, runConfigSet, runConfigShow } from "@app/ai-proxy/commands/config";
 import { runConfigMenu, runSetupCloudflaredTunnel } from "@app/ai-proxy/commands/config-wizard";
+import type { CursorTranslationMode, PublicExposureMode } from "@app/ai-proxy/lib/types";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { Command } from "commander";
+
+const TRANSLATE_MODES: readonly CursorTranslationMode[] = ["auto", "on", "off"];
+const EXPOSURE_MODES: readonly PublicExposureMode[] = ["none", "cloudflared", "tailscale", "custom"];
+const BOOLEAN_WORDS = ["true", "false"] as const;
 
 export function register(program: Command): void {
     const configCmd = program
@@ -44,29 +51,59 @@ export function register(program: Command): void {
         .description("Update config values")
         .option("--port <number>", "Listen port", (value) => Number.parseInt(value, 10))
         .option("--proxy-key <key>", "Proxy API key")
-        .option("--translate <mode>", "Cursor translation mode")
+        .option("--translate [mode]", "Cursor translation mode: auto|on|off")
         .option("--thinking <mode>", "Thinking presentation: raw|cursor|folded")
         .option("--public-hostname <host>", "Public hostname for Cursor, e.g. proxy.example.dev")
         .option("--public-base-path <path>", "URL prefix on hostname, e.g. /ai")
-        .option("--exposure-mode <mode>", "none|cloudflared|tailscale|custom")
+        .option("--exposure-mode [mode]", "none|cloudflared|tailscale|custom")
         .option("--public-base-url <url>", "Custom Cursor base URL (…/v1) when mode=custom")
         .option("--tunnel-name <name>", "cloudflared tunnel name")
         .option("--cloudflared-config <path>", "Path to cloudflared config.yml")
-        .option("--cloudflared-auto-start <bool>", "Start tunnel on up (true|false)")
+        .option("--cloudflared-auto-start [bool]", "Start tunnel on up (true|false)")
         .action(async (options) => {
+            const enumFlag = { tool: toolCommand("ai-proxy", "config", "set"), subcommand: ["config", "set"] };
+            const translate = await pickEnumFlag({
+                ...enumFlag,
+                flag: "--translate",
+                given: options.translate,
+                values: TRANSLATE_MODES,
+            });
+            if (translate === null) {
+                return;
+            }
+
+            const exposureMode = await pickEnumFlag({
+                ...enumFlag,
+                flag: "--exposure-mode",
+                given: options.exposureMode,
+                values: EXPOSURE_MODES,
+            });
+            if (exposureMode === null) {
+                return;
+            }
+
+            const autoStart = await pickEnumFlag({
+                ...enumFlag,
+                flag: "--cloudflared-auto-start",
+                given: options.cloudflaredAutoStart,
+                values: BOOLEAN_WORDS,
+            });
+            if (autoStart === null) {
+                return;
+            }
+
             await runConfigSet({
                 port: options.port,
                 proxyKey: options.proxyKey,
-                translate: options.translate,
+                translate,
                 thinking: options.thinking,
                 publicHostname: options.publicHostname,
                 publicBasePath: options.publicBasePath,
-                exposureMode: options.exposureMode,
+                exposureMode,
                 publicBaseUrl: options.publicBaseUrl,
                 tunnelName: options.tunnelName,
                 cloudflaredConfigPath: options.cloudflaredConfig,
-                cloudflaredAutoStart:
-                    options.cloudflaredAutoStart === undefined ? undefined : options.cloudflaredAutoStart === "true",
+                cloudflaredAutoStart: autoStart === undefined ? undefined : autoStart === "true",
             });
         });
 }

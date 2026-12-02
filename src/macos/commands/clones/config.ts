@@ -9,7 +9,9 @@ import {
     setNodeModules,
 } from "@app/macos/lib/clones/store";
 import { isInteractive, parseVariadic } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { printLn } from "@genesiscz/utils/cli/stdout";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -17,6 +19,7 @@ import { Command } from "commander";
 import pc from "picocolors";
 
 const log = logger.child({ component: "clones:config-cmd" });
+const ON_OFF = ["on", "off"] as const;
 
 function collect(value: string, previous: string[]): string[] {
     return [...previous, value];
@@ -27,7 +30,7 @@ interface ConfigOpts {
     removeDir: string[];
     list?: boolean;
     setMinReal?: string;
-    nodeModules?: string;
+    nodeModules?: string | boolean;
 }
 
 function validateExisting(paths: string[]): string[] {
@@ -62,7 +65,7 @@ export function createConfigCommand(): Command {
         .option("--remove-dir <paths>", "Remove watched dir(s) (repeatable / comma list)", collect, [])
         .option("--list", "Print the current config as JSON", false)
         .option("--set-min-real <size>", `Default min-real threshold (${BYTE_SIZE_FORMS})`)
-        .option("--node-modules <on|off>", "Default node_modules focus mode")
+        .option("--node-modules [mode]", "Default node_modules focus mode: on|off")
         .action(async (opts: ConfigOpts) => {
             const adds = parseVariadic(opts.addDir);
             const removes = parseVariadic(opts.removeDir);
@@ -89,6 +92,17 @@ export function createConfigCommand(): Command {
                     }
                 }
 
+                const nodeModules = await pickEnumFlag({
+                    tool: toolCommand("macos", "clones", "config"),
+                    subcommand: ["clones", "config"],
+                    flag: "--node-modules",
+                    given: opts.nodeModules,
+                    values: ON_OFF,
+                });
+                if (nodeModules === null) {
+                    return;
+                }
+
                 if (adds.length > 0) {
                     const valid = validateExisting(adds);
                     if (valid.length > 0) {
@@ -104,8 +118,8 @@ export function createConfigCommand(): Command {
                     await setMinReal(minReal);
                 }
 
-                if (opts.nodeModules !== undefined) {
-                    await setNodeModules(opts.nodeModules === "on" || opts.nodeModules === "true");
+                if (nodeModules !== undefined) {
+                    await setNodeModules(nodeModules === "on");
                 }
 
                 await printLn(SafeJSON.stringify(await loadClonesConfig(), null, 2));

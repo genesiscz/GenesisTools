@@ -20,6 +20,7 @@ import {
 import type { AIProviderType } from "@genesiscz/utils/ai/types.ts";
 import { audioProcessor } from "@genesiscz/utils/ask/audio/AudioProcessor.ts";
 import { runTool } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli/executor.ts";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode.ts";
 import { createQuietSpinner } from "@genesiscz/utils/cli/quiet-spinner.ts";
@@ -364,7 +365,7 @@ const program = new Command()
     .name("transcribe")
     .description("Transcribe a local audio file, or a YouTube, X, or direct media URL")
     .argument("[file]", "Audio file, or a YouTube / X / direct media URL")
-    .option("--provider <provider>", "AI provider (local-hf, cloud, openai, groq, openrouter, xai)")
+    .option("--provider [provider]", "AI provider (local-hf, cloud, openai, groq, openrouter, xai)")
     .option("--force-transcribe", "YouTube only: skip captions and transcribe the audio")
     .option(
         "--price-only",
@@ -388,14 +389,27 @@ const program = new Command()
         "after",
         `\nExamples:\n  $ ${toolCommand("transcribe")} meeting.m4a\n  $ ${toolCommand("transcribe")} https://youtu.be/dQw4w9WgXcQ\n  $ ${toolCommand("transcribe")} https://x.com/user/status/123 --provider deepgram\n  $ ${toolCommand("transcribe")} https://cdn.example.com/talk.mp4\n`
     )
-    .action(async (file: string | undefined, opts: TranscribeFlags) => {
-        if (!file) {
-            await interactiveMode();
-            return;
-        }
+    .action(
+        async (file: string | undefined, opts: Omit<TranscribeFlags, "provider"> & { provider?: string | boolean }) => {
+            if (!file) {
+                await interactiveMode();
+                return;
+            }
 
-        await transcribeInput(file, opts);
-    });
+            const provider = await pickEnumFlag({
+                tool: toolCommand("transcribe"),
+                subcommand: [],
+                flag: "--provider",
+                given: opts.provider,
+                values: transcribeProviderTypes(),
+            });
+            if (provider === null) {
+                return;
+            }
+
+            await transcribeInput(file, { ...opts, provider });
+        }
+    );
 
 /** Providers that run on this Mac and need no account: their own availability check reads no AI config. */
 async function printPrice(file: string, classified: ClassifiedSource, opts: TranscribeFlags): Promise<void> {
@@ -604,6 +618,13 @@ async function ensureProviderResolved(opts: TranscribeFlags): Promise<string | u
     out.error(pc.dim(`Set a default once: ${toolCommand("ai config default set transcribe <provider or model ref>")}`));
     out.error(pc.dim(suggestCommand("tools transcribe", { add: ["--provider", `<${choices}>`] })));
     process.exit(1);
+}
+
+/** Every provider type that can transcribe, available on this Mac or not: the values `--provider` accepts. */
+function transcribeProviderTypes(): AIProviderType[] {
+    return getAllProviders()
+        .filter((provider) => provider.supports("transcribe"))
+        .map((provider) => provider.type);
 }
 
 async function listAvailableTranscribeProviders(): Promise<string[]> {

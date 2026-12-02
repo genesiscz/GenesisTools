@@ -24,6 +24,8 @@ import {
 import { reasUiApp } from "@app/Internal/commands/reas/lib/ui-app";
 import type { AnalysisFilters, FullAnalysis, TargetProperty } from "@app/Internal/commands/reas/types";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -31,6 +33,26 @@ import { stripAnsi } from "@genesiscz/utils/string";
 import { formatTable } from "@genesiscz/utils/table";
 import { Command } from "commander";
 import pc from "picocolors";
+
+const CONSTRUCTION_TYPES = ["panel", "brick", "house"] as const;
+const LISTING_TYPES = ["sale", "rental", "sold"] as const;
+
+/**
+ * The --type a reas subcommand was given. reas declares --type too, so commander hands the value to reas and the
+ * subcommand saw nothing (listings and history never filtered) or its default (compare and snapshots used brick).
+ */
+function subcommandType(opts: { type?: string | boolean }, command: Command): string | boolean | undefined {
+    const parentType: unknown = command.parent?.getOptionValue("type");
+    return typeof parentType === "string" || typeof parentType === "boolean" ? parentType : opts.type;
+}
+
+interface ListingsFlags {
+    district?: string;
+    type?: string | boolean;
+    source?: string;
+    limit: string;
+    page: string;
+}
 
 interface ReasOptions {
     district?: string;
@@ -457,7 +479,7 @@ export function registerReasCommand(program: Command): void {
         .description("Real estate investment analyzer (reas.cz + sreality + MF cenová mapa)")
         .option("--district <name>", "District name (e.g. 'Hradec Králové')")
         .option("--address <query>", "Resolve district from address via Sreality suggest")
-        .option("--type <type>", "Property type: panel, brick, house")
+        .option("--type [type]", "Property type: panel, brick, house")
         .option("--disposition <disp>", "Disposition (e.g. 3+1, 3+kk, 2+1)")
         .option("--periods <periods>", "Comma-separated periods (e.g. 2024,2025)")
         .option("--price <czk>", "Target property asking price in CZK")
@@ -477,8 +499,19 @@ export function registerReasCommand(program: Command): void {
         .option("--port <port>", "Server port (default: 3456)", parseInt)
         .option("--dashboard", "Launch React dashboard")
         .option("--dashboard-port <port>", "Dashboard port", "3072")
-        .action(async (opts: ReasOptions) => {
-            await runReasAnalysis(opts);
+        .action(async (opts: Omit<ReasOptions, "type"> & { type?: string | boolean }) => {
+            const type = await pickEnumFlag({
+                tool: toolCommand("internal", "reas"),
+                subcommand: ["reas"],
+                flag: "--type",
+                given: opts.type,
+                values: CONSTRUCTION_TYPES,
+            });
+            if (type === null) {
+                return;
+            }
+
+            await runReasAnalysis({ ...opts, type });
         });
 
     reas.addCommand(reasUiApp.commanderCommand);
@@ -487,11 +520,22 @@ export function registerReasCommand(program: Command): void {
     reas.command("listings")
         .description("Browse stored listings from the database")
         .option("--district <name>", "Filter by district name")
-        .option("--type <type>", "Listing type: sale, rental, sold")
+        .option("--type [type]", "Listing type: sale, rental, sold")
         .option("--source <name>", "Filter by data source")
         .option("--limit <n>", "Number of rows to show", "20")
         .option("--page <n>", "Page number (1-based)", "1")
-        .action(async (opts: { district?: string; type?: string; source?: string; limit: string; page: string }) => {
+        .action(async (opts: ListingsFlags, command: Command) => {
+            const type = await pickEnumFlag({
+                tool: toolCommand("internal", "reas", "listings"),
+                subcommand: ["reas", "listings"],
+                flag: "--type",
+                given: subcommandType(opts, command),
+                values: LISTING_TYPES,
+            });
+            if (type === null) {
+                return;
+            }
+
             const { reasDatabase } = await import("@app/Internal/commands/reas/lib/store");
 
             const limit = Number(opts.limit);
@@ -500,7 +544,7 @@ export function registerReasCommand(program: Command): void {
 
             const listings = reasDatabase.getListings({
                 district: opts.district,
-                type: opts.type as "sale" | "rental" | "sold" | undefined,
+                type,
                 source: opts.source,
                 limit,
                 offset,
@@ -583,16 +627,27 @@ export function registerReasCommand(program: Command): void {
     reas.command("history")
         .description("Show past analysis runs from the database")
         .option("--district <name>", "Filter by district name")
-        .option("--type <construction>", "Filter by construction type (panel, brick, house)")
+        .option("--type [construction]", "Filter by construction type (panel, brick, house)")
         .option("--limit <n>", "Number of rows", "20")
-        .action(async (opts: { district?: string; type?: string; limit: string }) => {
+        .action(async (opts: { district?: string; type?: string | boolean; limit: string }, command: Command) => {
+            const type = await pickEnumFlag({
+                tool: toolCommand("internal", "reas", "history"),
+                subcommand: ["reas", "history"],
+                flag: "--type",
+                given: subcommandType(opts, command),
+                values: CONSTRUCTION_TYPES,
+            });
+            if (type === null) {
+                return;
+            }
+
             const { reasDatabase } = await import("@app/Internal/commands/reas/lib/store");
 
             const limit = Number(opts.limit);
             let rows = reasDatabase.getHistory({ district: opts.district, limit });
 
-            if (opts.type) {
-                rows = rows.filter((r) => r.construction_type === opts.type);
+            if (type) {
+                rows = rows.filter((r) => r.construction_type === type);
             }
 
             if (rows.length === 0) {
@@ -677,12 +732,28 @@ export function registerReasCommand(program: Command): void {
     // ---- Subcommand: compare ----
     reas.command("compare <districts...>")
         .description("Compare multiple districts side by side")
-        .option("--type <construction>", "Construction type (panel, brick, house)", "brick")
+        .option("--type [construction]", "Construction type (panel, brick, house)", "brick")
         .option("--disposition <disp>", "Disposition filter (e.g. 3+1)")
         .option("--price <czk>", "Target price in CZK", "5000000")
         .option("--area <m2>", "Target area in m²", "80")
         .action(
-            async (districts: string[], opts: { type: string; disposition?: string; price: string; area: string }) => {
+            async (
+                districts: string[],
+                opts: { type: string | boolean; disposition?: string; price: string; area: string },
+                command: Command
+            ) => {
+                const type = await pickEnumFlag({
+                    tool: toolCommand("internal", "reas", "compare"),
+                    subcommand: ["reas", "compare"],
+                    flag: "--type",
+                    given: subcommandType(opts, command),
+                    values: CONSTRUCTION_TYPES,
+                    fallback: "brick",
+                });
+                if (!type) {
+                    return;
+                }
+
                 const { compareDistricts } = await import(
                     "@app/Internal/commands/reas/lib/district-comparison-service"
                 );
@@ -692,7 +763,7 @@ export function registerReasCommand(program: Command): void {
 
                 const results = await compareDistricts({
                     districts,
-                    constructionType: opts.type,
+                    constructionType: type,
                     disposition: opts.disposition,
                     price: Number(opts.price),
                     area: Number(opts.area),
@@ -718,7 +789,7 @@ export function registerReasCommand(program: Command): void {
                 const table = formatTable(rows, headers, { alignRight: [1, 2, 3, 4, 5] });
 
                 out.println(
-                    `\n${pc.cyan(pc.bold("District comparison"))} — ${opts.type}, ${formatCzk(Number(opts.price))} CZK, ${opts.area} m²\n`
+                    `\n${pc.cyan(pc.bold("District comparison"))} — ${type}, ${formatCzk(Number(opts.price))} CZK, ${opts.area} m²\n`
                 );
                 out.println(table);
                 out.println();
@@ -865,18 +936,33 @@ export function registerReasCommand(program: Command): void {
     reas.command("snapshots")
         .description("Show historical district price snapshots")
         .requiredOption("--district <name>", "District name (required)")
-        .option("--type <construction>", "Construction type (panel, brick, house)", "brick")
+        .option("--type [construction]", "Construction type (panel, brick, house)", "brick")
         .option("--disposition <disp>", "Disposition filter")
         .option("--days <n>", "Lookback window in days", "365")
         .option("--resolution <r>", "daily or monthly", "monthly")
         .action(
-            async (opts: {
-                district: string;
-                type: string;
-                disposition?: string;
-                days: string;
-                resolution: string;
-            }) => {
+            async (
+                opts: {
+                    district: string;
+                    type: string | boolean;
+                    disposition?: string;
+                    days: string;
+                    resolution: string;
+                },
+                command: Command
+            ) => {
+                const type = await pickEnumFlag({
+                    tool: toolCommand("internal", "reas", "snapshots"),
+                    subcommand: ["reas", "snapshots"],
+                    flag: "--type",
+                    given: subcommandType(opts, command),
+                    values: CONSTRUCTION_TYPES,
+                    fallback: "brick",
+                });
+                if (!type) {
+                    return;
+                }
+
                 const { reasDatabase } = await import("@app/Internal/commands/reas/lib/store");
                 const { collapseDistrictSnapshots } = await import("@app/Internal/commands/reas/lib/district-snapshot");
 
@@ -887,12 +973,7 @@ export function registerReasCommand(program: Command): void {
                     return;
                 }
 
-                const rows = reasDatabase.getDistrictHistory(
-                    opts.district,
-                    opts.type,
-                    Number(opts.days),
-                    opts.disposition
-                );
+                const rows = reasDatabase.getDistrictHistory(opts.district, type, Number(opts.days), opts.disposition);
                 const snapshots = collapseDistrictSnapshots({
                     rows,
                     resolution,
@@ -916,7 +997,7 @@ export function registerReasCommand(program: Command): void {
                 const headers = ["Date", "Median CZK/m²", "Trend", "YoY%", "Gross Yield%", "Net Yield%", "Count"];
 
                 out.println(
-                    `\n${pc.cyan(pc.bold(`District snapshots — ${opts.district} (${opts.type})`))} — ${snapshots.length} entries (${opts.resolution})\n`
+                    `\n${pc.cyan(pc.bold(`District snapshots — ${opts.district} (${type})`))} — ${snapshots.length} entries (${opts.resolution})\n`
                 );
                 out.println(formatTable(tableRows, headers, { alignRight: [1, 3, 4, 5, 6] }));
                 out.println();

@@ -7,6 +7,7 @@ import { TodoStore } from "@app/todo/lib/store";
 import { buildSyncReport, type SyncReport, type SyncTarget, syncTodoAndPair } from "@app/todo/lib/sync";
 import type { OutputFormat, TodoPriority } from "@app/todo/lib/types";
 import { isInteractive, parseVariadic, suggestCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -53,7 +54,7 @@ export function createAddCommand(): Command {
         .description("Add a new todo")
         .argument("[title]", "Todo title")
         .option("-d, --description <text>", "Description text")
-        .option("-p, --priority <priority>", "Priority: critical|high|medium|low")
+        .option("-p, --priority [priority]", "Priority: critical|high|medium|low")
         .option("-t, --tag <tags>", "Comma-separated tags")
         .option("-r, --reminder <time>", "Alert time on the event (repeatable)", collect, [])
         .option("--at <datetime>", "Event START time (ISO datetime, '2026-04-02 10:00', or relative like '3h')")
@@ -75,7 +76,18 @@ export function createAddCommand(): Command {
         .addHelpText("after", TIMING_HELP)
         .action(async (titleArg, opts) => {
             let title: string | undefined = titleArg;
-            let priority: TodoPriority | undefined = opts.priority;
+            const givenPriority = await pickEnumFlag({
+                tool: toolCommand("todo", "add"),
+                subcommand: ["add"],
+                flag: "--priority",
+                given: opts.priority,
+                values: PRIORITIES,
+            });
+            if (givenPriority === null) {
+                return;
+            }
+
+            let priority: TodoPriority | undefined = givenPriority;
             let tags: string[] | undefined = opts.tag ? parseVariadic(opts.tag) : undefined;
             let description: string | undefined = opts.description;
 

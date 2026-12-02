@@ -1,4 +1,5 @@
 import { runTool, suggestCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger, out } from "@genesiscz/utils/logger";
 import { Command } from "commander";
@@ -121,14 +122,30 @@ interface MineCliOptions {
     model?: string;
     effort?: string;
     hedgeAfter?: string;
-    backend?: string;
+    backend?: string | boolean;
     ccProfile?: string;
     session?: string[];
     sessionConcurrency?: string;
     json?: boolean;
 }
 
-function toMineOptions(options: MineCliOptions, dry: boolean): MineOptions {
+const MINE_BACKENDS = ["ai-proxy", "grok", "claude-code"] as const;
+
+/** The mine options, or null when `--backend` was refused (a typo used to reach the runner). */
+async function toMineOptions(options: MineCliOptions, dry: boolean): Promise<MineOptions | null> {
+    const subcommand = dry ? "pre-mine" : "mine";
+    const backend = await pickEnumFlag({
+        tool: toolCommand("learn-from-fable", subcommand),
+        subcommand: [subcommand],
+        flag: "--backend",
+        given: options.backend,
+        values: MINE_BACKENDS,
+        fallback: "ai-proxy",
+    });
+    if (!backend) {
+        return null;
+    }
+
     return {
         limit: Number(options.limit),
         minSize: Number(options.minSize),
@@ -137,7 +154,7 @@ function toMineOptions(options: MineCliOptions, dry: boolean): MineOptions {
         model: options.model,
         effort: options.effort as MineOptions["effort"],
         hedgeAfterMs: Math.round(Number(options.hedgeAfter ?? 0) * 1000),
-        backend: options.backend as MineOptions["backend"],
+        backend,
         ccProfile: options.ccProfile,
         sessions: options.session?.length ? options.session : undefined,
         sessionConcurrency: Number(options.sessionConcurrency ?? 3),
@@ -153,7 +170,7 @@ function addMineFlags(cmd: ReturnType<Command["command"]>): ReturnType<Command["
         .option("--max-windows <n>", "Extractor windows sampled per session (even spread)", "6")
         .option("--max-per-session <n>", "Episode cap per session", "4")
         .option("--model <id>", "Model id (default: config models.mine)")
-        .option("--backend <name>", "Runner backend: ai-proxy | grok | claude-code", "ai-proxy")
+        .option("--backend [name]", "Runner backend: ai-proxy | grok | claude-code", "ai-proxy")
         .option("--cc-profile <name>", `claude-code backend: ${toolCommand("cc")} run profile`)
         .option("--session <path...>", "Explicit session file(s), overrides selection")
         .option("--session-concurrency <n>", "Sessions mined at once (each fans out its own windows)", "3")
@@ -170,7 +187,12 @@ addMineFlags(
         return;
     }
 
-    await mineCommand(config, toMineOptions(options, false));
+    const mineOptions = await toMineOptions(options, false);
+    if (!mineOptions) {
+        return;
+    }
+
+    await mineCommand(config, mineOptions);
 });
 
 addMineFlags(
@@ -181,7 +203,12 @@ addMineFlags(
         return;
     }
 
-    await mineCommand(config, toMineOptions(options, true));
+    const mineOptions = await toMineOptions(options, true);
+    if (!mineOptions) {
+        return;
+    }
+
+    await mineCommand(config, mineOptions);
 });
 
 program

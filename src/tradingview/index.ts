@@ -1,4 +1,5 @@
 import { runTool } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { Command } from "commander";
 import { runAlerts } from "./commands/alerts";
@@ -7,6 +8,8 @@ import { type IndicatorOpts, runIndicator } from "./commands/indicator";
 import { type IndicatorsOpts, runIndicators } from "./commands/indicators";
 import { runQuotes } from "./commands/quotes";
 import { runScan, type ScanOpts } from "./commands/scan";
+
+const INDICATOR_FILTERS = ["standard", "saved", "favorites"] as const;
 
 const program = new Command();
 
@@ -67,9 +70,23 @@ program
     .command("indicators")
     .description("Search/list the indicator library")
     .argument("[query]", "Case-insensitive substring filter")
-    .option("--filter <kind>", "standard | saved | favorites", "standard")
+    .option("--filter [kind]", "standard | saved | favorites", "standard")
     .option("--cookie <cookie>", "TradingView session cookie string")
-    .action((query: string | undefined, opts: IndicatorsOpts) => runIndicators(query, opts));
+    .action(async (query: string | undefined, opts: Omit<IndicatorsOpts, "filter"> & { filter?: string | boolean }) => {
+        const filter = await pickEnumFlag({
+            tool: toolCommand("tradingview", "indicators"),
+            subcommand: ["indicators"],
+            flag: "--filter",
+            given: opts.filter,
+            values: INDICATOR_FILTERS,
+            fallback: "standard",
+        });
+        if (!filter) {
+            return;
+        }
+
+        await runIndicators(query, { ...opts, filter });
+    });
 
 program
     .command("scan")

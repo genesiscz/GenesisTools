@@ -6,6 +6,7 @@ import { timelyAccountCacheKey } from "@app/timely/utils/account-cache";
 import { readStoredCookie } from "@app/timely/utils/cookie";
 import { formatDuration, getDatesInMonth, getMonthDateRange } from "@app/timely/utils/date";
 import { generateReportMarkdown } from "@app/timely/utils/entry-processor";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
@@ -19,14 +20,28 @@ export function registerExportMonthCommand(program: Command, storage: Storage, s
         .command("export-month")
         .description("Export all entries for a month")
         .argument("<month>", "Month in YYYY-MM format")
-        .option("-f, --format <format>", "Output format: json, csv, raw, table, summary, detailed-summary", "table")
+        .option("-f, --format [format]", "Output format: json, csv, raw, table, summary, detailed-summary", "table")
         .option("-a, --account <id>", "Override account ID")
         .option("-s, --silent", "Suppress console output (only show file path)")
         .option("-q, --quiet", "Alias for --silent")
         .action(async (month, options) => {
-            await exportMonthAction(storage, service, month, options);
+            const format = await pickEnumFlag({
+                tool: toolCommand("timely", "export-month"),
+                subcommand: ["export-month"],
+                flag: "--format",
+                given: options.format,
+                values: EXPORT_FORMATS,
+                fallback: "table",
+            });
+            if (!format) {
+                return;
+            }
+
+            await exportMonthAction(storage, service, month, { ...options, format });
         });
 }
+
+const EXPORT_FORMATS = ["json", "csv", "raw", "table", "summary", "detailed-summary"] as const;
 
 interface ExportMonthOptions {
     format?: string;

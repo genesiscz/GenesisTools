@@ -5,6 +5,7 @@ import { basename, resolve } from "node:path";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 
 import { suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { journalCoverageWarning } from "@genesiscz/utils/cmux/journal-coverage";
@@ -297,6 +298,17 @@ async function runSessionClose(query: string, options: CloseFlags): Promise<void
     await out.flush();
 }
 
+/** `--agent`: one of SESSION_AGENT_IDS, undefined when absent, null when refused (a typo used to list nothing). */
+function agentFlag(given: string | boolean | undefined, subcommand: string) {
+    return pickEnumFlag({
+        tool: toolCommand("cmux", "agents", subcommand),
+        subcommand: ["agents", subcommand],
+        flag: "--agent",
+        given,
+        values: SESSION_AGENT_IDS,
+    });
+}
+
 async function runSessionList(options: { agent?: string; all?: boolean; json?: boolean }): Promise<void> {
     const wanted = (agent: string) => !options.agent || agent === options.agent;
     const inventory = await sessionInventory({ readScreen: false });
@@ -486,20 +498,30 @@ export function registerAgentsCommand(program: Command): void {
     agents
         .command("list")
         .description("Sessions agents new opened that are not closed yet; --all adds every other agent session in cmux")
-        .option("--agent <id>", `Only this agent: ${SESSION_AGENT_IDS.join(", ")}`)
+        .option("--agent [id]", `Only this agent: ${SESSION_AGENT_IDS.join(", ")}`)
         .option("--all", "Also list agent sessions agents new did not open (close can adopt them)")
         .option("--json", "Print the records as JSON")
-        .action(async (options: { agent?: string; all?: boolean; json?: boolean }) => {
-            await guarded(() => runSessionList(options));
+        .action(async (options: { agent?: string | boolean; all?: boolean; json?: boolean }) => {
+            const agent = await agentFlag(options.agent, "list");
+            if (agent === null) {
+                return;
+            }
+
+            await guarded(() => runSessionList({ ...options, agent }));
         });
 
     agents
         .command("status")
         .description("One table of agent titles, current states, last activity and last assistant messages")
-        .option("--agent <id>", `Only this agent: ${SESSION_AGENT_IDS.join(", ")}`)
+        .option("--agent [id]", `Only this agent: ${SESSION_AGENT_IDS.join(", ")}`)
         .option("--json", "Print the enriched sessions as JSON")
-        .action(async (options: { agent?: string; json?: boolean }) => {
-            await guarded(() => runSessionStatus(options));
+        .action(async (options: { agent?: string | boolean; json?: boolean }) => {
+            const agent = await agentFlag(options.agent, "status");
+            if (agent === null) {
+                return;
+            }
+
+            await guarded(() => runSessionStatus({ ...options, agent }));
         });
 
     addCloseOptions(

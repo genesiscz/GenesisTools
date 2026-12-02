@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { isVerbose, runTool } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { expandTilde as resolvePathWithTilde } from "@genesiscz/utils/paths";
@@ -180,7 +182,7 @@ const program = new Command()
     .option("-f, --filter <pattern>", "Glob pattern to filter files", "**/*.d.ts")
     .option("-?, --help-full", "Show this help message")
     .option("-o, --output <file>", "Output file path")
-    .option("-F, --format <format>", "Output format: terminal, unified, html, json, side-by-side", "terminal")
+    .option("-F, --format [format]", "Output format: terminal, unified, html, json, side-by-side", "terminal")
     .option("-e, --exclude <pattern>", "Glob pattern to exclude files")
     .option("-p, --patch <file>", "Generate patch file")
     .option("-c, --config <path>", "Path to config file")
@@ -238,6 +240,21 @@ const config = {
     helpFull: options.helpFull,
     _: [packageName, version1, version2],
 };
+
+const DIFF_FORMATS = ["terminal", "unified", "patch", "html", "json", "side-by-side"] as const;
+const format = await pickEnumFlag({
+    tool: toolCommand("npm-package-diff"),
+    subcommand: [],
+    flag: "--format",
+    given: config.format,
+    values: DIFF_FORMATS,
+    fallback: "terminal",
+});
+if (!format) {
+    process.exit(1);
+}
+
+config.format = format;
 
 if (config.helpFull) {
     const helpText = `

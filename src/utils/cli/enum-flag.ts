@@ -3,23 +3,32 @@ import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 
-/**
- * An enumerated flag declared `--flag [value]`: absent → the default; bare in a
- * TTY → a picker; bare elsewhere, or an unknown value → the possible values and
- * a filled-in command line, exit 1 (CLAUDE.md "Enumerated flags").
- */
-export async function pickEnumFlag<T extends string>(input: {
+interface EnumFlagInput<T extends string> {
     tool: string;
     subcommand: string[];
     flag: string;
     given: string | boolean | undefined;
     values: readonly T[];
-    fallback: T;
-    accepts: (value: string) => value is T;
-}): Promise<T | null> {
-    const { flag, given, values, fallback, accepts } = input;
+    /** A narrower check than membership in `values`; membership when omitted. */
+    accepts?: (value: string) => value is T;
+}
+
+/**
+ * An enumerated flag declared `--flag [value]`: absent → the default (undefined when there is
+ * none); bare in a TTY → a picker; bare elsewhere, or an unknown value → the possible values and
+ * a filled-in command line, exit 1 (CLAUDE.md "Enumerated flags"). Null means stop.
+ */
+export async function pickEnumFlag<T extends string>(input: EnumFlagInput<T> & { fallback: T }): Promise<T | null>;
+export async function pickEnumFlag<T extends string>(
+    input: EnumFlagInput<T> & { fallback?: undefined }
+): Promise<T | undefined | null>;
+export async function pickEnumFlag<T extends string>(
+    input: EnumFlagInput<T> & { fallback?: T }
+): Promise<T | undefined | null> {
+    const { flag, given, values } = input;
+    const accepts = input.accepts ?? ((value: string): value is T => (values as readonly string[]).includes(value));
     if (given === undefined || given === false) {
-        return fallback;
+        return input.fallback;
     }
 
     if (typeof given === "string" && accepts(given)) {
@@ -27,13 +36,17 @@ export async function pickEnumFlag<T extends string>(input: {
     }
 
     if (given === true && isInteractive()) {
-        const picked = String(
-            await p.select({
-                message: `${flag} value`,
-                options: values.map((value) => ({ value, label: value })),
-            })
-        );
-        return accepts(picked) ? picked : null;
+        const picked = await p.select({
+            message: `${flag} value`,
+            options: values.map((value) => ({ value, label: value })),
+        });
+        if (p.isCancel(picked)) {
+            process.exitCode = 1;
+            return null;
+        }
+
+        const value = String(picked);
+        return accepts(value) ? value : null;
     }
 
     out.printlnErr(
