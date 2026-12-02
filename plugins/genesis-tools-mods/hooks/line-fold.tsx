@@ -70,6 +70,30 @@ export interface EditDiff {
 }
 
 /**
+ * The lines `editDiffOf` would count, read from the stored hunks without building the patch: the check a redraw runs
+ * before it pays for the whole diff. Undefined where `editDiffOf` is undefined.
+ */
+export function editDiffLineCount(tool: string, output: unknown): number | undefined {
+    if (!isRecord(output) || typeof output.filePath !== "string" || !Array.isArray(output.structuredPatch)) {
+        return undefined;
+    }
+
+    if ((tool === "Write" && output.type !== "update") || output.staged === true) {
+        return undefined;
+    }
+
+    let count = 0;
+
+    for (const hunk of output.structuredPatch.filter(isHunk)) {
+        for (const line of hunk.lines) {
+            count += line.startsWith("\\") ? 0 : line.split("\n").length;
+        }
+    }
+
+    return count;
+}
+
+/**
  * The diff of a Write over an existing file or of an Edit, from the stored result (`structuredPatch`). Undefined for a
  * new file (the engine folds it itself), a write held for review (drawn as a notice) and a result of another shape.
  */

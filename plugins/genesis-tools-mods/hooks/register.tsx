@@ -33,6 +33,7 @@ import {
 } from "./idle";
 import { inbox, inboxChip } from "./inbox";
 import {
+    editDiffLineCount,
     editDiffOf,
     foldedEdit,
     foldLabel,
@@ -1255,10 +1256,22 @@ export const register: Register = (on) => {
         "ui.render",
         { component: "ToolResult", surface: "terminal", props: { tool: ["Write", "Edit"] } },
         async ($, e, next) => {
-            const diff = e.props.isErrored || e.props.isExpanded ? undefined : editDiffOf(e.props.tool, e.props.output);
-            const limit = diff ? (await settingsOf(hostOf($))).diff.foldAfterLines : 0;
+            // The setting and a count from the stored hunks come first: a redraw with the fold off, or a diff under the
+            // limit, never builds the whole patch only to drop it.
+            if (e.props.isErrored || e.props.isExpanded) {
+                return next(e);
+            }
 
-            if (!diff || limit === 0 || diff.lines <= limit || (await isInScratchpad($, diff.path))) {
+            const limit = (await settingsOf(hostOf($))).diff.foldAfterLines;
+            const count = limit === 0 ? undefined : editDiffLineCount(e.props.tool, e.props.output);
+
+            if (count === undefined || count <= limit) {
+                return next(e);
+            }
+
+            const diff = editDiffOf(e.props.tool, e.props.output);
+
+            if (!diff || diff.lines <= limit || (await isInScratchpad($, diff.path))) {
                 return next(e);
             }
 
