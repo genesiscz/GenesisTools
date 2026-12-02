@@ -4,11 +4,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { copyFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { collectShareServerStatus, startShareServe } from "@app/dev-dashboard/commands/share-server";
+import {
+    collectShareServerStatus,
+    reportSetupFailure,
+    startShareServe,
+} from "@app/dev-dashboard/commands/share-server";
 import {
     commandShareConfig,
     configureShareServer,
     parseLegacyShareUnit,
+    ShareListenerNotReadyError,
     secureShareDirectory,
     waitForShareReady,
 } from "@app/dev-dashboard/commands/share-server-setup";
@@ -34,7 +39,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
 import { getBackend, setBackend } from "@genesiscz/utils/prompts/p/backend";
-import { HealthSchema, PUBLISH_API } from "@genesiscz/utils/publish/api";
+import { HealthSchema, PUBLISH_API, PUBLISH_SERVER_HEADER, PUBLISH_SERVER_ID } from "@genesiscz/utils/publish/api";
 import { clientAuditDir, readAudit } from "@genesiscz/utils/publish/audit";
 import { startPublishServer } from "@genesiscz/utils/publish/server";
 import { createSystemdInstaller } from "@genesiscz/utils/publish/service/systemd";
@@ -584,6 +589,93 @@ describe("published note snapshots", () => {
             await expect(waitForShareReady(config, { timeoutMs: 5 })).rejects.toThrow("did not become ready");
         } finally {
             fetcher.mockRestore();
+        }
+    });
+
+    async function closedPort(): Promise<number> {
+        const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+        const { port } = probe;
+        await probe.stop(true);
+        if (port === undefined) {
+            throw new Error("the probe listener has no port");
+        }
+
+        return port;
+    }
+
+    function coldSetup(port: number) {
+        return {
+            server: "desk",
+            yes: true,
+            publicOrigin: "https://share.example.com",
+            host: "127.0.0.1",
+            port,
+            dataDir: join(dir, "snapshots"),
+            stateDir: join(dir, "state"),
+            exposure: "reverse-proxy",
+            proxy: "apache",
+            service: "systemd",
+            serviceUser: "desk",
+            root: join(dir, "project"),
+            bun: "/usr/bin/bun",
+        } as const;
+    }
+
+    test("setup waits for a listener that opens after the service reports active", async () => {
+        const { calls, deps } = scratchSystemd();
+        const port = await closedPort();
+        await expect(fetch(`http://127.0.0.1:${port}`)).rejects.toThrow();
+        const opened: { listener?: ReturnType<typeof Bun.serve> } = {};
+        const opening = setTimeout(() => {
+            opened.listener = Bun.serve({
+                port,
+                hostname: "127.0.0.1",
+                fetch: () =>
+                    Response.json(
+                        { server: PUBLISH_SERVER_ID, api: 1, kinds: ["md", "artifact"] },
+                        { headers: { [PUBLISH_SERVER_HEADER]: PUBLISH_SERVER_ID } }
+                    ),
+            });
+        }, 300);
+        try {
+            const started = Date.now();
+            await configureShareServer(coldSetup(port), { ...deps, waitUntilReady: undefined });
+            expect(opened.listener).toBeDefined();
+            expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+            expect(calls.at(-1)).toEqual(["systemctl", "restart", "genesis-share-desk.service"]);
+        } finally {
+            clearTimeout(opening);
+            await opened.listener?.stop(true);
+        }
+    });
+
+    test("setup exits nonzero with the rerun command when the listener never opens", async () => {
+        const { deps } = scratchSystemd();
+        const opts = coldSetup(await closedPort());
+        const priorExitCode = process.exitCode;
+        const printed: string[] = [];
+        const error = spyOn(out, "error").mockImplementation((message: unknown) => {
+            printed.push(String(message));
+        });
+        const hint = spyOn(out, "printlnErr").mockImplementation((line: string) => {
+            printed.push(line);
+        });
+        try {
+            const started = Date.now();
+            const failure = await configureShareServer(opts, {
+                ...deps,
+                waitUntilReady: (server) => waitForShareReady(server, { timeoutMs: 400 }),
+            }).catch((err: unknown) => err);
+            expect(Date.now() - started).toBeLessThan(5000);
+            expect(failure).toBeInstanceOf(ShareListenerNotReadyError);
+            reportSetupFailure(failure, { server: opts.server, yes: true });
+            expect(process.exitCode).toBe(1);
+            expect(printed.join("\n")).toContain("did not become ready within 400 ms");
+            expect(printed.join("\n")).toContain("share-server setup --role server --server desk");
+        } finally {
+            process.exitCode = priorExitCode;
+            error.mockRestore();
+            hint.mockRestore();
         }
     });
 

@@ -15,6 +15,7 @@ import {
     shareConfigPath,
     updateShareConfigForHome,
 } from "@genesiscz/utils/genesis-tools/publish/store";
+import { shareServerSetupCommand } from "@genesiscz/utils/genesis-tools/tools/publish";
 import { logger, out } from "@genesiscz/utils/logger";
 import { PROJECT_ROOT } from "@genesiscz/utils/paths";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -381,11 +382,24 @@ async function setConfigOwner(directory: FileHandle, account: ServiceAccount): P
     }
 }
 
+export class ShareListenerNotReadyError extends Error {
+    constructor(
+        readonly origin: string,
+        readonly timeoutMs: number,
+        readonly suggestion: string
+    ) {
+        super(
+            `The publish listener at ${origin} did not become ready within ${timeoutMs} ms. The service is installed and may still be starting. Check its log, then run setup again.`
+        );
+    }
+}
+
 export async function waitForShareReady(
     server: ShareServerConfig,
     options: { timeoutMs?: number } = {}
 ): Promise<void> {
-    const deadline = Date.now() + (options.timeoutMs ?? 15_000);
+    const timeoutMs = options.timeoutMs ?? 15_000;
+    const deadline = Date.now() + timeoutMs;
     const bind = server.listen.host;
     const host = bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" || bind === "[::]" ? "::1" : bind;
     const url = new URL(PUBLISH_API.health, listenOrigin(host, server.listen.port));
@@ -412,7 +426,11 @@ export async function waitForShareReady(
         }
     }
 
-    throw new Error(`The publish listener at ${url.origin} did not become ready before its deadline.`);
+    throw new ShareListenerNotReadyError(
+        url.origin,
+        timeoutMs,
+        shareServerSetupCommand("server", { server: server.name })
+    );
 }
 
 async function ensureDirs(
