@@ -856,8 +856,13 @@ test("play's positional time and track reach the original track's file seconds w
         } finally {
             ffplay.mockRestore();
         }
-        const listPath = join(momentCacheDir(record.id), "run-mic-raw.ffconcat");
-        expect(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]), { strict: true })).toMatchObject({
+        const played = SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]), { strict: true }) as {
+            list?: { path?: string };
+        };
+        const listPath = played.list?.path ?? "";
+        expect(listPath.startsWith(join(momentCacheDir(record.id), "run-mic-raw-"))).toBe(true);
+        expect(listPath.endsWith(".ffconcat")).toBe(true);
+        expect(played).toMatchObject({
             parts: [
                 { path: "/fixture/mic.m4a", fileFromSec: 27, fileToSec: 30 },
                 { path: "/fixture/mic2.m4a", fileFromSec: 0, fileToSec: 30 },
@@ -2477,7 +2482,13 @@ describe("play: the player and the plan", () => {
         expect(vlc.list).toBeUndefined();
 
         const ffplay = slicePlaybackPlan({ slice, next, openEnded: true, player: PLAYERS.ffplay });
-        const listPath = join(momentCacheDir(slice.meeting), "run-mic-raw.ffconcat");
+        const listPath = ffplay.list?.path ?? "";
+        expect(listPath.startsWith(join(momentCacheDir(slice.meeting), "run-mic-raw-"))).toBe(true);
+        // The same run writes the same list; another run gets its own.
+        expect(slicePlaybackPlan({ slice, next, openEnded: true, player: PLAYERS.ffplay }).list?.path).toBe(listPath);
+        expect(slicePlaybackPlan({ slice, next: [], openEnded: true, player: PLAYERS.ffplay }).list?.path).not.toBe(
+            listPath
+        );
         expect(ffplay.argv).toEqual(["ffplay", "-nodisp", "-autoexit", "-f", "concat", "-safe", "0", listPath]);
         expect(ffplay.list).toEqual({
             path: listPath,
