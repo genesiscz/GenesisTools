@@ -6,6 +6,7 @@ import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, resolveDictionary } from "@genesiscz/utils/meetings/config";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import {
     MEETING_FILE,
     type MeetingRecord,
@@ -311,6 +312,7 @@ export async function rowsRead(options: {
     const { reviewRows } = await import("./review-rows");
     const rows = reviewRows(record, {
         devices: opened.roomDevices,
+        name: meetingNamer(record, opened.peopleMerges),
         ...(transcript ? { transcript } : {}),
         minPriority,
         ...(options.lowPriority ? { lowPriority: options.lowPriority } : {}),
@@ -356,8 +358,11 @@ export async function correctedTranscriptRead(options: {
     opened?: OpenedMeeting;
 }): Promise<{ markdown?: ReturnType<typeof transcriptMarkdown>; applied: CorrectedTranscript }> {
     const { store, record, format, flags, linked } = options;
-    const meeting = await (options.opened ?? OpenedMeeting.of(store, record, linked)).meeting();
+    const opened = options.opened ?? OpenedMeeting.of(store, record, linked);
+    const meeting = await opened.meeting();
     const config = await new MeetingsConfigStore().read();
+    // One name per person in every format and in the window: the people book's merges reach each line's name.
+    const merges = opened.peopleMerges;
     if (flags.applyAbove !== undefined) {
         const threshold = Number(flags.applyAbove);
         if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
@@ -374,13 +379,15 @@ export async function correctedTranscriptRead(options: {
                   ...(flags.withSuggested !== undefined ? { withSuggested: flags.withSuggested } : {}),
                   ...(flags.applyAbove !== undefined ? { applyAbove: flags.applyAbove } : {}),
                   ...(flags.dictionary !== undefined ? { dictionary: flags.dictionary } : {}),
+                  merges,
                   frontmatter: flags.frontmatter !== false,
                   timestamps: flags.timestamps === true,
                   playLinks: flags.playLinks === true,
               })
             : undefined;
     const applied =
-        markdown?.applied ?? correctTranscript({ ...flags, record, transcript: meeting.transcript, config, format });
+        markdown?.applied ??
+        correctTranscript({ ...flags, record, transcript: meeting.transcript, config, format, merges });
     return { ...(markdown ? { markdown } : {}), applied };
 }
 

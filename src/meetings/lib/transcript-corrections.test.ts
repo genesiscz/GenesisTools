@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
@@ -15,6 +17,7 @@ import { prepareFindings } from "./add-findings";
 import { findingSchema } from "./findings";
 import { lineSpeakerFacts } from "./look";
 import { answerQuestion } from "./question-answers";
+import { reviewRows } from "./review-rows";
 import { composedMeeting } from "./sources";
 import { checkAnchors, correctionsOf, correctTranscript, ledgerEntryFor, outcomeText } from "./transcript-corrections";
 
@@ -1452,4 +1455,167 @@ test("a guess that a finding from other evidence agrees with shows the plain nam
     expect(shown(seat({ voice: 0.7 }))).toMatchObject({ speaker: "Alice Example", guess: false });
     expect(shown(seat())).toMatchObject({ speaker: "[Alice Example: 62 %]", guess: true });
     expect(shown(seat({ voice: 0.7 }), off)).toMatchObject({ speaker: "[Alice Example: 62 %]", guess: true });
+});
+
+describe("one speaker per line in every view", () => {
+    /**
+     * The Meetings window's chip rule, ported (`TranscriptLine.who` after `TranscriptBlocksPane.shownLines`): a line
+     * that carries a suggestion draws the suggested name, an open one "?", any other its speaker.
+     */
+    const chip = (entry: TranscriptEntry): string => {
+        if (entry.voices?.length) {
+            return entry.voices.join(" + ");
+        }
+
+        if (entry.suggestedSpeaker && entry.band !== "confirmed") {
+            return entry.suggestedSpeaker;
+        }
+
+        return entry.unclear || entry.band === "open" ? "?" : entry.speaker;
+    };
+    /** The same line as `transcript --format json` names it: a guess mark's name, "?" for an unclear mark. */
+    const named = (entry: TranscriptEntry): string => {
+        const guess = /^\[(.+): \d+ %\]$/.exec(entry.speaker)?.[1];
+        return guess ?? (entry.speaker.startsWith("[") ? "?" : entry.speaker);
+    };
+    const said = [
+        line("Speaker 5", 0, "Začneme."),
+        line("Speaker 5", 10, "Já jsem to upravil."),
+        line("Speaker 5", 20, "Dobře, další bod."),
+        line("Speaker 2", 30, "Souhlasím."),
+    ];
+    const at = "2026-11-03T10:00:00.000Z";
+
+    test("a line a person assigned shows the assigned person in the window and the transcript, over a suggested range and a label that tracks no one", () => {
+        const record = meetingRecordSchema.parse({
+            ...base,
+            speakers: {
+                ...base.speakers,
+                assignments: [{ id: "a1", label: "Speaker 5", fromSec: 10, toSec: 10, person: "Dana Example", at }],
+            },
+            items: [
+                item({ id: "i1", kind: "label", label: "Speaker 5", fromSec: 0, toSec: 30, meaningless: true }),
+                item({
+                    id: "i2",
+                    kind: "speaker-range",
+                    status: "suggested",
+                    label: "Speaker 5",
+                    fromSec: 10,
+                    toSec: 10,
+                    speaker: "Petr Novák",
+                    confidence: 0.9,
+                }),
+            ],
+        });
+        // As the window reads it (`meeting.transcript` with the suggestions) and as the command prints it.
+        const window = correctTranscript({ record, transcript: said, config, format: "json", withSuggested: true });
+        const command = correctTranscript({ record, transcript: said, config, format: "json" });
+        const assigned = window.entries.find((entry) => entry.startSec === 10);
+
+        expect(assigned).toMatchObject({ speaker: "Dana Example", band: "confirmed" });
+        expect(assigned?.suggestedSpeaker).toBeUndefined();
+        expect(assigned?.confidence).toBeUndefined();
+        expect(window.entries.map(chip)).toEqual(window.entries.map(named));
+        expect(command.entries.map(chip)).toEqual(command.entries.map(named));
+        expect(command.entries.find((entry) => entry.startSec === 10)?.speaker).toBe("Dana Example");
+    });
+
+    test("a people-book merge shows the merged name on a label, a confirmed range, a guess and a suggestion", () => {
+        const merges = [
+            { token: "m1", people: [{ name: "ann.old@example.com" }, { name: "Ann Lee" }], name: "Ann Lee", at },
+        ] satisfies PeopleMerge[];
+        const lines = [
+            line("ann.old@example.com", 0, "Začneme."),
+            line("Speaker 2", 10, "Já jsem to upravil."),
+            line("Speaker 2", 20, "Dobře, další bod."),
+        ];
+        const range = (id: string, fromSec: number, fields: Record<string, unknown>) =>
+            item({
+                id,
+                kind: "speaker-range",
+                label: "Speaker 2",
+                fromSec,
+                toSec: fromSec,
+                speaker: "ann.old@example.com",
+                ...fields,
+            });
+        const record = meetingRecordSchema.parse({
+            ...base,
+            items: [range("i1", 10, { status: "suggested", confidence: 0.5 }), range("i2", 20, {})],
+        });
+        const read = (withMerges: boolean) =>
+            correctTranscript({
+                record,
+                transcript: lines,
+                config,
+                format: "json",
+                withSuggested: true,
+                ...(withMerges ? { merges } : {}),
+            }).entries;
+
+        expect(read(true).map((entry) => entry.speaker)).toEqual(["Ann Lee", "[Ann Lee: 50 %]", "Ann Lee"]);
+        expect(read(true)[1]?.suggestedSpeaker).toBe("Ann Lee");
+        expect(read(true).map(chip)).toEqual(read(true).map(named));
+        // Without the merge every line keeps the name the record holds: the record itself is never rewritten.
+        expect(read(false).map((entry) => entry.speaker)).toEqual([
+            "ann.old@example.com",
+            "[ann.old@example.com: 50 %]",
+            "ann.old@example.com",
+        ]);
+    });
+
+    test("a speaker question's choices show one name per person and keep the stored value", () => {
+        const record = meetingRecordSchema.parse({
+            ...base,
+            items: [
+                item({
+                    id: "i1",
+                    kind: "question",
+                    status: "suggested",
+                    about: "speaker",
+                    fromSec: 10,
+                    toSec: 10,
+                    question: "Who?",
+                    choices: ["ann.old@example.com", "Ann Lee", "Bob Roe"],
+                    decides: [],
+                }),
+            ],
+        });
+        const name = meetingNamer(record, [
+            { token: "m1", people: [{ name: "ann.old@example.com" }, { name: "Ann Lee" }], name: "Ann Lee", at },
+        ]);
+        const people = (rows: ReturnType<typeof reviewRows>) =>
+            rows.rows[0]?.choices
+                .filter((choice) => choice.role === "candidate")
+                .map((choice) => [choice.value, choice.label]);
+
+        expect(people(reviewRows(record, { minPriority: 0, name }))).toEqual([
+            ["ann.old@example.com", "Ann Lee"],
+            ["Bob Roe", "Bob Roe"],
+        ]);
+        expect(people(reviewRows(record, { minPriority: 0 }))).toEqual([
+            ["ann.old@example.com", "ann.old@example.com"],
+            ["Ann Lee", "Ann Lee"],
+            ["Bob Roe", "Bob Roe"],
+        ]);
+    });
+
+    test("a merge of a merged person ends at one name, and an address names the person too", () => {
+        const name = meetingNamer({ participants: [] }, [
+            { token: "m1", people: [{ name: "A. Lee" }, { name: "Ann Lee" }], name: "Ann Lee", at },
+            {
+                token: "m2",
+                people: [{ name: "Ann Lee", email: "ann@example.com" }, { name: "Ann Lee-Roe" }],
+                name: "Ann Lee-Roe",
+                at,
+            },
+        ]);
+
+        expect(["A. Lee", "ann lee", "ann@example.com", "Bob Roe"].map(name)).toEqual([
+            "Ann Lee-Roe",
+            "Ann Lee-Roe",
+            "Ann Lee-Roe",
+            "Bob Roe",
+        ]);
+    });
 });

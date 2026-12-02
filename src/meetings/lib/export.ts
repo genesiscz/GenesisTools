@@ -16,6 +16,7 @@ import type { LinkGate } from "@genesiscz/utils/browser-router/link-gate";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import type { ExportIfEdited, MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { groupTurns, turnsWithGaps } from "@genesiscz/utils/transcribe/render";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
@@ -32,6 +33,8 @@ export interface TranscriptMarkdownOptions {
     withSuggested?: boolean;
     applyAbove?: number;
     dictionary?: boolean;
+    /** The people book's merges, so a merged-away name reads as the merge's name (`meetingNamer`). */
+    merges?: readonly PeopleMerge[];
     frontmatter: boolean;
     timestamps: boolean;
     playLinks: boolean;
@@ -57,6 +60,7 @@ export function transcriptMarkdown(options: TranscriptMarkdownOptions): {
         ...(options.withSuggested !== undefined ? { withSuggested: options.withSuggested } : {}),
         ...(options.applyAbove !== undefined ? { applyAbove: options.applyAbove } : {}),
         ...(options.dictionary !== undefined ? { dictionary: options.dictionary } : {}),
+        ...(options.merges ? { merges: options.merges } : {}),
     });
     // The links are written even while the router preset is off; the warning says how to make them open.
     const links = options.playLinks ? playLinksFor(record.id, options.linkGate) : undefined;

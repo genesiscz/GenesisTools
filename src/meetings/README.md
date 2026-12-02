@@ -576,7 +576,13 @@ hidden people). One person is the same email, or, when either side has no email,
 - **Ranking** for a meeting and a moment (`people --meeting <m> --at <time>`, the Meetings service's `people.known`):
   the people in the call at that moment, then that meeting's people, then other meetings by count and recency, then
   Contacts, then the people book. Nothing is preselected.
-- **Merges** are aliases in the people book. No meeting record changes, so `unmerge` undoes a merge fully.
+- **Merges** are aliases in the people book. No meeting record changes, so `unmerge` undoes a merge fully. Every reader
+  of a meeting resolves a name through them (`meetingNamer`): the transcript in each format, the window's lines and
+  chips, a guess mark, the parts of a split line, and the labels of a speaker choice in `rows` and `listen` show the
+  merged name, one choice per person. A choice keeps the stored name as its value.
+- **One speaker per line in every view.** The window's transcript and `transcript` read one result
+  (`correctTranscript`). A line a person assigned carries no suggestion, so the window's chip, which draws a
+  suggested name first, shows the assigned person too.
 - **Assignments** (`people assign`, the decision journal's `assign`) live in the record as `speakers.assignments`,
   one per source label and stretch. A later assignment over the same lines wins over an earlier one and over a
   confirmed speaker range. The journal keeps each one's before and after, so its token undoes it; one changed since is

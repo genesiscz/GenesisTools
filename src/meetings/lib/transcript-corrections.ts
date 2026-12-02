@@ -1,7 +1,9 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { languageSettings, type MeetingsConfig, resolveDictionary } from "@genesiscz/utils/meetings/config";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
-import { aliasRenames, participantNamer } from "@genesiscz/utils/meetings/participant-names";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
+import { aliasRenames } from "@genesiscz/utils/meetings/participant-names";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import {
     fusedConfidence,
     namedByVoice,
@@ -232,6 +234,8 @@ export function correctionsOf(
         format: TranscriptFormat;
         include?: string[];
         applyAbove?: number;
+        /** The people book's merges (`people merge`): a merged-away name reads as the merge's name. */
+        merges?: readonly PeopleMerge[];
     }
 ): TranscriptCorrections {
     const applyAbove = opts.applyAbove ?? config.global.suggest.applyAbove;
@@ -246,7 +250,8 @@ export function correctionsOf(
     const unclearLabel = languageSettings(config).render.unclearLabel;
     // One name per person: a range, a choice or a label that names a participant's alias (the roster account beside
     // the name the source's own label gives) reads as the participant.
-    const name = participantNamer(record.participants);
+    // A name a people-book merge joins reads as the merge's name too (`meetingNamer`).
+    const name = meetingNamer(record, opts.merges);
     const applies = (item: MeetingItem) =>
         item.status === "confirmed" ||
         (opts.include?.includes(item.id) === true && item.status !== "rejected" && !needsSpeakerReview(item)) ||
@@ -440,8 +445,11 @@ export function correctTranscript(options: {
     applyAbove?: number;
     dictionary?: boolean;
     include?: string[];
+    /** The people book's merges: every name a line shows goes through them (`meetingNamer`). */
+    merges?: readonly PeopleMerge[];
 }): CorrectedTranscript {
     const { record, transcript, config } = options;
+    const nameOf = meetingNamer(record, options.merges);
     const corrections = correctionsOf(record, config, options);
     const { named, guessed, sources, ...corrected } = applyCorrections(transcript, corrections);
     // A record written before the CLI composed its arguments keeps decomposed names from the window's answers: one
@@ -486,7 +494,10 @@ export function correctTranscript(options: {
             if (finding?.voices) {
                 // The segments count the words of the one line the answer split, the line the range starts on.
                 if (finding.segments?.length && atSec === finding.fromSec) {
-                    const pieces = splitEntry(entry, finding.segments);
+                    const pieces = splitEntry(
+                        entry,
+                        finding.segments.map((segment) => ({ ...segment, speaker: nameOf(segment.speaker) }))
+                    );
                     for (const piece of pieces) {
                         attributed.add(piece);
                     }
@@ -494,9 +505,10 @@ export function correctTranscript(options: {
                     return pieces;
                 }
 
-                const speaker = `[${unclearLabel}: ${finding.voices.join(" + ")}]`;
+                const voices = [...new Set(finding.voices.map(nameOf))];
+                const speaker = `[${unclearLabel}: ${voices.join(" + ")}]`;
                 const { unclear: _open, ...decided } = entry;
-                return [{ ...decided, speaker, band: "open", guess: false, voices: finding.voices }];
+                return [{ ...decided, speaker, band: "open", guess: false, voices }];
             }
             const proposals = speakerRanges.filter(
                 (item) => item.status !== "rejected" && covers(item, { atSec, sourceIndex })
@@ -525,6 +537,11 @@ export function correctTranscript(options: {
 
             if (isUnclearMarker(entry.speaker, unclearLabel)) {
                 band = "open";
+            } else if (assigned) {
+                // A person gave the line away (`assign`): the range under it no longer names it. The line carries no
+                // suggestion, so a reader that draws the suggested name (the window's chip) draws the assigned person,
+                // as every transcript format does.
+                band = "confirmed";
             } else if (proposal?.status === "confirmed") {
                 band = "confirmed";
             } else if (proposal) {
@@ -533,15 +550,19 @@ export function correctTranscript(options: {
 
             const line: TranscriptEntry = {
                 ...entry,
-                speaker: entry.speaker.normalize("NFC"),
+                // A mark (`[unclear: …]`, `[Name: 60 %]`) was built from names already resolved; a plain name is
+                // resolved here, so a source label that is a merged person's old name shows the merged name.
+                speaker: entry.speaker.startsWith("[")
+                    ? entry.speaker.normalize("NFC")
+                    : nameOf(entry.speaker.normalize("NFC")),
                 ...(atSec !== undefined &&
                 speakerQuestions.some((question) => atSec >= question.fromSec && atSec <= question.toSec)
                     ? { questioned: true }
                     : {}),
-                ...(proposal
+                ...(proposal && !assigned
                     ? {
                           ...(confidence === undefined ? {} : { confidence }),
-                          ...(proposal.speaker ? { suggestedSpeaker: proposal.speaker } : {}),
+                          ...(proposal.speaker ? { suggestedSpeaker: nameOf(proposal.speaker) } : {}),
                           ...(voiceName
                               ? {
                                     nameSource: "voice" as const,

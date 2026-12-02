@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { logger } from "@genesiscz/utils/logger";
+import { onePerPerson } from "@genesiscz/utils/meetings/meeting-names";
 import { type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingRule, meetingRuleNames } from "@genesiscz/utils/meetings/rules";
@@ -864,11 +865,39 @@ function decidedAs(item: MeetingItem): string | undefined {
  * One item's row. `transcript`: the meeting's lines, for what was said; without it a row names no words. `voices`: the
  * saved voice samples, read once by `reviewRows` for all its rows; a lone row reads them once per record object.
  */
+/** The roles of a choice that names a person. */
+const PERSON_ROLES: ReadonlySet<RowChoice["role"]> = new Set(["suggested", "candidate", "earlier"]);
+
+/**
+ * A speaker row's choices with each person under the name the meeting shows (a participant's alias, a people-book
+ * merge), one choice per person. The value stays the stored name, so the answer still matches the question's choices;
+ * of two names of one person the first stays (the suggested one, since the choices are ordered).
+ */
+function namedChoices(choices: RowChoice[], name: ((name: string) => string) | undefined): RowChoice[] {
+    if (!name) {
+        return choices;
+    }
+
+    const shown = choices.map((choice) =>
+        PERSON_ROLES.has(choice.role) ? { ...choice, label: name(choice.value) } : choice
+    );
+    const people = onePerPerson(
+        shown.filter((choice) => PERSON_ROLES.has(choice.role)),
+        (choice) => choice.label
+    );
+    return shown.filter((choice) => !PERSON_ROLES.has(choice.role) || people.includes(choice));
+}
+
 export function reviewRow(
     record: MeetingRecord,
     item: MeetingItem,
     transcript?: Transcript,
-    context: { voices?: VoiceSamplesOf; deviceAccounts?: ReadonlySet<string> } = {}
+    context: {
+        voices?: VoiceSamplesOf;
+        deviceAccounts?: ReadonlySet<string>;
+        /** A person's name as the meeting shows it (`meetingNamer`): the label of a speaker choice, never its value. */
+        name?: (name: string) => string;
+    } = {}
 ): ReviewRow {
     const lines = transcript ? linesOf(transcript) : undefined;
     const parts = partsOf(record, item, lines);
@@ -893,16 +922,19 @@ export function reviewRow(
         ...(item.kind === "question" && item.comment ? { comment: item.comment } : {}),
         what: itemWhat(item),
         parts,
-        choices: choicesOf(record, item).filter(
-            (choice) =>
-                !(
-                    item.status === "suggested" &&
-                    speakerChoice &&
-                    context.deviceAccounts?.has(rosterAccountKey(choice.value))
-                ) &&
-                (item.kind !== "question" ||
-                    item.about !== "speaker" ||
-                    personPresent(record, choice.value, item.fromSec))
+        choices: namedChoices(
+            choicesOf(record, item).filter(
+                (choice) =>
+                    !(
+                        item.status === "suggested" &&
+                        speakerChoice &&
+                        context.deviceAccounts?.has(rosterAccountKey(choice.value))
+                    ) &&
+                    (item.kind !== "question" ||
+                        item.about !== "speaker" ||
+                        personPresent(record, choice.value, item.fromSec))
+            ),
+            speakerChoice ? context.name : undefined
         ),
         edit: EDITS[item.kind],
         ...(needs ? { needs } : {}),
@@ -973,6 +1005,8 @@ export function reviewRows(
         lowPriority?: "hide" | "show";
         voices?: VoiceSamplesOf;
         devices?: readonly RoomDevice[];
+        /** A person's name as the meeting shows it; see `reviewRow`. */
+        name?: (name: string) => string;
     }
 ): ReviewRows {
     const lines = options.transcript ? linesOf(options.transcript) : undefined;
@@ -985,7 +1019,13 @@ export function reviewRows(
     const shown = record.items.filter((item) => options.lowPriority === "show" || !low(item));
     return {
         meeting: record.id,
-        rows: [...shown].sort(rowOrder).map((item) => reviewRow(record, item, lines, { voices, deviceAccounts })),
+        rows: [...shown].sort(rowOrder).map((item) =>
+            reviewRow(record, item, lines, {
+                voices,
+                deviceAccounts,
+                ...(options.name ? { name: options.name } : {}),
+            })
+        ),
         hidden: {
             lowPriority: options.lowPriority === "show" ? 0 : record.items.filter(low).length,
             minPriority: options.minPriority,

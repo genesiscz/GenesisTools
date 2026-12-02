@@ -586,6 +586,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                               format: "json",
                               withSuggested: true,
                               dictionary: params.dictionary ?? true,
+                              merges: opened.peopleMerges,
                           });
                           return {
                               threshold,

@@ -14,6 +14,7 @@ import {
     MeetingsConfigStore,
     resolveDictionary,
 } from "@genesiscz/utils/meetings/config";
+import { meetingNamer, onePerPerson } from "@genesiscz/utils/meetings/meeting-names";
 import { roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import { meetingPeopleNames } from "@genesiscz/utils/meetings/people-directory";
 import {
@@ -176,6 +177,8 @@ function choiceRows(options: {
     choices: string[];
     earlier?: { answer: string; atSec: number };
     scores?: Map<string, number>;
+    /** A person's name as the meeting shows it (`meetingNamer`): the row's label, never its value. */
+    name?: (name: string) => string;
 }): ChoiceRow<string>[] {
     const { question, earlier } = options;
     const hintOf = (choice: string) => {
@@ -189,7 +192,7 @@ function choiceRows(options: {
     return [
         ...options.choices.map((choice) => ({
             value: choice,
-            label: choice,
+            label: options.name?.(choice) ?? choice,
             kind: "answer" as const,
             ...hintOf(choice),
         })),
@@ -276,6 +279,8 @@ async function ask(options: {
     scores?: Map<string, number>;
     /** The styled header line: question number, progress and time range. */
     header?: string;
+    /** A person's name as the meeting shows it, for a speaker question's choices. */
+    name?: (name: string) => string;
     plan: ReturnType<typeof questionClip>;
 }): Promise<ListenOutcome> {
     const { question, earlier } = options;
@@ -318,6 +323,7 @@ async function ask(options: {
                     choices,
                     ...(earlier ? { earlier } : {}),
                     ...(options.scores ? { scores: options.scores } : {}),
+                    ...(options.name ? { name: options.name } : {}),
                 }),
                 formatSubmitted: (row) => row.label,
                 onSpace: togglePause,
@@ -631,12 +637,21 @@ class TerminalAdapter implements ListenAdapter {
                 ? roomDeviceAccountKeys(OpenedMeeting.of(store, asked.record).roomDevices)
                 : undefined;
         const human = (name: string) => !deviceAccounts?.has(rosterAccountKey(name));
+        // A speaker choice shows the name the meeting shows (a participant's alias, a people-book merge), and two
+        // stored names of one person are one choice; the value stays the stored name the question matches.
+        const nameOf =
+            asked.question.about === "speaker"
+                ? meetingNamer(asked.record, OpenedMeeting.of(store, asked.record).peopleMerges)
+                : undefined;
         const question =
             asked.question.about === "speaker"
                 ? {
                       ...asked.question,
-                      choices: asked.question.choices.filter(
-                          (name) => human(name) && personPresent(asked.record, name, asked.question.fromSec)
+                      choices: onePerPerson(
+                          asked.question.choices.filter(
+                              (name) => human(name) && personPresent(asked.record, name, asked.question.fromSec)
+                          ),
+                          nameOf ?? ((name) => name)
                       ),
                   }
                 : asked.question;
@@ -679,6 +694,7 @@ class TerminalAdapter implements ListenAdapter {
             ...(view.context ? { context: view.context } : {}),
             ...(asked.earlier && human(asked.earlier.answer) ? { earlier: asked.earlier } : {}),
             scores: speakerAnswerScores(asked.record, question),
+            ...(nameOf ? { name: nameOf } : {}),
             header: `${choiceChip(view.label)} ${pc.dim(`${asked.position}/${asked.total}${part} · ${view.range}${priority}`)}`,
         });
     }
