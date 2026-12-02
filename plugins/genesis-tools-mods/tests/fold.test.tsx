@@ -1,6 +1,14 @@
 import type { On } from "claude-code";
 import { expect, mock, test } from "claude-code/testing";
-import { diffLines, foldedPatch, fromTop } from "../hooks/sections";
+import {
+    diffLines,
+    foldedPatch,
+    fromTop,
+    NOTE_MISS_FIRST_MS,
+    NOTE_MISS_MAX_MS,
+    noteReader,
+    sectionsOfCalls,
+} from "../hooks/sections";
 import { MODS_DEFAULTS, modsSettings } from "../hooks/settings";
 
 // Run with `claude plugin test plugins/genesis-tools-mods`; the repo's bun runner skips this folder.
@@ -688,4 +696,78 @@ test("a Bash tool call's row alone does not set the script-rows mark; the sessio
     expect(await ui.findAll({ type: "Code" })).toHaveLength(2);
     expect(marks).not.toContain("GENESIS_TOOLS_MODS_SCRIPT_ROWS");
     await ui.unmount();
+});
+
+test("a missing note waits before it is read again, a found one is read once, and an aborted read starts no wait", async () => {
+    // 2026-12-02: every redraw asked again for the note of every shell call that changed nothing, one read after
+    // another, and a transcript of such rows ran a render past the engine's 30 s.
+    let clock = 0;
+    const read = noteReader({ now: () => clock });
+    const reads: string[] = [];
+    const missing = () => {
+        reads.push("missing");
+
+        return Promise.reject(new Error("ENOENT: no such file"));
+    };
+
+    await expect(read("a", missing)).rejects.toThrow("ENOENT");
+    await expect(read("a", missing)).rejects.toThrow("no note");
+    expect(reads).toHaveLength(1);
+
+    clock += NOTE_MISS_FIRST_MS;
+    await expect(read("a", missing)).rejects.toThrow("ENOENT");
+    clock += NOTE_MISS_FIRST_MS;
+    // The second miss waits twice as long.
+    await expect(read("a", missing)).rejects.toThrow("no note");
+    expect(reads).toHaveLength(2);
+
+    for (let miss = 0; miss < 10; miss++) {
+        clock += NOTE_MISS_MAX_MS;
+        await expect(read("a", missing)).rejects.toThrow("ENOENT");
+    }
+
+    clock += NOTE_MISS_MAX_MS;
+    // The note the hook wrote late is found at the next read, and kept.
+    expect(await read("a", async () => "late")).toBe("late");
+    expect(await read("a", missing)).toBe("late");
+
+    const aborted = () => Promise.reject(new Error("$.fs.read aborted"));
+    await expect(read("b", aborted)).rejects.toThrow("aborted");
+    expect(await read("b", async () => "after")).toBe("after");
+
+    // Two rows that ask at the same time share one read.
+    let shared = 0;
+    const slow = async () => {
+        shared += 1;
+        await Promise.resolve();
+
+        return "text";
+    };
+    expect(await Promise.all([read("c", slow), read("c", slow)])).toEqual(["text", "text"]);
+    expect(shared).toBe(1);
+});
+
+test("a group's notes are read together and their sections stay in call order", async () => {
+    let open = 0;
+    let most = 0;
+    const ids = Array.from({ length: 40 }, (_, index) => `call-${index}`);
+    const { sections } = await sectionsOfCalls({
+        ids,
+        read: async (id) => {
+            open += 1;
+            most = Math.max(most, open);
+            await Promise.resolve();
+            open -= 1;
+
+            if (id !== "call-3" && id !== "call-30") {
+                throw new Error("no note");
+            }
+
+            return [`## /repo/${id}.ts (+1 -0)`, "", "```diff", "@@ -1,1 +1,2 @@", " keep", "+added", "```"].join("\n");
+        },
+        maxChars: 60_000,
+    });
+
+    expect(sections.map((section) => section.call)).toEqual(["call-3", "call-30"]);
+    expect(most).toBe(16);
 });

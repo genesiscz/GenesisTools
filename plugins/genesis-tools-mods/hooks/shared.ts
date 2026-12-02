@@ -214,17 +214,27 @@ const STUCK_PART_MS = 10_000;
  * `SLOW_PART_MS`, and a part still running at `STUCK_PART_MS`. The engine stops a render after 30 s and names only the
  * hook, so this record is what names the part when that happens.
  */
-export async function timedPart<T>(host: Host, part: string, work: Promise<T>): Promise<T> {
+export async function timedPart<T>(
+    host: Host,
+    part: string,
+    work: Promise<T>,
+    detail: Record<string, unknown> = {}
+): Promise<T> {
     const startedAt = Date.now();
     let done = false;
+    // The session and the part's own numbers (a group's call count): a burst of slow parts named neither.
+    const log = async (state: "running" | "ended") =>
+        logMod(host, "slow", {
+            at: new Date().toISOString(),
+            session: await host.sessionId().catch(() => undefined),
+            part,
+            state,
+            ms: Date.now() - startedAt,
+            ...detail,
+        }).catch(() => undefined);
     void host.sleep?.(STUCK_PART_MS).then(() => {
         if (!done) {
-            void logMod(host, "slow", {
-                at: new Date().toISOString(),
-                part,
-                state: "running",
-                ms: Date.now() - startedAt,
-            }).catch(() => undefined);
+            void log("running");
         }
     });
 
@@ -235,9 +245,7 @@ export async function timedPart<T>(host: Host, part: string, work: Promise<T>): 
         const ms = Date.now() - startedAt;
 
         if (ms >= SLOW_PART_MS) {
-            void logMod(host, "slow", { at: new Date().toISOString(), part, state: "ended", ms }).catch(
-                () => undefined
-            );
+            void log("ended");
         }
     }
 }

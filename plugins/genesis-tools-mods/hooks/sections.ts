@@ -91,9 +91,97 @@ export interface CallSections {
     omitted: string[];
 }
 
+/** A missing note is asked for again this long after its first miss, and twice as long after each next one. */
+export const NOTE_MISS_FIRST_MS = 1_000;
+export const NOTE_MISS_MAX_MS = 30_000;
+
+/** The notes one group asks the engine for at the same time. */
+const READS_AT_ONCE = 16;
+
+/** Rejects for a note that is missing, without a read while the note's wait runs. */
+export type NoteReader = (key: string, read: () => Promise<string>) => Promise<string>;
+
+/**
+ * Reads calls' notes with one engine read per answer. A note never changes once the diff hook wrote it, so a text is
+ * kept (the newest `kept`). Most calls never get a note (they changed nothing), and every row draws again on each
+ * redraw, the live clock's included: a transcript of a few hundred shell calls asked for every missing note again each
+ * second, in turn (2026-12-01 and 12-02: 822 `group.diffs` parts of 3 to 25 s in `mods-log/slow.jsonl`, in bursts of
+ * up to 218 a minute, and one render past the engine's 30 s). So a missing note waits before it is asked for again:
+ * `NOTE_MISS_FIRST_MS`, doubled per miss up to `NOTE_MISS_MAX_MS`. The hook writes a note within a moment of the
+ * call's end, so a late note still draws a second or two later. A read the engine aborted (a newer render replaced
+ * this one) says nothing about the file and starts no wait. Rows that ask for one note at the same time share its read.
+ */
+export function noteReader({
+    now = Date.now,
+    kept = 80,
+    missesKept = 4_000,
+}: {
+    now?: () => number;
+    kept?: number;
+    missesKept?: number;
+} = {}): NoteReader {
+    const texts = new Map<string, string>();
+    const misses = new Map<string, { count: number; until: number }>();
+    const running = new Map<string, Promise<string>>();
+    const keep = <T>(map: Map<string, T>, key: string, value: T, limit: number) => {
+        map.delete(key);
+        map.set(key, value);
+
+        if (map.size > limit) {
+            map.delete(map.keys().next().value ?? key);
+        }
+    };
+
+    return async (key, read) => {
+        const held = texts.get(key);
+
+        if (held !== undefined) {
+            return held;
+        }
+
+        const miss = misses.get(key);
+
+        if (miss && now() < miss.until) {
+            throw new Error(`no note ${key}`);
+        }
+
+        const shared = running.get(key);
+
+        if (shared) {
+            return shared;
+        }
+
+        const work = read()
+            .then(
+                (text) => {
+                    misses.delete(key);
+                    keep(texts, key, text, kept);
+
+                    return text;
+                },
+                (error: unknown) => {
+                    if (!/abort/i.test(String(error))) {
+                        const count = (misses.get(key)?.count ?? 0) + 1;
+                        const wait = Math.min(NOTE_MISS_MAX_MS, NOTE_MISS_FIRST_MS * 2 ** (count - 1));
+
+                        keep(misses, key, { count, until: now() + wait }, missesKept);
+                    }
+
+                    throw error;
+                }
+            )
+            .finally(() => running.delete(key));
+
+        running.set(key, work);
+
+        return work;
+    };
+}
+
 /**
  * The sections of several calls' notes, in call order, while their patches fit `maxChars` together.
- * A call with no note (the hook did not cut its message, or it changed nothing) adds nothing.
+ * A call with no note (the hook did not cut its message, or it changed nothing) adds nothing. The notes are read
+ * `READS_AT_ONCE` at a time: one after another, a group of 60 calls waited for 60 engine reads in a row.
  */
 export async function sectionsOfCalls({
     ids,
@@ -109,12 +197,17 @@ export async function sectionsOfCalls({
     let spent = 0;
     let full = false;
 
-    for (const call of ids) {
-        let note: string;
+    const notes: (string | undefined)[] = [];
 
-        try {
-            note = await read(call);
-        } catch {
+    for (let at = 0; at < ids.length; at += READS_AT_ONCE) {
+        const batch = ids.slice(at, at + READS_AT_ONCE).map((call) => read(call).catch(() => undefined));
+        notes.push(...(await Promise.all(batch)));
+    }
+
+    for (const [index, call] of ids.entries()) {
+        const note = notes[index];
+
+        if (note === undefined) {
             continue;
         }
 

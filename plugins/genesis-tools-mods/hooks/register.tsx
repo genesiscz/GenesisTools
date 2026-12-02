@@ -62,6 +62,7 @@ import {
     fullDiffEnabled,
     gitSyncOf,
     isDeletion,
+    noteReader,
     openByDefault,
     sectionsOfCalls,
 } from "./sections";
@@ -113,11 +114,10 @@ interface Diffs {
 
 /**
  * A call's diff note never changes once the diff hook wrote it, and a tool row draws again on every redraw (the live
- * clock's included), so a note read once is kept; a missing one is asked for again. The hooks file is read at most
- * every 5 seconds.
+ * clock's included), so a note read once is kept, and a missing one waits before it is asked for again (`noteReader`). The hooks file is
+ * read at most every 5 seconds.
  */
-const noteText = new Map<string, string>();
-const NOTES_KEPT = 80;
+const readNote = noteReader();
 let hooksFileHeld: { at: number; dir: string; text: string | undefined } | undefined;
 
 async function hooksFileOf(host: Host, dir: string): Promise<string | undefined> {
@@ -159,23 +159,7 @@ async function fullDiffs($: EngineInterface, calls: readonly { id: string; input
     const note = (id: string) => `${dir}/hook-diffs/${id}.md`;
     const { sections, omitted } = await sectionsOfCalls({
         ids,
-        read: async (id) => {
-            const held = noteText.get(id);
-
-            if (held !== undefined) {
-                return held;
-            }
-
-            const text = await $.fs.read(note(id));
-            noteText.set(id, text);
-
-            // The rows on screen are a few dozen; the oldest note goes first.
-            if (noteText.size > NOTES_KEPT) {
-                noteText.delete(noteText.keys().next().value ?? id);
-            }
-
-            return text;
-        },
+        read: (id) => readNote(note(id), () => $.fs.read(note(id))),
         maxChars: MAX_CHARS,
     });
     const syncs = new Map<string, string>();
@@ -1231,7 +1215,8 @@ export const register: Register = (on) => {
         const drawn = await timedPart(
             hostOf($),
             "group.diffs",
-            withGroupDiffs($, e.props, e.requestId, ui, await next(e))
+            withGroupDiffs($, e.props, e.requestId, ui, await next(e)),
+            { calls: e.props.calls.length }
         );
         const calls = e.props.calls.map((call) => ({ tool: call.tool, input: call.input }));
 
