@@ -48,18 +48,32 @@ export function reserveNotification(sql: Sql, r: Reservation): number | null {
     return result.changes === 1 ? Number(result.lastInsertRowid) : null;
 }
 
+/** Ties digest items to the digest summary that carries them; they then share its delivery record. */
+export function attachToDigest(sql: Sql, input: { digestId: number; itemIds: readonly number[] }): void {
+    const attach = sql.query<never, Params>("UPDATE notifications SET digest_id = ? WHERE id = ?");
+
+    for (const id of input.itemIds) {
+        attach.run(input.digestId, id);
+    }
+}
+
+/** Records the outcome of one dispatch on the row and on the digest items it carried. */
 export function recordDispatch(
     sql: Sql,
     input: { id: number; sentAt: string; delivered: boolean; channels: readonly string[] }
 ): void {
     sql.query<never, Params>(
-        "UPDATE notifications SET sent_at = ?, delivered = ?, channels_json = ?, attempts = attempts + 1 WHERE id = ?"
-    ).run(input.sentAt, input.delivered ? 1 : 0, toJson(input.channels), input.id);
+        `UPDATE notifications SET sent_at = ?, delivered = ?, channels_json = ?, attempts = attempts + 1
+         WHERE id = ? OR digest_id = ?`
+    ).run(input.sentAt, input.delivered ? 1 : 0, toJson(input.channels), input.id, input.id);
 }
 
-/** Marks a row as being sent again; a crash after this leaves sent_at as it was and the row is not retried twice. */
+/**
+ * Marks a row (and its digest items) as being sent again. A crash after this leaves delivered NULL with sent_at
+ * set: the row is not retried twice, and unknownOutcomeNotifications lists it.
+ */
 export function markRetryStarted(sql: Sql, id: number): void {
-    sql.query<never, Params>("UPDATE notifications SET delivered = NULL WHERE id = ?").run(id);
+    sql.query<never, Params>("UPDATE notifications SET delivered = NULL WHERE id = ? OR digest_id = ?").run(id, id);
 }
 
 export function notificationsSince(sql: Sql, input: { profile: string; since: string }): NotificationRow[] {
@@ -70,29 +84,61 @@ export function notificationsSince(sql: Sql, input: { profile: string; since: st
         .all(input.profile, input.since);
 }
 
-/** Rows whose dispatch reached no channel: retried at most three times, only while fresh. */
+/**
+ * Rows whose dispatch reached no channel: retried at most three times, only while fresh. Freshness is the time of
+ * the event the row announces (the planner's rule); a row without an event (a digest summary) uses its reservation
+ * time. Digest items are retried through their summary, never one by one.
+ */
 export function retryableNotifications(sql: Sql, input: { profile: string; since: string }): NotificationRow[] {
     return sql
         .query<NotificationRow, Params>(
-            `SELECT * FROM notifications WHERE profile = ? AND delivered = 0 AND attempts < 3 AND reserved_at >= ?
-             ORDER BY id`
+            `SELECT n.* FROM notifications n LEFT JOIN events e ON e.id = n.event_id
+             WHERE n.profile = ? AND n.delivered = 0 AND n.attempts < 3 AND n.digest_id IS NULL
+               AND COALESCE(e.at, n.reserved_at) >= ?
+             ORDER BY n.id`
         )
         .all(input.profile, input.since);
 }
 
-/** Reserved and never recorded: a crash between reserve and dispatch. doctor lists them; they are never resent. */
+/**
+ * Dispatches with no recorded outcome: a crash between reserve and dispatch (sent_at NULL), or during a retry
+ * (delivered NULL after markRetryStarted). doctor lists them; they are never resent. Digest items follow their summary.
+ */
 export function unknownOutcomeNotifications(sql: Sql): NotificationRow[] {
     return sql
-        .query<NotificationRow, Params>("SELECT * FROM notifications WHERE sent_at IS NULL ORDER BY id DESC LIMIT 50")
+        .query<NotificationRow, Params>(
+            `SELECT * FROM notifications WHERE (sent_at IS NULL OR delivered IS NULL) AND digest_id IS NULL
+             ORDER BY id DESC LIMIT 50`
+        )
         .all();
 }
 
-/** The lowest price already announced for a root listing under one rule (price-drop baseline). */
-export function lowestAnnouncedCzk(sql: Sql, input: { profile: string; rootKey: string }): number | null {
-    const row = sql
-        .query<{ czk: number | null }, Params>(
-            "SELECT MIN(price_czk) AS czk FROM notifications WHERE profile = ? AND root_key = ? AND price_czk IS NOT NULL"
-        )
-        .get(input.profile, input.rootKey);
-    return row?.czk ?? null;
+/**
+ * The lowest price a channel took for each root listing (price-drop baseline). A reservation that reached no
+ * channel, or whose outcome is unknown, was never seen by the user and does not lower the baseline.
+ */
+export function lowestAnnouncedCzkByRoot(
+    sql: Sql,
+    input: { profile: string; rootKeys: readonly string[] }
+): Map<string, number> {
+    const out = new Map<string, number>();
+    const keys = [...new Set(input.rootKeys)];
+
+    for (let i = 0; i < keys.length; i += 500) {
+        const chunk = keys.slice(i, i + 500);
+        const marks = chunk.map(() => "?").join(", ");
+        const rows = sql
+            .query<{ root_key: string; czk: number }, Params>(
+                `SELECT root_key, MIN(price_czk) AS czk FROM notifications
+                 WHERE profile = ? AND delivered = 1 AND price_czk IS NOT NULL AND root_key IN (${marks})
+                 GROUP BY root_key`
+            )
+            .all(input.profile, ...chunk);
+
+        for (const row of rows) {
+            out.set(row.root_key, row.czk);
+        }
+    }
+
+    return out;
 }

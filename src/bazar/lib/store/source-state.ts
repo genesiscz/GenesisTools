@@ -51,7 +51,10 @@ export function createSourceStateStore(sql: Sql, options: { readonly?: boolean }
     };
 }
 
-/** Health bookkeeping: the run a failing streak started in, and when the streak was announced. */
+/**
+ * Health bookkeeping: the run a failing streak started in, and when the streak was announced. Writer only: call it
+ * on a writer handle inside a run; a reader (doctor) reads the columns with getSourceState and never calls this.
+ */
 export function setSourceHealth(
     sql: Sql,
     input: { source: string; failingSinceRun: number | null; healthNotifiedAt: string | null }

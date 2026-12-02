@@ -21,7 +21,7 @@ export interface NotifyCandidate {
     url: string;
     locality: string | null;
     sourceLabel: string;
-    /** The lowest price already announced for this root listing, the price-drop baseline. */
+    /** The lowest price a channel already took for this root listing, the price-drop baseline (price_changed only). */
     lowestAnnouncedCzk: number | null;
 }
 
@@ -75,6 +75,17 @@ function exactCzk(price: Price | null): number | null {
     return price?.kind === "exact" ? price.czk : null;
 }
 
+/** The listing's own flag: the listed amount is a reservation deposit, not the price of the console. */
+export const DEPOSIT_PRICE_FLAG = "deposit_price";
+
+/**
+ * The price a rule may match on and a baseline may store. A deposit is not the price, so a listing flagged
+ * deposit_price has none: a price ceiling never matches on it and it never counts as a drop.
+ */
+export function matchCzk(c: Pick<NotifyCandidate, "price" | "flags">): number | null {
+    return c.flags.includes(DEPOSIT_PRICE_FLAG) ? null : exactCzk(c.price);
+}
+
 /** Dedupe key: created/relisted per root listing, restocked per flip run (G8), a price drop per new price. */
 export function dedupeKeyFor(input: { profile: string; ruleId: string; candidate: NotifyCandidate }): string {
     const { profile, ruleId, candidate: c } = input;
@@ -103,7 +114,7 @@ function checkRule(rule: NotifyRule, c: NotifyCandidate): RuleCheck {
     }
 
     if (rule.price) {
-        const czk = exactCzk(c.price);
+        const czk = matchCzk(c);
 
         if (czk === null && !rule.price.includeUnknown) {
             return { ok: false, reason: "price_unknown" };
@@ -115,10 +126,10 @@ function checkRule(rule: NotifyRule, c: NotifyCandidate): RuleCheck {
     }
 
     if (c.kind === "price_changed") {
-        const next = exactCzk(c.price);
-        const old = exactCzk(c.oldPrice);
-        const candidates = [old, c.lowestAnnouncedCzk].filter((v): v is number => v !== null);
-        const base = candidates.length > 0 ? Math.min(...candidates) : null;
+        const next = matchCzk(c);
+        // Measured from the lowest price the user was told, so small steps add up; the old price only before any
+        // announcement.
+        const base = c.lowestAnnouncedCzk ?? exactCzk(c.oldPrice);
 
         if (next === null || base === null || next >= base) {
             return { ok: false, reason: "not_a_drop" };
@@ -137,7 +148,8 @@ function checkRule(rule: NotifyRule, c: NotifyCandidate): RuleCheck {
 /**
  * Pure. Matches each event against the rules (first matching rule wins), then applies the throttles in order:
  * freshness, dedupe against history, per-listing cooldown, per-seller hourly cap, daily cap, per-run cap (the
- * overflow goes to one digest when digestOverflow is on). Returns what to send and, for every event it held back,
+ * overflow goes to one digest when digestOverflow is on). sentToday counts messages (a digest is one); history holds
+ * every earlier reservation, because a dedupe key never expires, while the throttles read only its recent rows. Returns what to send and, for every event it held back,
  * the reason.
  */
 export function planNotifications(input: {
@@ -208,7 +220,11 @@ export function planNotifications(input: {
             continue;
         }
 
-        if (input.sentToday + planned >= throttle.maxPerDay) {
+        const overflow = plan.send.length >= throttle.maxPerRun;
+        // An item joining a digest that is already planned costs no new message, so the daily cap does not stop it.
+        const messageCost = overflow && throttle.digestOverflow && plan.digest.length > 0 ? 0 : 1;
+
+        if (messageCost > 0 && input.sentToday + planned >= throttle.maxPerDay) {
             hold("daily_cap", rule.id);
             continue;
         }
@@ -219,7 +235,6 @@ export function planNotifications(input: {
             timeSensitive: rule.timeSensitive ?? false,
             candidate: c,
         };
-        const overflow = plan.send.length >= throttle.maxPerRun;
 
         if (overflow && !throttle.digestOverflow) {
             hold("run_cap", rule.id);

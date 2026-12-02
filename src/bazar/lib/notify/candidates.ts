@@ -5,8 +5,8 @@ import { effectiveClassesOf } from "@app/bazar/lib/store/classifications";
 import type { Sql } from "@app/bazar/lib/store/db";
 import { fromJson, stringArray } from "@app/bazar/lib/store/json";
 import { getListingsByIds, listingKey, rowPrice } from "@app/bazar/lib/store/listings";
-import { lowestAnnouncedCzk } from "@app/bazar/lib/store/notifications";
-import type { EventRow } from "@app/bazar/lib/store/schema";
+import { lowestAnnouncedCzkByRoot } from "@app/bazar/lib/store/notifications";
+import type { EventRow, ListingRow } from "@app/bazar/lib/store/schema";
 import { EVENT_KINDS, type EventKind, type Price } from "@app/bazar/lib/types";
 
 function asPrice(value: unknown): Price | null {
@@ -29,7 +29,10 @@ function asKind(kind: string): EventKind | null {
     return EVENT_KINDS.find((k) => k === kind) ?? null;
 }
 
-/** Joins events with their listing, effective class and announced-price baseline. */
+/**
+ * Joins events with their listing, effective class and announced-price baseline. Each listing's repost root is walked
+ * once, and the baselines of every price change are read in one batch.
+ */
 export function notifyCandidates(
     sql: Sql,
     input: { profile: string; events: readonly EventRow[]; sourceLabels: Readonly<Record<string, string>> }
@@ -41,18 +44,31 @@ export function notifyCandidates(
         ).map((l) => [l.id, l])
     );
     const classes = effectiveClassesOf(sql, [...listings.keys()], input.profile);
-    const out: NotifyCandidate[] = [];
+    const roots = new Map<number, string>();
+    const rootOf = (listing: ListingRow): string => {
+        const known = roots.get(listing.id);
 
-    for (const event of input.events) {
-        const listing = listings.get(event.listing_id);
-        const kind = asKind(event.kind);
-
-        if (!listing || !kind) {
-            continue;
+        if (known !== undefined) {
+            return known;
         }
 
+        const root = repostRoot(sql, listing);
+        roots.set(listing.id, root);
+        return root;
+    };
+    const joined = input.events.flatMap((event) => {
+        const listing = listings.get(event.listing_id);
+        const kind = asKind(event.kind);
+        return listing && kind ? [{ event, listing, kind, rootKey: rootOf(listing) }] : [];
+    });
+    const baselines = lowestAnnouncedCzkByRoot(sql, {
+        profile: input.profile,
+        rootKeys: joined.filter((j) => j.kind === "price_changed").map((j) => j.rootKey),
+    });
+    const out: NotifyCandidate[] = [];
+
+    for (const { event, listing, kind, rootKey } of joined) {
         const lc = classes.get(listing.id);
-        const rootKey = repostRoot(sql, listing);
         const flags = [...stringArray(lc?.flags_json ?? null), ...stringArray(lc?.verdict_flags_json ?? null)];
         const eventNew = fromJson(event.new_json);
         const eventPrice = kind === "price_changed" ? asPrice(eventNew) : null;
@@ -74,16 +90,25 @@ export function notifyCandidates(
             url: listing.url,
             locality: listing.locality,
             sourceLabel: input.sourceLabels[listing.source] ?? listing.source,
-            lowestAnnouncedCzk: lowestAnnouncedCzk(sql, { profile: input.profile, rootKey }),
+            lowestAnnouncedCzk: kind === "price_changed" ? (baselines.get(rootKey) ?? null) : null,
         });
     }
 
     return out;
 }
 
-/** Notifications reserved in the last 24 hours, the daily-cap count and the throttle history. */
+/**
+ * sentToday: messages reserved in the last 24 hours, a digest counted once (its summary row, not its items).
+ * history: every earlier reservation except digest summaries. Its dedupe keys never expire (the table's key does not),
+ * and the planner reads only the recent rows for the listing and seller throttles.
+ */
 export function notifyHistory(sql: Sql, input: { profile: string; now: Date }) {
     const since = new Date(input.now.getTime() - 86_400_000).toISOString();
+    const today = sql
+        .query<{ n: number }, SQLQueryBindings[]>(
+            "SELECT COUNT(*) AS n FROM notifications WHERE profile = ? AND reserved_at >= ? AND digest_id IS NULL"
+        )
+        .get(input.profile, since);
     const rows = sql
         .query<
             {
@@ -96,11 +121,11 @@ export function notifyHistory(sql: Sql, input: { profile: string; now: Date }) {
             SQLQueryBindings[]
         >(
             `SELECT dedupe_key, rule_id, root_key, seller_key, reserved_at FROM notifications
-             WHERE profile = ? AND reserved_at >= ? AND rule_id != 'digest'`
+             WHERE profile = ? AND rule_id != 'digest'`
         )
-        .all(input.profile, since);
+        .all(input.profile);
     return {
-        sentToday: rows.length,
+        sentToday: today?.n ?? 0,
         history: rows.map((r) => ({
             dedupeKey: r.dedupe_key,
             ruleId: r.rule_id,

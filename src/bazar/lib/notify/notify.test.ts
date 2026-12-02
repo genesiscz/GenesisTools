@@ -7,12 +7,14 @@ import { migrateBazarConfig } from "@app/bazar/lib/config/load";
 import type { BazarConfig, NotifyRule } from "@app/bazar/lib/config/types";
 import { runOnce } from "@app/bazar/lib/engine/run";
 import type { AnyProfile, EngineDeps } from "@app/bazar/lib/engine/types";
+import { notifyHistory } from "@app/bazar/lib/notify/candidates";
 import { type NotifyCandidate, planNotifications } from "@app/bazar/lib/notify/plan";
-import { renderNotification } from "@app/bazar/lib/notify/render";
+import { renderDigest, renderNotification } from "@app/bazar/lib/notify/render";
 import { sendPlanned } from "@app/bazar/lib/notify/send";
 import { emptyCoverage } from "@app/bazar/lib/pipeline/define";
 import type { Source } from "@app/bazar/lib/sources/types";
 import { type BazarDb, openBazarDb } from "@app/bazar/lib/store/db";
+import { lowestAnnouncedCzkByRoot, unknownOutcomeNotifications } from "@app/bazar/lib/store/notifications";
 import type { RunSnapshot } from "@app/bazar/lib/store/snapshots";
 import type { RawListing } from "@app/bazar/lib/types";
 
@@ -116,9 +118,58 @@ describe("planNotifications", () => {
             drop(1, 33_000, 29_900, null),
             drop(2, 33_000, 32_500, null),
             drop(3, 33_000, 31_000, 30_000),
+            // Announced at 33 000, then 32 300 (2.1 %), now 31 600: 4.2 % below what the user was told.
+            drop(4, 32_300, 31_600, 33_000),
         ]);
-        expect(result.send.map((s) => s.dedupeKey)).toEqual(["ps5/pro-drop/bazos:1/29900"]);
+        expect(result.send.map((s) => s.dedupeKey)).toEqual([
+            "ps5/pro-drop/bazos:1/29900",
+            "ps5/pro-drop/bazos:4/31600",
+        ]);
         expect(result.held.map((h) => h.reason)).toEqual(["drop_too_small", "not_a_drop"]);
+    });
+
+    test("a deposit price never matches a price rule and is named as a deposit", () => {
+        const deposit = candidate({ flags: ["deposit_price"], price: { kind: "exact", czk: 2000 } });
+        const strict = planNotifications({
+            profile: "ps5",
+            events: [deposit],
+            rules: [{ ...RULES[0], price: { maxCzk: 36_000, includeUnknown: false } }],
+            throttle: DEFAULT_THROTTLE,
+            sentToday: 0,
+            history: [],
+            now: NOW,
+        });
+        expect(strict.held.map((h) => h.reason)).toEqual(["price_unknown"]);
+        const text = renderNotification({
+            dedupeKey: "k",
+            ruleId: "new-pro",
+            timeSensitive: false,
+            candidate: deposit,
+        });
+        expect(text.message).toContain("Kč (deposit, not the full price)");
+    });
+
+    test("items joining a planned digest do not hit the daily cap", () => {
+        const many = Array.from({ length: 8 }, (_, i) =>
+            candidate({ eventId: i + 1, key: `bazos:${i}`, rootKey: `bazos:${i}`, sellerKey: `s${i}` })
+        );
+        const result = plan(many, { sentToday: 19 });
+        expect(result.send.length).toBe(5);
+        expect(result.digest.length).toBe(3);
+        expect(result.held).toEqual([]);
+    });
+
+    test("a digest line names the listing and its link", () => {
+        const items = [1, 2].map((i) => ({
+            dedupeKey: `k${i}`,
+            ruleId: "new-pro",
+            timeSensitive: false,
+            candidate: candidate({ eventId: i, title: `Pro ${i}`, url: `https://example.test/${i}` }),
+        }));
+        const lines = renderDigest(items).message.split("\n");
+        expect(lines[0]).toContain("Pro 1");
+        expect(lines[0]).toContain("https://example.test/1");
+        expect(lines[1]).toContain("Pro 2");
     });
 
     test("restock dedupe includes the flip run, so a second restock notifies again (G8)", () => {
@@ -204,6 +255,72 @@ describe("reserve before send", () => {
         expect(second.sent).toBe(0);
         expect(second.duplicates).toBe(1);
         expect(sent).toEqual(["ps5/new-pro/bazos:1"]);
+    });
+
+    test("digest items take their delivery from the summary, count once and do not lower the baseline", async () => {
+        const db = openBazarDb({ path: ":memory:" });
+        dbs.push(db);
+        db.raw.run(
+            "INSERT INTO runs (started_at, trigger, tool_version) VALUES ('2026-12-01T09:00:00Z', 'manual', 'test')"
+        );
+
+        for (const id of [1, 2]) {
+            db.raw.run(
+                `INSERT INTO listings (source, source_id, url, title, price_kind, availability, condition, content_hash,
+                    first_seen_run, first_seen_at, last_seen_run, last_seen_at)
+                 VALUES ('bazos', '${id}', 'https://example.test/${id}', 'PS5 Pro', 'exact', 'listed', 'used', 'h', 1, 'x', 1, 'x')`
+            );
+            db.raw.run(
+                `INSERT INTO events (run_id, at, listing_id, kind) VALUES (1, '2026-12-01T09:50:00.000Z', ${id}, 'created')`
+            );
+        }
+
+        let channelUp = false;
+        const dispatch = async () => ({ delivered: channelUp, sent: channelUp ? ["system" as const] : [] });
+        const two = [1, 2].map((i) =>
+            candidate({ eventId: i, listingId: i, key: `bazos:${i}`, rootKey: `bazos:${i}`, sellerKey: `s${i}` })
+        );
+        const p = planNotifications({
+            profile: "ps5",
+            events: two,
+            rules: RULES,
+            throttle: { ...DEFAULT_THROTTLE, maxPerRun: 1 },
+            sentToday: 0,
+            history: [],
+            now: NOW,
+        });
+        expect(p.digest.length).toBe(1);
+        await sendPlanned({ sql: db.raw, plan: p, dispatch, now: () => NOW, freshWithinHours: 6 });
+        type Row = { rule_id: string; delivered: number | null; digest_id: number | null };
+        const rows = () =>
+            db.raw.query<Row, []>("SELECT rule_id, delivered, digest_id FROM notifications ORDER BY id").all();
+        const item = () => rows().find((r) => r.digest_id !== null);
+        expect(item()?.delivered).toBe(0);
+        expect(lowestAnnouncedCzkByRoot(db.raw, { profile: "ps5", rootKeys: ["bazos:1", "bazos:2"] }).size).toBe(0);
+        expect(notifyHistory(db.raw, { profile: "ps5", now: NOW }).sentToday).toBe(2);
+
+        channelUp = true;
+        const empty = { ...p, send: [], digest: [] };
+        const retry = await sendPlanned({ sql: db.raw, plan: empty, dispatch, now: () => NOW, freshWithinHours: 6 });
+        expect(retry.retried).toBe(2);
+        expect(item()?.delivered).toBe(1);
+        expect(rows().every((r) => r.delivered === 1)).toBe(true);
+
+        db.raw.run("UPDATE notifications SET delivered = NULL WHERE rule_id = 'digest'");
+        expect(unknownOutcomeNotifications(db.raw).map((n) => n.rule_id)).toEqual(["digest"]);
+    });
+
+    test("history keeps old dedupe keys while sentToday counts the last day", () => {
+        const db = openBazarDb({ path: ":memory:" });
+        dbs.push(db);
+        db.raw.run(
+            `INSERT INTO notifications (dedupe_key, profile, rule_id, root_key, reserved_at)
+             VALUES ('ps5/new-pro/bazos:9', 'ps5', 'new-pro', 'bazos:9', '2026-11-29T22:00:00.000Z')`
+        );
+        const history = notifyHistory(db.raw, { profile: "ps5", now: NOW });
+        expect(history.sentToday).toBe(0);
+        const relisted = candidate({ kind: "relisted", key: "bazos:9", rootKey: "bazos:9" });
+        expect(plan([relisted], { history: history.history }).held[0].reason).toBe("duplicate");
     });
 });
 
@@ -338,7 +455,16 @@ describe("replay", () => {
         };
         const run = (snap: RunSnapshot) =>
             runOnce(
-                { profile: "ps5", trigger: "replay", db, config, now, replay: snap, lockFile: join(tmp, "lock") },
+                {
+                    profile: "ps5",
+                    trigger: "replay",
+                    db,
+                    config,
+                    now,
+                    replay: snap,
+                    notify: true,
+                    lockFile: join(tmp, "lock"),
+                },
                 deps
             );
 

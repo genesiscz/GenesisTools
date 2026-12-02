@@ -1,9 +1,10 @@
 import type { Dispatch } from "@app/bazar/lib/engine/types";
 import type { NotifyPlan, PlannedNotification } from "@app/bazar/lib/notify/plan";
+import { matchCzk } from "@app/bazar/lib/notify/plan";
 import { renderDigest, renderNotification } from "@app/bazar/lib/notify/render";
-import type { Sql } from "@app/bazar/lib/store/db";
-import { priceCzk } from "@app/bazar/lib/store/listings";
+import { immediate, type Sql } from "@app/bazar/lib/store/db";
 import {
+    attachToDigest,
     markRetryStarted,
     type Reservation,
     recordDispatch,
@@ -47,6 +48,20 @@ export async function sendReserved(input: {
     }
 
     stats.reserved++;
+    await dispatchReserved({ ...input, id });
+    return id;
+}
+
+/** Dispatches a reserved row and records the outcome on it (and on the digest items it carries). */
+async function dispatchReserved(input: {
+    sql: Sql;
+    id: number;
+    reservation: Reservation;
+    dispatch: Dispatch;
+    now: () => Date;
+    stats: SendStats;
+}): Promise<void> {
+    const { sql, id, reservation: r, stats } = input;
     const report = await input.dispatch({
         app: "bazar",
         title: r.title,
@@ -65,7 +80,6 @@ export async function sendReserved(input: {
     stats.sent++;
     stats.delivered += report.sent.length > 0 ? 1 : 0;
     log.debug({ dedupeKey: r.dedupeKey, channels: report.sent }, "bazar notification dispatched");
-    return id;
 }
 
 function reservationOf(input: { profile: string; item: PlannedNotification; at: string }): Reservation {
@@ -79,7 +93,7 @@ function reservationOf(input: { profile: string; item: PlannedNotification; at: 
         eventId: c.eventId,
         sellerKey: c.sellerKey,
         rootKey: c.rootKey,
-        priceCzk: priceCzk(c.price),
+        priceCzk: matchCzk(c),
         title: text.title,
         message: text.message,
         openUrl: c.url,
@@ -109,41 +123,13 @@ export async function sendPlanned(input: {
     }
 
     if (plan.digest.length > 0) {
-        const fresh: PlannedNotification[] = [];
+        const digest = reserveDigest({ sql, plan, at: input.now().toISOString(), stats });
 
-        for (const item of plan.digest) {
-            const row = reservationOf({ profile: plan.profile, item, at: input.now().toISOString() });
-            const id = reserveNotification(sql, row);
-
-            if (id === null) {
-                stats.duplicates++;
-                continue;
-            }
-
-            recordDispatch(sql, { id, sentAt: input.now().toISOString(), delivered: true, channels: ["digest"] });
-            fresh.push(item);
-        }
-
-        if (fresh.length > 0) {
-            const text = renderDigest(fresh);
-            const first = fresh[0].candidate;
-            await sendReserved({
+        if (digest) {
+            await dispatchReserved({
                 sql,
-                reservation: {
-                    dedupeKey: `${plan.profile}/digest/run-${first.runId}/${first.eventId}`,
-                    profile: plan.profile,
-                    ruleId: "digest",
-                    listingId: null,
-                    eventId: null,
-                    sellerKey: null,
-                    rootKey: null,
-                    priceCzk: null,
-                    title: text.title,
-                    message: text.message,
-                    openUrl: null,
-                    timeSensitive: false,
-                    reservedAt: input.now().toISOString(),
-                },
+                id: digest.id,
+                reservation: digest.reservation,
                 dispatch: input.dispatch,
                 now: input.now,
                 stats,
@@ -155,7 +141,72 @@ export async function sendPlanned(input: {
     return stats;
 }
 
-/** delivered = 0 (no channel took it): sent again, at most three attempts, only while fresh. */
+/**
+ * Reserves the digest items and their summary in one transaction and ties the items to the summary. The items then
+ * take their delivery from the summary's dispatch and retries, so nothing reads as delivered before a channel took it.
+ */
+function reserveDigest(input: {
+    sql: Sql;
+    plan: NotifyPlan;
+    at: string;
+    stats: SendStats;
+}): { id: number; reservation: Reservation } | null {
+    const { sql, plan, at, stats } = input;
+
+    return immediate(sql, () => {
+        const fresh: PlannedNotification[] = [];
+        const itemIds: number[] = [];
+
+        for (const item of plan.digest) {
+            const id = reserveNotification(sql, reservationOf({ profile: plan.profile, item, at }));
+
+            if (id === null) {
+                stats.duplicates++;
+                continue;
+            }
+
+            itemIds.push(id);
+            fresh.push(item);
+        }
+
+        if (fresh.length === 0) {
+            return null;
+        }
+
+        const text = renderDigest(fresh);
+        const first = fresh[0].candidate;
+        const reservation: Reservation = {
+            dedupeKey: `${plan.profile}/digest/run-${first.runId}/${first.eventId}`,
+            profile: plan.profile,
+            ruleId: "digest",
+            listingId: null,
+            eventId: null,
+            sellerKey: null,
+            rootKey: null,
+            priceCzk: null,
+            title: text.title,
+            message: text.message,
+            openUrl: null,
+            timeSensitive: false,
+            reservedAt: at,
+        };
+        const id = reserveNotification(sql, reservation);
+
+        // The key names the first fresh item's event, which this transaction just reserved, so it cannot exist yet.
+        if (id === null) {
+            throw new Error(`digest ${reservation.dedupeKey} is already reserved while its first item is new`);
+        }
+
+        attachToDigest(sql, { digestId: id, itemIds });
+        stats.reserved++;
+        return { id, reservation };
+    });
+}
+
+/**
+ * delivered = 0 (no channel took it): sent again, at most three attempts, only while the event is fresh. A digest
+ * summary is retried for its items, which take its outcome.
+ */
 async function retryUndelivered(input: {
     sql: Sql;
     plan: NotifyPlan;

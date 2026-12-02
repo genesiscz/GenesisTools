@@ -97,7 +97,10 @@ export interface EventsTable {
     new_json: string | null;
     /** G1: the effective class (of the run's profile) when the event was written. */
     class_at_event: string | null;
-    /** '' for run events; 'verdict:<id>' for a verdict-time reclassified event, so two verdicts do not collide. */
+    /**
+     * '' for run events; 'to:<class>' for a run's reclassified event, so two passes of one run that move a listing on
+     * do not collide; 'verdict:<id>' for a verdict-time reclassified event, so two verdicts do not collide.
+     */
     dedupe: string;
 }
 
@@ -176,6 +179,8 @@ export interface NotificationsTable {
     delivered: number | null;
     channels_json: string | null;
     attempts: number;
+    /** A digest item: the summary row that carried it. The item shares the summary's delivery record and retries. */
+    digest_id: number | null;
 }
 
 export interface SourceStateTable {

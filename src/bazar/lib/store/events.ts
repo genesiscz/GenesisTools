@@ -19,7 +19,11 @@ export interface NewEvent {
     dedupe?: string;
 }
 
-/** INSERT OR IGNORE on (run, listing, kind, profile, dedupe): a replayed run writes nothing twice. Null when ignored. */
+/**
+ * INSERT OR IGNORE on (run, listing, kind, profile, dedupe): a replayed run writes nothing twice. Null when ignored.
+ * A reclassified event without its own dedupe is keyed by the class it moved to, so a later pass of the same run
+ * that moves the listing on records that step too.
+ */
 export function insertEvent(sql: Sql, event: NewEvent): number | null {
     const result = sql
         .query<never, Params>(
@@ -35,7 +39,7 @@ export function insertEvent(sql: Sql, event: NewEvent): number | null {
             event.old === undefined ? null : toJson(event.old),
             event.new === undefined ? null : toJson(event.new),
             event.classAtEvent ?? null,
-            event.dedupe ?? ""
+            event.dedupe ?? (event.kind === "reclassified" ? `to:${event.classAtEvent ?? ""}` : "")
         );
     return result.changes === 1 ? Number(result.lastInsertRowid) : null;
 }

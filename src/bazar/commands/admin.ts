@@ -88,6 +88,18 @@ export function registerAdminCommands(program: Command): void {
             const verb = result.dryRun ? "would remove" : "removed";
             out.println(`Snapshots: ${result.kept} kept, ${result.toRemove} ${verb}.`);
 
+            if (result.applied && result.applied.refused > 0) {
+                out.log.warn(
+                    `${result.applied.refused} snapshot path(s) outside the snapshot root were refused and kept.`
+                );
+            }
+
+            if (result.applied && result.applied.failed > 0) {
+                out.log.warn(
+                    `${result.applied.failed} snapshot file(s) could not be deleted; a later prune retries them.`
+                );
+            }
+
             if (!result.dryRun) {
                 out.println(`Request log: ${result.requestDays} day folder(s) older than the keep window removed.`);
             }
@@ -192,7 +204,7 @@ export function registerAdminCommands(program: Command): void {
 
                 if (unknown.length > 0) {
                     problems.push(
-                        `${unknown.length} notifications were reserved and never recorded (crash between reserve and send); they are not resent`
+                        `${unknown.length} notifications were reserved or retried and never recorded (crash during dispatch); they are not resent`
                     );
                 }
 
