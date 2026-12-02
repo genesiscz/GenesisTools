@@ -53,8 +53,10 @@ Readers (never write; a missing database reads as empty):
   `removed`. A shop SKU absent from two complete reads writes `delisted`. A blocked, failed or partial read changes
   no listing state. "Removed" is never "sold".
 - A complete read with fewer rows than half the median of the last five complete reads of the same query counts as
-  partial.
-- Windows select events whose run finished (a crashed run is never in a window). A cursor stores the last event id
+  partial. After three full reads in a row were stored as partial this way, a fourth read near their median passes
+  as complete. A replay uses the completeness that its snapshot recorded.
+- Windows select events whose run finished (a crashed run is never in a window). A new run adopts the events of
+  earlier crashed runs, so they reach a window once. A cursor stores the last event id
   its consumer read, so a verdict written between runs is not missed.
 - The class of a listing is the newest verdict whose input hash still matches its text, else the ladder answer.
   When the seller edits the text, the verdict goes stale and the listing returns to `needsVerdict`.

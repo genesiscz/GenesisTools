@@ -200,6 +200,14 @@ export function registerToolCommands(program: Command): void {
                             out.println(`  - ${opts.source}:${id}`);
                         }
                     }
+
+                    for (const key of diff.unmatched.from) {
+                        out.println(`not compared: query ${key} is only in run ${diff.fromRun}`);
+                    }
+
+                    for (const key of diff.unmatched.to) {
+                        out.println(`not compared: query ${key} is only in run ${diff.toRun}`);
+                    }
                 }
 
                 if (!diff.ok) {
