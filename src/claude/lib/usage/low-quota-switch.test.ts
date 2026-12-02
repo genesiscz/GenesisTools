@@ -84,6 +84,23 @@ describe("the relaunch after a yes", () => {
         ]);
     });
 
+    test("the relaunch drops the first instruction the session already holds, and keeps a flag's value", () => {
+        const relaunch = (passthrough: string[]) =>
+            switchRelaunch({ opts: {}, passthrough, sessionId: "s1" }).passthrough;
+
+        expect(relaunch(["fix the login bug"])).toEqual(["--resume", "s1"]);
+        expect(relaunch(["--model", "opus", "fix the login bug"])).toEqual(["--resume", "s1", "--model", "opus"]);
+        expect(relaunch(["--dangerously-skip-permissions", "fix it"])).toEqual([
+            "--resume",
+            "s1",
+            "--dangerously-skip-permissions",
+        ]);
+        expect(relaunch(["--", "fix it"])).toEqual(["--resume", "s1"]);
+        // A value, or an operand after a flag the table does not know, stays.
+        expect(relaunch(["--model", "opus"])).toEqual(["--resume", "s1", "--model", "opus"]);
+        expect(relaunch(["--add-dir", "a", "b"])).toEqual(["--resume", "s1", "--add-dir", "a", "b"]);
+    });
+
     test("a known session resumes through the account picker, and the other options stay", () => {
         const next = switchRelaunch({
             opts: { resume: "abc", keychain: true, model: "opus", autopick: true },
