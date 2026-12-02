@@ -56,6 +56,7 @@ import { screenTextChanges } from "../look-screen";
 import { OpenedMeeting } from "../opened-meeting";
 import { confirmVoiceSample } from "../person-door";
 import { projectRequired } from "../project";
+import type { RelayedConfirmDoor } from "../relayed";
 import { persistClip } from "../saved-clip";
 import { errorText } from "../shared";
 import type { LinkedSource } from "../sources";
@@ -3216,6 +3217,57 @@ describe("the Meetings service's connections", () => {
         // A person's --confirmed stays their own word and asks no journal.
         expect((await call(person, declined)).message).toContain("the sample reached the voice store");
         expect(saved).toHaveBeenCalledTimes(2);
+    });
+
+    test("a relayed decision the user confirmed goes through decision.apply's own handler and names the user (D443)", async () => {
+        const { confirmRelayed, relayedGroups } = await import("../relayed");
+        const requests = createRequestJournal({ dir: mkdtempSync(join(tmpdir(), "relayed-service-requests-")) });
+        const { service, store } = await startService({ deps: { requests: () => requests } });
+        const agent = await SocketMeetingsClient.connect(service.entry, agentHello);
+        closing.push(() => agent.close());
+        const relayed = await agent.call("decision.apply", {
+            meeting: REVIEW.id,
+            action: { kind: "confirm", items: ["i1"] },
+            reason: 'Alex in chat: "yes, that is right"',
+        });
+        if (!relayed.entry) {
+            throw new Error("Expected the agent's own entry.");
+        }
+        const own = relayed.entry.token;
+        expect(relayed.entry.actor).toMatchObject({ kind: "agent" });
+        type Confirm = RelayedConfirmDoor["person"]["confirm"];
+        // The window the run opens, answered at once with every row ticked.
+        const door: RelayedConfirmDoor = {
+            person: {
+                confirm: async (input: Parameters<Confirm>[0]): ReturnType<Confirm> => {
+                    const { view } = await requests.postOnce({ input });
+                    const value = await requests.settle(view.id, "done", null, { via: "native" });
+                    return { status: "ran", via: "native", skipped: [], value };
+                },
+            },
+        };
+
+        const outcome = await confirmRelayed({
+            groups: relayedGroups(REVIEW.id, ["i1"]),
+            store,
+            client: agent,
+            rerun: "again",
+            rerunAskingAgain: "again --ask-again",
+            gt: door,
+            requests,
+            transcript: async () => undefined,
+        });
+
+        const adopted = outcome.adopted?.[0]?.token;
+        const entries = (await agent.call("journal.read", { meeting: REVIEW.id })).entries;
+        expect(entries.find((entry) => entry.token === adopted)).toMatchObject({
+            actor: { kind: "request" },
+            action: { replaces: own },
+        });
+        expect(store.read(REVIEW.id)?.items[0]).toMatchObject({
+            status: "confirmed",
+            decision: { actor: { kind: "request" } },
+        });
     });
 
     test("a subscription before hello is refused without registering it", async () => {
