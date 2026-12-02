@@ -58,7 +58,7 @@
             "--help"
         ],
         "exit": 0,
-        "stdout": "Usage: ai-proxy serve [options]\n\nStart the OpenAI-compatible proxy server\n\nOptions:\n  --port <number>            Listen port\n  --host <host>              Listen host\n  --translate-cursor <mode>  Cursor translation mode: auto|on|off\n  --thinking <mode>          Thinking presentation: raw|cursor|folded\n  --no-translate             Disable Cursor translation\n  -h, --help                 display help for command\n",
+        "stdout": "Usage: ai-proxy serve [options]\n\nStart the OpenAI-compatible proxy server\n\nOptions:\n  --port <number>            Listen port\n  --host <host>              Listen host\n  --translate-cursor <mode>  Cursor translation mode: auto|on|off\n  --thinking [mode]          Thinking presentation: raw|cursor|folded\n  --no-translate             Disable Cursor translation\n  -h, --help                 display help for command\n",
         "stderr": ""
     },
     {
@@ -67,7 +67,7 @@
             "--help"
         ],
         "exit": 0,
-        "stdout": "Usage: ai-proxy models [options]\n\nList proxy model ids and metadata\n\nOptions:\n  --provider <slug>    Filter by provider slug\n  --visibility <tier>  Filter by visibility: high|medium|low\n  --json               Machine-readable output\n  --cursor-ids         Print only proxy ids\n  -h, --help           display help for command\n",
+        "stdout": "Usage: ai-proxy models [options]\n\nList proxy model ids and metadata\n\nOptions:\n  --provider <slug>    Filter by provider slug\n  --visibility [tier]  Filter by visibility: high|medium|low\n  --json               Machine-readable output\n  --cursor-ids         Print only proxy ids\n  -h, --help           display help for command\n",
         "stderr": ""
     },
     {
@@ -179,7 +179,7 @@
             "--help"
         ],
         "exit": 0,
-        "stdout": "Usage: ai-proxy introspect|ls [options]\n\nPrint full copy-paste inventory for Cursor BYOK\n\nOptions:\n  --json            Machine-readable output\n  --show-secrets    Include full proxy API key in output\n  --clipboard       Copy output to clipboard\n  --section <name>  accounts|endpoints|models|cursor|all\n  --account <name>  Limit to one account\n  -h, --help        display help for command\n",
+        "stdout": "Usage: ai-proxy introspect|ls [options]\n\nPrint full copy-paste inventory for Cursor BYOK\n\nOptions:\n  --json            Machine-readable output\n  --show-secrets    Include full proxy API key in output\n  --clipboard       Copy output to clipboard\n  --section [name]  accounts|endpoints|models|cursor|all\n  --account <name>  Limit to one account\n  -h, --help        display help for command\n",
         "stderr": ""
     },
     {
@@ -188,7 +188,7 @@
             "--help"
         ],
         "exit": 0,
-        "stdout": "Usage: ai-proxy introspect|ls [options]\n\nPrint full copy-paste inventory for Cursor BYOK\n\nOptions:\n  --json            Machine-readable output\n  --show-secrets    Include full proxy API key in output\n  --clipboard       Copy output to clipboard\n  --section <name>  accounts|endpoints|models|cursor|all\n  --account <name>  Limit to one account\n  -h, --help        display help for command\n",
+        "stdout": "Usage: ai-proxy introspect|ls [options]\n\nPrint full copy-paste inventory for Cursor BYOK\n\nOptions:\n  --json            Machine-readable output\n  --show-secrets    Include full proxy API key in output\n  --clipboard       Copy output to clipboard\n  --section [name]  accounts|endpoints|models|cursor|all\n  --account <name>  Limit to one account\n  -h, --help        display help for command\n",
         "stderr": ""
     },
     {
@@ -247,7 +247,7 @@
             "--help"
         ],
         "exit": 0,
-        "stdout": "Usage: ai-proxy config set [options]\n\nUpdate config values\n\nOptions:\n  --port <number>                  Listen port\n  --proxy-key <key>                Proxy API key\n  --translate <mode>               Cursor translation mode\n  --thinking <mode>                Thinking presentation: raw|cursor|folded\n  --public-hostname <host>         Public hostname for Cursor, e.g.\n                                   proxy.example.dev\n  --public-base-path <path>        URL prefix on hostname, e.g. /ai\n  --exposure-mode <mode>           none|cloudflared|tailscale|custom\n  --public-base-url <url>          Custom Cursor base URL (\u2026/v1) when\n                                   mode=custom\n  --tunnel-name <name>             cloudflared tunnel name\n  --cloudflared-config <path>      Path to cloudflared config.yml\n  --cloudflared-auto-start <bool>  Start tunnel on up (true|false)\n  -h, --help                       display help for command\n",
+        "stdout": "Usage: ai-proxy config set [options]\n\nUpdate config values\n\nOptions:\n  --port <number>                  Listen port\n  --proxy-key <key>                Proxy API key\n  --translate [mode]               Cursor translation mode: auto|on|off\n  --thinking [mode]                Thinking presentation: raw|cursor|folded\n  --public-hostname <host>         Public hostname for Cursor, e.g.\n                                   proxy.example.dev\n  --public-base-path <path>        URL prefix on hostname, e.g. /ai\n  --exposure-mode [mode]           none|cloudflared|tailscale|custom\n  --public-base-url <url>          Custom Cursor base URL (\u2026/v1) when\n                                   mode=custom\n  --tunnel-name <name>             cloudflared tunnel name\n  --cloudflared-config <path>      Path to cloudflared config.yml\n  --cloudflared-auto-start [bool]  Start tunnel on up (true|false)\n  -h, --help                       display help for command\n",
         "stderr": ""
     },
     {
@@ -295,7 +295,7 @@
             "--help"
         ],
         "exit": 0,
-        "stdout": "Usage: ai-proxy accounts bind [options] <name>\n\nPoint a codex account at a managed login (tools codex login), instead of the\nCodex CLI's auth.json\n\nOptions:\n  --codex <login>  The managed openai-sub login, e.g. one listed by `tools\n                   ai-proxy accounts status`\n  -h, --help       display help for command\n",
+        "stdout": "Usage: ai-proxy accounts bind [options] <name>\n\nPoint a codex account at a managed login (tools codex login), instead of the\nCodex CLI's auth.json\n\nOptions:\n  --codex [login]  The managed openai-sub login, e.g. one listed by `tools\n                   ai-proxy accounts status`\n  -h, --help       display help for command\n",
         "stderr": ""
     },
     {
@@ -463,7 +463,7 @@
         ],
         "exit": 1,
         "stdout": "",
-        "stderr": "error: option '--port <number>' argument missing\n\nUsage: ai-proxy config set [options]\n\nUpdate config values\n\nOptions:\n  --port <number>                  Listen port\n  --proxy-key <key>                Proxy API key\n  --translate <mode>               Cursor translation mode\n  --thinking <mode>                Thinking presentation: raw|cursor|folded\n  --public-hostname <host>         Public hostname for Cursor, e.g.\n                                   proxy.example.dev\n  --public-base-path <path>        URL prefix on hostname, e.g. /ai\n  --exposure-mode <mode>           none|cloudflared|tailscale|custom\n  --public-base-url <url>          Custom Cursor base URL (\u2026/v1) when\n                                   mode=custom\n  --tunnel-name <name>             cloudflared tunnel name\n  --cloudflared-config <path>      Path to cloudflared config.yml\n  --cloudflared-auto-start <bool>  Start tunnel on up (true|false)\n  -h, --help                       display help for command\n"
+        "stderr": "error: option '--port <number>' argument missing\n\nUsage: ai-proxy config set [options]\n\nUpdate config values\n\nOptions:\n  --port <number>                  Listen port\n  --proxy-key <key>                Proxy API key\n  --translate [mode]               Cursor translation mode: auto|on|off\n  --thinking [mode]                Thinking presentation: raw|cursor|folded\n  --public-hostname <host>         Public hostname for Cursor, e.g.\n                                   proxy.example.dev\n  --public-base-path <path>        URL prefix on hostname, e.g. /ai\n  --exposure-mode [mode]           none|cloudflared|tailscale|custom\n  --public-base-url <url>          Custom Cursor base URL (\u2026/v1) when\n                                   mode=custom\n  --tunnel-name <name>             cloudflared tunnel name\n  --cloudflared-config <path>      Path to cloudflared config.yml\n  --cloudflared-auto-start [bool]  Start tunnel on up (true|false)\n  -h, --help                       display help for command\n"
     },
     {
         "argv": [
@@ -472,7 +472,7 @@
         ],
         "exit": 1,
         "stdout": "",
-        "stderr": "error: option '--port <number>' argument missing\n\nUsage: ai-proxy serve [options]\n\nStart the OpenAI-compatible proxy server\n\nOptions:\n  --port <number>            Listen port\n  --host <host>              Listen host\n  --translate-cursor <mode>  Cursor translation mode: auto|on|off\n  --thinking <mode>          Thinking presentation: raw|cursor|folded\n  --no-translate             Disable Cursor translation\n  -h, --help                 display help for command\n"
+        "stderr": "error: option '--port <number>' argument missing\n\nUsage: ai-proxy serve [options]\n\nStart the OpenAI-compatible proxy server\n\nOptions:\n  --port <number>            Listen port\n  --host <host>              Listen host\n  --translate-cursor <mode>  Cursor translation mode: auto|on|off\n  --thinking [mode]          Thinking presentation: raw|cursor|folded\n  --no-translate             Disable Cursor translation\n  -h, --help                 display help for command\n"
     },
     {
         "argv": [

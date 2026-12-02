@@ -290,6 +290,11 @@ describe("each provider type answers with its own facts", () => {
 
             expect(listed(session({ codexAccount: "alice", claudeAccount: "alice" }))).toEqual([
                 [
+                    "codex-claude/gpt-6.2-sol",
+                    "GPT-6.2-Sol (Codex)",
+                    "Codex subscription · effort low/medium/high/xhigh/max/ultra · 500k window",
+                ],
+                [
                     "codex-claude/gpt-6-astra",
                     "GPT-6-Astra (Codex)",
                     "Codex subscription · effort low/medium/high/xhigh/max/ultra · 600k window",
@@ -305,7 +310,7 @@ describe("each provider type answers with its own facts", () => {
                     "Codex subscription · effort low/medium/high/xhigh/max/ultra · 500k window",
                 ],
             ]);
-            expect(listed(session({ codexProxyAccount: "work-codex" })).length).toBe(3);
+            expect(listed(session({ codexProxyAccount: "work-codex" })).length).toBe(4);
             expect(listed(session({ claudeAccount: "alice", grokAccount: "alice" }))).toEqual([]);
         } finally {
             configureModelFacts({});
