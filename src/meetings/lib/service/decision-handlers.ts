@@ -1,6 +1,8 @@
 import { logger } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { readCorrections, teachesDictionary } from "@genesiscz/utils/meetings/corrections";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
+import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { meetingPeopleNames } from "@genesiscz/utils/meetings/people-directory";
 import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { DEFAULT_SPAN_GAP_SEC, speakerStats } from "@genesiscz/utils/transcribe/speakers";
@@ -292,6 +294,8 @@ function splitInputsOf(store: MeetingStore, deps: MeetingsHandlerDeps): SplitInp
                 config: await (deps.config ?? (() => new MeetingsConfigStore().read()))(),
             }),
         micShare: async (record) => (await (await opened(record)).energy()).share,
+        // An answer may name a person by the current name (a people merge, a participant's alias) and stores it.
+        names: (record) => meetingNamer(record, new PeopleBook({ storage: store.storage }).read().merges),
     };
 }
 

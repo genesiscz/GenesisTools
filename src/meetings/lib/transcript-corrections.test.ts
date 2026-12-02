@@ -1600,6 +1600,87 @@ describe("one speaker per line in every view", () => {
         ]);
     });
 
+    test('an answer "A, then B" with a word split takes the current names, stores two voices and renders two turns', () => {
+        const merges = [
+            { token: "m1", people: [{ name: "ann.old@example.com" }, { name: "Ann Lee" }], name: "Ann Lee", at },
+            { token: "m2", people: [{ name: "jiri.old" }, { name: "Jiri Roe" }], name: "Jiri Roe", at },
+        ] satisfies PeopleMerge[];
+        const source = [line("Voice", 5, "one two three four five six")];
+        const fresh = () =>
+            meetingRecordSchema.parse({
+                ...base,
+                items: [
+                    item({
+                        id: "i1",
+                        kind: "speaker-range",
+                        status: "suggested",
+                        label: "Voice",
+                        fromSec: 5,
+                        toSec: 5,
+                    }),
+                    item({
+                        id: "i2",
+                        kind: "question",
+                        status: "suggested",
+                        about: "speaker",
+                        fromSec: 5,
+                        toSec: 5,
+                        question: "Who?",
+                        choices: ["ann.old@example.com", "jiri.old"],
+                        decides: ["i1"],
+                    }),
+                ],
+            });
+        const record = fresh();
+        answerQuestion(record, "i2", {
+            answer: "Ann Lee, then Jiri Roe",
+            splitAtWords: [3],
+            name: meetingNamer(record, merges),
+            transcript: source,
+            now: at,
+        });
+
+        expect(record.items[0]).toMatchObject({
+            status: "confirmed",
+            speaker: "Ann Lee + Jiri Roe",
+            voices: ["Ann Lee", "Jiri Roe"],
+            segments: [
+                { fromWord: 0, speaker: "Ann Lee" },
+                { fromWord: 3, speaker: "Jiri Roe" },
+            ],
+        });
+        const entries = correctTranscript({ record, transcript: source, config, format: "json", merges }).entries;
+        expect(entries.map((entry) => [entry.speaker, entry.text])).toEqual([
+            ["Ann Lee", "one two three"],
+            ["Jiri Roe", "four five six"],
+        ]);
+
+        // The stored names answer too, and store the current ones: never three voices for two people.
+        const byOld = fresh();
+        answerQuestion(byOld, "i2", {
+            answer: "ann.old@example.com, then Jiri Roe",
+            name: meetingNamer(byOld, merges),
+            transcript: source,
+            now: at,
+        });
+        expect(byOld.items[0]).toMatchObject({ voices: ["Ann Lee", "Jiri Roe"] });
+
+        // A split needs one more person than word indexes.
+        expect(() =>
+            answerQuestion(fresh(), "i2", {
+                answer: "Ann Lee",
+                splitAtWords: [3],
+                name: meetingNamer(record, merges),
+                now: at,
+            })
+        ).toThrow("needs 2 people in order");
+
+        // Without the names of the meeting the current name is not a choice: the words stay a comment, as before.
+        const plain = fresh();
+        answerQuestion(plain, "i2", { answer: "Ann Lee, then Jiri Roe", transcript: source, now: at });
+        expect(plain.items[0]?.status).toBe("suggested");
+    });
+
     test("a merge of a merged person ends at one name, and an address names the person too", () => {
         const name = meetingNamer({ participants: [] }, [
             { token: "m1", people: [{ name: "A. Lee" }, { name: "Ann Lee" }], name: "Ann Lee", at },

@@ -331,6 +331,10 @@ writes the entry with the answer and `--learn none` keeps it out; an agent may n
 own yes. The Undo of the answer (`reopen --token`) takes the entry back while it is unchanged.
 
 Several voices takes ordered people. A confirmed line can keep word-indexed segments and render separate turns.
+From the command line: `tools meetings listen <meeting> --item Q8 --answer "<A>, then <B>" --split-at-word <n>`, where
+`<n>` is the word of the line (the first is 1) that starts the second voice; without it the split falls on a sentence
+end. Name each person by the current name (after a rename or a people merge) or by the stored one: the current name is
+what the record keeps and every view shows.
 Unmatched prose remains a comment. The people picker matches accents and name order. Playback pauses while typing;
 space pauses and resumes with choices focused. The progress bar marks the asked span and tone.
 

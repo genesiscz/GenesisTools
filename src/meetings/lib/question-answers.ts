@@ -326,6 +326,13 @@ export function answerQuestion(
         transcript?: readonly TranscriptEntry[];
         people?: readonly string[];
         segments?: Array<{ fromWord: number; speaker: string }>;
+        /** Where each next named voice starts on the line, by word index; with the parsed voices it makes `segments`. */
+        splitAtWords?: readonly number[];
+        /**
+         * A person's name as the meeting shows it (`meetingNamer`). With it an answer may use the current name of a
+         * renamed or merged person as well as the stored one, and the current name is what is stored.
+         */
+        name?: (name: string) => string;
     }
 ): Correction[] {
     const question = record.items.find((item): item is QuestionItem => item.id === id && item.kind === "question");
@@ -342,31 +349,49 @@ export function answerQuestion(
     if (!answer) {
         throw new Error("An empty answer decides nothing: answer with a person, word or comment");
     }
+    const nameOf = options.name ?? ((name: string) => name);
+    const candidates = [...question.choices, ...recordPeople(record), ...(options.people ?? [])].filter(
+        (name) =>
+            question.choices.some((choice) => sameName(choice, name)) || personPresent(record, name, question.fromSec)
+    );
+    const self = record.participants.find((person) => person.self)?.name;
     const parsed =
         question.about === "speaker" && !options.knownSpeaker && answer.toLowerCase() !== NONE_OF_THESE
             ? parsePersonAnswer({
                   text: answer,
-                  people: [...question.choices, ...recordPeople(record), ...(options.people ?? [])].filter(
-                      (name) =>
-                          question.choices.some((choice) => sameName(choice, name)) ||
-                          personPresent(record, name, question.fromSec)
-                  ),
-                  self: record.participants.find((person) => person.self)?.name,
+                  // The current name of each person first, then the stored one: either names the person.
+                  people: [...candidates.map(nameOf), ...candidates],
+                  self: self === undefined ? undefined : nameOf(self),
               })
             : undefined;
     if (parsed?.kind === "comment") {
         question.comment = [question.comment, parsed.text, options.comment].filter(Boolean).join("\n");
         return [];
     }
-    const voices = parsed?.kind === "people" ? parsed.people : undefined;
+    // One voice per person, under the current name: two stored names of one person are not two voices.
+    const voices = parsed?.kind === "people" ? [...new Set(parsed.people.map(nameOf))] : undefined;
+
+    if (options.splitAtWords && options.segments) {
+        throw new Error("Give the split as segments or as word indexes, not both");
+    }
+
+    if (options.splitAtWords && (!voices || voices.length !== options.splitAtWords.length + 1)) {
+        throw new Error(
+            `A split at ${options.splitAtWords.length} word index(es) needs ${options.splitAtWords.length + 1} people in order ("A, then B"); the answer names ${voices?.length ?? 0}`
+        );
+    }
+
+    const segments = options.splitAtWords
+        ? [0, ...options.splitAtWords].map((fromWord, index) => ({ fromWord, speaker: voices![index]! }))
+        : options.segments?.map((segment) => ({ ...segment, speaker: nameOf(segment.speaker) }));
     if (
-        options.segments &&
+        segments &&
         (!voices ||
-            options.segments[0]?.fromWord !== 0 ||
-            options.segments.some(
+            segments[0]?.fromWord !== 0 ||
+            segments.some(
                 (segment, index) =>
                     !voices.includes(segment.speaker) ||
-                    (index > 0 && segment.fromWord <= options.segments![index - 1]!.fromWord)
+                    (index > 0 && segment.fromWord <= segments[index - 1]!.fromWord)
             ))
     ) {
         throw new Error("Voice segments need known speakers, start at word zero and increase strictly");
@@ -451,7 +476,7 @@ export function answerQuestion(
                     (line) => line.speaker === item.label && line.startSec === item.fromSec
                 );
                 item.voices = voices;
-                item.segments = options.segments ?? (source ? sentenceSegments(source.text, voices) : undefined);
+                item.segments = segments ?? (source ? sentenceSegments(source.text, voices) : undefined);
                 if (
                     source &&
                     item.segments?.some((segment) => segment.fromWord >= source.text.trim().split(/\s+/).length)

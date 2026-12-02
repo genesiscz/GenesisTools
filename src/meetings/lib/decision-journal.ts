@@ -148,6 +148,8 @@ export interface SplitInputs {
     transcript(record: MeetingRecord): Promise<TranscriptEntry[]>;
     micShare?(record: MeetingRecord): Promise<MicShare | undefined>;
     people?(record: MeetingRecord): Promise<string[]>;
+    /** A person's name as the meeting shows it (`meetingNamer`): an answer may use it, and stores it. */
+    names?(record: MeetingRecord): (name: string) => string;
 }
 
 export interface DecisionRequest {
@@ -209,6 +211,8 @@ interface ActionOutcome {
 interface Prepared {
     transcript?: TranscriptEntry[];
     people?: string[];
+    /** A person's name as the meeting shows it (`SplitInputs.names`). */
+    name?: (name: string) => string;
     micShare?: MicShare;
     /** An `add`'s term fixes the screen near them spells otherwise, keyed by `termFixKey`. */
     screenWarnings?: Map<string, string>;
@@ -906,7 +910,8 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 log.debug({ error, meeting: record.id }, "answer without source words; voices remain unsplit");
                 return undefined;
             });
-            return { transcript, people: await inputs?.people?.(record) };
+            const name = inputs?.names?.(record);
+            return { transcript, people: await inputs?.people?.(record), ...(name ? { name } : {}) };
         },
         mutate: (record, action, context) => {
             const { now, listenBelow } = context;
@@ -968,7 +973,9 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 knownSpeaker: action.knownAnswer !== undefined,
                 transcript: context.prepared.transcript,
                 people: context.prepared.people,
+                ...(context.prepared.name ? { name: context.prepared.name } : {}),
                 segments: action.segments,
+                ...(action.splitAtWords ? { splitAtWords: action.splitAtWords } : {}),
                 ...(action.comment ? { comment: action.comment } : {}),
                 now,
                 except,

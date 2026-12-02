@@ -583,6 +583,11 @@ hidden people). One person is the same email, or, when either side has no email,
 - **No stranger question on a settled line.** The voice's "does not sound like the seat's person" is not asked for a
   line at least 90 % on the microphone that the seat gives to the only person in the room, nor for a filler of three
   words or fewer (`strangerSettled`): the seat's own label stands there.
+- **One line, two voices, from the command line.** `listen <meeting> --item Q8 --answer "<A>, then <B>"
+  --split-at-word <n>` confirms the line with both voices in order, the second from word `<n>` (the first word is 1;
+  repeat the option for a third voice; the journal action carries it as `splitAtWords`, zero based). An answer names a
+  person by the current name or the stored one, and stores the current one, so two names of one person are never two
+  voices.
 - **One speaker per line in every view.** The window's transcript and `transcript` read one result
   (`correctTranscript`). A line a person assigned carries no suggestion, so the window's chip, which draws a
   suggested name first, shows the assigned person too.

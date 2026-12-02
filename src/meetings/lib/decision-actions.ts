@@ -99,6 +99,12 @@ export const DECISION_ACTION_OPTIONS = [
             .max(64)
             .optional(),
         /**
+         * The word indexes (zero based, on the answered line) where the next named voice starts, for an answer that
+         * names several people in order ("A, then B" with [5]: B speaks from the sixth word). The command line's
+         * `listen --answer … --split-at-word <n>`; `segments` says the same with a name on each part.
+         */
+        splitAtWords: z.array(z.number().int().positive()).min(1).max(63).optional(),
+        /**
          * `leave`: the questions that look alike stay open (the window's "Only this question", R22). The default
          * settles them with the same answer, as `listen` does.
          */

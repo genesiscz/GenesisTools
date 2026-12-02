@@ -472,6 +472,7 @@ interface ListenOptions {
     questions?: string;
     item?: string;
     answer?: string;
+    splitAtWord?: string[];
     confirmRelayed?: string[];
     askAgain?: boolean;
     except?: string[];
@@ -1001,6 +1002,14 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
             return;
         }
 
+        // "--split-at-word 6": the sixth word starts the next voice, which is word index 5.
+        const splitAtWords = (opts.splitAtWord ?? []).map((value) => Number(value) - 1);
+
+        if (splitAtWords.some((index) => !Number.isInteger(index) || index < 1)) {
+            fail("--split-at-word takes the number of the word that starts the next voice: 2 or more.");
+            return;
+        }
+
         const client = await openMeetingsClient({ role: "cli" });
         try {
             const result = await client.call("decision.apply", {
@@ -1009,6 +1018,7 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                     kind: "answer",
                     question: opts.item,
                     answer: opts.answer,
+                    ...(splitAtWords.length > 0 ? { splitAtWords } : {}),
                     ...(opts.comment ? { comment: opts.comment } : {}),
                     ...(opts.except ? { except: opts.except } : {}),
                     ...(opts.replaces ? { replaces: opts.replaces } : {}),
@@ -1322,6 +1332,11 @@ export function registerListenCommand(program: Command): void {
         .option(
             "--learn [mode]",
             `with --answer on a word: add puts the answer into the project dictionary now (a person's choice), none keeps it out; absent, a dictionary question waits (${LEARN_MODES.join(" | ")})`
+        )
+        .option(
+            "--split-at-word <n>",
+            'with --answer "<A>, then <B>": the word of the line (the first is 1) where the next voice starts; repeat it for a third voice',
+            (value: string, all: string[] = []) => [...all, value]
         )
         .option("--comment <text>", "with --answer: a note kept on the question")
         .option("--except <items...>", "with --answer: leave these item ids or question numbers out")
