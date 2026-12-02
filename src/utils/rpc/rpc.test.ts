@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withTimeout } from "@genesiscz/utils/async";
+import * as cli from "@genesiscz/utils/cli";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { readProcessCommand } from "@genesiscz/utils/process-identity";
@@ -20,11 +21,13 @@ import { CHILD_STDIN_HIGH_WATER_BYTES, connectChildStdio } from "./child-stdio";
 import { JSON_RPC_ERRORS, RPC_CANCELLED, RpcError } from "./errors";
 import { failedCallLevel, LineBuffer, Outbox, RpcPeer, type RpcPeerOptions, type RpcProgress } from "./peer";
 import {
+    launchService,
     readLiveServiceEntry,
     type ServiceHost,
     type ServiceHostOptions,
     serviceEntryPath,
     serviceSocketPath,
+    serviceWorkingDir,
     startServiceHost,
     stopService,
 } from "./service-host";
@@ -975,6 +978,42 @@ describe("the service host (service-host.ts)", () => {
 
         return start;
     }
+
+    // 2026-12-01: the hub server kept the run folder the daemon started it in, and after the daemon removed that
+    // folder every tool it started failed with ENOENT on the launcher. A launched service must not inherit it.
+    test("a launch starts the service in a folder of its own, so a starter folder that is removed later cannot break its spawns", async () => {
+        const before = process.cwd();
+        const starter = mkdtempSync(join(tmpdir(), "rpc-launch-starter-"));
+        const dir = join(mkdtempSync(join(tmpdir(), "rpc-launch-")), "service");
+        const given: Array<string | undefined> = [];
+        const spawn = spyOn(cli, "spawnToolDetached").mockImplementation((_args, options) => {
+            given.push(options?.cwd);
+            // The service the launcher would start: it answers in this process.
+            void host(dir);
+            return process.pid;
+        });
+        try {
+            process.chdir(starter);
+            const launch = await launchService({
+                dir,
+                command: ["fixture", "serve"],
+                gates: join(dir, "start-gates"),
+                label: "test service",
+                timeoutMs: 2000,
+            });
+            expect(launch.status).toBe("started");
+            expect(given).toEqual([serviceWorkingDir(dir)]);
+            rmdirSync(starter);
+            // What a tool start from the service does: a spawn with its folder as the cwd.
+            const spawned = Bun.spawnSync(["/bin/pwd"], { cwd: serviceWorkingDir(dir), env: process.env });
+            expect(spawned.exitCode).toBe(0);
+            expect(realpathSync(spawned.stdout.toString().trim())).toBe(realpathSync(serviceWorkingDir(dir)));
+            expect(statSync(serviceWorkingDir(dir)).mode & 0o777).toBe(0o700);
+        } finally {
+            process.chdir(before);
+            spawn.mockRestore();
+        }
+    });
 
     test("a start writes service.json with its protocol and code; a second start in the folder answers running", async () => {
         const dir = mkdtempSync(join(tmpdir(), "rpc-host-"));

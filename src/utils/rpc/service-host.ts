@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { newestLoadedModuleMtime } from "@genesiscz/utils/bun/loaded-modules";
 import { spawnToolDetached } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -317,6 +318,18 @@ export type ServiceLaunch =
     | { status: "running" | "started"; entry: ServiceEntry }
     | { status: "failed"; reason: string };
 
+/**
+ * The folder a launched service works in: its own, inside the service's folder, always there and always empty. A
+ * service lives for hours, and the folder its starter worked in may not (a run folder the daemon removes when the run
+ * ends); a tool the service starts gets this process's folder, and a spawn into a missing folder fails with
+ * `ENOENT … posix_spawn '<the launcher>'`. Nothing writes here, so the app's vault check never reads the folder as
+ * changed after the start (`untrustedBunfigPreloads` in VaultUnlock.swift). The hub server does the same
+ * (`hubServerWorkingDir`).
+ */
+export function serviceWorkingDir(dir: string): string {
+    return join(dir, "cwd");
+}
+
 /** How long a launch waits for the service to listen. */
 const START_TIMEOUT_MS = 15_000;
 const START_GRACE_MS = 5_000;
@@ -350,8 +363,10 @@ export async function launchService(options: {
     const gate = startGatePath(options.gates);
     const startedAt = Date.now();
     const timeoutMs = options.timeoutMs ?? START_TIMEOUT_MS;
-    log.info({ gate }, `starting the ${label}`);
-    spawnToolDetached([...options.command, "--start-gate", gate], { reparent: true });
+    const cwd = serviceWorkingDir(dir);
+    mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    log.info({ gate, cwd }, `starting the ${label}`);
+    spawnToolDetached([...options.command, "--start-gate", gate], { reparent: true, cwd });
     const outcome = await awaitStart({
         gate,
         find: () => readLiveServiceEntry(dir),
