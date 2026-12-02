@@ -9,6 +9,11 @@ export interface ParsedFeedItem {
 
 const MAX_ITEMS = 50;
 const MAX_CODE_POINT = 0x10_ff_ff;
+/**
+ * An element's content up to its closing tag, where a CDATA section is one unit: a literal "</item>" inside CDATA is
+ * text, not the end of the element. The two branches cannot match the same text, so a failed match stays linear.
+ */
+const CONTENT = String.raw`((?:<!\[CDATA\[[\s\S]*?\]\]>|[^<]+(?=<)|<(?!!\[CDATA\[))*?)`;
 
 /** Out-of-range numeric entities stay as written; `String.fromCodePoint` would throw on them. */
 function fromCodePoint(code: number, original: string): string {
@@ -37,15 +42,17 @@ function stripTags(value: string): string {
 }
 
 function tag(block: string, name: string): string | null {
-    const match = block.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i"));
+    const match = block.match(new RegExp(`<${name}(?:\\s[^>]*)?>${CONTENT}</${name}>`, "i"));
 
     return match ? match[1].trim() : null;
 }
 
+/** An attribute value, entity-decoded: an Atom href writes "&" in a query as "&amp;". */
 function attr(block: string, name: string, attribute: string): string | null {
-    const match = block.match(new RegExp(`<${name}\\b[^>]*\\b${attribute}=["']([^"']+)["'][^>]*/?>`, "i"));
+    const match = block.match(new RegExp(`<${name}\\b[^>]*\\b${attribute}=(?:"([^"]+)"|'([^']+)')[^>]*/?>`, "i"));
+    const value = match?.[1] ?? match?.[2];
 
-    return match ? match[1] : null;
+    return value ? decodeEntities(value) : null;
 }
 
 function toIso(value: string | null): string | null {
@@ -66,9 +73,7 @@ function toIso(value: string | null): string | null {
 export function parseFeed(xml: string): { title: string | null; items: ParsedFeedItem[] } {
     const isAtom = /<feed[\s>]/i.test(xml) && !/<rss[\s>]/i.test(xml);
     const itemTag = isAtom ? "entry" : "item";
-    const blocks = [...xml.matchAll(new RegExp(`<${itemTag}(?:\\s[^>]*)?>([\\s\\S]*?)</${itemTag}>`, "gi"))].map(
-        (match) => match[1]
-    );
+    const blocks = xml.matchAll(new RegExp(`<${itemTag}(?:\\s[^>]*)?>${CONTENT}</${itemTag}>`, "gi"));
     // `search` answers -1 when the item tag is absent, and -1 is truthy: a
     // `|| xml.length` fallback there sliced the last byte off the document
     // instead of reading all of it.
@@ -76,8 +81,15 @@ export function parseFeed(xml: string): { title: string | null; items: ParsedFee
     const head = itemAt === -1 ? xml : xml.slice(0, itemAt);
     const title = tag(head, "title");
     const items: ParsedFeedItem[] = [];
+    let read = 0;
 
-    for (const block of blocks.slice(0, MAX_ITEMS)) {
+    // The matches are read lazily, so a long feed is scanned only up to its first MAX_ITEMS items.
+    for (const [, block] of blocks) {
+        if (read === MAX_ITEMS) {
+            break;
+        }
+
+        read++;
         const itemTitle = stripTags(tag(block, "title") ?? "");
         const link = isAtom
             ? (attr(block, "link", "href") ?? stripTags(tag(block, "link") ?? ""))

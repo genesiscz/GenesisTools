@@ -1,15 +1,27 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Sql } from "@app/bazar/lib/store/db";
 import { PLAIN_HEADERS, TRANSPORTS, type TransportOptions } from "@app/fetch/lib/transports";
 import type { HttpTransport, TransportName, TransportRequest, TransportResponse } from "@app/fetch/lib/types";
-import { compressBytes, decompressBytes } from "@genesiscz/utils/compress";
+import { compressBytes, DEFAULT_ZSTD_LEVEL, decompressBytes } from "@genesiscz/utils/compress";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import {
+    defaultRuleContext,
+    graceMinutesFor,
+    kickDrainer,
+    loadRmConfig,
+    moveToTrash,
+    planRemoval,
+    rmCallerFromRuntime,
+} from "@genesiscz/utils/rm";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 
 const log = logger.child({ component: "bazar:http" });
 const DAY_MS = 86_400_000;
+/** Archive writes in flight at most; one more is written before record() returns, so a slow disk slows the fetch. */
+const MAX_PENDING_WRITES = 8;
 
 /**
  * One wire request, in full: what was sent, what came back (headers and the whole body), how long it took, and the
@@ -22,7 +34,8 @@ export interface RequestLogEntry {
     runId: number | null;
     transport: TransportName | null;
     sent: boolean;
-    request: { url: string; method: "GET"; headers: Record<string, string>; timeoutMs: number | null };
+    /** POST only on an entry that was refused before the network: Fetcher sends GET only. */
+    request: { url: string; method: "GET" | "POST"; headers: Record<string, string>; timeoutMs: number | null };
     response: { status: number; headers: Record<string, string>; body: string } | null;
     error: { name: string; message: string } | null;
     durationMs: number;
@@ -32,6 +45,8 @@ export interface RequestLogEntry {
 /** Records one request. It never throws: a failed write is logged and the fetch goes on. */
 export interface RequestRecorder {
     record(entry: RequestLogEntry): void;
+    /** Resolves once every archive write started so far has finished (or failed and was logged). */
+    flush?(): Promise<void>;
 }
 
 export interface StoredRequest extends RequestLogEntry {
@@ -156,17 +171,40 @@ function logLine(entry: RequestLogEntry, line: Record<string, unknown>): void {
     log.debug(line, "bazar request");
 }
 
+/** Compresses and writes one archive file off the fetch path. A failure is logged, never thrown. */
+async function writeArchive(input: { dir: string; file: string; text: string; line: Record<string, unknown> }) {
+    try {
+        await mkdir(input.dir, { recursive: true });
+        await writeFile(input.file, await Bun.zstdCompress(Buffer.from(input.text), { level: DEFAULT_ZSTD_LEVEL }));
+    } catch (err) {
+        log.warn({ err, ...input.line, file: input.file }, "bazar request file could not be written");
+    }
+}
+
 /**
  * Writes each entry as a compressed JSON file under requests/<day>/, adds an index row to bazar.db when a writer
  * handle is given (a read-only command passes none), and puts one line in the day log so rg finds it there too.
+ * The file is compressed and written asynchronously (at most MAX_PENDING_WRITES at once; past that the write happens
+ * before record() returns), so a large body does not hold the fetch. flush() waits for the writes in flight.
  */
-export function createRequestRecorder(input: { root?: string; sql?: Sql | null; enabled?: boolean }): RequestRecorder {
+export function createRequestRecorder(input: {
+    root?: string;
+    sql?: Sql | null;
+    enabled?: boolean;
+}): RequestRecorder & { flush(): Promise<void> } {
     const root = input.root ?? requestLogRoot();
+    const pending = new Set<Promise<void>>();
     let seq = 0;
 
     return {
+        async flush() {
+            while (pending.size > 0) {
+                await Promise.all([...pending]);
+            }
+        },
         record(entry) {
-            const bytes = entry.response?.body.length ?? 0;
+            // UTF-8 bytes, not UTF-16 code units: "ž" is 2 bytes on the wire and in this column.
+            const bytes = Buffer.byteLength(entry.response?.body ?? "", "utf8");
             const line = {
                 source: entry.source,
                 runId: entry.runId,
@@ -193,8 +231,16 @@ export function createRequestRecorder(input: { root?: string; sql?: Sql | null; 
                     dir,
                     `${stamp}-${process.pid}-${seq}-${entry.source}-${entry.transport ?? "refused"}.json.zst`
                 );
-                mkdirSync(dir, { recursive: true });
-                writeFileSync(file, compressBytes(SafeJSON.stringify(entry, { strict: true })));
+                const text = SafeJSON.stringify(entry, { strict: true });
+
+                if (pending.size < MAX_PENDING_WRITES) {
+                    const write = writeArchive({ dir, file, text, line }).finally(() => pending.delete(write));
+                    pending.add(write);
+                } else {
+                    mkdirSync(dir, { recursive: true });
+                    writeFileSync(file, compressBytes(text));
+                }
+
                 input.sql
                     ?.query<
                         never,
@@ -259,9 +305,56 @@ export function expiredRequestDays(input: { days: readonly string[]; now: Date; 
     });
 }
 
-/** Deletes request folders older than keepDays and their index rows. The run calls it at its end. */
-export function pruneRequestLog(input: { root?: string; sql?: Sql | null; keepDays: number; now: Date }): number {
+/** The first instant that is not expired: the start of the oldest UTC day expiredRequestDays keeps. */
+export function requestLogCutoff(input: { now: Date; keepDays: number }): string {
+    const lastExpiredStart = input.now.getTime() - (input.keepDays + 1) * DAY_MS;
+    return new Date(Math.floor(lastExpiredStart / DAY_MS) * DAY_MS + DAY_MS).toISOString();
+}
+
+/** Moves paths to the trash through the `tools rm` rules; a path the rules do not allow outright stays. */
+export type TrashPaths = (paths: readonly string[]) => void;
+
+const trashWithRm: TrashPaths = (paths) => {
+    const config = loadRmConfig();
+    const caller = rmCallerFromRuntime();
+    const ctx = defaultRuleContext(config, caller, process.cwd());
+    const plan = planRemoval(paths, ctx);
+    const allowed = plan.filter((item) => item.verdict.kind === "allow");
+
+    if (allowed.length < plan.length) {
+        log.warn(
+            { kept: plan.filter((item) => item.verdict.kind !== "allow").map((item) => item.target.path) },
+            "request log folders the rm rules do not allow stay in place"
+        );
+    }
+
+    if (allowed.length === 0) {
+        return;
+    }
+
+    moveToTrash(
+        allowed.map((item) => ({ target: item.target, rule: "bazar-request-log-retention" })),
+        { config, caller, graceMinutes: Math.max(...allowed.map((item) => graceMinutesFor(item, ctx))) }
+    );
+    kickDrainer(config);
+};
+
+/**
+ * Moves request folders older than keepDays to the trash and deletes their index rows. The run calls it at its end.
+ * The rows go by the same cutoff, independent of the folders: a day whose folder is already gone, or a root that does
+ * not exist, still loses its rows, and an entry at 23:59:59.999 of an expired day goes with its day.
+ */
+export function pruneRequestLog(input: {
+    root?: string;
+    sql?: Sql | null;
+    keepDays: number;
+    now: Date;
+    trash?: TrashPaths;
+}): number {
     const root = input.root ?? requestLogRoot();
+    input.sql
+        ?.query<never, [string]>("DELETE FROM requests WHERE at < ?")
+        .run(requestLogCutoff({ now: input.now, keepDays: input.keepDays }));
     let days: string[];
 
     try {
@@ -273,9 +366,8 @@ export function pruneRequestLog(input: { root?: string; sql?: Sql | null; keepDa
 
     const expired = expiredRequestDays({ days, now: input.now, keepDays: input.keepDays });
 
-    for (const day of expired) {
-        rmSync(join(root, day), { recursive: true, force: true });
-        input.sql?.query<never, [string]>("DELETE FROM requests WHERE at < ?").run(`${day}T23:59:59.999Z`);
+    if (expired.length > 0) {
+        (input.trash ?? trashWithRm)(expired.map((day) => join(root, day)));
     }
 
     return expired.length;

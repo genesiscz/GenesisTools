@@ -4,10 +4,12 @@ import { decodeEntities } from "@genesiscz/utils/feed/parse";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { z } from "zod";
 
-/** How far after an attribute the tile's own link and image are looked for, when no next tile bounds it. */
+/** How far after an attribute the tile's own link and image are looked for, when its element does not close sooner. */
 const TILE_CHARS = 8000;
+const LINK = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i;
+const IMAGE = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/i;
 
-/** One decoded attribute value, with the first link and image of its tile (the HTML up to the next attribute). */
+/** One decoded attribute value, with the first link and image inside the element that carries the attribute. */
 export interface HtmlAttrRow<T> {
     value: T;
     pageUrl: string;
@@ -21,12 +23,44 @@ export interface HtmlAttrJsonOptions<T> {
     key: (row: T) => string;
     /** A page with fewer unique rows makes the read not complete (default 1: an empty category page is suspect). */
     minPerPage?: number;
-    /** A page with this many unique rows or more may be cut by paging, so the read is not complete. */
+    /** A page with this many rows or more (unique rows plus refused values) may be cut by paging, so the read is not complete. */
     maxPerPage?: number;
 }
 
 function escapeRegExp(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * The HTML inside the element that carries the attribute, after the attribute itself: from the attribute's end to the
+ * element's closing tag, never past `limit` (the next tile's attribute or TILE_CHARS), so a later link is not taken.
+ */
+function tileElement(input: { body: string; tagAt: number; attrEnd: number; limit: number }): string {
+    const { body, tagAt, attrEnd, limit } = input;
+    const name = body.slice(tagAt + 1, tagAt + 40).match(/^([a-z][\w-]*)/i)?.[1];
+
+    if (!name) {
+        return body.slice(attrEnd, limit);
+    }
+
+    const tags = new RegExp(`<(/?)${name}\\b[^>]*>`, "gi");
+    tags.lastIndex = attrEnd;
+    let depth = 1;
+
+    for (let tag = tags.exec(body); tag && tag.index < limit; tag = tags.exec(body)) {
+        depth += tag[1] ? -1 : 1;
+
+        if (depth === 0) {
+            return body.slice(attrEnd, tag.index);
+        }
+    }
+
+    return body.slice(attrEnd, limit);
+}
+
+function firstUrl(tile: string, pattern: RegExp, base: string): string | null {
+    const match = tile.match(pattern);
+    return absolute(match?.[1] ?? match?.[2], base);
 }
 
 function absolute(href: string | undefined, base: string): string | null {
@@ -57,11 +91,21 @@ export const htmlAttrJson = defineSourceType(
                 for (const page of pages) {
                     const matches = [...page.body.matchAll(pattern)];
                     const pageKeys = new Set<string>();
+                    let pageRefused = 0;
 
                     for (const [index, match] of matches.entries()) {
-                        const start = (match.index ?? 0) + match[0].length;
-                        const end = matches[index + 1]?.index ?? start + TILE_CHARS;
-                        const tile = page.body.slice(start, end);
+                        const at = match.index ?? 0;
+                        const attrEnd = at + match[0].length;
+                        const next = matches[index + 1]?.index;
+                        const tile = tileElement({
+                            body: page.body,
+                            tagAt: page.body.lastIndexOf("<", at),
+                            attrEnd,
+                            limit: Math.min(
+                                next === undefined ? Number.POSITIVE_INFINITY : page.body.lastIndexOf("<", next),
+                                attrEnd + TILE_CHARS
+                            ),
+                        });
                         let parsed: unknown;
 
                         try {
@@ -72,6 +116,7 @@ export const htmlAttrJson = defineSourceType(
                                 error: String(error),
                             });
                             skipped.attr_json = (skipped.attr_json ?? 0) + 1;
+                            pageRefused++;
                             continue;
                         }
 
@@ -79,6 +124,7 @@ export const htmlAttrJson = defineSourceType(
 
                         if (!result.success) {
                             skipped.attr_schema = (skipped.attr_schema ?? 0) + 1;
+                            pageRefused++;
                             continue;
                         }
 
@@ -92,13 +138,14 @@ export const htmlAttrJson = defineSourceType(
                         rows.set(key, {
                             value: result.data,
                             pageUrl: page.url,
-                            href: absolute(tile.match(/<a\b[^>]*\bhref="([^"]+)"/i)?.[1], page.url),
-                            imageUrl: absolute(tile.match(/<img\b[^>]*\bsrc="([^"]+)"/i)?.[1], page.url),
+                            href: firstUrl(tile, LINK, page.url),
+                            imageUrl: firstUrl(tile, IMAGE, page.url),
                         });
                     }
 
                     const tooFew = pageKeys.size < minPerPage;
-                    const mayBeCut = opts.maxPerPage !== undefined && pageKeys.size >= opts.maxPerPage;
+                    // A refused value may be one more product on a full page, so it counts toward the page limit.
+                    const mayBeCut = opts.maxPerPage !== undefined && pageKeys.size + pageRefused >= opts.maxPerPage;
 
                     if (tooFew || mayBeCut) {
                         complete = false;

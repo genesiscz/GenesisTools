@@ -65,16 +65,17 @@ export function registerToolCommands(program: Command): void {
 
             const result = await withRunLock(async () => {
                 const db = openWriter(opts.db);
+                const recorder = createRequestRecorder({
+                    root: requestLogRootFor(opts.db),
+                    sql: db.raw,
+                    enabled: ctx.config.global.requestLog.enabled,
+                });
                 const step = createStepContext({
                     source: source.id,
                     pacing: { ...source.defaults.pacing, ...ctx.config.sources[source.id]?.pacing },
                     store: createSourceStateStore(db.raw),
                     signal: AbortSignal.timeout(DETAIL_DEADLINE_MS),
-                    recorder: createRequestRecorder({
-                        root: requestLogRootFor(opts.db),
-                        sql: db.raw,
-                        enabled: ctx.config.global.requestLog.enabled,
-                    }),
+                    recorder,
                     runId: runForOutOfRunEvent(db.raw),
                     timeoutMs: ctx.config.global.http.timeoutMs,
                 });
@@ -126,6 +127,7 @@ export function registerToolCommands(program: Command): void {
                     return { ok: true as const, stats, listing: refreshed, classification };
                 } finally {
                     await step.close();
+                    await recorder.flush();
                     db.close();
                 }
             });

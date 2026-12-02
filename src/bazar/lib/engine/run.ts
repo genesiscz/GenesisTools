@@ -194,6 +194,7 @@ class RunContexts {
             }
         }
 
+        await this.recorder.flush?.();
         this.open.clear();
     }
 }

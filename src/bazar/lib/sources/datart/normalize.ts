@@ -4,22 +4,32 @@ import type { DatartTile } from "@app/bazar/lib/sources/datart/schema";
 import type { Availability, Condition, RawListing } from "@app/bazar/lib/types";
 import type { JsonLdProduct } from "@app/fetch/lib/jsonld";
 
-const SCHEMA_AVAILABILITY: Record<string, Availability> = {
-    InStock: "in_stock",
-    OnlineOnly: "in_stock",
-    LimitedAvailability: "in_stock",
-    OutOfStock: "out_of_stock",
-    SoldOut: "out_of_stock",
-    Discontinued: "out_of_stock",
-    PreOrder: "preorder",
-    BackOrder: "preorder",
-};
-const SCHEMA_CONDITION: Record<string, Condition> = {
-    NewCondition: "new",
-    UsedCondition: "used",
-    RefurbishedCondition: "refurbished",
-    DamagedCondition: "used",
-};
+/** Maps, not plain objects: a key from the page such as "constructor" must not reach an inherited property. */
+const SCHEMA_AVAILABILITY = new Map<string, Availability>([
+    ["InStock", "in_stock"],
+    ["OnlineOnly", "in_stock"],
+    ["LimitedAvailability", "in_stock"],
+    ["OutOfStock", "out_of_stock"],
+    ["SoldOut", "out_of_stock"],
+    ["Discontinued", "out_of_stock"],
+    ["PreOrder", "preorder"],
+    ["BackOrder", "preorder"],
+]);
+const SCHEMA_CONDITION = new Map<string, Condition>([
+    ["NewCondition", "new"],
+    ["UsedCondition", "used"],
+    ["RefurbishedCondition", "refurbished"],
+    ["DamagedCondition", "used"],
+]);
+
+/** No stated condition is "new" (Datart sells new goods); a stated one this table does not know is "unknown". */
+export function datartCondition(condition: string | null | undefined): Condition {
+    if (!condition) {
+        return "new";
+    }
+
+    return SCHEMA_CONDITION.get(condition) ?? "unknown";
+}
 
 /** "Ihned k odeslání" in stock, "Není skladem" out of stock, "Očekáváme do ..." preorder, anything else unknown. */
 export function datartAvailability(state: string | undefined): Availability {
@@ -105,8 +115,8 @@ export function productToListing(input: { id: string; url: string; product: Json
         description: product.description,
         descriptionComplete: false,
         price: offer?.price ? { kind: "exact", czk: offer.price } : { kind: "unknown" },
-        availability: SCHEMA_AVAILABILITY[offer?.availability ?? ""] ?? "unknown",
-        condition: SCHEMA_CONDITION[offer?.condition ?? ""] ?? "new",
+        availability: SCHEMA_AVAILABILITY.get(offer?.availability ?? "") ?? "unknown",
+        condition: datartCondition(offer?.condition),
         imageUrl: product.images[0] ?? null,
         locality: null,
         postedAt: null,

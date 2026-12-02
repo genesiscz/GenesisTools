@@ -79,9 +79,10 @@ async function fetchAds(url: string, ctx: StepContext): Promise<AdsPage> {
 
 /**
  * ads.php with offset paging. depth "head" reads offset 0 only and is never complete. depth "full" walks to
- * x-total-count, and is complete only when every page returned min(limit, total - offset) rows and the total did
- * not move during the walk: a short page or a shifted total means rows may be missing, which must never look like
- * removals.
+ * x-total-count, and is complete only when every page returned min(limit, total - offset) rows, the total did not
+ * move during the walk, no later page repeated an id and no row failed the schema: a short page, a shifted total, a
+ * repeated row (the pages slid, or the API sent a page twice) or a refused row means rows may be missing, which must
+ * never look like removals.
  */
 export const bazosAds = defineSourceType(
     { kind: "bazos-api", describe: "ads.php: offset paging, x-total-count, page cap 210" },
@@ -131,11 +132,19 @@ export const bazosAds = defineSourceType(
                 const page = await fetchAds(bazosSearchUrl({ query, options, offset }), ctx);
                 requests++;
                 refused += page.refused;
+                let repeated = 0;
 
                 for (const row of page.rows) {
-                    if (!rows.has(row.id)) {
+                    if (rows.has(row.id)) {
+                        repeated++;
+                    } else {
                         rows.set(row.id, row);
                     }
+                }
+
+                if (repeated > 0) {
+                    ctx.log.warn("bazos: a page repeated ids already read", { offset, repeated });
+                    complete = false;
                 }
 
                 if (page.total !== total) {
@@ -155,7 +164,12 @@ export const bazosAds = defineSourceType(
 
             return {
                 data: [...rows.values()],
-                coverage: { complete, totalReported: total, requests, skipped: { row_schema: refused } },
+                coverage: {
+                    complete: complete && refused === 0,
+                    totalReported: total,
+                    requests,
+                    skipped: { row_schema: refused },
+                },
             };
         })
 );
@@ -167,7 +181,8 @@ function unknownAll(ids: readonly string[], why: string): ProbeAnswer[] {
 /**
  * One bulk request per 200 ids answers which are still up. The request also asks for one control id that this run
  * saw alive: if the control is missing from the answer, the answer is not trusted and every id is unknown. An id
- * that is absent while the control is present is gone (absent_in_bulk). Without a control id, absence proves nothing.
+ * that is absent while the control is present is gone (absent_in_bulk). Without a control id, absence proves nothing,
+ * and neither does it when the answer held a row that failed the schema: that row may be the absent id.
  */
 export async function bazosProbe(
     input: { ids: readonly string[]; controlId: string | null; options: BazosOptions },
@@ -182,10 +197,12 @@ export async function bazosProbe(
         const batch = ids.slice(start, start + BAZOS_PROBE_BATCH);
         const asked = controlId && !batch.includes(controlId) ? [...batch, controlId] : batch;
         let present: Map<string, BazosAdRow>;
+        let refused: number;
 
         try {
             const page = await fetchAds(bazosBulkUrl({ ids: asked, options }), ctx);
             present = new Map(page.rows.map((row) => [row.id, row]));
+            refused = page.refused;
         } catch (error) {
             for (const answer of unknownAll(batch, `bulk probe failed: ${errorText(error)}`)) {
                 answers.set(answer.sourceId, answer);
@@ -218,6 +235,12 @@ export async function bazosProbe(
 
             if (row) {
                 answers.set(sourceId, { sourceId, state: "alive", listing: adToListing(row, observedAt) });
+            } else if (controlId && refused > 0) {
+                answers.set(sourceId, {
+                    sourceId,
+                    state: "unknown",
+                    why: `absent, but the bulk answer refused ${refused} row(s) that may hold it`,
+                });
             } else if (controlId) {
                 answers.set(sourceId, { sourceId, state: "gone", reason: "absent_in_bulk" });
             } else {
@@ -233,7 +256,10 @@ export async function bazosProbe(
     return input.ids.map((sourceId) => answers.get(sourceId) ?? { sourceId, state: "unknown", why: "not asked" });
 }
 
-/** ad-detail-2.php. HTTP 410 (or 404), or a body with status "deleted", is gone; anything else is alive with text. */
+/**
+ * ad-detail-2.php. HTTP 410 (or 404), or a body with status "deleted", is gone; a detail that matches its schema is
+ * alive with text; a detail that does not match, or any other failure, is unknown and proves nothing either way.
+ */
 export async function bazosDetail(
     input: { id: string; options: BazosOptions },
     ctx: StepContext

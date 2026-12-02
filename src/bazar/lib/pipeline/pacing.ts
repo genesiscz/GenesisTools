@@ -119,7 +119,7 @@ export function createPacedHttp(options: PacedHttpOptions): PacedHttpHandle {
             sent: false,
             request: {
                 url: request.url,
-                method: "GET",
+                method: request.method ?? "GET",
                 headers: request.headers ?? {},
                 timeoutMs: options.timeoutMs ?? null,
             },

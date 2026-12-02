@@ -5,6 +5,8 @@ import { epochFromWallClockInZone, zoneOffsetMinutes } from "@genesiscz/utils/ti
 
 const PRAGUE = "Europe/Prague";
 const WALL_CLOCK = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/;
+/** A trailing zone: "Z", "+0100", "+01:00", or an RFC 822 name ("GMT", "UT", "CET"). */
+const EXPLICIT_ZONE = /(?:\dZ|[+-]\d{2}:?\d{2}|\b(?:GMT|UTC?|[ECMP][SD]T|CES?T))$/i;
 
 export const JSON_HEADERS: Readonly<Record<string, string>> = { Accept: "application/json" };
 
@@ -40,9 +42,12 @@ export function pragueLocalToIso(text: string | null | undefined): string | null
     return Number.isNaN(epoch) ? null : pragueIso(epoch);
 }
 
-/** A date string with its own zone ("Tue, 01 Dec 2026 01:28:54 +0100") as Prague ISO, or null. */
+/**
+ * A date string with its own zone ("Tue, 01 Dec 2026 01:28:54 +0100") as Prague ISO, or null. A string without a zone
+ * is null: Date.parse would read it in the machine's zone, so the result would depend on the host.
+ */
 export function zonedToPragueIso(text: string | null | undefined): string | null {
-    if (!text) {
+    if (!text || !EXPLICIT_ZONE.test(text.trim())) {
         return null;
     }
 

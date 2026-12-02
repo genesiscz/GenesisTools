@@ -92,6 +92,36 @@ describe("sbazar api route", () => {
         expect(await read(short, "full")).toMatchObject({ status: "partial", complete: false });
     });
 
+    test("a page that repeats ids (newest-first pages slid) or a row that fails the schema makes the walk partial", async () => {
+        const slid = testContext({
+            source: "sbazar",
+            responder: (url) => {
+                const offset = Number(url.searchParams.get("offset"));
+                const results = Array.from({ length: Math.min(200, 481 - offset) }, (_, index) =>
+                    syntheticItem(1_000_000 + Math.max(0, offset - 1) + index)
+                );
+                return { body: SafeJSON.stringify({ pagination: { limit: 200, offset, total: 481 }, results }) };
+            },
+            now: NOW,
+        });
+        const refused = testContext({
+            source: "sbazar",
+            responder: () => ({
+                body: SafeJSON.stringify({
+                    pagination: { limit: 200, offset: 0, total: 3 },
+                    results: [syntheticItem(1), { id: 2 }, syntheticItem(3)],
+                }),
+            }),
+            now: NOW,
+        });
+
+        expect(await read(slid, "full")).toMatchObject({ status: "partial", complete: false });
+        expect(await read(refused, "full")).toMatchObject({
+            complete: false,
+            coverage: { skipped: { row_schema: 1 } },
+        });
+    });
+
     test("a total past the API window (10 000 rows by default) can never be complete", async () => {
         const ctx = testContext({ source: "sbazar", responder: searchApi({ total: 1000 }), now: NOW });
         const options = { pageLimit: 200, maxWindow: 600 };

@@ -104,4 +104,28 @@ describe("parseFeed", () => {
         expect(feed.title).toBeNull();
         expect(feed.items.map((entry) => entry.title)).toEqual(["Item one"]);
     });
+
+    test("an attribute link is entity-decoded, single-quoted ones included", () => {
+        const feed = parseFeed(
+            `<feed><entry><id>1</id><title>A</title><link href="https://x.example/?a=1&amp;b=2"/></entry><entry><id>2</id><title>B</title><link href='https://x.example/b'/></entry></feed>`
+        );
+
+        expect(feed.items.map((entry) => entry.link)).toEqual(["https://x.example/?a=1&b=2", "https://x.example/b"]);
+    });
+
+    test("a closing item tag inside CDATA is text, not the end of the item", () => {
+        const feed = parseFeed(
+            `<rss><channel><item><title>A</title><description><![CDATA[<p>see </item> here</p>]]></description><guid>g1</guid></item></channel></rss>`
+        );
+
+        expect(feed.items).toEqual([{ guid: "g1", title: "A", link: null, summary: "see here", publishedAt: null }]);
+    });
+
+    test("reads at most 50 items", () => {
+        const items = Array.from({ length: 60 }, (_, index) => `<item><guid>g${index}</guid></item>`).join("");
+        const feed = parseFeed(`<rss><channel>${items}</channel></rss>`);
+
+        expect(feed.items).toHaveLength(50);
+        expect(feed.items.at(-1)?.guid).toBe("g49");
+    });
 });

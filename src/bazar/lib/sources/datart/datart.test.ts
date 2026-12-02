@@ -2,12 +2,24 @@ import { describe, expect, test } from "bun:test";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { testContext } from "@app/bazar/lib/pipeline/test-context";
 import { datart } from "@app/bazar/lib/sources/datart";
-import { datartAvailability } from "@app/bazar/lib/sources/datart/normalize";
+import { datartAvailability, datartCondition } from "@app/bazar/lib/sources/datart/normalize";
 
 const FIXTURES = new URL("./__fixtures__/", import.meta.url);
 const fixture = (name: string) => Bun.file(new URL(name, FIXTURES)).text();
 const PRO_URL = "https://www.datart.cz/herni-konzole-playstation-5-pro.html";
 const PS5_URL = "https://www.datart.cz/herni-konzole-playstation-5.html";
+
+function categoryHtml(input: { ids: string[]; count?: number }): string {
+    const count =
+        input.count === undefined ? "" : `<span class="count"><strong>${input.count}</strong> produktů</span>`;
+    const tiles = input.ids.map(
+        (id) =>
+            `<div class="product-box" data-gtm-data-product='{ "item_id": "${id}", "item_name": "${id}", "price": 100 }'><a href="/${id}.html">${id}</a></div>`
+    );
+    return `<html><body>${count}${tiles.join("\n")}</body></html>`;
+}
+
+const ids = (from: number, count: number) => Array.from({ length: count }, (_, index) => `P${from + index}`);
 
 async function categoryContext(overrides: Record<string, string | null> = {}) {
     const pages: Record<string, string | null> = {
@@ -49,9 +61,41 @@ describe("datart gtm route", () => {
             seller: { key: null, kind: "shop" },
             attributes: { sku: "SONPS5PRO", stockDetail: "Není skladem", brand: "Sony" },
         });
-        expect(pro?.url).toStartWith("https://www.datart.cz/");
-        expect(pro?.url).toContain("playstation-5-pro");
+        // SONPS5PRO is on both pages; the PRO page is read first, so its tile supplies the link and the image.
+        expect(pro?.url).toBe("https://www.datart.cz/herni-konzole-sony-playstation-5-pro-ps711000050719-bila");
+        expect(pro?.imageUrl).toBe("https://image.datart.cz/foto/250/8/0/4/product_6636408.jpg");
         expect(result.listings.some((listing) => listing.availability === "in_stock")).toBe(true);
+    });
+
+    test("a full page (22 products) is followed to ?page=2, and the walk is complete when it reaches the count", async () => {
+        const ctx = await categoryContext({
+            [PRO_URL]: categoryHtml({ ids: ids(0, 22), count: 25 }),
+            [`${PRO_URL}?page=2`]: categoryHtml({ ids: ids(22, 3), count: 25 }),
+        });
+        const result = await runRead(
+            { source: datart, query: {}, options: undefined, route: "gtm", depth: "full" },
+            ctx
+        );
+
+        expect(ctx.urls).toEqual([PRO_URL, `${PRO_URL}?page=2`, PS5_URL]);
+        expect(result).toMatchObject({ status: "ok", complete: true });
+        expect(result.listings.filter((listing) => listing.sourceId.startsWith("P"))).toHaveLength(25);
+    });
+
+    test("a next page that repeats page 1, or a walk of several pages with no count, is partial", async () => {
+        const repeated = await categoryContext({
+            [PRO_URL]: categoryHtml({ ids: ids(0, 22), count: 25 }),
+            [`${PRO_URL}?page=2`]: categoryHtml({ ids: ids(0, 22), count: 25 }),
+        });
+        const uncounted = await categoryContext({
+            [PRO_URL]: categoryHtml({ ids: ids(0, 22) }),
+            [`${PRO_URL}?page=2`]: categoryHtml({ ids: ids(22, 3) }),
+        });
+        const read = (ctx: Awaited<ReturnType<typeof categoryContext>>) =>
+            runRead({ source: datart, query: {}, options: undefined, route: "gtm", depth: "full" }, ctx);
+
+        expect(await read(repeated)).toMatchObject({ status: "partial", complete: false });
+        expect(await read(uncounted)).toMatchObject({ status: "partial", complete: false });
     });
 
     test("a category page without tiles makes the read partial", async () => {
@@ -80,6 +124,13 @@ describe("datart gtm route", () => {
         expect(datartAvailability("Očekáváme do 12. 12.")).toBe("preorder");
         expect(datartAvailability("Na dotaz")).toBe("unknown");
         expect(datartAvailability(undefined)).toBe("unknown");
+    });
+
+    test("a JSON-LD condition the table does not know is unknown; no stated condition is new", () => {
+        expect(datartCondition("RefurbishedCondition")).toBe("refurbished");
+        expect(datartCondition("constructor")).toBe("unknown");
+        expect(datartCondition("Rozbalené")).toBe("unknown");
+        expect(datartCondition(null)).toBe("new");
     });
 });
 

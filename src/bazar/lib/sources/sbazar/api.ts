@@ -71,7 +71,8 @@ async function fetchSearch(url: string, ctx: StepContext): Promise<SearchPage> {
 /**
  * items/search with offset paging, newest first. depth "head" reads offset 0 only and is never complete. depth
  * "full" walks to pagination.total inside the API's 10 000-row window, and is complete only when every page returned
- * min(limit, total - offset) rows, the total did not move, and the walk reached the total.
+ * min(limit, total - offset) rows, the total did not move, the walk reached the total, no later page repeated an id
+ * (newest-first pages slide when an item is added and another removed) and no row failed the schema.
  */
 export const sbazarSearch = defineSourceType(
     { kind: "sbazar-api", describe: "items/search: offset paging to pagination.total, window 10 000" },
@@ -109,11 +110,19 @@ export const sbazarSearch = defineSourceType(
                 requests++;
                 refused += page.refused;
                 reached = offset + page.sent;
+                let repeated = 0;
 
                 for (const row of page.rows) {
-                    if (!rows.has(row.id)) {
+                    if (rows.has(row.id)) {
+                        repeated++;
+                    } else {
                         rows.set(row.id, row);
                     }
+                }
+
+                if (repeated > 0) {
+                    ctx.log.warn("sbazar: a page repeated ids already read", { offset, repeated });
+                    complete = false;
                 }
 
                 if (page.total !== total) {
@@ -130,7 +139,7 @@ export const sbazarSearch = defineSourceType(
             return {
                 data: [...rows.values()],
                 coverage: {
-                    complete: complete && reached >= total,
+                    complete: complete && reached >= total && refused === 0,
                     totalReported: total,
                     requests,
                     skipped: { row_schema: refused },

@@ -6,14 +6,37 @@ import type { Price, RawListing } from "@app/bazar/lib/types";
 import type { ParsedFeedItem } from "@genesiscz/utils/feed/parse";
 
 const EXACT_PRICE = /^(\d[\d ]*)\s*(?:kč|,-)?$/i;
-const PRICE_WORDS: Record<string, Price> = {
-    dohodou: { kind: "agreement" },
-    "v textu": { kind: "in_text" },
-    nabídněte: { kind: "offer" },
-    zdarma: { kind: "free" },
-};
-/** Seller and exact-location fields of the detail: they never reach the snapshot. */
-const PRIVATE_DETAIL_FIELDS = ["name", "phone", "phone_id", "email_id", "latitude", "longitude"];
+/** A Map, so upstream text such as "constructor" never reaches an inherited property. */
+const PRICE_WORDS = new Map<string, Price>([
+    ["dohodou", { kind: "agreement" }],
+    ["v textu", { kind: "in_text" }],
+    ["nabídněte", { kind: "offer" }],
+    ["zdarma", { kind: "free" }],
+]);
+/**
+ * The only fields of a list row or a detail that reach the snapshot. An allowlist, not a denylist: the schemas keep
+ * unknown fields, and a seller name, phone or exact location under a new key must not pass through.
+ */
+const SNAPSHOT_FIELDS = new Set([
+    "id",
+    "from",
+    "status",
+    "topped",
+    "title",
+    "description",
+    "price_formatted",
+    "price",
+    "price_type",
+    "currency",
+    "locality",
+    "zip_code",
+    "category",
+    "section",
+    "url",
+    "images",
+    "image_thumbnail",
+    "views",
+]);
 const AD_ID_IN_URL = /\/inzerat\/(\d+)\//;
 
 /** "22 500 Kč" exact, "Dohodou" agreement, "V textu" in_text, "Nabídněte" offer, "Zdarma" free, else unknown. */
@@ -25,7 +48,11 @@ export function parseBazosPrice(text: string): Price {
         return { kind: "exact", czk: Number(exact[1].replace(/ /g, "")) };
     }
 
-    return PRICE_WORDS[clean.toLowerCase()] ?? { kind: "unknown" };
+    return PRICE_WORDS.get(clean.toLowerCase()) ?? { kind: "unknown" };
+}
+
+function snapshotFields(row: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(row).filter(([key]) => SNAPSHOT_FIELDS.has(key)));
 }
 
 function isTopped(value: string | boolean | undefined): boolean {
@@ -56,7 +83,7 @@ export function adToListing(row: BazosAdRow, _observedAt?: Date): RawListing {
         topped,
         seller: { key: null, kind: "unknown" },
         attributes: {},
-        raw: row,
+        raw: snapshotFields(row),
     };
 }
 
@@ -64,7 +91,6 @@ export function adToListing(row: BazosAdRow, _observedAt?: Date): RawListing {
 export function detailToListing(detail: BazosDetail): RawListing {
     const topped = isTopped(detail.topped);
     const zip = detail.zip_code?.trim() || null;
-    const raw = Object.fromEntries(Object.entries(detail).filter(([key]) => !PRIVATE_DETAIL_FIELDS.includes(key)));
     const attributes: Record<string, string> = {};
 
     if (detail.category?.title) {
@@ -91,7 +117,7 @@ export function detailToListing(detail: BazosDetail): RawListing {
         topped,
         seller: { key: detail.name ? sha256Hex(`${detail.name}|${zip ?? ""}`) : null, kind: "unknown" },
         attributes,
-        raw,
+        raw: snapshotFields(detail),
     };
 }
 

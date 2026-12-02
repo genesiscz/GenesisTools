@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Coverage, Step, StepOutput } from "@app/bazar/lib/pipeline/define";
@@ -16,8 +16,10 @@ import {
     createRequestRecorder,
     expiredRequestDays,
     memoryRequestRecorder,
+    pruneRequestLog,
     readRequestFile,
     recordingTransports,
+    requestLogCutoff,
 } from "@app/bazar/lib/pipeline/request-log";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { fakeFetcher, testContext } from "@app/bazar/lib/pipeline/test-context";
@@ -266,15 +268,18 @@ describe("pacing", () => {
         expect(fetcher.urls).toHaveLength(1);
     });
 
-    test("POST is refused, because Fetcher only sends GET", async () => {
+    test("POST is refused, because Fetcher only sends GET, and the refusal records the method asked", async () => {
+        const recorder = memoryRequestRecorder();
         const http = createPacedHttp({
             source: "s",
             pacing: { minGapMs: 0, jitterMs: 0, cooldownMinutes: 1 },
             store: memoryPacingStore(),
             fetcher: fakeFetcher(() => ({ body: "" })),
+            recorder,
         });
 
         await expect(http.get({ url: "https://example.com", method: "POST" })).rejects.toThrow("POST");
+        expect(recorder.entries[0]).toMatchObject({ sent: false, request: { method: "POST" } });
     });
 });
 
@@ -311,6 +316,36 @@ describe("html-attr-json", () => {
         const out = await step.run([page(tile('{ "id": "a", "name": "n" }', "/a")), page("<html></html>")], ctx);
 
         expect(out.coverage?.complete).toBe(false);
+    });
+
+    test("a refused value counts toward maxPerPage: a full page with one bad row is not complete", async () => {
+        const capped = htmlAttrJson({
+            attribute: "data-row",
+            schema: z.object({ id: z.string(), name: z.string() }),
+            key: (row) => row.id,
+            maxPerPage: 3,
+        });
+        const full = [tile('{ "id": "a", "name": "n" }', "/a"), tile('{ "id": "b", "name": "n" }', "/b")];
+        const withBad = await capped.run([page([...full, tile('{ "id": "c" }', "/c")].join("\n"))], ctx);
+        const short = await capped.run([page(full.join("\n"))], ctx);
+
+        expect(withBad.data).toHaveLength(2);
+        expect(withBad.coverage?.complete).toBe(false);
+        expect(short.coverage?.complete).toBe(true);
+    });
+
+    test("the link and image come from the element that carries the value, single-quoted ones included", async () => {
+        const html = [
+            `<div class="box" data-row='{ "id": "a", "name": "n" }'><span>no link here</span></div>`,
+            `<nav><a href="/promo.html">promo</a></nav>`,
+            `<div class="box" data-row='{ "id": "b", "name": "n" }'><div><a href='/b.html'>b</a></div><img src='/b.jpg'></div>`,
+        ].join("\n");
+        const out = await step.run([page(html)], ctx);
+
+        expect(out.data.map((row) => [row.value.id, row.href, row.imageUrl])).toEqual([
+            ["a", null, null],
+            ["b", "https://example.com/b.html", "https://example.com/b.jpg"],
+        ]);
     });
 });
 
@@ -384,7 +419,7 @@ describe("request log", () => {
         expect(recorder.entries[0].note).toContain("cooldown until");
     });
 
-    test("the file recorder writes the full entry and an index row", () => {
+    test("the file recorder writes the full entry and an index row with the body's UTF-8 size", async () => {
         const root = mkdtempSync(join(tmpdir(), "bazar-requests-"));
         const db = openBazarDb({ path: ":memory:" });
 
@@ -397,21 +432,23 @@ describe("request log", () => {
                 transport: "plain",
                 sent: true,
                 request: { url: "https://example.com/a", method: "GET", headers: {}, timeoutMs: 20000 },
-                response: { status: 200, headers: { "content-type": "application/json" }, body: '{"results":[]}' },
+                response: { status: 200, headers: { "content-type": "application/json" }, body: '{"results":["ž"]}' },
                 error: null,
                 durationMs: 120,
                 note: null,
             });
+            await recorder.flush();
             const row = db.raw
                 .query<{ file: string; status: number; response_bytes: number }, []>(
                     "SELECT file, status, response_bytes FROM requests"
                 )
                 .get();
             expect(row?.status).toBe(200);
-            expect(row?.response_bytes).toBe(14);
-            expect(readRequestFile(row?.file ?? "").response?.body).toBe('{"results":[]}');
+            expect(row?.response_bytes).toBe(18);
+            expect(readRequestFile(row?.file ?? "").response?.body).toBe('{"results":["ž"]}');
         } finally {
             db.close();
+            rmSync(root, { recursive: true, force: true });
         }
     });
 
@@ -420,5 +457,44 @@ describe("request log", () => {
         expect(expiredRequestDays({ days, now: new Date("2026-12-01T12:00:00.000Z"), keepDays: 7 })).toEqual([
             "2026-11-20",
         ]);
+        expect(requestLogCutoff({ now: new Date("2026-12-01T12:00:00.000Z"), keepDays: 7 })).toBe(
+            "2026-11-24T00:00:00.000Z"
+        );
+    });
+
+    test("prune removes index rows by the cutoff, the last millisecond of an expired day too, root or not", () => {
+        const root = mkdtempSync(join(tmpdir(), "bazar-requests-"));
+        const db = openBazarDb({ path: ":memory:" });
+        const insert = (at: string) =>
+            db.raw
+                .query<never, [string]>(
+                    `INSERT INTO requests (at, run_id, source, transport, sent, url, status, duration_ms, error, response_bytes, file)
+                     VALUES (?, NULL, 's', 'plain', 1, 'https://example.com', 200, 1, NULL, 0, 'f')`
+                )
+                .run(at);
+        const left = () => db.raw.query<{ at: string }, []>("SELECT at FROM requests ORDER BY at").all();
+        const trashed: string[] = [];
+
+        try {
+            mkdirSync(join(root, "2026-11-20"));
+            mkdirSync(join(root, "2026-11-24"));
+            insert("2026-11-20T10:00:00.000Z");
+            insert("2026-11-23T23:59:59.999Z");
+            insert("2026-11-24T00:00:00.000Z");
+            const now = new Date("2026-12-01T12:00:00.000Z");
+
+            expect(
+                pruneRequestLog({ root, sql: db.raw, keepDays: 7, now, trash: (paths) => trashed.push(...paths) })
+            ).toBe(1);
+            expect(trashed).toEqual([join(root, "2026-11-20")]);
+            expect(left()).toEqual([{ at: "2026-11-24T00:00:00.000Z" }]);
+
+            insert("2026-11-21T10:00:00.000Z");
+            pruneRequestLog({ root: join(root, "missing"), sql: db.raw, keepDays: 7, now });
+            expect(left()).toEqual([{ at: "2026-11-24T00:00:00.000Z" }]);
+        } finally {
+            db.close();
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 });
