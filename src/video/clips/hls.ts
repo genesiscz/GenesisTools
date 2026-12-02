@@ -66,14 +66,14 @@ async function readMedia({
     url: string;
     fetchText: FetchText;
     signal?: AbortSignal;
-}): Promise<HlsMediaPlaylist> {
-    const { playlist } = await readPlaylist({ url, fetchText, signal });
+}): Promise<{ playlist: HlsMediaPlaylist; url: string }> {
+    const read = await readPlaylist({ url, fetchText, signal });
 
-    if (playlist.kind !== "media") {
+    if (read.playlist.kind !== "media") {
         throw new Error(`${redactUrlQueries(url)} is a master playlist, not a media playlist`);
     }
 
-    return playlist;
+    return { playlist: read.playlist, url: read.url };
 }
 
 /** The stream time a media playlist covers; null when it carries no program date time. */
@@ -86,7 +86,7 @@ export async function readStreamSpan({
     fetchText: FetchText;
     signal?: AbortSignal;
 }): Promise<StreamSpan | null> {
-    return spanOf(await readMedia({ url, fetchText, signal }));
+    return spanOf((await readMedia({ url, fetchText, signal })).playlist);
 }
 
 function folderOf(variant: HlsVariant): string {
@@ -108,31 +108,42 @@ function baseName(variant: HlsVariant): string {
  * their folder (`720p-720p30`), so each rendition has its own file name and manifest quality.
  */
 export function variantName(variant: HlsVariant, variants: HlsVariant[] = [variant]): string {
-    const base = baseName(variant);
-    const twins = variants.filter((other) => baseName(other) === base);
-    if (twins.length < 2) {
-        return base;
+    return variantNames(variants).get(variant) ?? baseName(variant);
+}
+
+/** `variantName` of every variant, from one grouping of the list. */
+function variantNames(variants: HlsVariant[]): Map<HlsVariant, string> {
+    const names = new Map<HlsVariant, string>();
+
+    for (const [base, twins] of Map.groupBy(variants, (variant) => baseName(variant))) {
+        const byFolder = Map.groupBy(twins, (variant) => fileNamePart(folderOf(variant)));
+
+        for (const variant of twins) {
+            const folder = fileNamePart(folderOf(variant));
+            if (twins.length < 2) {
+                names.set(variant, base);
+            } else if (folder && byFolder.get(folder)?.length === 1) {
+                names.set(variant, `${base}-${folder}`);
+            } else {
+                const identity = new URL(variant.uri);
+                identity.search = "";
+                identity.hash = "";
+                const hash = createHash("sha256").update(identity.href).digest("hex").slice(0, 16);
+                names.set(variant, `${base}-${folder ? `${folder}-` : ""}${hash}`);
+            }
+        }
     }
 
-    const folder = fileNamePart(folderOf(variant));
-    const sameFolder = twins.filter((other) => fileNamePart(folderOf(other)) === folder);
-    if (folder && sameFolder.length === 1) {
-        return `${base}-${folder}`;
-    }
-
-    const identity = new URL(variant.uri);
-    identity.search = "";
-    identity.hash = "";
-    const hash = createHash("sha256").update(identity.href).digest("hex").slice(0, 16);
-    return `${base}-${folder ? `${folder}-` : ""}${hash}`;
+    return names;
 }
 
 /** The variant `quality` names (see `chooseQuality`), else the highest bitrate. */
 export function pickVariant(variants: HlsVariant[], quality?: string): HlsVariant {
+    const named = variantNames(variants);
     return chooseQuality({
         options: [...variants].sort((a, b) => b.bandwidth - a.bandwidth),
         quality,
-        names: (variant) => [variantName(variant, variants), baseName(variant), folderOf(variant)].filter(Boolean),
+        names: (variant) => [named.get(variant) ?? "", baseName(variant), folderOf(variant)].filter(Boolean),
         height: (variant) => variant.height,
     });
 }
@@ -173,12 +184,13 @@ export async function readVodPlayback({
         );
     }
 
+    // ffmpeg reads the variant at the address the checked fetch ended at, the one whose playlist was validated.
     const media = await readMedia({ url: variant.uri, fetchText, signal });
     return {
-        variantUrl: variant.uri,
+        variantUrl: media.url,
         variantName: variantName(variant, variants),
         bandwidth: variant.bandwidth,
-        durationSec: totalSec(media),
-        startAt: spanOf(media)?.startAt ?? null,
+        durationSec: totalSec(media.playlist),
+        startAt: spanOf(media.playlist)?.startAt ?? null,
     };
 }

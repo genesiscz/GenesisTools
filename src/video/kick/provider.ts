@@ -146,7 +146,8 @@ async function readKickVods({
 }): Promise<Array<{ vod: Vod; playback: VodPlayback | null }>> {
     const infoByStream = new Map<string, KickVodInfo>();
 
-    for (const channel of new Set(clips.map((clip) => clip.channel))) {
+    // Only a clip with a stream id can use the channel's VOD list.
+    for (const channel of new Set(clips.filter((clip) => clip.streamId).map((clip) => clip.channel))) {
         try {
             for (const info of await listKickVods(channel, signal)) {
                 infoByStream.set(info.vod.streamId, info);
@@ -289,8 +290,9 @@ export const kickProvider: ClipProvider = {
             throw new Error(`Kick names no playlist for clip ${clip.id}`);
         }
 
-        await fetchKickText(clip.mediaUrl, signal);
-        return { url: clip.mediaUrl, quality: "source", best: true };
+        // ffmpeg starts at the address the checked fetch ended at, the one whose playlist was validated.
+        const fetched = await fetchKickText(clip.mediaUrl, signal);
+        return { url: fetched.url || clip.mediaUrl, quality: "source", best: true };
     },
     clipFileId: (clip) => clip.id.replace(/^clip_/, ""),
     clipIdFromFileName: (name) => {
@@ -316,6 +318,16 @@ export const kickProvider: ClipProvider = {
         return listed.vod;
     },
     vodPlayback: async ({ vod, quality, signal }) => {
+        if (vod.access !== "public") {
+            // A VOD the caller already knows is closed stays closed, whatever the channel list says.
+            return readVodPlayback({
+                masterUrl: playlistOf({ vod, playlistUrl: null }),
+                quality,
+                fetchText: fetchKickText,
+                signal,
+            });
+        }
+
         const listed = (await listKickVods(vod.channel, signal)).find((info) => info.vod.streamId === vod.streamId);
         // The list gives a playlist only from the stream's own record; the VOD detail also has the video's. A VOD the
         // list calls closed stays closed; one it lists open without a playlist is asked for in detail.
