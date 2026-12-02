@@ -16,6 +16,7 @@ import {
     requireDuration,
 } from "@genesiscz/utils/format";
 import { logger, out } from "@genesiscz/utils/logger";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { createBoxTable, formatDotStatus, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { type ClipDownloadRow, downloadClips } from "./download";
@@ -154,11 +155,11 @@ function renderClipTable(clips: Clip[]): void {
         table.push([
             String(index + 1),
             truncateDisplay(clip.id, 32),
-            truncateDisplay(clip.title, 40),
+            truncateDisplay(escapeTerminalControls(clip.title), 40),
             formatDuration(clip.durationSec, "s"),
             String(clip.views),
             formatRelativeTime(new Date(clip.createdAt), { compact: true }),
-            truncateDisplay(clip.creator ?? "", 20),
+            truncateDisplay(escapeTerminalControls(clip.creator ?? ""), 20),
         ]);
     }
 
@@ -219,8 +220,9 @@ async function resolveClips({
     inputs: string[];
     flags: DownloadFlags;
     signal: AbortSignal;
-}): Promise<Clip[] | null> {
+}): Promise<{ clips: Clip[]; unresolved: Array<{ input: string; error: string }> } | null> {
     const clips: Clip[] = [];
+    const unresolved: Array<{ input: string; error: string }> = [];
     const seen = new Set<string>();
 
     for (const input of inputs) {
@@ -228,7 +230,14 @@ async function resolveClips({
         let found: Clip[];
 
         if (target.kind === "clip") {
-            found = [await provider.fetchClip(target.id, signal)];
+            try {
+                found = [await provider.fetchClip(target.id, signal)];
+            } catch (error) {
+                signal.throwIfAborted();
+                logger.warn({ error, provider: provider.id, input }, "Clip could not be fetched");
+                unresolved.push({ input, error: error instanceof Error ? error.message : String(error) });
+                continue;
+            }
         } else if (target.kind === "vod") {
             out.log.error(`"${input}" is a VOD. Cut it: ${command(provider, "download-vod", input)}`);
             process.exitCode = 1;
@@ -251,7 +260,7 @@ async function resolveClips({
         }
     }
 
-    return clips;
+    return { clips, unresolved };
 }
 
 /** Places the rows' clips in their VODs, merges rows and VODs into the folder's manifest and writes it. */
@@ -329,15 +338,27 @@ async function runDownload(provider: ClipProvider, inputs: string[], flags: Down
 
     await withInterrupt(
         async (signal) => {
-            const clips = await resolveClips({ provider, inputs, flags, signal });
+            const resolved = await resolveClips({ provider, inputs, flags, signal });
 
-            if (!clips) {
+            if (!resolved) {
                 return;
+            }
+
+            const { clips, unresolved } = resolved;
+
+            if (unresolved.length > 0) {
+                process.exitCode = 1;
+
+                if (!flags.json) {
+                    for (const { input, error } of unresolved) {
+                        out.log.error(`${input}: ${error}`);
+                    }
+                }
             }
 
             if (clips.length === 0) {
                 if (flags.json) {
-                    out.result({ manifest: join(outDir, CLIPS_MANIFEST_FILE), clips: [] });
+                    out.result({ manifest: join(outDir, CLIPS_MANIFEST_FILE), clips: [], failed: unresolved });
                     return;
                 }
 
@@ -346,6 +367,8 @@ async function runDownload(provider: ClipProvider, inputs: string[], flags: Down
             }
 
             mkdirSync(outDir, { recursive: true });
+            // A manifest that does not parse fails before any media is written or replaced.
+            readManifest(outDir);
             const spinner = flags.json ? null : out.spinner();
             spinner?.start(`Downloading ${clips.length} clips to ${outDir}`);
             const rows = await downloadClips({
@@ -356,7 +379,10 @@ async function runDownload(provider: ClipProvider, inputs: string[], flags: Down
                 jobs,
                 force: Boolean(flags.force),
                 signal,
-                onRow: (row, done) => spinner?.message(`${done}/${clips.length}: ${row.status} ${row.clip.title}`),
+                onRow: (row, done) =>
+                    spinner?.message(
+                        `${done}/${clips.length}: ${row.status} ${escapeTerminalControls(row.clip.title)}`
+                    ),
             });
             const failed = rows.filter((row) => row.status === "failed");
 
@@ -371,6 +397,7 @@ async function runDownload(provider: ClipProvider, inputs: string[], flags: Down
                 out.result({
                     manifest: join(outDir, CLIPS_MANIFEST_FILE),
                     clips: rows.map((row) => publicRow(row, manifest)),
+                    failed: unresolved,
                 });
                 return;
             }
@@ -390,10 +417,10 @@ async function runDownload(provider: ClipProvider, inputs: string[], flags: Down
                           : formatDotStatus("err", "failed");
                 table.push([
                     dot,
-                    truncateDisplay(row.clip.title, 36),
+                    truncateDisplay(escapeTerminalControls(row.clip.title), 36),
                     row.quality ?? "",
                     row.bytes ? formatBytes(row.bytes) : "",
-                    row.error ? truncateDisplay(row.error, 60) : basename(row.output),
+                    row.error ? truncateDisplay(escapeTerminalControls(row.error), 60) : basename(row.output),
                 ]);
             }
 
@@ -485,7 +512,7 @@ function renderManifest(manifest: ClipsManifest): number {
         for (const [streamId, group] of [...byStream].sort(([a], [b]) => b.localeCompare(a))) {
             const vod = section?.vods[streamId];
             const head = vod
-                ? `${vod.title} (${vod.startedAt.slice(0, 16).replace("T", " ")} UTC, ${vod.access}) ${vod.pageUrl ?? ""}`
+                ? `${escapeTerminalControls(vod.title)} (${vod.startedAt.slice(0, 16).replace("T", " ")} UTC, ${vod.access}) ${vod.pageUrl ?? ""}`
                 : streamId
                   ? `Stream ${streamId} (not in the channel's VOD list)`
                   : "No stream known";
@@ -503,7 +530,7 @@ function renderManifest(manifest: ClipsManifest): number {
                 table.push([
                     offsetCell(clip),
                     clip.source?.startAt ? new Date(clip.source.startAt).toLocaleTimeString("en-GB") : "",
-                    truncateDisplay(clip.title, 36),
+                    truncateDisplay(escapeTerminalControls(clip.title), 36),
                     formatDuration(clip.durationSec, "s"),
                     twin
                         ? `same as ${twin.slice(-6)}`
@@ -672,9 +699,10 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
             }
 
             mkdirSync(outDir, { recursive: true });
+            readManifest(outDir);
             const spinner = flags.json ? null : out.spinner();
             spinner?.start(
-                `Cutting ${formatTimecode(fromSec)}-${formatTimecode(toSec)} of ${vod.title} (${playback.variantName})`
+                `Cutting ${formatTimecode(fromSec)}-${formatTimecode(toSec)} of ${escapeTerminalControls(vod.title)} (${playback.variantName})`
             );
             const result = await downloadVodPart({
                 vod,
@@ -704,7 +732,7 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
                 change: (manifest) => {
                     const section = providerSection(manifest, provider.id);
                     recordVods(section, [{ vod, playback }]);
-                    section.vodParts[file] = part;
+                    section.vodParts[file] = (result.status === "exists" ? section.vodParts[file] : undefined) ?? part;
                 },
             });
 
@@ -743,7 +771,7 @@ async function runVods(provider: ClipProvider, channelInput: string, flags: { js
     for (const vod of vods) {
         table.push([
             new Date(vod.startedAt).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }),
-            truncateDisplay(vod.title, 44),
+            truncateDisplay(escapeTerminalControls(vod.title), 44),
             vod.live ? "live" : formatTimecode(vod.durationSec),
             vod.access === "public" ? formatDotStatus("ok", "public") : formatDotStatus("dim", vod.access),
             vod.pageUrl ?? "",

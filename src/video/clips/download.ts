@@ -91,7 +91,9 @@ export async function downloadClip({
         const present = force ? 0 : regularFileBytes(output);
 
         if (present > 0) {
-            return { clip, output, status: "exists", bytes: present, quality: media?.quality ?? null };
+            // A best-quality file's name carries no quality, so a skipped one keeps the quality it was saved with.
+            const pinned = media && !media.best ? media.quality : null;
+            return { clip, output, status: "exists", bytes: present, quality: pinned };
         }
 
         const chosen = media ?? (await provider.clipMedia({ clip, signal }));

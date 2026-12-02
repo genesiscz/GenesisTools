@@ -207,7 +207,7 @@ export class KeyedRerun<K> {
         };
         // Set before `run` starts, so a trigger from inside the call marks it dirty instead of arming a second one.
         state.running = true;
-        void call().then(() => {
+        void call().finally(() => {
             state.running = false;
 
             if (state.dirty && !this.stopped) {
@@ -359,6 +359,7 @@ export async function mapPool<T, R>({
     let next = 0;
 
     let failed = false;
+    let firstError: unknown;
 
     async function worker(): Promise<void> {
         while (!failed && next < items.length && !signal?.aborted) {
@@ -367,16 +368,21 @@ export async function mapPool<T, R>({
                 results[index] = await task(items[index], index);
                 finished[index] = true;
             } catch (error) {
-                failed = true;
+                if (!failed) {
+                    failed = true;
+                    firstError = error;
+                }
+
                 throw error;
             }
         }
     }
 
-    const settled = await Promise.allSettled(Array.from({ length: Math.max(1, Math.min(jobs, items.length)) }, worker));
-    const rejected = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
-    if (rejected) {
-        throw rejected.reason;
+    await Promise.allSettled(Array.from({ length: Math.max(1, Math.min(jobs, items.length)) }, worker));
+
+    if (failed) {
+        throw firstError;
     }
+
     return results.filter((_, index) => finished[index]);
 }

@@ -516,4 +516,17 @@ describe("mapPool", () => {
         expect(started).toEqual([0, 1]);
         expect(inFlightDone).toBe(true);
     });
+
+    it("throws the error that came first in time, not the one of the lowest worker", async () => {
+        const run = mapPool({
+            items: [0, 1],
+            jobs: 2,
+            task: async (item) => {
+                await new Promise((resolve) => setTimeout(resolve, item === 0 ? 30 : 5));
+                throw new Error(item === 0 ? "second" : "first");
+            },
+        });
+
+        await expect(run).rejects.toThrow("first");
+    });
 });
