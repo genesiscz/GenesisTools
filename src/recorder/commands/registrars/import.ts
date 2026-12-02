@@ -8,7 +8,7 @@ export function register(program: Command): void {
     program
         .command("import")
         .description(
-            "Make a library recording of a movie file (.mp4, .m4v or .mov), titled --title or the file's name, with a marker at each --marker: an APFS clone of it where the disk can make one (no extra disk), else a whole copy, and the file stays as it is; an HDR movie (PQ or HLG) is refused, since the editor takes SDR movies only: convert it to an SDR copy first; prints its folder, and the editor, movies.open() and every command take its id"
+            "Make a library recording of a movie file (.mp4, .m4v or .mov), titled --title or the file's name, with a marker at each --marker: an APFS clone of it where the disk can make one (no extra disk), else a whole copy, and the file stays as it is; an HDR movie (PQ or HLG) is taken as it is, since the editor plays it: an H.264 export of it is SDR, an HEVC export keeps HDR; prints its folder, and the editor, movies.open() and every command take its id"
         )
         .argument("<movie>", "the movie file")
         .option("--title <title>", "the library's title (1 to 120 characters); default the file's name")
