@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { HistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
 import { changesCache } from "@genesiscz/utils/agent-sessions/readers/changes-window-cache";
 import type { SessionChangesRead, SessionChangesWindow } from "@genesiscz/utils/agent-sessions/types";
-import { readChangeLog } from "@genesiscz/utils/agents/change-log";
+import { changeLogRevision, readChangeLog } from "@genesiscz/utils/agents/change-log";
 import { ACCOUNT_PROVIDER_ALIASES } from "@genesiscz/utils/ai/providers/alias-list";
 import { env } from "@genesiscz/utils/env";
 import { requireSibling } from "@genesiscz/utils/fs/module-dir";
@@ -160,19 +160,27 @@ export function loadRecentSessionChanges(input: {
 }): ComputedSessionChanges & { transcriptPath: string | null } {
     using _rounds = profiler.scope("session-changes").section("rounds");
     const { sessionId, count } = input;
-    const rows = input.log ?? readChangeLog(sessionId);
     const verify = env.agents.verifyChangesWindow();
-    const hash = createHash("sha256");
-    for (let i = 0; i < rows.length; i += 128) {
-        hash.update(SafeJSON.stringify(rows.slice(i, i + 128), { strict: true }));
+    // The log on disk is keyed by its revision (size, mtime, inode), so a warm hit reads no row; only rows a caller
+    // passed in are hashed.
+    let revision: string;
+    if (input.log) {
+        const hash = createHash("sha256");
+        for (let i = 0; i < input.log.length; i += 128) {
+            hash.update(SafeJSON.stringify(input.log.slice(i, i + 128), { strict: true }));
+        }
+        revision = `rows:${hash.digest("hex")}`;
+    } else {
+        revision = `file:${changeLogRevision(sessionId)}`;
     }
-    const key = `${count}:${input.initialTurns}:${hash.digest("hex")}`;
+    const key = `${count}:${input.initialTurns}:${revision}`;
     const entry = answers.get(sessionId, () => ({}));
     if (!verify && entry.last?.key === key && entry.last.unchanged()) {
         log.debug({ session: sessionId, count, rounds: 0 }, "recent session changes");
         return copyAnswer(entry.last.changes);
     }
     entry.last = undefined;
+    const rows = input.log ?? readChangeLog(sessionId);
     const filesystem = changesFilesystem();
     const full = () => loadSessionChanges({ sessionId, log: rows, ...filesystem });
     let priorProviders: string[] = [];
