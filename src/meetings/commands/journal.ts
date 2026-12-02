@@ -76,6 +76,8 @@ function whatText(record: MeetingRecord, entry: JournalReadEntry): string {
             return `add ${named(record, changed)}`;
         case "set":
             return `set ${(entry.fields ?? []).map((field) => `${field.field} ${fieldText(field.after)}`).join(", ")}`;
+        case "voice-correction":
+            return `voice correction ${action.correction.slice(0, 8)} retired ${named(record, action.retired)}`;
         case "comment":
             return `told the listening agent: ${action.comments.map((comment) => `"${comment.text.trim()}"`).join(", ")}`;
         case "unsupported":

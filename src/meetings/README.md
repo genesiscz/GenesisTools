@@ -619,6 +619,8 @@ Take `sample_id` from `people[].samples[].id` in the first command. Each `vs_` I
 
 Moving a clip blocks its former owner from learning that line again. Use `wrong-person` to reject the current owner, or `bad-audio` or `several-voices` to reject the source for everyone. Move, reject and remove return the correction token that `voices undo` accepts.
 
+A voice correction (`voices move`, `reject`, `rename`) that retires voice suggestions of a meeting writes one decision-journal entry in that meeting under the correction's own token (`voice-correction`, with the retired item ids), and closes an open question whose decided items are all retired. `voices undo <token>` reverts the library and puts those items and questions back; its result names the meetings in `restored`.
+
 `voices merge <person> <into>` is the same command under the name of what it is for (two voice owners of one person become one; a move that finds two owners of the name says so). `voices rename <person> --to <person>` names all of a person's samples again and refuses nobody, so it fits two spellings of one person (`alice.example` and `Example Alice (QT)`). Without `--yes` it prints what it would do and writes nothing. When the people list knows the target, the rename is a people merge of the two: the samples stay as they are, both names group as one voice owner, and `people unmerge <token>` splits them again. A new name re-keys every sample of the person as one voice correction, which `voices undo <token>` reverts. `--json` prints `mechanism` (`merge` or `rekey`) and `undo` (the method and token).
 
 ```sh

@@ -1781,6 +1781,8 @@ const correctionResult = z.union([
         planToken: z.string(),
         ids: z.array(idSchema),
         affected: voiceAffectedSchema,
+        /** After an undo: the meetings whose retired voice suggestions the journal put back. */
+        restored: z.array(z.string()).optional(),
     }),
     z.object({ status: z.enum(["stale", "refused"]), reason: z.string() }),
 ]);

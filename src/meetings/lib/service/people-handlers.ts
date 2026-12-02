@@ -105,7 +105,9 @@ export function voicesHandlers(
         });
         if (result.status === "applied") {
             context.emit?.("people.changed", {});
-            for (const meeting of new Set(result.affected.map((row) => row.meeting))) {
+            // An undo also changes the meetings whose retired suggestions the journal put back.
+            const restored = "restored" in result ? (result.restored ?? []) : [];
+            for (const meeting of new Set([...result.affected.map((row) => row.meeting), ...restored])) {
                 context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] });
             }
         }

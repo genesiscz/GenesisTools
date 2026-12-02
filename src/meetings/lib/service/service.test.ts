@@ -78,6 +78,8 @@ import {
     UNSUBSCRIBE,
     VOICES_METHODS,
     voicesDedupe,
+    voicesMove,
+    voicesUndo,
 } from "./api";
 import {
     InProcessMeetingsClient,
@@ -1008,6 +1010,101 @@ test("voice descriptors validate the shared handlers: lists and removal previews
     for (const name of ["voices.list", "voices.preview", "voices.sample"]) {
         expect(VOICES_METHODS.find((method) => method.name === name)?.effect).toBe("read");
     }
+});
+
+test("a voice move journals the suggestions it retires, closes a question left deciding nothing, and its undo puts both back", async () => {
+    const { store, linkedSource } = scratchStore();
+    const record = await store.create(
+        { title: "Voices", start: "2026-11-01T10:00:00Z", createdBy: "new", project: "service-voice-journal-fixture" },
+        { command: "new", change: "fixture" }
+    );
+    const range = (id: string, fromSec: number) => ({
+        id,
+        kind: "speaker-range" as const,
+        fromSec,
+        toSec: fromSec + 3,
+        label: "Speaker 1",
+        speaker: "Alice Example",
+        status: "suggested" as const,
+        rules: [MeetingRule.VoiceEmbedding],
+        suggestedAt: "2026-11-01T10:00:00Z",
+    });
+    const asks = (id: string, decides: string[]) => ({
+        id,
+        kind: "question" as const,
+        status: "suggested" as const,
+        about: "speaker" as const,
+        fromSec: 1,
+        toSec: 30,
+        question: "Who is speaking?",
+        choices: ["Alice Example", "Bob Example"],
+        decides,
+        rules: [],
+        suggestedAt: "2026-11-01T10:00:00Z",
+    });
+    await store.update(record.id, { command: "new", change: "fixture" }, (current) => {
+        current.items = [
+            range("i1", 1),
+            range("i2", 11),
+            range("i3", 21),
+            // i4 decides only retired suggestions; i5 also decides one that stays.
+            asks("i4", ["i1", "i2"]),
+            asks("i5", ["i3", "i6"]),
+            { ...range("i6", 31), speaker: "Carol Example", rules: [MeetingRule.Attendance] },
+        ];
+    });
+    addVoicePrint(
+        record.project!,
+        "Alice Example",
+        {
+            meeting: record.id,
+            sourceSha: "fixture",
+            seat: "mic",
+            track: "source-mic",
+            fromSec: 1,
+            toSec: 4,
+            embedding: [1, 0],
+            confirmedAt: "2026-11-01T10:00:00Z",
+        },
+        "fixture-model"
+    );
+    const table = toRpcTable({ methods: VOICES_METHODS }, voicesHandlers(store, { linkedSource }));
+    const context = {
+        hello: () => ({ protocol: MEETINGS_PROTOCOL, code: "fixture", methods: [], events: [], version: "fixture" }),
+    };
+    const items = () => new MeetingStore(store.storage).read(record.id)!.items;
+    const before = items();
+    const listed = VOICES_METHODS[0].result.parse(
+        await table.call("voices.list", { project: record.project }, context)
+    );
+    const id = listed.people[0]!.samples[0]!.id;
+    const moved = voicesMove.result.parse(
+        await table.call("voices.move", { id, person: "Alice Example", to: { name: "Bob Example" } }, context)
+    );
+
+    if (moved.status !== "applied") {
+        throw new Error("Expected an applied move.");
+    }
+
+    expect(moved.affected.map((row) => row.item)).toEqual(["i1", "i2", "i3"]);
+    expect(items().map((item) => [item.id, item.status])).toEqual([
+        ["i4", "rejected"],
+        ["i5", "suggested"],
+        ["i6", "suggested"],
+    ]);
+    // No open question is left that decides nothing.
+    expect(
+        items().filter((item) => item.kind === "question" && item.status === "suggested" && !item.decides.length)
+    ).toEqual([]);
+    const journal = new DecisionJournal({ store });
+    const entry = journal.read(record.id).find((one) => one.token === moved.token);
+    expect(entry?.action).toEqual({ kind: "voice-correction", correction: moved.token, retired: ["i1", "i2", "i3"] });
+    expect(entry?.changes.map((change) => change.id).sort()).toEqual(["i1", "i2", "i3", "i4", "i5"]);
+
+    const undone = voicesUndo.result.parse(await table.call("voices.undo", { token: moved.token }, context));
+    expect(undone).toMatchObject({ status: "applied", restored: [record.id] });
+    const byId = (list: typeof before) => new Map(list.map((item) => [item.id, item]));
+    expect(byId(items())).toEqual(byId(before));
 });
 
 test("voices.dedupe lists a repeated line on a dry run, and its removal tells an open Voices pane to refresh", async () => {

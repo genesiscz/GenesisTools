@@ -67,6 +67,7 @@ import {
     journalEntrySchema,
     type LabelChange,
     MEETING_FIELDS,
+    type VoiceCorrectionAction,
 } from "./decision-actions";
 import { type Finding, findingItems } from "./findings";
 import { appendLines, parseJsonLine } from "./ndjson-lines";
@@ -135,7 +136,8 @@ export {
 } from "./decision-actions";
 
 /** The actions that change the record; a `comment` entry is history only (`note`). */
-type RecordAction = Exclude<JournalAction, { kind: "comment" }>;
+// A comment and a voice correction are noted (`note`), never run: their writers changed the record themselves.
+type RecordAction = Exclude<JournalAction, { kind: "comment" | "voice-correction" }>;
 type JournalActionKind = RecordAction["kind"];
 type ActionOf<K extends JournalActionKind> = Extract<RecordAction, { kind: K }>;
 
@@ -2076,9 +2078,18 @@ export class DecisionJournal {
      * An entry that changes nothing in the record, so the history shows it (comments sent to the listening agent,
      * G63). Appended alone: no record write, answer log line or ledger line.
      */
-    note(request: { meeting: string; action: CommentAction; actor: DecisionActor; reason?: string }): JournalEntry {
+    note(request: {
+        meeting: string;
+        action: CommentAction | VoiceCorrectionAction;
+        actor: DecisionActor;
+        reason?: string;
+        /** The entry's token when the caller owns one (a voice correction's), so its Undo finds the entry. */
+        token?: string;
+        /** What the caller already wrote into the record under its own lock, kept so `revert` puts it back. */
+        changes?: ItemChange[];
+    }): JournalEntry {
         const entry: JournalEntry = {
-            token: randomUUID(),
+            token: request.token ?? randomUUID(),
             at: (this.options.now?.() ?? new Date()).toISOString(),
             meeting: request.meeting,
             actor: request.actor,
@@ -2087,12 +2098,12 @@ export class DecisionJournal {
             decided: [],
             settled: [],
             skipped: [],
-            changes: [],
+            changes: request.changes ?? [],
             labels: [],
             corrections: [],
         };
         appendLines(this.path(request.meeting), [SafeJSON.stringify(entry, { jsonl: true })], { mode: 0o600 });
-        log.debug({ meeting: entry.meeting, action: "comment", token: entry.token }, "comments journaled");
+        log.debug({ meeting: entry.meeting, action: entry.action.kind, token: entry.token }, "note journaled");
         return entry;
     }
 

@@ -47,6 +47,7 @@ import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { ItemChange } from "./decision-actions";
 import { OpenedMeeting } from "./opened-meeting";
 import {
     type MeetingSound,
@@ -611,6 +612,47 @@ function correctionPlan(options: CorrectionOptions, view: VoiceLibrarySnapshot, 
     return { receipt, affected, scope, ids, planToken };
 }
 
+/** Why a question was closed when a voice correction retired every suggestion it decided. */
+export const VOICE_CORRECTION_RETIREMENT = "a voice library correction retired every item it decides";
+
+/**
+ * The Undo of a correction puts back what the correction retired in each meeting (its journal entry of the same
+ * token). A meeting whose items were decided again since keeps them, with a warning in the log: the library revert
+ * stands either way.
+ */
+async function restoreRetired(options: {
+    journal: import("./decision-journal").DecisionJournal;
+    view: VoiceLibrarySnapshot;
+    correction: string;
+    actor: import("@genesiscz/utils/meetings/record").DecisionActor;
+}): Promise<string[]> {
+    const original = options.view.library.receipts.find(
+        (receipt) => receipt.kind === "correct" && receipt.token === options.correction
+    );
+    const affected = original?.kind === "correct" ? (original.impact?.affected ?? []) : [];
+    const meetings = new Set(affected.map((row) => row.meeting));
+    const restored: string[] = [];
+
+    for (const meeting of meetings) {
+        const entry = options.journal
+            .read(meeting)
+            .find((one) => one.token === options.correction && one.action.kind === "voice-correction");
+
+        if (!entry || entry.revertedBy) {
+            continue;
+        }
+
+        try {
+            await options.journal.revert({ meeting, token: options.correction, actor: options.actor });
+            restored.push(meeting);
+        } catch (error) {
+            log.warn({ error, meeting, correction: options.correction }, "retired voice suggestions not put back");
+        }
+    }
+
+    return restored;
+}
+
 async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySnapshot, action: VoiceCorrection) {
     const plan = correctionPlan(options, view, action);
     const { receipt, affected, ids, planToken } = plan;
@@ -624,6 +666,10 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
     if (options.preview) {
         return { ...result, status: "preview" as const };
     }
+    // Loaded here: the decision journal imports this module's callers.
+    const { DecisionJournal, callerActor, itemChanges } = await import("./decision-journal");
+    const journal = new DecisionJournal({ store: options.store });
+    const journaled: Array<{ meeting: string; changes: ItemChange[]; retired: string[] }> = [];
     await options.store.withRecords({
         ids: affected.map((row) => row.meeting),
         fn: async (records, update) => {
@@ -640,12 +686,28 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
                         meeting,
                         { command: "voices correct", change: "retire affected voice suggestions" },
                         (record) => {
+                            const before = structuredClone(record.items);
                             record.items = record.items.filter((item) => !remove.has(item.id));
                             for (const item of record.items) {
-                                if (item.kind === "question" && item.decides) {
-                                    item.decides = item.decides.filter((id) => !remove.has(id));
+                                if (item.kind !== "question" || !item.decides.some((id) => remove.has(id))) {
+                                    continue;
+                                }
+
+                                item.decides = item.decides.filter((id) => !remove.has(id));
+
+                                // A question that decides nothing any more is closed, not left open with no answer
+                                // to give; the journal entry keeps it as it was, so the Undo opens it again.
+                                if (item.decides.length === 0 && item.status === "suggested") {
+                                    item.status = "rejected";
+                                    item.decidedAt = new Date().toISOString();
+                                    item.evidence = { ...item.evidence, retired: VOICE_CORRECTION_RETIREMENT };
                                 }
                             }
+                            journaled.push({
+                                meeting,
+                                changes: itemChanges(before, record.items),
+                                retired: [...remove],
+                            });
                         }
                     );
                 }
@@ -664,7 +726,26 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
             }
         },
     });
-    return { ...result, status: "applied" as const };
+    const actor = callerActor();
+
+    // One journal entry per meeting, under the correction's own token: the history names what went away, and
+    // `voices undo <token>` finds the entry to put it back.
+    for (const row of journaled) {
+        if (row.changes.length > 0) {
+            journal.note({
+                meeting: row.meeting,
+                token: receipt.token,
+                action: { kind: "voice-correction", correction: receipt.token, retired: row.retired },
+                actor,
+                reason: "a voice library correction changed whose samples these suggestions were made from",
+                changes: row.changes,
+            });
+        }
+    }
+
+    const restored =
+        action.kind === "revert" ? await restoreRetired({ journal, view, correction: action.correction, actor }) : [];
+    return { ...result, ...(restored.length > 0 ? { restored } : {}), status: "applied" as const };
 }
 
 /** A migrated attachment only proves a channel span. Pin a transcript address when both the original
