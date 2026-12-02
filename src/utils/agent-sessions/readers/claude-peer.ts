@@ -102,13 +102,20 @@ export function isClaudeLaunchProcess(entry: Pick<ProcessEntry, "name" | "comman
 
 const REGISTRY_FILE = /^(\d+)\.json$/;
 
-/** A cheap first test before the process lookup; a file removed meanwhile (its process exited) names nothing. */
+/**
+ * A cheap first test before the process lookup; a file removed meanwhile (its process exited) names nothing. Any
+ * other read error throws: an unreadable entry may be a live holder, and callers act on an empty holder list.
+ */
 function registryFileNames(path: string, sessionId: string): boolean {
     try {
         return readFileSync(path, "utf8").includes(sessionId);
     } catch (error) {
-        log.debug({ error, path }, "a claude session file went away while the registry was read");
-        return false;
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+            log.debug({ error, path }, "a claude session file went away while the registry was read");
+            return false;
+        }
+
+        throw error;
     }
 }
 
