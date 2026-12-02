@@ -467,7 +467,7 @@ extension WidgetModel {
     /// staged after the send took the old one is staged again.
     func sendTookNewest(_ id: String) -> Bool {
         let taken = sendingDecisionIDs.contains(id) ? sendingStages[id]?.version : sentDecisions[id]?.version
-        return decisions.version(id).map { $0 == taken } ?? true
+        return decisions.lastVersion(id).map { $0 == taken } ?? true
     }
 
     /// A decision on its way: its send runs, or the hub delivered it or kept it for its session, and nothing was staged
@@ -530,13 +530,13 @@ extension WidgetModel {
                                               startedAt: stage.startedAt)
                 if let version = stage.version { decisions.forget(id, version: version) }
                 // A pick staged during the send is its own stage: it keeps its item and its Try again.
-                if decisions.version(id) == nil {
+                if decisions.lastVersion(id) == nil {
                     pendingStageItems[id] = nil
                     stageAgain[id] = nil
                 }
             case .failed(let why):
                 // A pick or note staged during the send is not the stage the hub refused.
-                if decisions.version(id) == stage.version { reasons[id] = WidgetUnsentReason(why, stage: stage) }
+                if decisions.lastVersion(id) == stage.version { reasons[id] = WidgetUnsentReason(why, stage: stage) }
             case .skipped:
                 PerfLog.mark("widget.decision-send staged id=\(id): the hub sent nothing (no longer staged there)")
             }
@@ -551,7 +551,7 @@ extension WidgetModel {
     private func sendingStage(_ item: WidgetInboxItem, sessionId: String) -> WidgetSendingStage {
         let id = item.sourceId
         let row = stagedRows.first { $0.sourceId == id } ?? item
-        return WidgetSendingStage(version: decisions.version(id), option: stagedOption(id, stored: row.draftOption),
+        return WidgetSendingStage(version: decisions.lastVersion(id), option: stagedOption(id, stored: row.draftOption),
                                   note: decisions.note(id, stored: row.draft), sessionId: sessionId,
                                   startedAt: decisions.now())
     }
@@ -789,7 +789,7 @@ extension WidgetModel {
                 let words = WidgetSendFailureWords(error, staged: staged)
                 if staged {
                     // Only on a stage that is still the current one: a pick staged during the send was never sent.
-                    for (id, stage) in taken where self.decisions.version(id) == stage.version {
+                    for (id, stage) in taken where self.decisions.lastVersion(id) == stage.version {
                         self.unsentReasons[id] = WidgetUnsentReason(words.row, stage: stage)
                     }
                 }

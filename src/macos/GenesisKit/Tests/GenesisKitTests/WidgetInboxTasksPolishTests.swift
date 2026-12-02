@@ -2467,6 +2467,29 @@ final class WidgetStagingTests: XCTestCase {
         XCTAssertTrue(model.stagedLeavePrompt)
     }
 
+    /// A pick staged during a send and confirmed by a snapshot before the send answers is still its own stage: the
+    /// confirmation clears the pending entry, and the older send must not read as the one that took it.
+    func testANewerStageThatASnapshotConfirmsDuringASendStaysStaged() async throws {
+        let model = StagingFixture.model()
+        defer { model.stop() }
+        model.actionRunner = { _ in ["ok": true] }
+        model.receive([try snapshot(draftOption: nil)])
+        model.select(key)
+        let card = try XCTUnwrap(model.cards.first)
+        stageHere(model, card.sourceId, "a", item: WidgetModel.inboxItem(card), note: "first")
+        await model.decisionWritesEnded()
+        model.sendingDecisionIDs.insert(card.sourceId)
+        model.sendingStages[card.sourceId] = WidgetSendingStage(version: model.decisions.lastVersion(card.sourceId),
+                                                                option: "a", note: "first", sessionId: "fixture-staged",
+                                                                startedAt: 0)
+        stageHere(model, card.sourceId, "b", item: WidgetModel.inboxItem(card), note: "newer")
+        await model.decisionWritesEnded()
+        model.receive([try snapshot(draftOption: "b", draft: "newer")])
+        XCTAssertNil(model.decisions.version(card.sourceId), "the snapshot confirmed the newer stage")
+        XCTAssertFalse(model.sendTookNewest(card.sourceId), "the running send took the older stage")
+        XCTAssertEqual(model.stagedToSend.map(\.sourceId), [card.sourceId], "the newer stage waits for its own Send")
+    }
+
     func testLeavingRightAfterAPickAsksAboutIt() throws {
         let model = StagingFixture.model()
         defer { model.stop() }
