@@ -32,6 +32,11 @@ const PROBE_TIMEOUT_MS = 15_000;
  * them in the loaded minutes), each one adding to the load that made the last one slow.
  */
 const BACKOFF_MS = 60_000;
+/**
+ * How long one session's claim on a refresh holds the others off: they keep their last answer meanwhile and look
+ * again on their next read, so sessions whose shared answer expired together run one probe, not one each.
+ */
+const CLAIM_MS = 15_000;
 const BACKOFF_MAX_MS = 10 * 60_000;
 
 /** The clock the answer and the backoff are dated by; a test moves it. */
@@ -142,13 +147,47 @@ async function sharedProbe(host: Host): Promise<{ at: number; value: GenesisProb
     };
 }
 
+/**
+ * Takes the refresh for this session unless another session claimed it less than `CLAIM_MS` ago. A write, not a lock:
+ * two sessions that read in the same instant can both run, which costs one extra probe and nothing else.
+ */
+async function claimRefresh(host: Host, file: string): Promise<boolean> {
+    const path = `${file}.claim`;
+    const session = await host.sessionId().catch(() => "");
+    const claim = await readJsonFile(host, path).catch(() => undefined);
+    const now = genesisProbeClock.now();
+
+    if (isRecord(claim) && typeof claim.at === "number" && now - claim.at < CLAIM_MS && claim.session !== session) {
+        return false;
+    }
+
+    await host.write(path, JSON.stringify({ at: now, session })).catch(() => undefined);
+    return true;
+}
+
 async function sharedOrRun(
     host: Host
-): Promise<GenesisProbe | "aborted" | "timeout" | { shared: GenesisProbe; at: number }> {
+): Promise<GenesisProbe | "aborted" | "timeout" | "claimed" | { shared: GenesisProbe; at: number }> {
     const shared = await sharedProbe(host);
 
     if (shared) {
         return { shared: shared.value, at: shared.at };
+    }
+
+    const claimFile = await sharedProbeFile(host);
+
+    // A session with no answer yet probes anyway: holding it off would show it nothing for up to CLAIM_MS.
+    if (claimFile && held) {
+        if (!(await claimRefresh(host, claimFile))) {
+            return "claimed";
+        }
+
+        // Another session may have published between the first read and the claim.
+        const published = await sharedProbe(host);
+
+        if (published) {
+            return { shared: published.value, at: published.at };
+        }
     }
 
     const value = await runProbe(host);
@@ -168,7 +207,7 @@ function probeWith(host: Host): Promise<GenesisProbe> {
     pending ??= sharedOrRun(host).then((value) => {
         pending = undefined;
 
-        if (value === "aborted") {
+        if (value === "aborted" || value === "claimed") {
             return held?.value ?? NOTHING;
         }
 
