@@ -64,7 +64,7 @@ Every command takes `--project <path>`, the project that owns the todo (see [Pro
 | `--priority <p>` | New priority (one of the four) |
 | `--add-tag <tags>` | Add comma-separated tags |
 | `--remove-tag <tags>` | Remove comma-separated tags |
-| `--at <datetime>` | Set the event start time. On a todo already synced it also moves the Calendar event and the Reminders due date (see [Moving synced items](#moving-synced-items)) |
+| `--at <datetime>` | Set the event start time. On a todo already synced it also moves the Calendar event and the Reminders due date (see [Moving and removing synced items](#moving-and-removing-synced-items)) |
 | `--add-reminder <time>` | Add an alert. Repeatable |
 | `--add-link <link>` | Add a link. Repeatable |
 | `--session-id <id>` | Set the session id, or `current` |
@@ -96,7 +96,7 @@ See [Apple Calendar and Reminders sync](#apple-calendar-and-reminders-sync).
 
 ### Remove, export, import
 
-- `remove <id>` (alias `rm`) deletes the todo and its attachments folder. It asks first in a terminal. In a script it needs `-y, --yes`. It does not delete the calendar event or the Reminders item.
+- `remove <id>` (alias `rm`) deletes the todo and its attachments folder. It asks first in a terminal. In a script it needs `-y, --yes`. It also deletes the Calendar event and the Reminders item the todo was synced to (see [Moving and removing synced items](#moving-and-removing-synced-items)).
 - `export` prints the project's todos, every status, as one JSON array. `-o, --output <file>` writes a file instead and prints the count on stderr. `--all` exports every project.
 - `import <file>` adds the todos of a JSON array to ONE project: `--project`, or the git root of the cwd. Each item needs `id`, `title`, `status`, `priority`, `tags` and `context`. An id that the project holds already is skipped.
 
@@ -177,7 +177,7 @@ tools todo show <id> -f json            # reminders[0].synced == "calendar", syn
 tools macos calendar search "Call X"    # the event itself, at the expected local time
 ```
 
-**Sync creates; it never updates or deletes.** Once a target holds an identifier, a new sync answers `already-synced` and changes nothing. `edit --at` is the one command that reaches the event and the item after that (next section). Adding a reminder, completing or removing the todo leaves them as they were. For any other change use the identifier from `reminders[].syncId`:
+**Sync creates; it never updates or deletes.** Once a target holds an identifier, a new sync answers `already-synced` and changes nothing. `edit --at` and `remove` are the two commands that reach the event and the item after that (next section). Adding a reminder or completing the todo leaves them as they were. For any other change use the identifier from `reminders[].syncId`:
 
 ```bash
 # move the event (give both ends: the event is 30 minutes long)
@@ -192,10 +192,11 @@ tools macos calendar delete <event-id>
 tools macos reminders remove <item-id> --complete
 ```
 
-### Moving synced items
+### Moving and removing synced items
 
 - `edit <id> --at <datetime>` on a synced todo writes the record, then moves the Calendar event to the new start and sets the Reminders due date. It prints `SYNC_OK calendar <id> moved <event id>` and `SYNC_OK reminders <id> moved <item id>` (no such line under `-f json`: read `reminders[].at`). The event keeps its length and its alarms. An alert the event owns moves with the start and keeps its distance from it. The Reminders due date moves when it was the start time. An alert you gave that no event owns stays where it is.
 - A target that fails prints `SYNC_FAILED <target> <id>` and the exit code is 1. The record keeps the new time, so repeat the same `edit --at` to set the platform again.
+- `remove <id>` deletes the event and the item first, then the todo. It prints `SYNC_REMOVED <target> <id> <item id>` for each. An item that cannot be deleted (a platform error, or it was deleted by hand earlier) stays: `SYNC_REMOVE_FAILED` names it with the `tools macos` command that deletes it, the todo is removed anyway, and the exit code is 1. An item that a sync made and could not record is found through its sync receipt and deleted too.
 
 Permission problems are a TCC issue, not a todo issue: run `tools macos calendar doctor` (or `tools macos reminders doctor`) first.
 
