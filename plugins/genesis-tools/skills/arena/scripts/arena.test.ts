@@ -83,7 +83,8 @@ describe("readTranscript", () => {
             });
         writeFileSync(
             file,
-            [nested("n1", "2026-12-01T10:00:00Z", 100_000), nested("n2", "2026-12-01T10:10:00Z", 0)].join("\n")
+            // The second call writes the prefix again: a break is a call that rewrites what the cache lost.
+            [nested("n1", "2026-12-01T10:00:00Z", 100_000), nested("n2", "2026-12-01T10:10:00Z", 100_000)].join("\n")
         );
 
         const { calls } = readTranscript(file);
