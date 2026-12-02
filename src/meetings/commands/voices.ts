@@ -135,7 +135,9 @@ function moveDestination(text: string) {
             .map((ref) => [ownerKey(ref), ref] as const)
     );
     if (matches.size > 1) {
-        throw new Error('Ambiguous destination. Use --to "Name <email>" to choose the person.');
+        throw new Error(
+            `Ambiguous destination. Use --to "Name <email>" to choose the person, or join the two owners first: ${toolCommand("meetings voices merge", owner.name, "Name <email>")}`
+        );
     }
     return matches.values().next().value ?? { name: owner.name };
 }
@@ -157,6 +159,20 @@ const UNDO_COMMAND: Record<"people.unmerge" | "voices.undo", (token: string) => 
     "people.unmerge": (token) => toolCommand("meetings people unmerge", token),
     "voices.undo": (token) => toolCommand("meetings voices undo", token),
 };
+
+/** `voices rename` and `voices merge`: the preview, or with `--yes` the rename that preview planned. */
+async function renameVoices(person: string, to: string, opts: { yes?: boolean; json?: boolean }): Promise<void> {
+    const params = { from: renameOwner(person), to: renameOwner(to) };
+    const result = await withMeetingsClient(async (client) => {
+        const plan = await client.call("voices.rename", { ...params, preview: true });
+        if (!opts.yes || !("planToken" in plan)) {
+            return plan;
+        }
+
+        return client.call("voices.rename", { ...params, planToken: plan.planToken });
+    });
+    printRename(result, { person, to, ...(opts.json ? { json: true } : {}) });
+}
 
 function printRename(result: MeetingsResult<"voices.rename">, input: { person: string; to: string; json?: boolean }) {
     if (input.json) {
@@ -640,18 +656,18 @@ export function registerVoicesCommand(program: Command): void {
         .option("--yes", "apply the rename the preview shows")
         .option("--json", "print the preview or the applied rename with its undo")
         .action((person: string, opts: VoiceOptions & { to: string; yes?: boolean }) =>
-            guarded(async () => {
-                const params = { from: renameOwner(person), to: renameOwner(opts.to) };
-                const result = await withMeetingsClient(async (client) => {
-                    const plan = await client.call("voices.rename", { ...params, preview: true });
-                    if (!opts.yes || !("planToken" in plan)) {
-                        return plan;
-                    }
+            guarded(() => renameVoices(person, opts.to, { ...opts, json: flags(opts).json }))
+        );
 
-                    return client.call("voices.rename", { ...params, planToken: plan.planToken });
-                });
-                printRename(result, { person, to: opts.to, json: flags(opts).json });
-            })
+    voices
+        .command("merge <person> <into>")
+        .description(
+            "Make two voice owners of one person one: the same as rename <person> --to <into>, with no refusal for a taken destination"
+        )
+        .option("--yes", "apply the merge the preview shows")
+        .option("--json", "print the preview or the applied merge with its undo")
+        .action((person: string, into: string, opts: VoiceOptions & { yes?: boolean }) =>
+            guarded(() => renameVoices(person, into, { ...opts, json: flags(opts).json }))
         );
 
     voices

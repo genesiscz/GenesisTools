@@ -362,6 +362,7 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Owner's decision | CLI command (after `tools meetings`) | REPL call (await the result) |
 | --- | --- | --- |
 | The speaker is Lark Fen. | `voices move "$person" --sample "$id" --to "Lark Fen" --json` | `meetings.voices.move({ id, person, to: { name: "Lark Fen" } })` |
+| Two owners are one person. | `voices merge "$person" "Lark Fen <lark@example.com>" --yes --json` (the same as `voices rename`) | `meetings.voices.rename({ from, to })` |
 | This is the wrong person. | `voices reject "$person" --sample "$id" --reason wrong-person --json` | `meetings.voices.reject({ id, person, reason: "wrong-person" })` |
 | Preview forgetting the clip. | `voices remove "$person" --sample "$id" --preview --json` | `meetings.voices.remove({ id, person, preview: true })` |
 | Apply that preview. | `voices remove "$person" --sample "$id" --plan-token "$planToken" --json` | `meetings.voices.remove({ id, person, planToken })` |

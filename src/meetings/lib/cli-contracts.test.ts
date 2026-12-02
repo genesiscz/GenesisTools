@@ -379,6 +379,7 @@ test("voices has one tree, the voice alias, and all old and new subcommands", as
             "dedupe",
             "enroll",
             "jobs",
+            "merge",
             "move",
             "play",
             "prepare",
@@ -4109,6 +4110,44 @@ describe("P3 voice library CLI", () => {
             await expect(cli("rename", "Nobody Example", "--to", "Ghost Example")).rejects.toThrow(
                 "has no voice samples to rename"
             );
+        } finally {
+            contacts.mockRestore();
+        }
+    });
+
+    test("merge joins two owners of one person that both hold samples, with no refusal and one listed row", async () => {
+        const contacts = spyOn(ContactsPeopleSource.prototype, "people").mockResolvedValue({ state: "ok", people: [] });
+        try {
+            const { x, plant } = await fixture();
+            // The same person a second time, as an owner with an address: the pair a move refuses as ambiguous.
+            plant(x, 20, "finch@example.com");
+            const owners = async () => (await listing("--all")).people.filter((row) => row.person === person);
+            expect((await owners()).map((row) => row.samples.length).sort()).toEqual([1, 3]);
+            const lone = (await owners()).find((row) => row.samples.length === 1)!.samples[0]!.id;
+            await expect(cli("move", person, "--sample", lone, "--to", person)).rejects.toThrow("voices merge");
+
+            const merge = async (...args: string[]) => voicesRename.result.parse(await cli("merge", ...args));
+            const into = `${person} <finch@example.com>`;
+            // A people merge when the people list knows the target, a re-key of the samples otherwise: neither refuses.
+            expect(await merge(person, into)).toMatchObject({ status: "preview" });
+            expect((await owners()).length).toBe(2);
+            const joined = await merge(person, into, "--yes");
+            if (joined.status !== "applied" || !joined.undo) {
+                throw new Error("Expected an applied merge with its undo.");
+            }
+
+            const after = await owners();
+            expect(after.map((row) => row.samples.length)).toEqual([4]);
+            // Nobody the merge emptied stays listed; an attendee who never had a sample still does.
+            const all = (await listing("--all")).people;
+            expect(all.filter((row) => row.samples.length === 0).map((row) => row.person)).toEqual([visitor]);
+            if (joined.undo.method === "people.unmerge") {
+                await new PeopleBook().unmerge(joined.undo.token);
+            } else {
+                await correction("undo", joined.undo.token);
+            }
+
+            expect((await owners()).map((row) => row.samples.length).sort()).toEqual([1, 3]);
         } finally {
             contacts.mockRestore();
         }
