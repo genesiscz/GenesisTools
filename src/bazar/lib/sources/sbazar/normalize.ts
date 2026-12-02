@@ -3,9 +3,42 @@ import { SBAZAR_BASE_URL } from "@app/bazar/lib/sources/sbazar/schema";
 import { pragueLocalToIso, sha256Hex } from "@app/bazar/lib/sources/shared";
 import type { Locality, Price, RawListing } from "@app/bazar/lib/types";
 
-/** Fields of the user object that name or picture a person. They never reach the snapshot. */
-const PRIVATE_USER_FIELDS = ["portrait_url", "unique_url"];
-const PRIVATE_SERVICE_FIELDS = ["shop_name", "shop_description"];
+/**
+ * The only fields of an item that reach the snapshot. An allowlist, not a denylist: the schemas keep unknown fields, so
+ * a seller id, a name, a phone or a street address under any key, today's or a new one, must not pass through.
+ */
+const SNAPSHOT_FIELDS = [
+    "id",
+    "name",
+    "price",
+    "price_by_agreement",
+    "create_date",
+    "edit_date",
+    "sorting_date",
+    "is_reserved",
+    "topped",
+    "seo_name",
+    "description",
+    "status",
+    "deactivation_reason",
+] as const;
+/** The coarse place only: never the address, street or house number the locality object may also carry. */
+const LOCALITY_FIELDS = ["municipality", "district", "region", "zip"] as const;
+const CATEGORY_FIELDS = ["id", "name", "seo_name"] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function pick(value: unknown, fields: readonly string[]): Record<string, unknown> | null {
+    if (!isRecord(value)) {
+        return null;
+    }
+
+    return Object.fromEntries(
+        fields.filter((field) => Object.hasOwn(value, field)).map((field) => [field, value[field]])
+    );
+}
 
 function sbazarPrice(item: SbazarItem): Price {
     if (item.price_by_agreement || item.price <= 0) {
@@ -36,14 +69,15 @@ function imageOf(item: SbazarItem): string | null {
     return url.startsWith("//") ? `https:${url}` : url;
 }
 
+/** The snapshot payload, built from allowlists. The seller is the shop slug the listing URL already shows, never its id. */
 function redact(item: SbazarItem): unknown {
-    const { user, ...rest } = item;
-    const service = Object.fromEntries(
-        Object.entries(user.user_service).filter(([key]) => !PRIVATE_SERVICE_FIELDS.includes(key))
-    );
-    const safeUser = Object.fromEntries(Object.entries(user).filter(([key]) => !PRIVATE_USER_FIELDS.includes(key)));
-    const { phone_obfuscated: _phone, ...withoutPhone } = rest;
-    return { ...withoutPhone, user: { ...safeUser, user_service: service } };
+    return {
+        ...pick(item, SNAPSHOT_FIELDS),
+        category: pick(item.category, CATEGORY_FIELDS),
+        locality: pick(item.locality, LOCALITY_FIELDS),
+        images: item.images?.map((image) => ({ url: image.url })) ?? [],
+        user: { user_service: { shop_url: item.user.user_service.shop_url } },
+    };
 }
 
 export function sbazarItemUrl(item: SbazarItem): string {

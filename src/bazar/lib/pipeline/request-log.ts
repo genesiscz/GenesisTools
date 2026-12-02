@@ -42,6 +42,96 @@ export interface RequestLogEntry {
     note: string | null;
 }
 
+/** Header names whose value is a credential. They are compared in lower case. */
+const SECRET_HEADERS = new Set([
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "x-api-key",
+    "x-auth-token",
+    "x-csrf-token",
+    "x-xsrf-token",
+]);
+/** A query parameter whose name has one of these words (access_token, apiKey, sid) holds a credential. */
+const SECRET_PARAM_WORDS = new Set([
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "pwd",
+    "auth",
+    "session",
+    "sessionid",
+    "sid",
+    "sig",
+    "signature",
+    "key",
+    "apikey",
+    "accesskey",
+    "credential",
+    "credentials",
+    "code",
+    "jwt",
+]);
+const REDACTED = "[redacted]";
+
+function redactHeaders(headers: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(
+        Object.entries(headers).map(([name, value]) => [
+            name,
+            SECRET_HEADERS.has(name.toLowerCase()) ? REDACTED : value,
+        ])
+    );
+}
+
+function isSecretParam(name: string): boolean {
+    return name
+        .split(/[^a-zA-Z0-9]+|(?<=[a-z0-9])(?=[A-Z])/)
+        .some((word) => SECRET_PARAM_WORDS.has(word.toLowerCase()));
+}
+
+/** The URL with its user info and every credential-like query value replaced. A URL that does not parse stays. */
+export function redactUrl(url: string): string {
+    if (!URL.canParse(url)) {
+        return url;
+    }
+
+    const parsed = new URL(url);
+    let changed = false;
+
+    if (parsed.username || parsed.password) {
+        parsed.username = parsed.password ? REDACTED : "";
+        parsed.password = "";
+        changed = true;
+    }
+
+    for (const name of new Set(parsed.searchParams.keys())) {
+        if (isSecretParam(name)) {
+            parsed.searchParams.set(name, REDACTED);
+            changed = true;
+        }
+    }
+
+    return changed ? parsed.href : url;
+}
+
+/**
+ * The copy of an entry that may be stored: credential headers (Authorization, Cookie, Set-Cookie and the like) and
+ * credential query values are replaced. What went on the wire is not changed; only the diagnostic copy is.
+ */
+export function redactEntry(entry: RequestLogEntry): RequestLogEntry {
+    const url = redactUrl(entry.request.url);
+
+    return {
+        ...entry,
+        request: { ...entry.request, url, headers: redactHeaders(entry.request.headers) },
+        // A fetch error often quotes the URL it failed on.
+        error: entry.error ? { ...entry.error, message: entry.error.message.split(entry.request.url).join(url) } : null,
+        response: entry.response ? { ...entry.response, headers: redactHeaders(entry.response.headers) } : null,
+    };
+}
+
 /** Records one request. It never throws: a failed write is logged and the fetch goes on. */
 export interface RequestRecorder {
     record(entry: RequestLogEntry): void;
@@ -182,7 +272,7 @@ async function writeArchive(input: { dir: string; file: string; text: string; li
 }
 
 /**
- * Writes each entry as a compressed JSON file under requests/<day>/, adds an index row to bazar.db when a writer
+ * Writes each entry, credentials redacted (redactEntry), as a compressed JSON file under requests/<day>/, adds an index row to bazar.db when a writer
  * handle is given (a read-only command passes none), and puts one line in the day log so rg finds it there too.
  * The file is compressed and written asynchronously (at most MAX_PENDING_WRITES at once; past that the write happens
  * before record() returns), so a large body does not hold the fetch. flush() waits for the writes in flight.
@@ -202,7 +292,8 @@ export function createRequestRecorder(input: {
                 await Promise.all([...pending]);
             }
         },
-        record(entry) {
+        record(wireEntry) {
+            const entry = redactEntry(wireEntry);
             // UTF-8 bytes, not UTF-16 code units: "ž" is 2 bytes on the wire and in this column.
             const bytes = Buffer.byteLength(entry.response?.body ?? "", "utf8");
             const line = {

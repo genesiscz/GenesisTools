@@ -122,6 +122,21 @@ describe("sbazar api route", () => {
         });
     });
 
+    test("a first page that sends one id twice makes a full walk partial", async () => {
+        const ctx = testContext({
+            source: "sbazar",
+            responder: () => ({
+                body: SafeJSON.stringify({
+                    pagination: { limit: 200, offset: 0, total: 2 },
+                    results: [syntheticItem(1), syntheticItem(1)],
+                }),
+            }),
+            now: NOW,
+        });
+
+        expect(await read(ctx, "full")).toMatchObject({ status: "partial", complete: false });
+    });
+
     test("a total past the API window (10 000 rows by default) can never be complete", async () => {
         const ctx = testContext({ source: "sbazar", responder: searchApi({ total: 1000 }), now: NOW });
         const options = { pageLimit: 200, maxWindow: 600 };
@@ -139,6 +154,7 @@ describe("sbazar probe and detail", () => {
         const inactive = SafeJSON.stringify({
             result: {
                 ...SafeJSON.parse(item, { strict: true }).result,
+                id: 2,
                 status: "inactive",
                 deactivation_reason: "sold",
             },
@@ -165,6 +181,50 @@ describe("sbazar probe and detail", () => {
         expect(answers[1]).toEqual({ sourceId: "1", state: "gone", reason: "http_404" });
         expect(answers[2]).toEqual({ sourceId: "2", state: "gone", reason: "inactive_status" });
         expect(ctx.urls).toHaveLength(3);
+    });
+
+    test("an answer for another id proves nothing: an inactive payload of another ad is unknown, never gone", async () => {
+        const item = await fixture("item.json");
+        const other = SafeJSON.stringify({
+            result: {
+                ...SafeJSON.parse(item, { strict: true }).result,
+                status: "inactive",
+                deactivation_reason: "sold",
+            },
+        });
+        const ctx = testContext({ source: "sbazar", responder: () => ({ body: other }) });
+        const answers = await sbazar.probe({ ids: ["2"], controlId: null, options: undefined }, ctx);
+
+        expect(answers).toEqual([
+            { sourceId: "2", state: "unknown", why: "the item answer is for id 236378116, not 2" },
+        ]);
+    });
+
+    test("raw is built from an allowlist: the seller id, address fields and new contact keys never pass", () => {
+        const item = sbazarItemSchema.parse({
+            ...(syntheticItem(5) as object),
+            phone_obfuscated: "000 *** ***",
+            contact_email: "alice@example.com",
+            locality: {
+                municipality: "Plzeň",
+                district: "Plzeň-město",
+                region: "Plzeňský kraj",
+                zip: "30100",
+                address: "Example street 1",
+                street: "Example street",
+                housenumber: "1",
+                streetnumber: "1",
+            },
+            user: { id: 4242, unique_url: "alice", user_service: { shop_url: "seller-z", shop_name: "Alice" } },
+        });
+        const raw = itemToListing(item).raw;
+
+        expect(raw).toMatchObject({
+            id: 5,
+            locality: { municipality: "Plzeň", zip: "30100" },
+            user: { user_service: { shop_url: "seller-z" } },
+        });
+        expect(SafeJSON.stringify(raw)).not.toMatch(/4242|alice|Alice|Example street|housenumber|000 \*/);
     });
 
     test("detail carries the description, and the seller's name never reaches raw", async () => {

@@ -1,6 +1,6 @@
 import type { Skip } from "@app/bazar/lib/pipeline/define";
 import type { BazosAdRow, BazosDetail } from "@app/bazar/lib/sources/bazos/schema";
-import { BAZOS_BASE_URL } from "@app/bazar/lib/sources/bazos/schema";
+import { bazosListingUrl } from "@app/bazar/lib/sources/bazos/schema";
 import { pragueLocalToIso, sha256Hex, zonedToPragueIso } from "@app/bazar/lib/sources/shared";
 import type { Price, RawListing } from "@app/bazar/lib/types";
 import type { ParsedFeedItem } from "@genesiscz/utils/feed/parse";
@@ -45,7 +45,9 @@ export function parseBazosPrice(text: string): Price {
     const exact = clean.match(EXACT_PRICE);
 
     if (exact) {
-        return { kind: "exact", czk: Number(exact[1].replace(/ /g, "")) };
+        const czk = Number(exact[1].replace(/ /g, ""));
+        // A run of digits past 2^53 rounds, and a long one becomes Infinity, which JSON writes as null.
+        return Number.isSafeInteger(czk) ? { kind: "exact", czk } : { kind: "unknown" };
     }
 
     return PRICE_WORDS.get(clean.toLowerCase()) ?? { kind: "unknown" };
@@ -59,17 +61,13 @@ function isTopped(value: string | boolean | undefined): boolean {
     return value === true || value === "true";
 }
 
-function absoluteUrl(url: string): string {
-    return new URL(url, BAZOS_BASE_URL).href;
-}
-
 /** A list or bulk row. A topped ad's "from" is the request time, so its postedAt is null. */
 export function adToListing(row: BazosAdRow, _observedAt?: Date): RawListing {
     const topped = isTopped(row.topped);
 
     return {
         sourceId: row.id,
-        url: absoluteUrl(row.url),
+        url: row.url,
         title: row.title,
         description: null,
         descriptionComplete: false,
@@ -103,7 +101,7 @@ export function detailToListing(detail: BazosDetail): RawListing {
 
     return {
         sourceId: detail.id,
-        url: absoluteUrl(detail.url),
+        url: detail.url,
         title: detail.title,
         description: detail.description ?? null,
         descriptionComplete: true,
@@ -121,10 +119,15 @@ export function detailToListing(detail: BazosDetail): RawListing {
     };
 }
 
-/** A feed item: "<title>: <price>" in the title, a snippet in the summary. */
+/** A feed item: "<title>: <price>" in the title, a snippet in the summary. A link off bazos.cz or not https is skipped. */
 export function feedItemToListing(item: ParsedFeedItem, _observedAt: Date): RawListing | Skip {
-    const link = item.link ?? item.guid;
-    const id = link.match(AD_ID_IN_URL)?.[1];
+    const url = bazosListingUrl(item.link ?? item.guid);
+
+    if (!url) {
+        return { skip: "feed_untrusted_url" };
+    }
+
+    const id = new URL(url).pathname.match(AD_ID_IN_URL)?.[1];
 
     if (!id) {
         return { skip: "feed_no_ad_id" };
@@ -136,7 +139,7 @@ export function feedItemToListing(item: ParsedFeedItem, _observedAt: Date): RawL
 
     return {
         sourceId: id,
-        url: absoluteUrl(link),
+        url,
         title: hasPrice && split ? split[1].trim() : item.title,
         description: item.summary,
         descriptionComplete: false,

@@ -80,9 +80,9 @@ async function fetchAds(url: string, ctx: StepContext): Promise<AdsPage> {
 /**
  * ads.php with offset paging. depth "head" reads offset 0 only and is never complete. depth "full" walks to
  * x-total-count, and is complete only when every page returned min(limit, total - offset) rows, the total did not
- * move during the walk, no later page repeated an id and no row failed the schema: a short page, a shifted total, a
- * repeated row (the pages slid, or the API sent a page twice) or a refused row means rows may be missing, which must
- * never look like removals.
+ * move during the walk, no page repeated an id (the first one included) and no row failed the schema: a short page, a
+ * shifted total, a repeated row (the pages slid, or the API sent a row twice) or a refused row means rows may be
+ * missing, which must never look like removals.
  */
 export const bazosAds = defineSourceType(
     { kind: "bazos-api", describe: "ads.php: offset paging, x-total-count, page cap 210" },
@@ -92,10 +92,16 @@ export const bazosAds = defineSourceType(
             const first = await fetchAds(bazosSearchUrl({ query, options, offset: 0 }), ctx);
             const rows = new Map<string, BazosAdRow>();
             let refused = first.refused;
+            let examined = first.sent;
             let requests = 1;
+            let repeatedFirst = 0;
 
             for (const row of first.rows) {
-                rows.set(row.id, row);
+                if (rows.has(row.id)) {
+                    repeatedFirst++;
+                } else {
+                    rows.set(row.id, row);
+                }
             }
 
             if (depth === "head") {
@@ -106,6 +112,7 @@ export const bazosAds = defineSourceType(
                         totalReported: first.total,
                         requests,
                         skipped: { row_schema: refused },
+                        examined,
                     },
                 };
             }
@@ -122,6 +129,11 @@ export const bazosAds = defineSourceType(
 
             let complete = first.sent >= Math.min(limit, total);
 
+            if (repeatedFirst > 0) {
+                ctx.log.warn("bazos: the first page repeats an id", { repeated: repeatedFirst });
+                complete = false;
+            }
+
             for (let offset = limit; complete && offset < total; offset += limit) {
                 if (requests >= options.maxPages) {
                     ctx.log.warn("bazos: full walk hit the page limit", { total, pages: requests });
@@ -132,6 +144,7 @@ export const bazosAds = defineSourceType(
                 const page = await fetchAds(bazosSearchUrl({ query, options, offset }), ctx);
                 requests++;
                 refused += page.refused;
+                examined += page.sent;
                 let repeated = 0;
 
                 for (const row of page.rows) {
@@ -169,6 +182,7 @@ export const bazosAds = defineSourceType(
                     totalReported: total,
                     requests,
                     skipped: { row_schema: refused },
+                    examined,
                 },
             };
         })

@@ -41,18 +41,92 @@ function stripTags(value: string): string {
         .trim();
 }
 
-function tag(block: string, name: string): string | null {
-    const match = block.match(new RegExp(`<${name}(?:\\s[^>]*)?>${CONTENT}</${name}>`, "i"));
-
-    return match ? match[1].trim() : null;
+/**
+ * The text with each CDATA body and each comment blanked to spaces of the same length, so a tag-shaped string inside
+ * them is not found as an element, while every index still points at the same place in the original text.
+ */
+function markupOnly(text: string): string {
+    return text
+        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_match, body: string) => `<![CDATA[${" ".repeat(body.length)}]]>`)
+        .replace(/<!--[\s\S]*?-->/g, (match) => " ".repeat(match.length));
 }
 
-/** An attribute value, entity-decoded: an Atom href writes "&" in a query as "&amp;". */
-function attr(block: string, name: string, attribute: string): string | null {
-    const match = block.match(new RegExp(`<${name}\\b[^>]*\\b${attribute}=(?:"([^"]+)"|'([^']+)')[^>]*/?>`, "i"));
-    const value = match?.[1] ?? match?.[2];
+/** The content of the first child element called name; markup inside CDATA or a comment is never taken for it. */
+function tag(block: string, name: string): string | null {
+    const match = new RegExp(`<${name}(?:\\s[^>]*)?>${CONTENT}</${name}>`, "id").exec(markupOnly(block));
+    const span = match?.indices?.[1];
 
-    return value ? decodeEntities(value) : null;
+    return span ? block.slice(span[0], span[1]).trim() : null;
+}
+
+/** One opening tag: its lower-case name, the text of its attributes, and where it starts and ends. */
+export interface OpenTag {
+    name: string;
+    attributes: string;
+    start: number;
+    end: number;
+}
+
+/** An opening tag. A quoted attribute value may hold ">" (a JSON value in an attribute does). */
+const OPEN_TAG = /<([a-z][\w:.-]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/gi;
+const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+/** Every opening tag of a text, in order. Comments and CDATA are not blanked here: a caller that needs it does so first. */
+export function* openTags(text: string): Generator<OpenTag> {
+    for (const match of text.matchAll(OPEN_TAG)) {
+        const start = match.index ?? 0;
+        yield { name: match[1].toLowerCase(), attributes: match[2], start, end: start + match[0].length };
+    }
+}
+
+/**
+ * The attributes of one opening tag by lower-case name, values as written (not entity-decoded). An attribute without
+ * a value maps to "", and a repeated name keeps its first value, as HTML does. Spaces around "=" are allowed, as in XML.
+ */
+export function tagAttributes(attributes: string): Map<string, string> {
+    const out = new Map<string, string>();
+
+    for (const match of attributes.matchAll(ATTRIBUTE)) {
+        const name = match[1].toLowerCase();
+
+        if (!out.has(name)) {
+            out.set(name, match[2] ?? match[3] ?? match[4] ?? "");
+        }
+    }
+
+    return out;
+}
+
+/** The attribute of the first element called name that carries it, entity-decoded: an href writes "&" as "&amp;". */
+function attr(block: string, name: string, attribute: string): string | null {
+    for (const open of openTags(markupOnly(block))) {
+        const value = open.name === name ? tagAttributes(open.attributes).get(attribute) : undefined;
+
+        if (value) {
+            return decodeEntities(value);
+        }
+    }
+
+    return null;
+}
+
+/** The Atom link a reader opens: rel="alternate" or no rel. A self, edit or enclosure link is never the item's page. */
+function atomLink(block: string): string | null {
+    for (const open of openTags(markupOnly(block))) {
+        if (open.name !== "link") {
+            continue;
+        }
+
+        const attributes = tagAttributes(open.attributes);
+        const rel = attributes.get("rel")?.trim().toLowerCase();
+        const href = attributes.get("href");
+
+        if (href && (!rel || rel === "alternate")) {
+            return decodeEntities(href);
+        }
+    }
+
+    return null;
 }
 
 function toIso(value: string | null): string | null {
@@ -92,7 +166,7 @@ export function parseFeed(xml: string): { title: string | null; items: ParsedFee
         read++;
         const itemTitle = stripTags(tag(block, "title") ?? "");
         const link = isAtom
-            ? (attr(block, "link", "href") ?? stripTags(tag(block, "link") ?? ""))
+            ? (atomLink(block) ?? stripTags(tag(block, "link") ?? ""))
             : stripTags(tag(block, "link") ?? "") || attr(block, "link", "href");
         const guid = stripTags(tag(block, isAtom ? "id" : "guid") ?? "") || link || itemTitle;
 

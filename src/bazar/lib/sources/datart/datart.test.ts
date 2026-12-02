@@ -98,6 +98,41 @@ describe("datart gtm route", () => {
         expect(await read(uncounted)).toMatchObject({ status: "partial", complete: false });
     });
 
+    test("an empty page 2 without a product count, or a count that changes between pages, is partial", async () => {
+        const emptyNext = await categoryContext({
+            [PRO_URL]: categoryHtml({ ids: ids(0, 22) }),
+            [`${PRO_URL}?page=2`]: categoryHtml({ ids: [] }),
+        });
+        const moved = await categoryContext({
+            [PRO_URL]: categoryHtml({ ids: ids(0, 22), count: 25 }),
+            [`${PRO_URL}?page=2`]: categoryHtml({ ids: ids(22, 3), count: 30 }),
+        });
+        const countedEmptyNext = await categoryContext({
+            [PRO_URL]: categoryHtml({ ids: ids(0, 22), count: 22 }),
+            [`${PRO_URL}?page=2`]: categoryHtml({ ids: [], count: 22 }),
+        });
+        const read = (ctx: Awaited<ReturnType<typeof categoryContext>>) =>
+            runRead({ source: datart, query: {}, options: undefined, route: "gtm", depth: "full" }, ctx);
+
+        expect(await read(emptyNext)).toMatchObject({ status: "partial", complete: false });
+        expect(await read(moved)).toMatchObject({ status: "partial", complete: false });
+        expect(await read(countedEmptyNext)).toMatchObject({ status: "ok", complete: true });
+    });
+
+    test("one refused tile among many tiles of one product is a small share, not a schema change", async () => {
+        const tiles = categoryHtml({ ids: Array.from({ length: 10 }, () => "P1"), count: 1 });
+        const ctx = await categoryContext({
+            [PRO_URL]: tiles.replace("</body>", `<div data-gtm-data-product='{ not json'></div></body>`),
+        });
+        const result = await runRead(
+            { source: datart, query: {}, options: undefined, route: "gtm", depth: "full" },
+            ctx
+        );
+
+        expect(result).toMatchObject({ status: "ok", complete: true, coverage: { skipped: { attr_json: 1 } } });
+        expect(result.listings.map((listing) => listing.sourceId)).toContain("P1");
+    });
+
     test("a category page without tiles makes the read partial", async () => {
         const ctx = await categoryContext({ [PS5_URL]: "<html><body>nothing here</body></html>" });
         const result = await runRead(

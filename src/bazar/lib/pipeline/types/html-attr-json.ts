@@ -1,6 +1,6 @@
 import { defineSourceType } from "@app/bazar/lib/pipeline/define";
 import type { TextPage } from "@app/bazar/lib/pipeline/types/http-get";
-import { decodeEntities } from "@genesiscz/utils/feed/parse";
+import { decodeEntities, openTags, tagAttributes } from "@genesiscz/utils/feed/parse";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { z } from "zod";
 
@@ -23,39 +23,76 @@ export interface HtmlAttrJsonOptions<T> {
     key: (row: T) => string;
     /** A page with fewer unique rows makes the read not complete (default 1: an empty category page is suspect). */
     minPerPage?: number;
-    /** A page with this many rows or more (unique rows plus refused values) may be cut by paging, so the read is not complete. */
+    /**
+     * A page with this many tiles or more (every value of the attribute, repeats and refused ones included) may be cut
+     * by paging, so the read is not complete.
+     */
     maxPerPage?: number;
 }
 
-function escapeRegExp(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** One element that carries the attribute: where its opening tag starts and ends, and the value as written. */
+export interface AttributeMatch {
+    tagAt: number;
+    tagEnd: number;
+    value: string;
 }
 
 /**
- * The HTML inside the element that carries the attribute, after the attribute itself: from the attribute's end to the
- * element's closing tag, never past `limit` (the next tile's attribute or TILE_CHARS), so a later link is not taken.
+ * The page with comments, scripts and styles blanked to spaces of the same length: an attribute-shaped string there is
+ * no element, and every index still points at the same place in the page.
  */
-function tileElement(input: { body: string; tagAt: number; attrEnd: number; limit: number }): string {
-    const { body, tagAt, attrEnd, limit } = input;
+function markupOnly(body: string): string {
+    return body.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, (match) =>
+        " ".repeat(match.length)
+    );
+}
+
+/**
+ * Every element of a page that carries the attribute under exactly that name, from its opening tags: text inside a
+ * comment, a script or a style, and a longer name that ends with it (data-x-product for data-product), never match.
+ * markup is the page with that text blanked, for reading inside the element.
+ */
+export function htmlAttributes(body: string, attribute: string): { markup: string; matches: AttributeMatch[] } {
+    const markup = markupOnly(body);
+    const wanted = attribute.toLowerCase();
+    const matches: AttributeMatch[] = [];
+
+    for (const open of openTags(markup)) {
+        const value = tagAttributes(open.attributes).get(wanted);
+
+        if (value !== undefined) {
+            matches.push({ tagAt: open.start, tagEnd: open.end, value });
+        }
+    }
+
+    return { markup, matches };
+}
+
+/**
+ * The HTML inside the element that carries the attribute: from the end of its opening tag to its closing tag, never
+ * past `limit` (the next tile's opening tag or TILE_CHARS), so a later link is not taken.
+ */
+function tileElement(input: { body: string; tagAt: number; tagEnd: number; limit: number }): string {
+    const { body, tagAt, tagEnd, limit } = input;
     const name = body.slice(tagAt + 1, tagAt + 40).match(/^([a-z][\w-]*)/i)?.[1];
 
     if (!name) {
-        return body.slice(attrEnd, limit);
+        return body.slice(tagEnd, limit);
     }
 
     const tags = new RegExp(`<(/?)${name}\\b[^>]*>`, "gi");
-    tags.lastIndex = attrEnd;
+    tags.lastIndex = tagEnd;
     let depth = 1;
 
     for (let tag = tags.exec(body); tag && tag.index < limit; tag = tags.exec(body)) {
         depth += tag[1] ? -1 : 1;
 
         if (depth === 0) {
-            return body.slice(attrEnd, tag.index);
+            return body.slice(tagEnd, tag.index);
         }
     }
 
-    return body.slice(attrEnd, limit);
+    return body.slice(tagEnd, limit);
 }
 
 function firstUrl(tile: string, pattern: RegExp, base: string): string | null {
@@ -75,48 +112,43 @@ function absolute(href: string | undefined, base: string): string | null {
 /**
  * JSON kept in an HTML attribute (Datart: data-gtm-data-product='{...}'). The value may be single- or double-quoted
  * and HTML-escaped. Rows repeat across tiles and pages, so they are deduped by key (the first tile wins). A value that
- * is not JSON or fails the schema is counted in coverage.skipped, never dropped silently.
+ * is not JSON or fails the schema is counted in coverage.skipped, never dropped silently. coverage.examined counts
+ * every tile before the dedupe, so a refused share is measured against the tiles, not against the unique rows.
  */
 export const htmlAttrJson = defineSourceType(
     { kind: "html-attr-json", describe: "JSON kept in an HTML attribute, deduped by key" },
     (step) =>
         <T>(opts: HtmlAttrJsonOptions<T>) =>
             step<readonly TextPage[], HtmlAttrRow<T>[]>(async (pages, ctx) => {
-                const pattern = new RegExp(`\\b${escapeRegExp(opts.attribute)}\\s*=\\s*(?:'([^']*)'|"([^"]*)")`, "g");
                 const minPerPage = opts.minPerPage ?? 1;
                 const rows = new Map<string, HtmlAttrRow<T>>();
                 const skipped: Record<string, number> = {};
                 let complete = true;
+                let examined = 0;
 
                 for (const page of pages) {
-                    const matches = [...page.body.matchAll(pattern)];
+                    const { markup, matches } = htmlAttributes(page.body, opts.attribute);
                     const pageKeys = new Set<string>();
-                    let pageRefused = 0;
+                    examined += matches.length;
 
                     for (const [index, match] of matches.entries()) {
-                        const at = match.index ?? 0;
-                        const attrEnd = at + match[0].length;
-                        const next = matches[index + 1]?.index;
+                        const next = matches[index + 1]?.tagAt;
                         const tile = tileElement({
-                            body: page.body,
-                            tagAt: page.body.lastIndexOf("<", at),
-                            attrEnd,
-                            limit: Math.min(
-                                next === undefined ? Number.POSITIVE_INFINITY : page.body.lastIndexOf("<", next),
-                                attrEnd + TILE_CHARS
-                            ),
+                            body: markup,
+                            tagAt: match.tagAt,
+                            tagEnd: match.tagEnd,
+                            limit: Math.min(next ?? Number.POSITIVE_INFINITY, match.tagEnd + TILE_CHARS),
                         });
                         let parsed: unknown;
 
                         try {
-                            parsed = SafeJSON.parse(decodeEntities(match[1] ?? match[2] ?? ""), { strict: true });
+                            parsed = SafeJSON.parse(decodeEntities(match.value), { strict: true });
                         } catch (error) {
                             ctx.log.debug("bazar: attribute value is not JSON", {
                                 page: page.url,
                                 error: String(error),
                             });
                             skipped.attr_json = (skipped.attr_json ?? 0) + 1;
-                            pageRefused++;
                             continue;
                         }
 
@@ -124,7 +156,6 @@ export const htmlAttrJson = defineSourceType(
 
                         if (!result.success) {
                             skipped.attr_schema = (skipped.attr_schema ?? 0) + 1;
-                            pageRefused++;
                             continue;
                         }
 
@@ -144,14 +175,17 @@ export const htmlAttrJson = defineSourceType(
                     }
 
                     const tooFew = pageKeys.size < minPerPage;
-                    // A refused value may be one more product on a full page, so it counts toward the page limit.
-                    const mayBeCut = opts.maxPerPage !== undefined && pageKeys.size + pageRefused >= opts.maxPerPage;
+                    // Every tile fills a paging slot, a repeat or a refused value too, so the limit counts tiles, not keys.
+                    const mayBeCut = opts.maxPerPage !== undefined && matches.length >= opts.maxPerPage;
 
                     if (tooFew || mayBeCut) {
                         complete = false;
                     }
                 }
 
-                return { data: [...rows.values()], coverage: { complete: pages.length > 0 && complete, skipped } };
+                return {
+                    data: [...rows.values()],
+                    coverage: { complete: pages.length > 0 && complete, skipped, examined },
+                };
             })
 );

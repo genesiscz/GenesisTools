@@ -19,6 +19,7 @@ import {
     pruneRequestLog,
     readRequestFile,
     recordingTransports,
+    redactEntry,
     requestLogCutoff,
 } from "@app/bazar/lib/pipeline/request-log";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
@@ -33,6 +34,7 @@ import { openBazarDb } from "@app/bazar/lib/store/db";
 import type { RawListing } from "@app/bazar/lib/types";
 import { FetchBlockedError, Fetcher, FetchHttpError } from "@app/fetch/lib/fetcher";
 import type { HttpTransport, TransportRequest, TransportResponse } from "@app/fetch/lib/types";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 
 const T0 = new Date("2026-12-01T00:00:00.000Z");
@@ -334,6 +336,39 @@ describe("html-attr-json", () => {
         expect(short.coverage?.complete).toBe(true);
     });
 
+    test("only a real attribute of an element counts: comments, scripts and a longer attribute name never do", async () => {
+        const html = [
+            `<!-- <div data-row='{ "id": "c", "name": "comment" }'></div> -->`,
+            `<script>var tpl = "<div data-row='{ \\"id\\": \\"s\\", \\"name\\": \\"script\\" }'>";</script>`,
+            `<div x-data-row='{ "id": "x", "name": "suffix" }'></div>`,
+            `<div class="box" data-row = '{ "id": "a", "name": "n > m" }'><a href="/a.html">a</a></div>`,
+        ].join("\n");
+        const out = await step.run([page(html)], ctx);
+
+        expect(out.data.map((row) => [row.value.id, row.value.name, row.href])).toEqual([
+            ["a", "n > m", "https://example.com/a.html"],
+        ]);
+        expect(out.coverage).toMatchObject({ skipped: {}, examined: 1 });
+    });
+
+    test("maxPerPage counts tiles before the dedupe: a full page with a repeated tile is not complete", async () => {
+        const capped = htmlAttrJson({
+            attribute: "data-row",
+            schema: z.object({ id: z.string(), name: z.string() }),
+            key: (row) => row.id,
+            maxPerPage: 3,
+        });
+        const html = [
+            tile('{ "id": "a", "name": "n" }', "/a"),
+            tile('{ "id": "a", "name": "n" }', "/a"),
+            tile('{ "id": "b", "name": "n" }', "/b"),
+        ].join("\n");
+        const out = await capped.run([page(html)], ctx);
+
+        expect(out.data).toHaveLength(2);
+        expect(out.coverage).toMatchObject({ complete: false, examined: 3 });
+    });
+
     test("the link and image come from the element that carries the value, single-quoted ones included", async () => {
         const html = [
             `<div class="box" data-row='{ "id": "a", "name": "n" }'><span>no link here</span></div>`,
@@ -399,6 +434,41 @@ describe("request log", () => {
         expect(gone.response?.body).toBe('{"status":"deleted"}');
         expect(slow.response).toBeNull();
         expect(slow.error).toEqual({ name: "TimeoutError", message: "The operation timed out." });
+    });
+
+    test("the stored copy has credential headers and query values redacted; the wire entry is unchanged", () => {
+        const entry = {
+            at: "2026-12-01T08:00:00.000Z",
+            source: "s",
+            runId: 1,
+            transport: "plain" as const,
+            sent: true,
+            request: {
+                url: "https://user:pass@example.com/a?offset=0&access_token=abc&apiKey=def&sid=ghi",
+                method: "GET" as const,
+                headers: { Authorization: "Bearer abc", Cookie: "s=1", Accept: "text/html" },
+                timeoutMs: 1000,
+            },
+            response: { status: 200, headers: { "Set-Cookie": "s=2", "content-type": "text/html" }, body: "ok" },
+            error: {
+                name: "Error",
+                message: "failed https://user:pass@example.com/a?offset=0&access_token=abc&apiKey=def&sid=ghi",
+            },
+            durationMs: 5,
+            note: null,
+        };
+        const safe = redactEntry(entry);
+        const text = SafeJSON.stringify(safe, { strict: true });
+
+        expect(text).not.toMatch(/Bearer abc|s=1|s=2|pass|=abc|=def|=ghi/);
+        expect(safe.request.headers).toEqual({
+            Authorization: "[redacted]",
+            Cookie: "[redacted]",
+            Accept: "text/html",
+        });
+        expect(safe.response?.headers["content-type"]).toBe("text/html");
+        expect(new URL(safe.request.url).searchParams.get("offset")).toBe("0");
+        expect(entry.request.headers.Authorization).toBe("Bearer abc");
     });
 
     test("a request refused by a cooldown is recorded as not sent", async () => {

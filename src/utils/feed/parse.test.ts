@@ -121,6 +121,39 @@ describe("parseFeed", () => {
         expect(feed.items).toEqual([{ guid: "g1", title: "A", link: null, summary: "see here", publishedAt: null }]);
     });
 
+    test("an element-shaped string inside CDATA or a comment is never read as the item's field", () => {
+        const xml = `<rss><channel><item>
+            <description><![CDATA[<guid>fake</guid><title>fake title</title>]]></description>
+            <!-- <link>https://evil.example/</link> -->
+            <title>Real title</title>
+            <link>https://example.com/real</link>
+            <guid>real</guid>
+        </item></channel></rss>`;
+
+        expect(parseFeed(xml).items[0]).toMatchObject({
+            guid: "real",
+            title: "Real title",
+            link: "https://example.com/real",
+        });
+    });
+
+    test("an Atom link is the alternate one: a self or enclosure link before it is skipped", () => {
+        const xml = `<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+            <id>e1</id><title>t</title>
+            <link rel="self" href="https://example.com/feed/e1.xml"/>
+            <link rel="enclosure" href="https://example.com/e1.mp3"/>
+            <link data-href="https://evil.example/" rel = "alternate" href = "https://example.com/e1"/>
+        </entry></feed>`;
+
+        expect(parseFeed(xml).items[0].link).toBe("https://example.com/e1");
+    });
+
+    test("an Atom link with no rel is the alternate link, and spaces around = are allowed", () => {
+        const xml = `<feed><entry><id>e1</id><title>t</title><link href = 'https://example.com/e1'/></entry></feed>`;
+
+        expect(parseFeed(xml).items[0].link).toBe("https://example.com/e1");
+    });
+
     test("reads at most 50 items", () => {
         const items = Array.from({ length: 60 }, (_, index) => `<item><guid>g${index}</guid></item>`).join("");
         const feed = parseFeed(`<rss><channel>${items}</channel></rss>`);

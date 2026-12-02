@@ -66,7 +66,8 @@ export async function runRead(input: RunReadInput, ctx: StepContext): Promise<So
         const coverage = mergeCoverage(emptyCoverage(), output.coverage, output.data.length);
         const finishedAt = ctx.now().toISOString();
         const skipped = Object.values(coverage.skipped).reduce((sum, count) => sum + count, 0);
-        const seen = skipped + output.data.length;
+        // A step that dedupes (the same product on many tiles) counts its rows before the dedupe in coverage.examined.
+        const seen = Math.max(coverage.examined ?? 0, skipped + output.data.length);
         const skipShare = seen === 0 ? 0 : skipped / seen;
 
         if (skipShare > maxSkipShare) {

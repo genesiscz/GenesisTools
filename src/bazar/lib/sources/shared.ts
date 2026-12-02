@@ -4,7 +4,8 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { epochFromWallClockInZone, zoneOffsetMinutes } from "@genesiscz/utils/timezone";
 
 const PRAGUE = "Europe/Prague";
-const WALL_CLOCK = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/;
+/** The whole string is a wall-clock time with no zone; anything after the seconds (a zone, text) does not match. */
+const WALL_CLOCK = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
 /** A trailing zone: "Z", "+0100", "+01:00", or an RFC 822 name ("GMT", "UT", "CET"). */
 const EXPLICIT_ZONE = /(?:\dZ|[+-]\d{2}:?\d{2}|\b(?:GMT|UTC?|[ECMP][SD]T|CES?T))$/i;
 
@@ -29,12 +30,17 @@ export function pragueIso(epochMs: number): string {
     return `${date}T${time}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 
-/** "2026-11-30 22:59:27" or "2026-11-30T22:01:28", read as Prague wall-clock time (the sources give no zone). */
+/**
+ * "2026-11-30 22:59:27" or "2026-11-30T22:01:28", read as Prague wall-clock time (the sources give no zone). A string
+ * that states its own zone ("...Z", "...+01:00") goes to zonedToPragueIso, so the zone is never dropped; anything else
+ * is null.
+ */
 export function pragueLocalToIso(text: string | null | undefined): string | null {
-    const match = text?.match(WALL_CLOCK);
+    const trimmed = text?.trim();
+    const match = trimmed?.match(WALL_CLOCK);
 
     if (!match) {
-        return null;
+        return zonedToPragueIso(trimmed);
     }
 
     const [, year, month, day, hour, minute, second] = match.map(Number);

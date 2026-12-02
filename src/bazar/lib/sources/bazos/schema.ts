@@ -23,6 +23,28 @@ export const bazosOptionsSchema = z.object({
 });
 export type BazosOptions = z.output<typeof bazosOptionsSchema>;
 
+/**
+ * An ad link as an absolute https URL on bazos.cz or one of its subdomains (pc.bazos.cz), else null. A relative link
+ * resolves against BAZOS_BASE_URL; a link to another host or scheme is never stored as a Bazos listing URL.
+ */
+export function bazosListingUrl(url: string): string | null {
+    if (!URL.canParse(url, BAZOS_BASE_URL)) {
+        return null;
+    }
+
+    const parsed = new URL(url, BAZOS_BASE_URL);
+    const host = parsed.hostname.toLowerCase();
+    const trusted = parsed.protocol === "https:" && (host === "bazos.cz" || host.endsWith(".bazos.cz"));
+    return trusted ? parsed.href : null;
+}
+
+/** The url field: made absolute, and refused (the row fails the schema) when it is not a Bazos https link. */
+const listingUrl = z
+    .string()
+    .min(1)
+    .transform((url) => bazosListingUrl(url))
+    .pipe(z.string());
+
 /** "true"/"false" strings in list rows, a boolean in the detail. */
 const flag = z.union([z.enum(["true", "false"]), z.boolean()]);
 
@@ -36,7 +58,7 @@ export const bazosAdRowSchema = z.looseObject({
     image_thumbnail: z.string().optional(),
     locality: z.string().optional(),
     topped: flag,
-    url: z.string().min(1),
+    url: listingUrl,
     views: z.string().optional(),
 });
 export type BazosAdRow = z.output<typeof bazosAdRowSchema>;
@@ -54,7 +76,7 @@ export const bazosDetailSchema = z.looseObject({
     zip_code: z.string().optional(),
     locality: z.string().optional(),
     category: z.object({ id: z.string(), title: z.string() }).partial().optional(),
-    url: z.string().min(1),
+    url: listingUrl,
     images: z.array(z.string()).optional(),
     image_thumbnail: z.string().optional(),
 });

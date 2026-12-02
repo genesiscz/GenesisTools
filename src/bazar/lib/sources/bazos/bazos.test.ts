@@ -3,7 +3,7 @@ import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { type FakeResponse, testContext } from "@app/bazar/lib/pipeline/test-context";
 import { bazos } from "@app/bazar/lib/sources/bazos";
 import { parseBazosPrice } from "@app/bazar/lib/sources/bazos/normalize";
-import { sha256Hex, zonedToPragueIso } from "@app/bazar/lib/sources/shared";
+import { pragueLocalToIso, sha256Hex, zonedToPragueIso } from "@app/bazar/lib/sources/shared";
 import { SafeJSON } from "@genesiscz/utils/json";
 
 const FIXTURES = new URL("./__fixtures__/", import.meta.url);
@@ -52,6 +52,13 @@ describe("zoned dates", () => {
         expect(zonedToPragueIso("Tue, 01 Dec 2026 00:28:54 GMT")).toBe("2026-12-01T01:28:54+01:00");
         expect(zonedToPragueIso("2026-12-01 01:28:54")).toBeNull();
     });
+
+    test("a wall-clock date with a zone keeps its zone; trailing text is null, never cut off", () => {
+        expect(pragueLocalToIso("2026-11-30 22:01:28")).toBe("2026-11-30T22:01:28+01:00");
+        expect(pragueLocalToIso("2026-11-30T21:01:28Z")).toBe("2026-11-30T22:01:28+01:00");
+        expect(pragueLocalToIso("2026-11-30T22:01:28+02:00")).toBe("2026-11-30T21:01:28+01:00");
+        expect(pragueLocalToIso("2026-11-30 22:01:28 later")).toBeNull();
+    });
 });
 
 describe("bazos prices", () => {
@@ -65,6 +72,8 @@ describe("bazos prices", () => {
         expect(parseBazosPrice("Zdarma")).toEqual({ kind: "free" });
         expect(parseBazosPrice("Vyměním")).toEqual({ kind: "unknown" });
         expect(parseBazosPrice("constructor")).toEqual({ kind: "unknown" });
+        expect(parseBazosPrice("99 999 999 999 999 999 Kč")).toEqual({ kind: "unknown" });
+        expect(parseBazosPrice("9".repeat(400))).toEqual({ kind: "unknown" });
     });
 });
 
@@ -194,6 +203,42 @@ describe("bazos api route", () => {
         expect(SafeJSON.stringify(result.listings[0].raw)).not.toMatch(/Alice|phone|latitude|longitude/);
     });
 
+    test("a first page that sends one id twice makes a full walk partial", async () => {
+        const ctx = testContext({
+            source: "bazos",
+            responder: () => {
+                const [row] = syntheticRows(1);
+                return { body: SafeJSON.stringify([row, row]), headers: { "x-total-count": "2" } };
+            },
+            now: NOW,
+        });
+
+        expect(await read(ctx, "full")).toMatchObject({ status: "partial", complete: false });
+    });
+
+    test("a row whose url is not a Bazos https link fails the schema; a relative one becomes absolute", async () => {
+        const ctx = testContext({
+            source: "bazos",
+            responder: () => {
+                const rows = syntheticRows(15) as Array<Record<string, unknown>>;
+                rows[1].url = "https://evil.example/inzerat/300000001/ps5.php";
+                rows[2].url = "http://pc.bazos.cz/inzerat/300000002/ps5.php";
+                rows[3].url = "javascript:alert(1)";
+                rows[4].url = "/inzerat/300000004/ps5.php";
+                return { body: SafeJSON.stringify(rows), headers: { "x-total-count": "15" } };
+            },
+            now: NOW,
+        });
+        const result = await read(ctx, "head");
+
+        expect(result.coverage.skipped).toEqual({ row_schema: 3 });
+        expect(result.listings).toHaveLength(12);
+        expect(result.listings.find((listing) => listing.sourceId === "300000004")?.url).toBe(
+            "https://www.bazos.cz/inzerat/300000004/ps5.php"
+        );
+        expect(result.listings.every((listing) => listing.url.startsWith("https://"))).toBe(true);
+    });
+
     test("a full read without x-total-count is schema_changed", async () => {
         const ctx = testContext({ source: "bazos", responder: adsApi({ total: null, rowsAt: () => 5 }), now: NOW });
 
@@ -219,6 +264,18 @@ describe("bazos rss route", () => {
             descriptionComplete: false,
         });
         expect(result.listings.map((listing) => listing.price.kind)).toEqual(["exact", "exact", "in_text", "offer"]);
+    });
+
+    test("a feed item whose link leaves bazos.cz is skipped, never stored as a listing url", async () => {
+        const body = (await fixture("feed.xml")).replace(
+            "https://pc.bazos.cz/inzerat/227167309/",
+            "https://evil.example/inzerat/227167309/"
+        );
+        const ctx = testContext({ source: "bazos", responder: () => ({ body }), now: NOW });
+        const result = await read(ctx, "full", "rss");
+
+        expect(result.listings.map((listing) => listing.sourceId)).not.toContain("227167309");
+        expect(result.coverage.skipped.feed_untrusted_url).toBe(1);
     });
 
     test("the feed has no price filter, so priceFrom and priceTo bound exact prices here; other kinds stay", async () => {

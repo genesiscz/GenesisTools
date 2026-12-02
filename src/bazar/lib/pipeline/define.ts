@@ -11,6 +11,11 @@ export interface Coverage {
     requests: number;
     /** Rows a step refused, by reason. Above maxSkipShare the read becomes schema_changed. */
     skipped: Record<string, number>;
+    /**
+     * Rows the chain looked at before any dedupe, refused ones included, when a step counts them. The refused share is
+     * skipped divided by this, so both numbers come from the same rows. Absent: refused plus listed rows stands in.
+     */
+    examined?: number;
 }
 
 export interface StepOutput<Out> {
@@ -128,6 +133,10 @@ export function mergeCoverage(acc: Coverage, next: Partial<Coverage> | undefined
     }
 
     merged.requests = acc.requests + (next.requests ?? 0);
+
+    if (next.examined !== undefined) {
+        merged.examined = Math.max(acc.examined ?? 0, next.examined);
+    }
 
     for (const [reason, count] of Object.entries(next.skipped ?? {})) {
         merged.skipped[reason] = (merged.skipped[reason] ?? 0) + count;

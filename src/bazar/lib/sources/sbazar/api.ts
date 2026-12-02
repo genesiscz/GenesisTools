@@ -71,8 +71,8 @@ async function fetchSearch(url: string, ctx: StepContext): Promise<SearchPage> {
 /**
  * items/search with offset paging, newest first. depth "head" reads offset 0 only and is never complete. depth
  * "full" walks to pagination.total inside the API's 10 000-row window, and is complete only when every page returned
- * min(limit, total - offset) rows, the total did not move, the walk reached the total, no later page repeated an id
- * (newest-first pages slide when an item is added and another removed) and no row failed the schema.
+ * min(limit, total - offset) rows, the total did not move, the walk reached the total, no page repeated an id (the
+ * first one included; newest-first pages slide when an item is added and another removed) and no row failed the schema.
  */
 export const sbazarSearch = defineSourceType(
     { kind: "sbazar-api", describe: "items/search: offset paging to pagination.total, window 10 000" },
@@ -80,15 +80,31 @@ export const sbazarSearch = defineSourceType(
         step<ReadRequest<SbazarQuery, SbazarOptions>, SbazarItem[]>(async ({ query, options, depth }, ctx) => {
             const limit = options.pageLimit;
             const first = await fetchSearch(sbazarSearchUrl({ query, options, offset: 0 }), ctx);
-            const rows = new Map<number, SbazarItem>(first.rows.map((row) => [row.id, row]));
+            const rows = new Map<number, SbazarItem>();
             const total = first.total;
             let refused = first.refused;
+            let examined = first.sent;
             let requests = 1;
+            let repeatedFirst = 0;
+
+            for (const row of first.rows) {
+                if (rows.has(row.id)) {
+                    repeatedFirst++;
+                } else {
+                    rows.set(row.id, row);
+                }
+            }
 
             if (depth === "head") {
                 return {
                     data: [...rows.values()],
-                    coverage: { complete: false, totalReported: total, requests, skipped: { row_schema: refused } },
+                    coverage: {
+                        complete: false,
+                        totalReported: total,
+                        requests,
+                        skipped: { row_schema: refused },
+                        examined,
+                    },
                 };
             }
 
@@ -98,6 +114,11 @@ export const sbazarSearch = defineSourceType(
 
             let complete = first.sent >= Math.min(limit, total);
             let reached = first.sent;
+
+            if (repeatedFirst > 0) {
+                ctx.log.warn("sbazar: the first page repeats an id", { repeated: repeatedFirst });
+                complete = false;
+            }
 
             for (let offset = limit; complete && offset < total; offset += limit) {
                 if (offset + limit > options.maxWindow) {
@@ -109,6 +130,7 @@ export const sbazarSearch = defineSourceType(
                 const page = await fetchSearch(sbazarSearchUrl({ query, options, offset }), ctx);
                 requests++;
                 refused += page.refused;
+                examined += page.sent;
                 reached = offset + page.sent;
                 let repeated = 0;
 
@@ -143,6 +165,7 @@ export const sbazarSearch = defineSourceType(
                     totalReported: total,
                     requests,
                     skipped: { row_schema: refused },
+                    examined,
                 },
             };
         })
@@ -168,6 +191,10 @@ async function readItem(id: string, options: SbazarOptions, ctx: StepContext): P
             return { sourceId, state: "unknown", why: `item does not match its schema: ${detail.error.message}` };
         }
 
+        if (String(detail.data.id) !== id) {
+            return { sourceId, state: "unknown", why: `the item answer is for id ${detail.data.id}, not ${id}` };
+        }
+
         const reason = detail.data.deactivation_reason;
 
         if (detail.data.status !== "active" || (reason !== null && reason !== undefined)) {
@@ -191,7 +218,7 @@ async function readItem(id: string, options: SbazarOptions, ctx: StepContext): P
 
 /**
  * One item request per id, one after another through the paced client, so the engine's budget is the only limit.
- * 404 is gone (http_404); a status other than "active" or a deactivation reason is gone (inactive_status). A block
+ * An answer for another id proves nothing (unknown). 404 is gone (http_404); a status other than "active" or a deactivation reason is gone (inactive_status). A block
  * stops the loop and leaves every remaining id unknown.
  */
 export async function sbazarProbe(
