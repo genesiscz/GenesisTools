@@ -17,6 +17,7 @@ import { out } from "@genesiscz/utils/logger";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { ContactsPeopleSource } from "@genesiscz/utils/meetings/people-contacts";
+import { PeopleDirectory } from "@genesiscz/utils/meetings/people-directory";
 import {
     JOIN_PART_FILE,
     JOINED_RECORD_VERSION,
@@ -4118,6 +4119,22 @@ describe("P3 voice library CLI", () => {
             await correction("undo", renamed.undo.token);
             expect(stored().samples.map((s) => s.owner)).toEqual(ids.map(() => ({ name: person })));
             expect(stored().rejected).toEqual([]);
+            // A retry with the same token replays the applied re-key, though its samples left the old owner.
+            const retry = {
+                store: new MeetingStore(),
+                from: { name: person },
+                to: { name: "Wren Retry" },
+                token: "rename-retry",
+                people: new PeopleDirectory({ sources: [], book: new PeopleBook() }),
+            };
+            const first = await voicesModule.renameVoiceOwner(retry);
+            if (first.status !== "applied") {
+                throw new Error("Expected an applied re-key.");
+            }
+            const again = await voicesModule.renameVoiceOwner(retry);
+            expect(again).toMatchObject({ status: "applied", mechanism: "rekey", ids: first.ids });
+            expect(stored().samples.filter((s) => s.owner.name === "Wren Retry")).toHaveLength(3);
+            await correction("undo", "rename-retry");
             await expect(cli("rename", "Nobody Example", "--to", "Ghost Example")).rejects.toThrow(
                 "has no voice samples to rename"
             );
