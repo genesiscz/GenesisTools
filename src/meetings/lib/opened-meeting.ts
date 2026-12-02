@@ -950,8 +950,12 @@ export class OpenedMeeting {
      */
     async joinParticipantNames(): Promise<boolean> {
         const selfLabel = (await this.evidence())?.selfName;
+        // A record with no source to read keeps its participants: only the source's labels say who has two names.
+        const labels = await this.meeting()
+            .then((meeting) => meeting.speakers.map((speaker) => speaker.name))
+            .catch(() => []);
 
-        if (!unifyParticipants(this.current.participants, selfLabel)) {
+        if (!unifyParticipants(this.current.participants, selfLabel, labels)) {
             return false;
         }
 
@@ -960,7 +964,7 @@ export class OpenedMeeting {
             this.current.id,
             { command: "collect", change: "join the names of one person into one participant" },
             (next) => {
-                const unified = unifyParticipants(next.participants, selfLabel);
+                const unified = unifyParticipants(next.participants, selfLabel, labels);
 
                 if (!unified) {
                     return MEETING_UNCHANGED;

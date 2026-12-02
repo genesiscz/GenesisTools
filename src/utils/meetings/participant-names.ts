@@ -58,11 +58,13 @@ export function absorbNames(known: Named, person: Named): void {
 /**
  * The participants with one entry per person, or undefined when they already are. `selfLabel` is the name the
  * source's own label gives the recording user: the participant marked `self` takes it when the roster knew only the
- * account.
+ * account. `labels` are the source's speaker labels: one that is a participant's account, or the name of a participant
+ * the roster knew only by the account, becomes that participant's other name. A label never adds a participant.
  */
 export function unifyParticipants(
     participants: readonly MeetingParticipant[],
-    selfLabel?: string
+    selfLabel?: string,
+    labels: readonly string[] = []
 ): MeetingParticipant[] | undefined {
     const unified: MeetingParticipant[] = [];
     let changed = false;
@@ -96,6 +98,24 @@ export function unifyParticipants(
         }
     }
 
+    for (const raw of labels) {
+        const other = raw.trim();
+
+        if (!other || unified.some((person) => namesOf(person).some((name) => keyOf(name) === keyOf(other)))) {
+            continue;
+        }
+
+        const matches = unified.filter(
+            (person) => isAccount(person.name) !== isAccount(other) && sameName(person.name, other)
+        );
+
+        // Two participants the label could be: nothing says which, so it stays a label.
+        if (matches.length === 1) {
+            absorbNames(matches[0]!, { name: other });
+            changed = true;
+        }
+    }
+
     return changed ? unified : undefined;
 }
 
@@ -105,9 +125,9 @@ export function unifyParticipants(
  */
 export function participantNamer(
     participants: readonly MeetingParticipant[],
-    options: { selfLabel?: string } = {}
+    options: { selfLabel?: string; labels?: readonly string[] } = {}
 ): (name: string) => string {
-    const people = unifyParticipants(participants, options.selfLabel) ?? participants;
+    const people = unifyParticipants(participants, options.selfLabel, options.labels) ?? participants;
     const names = new Map<string, string>();
 
     for (const person of people) {

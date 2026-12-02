@@ -2026,6 +2026,18 @@ describe("one participant per person", () => {
         });
     });
 
+    test("a source label that is a participant's account becomes the participant's alias, and adds nobody", () => {
+        const unified = unifyParticipants([roster("Lee Ann"), roster("Bob Example")], undefined, [
+            "ann.lee@example.com",
+            "Speaker 3",
+            "Bob Example",
+        ]);
+
+        expect(unified?.map((person) => person.name)).toEqual(["Lee Ann", "Bob Example"]);
+        expect(unified?.[0]?.aliases).toEqual(["ann.lee@example.com"]);
+        expect(aliasRenames(unified!)).toEqual({ "ann.lee@example.com": "Lee Ann" });
+    });
+
     test("two real names stay two people, also when both sat at a microphone", () => {
         expect(sameParticipant(roster("Jan Novák", { self: true }), roster("Ann Lee", { self: true }))).toBe(false);
         expect(

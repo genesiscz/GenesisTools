@@ -59,6 +59,7 @@ export class LineSpeakers {
         // the user were offered as two readings of one line.
         const personName = participantNamer(record.participants, {
             selfLabel: meeting.speakers.find((p) => p.origin === "self")?.name,
+            labels: meeting.speakers.map((p) => p.name),
         });
         const people = [
             ...new Set(

@@ -131,6 +131,7 @@ export function rawMeeting(options: {
     // user are one entry, under the name.
     const personName = participantNamer(record.participants, {
         selfLabel: meeting.speakers.find((speaker) => speaker.origin === "self")?.name,
+        labels: meeting.speakers.map((speaker) => speaker.name),
     });
     const participantOf = (name: string) =>
         record.participants.find((one) => personName(one.name) === name || sameName(one.name, name));
