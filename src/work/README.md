@@ -59,6 +59,20 @@ refuses, see below). The MCP tools and the node REPL take the same options besid
 `--json` (the whole reply object), `--json-compact`, `--toon`, `--md` or `--format <f>`. Warnings and next actions go
 to stderr.
 
+## Batch
+
+`batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
+Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
+of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`.
+
+```bash
+tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
+```
+
+`--dry-run` checks every call and writes nothing. Replace `w_a` and `w_epic` with real refs: as written, the dry run
+stops at the first call with `NOT_FOUND`.
+
 ## Role rules and the override
 
 Each write checks a role rule of the item's type. By default anyone may spot, comment, log, reference and reopen.

@@ -22,6 +22,7 @@ import type { Command } from "commander";
 import { openLegacySource } from "../adapters/legacy-source";
 import { callWorkHere } from "../doors/service";
 import { checkWork, type DoctorReport } from "../lib/doctor";
+import { batchHelp } from "./batch-help";
 import { cliDoor } from "./emit";
 
 const FORMAT_OPTIONS = [
@@ -163,6 +164,7 @@ export function registerWorkCommands(program: Command): void {
         run: runMethod,
     });
     registerConfigSet(commands.get("config"));
+    commands.get("batch")?.addHelpText("after", batchHelp());
     // The spec's spelling (P5 decision 5); the method keeps the camel-case name every other door uses.
     commands.get("addMember")?.alias("add-member");
     commands

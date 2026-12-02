@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { executeHandoffActions, getHandoff, type HandoffDeps, postHandoff } from "@app/handoff/executor";
 import { byFor, freshEnv, type TestEnv } from "@app/handoff/test-utils";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { originFor } from "@genesiscz/utils/work/connectors/types";
+import { callWork, type WorkSession } from "@genesiscz/utils/work/handlers";
 import { parityOf } from "@genesiscz/utils/work/legacy/shadow";
 import { type Actor, asItemId, type Item } from "@genesiscz/utils/work/model/item";
 import type { SessionDelivery } from "@genesiscz/utils/work/ports";
@@ -17,6 +19,8 @@ import { journalHead } from "@genesiscz/utils/work/store/rows";
 import { legacyHandoffs } from "./adapters";
 import { ownerAtSurface } from "./adapters/actor";
 import { openLegacySource } from "./adapters/legacy-source";
+import { BATCH_CALLS, BATCH_EXAMPLE, batchVerbs } from "./commands/batch-help";
+import { registerWorkCommands } from "./commands/register";
 import { connectorPort, syncNeededAfter } from "./connectors";
 import {
     factsOfPatch,
@@ -254,6 +258,70 @@ describe("doors", () => {
             (p: Record<string, unknown>) => Promise<{ ok: boolean; verb: string }>
         >;
         expect(await work.list({ limit: 1 })).toMatchObject({ ok: true, verb: "list" });
+    });
+});
+
+describe("batch call shape", () => {
+    function liveSession(dryRun: boolean): WorkSession {
+        return {
+            ctx: ctx(),
+            call: { dryRun },
+            alive: async () => null,
+            context: async () => {
+                throw new Error("a batch of edits needs no context report");
+            },
+        };
+    }
+
+    test("the help, the README and the verbs agree, and the help is printed with the command", async () => {
+        const { Command } = await import("commander");
+        const program = new Command();
+        registerWorkCommands(program);
+        const batch = program.commands.find((command) => command.name() === "batch");
+        let printed = "";
+        batch?.configureOutput({ writeOut: (text) => (printed += text) });
+        batch?.outputHelp();
+        const readme = await Bun.file(join(import.meta.dir, "README.md")).text();
+
+        expect(printed).toContain(BATCH_EXAMPLE);
+        expect(readme).toContain(BATCH_EXAMPLE);
+
+        for (const verb of batchVerbs()) {
+            expect(printed).toContain(verb);
+            expect(readme).toContain(`\`${verb}\``);
+        }
+
+        expect(batchVerbs()).toEqual(expect.arrayContaining(["spot", "add", "edit", "finish", "addMember"]));
+        expect(batchVerbs()).not.toContain("list");
+    });
+
+    test("the example call runs as written: a dry run writes nothing, the real run moves the item", async () => {
+        const epic = await write(ctx(), { verb: "add", type: "epic", title: "the epic" });
+        const task = await write(ctx(), { verb: "add", type: "task", title: "the task" });
+
+        if (!epic.ok || !task.ok) {
+            throw new Error("could not make the fixture items");
+        }
+
+        const calls: unknown = SafeJSON.parse(
+            BATCH_CALLS.replace("w_a", task.data.items[0].id).replace("w_epic", epic.data.items[0].id),
+            { strict: true }
+        );
+        const dry = await callWork("batch", { calls }, liveSession(true));
+        expect(dry.ok).toBe(true);
+        expect(listItems(db, { under: epic.data.items[0].id })).toMatchObject({ ok: true, rows: [] });
+
+        const real = await callWork("batch", { calls }, liveSession(false));
+        expect(real.ok).toBe(true);
+        const moved = listItems(db, { under: epic.data.items[0].id });
+        expect(moved.ok && moved.rows.map((row) => row.ref)).toEqual([task.data.items[0].id]);
+    });
+
+    test("as written, with its placeholder refs, the example stops at the first call", async () => {
+        const calls: unknown = SafeJSON.parse(BATCH_CALLS, { strict: true });
+        const reply = await callWork("batch", { calls }, liveSession(true));
+        expect(reply.ok).toBe(false);
+        expect(reply.diagnostics.map((d) => d.code)).toContain("BATCH_STOPPED");
     });
 });
 

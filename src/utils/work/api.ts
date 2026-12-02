@@ -359,7 +359,10 @@ export const workMethods = {
     batch: defineMethod({
         name: "batch",
         params: z.object({
-            calls: z.array(z.object({ method: z.string(), params: z.record(z.string(), z.unknown()) })).min(1),
+            calls: z
+                .array(z.object({ method: z.string(), params: z.record(z.string(), z.unknown()) }))
+                .min(1)
+                .describe('JSON array of {"method": "<verb>", "params": {…}} calls, run in order'),
         }),
         result: z.unknown(),
         resultName: `${reply}, data: Reply[] (one per call, in order; it stops at the first failure)`,
