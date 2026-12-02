@@ -49,6 +49,24 @@ export function refOnInstance(baseUrl: string, input: string): JenkinsRef {
     return parseJenkinsInput(url.toString());
 }
 
+/**
+ * The client sends the Jenkins user and token with every request, so a URL Jenkins hands back (a queue `Location`
+ * header, for one) must stay on the configured Jenkins: same scheme, host, port and path. Returns the URL resolved
+ * against `baseUrl`; throws when it leaves it.
+ */
+export function assertOnInstance(baseUrl: string, url: string): string {
+    const base = new URL(`${baseUrl.replace(/\/+$/, "")}/`);
+    const target = new URL(url, base);
+
+    if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname)) {
+        throw new Error(
+            `Refusing to send Jenkins credentials to ${target.origin}${target.pathname}: it is not under ${baseUrl}`
+        );
+    }
+
+    return target.href;
+}
+
 export interface PostResult {
     status: number;
     /** The `Location` header: the queue item of a triggered build. */
@@ -82,19 +100,9 @@ export function createRestBackend(opts: RestBackendOptions): JenkinsBackend {
     const client = opts.client ?? createClient(opts.auth);
     const auditLog = opts.auditLog ?? API_LOG;
 
-    const base = new URL(`${baseUrl}/`);
-
-    // The client sends the Jenkins user and token with every request, so an absolute URL (a queue
-    // `Location` header, for one) must stay on the configured Jenkins: same scheme, host, port and path.
     const fullUrl = (path: string): string => {
         if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
-            const target = new URL(path);
-
-            if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname)) {
-                throw new Error(
-                    `Refusing to send Jenkins credentials to ${target.origin}${target.pathname}: it is not under ${baseUrl}`
-                );
-            }
+            assertOnInstance(baseUrl, path);
 
             return path;
         }

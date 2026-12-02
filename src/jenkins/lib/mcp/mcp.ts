@@ -272,7 +272,7 @@ class JenkinsServer {
                     {
                         name: "stop_build",
                         description:
-                            "Stop a running Jenkins build. Fails when Jenkins refuses. Returns state (stopped, stopping or notRunning), the build result and the HTTP status of the stop request. A build that has finished gets no stop request.",
+                            "Stop a running Jenkins build. Fails when Jenkins refuses. Returns state (stopped, stopping, unconfirmed or notRunning), the build result and the HTTP status of the stop request. A build that has finished gets no stop request.",
                         inputSchema: {
                             type: "object" as const,
                             properties: {
@@ -526,7 +526,13 @@ class JenkinsServer {
     private async triggerBuild(args: TriggerBuildArgs) {
         const ref = resolveRef({ input: args.jobPath });
 
-        return this.text(await triggerJenkinsBuild(this.client, { jobPath: ref.jobPath, parameters: args.parameters }));
+        return this.text(
+            await triggerJenkinsBuild(this.client, {
+                jobPath: ref.jobPath,
+                parameters: args.parameters,
+                baseUrl: this.baseUrl,
+            })
+        );
     }
 
     private async getBuildLog(args: GetBuildLogArgs) {

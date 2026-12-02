@@ -150,6 +150,11 @@ export function createClient(auth: JenkinsAuth): AxiosInstance {
             throw new JenkinsCertificateError(certificateErrorMessage(auth.url, error), { cause: error });
         }
 
+        // A request its caller cut off (a polling deadline) is over: a retry would run past that deadline.
+        if (axios.isCancel(error) || cfg.signal?.aborted) {
+            throw error;
+        }
+
         cfg._retry = (cfg._retry ?? 0) + 1;
         const status = error.response?.status as number | undefined;
         // Only a request that is safe to repeat is retried. A POST Jenkins accepted before its answer
