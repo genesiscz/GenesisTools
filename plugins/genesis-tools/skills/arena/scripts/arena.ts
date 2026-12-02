@@ -945,7 +945,7 @@ function priceWithTools(file: string): Priced {
     }
 
     try {
-        const data = JSON.parse(run.stdout.toString()) as {
+        const data = JSON.parse(run.stdout?.toString() ?? "") as {
             report?: { cost?: { totalUsd?: number }; tokens?: { output?: number } };
         };
         return { costUsd: data.report?.cost?.totalUsd, output: data.report?.tokens?.output };
