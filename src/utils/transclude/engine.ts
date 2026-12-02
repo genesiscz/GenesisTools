@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { mapPool } from "@genesiscz/utils/async";
 import { type Logger, logger as rootLogger } from "@genesiscz/utils/logger";
 import { parseTranscludeText, type Segment, type TokenSegment } from "./parse";
 import { redactSecretsInText } from "./redact";
@@ -94,7 +95,11 @@ export async function transclude(text: string, options: TranscludeOptions): Prom
     }
 
     const started = performance.now();
-    const resolved = await mapLimit(tokens, CONCURRENCY, (segment) => resolveOne(segment, options, log));
+    const resolved = await mapPool({
+        items: tokens,
+        jobs: CONCURRENCY,
+        task: (segment) => resolveOne(segment, options, log),
+    });
     const maxText = options.maxTextChars ?? DEFAULT_MAX_TEXT_CHARS;
     const maxToken = options.maxTokenChars ?? DEFAULT_MAX_TOKEN_CHARS;
     const redact = options.redact ?? redactSecretsInText;
@@ -389,19 +394,4 @@ export function capChars(text: string, max: number): { text: string; truncated: 
     const open = fences.length % 2 === 1 ? fences[fences.length - 1].trim() : null;
     const marker = `… [truncated: ${text.length - cut.length} more chars, cap ${max}]`;
     return { text: `${cut}\n${open ? `${open}\n` : ""}${marker}`, truncated: true };
-}
-
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-    const results = new Array<R>(items.length);
-    let next = 0;
-
-    const worker = async (): Promise<void> => {
-        while (next < items.length) {
-            const index = next++;
-            results[index] = await fn(items[index]);
-        }
-    };
-
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-    return results;
 }

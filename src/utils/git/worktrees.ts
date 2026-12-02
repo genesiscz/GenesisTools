@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { untilAborted } from "@genesiscz/utils/async";
+import { mapPool, untilAborted } from "@genesiscz/utils/async";
 import {
     claimChildFolder,
     claimPrivateFolder,
@@ -29,20 +29,6 @@ const ENTRY_CONCURRENCY = 4;
 const WORKTREE_REMOVE_TIMEOUT_MS = 120_000;
 /** A local git read of one checkout (status-like): bounded like the hub's checkout reads, so one stuck repo cannot hold a scan for 60 s. */
 const GIT_READ_TIMEOUT_MS = 10_000;
-
-/** Order-preserving map with at most `limit` calls in flight; a slow item never stalls a batch. */
-async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-    const results: R[] = new Array(items.length);
-    let next = 0;
-    const worker = async (): Promise<void> => {
-        while (next < items.length) {
-            const index = next++;
-            results[index] = await fn(items[index]);
-        }
-    };
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-    return results;
-}
 
 export type BlockerKind =
     | "unmerged"
@@ -656,72 +642,76 @@ async function scanRepo({
         checkouts.map(({ path }) => path),
         live
     );
-    const results = await mapPool(entries, ENTRY_CONCURRENCY, async ({ entry, path }): Promise<WorktreeFacts> => {
-        const present = existsSync(path);
-        let verdict: Verdict | null = null;
-        let how: How | null = null;
-        let verdictError: string | null = base ? null : baseError;
+    const results = await mapPool({
+        items: entries,
+        jobs: ENTRY_CONCURRENCY,
+        task: async ({ entry, path }): Promise<WorktreeFacts> => {
+            const present = existsSync(path);
+            let verdict: Verdict | null = null;
+            let how: How | null = null;
+            let verdictError: string | null = base ? null : baseError;
 
-        if (ctx) {
-            try {
-                const report = await collectRefReport(ctx, entry.branch ?? entry.head);
-                verdict = report.verdict;
-                how = report.how;
-            } catch (err) {
-                verdictError = err instanceof Error ? err.message : String(err);
+            if (ctx) {
+                try {
+                    const report = await collectRefReport(ctx, entry.branch ?? entry.head);
+                    verdict = report.verdict;
+                    how = report.how;
+                } catch (err) {
+                    verdictError = err instanceof Error ? err.message : String(err);
+                }
             }
-        }
 
-        let status: StatusFacts = { changed: [], untracked: [] };
-        let statusError: string | null = null;
-        let ignored: string[] = [];
-        // An unmerged branch stays whatever its tree holds, and the status walk is the scan's
-        // cost (175 worktrees: 18 s with it on every row).
-        const merged = verdict === "MERGED" || verdict === "EMPTY";
+            let status: StatusFacts = { changed: [], untracked: [] };
+            let statusError: string | null = null;
+            let ignored: string[] = [];
+            // An unmerged branch stays whatever its tree holds, and the status walk is the scan's
+            // cost (175 worktrees: 18 s with it on every row).
+            const merged = verdict === "MERGED" || verdict === "EMPTY";
 
-        if (present && merged) {
-            try {
-                status = await statusFacts(path);
-                ignored = await ignoredTopLevel(path);
-            } catch (err) {
-                statusError = err instanceof Error ? err.message : String(err);
+            if (present && merged) {
+                try {
+                    status = await statusFacts(path);
+                    ignored = await ignoredTopLevel(path);
+                } catch (err) {
+                    statusError = err instanceof Error ? err.message : String(err);
+                }
             }
-        }
 
-        const gitDir = present ? worktreeGitDir(path) : null;
-        const commitAt = epochs.get(entry.head) ?? null;
-        const activity = [
-            commitAt,
-            gitDir ? mtimeMs(`${gitDir}/logs/HEAD`) : null,
-            gitDir ? mtimeMs(`${gitDir}/index`) : null,
-        ].filter((v): v is number => v !== null);
+            const gitDir = present ? worktreeGitDir(path) : null;
+            const commitAt = epochs.get(entry.head) ?? null;
+            const activity = [
+                commitAt,
+                gitDir ? mtimeMs(`${gitDir}/logs/HEAD`) : null,
+                gitDir ? mtimeMs(`${gitDir}/index`) : null,
+            ].filter((v): v is number => v !== null);
 
-        const facts: WorktreeFacts = {
-            path,
-            repoRoot,
-            repo,
-            branch: entry.branch,
-            head: entry.head,
-            present,
-            locked: entry.locked,
-            prunable: entry.prunable,
-            verdict,
-            how,
-            verdictError,
-            statusError,
-            base: base?.ref ?? null,
-            changedCount: status.changed.length,
-            changed: status.changed.slice(0, SAMPLE),
-            untrackedCount: status.untracked.length,
-            untracked: status.untracked.slice(0, SAMPLE),
-            ignored,
-            stashes: stashesFor(stashes, entry.branch, entry.head),
-            stashError,
-            ...usersAt(path),
-            lastCommitAt: commitAt,
-            lastActivityAt: activity.length > 0 ? Math.max(...activity) : null,
-        };
-        return facts;
+            const facts: WorktreeFacts = {
+                path,
+                repoRoot,
+                repo,
+                branch: entry.branch,
+                head: entry.head,
+                present,
+                locked: entry.locked,
+                prunable: entry.prunable,
+                verdict,
+                how,
+                verdictError,
+                statusError,
+                base: base?.ref ?? null,
+                changedCount: status.changed.length,
+                changed: status.changed.slice(0, SAMPLE),
+                untrackedCount: status.untracked.length,
+                untracked: status.untracked.slice(0, SAMPLE),
+                ignored,
+                stashes: stashesFor(stashes, entry.branch, entry.head),
+                stashError,
+                ...usersAt(path),
+                lastCommitAt: commitAt,
+                lastActivityAt: activity.length > 0 ? Math.max(...activity) : null,
+            };
+            return facts;
+        },
     });
 
     return { repoRoot, base, facts: results, warnings };
@@ -770,18 +760,22 @@ export async function scanWorktrees(options: ScanOptions): Promise<WorktreeClean
 
     const live = options.live ?? (await readLiveUsers({ liveMinutes, readSessions: options.readSessions }));
     const only = options.only ? new Set(options.only.map(canonicalWorktreePath)) : undefined;
-    const scans = await mapPool([...roots], REPO_CONCURRENCY, async (repoRoot): Promise<RepoScan> => {
-        try {
-            return await scanRepo({ repoRoot, live, base: options.base, only });
-        } catch (err) {
-            log.warn({ err, repoRoot }, "worktree scan failed");
-            return {
-                repoRoot,
-                base: null,
-                facts: [],
-                warnings: [`${repoRoot}: ${err instanceof Error ? err.message : String(err)}`],
-            };
-        }
+    const scans = await mapPool({
+        items: [...roots],
+        jobs: REPO_CONCURRENCY,
+        task: async (repoRoot): Promise<RepoScan> => {
+            try {
+                return await scanRepo({ repoRoot, live, base: options.base, only });
+            } catch (err) {
+                log.warn({ err, repoRoot }, "worktree scan failed");
+                return {
+                    repoRoot,
+                    base: null,
+                    facts: [],
+                    warnings: [`${repoRoot}: ${err instanceof Error ? err.message : String(err)}`],
+                };
+            }
+        },
     });
 
     const rows: WorktreeCleanupRow[] = [];

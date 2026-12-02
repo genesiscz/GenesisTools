@@ -353,15 +353,18 @@ export async function mapPool<T, R>({
     task: (item: T, index: number) => Promise<R>;
 }): Promise<R[]> {
     const results: R[] = new Array(items.length);
+    // Finished slots, so a task that returns undefined keeps its place and only never-started items drop out.
+    const finished: boolean[] = new Array(items.length).fill(false);
     let next = 0;
 
     async function worker(): Promise<void> {
         while (next < items.length && !signal?.aborted) {
             const index = next++;
             results[index] = await task(items[index], index);
+            finished[index] = true;
         }
     }
 
     await Promise.all(Array.from({ length: Math.max(1, Math.min(jobs, items.length)) }, worker));
-    return results.filter((result) => result !== undefined);
+    return results.filter((_, index) => finished[index]);
 }
