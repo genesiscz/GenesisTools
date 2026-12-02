@@ -683,6 +683,13 @@ function names(a: Analysis, scope: string[]): void {
     const imports = importsAt(a, "B");
     const nameOnly = new Set<string>();
     const removedUses = new Map<Finding, UnitChange>();
+    const aliasesAtB = new Map<string, Map<string, string[]>>();
+    const aliasesOf = (path: string): Map<string, string[]> => {
+        const known = aliasesAtB.get(path) ?? importAliases(a.text("B", path) ?? "");
+        aliasesAtB.set(path, known);
+
+        return known;
+    };
 
     for (const hit of hits) {
         const code = codeOfLine(hit.text);
@@ -695,7 +702,7 @@ function names(a: Analysis, scope: string[]): void {
             }
 
             for (const c of list) {
-                if (!usesUnit(code, c)) {
+                if (!usesUnit(code, c, aliasesOf(hit.path))) {
                     continue;
                 }
 
@@ -752,14 +759,31 @@ function names(a: Analysis, scope: string[]): void {
             const restored = !!rUnits && !["gone", "renamed"].includes(changeKind(c.unit, rUnits) ?? "");
 
             return importsAtR(f.path).has(c.file) && !restored
-                ? linesWhere(text, (line) => usesUnit(codeOfLine(line), c))
+                ? linesWhere(text, (line) => usesUnit(codeOfLine(line), c, importAliases(text)))
                 : [];
         });
     }
 }
 
 /** A code line names the unit; a member counts only as `<parent>.<name>`. */
-function usesUnit(code: string, c: UnitChange): boolean {
+/** `import { X as Y }` in a file: X's local names, so `Y.member` is a use of `X.member`. */
+function importAliases(text: string): Map<string, string[]> {
+    const aliases = new Map<string, string[]>();
+
+    for (const clause of text.matchAll(/\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\b/g)) {
+        for (const part of clause[1]!.split(",")) {
+            const m = /^\s*(?:type\s+)?([\w$]+)\s+as\s+([\w$]+)\s*$/.exec(part);
+
+            if (m) {
+                aliases.set(m[1]!, [...(aliases.get(m[1]!) ?? []), m[2]!]);
+            }
+        }
+    }
+
+    return aliases;
+}
+
+function usesUnit(code: string, c: UnitChange, aliases?: ReadonlyMap<string, string[]>): boolean {
     const name = c.unit.name;
 
     if (!new RegExp(`(^|[^\\w$])${name.replace(/\$/g, "\\$")}($|[^\\w$])`).test(code)) {
@@ -771,8 +795,9 @@ function usesUnit(code: string, c: UnitChange): boolean {
     }
 
     const parentName = c.unit.parent.split(".").at(-1)!;
+    const parents = [parentName, ...(aliases?.get(parentName) ?? [])].map((p) => p.replace(/\$/g, "\\$"));
 
-    return new RegExp(`${parentName}\\s*\\??\\.\\s*${name}\\b`).test(code);
+    return new RegExp(`(?:^|[^\\w$])(?:${parents.join("|")})\\s*\\??\\.\\s*${name}\\b`).test(code);
 }
 
 function identifiers(line: string): string[] {
