@@ -3252,7 +3252,12 @@ final class WidgetStagingTests: XCTestCase {
                 notificationNamespace: "staging." + UUID().uuidString, observeExternalChanges: false))
         defer { model.stop() }
         var actions: [WidgetJSON] = []
-        model.actionRunner = { value in actions.append(value); return ["ok": true] }
+        // send-staged answers as the hub does (`sent`, `failed`): a bare ok is no delivery, so the pick would stay.
+        model.actionRunner = { value in
+            actions.append(value)
+            guard case .object(let fields) = value, fields["action"] == "send-staged" else { return ["ok": true] }
+            return ["sent": 1, "failed": 0]
+        }
         model.receive([try snapshot(draftOption: nil, decisionClick: "send")])
         model.select(key)
         model.choose(try XCTUnwrap(model.cards.first), option: "b")
