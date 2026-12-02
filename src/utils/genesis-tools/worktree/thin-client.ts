@@ -1,5 +1,6 @@
 import { closeSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
+import { StrictJSON } from "../../json-strict";
 import { isProcessAlive } from "../../process-alive";
 import { toolDataDir } from "../../storage/root";
 import { isTestProcess } from "../../test-process";
@@ -8,7 +9,8 @@ import type { WorktreeSnapshot, WorktreeSnapshotParams } from "./types";
 /**
  * The hook's door to `worktree.snapshot`: plain parsing of `service.json`, one socket, `hello` and one call as JSON
  * lines, then close. No zod, no logger and no full client, so a hook process pays a few milliseconds for it. It
- * imports node:fs, node:path, bun, `./types`, the import-free pid check, and the two small modules that name the
+ * imports node:fs, node:path, bun, `./types`, the import-free pid check, the strict JSON entry point (`json-strict`,
+ * native JSON without comment-json), and the two small modules that name the
  * service folder and a test process (both load only the env module every hook loads already). Every failure is
  * `ok: false`.
  */
@@ -108,8 +110,7 @@ export async function callWorktreeSnapshot(
                 open(opened) {
                     socket = opened;
                     opened.write(
-                        // biome-ignore lint/style/noRestrictedGlobals: the thin client must not load comment-json.
-                        `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { caller: "agent" } })}\n${JSON.stringify(
+                        `${StrictJSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { caller: "agent" } })}\n${StrictJSON.stringify(
                             { jsonrpc: "2.0", id: 2, method: "worktree.snapshot", params }
                         )}\n`
                     );
@@ -127,8 +128,7 @@ export async function callWorktreeSnapshot(
                         bufferBytes -= Buffer.byteLength(line) + 1;
 
                         try {
-                            // biome-ignore lint/style/noRestrictedGlobals: the thin client must not load comment-json.
-                            const message: unknown = JSON.parse(line);
+                            const message: unknown = StrictJSON.parse(line);
 
                             if (
                                 typeof message !== "object" ||

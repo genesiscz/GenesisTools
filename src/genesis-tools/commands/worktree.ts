@@ -90,6 +90,14 @@ export function registerWorktreeCommand(program: Command): void {
             const call = await callRunningService("worktree.watchers", {}, DEADLINE_MS);
 
             if (!call.called) {
+                // A failure in both forms: a --json caller gets a parseable answer, and the exit status says it failed.
+                process.exitCode = 1;
+
+                if (options.json) {
+                    out.result({ running: false, error: "no service is running" });
+                    return;
+                }
+
                 out.println("no service is running");
                 return;
             }
