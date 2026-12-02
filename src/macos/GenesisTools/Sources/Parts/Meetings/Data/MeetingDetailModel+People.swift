@@ -374,14 +374,14 @@ extension MeetingDetailModel {
         }
     }
 
-    /// The other stretches an `assign` may reach, through the service or CLI plan. A failed plan leaves the
-    /// assignment scoped to this stretch.
-    func assignReach(_ stretch: DecisionAction.Stretch, to person: String, email: String?) async -> [MeetingsAPI.AssignStretch]? {
+    /// The plan of an `assign`, through the service or CLI plan: the other stretches it may reach, and as warnings the
+    /// answers of a person it would give to someone else. A failed plan leaves the assignment scoped to this stretch.
+    func assignPlan(_ stretch: DecisionAction.Stretch, to person: String, email: String?) async -> MeetingsAPI.PersonDecisionPlan.Result? {
         let action = DecisionAction.assign(person, email: email, stretches: [stretch])
         guard let args = Self.journalCommand(meeting: id, action: action, reason: nil) else { return nil }
         let read: MeetingsRead<MeetingsAPI.PersonDecisionPlan.Result> = .service(
             MeetingsAPI.PersonDecisionPlan.self, .init(meeting: id, action: action), orRun: args + ["--plan"])
-        return (try? await read.run(service: service))?.reach?.stretches
+        return try? await read.run(service: service)
     }
 
     /// "Assign this stretch" (R21, R22): the plan first; when it reaches more stretches of the same label and the window
@@ -389,12 +389,17 @@ extension MeetingDetailModel {
     /// Otherwise the stretch goes to the person at once.
     func startAssign(_ stretch: DecisionAction.Stretch, to person: String, email: String?) {
         Task {
+            // The plan is read at every setting: a conflict with a person's answer is shown before any save, and only
+            // the list of other stretches follows `askReach`.
             let asks = MeetingsPreferences.Rows.askReach.value(window?.defaults ?? .standard) == .always
-            let more = asks ? await assignReach(stretch, to: person, email: email) ?? [] : []
-            if more.isEmpty || window == nil {
+            let plan = await assignPlan(stretch, to: person, email: email)
+            let more = asks ? plan?.reach?.stretches ?? [] : []
+            let conflicts = plan?.warnings ?? []
+            if (more.isEmpty && conflicts.isEmpty) || window == nil {
                 assign([stretch], to: person, email: email)
             } else {
-                window?.people.pendingAssign = PendingAssign(meeting: id, person: person, email: email, stretch: stretch, more: more)
+                window?.people.pendingAssign = PendingAssign(meeting: id, person: person, email: email, stretch: stretch,
+                                                             more: more, conflicts: conflicts)
             }
         }
     }

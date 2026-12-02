@@ -509,7 +509,9 @@ struct PersonNameField: View {
 // MARK: - The reach of an assignment (R22, the speaker version)
 
 /// "Assign this stretch" reaches more of the same label: the sheet gives this stretch alone ("Just this"), or with the
-/// ones ticked, each playable first. Nothing is written until the button; Cancel and Esc write nothing.
+/// ones ticked, each playable first. No box starts ticked, so the default button saves only the stretch the user chose.
+/// A stretch that would give away a line a person already answered says so first. Nothing is written until the button;
+/// Cancel and Esc write nothing.
 struct AssignReachSheet: View {
     let pending: PendingAssign
     let window: MeetingsWindowModel
@@ -523,6 +525,16 @@ struct AssignReachSheet: View {
                 Text(Self.subtitle(pending))
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if !pending.conflicts.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(pending.conflicts, id: \.self) { conflict in
+                        Label(conflict, systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11.5)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityIdentifier("meetings.assignReach.conflicts")
+            }
+            if !pending.more.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(pending.more) { stretch in
@@ -547,11 +559,12 @@ struct AssignReachSheet: View {
                 }
             }
             .frame(maxHeight: 260)
+            }
             HStack {
                 Button("Cancel") { window.people.pendingAssign = nil }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(chosen.isEmpty ? "Just this" : "Give \(Plural.count(chosen.count + 1, "stretch", "stretches"))") { give() }
+                Button(Self.giveTitle(pending, chosen: chosen.count)) { give() }
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("meetings.assignReach.give")
             }
@@ -560,7 +573,17 @@ struct AssignReachSheet: View {
         .frame(width: 420)
     }
 
+    /// The default button: the chosen stretch alone unless boxes are ticked; with a conflict and nothing else to pick it
+    /// says that the answer is replaced.
+    static func giveTitle(_ pending: PendingAssign, chosen: Int) -> String {
+        if chosen > 0 { return "Give \(Plural.count(chosen + 1, "stretch", "stretches"))" }
+        return pending.more.isEmpty ? "Give it anyway" : "Just this"
+    }
+
     static func subtitle(_ pending: PendingAssign) -> String {
+        if pending.more.isEmpty {
+            return "A person already answered who speaks in this stretch. Giving it to \(pending.person) replaces that answer on these lines."
+        }
         let label = pending.stretch.label ?? "This voice"
         return "\(label) also speaks in \(Plural.count(pending.more.count, "stretch", "stretches")) the engine links to this one. "
             + "Play one to check it, and tick the ones that are \(pending.person) too."
@@ -568,9 +591,10 @@ struct AssignReachSheet: View {
 
     static func why(_ stretch: MeetingsAPI.AssignStretch) -> String {
         let lines = Plural.count(stretch.lines, "line")
+        let answered = stretch.answered.map { ", \($0) already answered by a person" } ?? ""
         switch stretch.why {
-        case .hintRange: return "\(lines), in the range the hint names"
-        case .presentSet: return "\(lines), with the same people present"
+        case .hintRange: return "\(lines), in the range the hint names\(answered)"
+        case .presentSet: return "\(lines), with the same people present\(answered)"
         }
     }
 

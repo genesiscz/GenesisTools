@@ -404,6 +404,8 @@ extension MeetingsAPI {
         let toSec: Double
         let lines: Int
         let why: Why
+        /// Lines of it a person's answer already gave to someone else; absent at 0.
+        let answered: Int?
 
         var id: String { "\(label)|\(fromSec)|\(toSec)" }
     }

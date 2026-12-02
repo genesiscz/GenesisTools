@@ -581,7 +581,10 @@ hidden people). One person is the same email, or, when either side has no email,
   one per source label and stretch. A later assignment over the same lines wins over an earlier one and over a
   confirmed speaker range. The journal keeps each one's before and after, so its token undoes it; one changed since is
   refused with `[item-changed]`. Its plan names the other stretches it may reach: the same label inside the hint range
-  around it, or in the sections with the same people present, never "sounds the same".
+  around it, or in the sections with the same people present, never "sounds the same". The window lists them unticked,
+  so its default saves only the stretch the user chose. A stretch that covers lines a person's own answer gave to someone
+  else is said as a conflict in the plan (`warnings`, and `answered` on each other stretch), in the window's sheet
+  before it saves, and again by `people assign` when it saves.
 - A rename to a name another label holds already is planned with the warning that both labels become one person.
 - `listen`'s typed answer completes from the record's people, then the directory's people for the meeting, then the
   dictionary. It never reads Contacts.

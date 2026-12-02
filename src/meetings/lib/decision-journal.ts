@@ -96,7 +96,9 @@ import { type TermFix, termFixKey, termScreenWarnings } from "./screen-leads";
 import { TOOL } from "./shared";
 import {
     type AssignReachStretch,
+    assignConflictText,
     assignmentChanges,
+    assignmentConflicts,
     assignmentsOf,
     assignmentText,
     assignNeedsTranscript,
@@ -1082,9 +1084,18 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
         },
         mutate: (record, action, { now, prepared }) => {
             const { assigned, skipped } = assignmentsOf(action, prepared.transcript);
+            // Said with the plan and with the saved decision, so no door gives a person's answer away unseen.
+            const warnings = assignmentConflicts({ record, transcript: prepared.transcript, assigned }).map(
+                (conflict) => assignConflictText(conflict, action.person)
+            );
             putAssignments(record, assigned, now);
             const change = assigned.map((one) => `${assignmentText(one)} → ${one.person}`).join(", ");
-            return { history: { command: "speakers assign", change }, skipped, stamps: false };
+            return {
+                history: { command: "speakers assign", change },
+                skipped,
+                stamps: false,
+                ...(warnings.length > 0 ? { warnings } : {}),
+            };
         },
     },
     reopen: {

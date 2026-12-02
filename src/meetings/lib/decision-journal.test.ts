@@ -2769,6 +2769,107 @@ describe("speaker assignments (assign)", () => {
             { label: "S1", fromSec: 60, toSec: 90, lines: 1, why: "present-set" },
         ]);
     });
+
+    /** S1's line at 30 s answered by a person as Lee Example; `by` is who confirmed it. */
+    const answeredRange = (by: string) => ({
+        id: "i1",
+        kind: "speaker-range",
+        status: "confirmed",
+        label: "S1",
+        fromSec: 30,
+        toSec: 30,
+        speaker: "Lee Example",
+        rules: [],
+        suggestedAt: now,
+        decidedAt: now,
+        decision: { token: "t-answer", previous: { status: "suggested" }, actor: { kind: by } },
+    });
+
+    async function answeredFixture(by: string) {
+        const fx = await fixture([answeredRange(by)]);
+        const journal = new DecisionJournal({
+            store: fx.store,
+            ledger: () => undefined,
+            split: { transcript: async () => transcript },
+            now: () => new Date(now),
+        });
+        return { ...fx, journal, record: () => fx.store.read(fx.meeting.id)! };
+    }
+
+    test("a 15 s stretch stores one range per label inside it, and the journal names no range outside it", async () => {
+        const fx = await answeredFixture("listen");
+        const { entry, warnings } = await fx.journal.apply({
+            meeting: fx.meeting.id,
+            action: { kind: "assign", person: "Dana Example", stretches: [{ fromSec: 8, toSec: 23 }] },
+            actor: person,
+        });
+
+        expect(fx.record().speakers.assignments?.map((one) => [one.label, one.fromSec, one.toSec])).toEqual([
+            ["S1", 8, 23],
+            ["S2", 8, 23],
+        ]);
+        expect(entry?.assignments?.map((change) => [change.after?.fromSec, change.after?.toSec])).toEqual([
+            [8, 23],
+            [8, 23],
+        ]);
+        // The answered line at 30 s is outside the stretch: nothing to say.
+        expect(warnings).toBeUndefined();
+    });
+
+    test("an assignment over a line a person answered says the conflict, in the plan and when it saves", async () => {
+        const fx = await answeredFixture("listen");
+        const action = {
+            kind: "assign",
+            person: "Dana Example",
+            stretches: [{ label: "S1", fromSec: 5, toSec: 35 }],
+        } satisfies DecisionAction;
+        const said = ["S1 00:30 is Lee Example by a person's answer (i1): this gives it to Dana Example instead"];
+        const planned = await fx.journal.plan({ meeting: fx.meeting.id, action, actor: person });
+
+        expect(planned.warnings).toEqual(said);
+        expect(fx.record().speakers.assignments ?? []).toEqual([]);
+        expect((await fx.journal.apply({ meeting: fx.meeting.id, action, actor: person })).warnings).toEqual(said);
+    });
+
+    test("no conflict for the answered person, for an agent's confirmation, or for another label", async () => {
+        const fx = await answeredFixture("listen");
+        const plan = (who: string, label: string) =>
+            fx.journal.plan({
+                meeting: fx.meeting.id,
+                action: { kind: "assign", person: who, stretches: [{ label, fromSec: 5, toSec: 35 }] },
+                actor: person,
+            });
+
+        expect((await plan("lee example", "S1")).warnings).toBeUndefined();
+        expect((await plan("Dana Example", "S2")).warnings).toBeUndefined();
+
+        const byAgent = await answeredFixture("agent");
+        const planned = await byAgent.journal.plan({
+            meeting: byAgent.meeting.id,
+            action: { kind: "assign", person: "Dana Example", stretches: [{ label: "S1", fromSec: 5, toSec: 35 }] },
+            actor: person,
+        });
+        expect(planned.warnings).toBeUndefined();
+    });
+
+    test("a reach stretch counts the lines a person already answered", () => {
+        const record = meetingRecordSchema.parse({
+            id: "m1",
+            title: "Harbor sync",
+            start: now,
+            createdAt: now,
+            createdBy: "new",
+            items: [answeredRange("window")],
+        });
+        const assigned = [{ id: "a1", label: "S1", fromSec: 9, toSec: 11, person: "Dana Example", at: now }];
+        const hints: SpeakerHint[] = [
+            { kind: "absent-speaker", label: "S1", strength: "normal", ranges: [{ fromSec: 0, toSec: 35, lines: 2 }] },
+        ];
+
+        expect(assignmentReach({ record, transcript, hints, assigned })).toEqual([
+            { label: "S1", fromSec: 0, toSec: 35, lines: 1, why: "hint-range", answered: 1 },
+        ]);
+    });
 });
 
 /**

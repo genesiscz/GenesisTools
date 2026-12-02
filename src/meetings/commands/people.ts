@@ -294,7 +294,12 @@ async function assign(meeting: string, person: string, opts: AssignOptions): Pro
 
             for (const stretch of planned.reach.stretches ?? []) {
                 const why = stretch.why === "hint-range" ? "the same hint range" : "the same people present";
-                out.println(pc.dim(`  also: ${assignmentText(stretch)}, ${stretch.lines} lines (${why})`));
+                const answered = stretch.answered ? `; ${stretch.answered} already answered by a person` : "";
+                out.println(pc.dim(`  also: ${assignmentText(stretch)}, ${stretch.lines} lines (${why}${answered})`));
+            }
+
+            for (const warning of planned.warnings ?? []) {
+                ui.warn(`Conflict: ${warning}`);
             }
 
             for (const skip of planned.skipped) {
@@ -313,6 +318,10 @@ async function assign(meeting: string, person: string, opts: AssignOptions): Pro
 
         for (const skip of decided.skipped) {
             ui.warn(`${skip.id}: ${skip.reason}`);
+        }
+
+        for (const warning of decided.warnings ?? []) {
+            ui.warn(`Conflict: ${warning}`);
         }
 
         if (!decided.entry) {

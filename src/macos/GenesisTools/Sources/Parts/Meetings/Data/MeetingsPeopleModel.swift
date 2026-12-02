@@ -10,6 +10,8 @@ struct PendingAssign: Identifiable, Equatable {
     let email: String?
     let stretch: DecisionAction.Stretch
     let more: [MeetingsAPI.AssignStretch]
+    /// The answers of a person this stretch would give to someone else (the plan's warnings), said before saving.
+    var conflicts: [String] = []
 
     static func == (lhs: PendingAssign, rhs: PendingAssign) -> Bool { lhs.id == rhs.id }
 }

@@ -378,6 +378,8 @@ export const decisionReachSchema = z.object({
                 toSec: z.number(),
                 lines: z.number().int().nonnegative(),
                 why: z.enum(["hint-range", "present-set"]),
+                /** Lines of it a person's answer already gave to someone else; absent at 0. */
+                answered: z.number().int().positive().optional(),
             })
         )
         .optional(),

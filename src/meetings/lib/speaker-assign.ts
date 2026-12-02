@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
-import { type MeetingRecord, nextId, type SpeakerAssignment } from "@genesiscz/utils/meetings/record";
+import { isPersonActor, type MeetingRecord, nextId, type SpeakerAssignment } from "@genesiscz/utils/meetings/record";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
@@ -229,6 +229,88 @@ export interface AssignReachStretch {
     /** The label's lines in it that the assignment does not cover yet. */
     lines: number;
     why: (typeof ASSIGN_REACH_REASONS)[number];
+    /** How many of those lines a person's answer already gave to someone else (`assignmentConflicts`); absent at 0. */
+    answered?: number;
+}
+
+/** A stretch an assignment covers where a person's own answer already named someone else. */
+export interface AssignConflict {
+    /** The confirmed speaker range that holds the answer. */
+    item: string;
+    label: string;
+    fromSec: number;
+    toSec: number;
+    /** Who the answer named. */
+    speaker: string;
+    /** The label's lines both cover; 0 when no transcript was read and only the spans overlap. */
+    lines: number;
+}
+
+const samePerson = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+
+/**
+ * The answers an assignment would override (I1 of the 2026-11-24 pass): each speaker range a person confirmed for
+ * someone else whose lines of the same label lie inside an assigned stretch. An assignment is applied after the
+ * items' ranges, so without this a wide stretch silently replaces a listen answer. A range an agent or a rule
+ * confirmed is no conflict: a person's assignment is meant to win over it.
+ */
+export function assignmentConflicts(options: {
+    record: MeetingRecord;
+    transcript?: readonly TranscriptEntry[];
+    assigned: ReadonlyArray<Pick<SpeakerAssignment, "label" | "fromSec" | "toSec" | "person">>;
+}): AssignConflict[] {
+    const { record, transcript, assigned } = options;
+    const conflicts: AssignConflict[] = [];
+
+    for (const item of record.items) {
+        if (
+            item.kind !== "speaker-range" ||
+            item.status !== "confirmed" ||
+            !item.speaker ||
+            !isPersonActor(item.decision?.actor?.kind)
+        ) {
+            continue;
+        }
+
+        const answered = [item.speaker, ...(item.segments ?? []).map((segment) => segment.speaker)];
+
+        for (const one of assigned) {
+            const fromSec = Math.max(item.fromSec, one.fromSec) - LINE_AT_TOLERANCE_SEC;
+            const toSec = Math.min(item.toSec, one.toSec) + LINE_AT_TOLERANCE_SEC;
+
+            if (one.label !== item.label || toSec < fromSec || answered.every((name) => samePerson(name, one.person))) {
+                continue;
+            }
+
+            const lines = transcript?.filter(
+                (line) =>
+                    line.speaker === item.label &&
+                    line.startSec !== undefined &&
+                    line.startSec >= fromSec &&
+                    line.startSec <= toSec
+            ).length;
+
+            if (lines === 0) {
+                continue;
+            }
+
+            conflicts.push({
+                item: item.id,
+                label: item.label,
+                fromSec: item.fromSec,
+                toSec: item.toSec,
+                speaker: item.speaker,
+                lines: lines ?? 0,
+            });
+        }
+    }
+
+    return conflicts;
+}
+
+/** A conflict as the plan, the command and the window say it. */
+export function assignConflictText(conflict: AssignConflict, person: string): string {
+    return `${assignmentText(conflict)} is ${conflict.speaker} by a person's answer (${conflict.item}): this gives it to ${person.trim()} instead`;
 }
 
 /**
@@ -262,13 +344,16 @@ export function assignmentReach(options: {
                 !covered(line)
         ).length;
     const reach: AssignReachStretch[] = [];
-    const offer = (stretch: AssignReachStretch) => {
+    const offer = (stretch: AssignReachStretch, person: string) => {
         const known = reach.some(
             (one) => one.label === stretch.label && one.fromSec === stretch.fromSec && one.toSec === stretch.toSec
         );
 
         if (stretch.lines > 0 && !known) {
-            reach.push(stretch);
+            const answered = assignmentConflicts({ record, transcript, assigned: [{ ...stretch, person }] })
+                .map((conflict) => conflict.lines)
+                .reduce((sum, lines) => sum + lines, 0);
+            reach.push(answered > 0 ? { ...stretch, answered } : stretch);
         }
     };
     const sections = record.sections ?? [];
@@ -283,7 +368,10 @@ export function assignmentReach(options: {
             for (const range of hint.ranges) {
                 if (range.fromSec <= one.toSec && one.fromSec <= range.toSec) {
                     const lines = linesOf(one.label, range.fromSec, range.toSec);
-                    offer({ label: one.label, fromSec: range.fromSec, toSec: range.toSec, lines, why: "hint-range" });
+                    offer(
+                        { label: one.label, fromSec: range.fromSec, toSec: range.toSec, lines, why: "hint-range" },
+                        one.person
+                    );
                 }
             }
         }
@@ -300,7 +388,10 @@ export function assignmentReach(options: {
             }
 
             const lines = linesOf(one.label, section.fromSec, section.toSec);
-            offer({ label: one.label, fromSec: section.fromSec, toSec: section.toSec, lines, why: "present-set" });
+            offer(
+                { label: one.label, fromSec: section.fromSec, toSec: section.toSec, lines, why: "present-set" },
+                one.person
+            );
         }
     }
 
