@@ -16,7 +16,7 @@ function shape(entries: readonly StatusEntry[]): string[] {
 function random(seed: number): () => number {
     let state = seed;
     return () => {
-        state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+        state = (Math.imul(state, 1_103_515_245) + 12_345) & 0x7fff_ffff;
         return state / 2_147_483_648;
     };
 }
@@ -28,6 +28,7 @@ describe("collapsePoints", () => {
             collapsePoints(["src/lib/a.ts", "new/deep/x.txt", "new/y.txt", "src/fresh/z.ts", "top.txt"], tracked)
         ).toEqual(["new", "src/fresh", "src/lib/a.ts", "top.txt"]);
         expect(collapsePoints(["src\\lib\\b.ts"], tracked)).toEqual(["src\\lib\\b.ts"]);
+        expect(collapsePoints(["a/x", "a-b/y", "a/b/c"], new Set())).toEqual(["a", "a-b"]);
     });
 });
 

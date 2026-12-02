@@ -76,7 +76,8 @@ describe("hook status reads", () => {
         expect(shape(narrow.value)).toEqual(shape(full.value.entries));
         expect(shape(narrow.value)).toContain("changed .M ignored/kept.txt");
         expect(shape(narrow.value)).toContain("untracked ?? fresh/");
-        expect(narrow.cost.spawns).toBe(2);
+        // diff --name-status, config status.showUntrackedFiles, ls-files --others.
+        expect(narrow.cost.spawns).toBe(3);
         expect(full.cost.cpuMs).toBeGreaterThan(0);
 
         const deletions = readNarrowStatus(repo.dir, { need: "deletions" });

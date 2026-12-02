@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { WatchChange, WatchedRoot } from "../fs/watch-driver/types";
-import { HOOK_GIT_TIMEOUT_MS, readHookStatusAsync } from "./hook-status";
+import { HOOK_GIT_TIMEOUT_MS, readHookStatusAsync, readStreamCapped } from "./hook-status";
 import type { StatusEntry } from "./porcelain";
 
 export const RESEED_REASONS = [
@@ -47,6 +47,8 @@ export interface InventoryCounters {
 
 const IGNORE_FILES = new Set([".gitignore", ".gitattributes", ".gitmodules"]);
 const BOUNDARY_LOG = 64;
+/** The largest `git ls-files -z` listing the inventory keeps in memory. */
+const MAX_LS_FILES_BYTES = 64_000_000;
 
 function parentOf(path: string): string | null {
     const slash = path.replace(/\/+$/, "").lastIndexOf("/");
@@ -79,8 +81,8 @@ export function collapsePoints(changed: readonly string[], trackedDirs: Readonly
         points.add(untrackedAncestor ?? path);
     }
 
-    const sorted = [...points].sort();
-    return sorted.filter((point) => !sorted.some((other) => other !== point && point.startsWith(`${other}/`)));
+    // An ancestor lookup per point, not a scan of every other point: a large batch stays linear in its size.
+    return [...points].sort().filter((point) => !ancestorsTopDown(point).some((dir) => points.has(dir)));
 }
 
 function statStamp(path: string): string {
@@ -157,12 +159,23 @@ async function trackedDirsOf(root: string, signal?: AbortSignal): Promise<{ dirs
         timeout: HOOK_GIT_TIMEOUT_MS,
         signal,
     });
-    const [text, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    const [read, exitCode] = await Promise.all([
+        readStreamCapped(proc.stdout, MAX_LS_FILES_BYTES).then((result) => {
+            if (result.over) {
+                proc.kill();
+            }
+            return result;
+        }),
+        proc.exited,
+    ]);
     const cpuMs = Number(proc.resourceUsage()?.cpuTime.total ?? 0n) / 1000;
 
-    if (exitCode !== 0) {
+    // A listing past the limit is a failure (a reseed reads Git again), never a silent cut that drops tracked folders.
+    if (exitCode !== 0 || read.over) {
         return null;
     }
+
+    const text = read.text;
 
     const dirs = new Set<string>();
 
@@ -258,12 +271,15 @@ export class StatusInventory {
                 return { ran: false, drift: [] };
             }
 
-            const applied = await this.apply(
+            const points = collapsePoints(
                 boundary.changes.map((change) => change.path),
-                cost
+                this.trackedDirs
             );
+            // Past the cutoff the limited read is skipped, as a snapshot would reseed: the full read below replaces
+            // the entries anyway, and there is no incremental view to compare it with.
+            const limited = points.length <= this.maxCollapsePoints;
 
-            if (!applied) {
+            if (limited && !(await this.apply(points, cost))) {
                 return { ran: false, drift: [] };
             }
 
@@ -275,7 +291,7 @@ export class StatusInventory {
                 return { ran: true, drift: [] };
             }
 
-            const drift = sameEntries(this.entries, full.value.entries);
+            const drift = limited ? sameEntries(this.entries, full.value.entries) : [];
             this.entries = sortEntries([...full.value.entries]);
             this.head = full.value.branch?.oid ?? this.head;
             this.lastFull = this.now();
@@ -359,10 +375,8 @@ export class StatusInventory {
         return "ok";
     }
 
-    /** Asks Git again about every changed path, limited to its collapse point. False when Git failed. */
-    private async apply(paths: readonly string[], cost: InventoryCost): Promise<boolean> {
-        const points = collapsePoints(paths, this.trackedDirs);
-
+    /** Asks Git again about the collapse points of the changed paths. False when Git failed. */
+    private async apply(points: readonly string[], cost: InventoryCost): Promise<boolean> {
         if (points.length === 0 || this.entries === null) {
             return true;
         }
@@ -381,7 +395,7 @@ export class StatusInventory {
         return true;
     }
 
-    private reseedReason(changes: readonly WatchChange[]): ReseedReason | null {
+    private reseedReason(changes: readonly WatchChange[], points: readonly string[]): ReseedReason | null {
         if (gitStateStamp(this.gitDir) !== this.stamp) {
             return "git-state";
         }
@@ -390,12 +404,7 @@ export class StatusInventory {
             return "ignore-rules";
         }
 
-        if (
-            collapsePoints(
-                changes.map((change) => change.path),
-                this.trackedDirs
-            ).length > this.maxCollapsePoints
-        ) {
+        if (points.length > this.maxCollapsePoints) {
             return "too-many-paths";
         }
 
@@ -469,18 +478,17 @@ export class StatusInventory {
         }
 
         cost.fenceMs += boundary.fenceMs;
-        const reason = this.reseedReason(boundary.changes);
+        const points = collapsePoints(
+            boundary.changes.map((change) => change.path),
+            this.trackedDirs
+        );
+        const reason = this.reseedReason(boundary.changes, points);
 
         if (reason) {
             return reseed(reason);
         }
 
-        if (
-            !(await this.apply(
-                boundary.changes.map((change) => change.path),
-                cost
-            ))
-        ) {
+        if (!(await this.apply(points, cost))) {
             return { state: "unavailable", reason: "git-failed" };
         }
 

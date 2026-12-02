@@ -17,6 +17,38 @@ export type GitRead<T> =
 /** The default deadline of one Git process of the hook (the same as the hook's own `GIT_TIMEOUT_MS`). */
 export const HOOK_GIT_TIMEOUT_MS = 5_000;
 const MAX_BUFFER = 64_000_000;
+/** What the async reads keep of Git's stderr: enough for a message, never a flood. */
+const MAX_STDERR_BYTES = 64 * 1024;
+
+/**
+ * A child's stream as text, read up to `maxBytes`. Past the limit the stream is cancelled and `over` is true, so a
+ * caller reports a failure instead of buffering whatever Git printed before its deadline.
+ */
+export async function readStreamCapped(
+    stream: ReadableStream<Uint8Array>,
+    maxBytes: number
+): Promise<{ text: string; over: boolean }> {
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+
+    for (;;) {
+        const { done, value } = await reader.read();
+
+        if (done) {
+            return { text: Buffer.concat(chunks).toString("utf8"), over: false };
+        }
+
+        size += value.byteLength;
+
+        if (size > maxBytes) {
+            await reader.cancel();
+            return { text: Buffer.concat(chunks).toString("utf8"), over: true };
+        }
+
+        chunks.push(value);
+    }
+}
 
 /**
  * The one argument list of the hook's status read. `pathspecs` are appended after `--`.
@@ -125,8 +157,13 @@ export async function readHookStatusAsync(
     }
 
     const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(proc.stdout as ReadableStream).text(),
-        new Response(proc.stderr as ReadableStream).text(),
+        readStreamCapped(proc.stdout as ReadableStream<Uint8Array>, MAX_BUFFER).then((read) => {
+            if (read.over) {
+                proc.kill();
+            }
+            return read;
+        }),
+        readStreamCapped(proc.stderr as ReadableStream<Uint8Array>, MAX_STDERR_BYTES),
         proc.exited,
     ]);
     const cost: GitReadCost = {
@@ -134,6 +171,10 @@ export async function readHookStatusAsync(
         wallMs: performance.now() - started,
         spawns: 1,
     };
+
+    if (stdout.over) {
+        return { ok: false, reason: "exit", detail: `git printed more than ${MAX_BUFFER} bytes`, cost };
+    }
 
     if (proc.signalCode !== null && performance.now() - started >= timeoutMs) {
         return { ok: false, reason: "timeout", detail: `git did not finish within ${timeoutMs} ms`, cost };
@@ -143,12 +184,12 @@ export async function readHookStatusAsync(
         return {
             ok: false,
             reason: "exit",
-            detail: `exit ${exitCode ?? proc.signalCode}: ${stderr.slice(0, 400)}`,
+            detail: `exit ${exitCode ?? proc.signalCode}: ${stderr.text.slice(0, 400)}`,
             cost,
         };
     }
 
-    return { ok: true, value: parseStatusPorcelainV2Z(stdout), cost };
+    return { ok: true, value: parseStatusPorcelainV2Z(stdout.text), cost };
 }
 
 /** The worktree's Git admin folder, read from `.git` without a Git process; null when `root` is no worktree. */
@@ -168,12 +209,14 @@ export function worktreeGitDir(root: string): string | null {
         return null;
     }
 
-    const text = readFileSync(dotGit, "utf8");
-    const match = /^gitdir:\s*(.+?)\s*$/m.exec(text);
+    // Git reads a gitfile as "gitdir: <path>" with only the line terminators stripped: a space at the end of the
+    // path is part of the folder name.
+    const text = readFileSync(dotGit, "utf8").replace(/[\r\n]+$/, "");
 
-    if (!match) {
+    if (!text.startsWith("gitdir: ") || /[\r\n]/.test(text)) {
         return null;
     }
 
-    return isAbsolute(match[1]) ? match[1] : resolve(root, match[1]);
+    const target = text.slice("gitdir: ".length);
+    return isAbsolute(target) ? target : resolve(root, target);
 }
