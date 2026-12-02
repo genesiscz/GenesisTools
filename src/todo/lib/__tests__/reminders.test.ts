@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { alertsForStart, parseReminders, parseReminderTime } from "../reminders";
+import { alertsForStart, parseReminders, parseReminderTime, startBefore } from "../reminders";
 
 const FIXED_NOW = new Date("2026-04-01T12:00:00.000Z");
 
@@ -100,9 +100,59 @@ describe("alertsForStart", () => {
         ]);
     });
 
-    it("negative control: an alert an event already carries stays where the event has it", () => {
+    it("moves the alert an event owns with the start, because `edit --at` moves the event too", () => {
         const owned = [{ at: START, label: "event start", synced: "calendar" as const, syncId: "EVT-1" }];
 
-        expect(alertsForStart({ reminders: owned, previousAt: START, at: MOVED })).toEqual(owned);
+        expect(alertsForStart({ reminders: owned, previousAt: START, at: MOVED })).toEqual([
+            { at: MOVED, label: "event start", synced: "calendar", syncId: "EVT-1" },
+        ]);
+    });
+
+    it("keeps the distance of every alert the event owns", () => {
+        const owned = [
+            { at: "2026-11-27T11:00:00.000Z", synced: "calendar" as const, syncId: "EVT-1" },
+            { at: START, label: "event start", synced: "calendar" as const, syncId: "EVT-1" },
+        ];
+
+        expect(alertsForStart({ reminders: owned, previousAt: START, at: MOVED }).map((r) => r.at)).toEqual([
+            "2026-11-28T08:00:00.000Z",
+            MOVED,
+        ]);
+    });
+
+    it("moves the entry that holds the Reminders due date when it sat at the old start", () => {
+        const item = { at: START, label: "reminders item", synced: "reminders" as const, syncId: "REM-1" };
+
+        expect(alertsForStart({ reminders: [item], previousAt: START, at: MOVED })).toEqual([{ ...item, at: MOVED }]);
+    });
+
+    it("negative control: a Reminders due date that was an alert a user gave stays", () => {
+        const item = {
+            at: "2026-11-27T11:00:00.000Z",
+            label: "reminders item",
+            synced: "reminders" as const,
+            syncId: "REM-1",
+        };
+        const event = { at: START, label: "event start", synced: "calendar" as const, syncId: "EVT-1" };
+        const moved = alertsForStart({ reminders: [event, item], previousAt: START, at: MOVED });
+
+        expect(moved[1]).toEqual(item);
+        expect(moved[0].at).toBe(MOVED);
+    });
+
+    it("measures the move of a todo with no start from the latest alert its event owns", () => {
+        const owned = [
+            { at: "2026-11-27T11:00:00.000Z", synced: "calendar" as const, syncId: "EVT-1" },
+            { at: START, synced: "calendar" as const, syncId: "EVT-1" },
+        ];
+        const previousAt = startBefore({ at: undefined, reminders: owned });
+
+        expect(previousAt).toBe(START);
+        expect(alertsForStart({ reminders: owned, previousAt, at: MOVED }).map((r) => r.at)).toEqual([
+            "2026-11-28T08:00:00.000Z",
+            MOVED,
+        ]);
+        expect(startBefore({ at: START, reminders: [] })).toBe(START);
+        expect(startBefore({ at: undefined, reminders: [{ at: START, synced: null }] })).toBeUndefined();
     });
 });

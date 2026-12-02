@@ -649,6 +649,34 @@ export class MacReminders {
         }
     }
 
+    /**
+     * Sets the due date of one item and leaves every other field as the item has it now (title, notes, priority, url,
+     * list, completed), because a save writes the whole item.
+     */
+    static async moveDueDate(options: { reminderId: string; dueDate: Date; timeoutMs?: number }): Promise<void> {
+        const reminders = await MacReminders.listReminders(undefined, {
+            includeCompleted: true,
+            timeoutMs: options.timeoutMs,
+        });
+        const found = reminders.find((reminder) => reminder.identifier === options.reminderId);
+
+        if (!found) {
+            throw new Error(`Reminder not found: ${options.reminderId}`);
+        }
+
+        await MacReminders.updateReminder({
+            reminderId: found.identifier,
+            listIdentifier: found.list_identifier,
+            title: found.title,
+            notes: found.notes,
+            dueDate: options.dueDate,
+            priority: found.priority,
+            url: found.url,
+            completed: found.is_completed,
+            timeoutMs: options.timeoutMs,
+        });
+    }
+
     static async completeReminder(options: { reminderId: string; timeoutMs?: number }): Promise<boolean> {
         await MacReminders.ensureAuthorized({ timeoutMs: options.timeoutMs, requestIfNeeded: isInteractive() });
 

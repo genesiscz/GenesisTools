@@ -64,7 +64,7 @@ Every command takes `--project <path>`, the project that owns the todo (see [Pro
 | `--priority <p>` | New priority (one of the four) |
 | `--add-tag <tags>` | Add comma-separated tags |
 | `--remove-tag <tags>` | Remove comma-separated tags |
-| `--at <datetime>` | Set the event start time |
+| `--at <datetime>` | Set the event start time. On a todo already synced it also moves the Calendar event and the Reminders due date (see [Moving synced items](#moving-synced-items)) |
 | `--add-reminder <time>` | Add an alert. Repeatable |
 | `--add-link <link>` | Add a link. Repeatable |
 | `--session-id <id>` | Set the session id, or `current` |
@@ -118,7 +118,7 @@ Rules that follow from that:
 
 - **Three wall-clock slots are three todos**, one `--at` each. `--at` is singular, and one todo can only ever be one event.
 - **One todo with three `--reminder`s is ONE event with three alerts**, starting at `--at` (or at the latest reminder when `--at` is absent). Use this for "nudge me an hour before, then 15 minutes before".
-- With `--at` and no `--reminder`, one alert is placed at the event start. `add` writes it into the record at once (`reminders[]`, label `event start`), whatever the sync does, and `edit --at` moves it along while no event owns it.
+- With `--at` and no `--reminder`, one alert is placed at the event start. `add` writes it into the record at once (`reminders[]`, label `event start`), whatever the sync does, and `edit --at` moves it along, with the event and the item when they exist.
 - An alert later than the start fires at the start.
 - The event lasts 30 minutes.
 
@@ -177,7 +177,7 @@ tools todo show <id> -f json            # reminders[0].synced == "calendar", syn
 tools macos calendar search "Call X"    # the event itself, at the expected local time
 ```
 
-**Sync creates; it never updates or deletes.** Once a target holds an identifier, a new sync answers `already-synced` and changes nothing. Changing `--at`, adding a reminder, completing or removing the todo leaves the event and the item as they were. Use the identifier from `reminders[].syncId`:
+**Sync creates; it never updates or deletes.** Once a target holds an identifier, a new sync answers `already-synced` and changes nothing. `edit --at` is the one command that reaches the event and the item after that (next section). Adding a reminder, completing or removing the todo leaves them as they were. For any other change use the identifier from `reminders[].syncId`:
 
 ```bash
 # move the event (give both ends: the event is 30 minutes long)
@@ -191,6 +191,11 @@ tools macos calendar delete <event-id>
 # tick off the Reminders item (without --complete it is deleted)
 tools macos reminders remove <item-id> --complete
 ```
+
+### Moving synced items
+
+- `edit <id> --at <datetime>` on a synced todo writes the record, then moves the Calendar event to the new start and sets the Reminders due date. It prints `SYNC_OK calendar <id> moved <event id>` and `SYNC_OK reminders <id> moved <item id>` (no such line under `-f json`: read `reminders[].at`). The event keeps its length and its alarms. An alert the event owns moves with the start and keeps its distance from it. The Reminders due date moves when it was the start time. An alert you gave that no event owns stays where it is.
+- A target that fails prints `SYNC_FAILED <target> <id>` and the exit code is 1. The record keeps the new time, so repeat the same `edit --at` to set the platform again.
 
 Permission problems are a TCC issue, not a todo issue: run `tools macos calendar doctor` (or `tools macos reminders doctor`) first.
 

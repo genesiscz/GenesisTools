@@ -1,6 +1,6 @@
 import { MacCalendar } from "@genesiscz/utils/macos/apple-calendar";
 import { MacReminders, todoPriorityToApple } from "@genesiscz/utils/macos/apple-reminders";
-import { alertsForStart } from "./reminders";
+import { alertsForStart, EVENT_START_LABEL, ownedBy, REMINDERS_ITEM_LABEL } from "./reminders";
 import type { TodoStore } from "./store";
 import type { Todo, TodoLink, TodoReminder } from "./types";
 
@@ -26,7 +26,9 @@ export type SyncStore = Pick<TodoStore, "get" | "updateWith" | "withSyncLock"> &
  * id. A success is only ever reported after the platform confirmed an
  * identifier, so the type now says so and the fallback is gone.
  */
-export type SyncOutcome = { ok: true; id: string; alreadySynced?: boolean } | { ok: false; error: Error; id?: string };
+export type SyncOutcome =
+    | { ok: true; id: string; alreadySynced?: boolean; moved?: boolean }
+    | { ok: false; error: Error; id?: string };
 
 export interface SyncResult {
     calendar?: SyncOutcome;
@@ -52,7 +54,7 @@ export function describeSyncOutcomes(result: SyncResult, todoId: string): string
             continue;
         }
 
-        const verb = outcome.alreadySynced ? "already-synced" : "created";
+        const verb = outcome.moved ? "moved" : outcome.alreadySynced ? "already-synced" : "created";
         lines.push(`SYNC_OK ${target} ${todoId} ${verb} ${outcome.id}`);
     }
 
@@ -150,7 +152,7 @@ export function describeSyncFailures(result: SyncResult): string[] {
  * Reading `at` blindly turns such an anchor into an `Invalid Date`, which then
  * reaches EventKit as a start date instead of failing the guard above it.
  */
-function reminderTimeMs(reminder: TodoReminder): number | null {
+export function reminderTimeMs(reminder: TodoReminder): number | null {
     if (!reminder.at) {
         return null;
     }
@@ -187,15 +189,6 @@ function computeAlertOffsets(eventStartMs: number, reminders: TodoReminder[]): n
  */
 function materializeReminders(todo: Todo): TodoReminder[] {
     return alertsForStart({ reminders: [...todo.reminders], at: todo.at });
-}
-
-/**
- * A target owns an entry only once the platform confirmed an identifier for it.
- * A bare `synced` marker with no `syncId` is a half-written record, never
- * ownership, which is why the short-circuit checks use this too.
- */
-function ownedBy(reminder: TodoReminder, target: (typeof SYNC_TARGETS)[number]): boolean {
-    return reminder.synced === target && Boolean(reminder.syncId);
 }
 
 /**
@@ -244,7 +237,10 @@ function recordCalendarSync(reminders: TodoReminder[], eventId: string): TodoRem
     }
 
     if (reminders.every((r) => ownedBy(r, "reminders"))) {
-        return [...reminders, { ...reminders[0], label: "event start", synced: "calendar" as const, syncId: eventId }];
+        return [
+            ...reminders,
+            { ...reminders[0], label: EVENT_START_LABEL, synced: "calendar" as const, syncId: eventId },
+        ];
     }
 
     return reminders.map((r) => (ownedBy(r, "reminders") ? r : { ...r, synced: "calendar" as const, syncId: eventId }));
@@ -264,7 +260,7 @@ function recordReminderSync(reminders: TodoReminder[], reminderId: string): Todo
     // allows for an untimed todo — created a SECOND item, without limit.
     const anchor = reminders[0] ?? { at: "" };
 
-    return [...reminders, { ...anchor, label: "reminders item", synced: "reminders" as const, syncId: reminderId }];
+    return [...reminders, { ...anchor, label: REMINDERS_ITEM_LABEL, synced: "reminders" as const, syncId: reminderId }];
 }
 
 function extractUrl(links: TodoLink[]): string | undefined {

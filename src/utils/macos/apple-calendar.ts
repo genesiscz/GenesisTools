@@ -152,6 +152,8 @@ export interface UpdateEventOptions {
     notes?: string;
     startDate?: Date;
     endDate?: Date;
+    /** A new `startDate` with no `endDate` moves the end by the same distance, so the event keeps its length. */
+    keepDuration?: boolean;
     alerts?: number[];
     url?: string;
     location?: string;
@@ -170,6 +172,29 @@ export function eventRange(options: { from?: Date; to?: Date }, now: Date = new 
     const from = options.from ?? now;
 
     return { from, to: options.to ?? new Date(from.getTime() + DEFAULT_EVENT_WINDOW_DAYS * 24 * 60 * 60_000) };
+}
+
+/**
+ * The start and end an update gives an event. With `keepDuration`, a new start moves the end by the same distance. Without it
+ * the end stays, so a start after the old end is refused by the caller.
+ */
+export function eventDatesAfterUpdate(
+    existing: Pick<CalendarEventInfo, "start_date" | "end_date">,
+    options: Pick<UpdateEventOptions, "startDate" | "endDate" | "keepDuration">
+): { startDate: Date; endDate: Date } {
+    const oldStart = new Date(existing.start_date);
+    const oldEnd = new Date(existing.end_date);
+    const startDate = options.startDate ?? oldStart;
+
+    if (options.endDate !== undefined) {
+        return { startDate, endDate: options.endDate };
+    }
+
+    if (options.keepDuration && options.startDate !== undefined) {
+        return { startDate, endDate: new Date(startDate.getTime() + (oldEnd.getTime() - oldStart.getTime())) };
+    }
+
+    return { startDate, endDate: oldEnd };
 }
 
 export class MacCalendar {
@@ -288,8 +313,7 @@ export class MacCalendar {
             throw new Error(`Event not found: ${eventId}`);
         }
 
-        const startDate = options.startDate ?? new Date(existing.start_date);
-        const endDate = options.endDate ?? new Date(existing.end_date);
+        const { startDate, endDate } = eventDatesAfterUpdate(existing, options);
 
         if (endDate.getTime() < startDate.getTime()) {
             throw new Error("Event end date must be on or after the start date");

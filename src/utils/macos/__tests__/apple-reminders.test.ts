@@ -1,9 +1,10 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { EventEmitter } from "node:events";
-import type { DarwinKit } from "@genesiscz/darwinkit";
+import type { DarwinKit, ReminderInfo } from "@genesiscz/darwinkit";
 import {
     DarwinkitCrashError,
     DarwinkitTimeoutError,
+    MacReminders,
     type RemindersAuthClient,
     type RemindersAuthResult,
     remindersPermissionMessage,
@@ -345,5 +346,78 @@ describe("remindersPermissionMessage", () => {
     it("includes the status for every status value", () => {
         expect(remindersPermissionMessage("restricted")).toContain("restricted");
         expect(remindersPermissionMessage("notDetermined")).toContain("notDetermined");
+    });
+});
+
+describe("MacReminders.moveDueDate", () => {
+    const item: ReminderInfo = {
+        identifier: "REM-1",
+        title: "Call the supplier",
+        is_completed: false,
+        due_date: "2026-11-27T12:00:00.000Z",
+        priority: 1,
+        notes: "Todo: todo_abc",
+        url: "https://example.com/a",
+        list_identifier: "LIST-1",
+        list_title: "Fixture list",
+        has_alarms: false,
+        alarms: [],
+        is_flagged: false,
+    };
+    const other: ReminderInfo = { ...item, identifier: "REM-2", title: "another" };
+    const dueDate = new Date("2026-12-05T12:00:00.000Z");
+
+    it("saves the item with the new due date and every other field as the item has it now", async () => {
+        const list = spyOn(MacReminders, "listReminders").mockResolvedValue([other, item]);
+        const save = spyOn(MacReminders, "updateReminder").mockResolvedValue(undefined);
+
+        try {
+            await MacReminders.moveDueDate({ reminderId: "REM-1", dueDate });
+
+            expect(list.mock.calls[0][1]).toMatchObject({ includeCompleted: true });
+            expect(save).toHaveBeenCalledTimes(1);
+            expect(save.mock.calls[0][0]).toMatchObject({
+                reminderId: "REM-1",
+                listIdentifier: "LIST-1",
+                title: "Call the supplier",
+                notes: "Todo: todo_abc",
+                dueDate,
+                priority: 1,
+                url: "https://example.com/a",
+                completed: false,
+            });
+        } finally {
+            list.mockRestore();
+            save.mockRestore();
+        }
+    });
+
+    it("keeps a completed item completed", async () => {
+        const list = spyOn(MacReminders, "listReminders").mockResolvedValue([{ ...item, is_completed: true }]);
+        const save = spyOn(MacReminders, "updateReminder").mockResolvedValue(undefined);
+
+        try {
+            await MacReminders.moveDueDate({ reminderId: "REM-1", dueDate });
+
+            expect(save.mock.calls[0][0].completed).toBe(true);
+        } finally {
+            list.mockRestore();
+            save.mockRestore();
+        }
+    });
+
+    it("refuses an item that is not there, and saves nothing", async () => {
+        const list = spyOn(MacReminders, "listReminders").mockResolvedValue([other]);
+        const save = spyOn(MacReminders, "updateReminder").mockResolvedValue(undefined);
+
+        try {
+            await expect(MacReminders.moveDueDate({ reminderId: "REM-1", dueDate })).rejects.toThrow(
+                "Reminder not found: REM-1"
+            );
+            expect(save).not.toHaveBeenCalled();
+        } finally {
+            list.mockRestore();
+            save.mockRestore();
+        }
     });
 });

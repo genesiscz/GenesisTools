@@ -5,6 +5,7 @@ import {
     type CalendarAuthClient,
     CalendarPermissionError,
     DEFAULT_EVENT_WINDOW_DAYS,
+    eventDatesAfterUpdate,
     eventRange,
     fetchCalendarSources,
     isPlaceholderCalendarList,
@@ -210,5 +211,39 @@ describe("eventRange", () => {
 
         expect(eventRange({ from }, now).to).toEqual(new Date("2026-12-25T00:00:00.000Z"));
         expect(eventRange({ from, to }, now)).toEqual({ from, to });
+    });
+});
+
+describe("eventDatesAfterUpdate", () => {
+    const existing = { start_date: "2026-11-27T12:00:00.000Z", end_date: "2026-11-27T12:30:00.000Z" };
+    const moved = new Date("2026-12-05T12:00:00.000Z");
+
+    it("moves the end with the start when asked to keep the length", () => {
+        expect(eventDatesAfterUpdate(existing, { startDate: moved, keepDuration: true })).toEqual({
+            startDate: moved,
+            endDate: new Date("2026-12-05T12:30:00.000Z"),
+        });
+    });
+
+    it("negative control: without the option the end stays, and a start after it is left for the caller to refuse", () => {
+        const dates = eventDatesAfterUpdate(existing, { startDate: moved });
+
+        expect(dates.endDate).toEqual(new Date(existing.end_date));
+        expect(dates.endDate.getTime()).toBeLessThan(dates.startDate.getTime());
+    });
+
+    it("keeps a given end even when asked to keep the length", () => {
+        const endDate = new Date("2026-12-05T14:00:00.000Z");
+
+        expect(eventDatesAfterUpdate(existing, { startDate: moved, endDate, keepDuration: true }).endDate).toEqual(
+            endDate
+        );
+    });
+
+    it("changes nothing when it gets no dates", () => {
+        expect(eventDatesAfterUpdate(existing, {})).toEqual({
+            startDate: new Date(existing.start_date),
+            endDate: new Date(existing.end_date),
+        });
     });
 });

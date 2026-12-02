@@ -7,8 +7,9 @@ import {
     resolveProjectRoot,
     storeForProject,
 } from "@app/todo/lib/project";
-import { alertsForStart, parseReminderTime } from "@app/todo/lib/reminders";
+import { alertsForStart, parseReminderTime, startBefore } from "@app/todo/lib/reminders";
 import { buildSyncReport, type SyncReport, type SyncTarget, syncTodoAndPair } from "@app/todo/lib/sync";
+import { moveSyncedItems } from "@app/todo/lib/synced-items";
 import type { OutputFormat, Todo, TodoPriority, TodoReminder } from "@app/todo/lib/types";
 import { isInteractive, parseVariadic } from "@genesiscz/utils/cli";
 import { out } from "@genesiscz/utils/logger";
@@ -37,7 +38,10 @@ export function createEditCommand(): Command {
         .option("--add-tag <tags>", "Add tags (comma-separated)")
         .option("--remove-tag <tags>", "Remove tags (comma-separated)")
         .option("--add-reminder <time>", "Add an alert on the event", collect, [])
-        .option("--at <datetime>", "Set the event START time for calendar sync")
+        .option(
+            "--at <datetime>",
+            "Set the event START time for calendar sync; a todo already synced has its Calendar event and Reminders item moved to it"
+        )
         .option("--add-link <link>", "Add a link", collect, [])
         .option("--session-id <id>", "Set session ID, or 'current' for this agent session")
         .option("--project <path>", PROJECT_OPTION_DESCRIPTION)
@@ -124,7 +128,7 @@ export function createEditCommand(): Command {
                 if (scalars.at !== undefined) {
                     patch.reminders = alertsForStart({
                         reminders: patch.reminders ?? current.reminders,
-                        previousAt: current.at,
+                        previousAt: startBefore(current),
                         at: scalars.at,
                     });
                 }
@@ -135,19 +139,25 @@ export function createEditCommand(): Command {
 
                 return patch;
             });
-            let report: SyncReport | undefined;
+            const reports: SyncReport[] = [];
+
+            if (scalars.at !== undefined) {
+                // The record is written, so a failure here leaves the platform items on the old time and says so;
+                // repeating the same `edit --at` sets them again.
+                reports.push(buildSyncReport(await moveSyncedItems({ store, todo }), todo.id));
+            }
 
             if (opts.syncTo) {
                 const target = opts.syncTo as SyncTarget;
                 const result = await syncTodoAndPair({ store, todo, target, calendarName: opts.calendar });
-                report = buildSyncReport(result, todo.id);
+                reports.push(buildSyncReport(result, todo.id));
                 todo = (await store.get(todo.id)) ?? todo;
             }
 
             const format = resolveFormat(opts.format);
             out.println(formatTodo(todo, format, { colors: opts.colors }));
 
-            if (report) {
+            for (const report of reports) {
                 // The record printed above already carries `syncId`, so repeating it
                 // as a SYNC_OK line would leave `-f json` stdout unparseable — which
                 // is exactly what this tool promises it stays.
