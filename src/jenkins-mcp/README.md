@@ -279,12 +279,9 @@ arguments win. `buildNumber` is a string (`"42"` or `"lastBuild"`).
 - `get_queue`: the build queue, with the reason each item waits. `limit`.
 - `get_job_config`: selected fields of the job's `api/json` (SCM, triggers, upstream and downstream jobs, the last
   builds). It does not read `config.xml`.
-- `trigger_build`: POSTs `build`, or `buildWithParameters` when `parameters` (an object) is given.
-- `stop_build`: POSTs `<build>/stop`. `buildNumber` is required.
-
-`trigger_build` and `stop_build` do not check the answer of Jenkins: any status below 500 reports success. When you
-need proof that a build was queued, use `tools jenkins triggers` or `tools jenkins rebuild`, which wait for the build
-number.
+- `trigger_build` and `stop_build`: `tools jenkins-mcp` runs the same server as `tools jenkins mcp`; what these two
+  tools send and return (they check the answer of Jenkins and fail on a refusal) is in
+  [the jenkins README](../jenkins/README.md#mcp-server).
 
 ### Waiting for a build
 
