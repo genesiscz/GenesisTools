@@ -542,10 +542,16 @@ it("counts configured message groups beyond the visible rows while showing uncou
 describe("the read messages and answers of the Items list", () => {
     async function snapshotWith(
         hours?: number,
-        extraRead: RecentlyReadEntry[] = []
-    ): Promise<{ since: number[]; snapshot: Awaited<ReturnType<typeof widgetSnapshot>> }> {
+        extraRead: RecentlyReadEntry[] = [],
+        hidden?: "answer" | "message"
+    ): Promise<{
+        since: number[];
+        enabled: { answer: boolean; message: boolean }[];
+        snapshot: Awaited<ReturnType<typeof widgetSnapshot>>;
+    }> {
         const root = await mkdtemp(join(tmpdir(), "widget-read-items-"));
         const since: number[] = [];
+        const enabled: { answer: boolean; message: boolean }[] = [];
 
         try {
             if (hours !== undefined) {
@@ -556,15 +562,25 @@ describe("the read messages and answers of the Items list", () => {
 
             const sources: WidgetSources = {
                 ...everyKindSources,
-                recentlyRead: (from) => {
+                ...(hidden
+                    ? {
+                          inboxKinds: async () => ({
+                              ...DEFAULT_INBOX_KINDS,
+                              [hidden]: { ...DEFAULT_INBOX_KINDS[hidden], show: false },
+                          }),
+                      }
+                    : {}),
+                recentlyRead: (from, kinds) => {
                     since.push(from);
+                    enabled.push(kinds);
                     return [
                         ...(everyKindSources.recentlyRead?.(from, { answer: true, message: true }) ?? []),
                         ...extraRead,
                     ];
                 },
             };
-            return { since, snapshot: await widgetSnapshot({ root, sources, now: NOW }) };
+            const snapshot = await widgetSnapshot({ root, sources, now: NOW });
+            return { since, enabled, snapshot };
         } finally {
             await rm(root, { recursive: true, force: true });
         }
@@ -624,6 +640,12 @@ describe("the read messages and answers of the Items list", () => {
         const hour = await snapshotWith(1);
         expect(hour.since).toEqual([NOW - 3_600_000]);
         expect(hour.snapshot.notifications?.recentlyRead.map((item) => item.sourceId)).toEqual(["qa_message_fixture"]);
+    });
+
+    it("ask the read query only for the kinds the inbox shows", async () => {
+        expect((await snapshotWith(24)).enabled).toEqual([{ answer: true, message: true }]);
+        expect((await snapshotWith(24, [], "answer")).enabled).toEqual([{ answer: false, message: true }]);
+        expect((await snapshotWith(24, [], "message")).enabled).toEqual([{ answer: true, message: false }]);
     });
 });
 
