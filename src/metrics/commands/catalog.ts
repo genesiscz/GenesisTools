@@ -119,7 +119,7 @@ async function list(flags: JsonFlag): Promise<void> {
 
     if (backlog > 0 && state.source !== "service") {
         out.printlnErr(
-            `The store lacks ${(backlog / 1_048_576).toFixed(1)} MB of events that wait in the spool: the counts above are old. Any \`tools metrics query\` takes them in first.`
+            `The store lacks ${(backlog / 1_048_576).toFixed(1)} MB of events that wait in the spool: the counts above are old. A \`tools metrics query\` takes in up to 16 MB of them first and the service drains the rest in the background, so a large backlog can still be missing right after it.`
         );
     }
 }
