@@ -941,8 +941,8 @@ public struct WidgetInboxSummary: Codable, Equatable, Sendable {
     public var answeredElsewhere: [WidgetInboxItem]? = nil
     /// Uncapped pending decision IDs; absent from older hubs. Only complete snapshots are authoritative.
     public var pendingDecisionIDs: [String]? = nil
-    /// The answers and messages already read in the last `previewReadHours` hours, newest first, each with
-    /// `read` set: the Items list draws them dimmed below the unread entries. Nil from an older hub.
+    /// The answers and messages already read in the last `previewReadHours` hours, newest first, at most 50 (the hub's
+    /// `RECENTLY_READ_MAX`), each with `read` set: the Items list draws them dimmed below the unread entries. Nil from an older hub.
     public var recentlyRead: [WidgetInboxItem]? = nil
     public var profile: Profile?
     public static let empty = WidgetInboxSummary(unread: 0, needsAnswer: 0, complete: false, truncated: false, sessions: [])

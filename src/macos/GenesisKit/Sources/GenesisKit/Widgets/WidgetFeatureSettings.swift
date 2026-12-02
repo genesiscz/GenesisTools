@@ -788,7 +788,7 @@ private struct WidgetSessionSettings: View {
                     model.writePreferences { $0.previewView = view }
                 }))
             if prefs.previewView == "items" {
-                NativeSettingsRow("Read items", detail: "Messages and answers you already read stay in the list, grey and below the unread ones, for this long. They never count as unread.") {
+                NativeSettingsRow("Read items", detail: "Messages and answers you already read stay in the list, grey and below the unread ones, for this long: the 50 newest at most. They never count as unread.") {
                     Picker("Read items", selection: Binding(get: { prefs.previewReadHours }, set: { hours in
                         model.writePreferences { $0.previewReadHours = hours }
                     })) {
