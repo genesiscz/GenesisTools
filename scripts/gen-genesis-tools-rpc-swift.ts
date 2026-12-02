@@ -38,6 +38,18 @@ const title = (text: string): string =>
         .join("");
 const quoted = (text: string): string => SafeJSON.stringify(text);
 const optional = (type: string): string => (type.endsWith("?") ? type : `${type}?`);
+/**
+ * A Swift identifier for a wire key. Backticks make a reserved word legal, never a hyphen, so a key such as
+ * "git-state" becomes `gitState`, and its CodingKeys case keeps the wire name as its raw value.
+ */
+export function swiftFieldName(key: string): string {
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+        return key;
+    }
+    const [head = "", ...rest] = key.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+    const name = `${head.charAt(0).toLowerCase()}${head.slice(1)}${rest.map((s) => s.charAt(0).toUpperCase() + s.slice(1)).join("")}`;
+    return /^[0-9]/.test(name) || name === "" ? `_${name}` : name;
+}
 /** A client's wait for one action call in seconds: past the service's own bound, so the service always answers first. */
 const clientSeconds = (budgetMs?: number): number => serviceActionClientTimeoutMs(budgetMs) / 1000;
 function schemaOf(schema: z.ZodType): WireSchema {
@@ -104,17 +116,22 @@ export function renderSwiftSchema(schema: WireSchema, name: string, declarations
             }
             const fields = Object.entries(schema.properties ?? {}).map(([key, value]) => ({
                 key,
+                name: swiftFieldName(key),
                 required: (schema.required ?? []).includes(key),
                 type: (schema.required ?? []).includes(key)
                     ? renderSwiftSchema(value, `${name}${title(key)}`, declarations, owner)
                     : optional(renderSwiftSchema(value, `${name}${title(key)}`, declarations, owner)),
             }));
+            const clash = fields.find((f, i) => fields.findIndex((g) => g.name === f.name) !== i);
+            if (clash) {
+                throw new Error(`${owner}: two keys of ${name} map to the Swift name ${clash.name}`);
+            }
             const coding =
                 fields.length === 0
                     ? ""
-                    : `\n    private enum CodingKeys: String, CodingKey { ${fields.map((f) => `case \`${f.key}\``).join("; ")} }\n    public init(from decoder: Decoder) throws {\n        let box = try decoder.container(keyedBy: CodingKeys.self)\n${fields.map((f) => `        self.\`${f.key}\` = try box.${f.required ? `decode(${f.type}.self` : `decodeIfPresent(${f.type.slice(0, -1)}.self`}, forKey: .\`${f.key}\`)`).join("\n")}\n    }\n    public func encode(to encoder: Encoder) throws {\n        var box = encoder.container(keyedBy: CodingKeys.self)\n${fields.map((f) => `        try box.${f.required ? "encode" : "encodeIfPresent"}(\`${f.key}\`, forKey: .\`${f.key}\`)`).join("\n")}\n    }`;
+                    : `\n    private enum CodingKeys: String, CodingKey { ${fields.map((f) => (f.name === f.key ? `case \`${f.name}\`` : `case \`${f.name}\` = ${quoted(f.key)}`)).join("; ")} }\n    public init(from decoder: Decoder) throws {\n        let box = try decoder.container(keyedBy: CodingKeys.self)\n${fields.map((f) => `        self.\`${f.name}\` = try box.${f.required ? `decode(${f.type}.self` : `decodeIfPresent(${f.type.slice(0, -1)}.self`}, forKey: .\`${f.name}\`)`).join("\n")}\n    }\n    public func encode(to encoder: Encoder) throws {\n        var box = encoder.container(keyedBy: CodingKeys.self)\n${fields.map((f) => `        try box.${f.required ? "encode" : "encodeIfPresent"}(\`${f.name}\`, forKey: .\`${f.name}\`)`).join("\n")}\n    }`;
             declarations.push(
-                `public struct ${name}: Codable, Sendable {\n${fields.map((f) => `    public var \`${f.key}\`: ${f.type}`).join("\n")}\n    public init(${fields.map((f) => `\`${f.key}\`: ${f.type}${f.type.endsWith("?") ? " = nil" : ""}`).join(", ")}) {\n${fields.map((f) => `        self.\`${f.key}\` = \`${f.key}\``).join("\n")}\n    }${coding}\n}`
+                `public struct ${name}: Codable, Sendable {\n${fields.map((f) => `    public var \`${f.name}\`: ${f.type}`).join("\n")}\n    public init(${fields.map((f) => `\`${f.name}\`: ${f.type}${f.type.endsWith("?") ? " = nil" : ""}`).join(", ")}) {\n${fields.map((f) => `        self.\`${f.name}\` = \`${f.name}\``).join("\n")}\n    }${coding}\n}`
             );
             return name;
         }

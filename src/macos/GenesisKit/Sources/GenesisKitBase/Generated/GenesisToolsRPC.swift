@@ -24392,39 +24392,39 @@ public enum WorktreeWatchersResultItemDriver: String, Codable, Sendable {
 }
 
 public struct WorktreeWatchersResultItemCountersReseeds: Codable, Sendable {
-    public var `git-state`: Double
-    public var `ignore-rules`: Double
-    public var `too-many-paths`: Double
-    public var `fresh-instance`: Double
+    public var `gitState`: Double
+    public var `ignoreRules`: Double
+    public var `tooManyPaths`: Double
+    public var `freshInstance`: Double
     public var `recrawl`: Double
     public var `overflow`: Double
     public var `drift`: Double
-    public init(`git-state`: Double, `ignore-rules`: Double, `too-many-paths`: Double, `fresh-instance`: Double, `recrawl`: Double, `overflow`: Double, `drift`: Double) {
-        self.`git-state` = `git-state`
-        self.`ignore-rules` = `ignore-rules`
-        self.`too-many-paths` = `too-many-paths`
-        self.`fresh-instance` = `fresh-instance`
+    public init(`gitState`: Double, `ignoreRules`: Double, `tooManyPaths`: Double, `freshInstance`: Double, `recrawl`: Double, `overflow`: Double, `drift`: Double) {
+        self.`gitState` = `gitState`
+        self.`ignoreRules` = `ignoreRules`
+        self.`tooManyPaths` = `tooManyPaths`
+        self.`freshInstance` = `freshInstance`
         self.`recrawl` = `recrawl`
         self.`overflow` = `overflow`
         self.`drift` = `drift`
     }
-    private enum CodingKeys: String, CodingKey { case `git-state`; case `ignore-rules`; case `too-many-paths`; case `fresh-instance`; case `recrawl`; case `overflow`; case `drift` }
+    private enum CodingKeys: String, CodingKey { case `gitState` = "git-state"; case `ignoreRules` = "ignore-rules"; case `tooManyPaths` = "too-many-paths"; case `freshInstance` = "fresh-instance"; case `recrawl`; case `overflow`; case `drift` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.`git-state` = try box.decode(Double.self, forKey: .`git-state`)
-        self.`ignore-rules` = try box.decode(Double.self, forKey: .`ignore-rules`)
-        self.`too-many-paths` = try box.decode(Double.self, forKey: .`too-many-paths`)
-        self.`fresh-instance` = try box.decode(Double.self, forKey: .`fresh-instance`)
+        self.`gitState` = try box.decode(Double.self, forKey: .`gitState`)
+        self.`ignoreRules` = try box.decode(Double.self, forKey: .`ignoreRules`)
+        self.`tooManyPaths` = try box.decode(Double.self, forKey: .`tooManyPaths`)
+        self.`freshInstance` = try box.decode(Double.self, forKey: .`freshInstance`)
         self.`recrawl` = try box.decode(Double.self, forKey: .`recrawl`)
         self.`overflow` = try box.decode(Double.self, forKey: .`overflow`)
         self.`drift` = try box.decode(Double.self, forKey: .`drift`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
-        try box.encode(`git-state`, forKey: .`git-state`)
-        try box.encode(`ignore-rules`, forKey: .`ignore-rules`)
-        try box.encode(`too-many-paths`, forKey: .`too-many-paths`)
-        try box.encode(`fresh-instance`, forKey: .`fresh-instance`)
+        try box.encode(`gitState`, forKey: .`gitState`)
+        try box.encode(`ignoreRules`, forKey: .`ignoreRules`)
+        try box.encode(`tooManyPaths`, forKey: .`tooManyPaths`)
+        try box.encode(`freshInstance`, forKey: .`freshInstance`)
         try box.encode(`recrawl`, forKey: .`recrawl`)
         try box.encode(`overflow`, forKey: .`overflow`)
         try box.encode(`drift`, forKey: .`drift`)
