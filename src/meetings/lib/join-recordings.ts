@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -523,6 +523,43 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
     });
 }
 
+/**
+ * Puts each record's folder back as it was before the join wrote anything. What the failed join left is kept under
+ * `failed/` in the backup, so nothing is lost either way.
+ */
+function restoreFromBackup({
+    store,
+    ids,
+    backup,
+    written,
+}: {
+    store: MeetingStore;
+    ids: string[];
+    backup: string;
+    /** Files the join wrote before the clone (the joined sound): they leave the restored folder too. */
+    written: string[];
+}): void {
+    mkdirSync(join(backup, "failed"), { recursive: true, mode: 0o700 });
+
+    for (const id of ids) {
+        const folder = store.folder(id);
+
+        if (existsSync(folder)) {
+            renameSync(folder, join(backup, "failed", id));
+        }
+
+        cloneTree(join(backup, "before", id), folder);
+    }
+
+    for (const path of written) {
+        if (existsSync(path)) {
+            renameSync(path, join(backup, "failed", basename(path)));
+        }
+    }
+
+    log.warn({ parts: ids, backup }, "join: failed after moving files; both folders were put back from the backup");
+}
+
 async function joinLocked({
     request,
     records,
@@ -711,192 +748,217 @@ async function joinLocked({
     const keptFolder = store.folder(kept.record.id);
     const laterFolder = store.folder(later.record.id);
 
-    // Frames and their rows are wall-time: the later recording's join the kept folder, as `merge` moves them.
-    if (existsSync(join(laterFolder, "frames"))) {
-        mkdirSync(join(keptFolder, "frames"), { recursive: true });
+    // From the first move to the record's update, a failure puts both folders back from the clones above: the later
+    // meeting must not be left half moved, with a tombstone and no record that holds it.
+    const joined = await (async () => {
+        try {
+            // Frames and their rows are wall-time: the later recording's join the kept folder, as `merge` moves them.
+            if (existsSync(join(laterFolder, "frames"))) {
+                mkdirSync(join(keptFolder, "frames"), { recursive: true });
 
-        for (const name of readdirSync(join(laterFolder, "frames"))) {
-            renameSync(join(laterFolder, "frames", name), join(keptFolder, "frames", name));
-        }
-    }
-
-    const movedFolder = join(backup, "moved", later.record.id);
-    mkdirSync(movedFolder, { mode: 0o700 });
-
-    for (const name of ["frames.jsonl", "ocr.jsonl"]) {
-        mergeRows(join(keptFolder, name), {
-            into: readRows(join(keptFolder, name)),
-            from: readRows(join(laterFolder, name)),
-        });
-    }
-
-    for (const part of loaded) {
-        const derived = join(backup, "derived", part.record.id);
-        mkdirSync(derived, { mode: 0o700 });
-
-        for (const name of DERIVED_FILES) {
-            const path = join(store.folder(part.record.id), name);
-
-            if (existsSync(path)) {
-                renameSync(path, join(derived, name));
-            }
-        }
-    }
-
-    for (const name of ITEM_LOGS) {
-        const byPart = moved.map((one) => one.logs[name]);
-        const laterPath = join(laterFolder, name);
-
-        if (existsSync(laterPath)) {
-            renameSync(laterPath, join(movedFolder, name));
-        }
-
-        if (byPart.some((lines) => lines.length > 0)) {
-            writeNdjson(join(keptFolder, name), byPart);
-        }
-    }
-
-    // What is left of the later record that is not its sound or caches leaves its folder; the folder stays a part folder.
-    for (const name of readdirSync(laterFolder)) {
-        if (!PART_KEEPS.has(name) && !isClaimFile(name) && name !== "frames") {
-            renameSync(join(laterFolder, name), join(movedFolder, name));
-        }
-    }
-
-    if (existsSync(join(laterFolder, "frames")) && readdirSync(join(laterFolder, "frames")).length === 0) {
-        renameSync(join(laterFolder, "frames"), join(movedFolder, "frames"));
-    }
-
-    writeFileSync(
-        join(laterFolder, JOIN_PART_FILE),
-        `${SafeJSON.stringify({ joinedInto: kept.record.id, at: at.toISOString(), backup }, null, 2)}\n`,
-        { mode: 0o600 }
-    );
-    const soundMoved = applyJoinSound(sound, {
-        backup,
-        keptId: kept.record.id,
-        ...(joinedFile ? { joined: joinedFile } : {}),
-    });
-    const joinedParts = withMovedRecordings(parts, soundMoved.moved);
-    const movedOf = (part: LoadedPart) => moved.find((one) => one.part === part)!;
-    const laterMove = moves.get(later)!;
-    const keptMove = moves.get(kept)!;
-    const history = later.record.history.map((entry) => ({ ...entry, change: `[${later.record.id}] ${entry.change}` }));
-    const joined = await update(
-        kept.record.id,
-        {
-            command: "join",
-            change: `joined ${later.record.id} at ${formatClock(offsets[1]! / 1000)}: ${later.lines} lines, ${later.record.items.length} items; backup ${backup}`,
-        },
-        (current) => {
-            current.version = JOINED_RECORD_VERSION;
-            current.join = { version: JOIN_SOUND_MERGED, at: at.toISOString(), backup, parts: joinedParts };
-
-            if (soundMoved.audio && sound.sourceId) {
-                current.audio = { sources: { ...current.audio?.sources, [sound.sourceId]: soundMoved.audio } };
-            }
-            const end = [current.end, later.record.end]
-                .filter((one): one is string => Boolean(one))
-                .sort()
-                .at(-1);
-
-            if (end) {
-                current.end = end;
-            }
-
-            if (
-                GENERATED_TITLE.test(current.title) &&
-                later.record.title.trim() &&
-                !GENERATED_TITLE.test(later.record.title)
-            ) {
-                current.title = later.record.title;
-            }
-
-            current.project ??= later.record.project;
-            current.labels = [...new Set([...current.labels, ...later.record.labels])];
-            current.calendar ??= later.record.calendar;
-            current.platform ??= later.record.platform;
-            const itemsOf = (part: LoadedPart) => movedOf(part).items as MeetingItem[];
-            current.items = [...itemsOf(keepsIds), ...itemsOf(renumbered)];
-            const assignments = [
-                ...movedValue(kept.record.speakers.assignments ?? [], keptMove),
-                ...movedValue(later.record.speakers.assignments ?? [], laterMove),
-            ];
-            current.speakers = {
-                labels: { ...relabeledNames(later.record.speakers.labels, relabel), ...kept.record.speakers.labels },
-                ...(assignments.length > 0 ? { assignments } : {}),
-            };
-
-            for (const person of movedValue(later.record.participants, laterMove)) {
-                const known = current.participants.find((existing) => nameKey(existing.name) === nameKey(person.name));
-
-                if (!known) {
-                    current.participants.push(person);
-                    continue;
-                }
-
-                known.from = [...new Set([...known.from, ...person.from])];
-                known.self ||= person.self;
-
-                if (person.stays?.length) {
-                    known.stays = [...(known.stays ?? []), ...person.stays];
+                for (const name of readdirSync(join(laterFolder, "frames"))) {
+                    renameSync(join(laterFolder, "frames", name), join(keptFolder, "frames", name));
                 }
             }
 
-            for (const context of later.record.context) {
-                current.context.push({ ...context, id: nextId("c", current.context) });
+            const movedFolder = join(backup, "moved", later.record.id);
+            mkdirSync(movedFolder, { mode: 0o700 });
+
+            for (const name of ["frames.jsonl", "ocr.jsonl"]) {
+                mergeRows(join(keptFolder, name), {
+                    into: readRows(join(keptFolder, name)),
+                    from: readRows(join(laterFolder, name)),
+                });
             }
 
-            const dictionary = mergedDictionary(current.dictionary, later.record.dictionary);
+            for (const part of loaded) {
+                const derived = join(backup, "derived", part.record.id);
+                mkdirSync(derived, { mode: 0o700 });
 
-            if (dictionary) {
-                current.dictionary = dictionary;
+                for (const name of DERIVED_FILES) {
+                    const path = join(store.folder(part.record.id), name);
+
+                    if (existsSync(path)) {
+                        renameSync(path, join(derived, name));
+                    }
+                }
             }
 
-            if (seats) {
-                current.seats = seats;
-            } else {
-                current.seats = undefined;
+            for (const name of ITEM_LOGS) {
+                const byPart = moved.map((one) => one.logs[name]);
+                const laterPath = join(laterFolder, name);
+
+                if (existsSync(laterPath)) {
+                    renameSync(laterPath, join(movedFolder, name));
+                }
+
+                if (byPart.some((lines) => lines.length > 0)) {
+                    writeNdjson(join(keptFolder, name), byPart);
+                }
             }
 
-            const indicator = [
-                ...(current.evidence?.indicator ?? []),
-                ...movedValue(later.record.evidence?.indicator ?? [], laterMove),
-            ].sort((a, b) => a.tSec - b.tSec);
-
-            if (indicator.length > 0) {
-                current.evidence = { ...current.evidence, indicator };
+            // What is left of the later record that is not its sound or caches leaves its folder; the folder stays a part folder.
+            for (const name of readdirSync(laterFolder)) {
+                if (!PART_KEEPS.has(name) && !isClaimFile(name) && name !== "frames") {
+                    renameSync(join(laterFolder, name), join(movedFolder, name));
+                }
             }
 
-            if (later.record.attendance) {
-                const movedAttendance = movedValue(later.record.attendance, laterMove);
-                current.attendance = current.attendance
-                    ? { ...current.attendance, people: [...current.attendance.people, ...movedAttendance.people] }
-                    : movedAttendance;
-                current.sections = [...(current.sections ?? []), ...movedValue(later.record.sections ?? [], laterMove)];
+            if (existsSync(join(laterFolder, "frames")) && readdirSync(join(laterFolder, "frames")).length === 0) {
+                renameSync(join(laterFolder, "frames"), join(movedFolder, "frames"));
             }
 
-            const spotChecks = [
-                ...movedValue(kept.record.review?.listen?.spotChecks ?? [], keptMove),
-                ...movedValue(later.record.review?.listen?.spotChecks ?? [], laterMove),
-            ];
+            writeFileSync(
+                join(laterFolder, JOIN_PART_FILE),
+                `${SafeJSON.stringify({ joinedInto: kept.record.id, at: at.toISOString(), backup }, null, 2)}\n`,
+                { mode: 0o600 }
+            );
+            const soundMoved = applyJoinSound(sound, {
+                backup,
+                keptId: kept.record.id,
+                ...(joinedFile ? { joined: joinedFile } : {}),
+            });
+            const joinedParts = withMovedRecordings(parts, soundMoved.moved);
+            const movedOf = (part: LoadedPart) => moved.find((one) => one.part === part)!;
+            const laterMove = moves.get(later)!;
+            const keptMove = moves.get(kept)!;
+            const history = later.record.history.map((entry) => ({
+                ...entry,
+                change: `[${later.record.id}] ${entry.change}`,
+            }));
+            return await update(
+                kept.record.id,
+                {
+                    command: "join",
+                    change: `joined ${later.record.id} at ${formatClock(offsets[1]! / 1000)}: ${later.lines} lines, ${later.record.items.length} items; backup ${backup}`,
+                },
+                (current) => {
+                    current.version = JOINED_RECORD_VERSION;
+                    current.join = { version: JOIN_SOUND_MERGED, at: at.toISOString(), backup, parts: joinedParts };
 
-            if (spotChecks.length > 0) {
-                current.review = { ...current.review, listen: { ...current.review?.listen, spotChecks } };
-            }
+                    if (soundMoved.audio && sound.sourceId) {
+                        current.audio = { sources: { ...current.audio?.sources, [sound.sourceId]: soundMoved.audio } };
+                    }
+                    const end = [current.end, later.record.end]
+                        .filter((one): one is string => Boolean(one))
+                        .sort()
+                        .at(-1);
 
-            current.exports = [...(current.exports ?? []), ...(later.record.exports ?? [])];
+                    if (end) {
+                        current.end = end;
+                    }
 
-            if (current.exports.length === 0) {
-                current.exports = undefined;
-            }
+                    if (
+                        GENERATED_TITLE.test(current.title) &&
+                        later.record.title.trim() &&
+                        !GENERATED_TITLE.test(later.record.title)
+                    ) {
+                        current.title = later.record.title;
+                    }
 
-            current.recording = mergedRecording(current.recording, later.record.recording);
-            current.history = [...current.history, ...history].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-            // The kept record's journal, answers and comments were moved too when its ids were renumbered.
-            meetingRecordSchema.parse(current);
+                    current.project ??= later.record.project;
+                    current.labels = [...new Set([...current.labels, ...later.record.labels])];
+                    current.calendar ??= later.record.calendar;
+                    current.platform ??= later.record.platform;
+                    const itemsOf = (part: LoadedPart) => movedOf(part).items as MeetingItem[];
+                    current.items = [...itemsOf(keepsIds), ...itemsOf(renumbered)];
+                    const assignments = [
+                        ...movedValue(kept.record.speakers.assignments ?? [], keptMove),
+                        ...movedValue(later.record.speakers.assignments ?? [], laterMove),
+                    ];
+                    current.speakers = {
+                        labels: {
+                            ...relabeledNames(later.record.speakers.labels, relabel),
+                            ...kept.record.speakers.labels,
+                        },
+                        ...(assignments.length > 0 ? { assignments } : {}),
+                    };
+
+                    for (const person of movedValue(later.record.participants, laterMove)) {
+                        const known = current.participants.find(
+                            (existing) => nameKey(existing.name) === nameKey(person.name)
+                        );
+
+                        if (!known) {
+                            current.participants.push(person);
+                            continue;
+                        }
+
+                        known.from = [...new Set([...known.from, ...person.from])];
+                        known.self ||= person.self;
+
+                        if (person.stays?.length) {
+                            known.stays = [...(known.stays ?? []), ...person.stays];
+                        }
+                    }
+
+                    for (const context of later.record.context) {
+                        current.context.push({ ...context, id: nextId("c", current.context) });
+                    }
+
+                    const dictionary = mergedDictionary(current.dictionary, later.record.dictionary);
+
+                    if (dictionary) {
+                        current.dictionary = dictionary;
+                    }
+
+                    if (seats) {
+                        current.seats = seats;
+                    } else {
+                        current.seats = undefined;
+                    }
+
+                    const indicator = [
+                        ...(current.evidence?.indicator ?? []),
+                        ...movedValue(later.record.evidence?.indicator ?? [], laterMove),
+                    ].sort((a, b) => a.tSec - b.tSec);
+
+                    if (indicator.length > 0) {
+                        current.evidence = { ...current.evidence, indicator };
+                    }
+
+                    if (later.record.attendance) {
+                        const movedAttendance = movedValue(later.record.attendance, laterMove);
+                        current.attendance = current.attendance
+                            ? {
+                                  ...current.attendance,
+                                  people: [...current.attendance.people, ...movedAttendance.people],
+                              }
+                            : movedAttendance;
+                        current.sections = [
+                            ...(current.sections ?? []),
+                            ...movedValue(later.record.sections ?? [], laterMove),
+                        ];
+                    }
+
+                    const spotChecks = [
+                        ...movedValue(kept.record.review?.listen?.spotChecks ?? [], keptMove),
+                        ...movedValue(later.record.review?.listen?.spotChecks ?? [], laterMove),
+                    ];
+
+                    if (spotChecks.length > 0) {
+                        current.review = { ...current.review, listen: { ...current.review?.listen, spotChecks } };
+                    }
+
+                    current.exports = [...(current.exports ?? []), ...(later.record.exports ?? [])];
+
+                    if (current.exports.length === 0) {
+                        current.exports = undefined;
+                    }
+
+                    current.recording = mergedRecording(current.recording, later.record.recording);
+                    current.history = [...current.history, ...history].sort(
+                        (a, b) => Date.parse(a.at) - Date.parse(b.at)
+                    );
+                    // The kept record's journal, answers and comments were moved too when its ids were renumbered.
+                    meetingRecordSchema.parse(current);
+                }
+            );
+        } catch (err) {
+            restoreFromBackup({ store, ids: ids2, backup, written: joinedFile ? [joinedFile.path] : [] });
+            throw err;
         }
-    );
+    })();
 
     result.transcript = keepJoinedCopy({ folder: keptFolder, record: joined, reads });
 
