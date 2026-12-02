@@ -35,7 +35,7 @@ export interface Seller {
 }
 
 export interface RawListing {
-    /** The id inside its source: "227167155" (Bazos), "236378116" (Sbazar), "SONPS5PRO" (Datart). */
+    /** The id inside its source: "900000107" (Bazos), "236378116" (Sbazar), "SONPS5PRO" (Datart). */
     sourceId: string;
     url: string;
     title: string;

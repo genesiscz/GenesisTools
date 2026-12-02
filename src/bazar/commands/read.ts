@@ -331,7 +331,7 @@ export function registerReadCommands(program: Command): void {
 
     program
         .command("show <key>")
-        .description("Reader: one listing with its class, events and verdicts (key: bazos:227301544)")
+        .description("Reader: one listing with its class, events and verdicts (key: bazos:900000112)")
         .option("--profile [id]", "profile")
         .option("--json", "print JSON")
         .option("--db <path>", "database path")

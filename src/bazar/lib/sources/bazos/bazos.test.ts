@@ -45,6 +45,24 @@ function adsApi(input: {
 const read = (ctx: ReturnType<typeof testContext>, depth: "head" | "full", route = "api") =>
     runRead({ source: bazos, query: QUERY, options: undefined, route, depth }, ctx);
 
+describe("bazos fixtures", () => {
+    test("carry only invented ad ids, never the id of a real listing", async () => {
+        const files = ["ads-page.json", "bulk.json", "detail.json", "detail-deleted.json", "feed.xml"];
+        const ids = new Set<string>();
+
+        for (const name of files) {
+            const text = await Bun.file(new URL(name, FIXTURES)).text();
+
+            for (const m of text.matchAll(/inzerat\/(\d+)|"id": "(\d{6,})"|\/img\/\d+\/\d+\/(\d+)\./g)) {
+                ids.add(m[1] ?? m[2] ?? m[3] ?? "");
+            }
+        }
+
+        expect(ids.size).toBeGreaterThan(0);
+        expect([...ids].filter((id) => !id.startsWith("900000"))).toEqual([]);
+    });
+});
+
 describe("zoned dates", () => {
     test("a date with its own zone converts; one without a zone is null, never read in the machine's zone", () => {
         expect(zonedToPragueIso("Tue, 01 Dec 2026 01:28:54 +0100")).toBe("2026-12-01T01:28:54+01:00");
@@ -95,8 +113,8 @@ describe("bazos api route", () => {
         expect(ctx.urls[0]).toContain("sort=date");
 
         const byId = new Map(result.listings.map((listing) => [listing.sourceId, listing]));
-        const topped = byId.get("227108324");
-        const plain = byId.get("227168010");
+        const topped = byId.get("900000103");
+        const plain = byId.get("900000109");
 
         expect(topped).toMatchObject({ topped: true, postedAt: null, price: { kind: "exact", czk: 25_990 } });
         expect(plain).toMatchObject({
@@ -104,10 +122,10 @@ describe("bazos api route", () => {
             postedAt: "2026-11-30T22:59:18+01:00",
             price: { kind: "exact", czk: 900 },
         });
-        expect(plain?.url).toStartWith("https://pc.bazos.cz/inzerat/227168010/");
-        expect(byId.get("227159183")?.price).toEqual({ kind: "agreement" });
-        expect(byId.get("227164036")?.price).toEqual({ kind: "in_text" });
-        expect(byId.get("226857192")?.price).toEqual({ kind: "offer" });
+        expect(plain?.url).toStartWith("https://pc.bazos.cz/inzerat/900000109/");
+        expect(byId.get("900000105")?.price).toEqual({ kind: "agreement" });
+        expect(byId.get("900000106")?.price).toEqual({ kind: "in_text" });
+        expect(byId.get("900000101")?.price).toEqual({ kind: "offer" });
     });
 
     test("a full walk reads every page to x-total-count and is complete", async () => {
@@ -258,7 +276,7 @@ describe("bazos rss route", () => {
         expect(ctx.urls[0]).not.toContain("hledat");
         expect(result).toMatchObject({ status: "partial", complete: false });
         expect(result.listings[0]).toMatchObject({
-            sourceId: "227167309",
+            sourceId: "900000108",
             title: "Herní konzole Sony PlayStation 5 Pro nová",
             price: { kind: "exact", czk: 39_999 },
             descriptionComplete: false,
@@ -268,13 +286,13 @@ describe("bazos rss route", () => {
 
     test("a feed item whose link leaves bazos.cz is skipped, never stored as a listing url", async () => {
         const body = (await fixture("feed.xml")).replace(
-            "https://pc.bazos.cz/inzerat/227167309/",
-            "https://evil.example/inzerat/227167309/"
+            "https://pc.bazos.cz/inzerat/900000108/",
+            "https://evil.example/inzerat/900000108/"
         );
         const ctx = testContext({ source: "bazos", responder: () => ({ body }), now: NOW });
         const result = await read(ctx, "full", "rss");
 
-        expect(result.listings.map((listing) => listing.sourceId)).not.toContain("227167309");
+        expect(result.listings.map((listing) => listing.sourceId)).not.toContain("900000108");
         expect(result.coverage.skipped.feed_untrusted_url).toBe(1);
     });
 
@@ -308,15 +326,15 @@ describe("bazos probe", () => {
     };
 
     test("a present control id makes an absent id gone (absent_in_bulk) and a present one alive", async () => {
-        const { answers, urls } = await probe(["227167155", "1"], "226931817");
+        const { answers, urls } = await probe(["900000107", "1"], "900000102");
 
-        expect(answers[0]).toMatchObject({ sourceId: "227167155", state: "alive" });
+        expect(answers[0]).toMatchObject({ sourceId: "900000107", state: "alive" });
         expect(answers[1]).toEqual({ sourceId: "1", state: "gone", reason: "absent_in_bulk" });
-        expect(decodeURI(urls[0])).toContain("ad_id[]=227167155&ad_id[]=1&ad_id[]=226931817&limit=210");
+        expect(decodeURI(urls[0])).toContain("ad_id[]=900000107&ad_id[]=1&ad_id[]=900000102&limit=210");
     });
 
     test("a missing control id makes every answer unknown", async () => {
-        const { answers } = await probe(["227167155", "1"], "999");
+        const { answers } = await probe(["900000107", "1"], "999");
 
         expect(answers.map((answer) => answer.state)).toEqual(["unknown", "unknown"]);
     });
@@ -330,14 +348,14 @@ describe("bazos probe", () => {
 
         const body = SafeJSON.stringify([...rows, { id: "1", title: "no price" }]);
         const ctx = testContext({ source: "bazos", responder: () => ({ body }), now: NOW });
-        const answers = await bazos.probe({ ids: ["227167155", "1"], controlId: "226931817", options: undefined }, ctx);
+        const answers = await bazos.probe({ ids: ["900000107", "1"], controlId: "900000102", options: undefined }, ctx);
 
-        expect(answers[0]).toMatchObject({ sourceId: "227167155", state: "alive" });
+        expect(answers[0]).toMatchObject({ sourceId: "900000107", state: "alive" });
         expect(answers[1]).toMatchObject({ sourceId: "1", state: "unknown" });
     });
 
     test("without a control id, absence proves nothing", async () => {
-        const { answers } = await probe(["227167155", "1"], null);
+        const { answers } = await probe(["900000107", "1"], null);
 
         expect(answers.map((answer) => answer.state)).toEqual(["alive", "unknown"]);
     });
@@ -347,7 +365,7 @@ describe("bazos detail", () => {
     test("an active ad is alive with its full description and a hashed seller key; the name never stays", async () => {
         const body = await fixture("detail.json");
         const ctx = testContext({ source: "bazos", responder: () => ({ body }), now: NOW });
-        const answer = await bazos.detail({ id: "227167155", options: undefined }, ctx);
+        const answer = await bazos.detail({ id: "900000107", options: undefined }, ctx);
 
         if (answer.state !== "alive" || !answer.listing) {
             throw new Error(`expected alive, got ${answer.state}`);

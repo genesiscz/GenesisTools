@@ -8,7 +8,7 @@ import { removeDiacritics } from "@genesiscz/utils/string";
 
 type Params = SQLQueryBindings[];
 
-/** "bazos:227301544" */
+/** "bazos:900000112" */
 export type ListingKey = `${string}:${string}`;
 
 export function listingKey(row: Pick<ListingRow, "source" | "source_id">): ListingKey {

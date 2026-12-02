@@ -59,7 +59,7 @@ export function registerToolCommands(program: Command): void {
             }
 
             if (!parsed || !source) {
-                out.log.error(`"${key}" is not a listing key of a known source (bazos:227301544).`);
+                out.log.error(`"${key}" is not a listing key of a known source (bazos:900000112).`);
                 process.exitCode = 1;
                 return;
             }
