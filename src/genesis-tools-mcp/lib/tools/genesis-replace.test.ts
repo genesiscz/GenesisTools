@@ -213,7 +213,7 @@ describe("genesis_replace with a fake spawner", () => {
             [{ cwd: "repo", edits: EDITS }, "cwd must be an absolute path"],
             [{ edits: EDITS }, "cwd is required"],
             [{ cwd: join(CWD, "no-such-folder-for-genesis-replace"), edits: EDITS }, "does not exist"],
-            [{ cwd: CWD }, "pass exactly one of edits, spec, renameModule, editsFile or specFile"],
+            [{ cwd: CWD }, "pass exactly one of edits, spec, renameModule, editsFile, specFile or renameModuleFile"],
             [{ cwd: CWD, edits: EDITS, spec: "@@ a.ts" }, "(got edits and spec)"],
             [{ cwd: CWD, edits: [] }, "edits must be a non-empty array"],
             [{ cwd: CWD, edits: EDITS, dry: true }, 'unknown argument "dry"'],
@@ -303,6 +303,9 @@ describe("genesis_replace with a fake spawner", () => {
         expect(calls[0].argv.slice(2, 4)).toEqual(["--edits", "/tmp/retry/edits.json"]);
         expect(calls[0].stdin).toBeUndefined();
         expect(calls[1].argv.slice(2, 4)).toEqual(["--spec", "/tmp/retry/spec.frspec"]);
+        await handleGenesisReplace({ cwd: CWD, renameModuleFile: "/tmp/retry/rename-module.json" }, { spawn });
+        expect(calls[2].argv.slice(2, 4)).toEqual(["--rename-module", "/tmp/retry/rename-module.json"]);
+        expect(calls[2].stdin).toBeUndefined();
 
         const refused = detailOf(await handleGenesisReplace({ cwd: CWD, editsFile: "edits.json" }, { spawn }));
         expect(String(refused.error)).toContain("editsFile must be an absolute path");
@@ -312,7 +315,8 @@ describe("genesis_replace with a fake spawner", () => {
         const missSpawner = fakeSpawner({ exitCode: 1, stdout: SafeJSON.stringify(missed) });
         const miss = detailOf(await handleGenesisReplace({ cwd: CWD, edits: EDITS }, { spawn: missSpawner.spawn }));
         expect(String(miss.summary)).toContain("change that op in the variable");
-        expect(String(miss.summary)).toContain('{ cwd, editsFile: "/tmp/retry/edits.json" }');
+        expect(String(miss.summary)).toContain('{ editsFile: "/tmp/retry/edits.json" } in place of edits');
+        expect(String(miss.summary)).toContain("keeping cwd, dryRun");
     });
 });
 

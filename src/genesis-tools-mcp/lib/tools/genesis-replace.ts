@@ -43,7 +43,15 @@ const CHILD_NAME = "fable-replace CLI";
 const DIFF_LEVELS = ["none", "stat", "full"] as const;
 const VERIFY_CONTROLS = ["ts"] as const;
 const REGEX_FLAGS = /^[dgimsuvy]*$/;
-const REPLACE_DOORS = ["edits", "spec", "renameModule", "editsFile", "specFile"] as const;
+const REPLACE_DOORS = ["edits", "spec", "renameModule", "editsFile", "specFile", "renameModuleFile"] as const;
+/** Each file door and the CLI flag that reads its file. */
+const FILE_DOORS = { editsFile: "--edits", specFile: "--spec", renameModuleFile: "--rename-module" } as const;
+/** A saved retry input's CLI door: the file door that takes it back, and the input field it replaces. */
+const RETRY_DOORS: Record<string, { fileKey: keyof typeof FILE_DOORS; field: string }> = {
+    edits: { fileKey: "editsFile", field: "edits" },
+    spec: { fileKey: "specFile", field: "spec" },
+    "rename-module": { fileKey: "renameModuleFile", field: "renameModule" },
+};
 const REPLACE_KEYS = [...REPLACE_DOORS, "cwd", "dryRun", "diff", "verify", "verifyControl", "sessionId"];
 const FIND_KEYS = ["cwd", "pattern", "regex", "flags", "roots", "exts"];
 
@@ -109,25 +117,37 @@ export async function spawnCli(request: ReplaceChildRequest): Promise<ReplaceChi
     request.signal?.addEventListener("abort", onAbort, { once: true });
     const deadline = setTimeout(() => stop("deadline"), request.timeoutMs);
 
+    // stdout stops the child when it overflows; stderr keeps its END, where the last diagnostics (the verify error) are.
     const capture = async (stream: ReadableStream<Uint8Array>, maxBytes: number, stopOnOverflow: boolean) => {
         const reader = stream.getReader();
         const chunks: Uint8Array[] = [];
         let bytes = 0;
+        let cut = false;
         while (true) {
             const { done, value } = await reader.read();
             if (done) {
                 break;
             }
-            if (bytes + value.byteLength > maxBytes) {
-                if (stopOnOverflow) {
-                    stop("output-limit");
-                }
+            if (stopOnOverflow && bytes + value.byteLength > maxBytes) {
+                stop("output-limit");
                 continue;
             }
             chunks.push(value);
             bytes += value.byteLength;
+            while (bytes > maxBytes) {
+                cut = true;
+                const oldest = chunks[0];
+                if (bytes - oldest.byteLength >= maxBytes || chunks.length > 1) {
+                    chunks.shift();
+                    bytes -= oldest.byteLength;
+                } else {
+                    chunks[0] = oldest.subarray(bytes - maxBytes);
+                    bytes = maxBytes;
+                }
+            }
         }
-        return Buffer.concat(chunks).toString("utf8");
+        const text = Buffer.concat(chunks).toString("utf8");
+        return cut ? `[earlier stderr was cut; this is its end]\n${text}` : text;
     };
     try {
         const [stdout, stderr] = await Promise.all([
@@ -335,12 +355,12 @@ function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: 
     if (given.length !== 1) {
         const got = given.length > 0 ? ` (got ${given.join(" and ")})` : "";
         throw new Error(
-            `genesis_replace: pass exactly one of edits, spec, renameModule, editsFile or specFile${got}. Nothing was run.`
+            `genesis_replace: pass exactly one of edits, spec, renameModule, editsFile, specFile or renameModuleFile${got}. Nothing was run.`
         );
     }
 
     // A file door: the input lives in a file, such as the retry.file a failed run saved, so a retry sends a path.
-    const fileDoor = args.editsFile !== undefined ? "editsFile" : args.specFile !== undefined ? "specFile" : undefined;
+    const fileDoor = (Object.keys(FILE_DOORS) as (keyof typeof FILE_DOORS)[]).find((door) => args[door] !== undefined);
     if (fileDoor !== undefined) {
         const file = args[fileDoor];
         if (typeof file !== "string" || !isAbsolute(file)) {
@@ -349,7 +369,7 @@ function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: 
             );
         }
 
-        return { flags: [fileDoor === "editsFile" ? "--edits" : "--spec", file] };
+        return { flags: [FILE_DOORS[fileDoor], file] };
     }
 
     if (args.edits !== undefined) {
@@ -530,12 +550,13 @@ function failureSummary(report: Record<string, unknown>, stderr: string[]): stri
 
     if (isJsonObject(report.retry) && typeof report.retry.file === "string") {
         const file = report.retry.file;
-        const key = report.retry.door === "spec" ? "specFile" : report.retry.door === "edits" ? "editsFile" : undefined;
+        const door = typeof report.retry.door === "string" ? RETRY_DOORS[report.retry.door] : undefined;
         lines.push("Next: fix only the failed op and send the same call again. Do not retype the whole batch.");
         lines.push("In a REPL: change that op in the variable that holds your edits, and pass the same variable.");
-        if (key !== undefined) {
+        if (door !== undefined) {
+            // The retry keeps every other argument: dropping dryRun would turn a preview into a real write.
             lines.push(
-                `Without a REPL: the input is saved 1:1 at ${file}. Edit only that op there, then call with { cwd, ${key}: "${file}" }.`
+                `Without a REPL: the input is saved 1:1 at ${file}. Edit only that op there, then send the same call with { ${door.fileKey}: "${file}" } in place of ${door.field}, keeping cwd, dryRun, diff, verify, verifyControl and sessionId as they were.`
             );
         }
     }
@@ -696,8 +717,9 @@ export const GENESIS_REPLACE_DESCRIPTION =
     'is { "kind": "rewrite", "content": "…", "expectSha256": "<sha256>" }: dry-run it without expectSha256, then send ' +
     "that report's sha256Before for the file as expectSha256, because a real run without it is refused), spec " +
     "(FRSPEC text, the heredoc format of the fable-replace skill), or renameModule ({ file, symbol, to, roots } " +
-    "renames a type or function, its file and every import of it, staged as a git rename), or editsFile / " +
-    "specFile (an absolute path to a file that holds that input). Every op must match " +
+    "renames a type or function and its file, staged as a git rename, and rewrites the imports in the files under " +
+    "roots; a file that declares its own symbol of that name is skipped unless includeShadowed), or editsFile / " +
+    "specFile / renameModuleFile (an absolute path to a file that holds that input). Every op must match " +
     "exactly as declared; the batch is all-or-nothing, with a backup in the session's scratch folder. dryRun: true " +
     'previews and writes nothing. diff: "none" | "stat" | "full", default "stat" on a dry run and a real run alike: ' +
     "full adds each changed file's diff text, and every changed file carries diffStat at any level (a FileEdit's " +
@@ -744,6 +766,11 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
             type: "string",
             description: "absolute path of a file that holds the FRSPEC text, e.g. the retry.file a failed run saved",
         },
+        renameModuleFile: {
+            type: "string",
+            description:
+                "absolute path of a file that holds the renameModule JSON, e.g. the retry.file a failed run saved",
+        },
         renameModule: {
             type: "object",
             properties: {
@@ -754,7 +781,9 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
                 includeShadowed: { type: "boolean", description: "also rewrite files that declare their own symbol" },
             },
             required: ["file", "symbol", "to", "roots"],
-            description: "rename a symbol and its file with every import (each file's diff is full)",
+            description:
+                "rename a symbol and its file, and rewrite its imports in the files under roots; a file that declares " +
+                "its own symbol of that name is skipped unless includeShadowed (each file's diff is full)",
         },
         dryRun: { type: "boolean", description: "preview only: nothing is written, no backup (default false)" },
         diff: {
