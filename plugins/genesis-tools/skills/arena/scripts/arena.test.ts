@@ -174,6 +174,9 @@ describe("cacheBreaks", () => {
 
         expect(cacheBreaks(calls)[0].cause).toBe("other");
         expect(cacheBreaks(hour)[0].cause).toBe("other");
+
+        const carried = [hour[0], call("2026-12-01T10:01:00Z", 101_000, 0), call("2026-12-01T10:11:00Z", 0, 101_500)];
+        expect(cacheBreaks(carried)[0].cause).toBe("other");
     });
 
     test("a break after 69 s is not the cache expiring", () => {
@@ -464,6 +467,10 @@ describe("cli", () => {
         expect(cli("usage", ...base, "--warm-seconds", "0").code).toBe(2);
         expect(cli("track", "--dir", dir, "--topic", "../escape", "--event", "end").code).toBe(2);
         expect(cli("init", ...base, "--seats", "a,c").code).toBe(1);
+        expect(cli("track", ...base, "--event", "spawn", "--seat", "1", "--phase", "blind", "--agent", "*").code).toBe(
+            2
+        );
+        expect(cli("track", ...base, "--event", "session", "--note", "../s").code).toBe(2);
     });
 
     test("init declares its seats in a track that a session event created first", () => {

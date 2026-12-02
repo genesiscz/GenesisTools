@@ -261,7 +261,8 @@ function cmdInit(flags: Map<string, string>): void {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
     const caseName = flags.get("case") ?? "the real case";
-    const session = flags.get("session");
+    const sessionFlag = flags.get("session");
+    const session = sessionFlag === undefined ? undefined : literalId(sessionFlag, "--session");
     const seats = need(flags, "seats")
         .split(",")
         .map((spec) => spec.trim())
@@ -346,7 +347,7 @@ function cmdTrack(flags: Map<string, string>): void {
             fail("--event session needs --note <main session id>");
         }
 
-        const row: TrackEvent = { ts, event, seat: MAIN, note: id };
+        const row: TrackEvent = { ts, event, seat: MAIN, note: literalId(id, "--note") };
         appendFileSync(p.track, `${JSON.stringify(row)}\n`);
         process.stdout.write(`${JSON.stringify(row)}\n`);
         return;
@@ -379,6 +380,10 @@ function cmdTrack(flags: Map<string, string>): void {
         }
     }
 
+    if (row.agent) {
+        literalId(row.agent, "--agent");
+    }
+
     if ((event === "spawn" || event === "fresh") && !row.agent) {
         fail(`--event ${event} needs --agent <id>: usage reads that agent's transcript`);
     }
@@ -389,7 +394,7 @@ function cmdTrack(flags: Map<string, string>): void {
 
 /** Claude Code's project folders: `$CLAUDE_CONFIG_DIR/projects` when set, else both default homes. */
 function claudeProjectRoots(): string[] {
-    const configDir = process.env.CLAUDE_CONFIG_DIR;
+    const configDir = process.env.CLAUDE_CONFIG_DIR?.trim();
 
     return configDir
         ? [join(configDir, "projects")]
@@ -418,13 +423,28 @@ function bestMatch(pattern: string, prefer: "newest" | "largest"): string | unde
     return best?.file;
 }
 
+/** An agent or session id is one literal file name part: no glob characters, separators or dots. */
+function isLiteralId(id: string): boolean {
+    return /^[A-Za-z0-9_-]+$/.test(id);
+}
+
+function literalId(value: string, flag: string): string {
+    if (!isLiteralId(value)) {
+        fail(`${flag} must be an id of letters, digits, - and _: ${JSON.stringify(value)}`);
+    }
+
+    return value;
+}
+
 export function findTranscript(agentId: string): string | undefined {
-    return bestMatch(`*/*/subagents/agent-${agentId.replace(/^agent-/, "")}.jsonl`, "newest");
+    const id = agentId.replace(/^agent-/, "");
+
+    return isLiteralId(id) ? bestMatch(`*/*/subagents/agent-${id}.jsonl`, "newest") : undefined;
 }
 
 /** The largest copy: a cwd move can leave a newer, title-only stub of the session in another project folder. */
 export function findSessionTranscript(sessionId: string): string | undefined {
-    return bestMatch(`*/${sessionId}.jsonl`, "largest");
+    return isLiteralId(sessionId) ? bestMatch(`*/${sessionId}.jsonl`, "largest") : undefined;
 }
 
 interface Row {
@@ -442,7 +462,7 @@ interface Usage {
     cache_read_input_tokens?: number;
     cache_creation_input_tokens?: number;
     output_tokens?: number;
-    cache_creation?: { ephemeral_1h_input_tokens?: number };
+    cache_creation?: { ephemeral_1h_input_tokens?: number; ephemeral_5m_input_tokens?: number };
 }
 
 function parseRow(line: string): Row | undefined {
@@ -527,7 +547,10 @@ export function readTranscript(
             output: u.output_tokens ?? 0,
             context: input + cacheRead + cacheWrite,
             model: message.model,
-            ...((u.cache_creation?.ephemeral_1h_input_tokens ?? 0) > 0 ? { cacheTtlSeconds: 3600 } : {}),
+            // Only a write wholly to the 1-hour cache lasts an hour; a mixed write keeps the 5-minute lifetime.
+            ...((u.cache_creation?.ephemeral_1h_input_tokens ?? 0) > 0 && !u.cache_creation?.ephemeral_5m_input_tokens
+                ? { cacheTtlSeconds: 3600 }
+                : {}),
         });
     }
 
@@ -542,17 +565,23 @@ export function readCalls(file: string): Call[] {
 
 /**
  * A call that re-wrote most of the context the previous call had cached. `ttl` when the gap reached the cache
- * lifetime (the previous call's own lifetime when it wrote the 1-hour cache, else `ttlSeconds`, default 300 s);
+ * lifetime (the lifetime of the last call that wrote the cache, carried across read-only calls: one hour after a
+ * 1-hour write, else `ttlSeconds`, default 300 s);
  * `other` when the cache broke sooner (a context edit, a changed system prompt or tool list).
  */
 export function cacheBreaks(calls: Call[], opts: { minContext?: number; ttlSeconds?: number } = {}): CacheBreak[] {
     const minContext = opts.minContext ?? 20_000;
     const ttlSeconds = opts.ttlSeconds ?? CACHE_TTL_SECONDS;
     const breaks: CacheBreak[] = [];
+    let lifetime = calls[0]?.cacheTtlSeconds ?? ttlSeconds;
 
     for (let i = 1; i < calls.length; i++) {
         const before = calls[i - 1];
         const now = calls[i];
+
+        if (before.cacheWrite > 0) {
+            lifetime = before.cacheTtlSeconds ?? ttlSeconds;
+        }
 
         if (before.context >= minContext && now.cacheRead < before.context * 0.5) {
             const gapSeconds = Math.round((now.t - before.t) / 1000);
@@ -561,7 +590,7 @@ export function cacheBreaks(calls: Call[], opts: { minContext?: number; ttlSecon
                 gapSeconds,
                 contextBefore: before.context,
                 rewritten: now.cacheWrite,
-                cause: gapSeconds >= (before.cacheTtlSeconds ?? ttlSeconds) ? "ttl" : "other",
+                cause: gapSeconds >= lifetime ? "ttl" : "other",
             });
         }
     }
@@ -932,29 +961,28 @@ function priceWithTools(file: string): Priced {
 function priceWindow(file: string, sessionId: string, from: number, to: number): Priced {
     const dir = mkdtempSync(join(tmpdir(), "arena-main-"));
     const copy = join(dir, `${sessionId}.jsonl`);
-    const parsed = readFileSync(file, "utf8")
-        .split("\n")
-        .map((line) => {
-            const row = line.trim() ? parseRow(line) : undefined;
-            const t = row?.timestamp ? Date.parse(row.timestamp) : Number.NaN;
-
-            return { line, row, t, id: row?.message?.id };
-        });
+    const lines = readFileSync(file, "utf8").split("\n");
+    // Two passes, so no parsed row is kept: the first indexes each message id's first time, the second selects.
     const firstAt = new Map<string, number>();
 
-    for (const { t, id } of parsed) {
+    for (const line of lines) {
+        const row = line.trim() ? parseRow(line) : undefined;
+        const t = row?.timestamp ? Date.parse(row.timestamp) : Number.NaN;
+        const id = row?.message?.id;
+
         if (id !== undefined && !Number.isNaN(t)) {
             firstAt.set(id, Math.min(firstAt.get(id) ?? t, t));
         }
     }
 
-    const rows = parsed
-        .filter(({ row, t, id }) => {
-            const at = id !== undefined ? (firstAt.get(id) ?? t) : t;
+    const rows = lines.filter((line) => {
+        const row = line.trim() ? parseRow(line) : undefined;
+        const t = row?.timestamp ? Date.parse(row.timestamp) : Number.NaN;
+        const id = row?.message?.id;
+        const at = id !== undefined ? (firstAt.get(id) ?? t) : t;
 
-            return row !== undefined && !row.isSidechain && at >= from && at <= to;
-        })
-        .map(({ line }) => line);
+        return row !== undefined && !row.isSidechain && at >= from && at <= to;
+    });
 
     try {
         writeFileSync(copy, `${rows.join("\n")}\n`);
@@ -994,12 +1022,20 @@ export function anchorStarts(events: TrackEvent[], seat: SeatKey, promptsOf: (ag
         current = e.agent ?? current;
         return current;
     });
+    // The next start of the same agent, for each start: one reverse pass.
+    const nextOf: (number | undefined)[] = [];
+    const nextSeen = new Map<string | undefined, number>();
+
+    for (let i = list.length - 1; i >= 0; i--) {
+        nextOf[i] = nextSeen.get(agentOf[i]);
+        nextSeen.set(agentOf[i], i);
+    }
 
     for (const [i, e] of list.entries()) {
         const logged = Date.parse(e.ts);
         const agent = agentOf[i];
-        const nextIndex = agentOf.findIndex((a, j) => j > i && a === agent);
-        const nextLogged = nextIndex >= 0 ? Date.parse(list[nextIndex].ts) : undefined;
+        const nextIndex = nextOf[i];
+        const nextLogged = nextIndex !== undefined ? Date.parse(list[nextIndex].ts) : undefined;
         const after = agent ? (lastAnchor.get(agent) ?? Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY;
         let best: number | undefined;
 
