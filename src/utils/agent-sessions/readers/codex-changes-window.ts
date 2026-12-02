@@ -94,19 +94,26 @@ export function codexChangesWindow(sessionId: string, request: ChangesWindowRequ
             }
             start = Math.min(start, offset);
         }
-        // Hold changes with a trailing turn id, even an item recorded before its turn started.
+        // Hold changes with a trailing turn id, even an item recorded before its turn started. `earliest[i]` is the first
+        // change of any turn from ledger[i] on, and a change whose turn the ledger never saw always counts, so each pass
+        // reads one number instead of every turn's first change.
+        const earliest = new Array<number>(ledger.length + 1).fill(Infinity);
+        for (let i = ledger.length - 1; i >= 0; i--) {
+            earliest[i] = Math.min(earliest[i + 1]!, facts.firstChange.get(ledger[i]!.id) ?? Infinity);
+        }
+        let orphanMin = Infinity;
+        for (const [id, offset] of facts.firstChange) {
+            if (!facts.ledger.has(id)) {
+                orphanMin = Math.min(orphanMin, offset);
+            }
+        }
         let previousStart: number;
         do {
             previousStart = start;
             while (index > 0 && ledger[index].offset > start) {
                 index--;
             }
-            start = ledger[index]?.offset ?? 0;
-            for (const [id, offset] of facts.firstChange) {
-                if ((facts.ledger.get(id)?.offset ?? Infinity) >= start) {
-                    start = Math.min(start, offset);
-                }
-            }
+            start = Math.min(ledger[index]?.offset ?? 0, earliest[index]!, orphanMin);
         } while (index > 0 && start < previousStart);
         const cut = ledger[index];
         const earlierTurns = new Set(ledger.slice(0, index).map((entry) => entry.id));
