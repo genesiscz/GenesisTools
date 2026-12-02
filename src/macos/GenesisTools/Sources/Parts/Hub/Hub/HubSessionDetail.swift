@@ -208,7 +208,8 @@ struct HubSessionDetailHost: View {
                 Task { await jump(toTurn: index, rowId: rowId) }
             }
         }
-        // Read again when the journal records a new pane for the session (a resume, a moved tab), not only on open.
+        // Read again when the journal records a new pane for the session (a resume, a moved tab) or the session's activity
+        // moves, not only on open.
         .task(id: agentChild ? "" : hostKey) {
             if agentChild || hostAnswer?.sessionId != session.sessionId {
                 hostAnswer = nil
@@ -481,9 +482,14 @@ struct HubSessionDetailHost: View {
         TranscriptBus.post(TranscriptBus.list, sessionId: services.sessionId, .reveal(rowId: rowId))
     }
 
-    /// What the host lookup follows besides the session: the journal's record of its pane, which a resume rewrites.
+    /// What the host lookup follows besides the session: the journal's record of its pane, which a resume rewrites, and
+    /// the session's activity (a new prompt, the cache state, the transcript's minute), so a turn that starts or ends
+    /// outside the hub, or a pane that closes, does not leave the run state and actions frozen. The snapshot already
+    /// carries these, and `.task(id:)` stops with the view, so nothing polls while the detail is closed; an active
+    /// session costs one lookup a minute at most.
     private var hostKey: String {
-        "\(session.sessionId)|\(session.cmux?.surfaceId ?? "")|\(session.cmux?.at ?? 0)"
+        let activity = "\(session.lastUserAt ?? 0)|\(session.cacheStatus.map { "\($0)" } ?? "")|\(Int(session.mtime / 60_000))"
+        return "\(session.sessionId)|\(session.cmux?.surfaceId ?? "")|\(session.cmux?.at ?? 0)|\(activity)"
     }
 
     /// Asks GenesisTools where the session lives. A failure keeps the last answer and shows in the banner with its
