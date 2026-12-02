@@ -25,7 +25,6 @@
 
 import { join } from "node:path";
 import { defaultReviewEffort } from "@app/codex/lib/review/prepare";
-import { resolveOpenAiSubModel } from "@genesiscz/utils/ai/openai/sub-models";
 import { createGit } from "@genesiscz/utils/git";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { shellWord } from "@genesiscz/utils/shell/quote";
@@ -51,6 +50,9 @@ export interface ReviewBriefInput {
     /** A reviewer without the review harness: the brief carries the diff manifest and the tier's contract. */
     delegate?: { manifest: ReviewManifest; effort: ReviewEffort };
 }
+
+/** The reviewer is a Sol worker: gpt-6.1-sol, not the catalog's newest Sol (6.2 runs only under a strict plan-it spec). */
+const REVIEW_MODEL = "gpt-6.1-sol";
 
 export function reviewBrief({
     pr,
@@ -129,7 +131,7 @@ export function reviewSpawnCommand({ pr, wt, base, briefPath, postMerge }: Revie
         : ["--base", `origin/${base}`];
     const argv = [
         ...["tools", "codex", "spawn", "--mode", "review", "--pr", String(pr), ...target],
-        ...["--name", `bs-${pr}-review`, "--model", resolveOpenAiSubModel("sol"), "--write", "ask", "--cwd", wt],
+        ...["--name", `bs-${pr}-review`, "--model", REVIEW_MODEL, "--write", "ask", "--cwd", wt],
         ...["--label", `babysit pr${pr} review`, "--prompt-file", briefPath],
     ];
 
