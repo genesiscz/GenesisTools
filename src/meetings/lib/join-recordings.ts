@@ -484,6 +484,10 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
         return joinLocked({ request, records, update: store.update.bind(store) });
     }
 
+    // The refusals first, as a dry run: a join that is refused writes nothing, not even the kept source sound. The real
+    // run checks again with the sound's length, which can only refuse more.
+    await joinLocked({ request: { ...request, dryRun: true }, records, update: store.update.bind(store) });
+
     // Each recording's source sound is kept in its folder first, so the join moves files it owns.
     for (const record of records) {
         const ref = sourceRefOf(record);
@@ -672,19 +676,21 @@ async function joinLocked({
     // Each recording is read once, before anything moves: the joined record keeps the merged meeting as its own copy.
     const reads = await readJoinedParts(parts, open);
     const at = request.now ?? new Date();
-    // The one source file is written before anything moves: a failed encode leaves both records as they were.
-    const joinedFile = await buildJoinedSourceFile(sound, {
-        ...(request.encode ? { encode: request.encode } : {}),
-        now: at,
-    });
     const backup = join(
         request.backupRoot ?? genesisToolsDir("backups", "meetings"),
         `${localStamp(at)}-join-${kept.record.id}`
     );
 
+    // Before the encode: a refused join leaves no joined sound file in the kept record's folder.
     if (existsSync(backup)) {
         throw new Error(`The backup folder ${backup} exists already; wait a minute and run the join again.`);
     }
+
+    // The one source file is written before anything moves: a failed encode leaves both records as they were.
+    const joinedFile = await buildJoinedSourceFile(sound, {
+        ...(request.encode ? { encode: request.encode } : {}),
+        now: at,
+    });
 
     mkdirSync(backup, { recursive: true, mode: 0o700 });
     chmodSync(backup, 0o700);
