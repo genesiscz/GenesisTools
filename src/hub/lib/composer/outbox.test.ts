@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import * as files from "node:fs/promises";
 import { mkdir, mkdtemp, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import {
     readDecisionsWithIntegrity,
     updateDecisions,
 } from "@app/question/lib/decisions/store";
+import { verifyUncertainDeliveries } from "@app/question/lib/decisions/verify-delivery";
 import { buildInbox } from "@app/question/lib/inbox/build";
 import { sendInboxMessage } from "@app/question/lib/message";
 import { postAskForm } from "@app/question/lib/pending/ask";
@@ -32,6 +33,7 @@ import {
     listSessionMessages,
     offerSessionMessage,
 } from "@genesiscz/utils/agent-sessions/message-queue";
+import type { NativeHistoryEntry } from "@genesiscz/utils/agent-sessions/types";
 import * as transcripts from "@genesiscz/utils/ai/transcripts";
 import { withTimeout } from "@genesiscz/utils/async";
 import { env } from "@genesiscz/utils/env";
@@ -7261,4 +7263,89 @@ test("the widget names the bucket of posts without a session No session, and no 
         title: "No session",
         project: "",
     });
+});
+
+test("an answer whose send ended unknown is read back: not in the conversation, the widget shows it not delivered and Retry sends it", async () => {
+    const directory = await root();
+    const queueRoot = join(directory, "session-queue");
+    const decisions = { file: join(directory, "decisions.jsonl"), events: join(directory, "events.jsonl") };
+    const claudeTarget: WidgetTarget = { ...target, provider: "claude" };
+    const [row] = await postDecisions(
+        decisions.file,
+        decisions.events,
+        {
+            sessionId: target.sessionId,
+            provider: "claude",
+            decisions: [{ prompt: "Ship it?", options: ["yes", "no"] }],
+        },
+        { env: {} }
+    );
+    const message = await enqueueWidgetMessage({
+        root: directory,
+        id: randomUUID(),
+        target: claudeTarget,
+        assetIds: [],
+        payload: { kind: "decision", id: row.id, number: row.number, expectedRevision: 1, option: "a", text: "" },
+    });
+    let socketWorks = false;
+    const writes: string[] = [];
+    const dispatcher = widgetDispatcher({
+        files: decisions,
+        deliver: {
+            ...noNativeReceivers,
+            queueRoot,
+            nativeWorkers: () => [],
+            claudePeers: () => [
+                {
+                    pid: 42,
+                    sessionId: target.sessionId,
+                    name: "fixture",
+                    cwd: "/fixture/project",
+                    status: "idle",
+                    kind: "interactive",
+                    socketPath: "/fixture/receiver.sock",
+                    file: "/fixture/provider/sessions/42.json",
+                },
+            ],
+            peerToken: () => null,
+            receiverMode: async () => "prompting",
+            sendClaudePeer: async (input) => {
+                if (!socketWorks) {
+                    throw new Error("Disconnected after writing");
+                }
+
+                writes.push(input.text);
+            },
+        },
+    });
+    const readBack = (entries: NativeHistoryEntry[]) => (files: { file: string; events: string }) =>
+        verifyUncertainDeliveries({
+            ...files,
+            now: Date.now() + 60_000,
+            edges: {
+                transcriptOf: async () => ({ kind: "claude", path: "/fixture/sample-session.jsonl" }),
+                read: async () => ({ entries, found: false, issues: [] }),
+                working: () => false,
+            },
+        });
+
+    await processWidgetOutbox({ root: directory, dispatcher, queueRoot, decisions, verifyUncertain: readBack([]) });
+    expect((await readWidgetState(directory)).outgoing[0].state).toBe("unknown");
+    expect(readDecisions(decisions.file)[0].delivery?.uncertain).toBe(true);
+
+    // Thirty seconds on, no row of the idle session carries the answer: the decision waits to be sent again.
+    await processWidgetOutbox({ root: directory, dispatcher, queueRoot, decisions, verifyUncertain: readBack([]) });
+    const failed = (await readWidgetState(directory)).outgoing[0];
+    expect(failed.state).toBe("failed");
+    expect(failed.error).toContain("Not delivered");
+    expect(readDecisions(decisions.file)[0]).toMatchObject({ state: "answered", delivery: { route: "queued" } });
+    expect(readFileSync(decisions.events, "utf8")).toContain('"send_failed"');
+
+    socketWorks = true;
+    await changeOutgoing({ root: directory, id: message.id, action: "retry", queueRoot, decisions });
+    await processWidgetOutbox({ root: directory, dispatcher, queueRoot, decisions, verifyUncertain: readBack([]) });
+    expect((await readWidgetState(directory)).outgoing[0].state).toBe("sent");
+    expect(readDecisions(decisions.file)[0].state).toBe("sent");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain("DECISION 1: a)");
 });

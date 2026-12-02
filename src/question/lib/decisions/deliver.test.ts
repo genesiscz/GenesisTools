@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { type CodexSessionMeta, CodexSessionStore } from "@app/codex/lib/store";
 import { defaultGrokLeaderSocket, type GrokLeaderClient, matchLeaderSession } from "@app/grok/lib/leader";
 import { listSessionMessages } from "@genesiscz/utils/agent-sessions/message-queue";
+import type { NativeHistoryEntry } from "@genesiscz/utils/agent-sessions/types";
 import { GrokAcpRefusedError } from "@genesiscz/utils/ai/grok/acp";
 import { withTimeout } from "@genesiscz/utils/async";
 import {
@@ -23,6 +24,9 @@ import {
     resolveDeliveryTarget as resolveLive,
 } from "./deliver";
 import { livePaneTargets, noNativeReceivers, noPaneTargets } from "./deliver.fixtures";
+import { decisionLine } from "./read";
+import { type DecisionRecord, readDecisions } from "./store";
+import { uncertainVerdict, verifyUncertainDeliveries } from "./verify-delivery";
 
 // Every test here scripts the machine: the live Claude peer registry and the Grok leader sockets stay out unless a
 // test passes its own.
@@ -1510,5 +1514,103 @@ describe("a Claude receiver's socket, read for real", () => {
             { ...peerDeps, claudePeers: () => [peerAt(gone)], findTargets: noPaneTargets }
         );
         expect(nowhere).toMatchObject({ channel: "queued", delivered: false });
+    });
+});
+
+describe("an uncertain send, read back from its conversation", () => {
+    const AT = "2026-11-26T01:16:20.317Z";
+    const atMs = Date.parse(AT);
+
+    function sentRow(overrides: Partial<DecisionRecord> = {}): DecisionRecord {
+        return {
+            id: "d_70_idle-session",
+            sessionId: "idle-session",
+            number: 70,
+            prompt: "How do we answer the maintainer?",
+            options: ["merge it", "close it", "add needs-lefteq and ask for his opinion"],
+            state: "sent",
+            option: "c",
+            answer: "add needs-lefteq and explain the situation and ask for his opinion",
+            createdTs: "2026-11-25T22:28:12.000Z",
+            updatedTs: AT,
+            delivery: { route: "queued", uncertain: true, error: "may have been received", at: AT },
+            ...overrides,
+        };
+    }
+
+    function entry(role: "user" | "assistant", text: string, at: number): NativeHistoryEntry {
+        return { line: -1, role, text, paths: [], commits: [], timestamp: new Date(at).toISOString() };
+    }
+
+    test("a user row that carries the answer line is a delivery, whatever wraps it", () => {
+        const row = sentRow();
+        const carried = entry(
+            "user",
+            `<cross-session-message from="uds:/x">\n${decisionLine(row)}\n</cross-session-message>`,
+            atMs + 2000
+        );
+        expect(uncertainVerdict({ row, entries: [carried], working: false, now: atMs + 60_000 }).verdict).toBe(
+            "delivered"
+        );
+    });
+
+    test("DECISION 70: an idle session that wrote nothing since the send never got it", () => {
+        const row = sentRow();
+        expect(uncertainVerdict({ row, entries: [], working: false, now: atMs + 10_000 }).verdict).toBe("pending");
+        const late = uncertainVerdict({ row, entries: [], working: false, now: atMs + 60_000 });
+        expect(late.verdict).toBe("not-delivered");
+        expect(late.reason).toContain("Send it again");
+    });
+
+    test("a working session may still read it at its next step, until the give-up time", () => {
+        const row = sentRow();
+        const busy = [entry("assistant", "running the tests", atMs + 5000)];
+        expect(uncertainVerdict({ row, entries: busy, working: true, now: atMs + 60_000 }).verdict).toBe("pending");
+        expect(uncertainVerdict({ row, entries: busy, working: null, now: atMs + 60_000 }).verdict).toBe("pending");
+        expect(uncertainVerdict({ row, entries: busy, working: true, now: atMs + 11 * 60_000 }).verdict).toBe(
+            "not-delivered"
+        );
+    });
+
+    test("the store settles only the exact uncertain send it read, and a miss goes back to answered", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "verify-"));
+        const file = join(dir, "decisions.jsonl");
+        const events = join(dir, "events.jsonl");
+        const rows = [
+            sentRow(),
+            sentRow({ id: "d_71_idle-session", number: 71 }),
+            sentRow({ id: "d_72_idle-session", number: 72, delivery: { route: "cmux", at: AT } }),
+        ];
+        writeFileSync(file, rows.map((row) => `${SafeJSON.stringify(row)}\n`).join(""));
+        const reads: string[] = [];
+        const verified = await verifyUncertainDeliveries({
+            file,
+            events,
+            now: atMs + 60_000,
+            edges: {
+                transcriptOf: async (session) => ({ kind: "claude", path: `/fixture/${session}.jsonl` }),
+                read: async ({ transcriptPath }) => {
+                    reads.push(transcriptPath);
+                    return { entries: [entry("user", decisionLine(rows[1]), atMs + 1000)], found: true, issues: [] };
+                },
+                working: () => false,
+            },
+        });
+
+        expect(reads).toEqual(["/fixture/idle-session.jsonl"]);
+        expect(verified.map((entry) => [entry.number, entry.verdict])).toEqual([
+            [70, "not-delivered"],
+            [71, "delivered"],
+        ]);
+        const after = new Map(readDecisions(file).map((row) => [row.number, row]));
+        expect(after.get(70)).toMatchObject({ state: "answered", delivery: { route: "queued" } });
+        expect(after.get(70)?.delivery?.error).toContain("Not delivered");
+        expect(after.get(71)).toMatchObject({ state: "sent" });
+        expect(after.get(71)?.delivery?.uncertain).toBeUndefined();
+        expect(after.get(72)?.delivery).toEqual({ route: "cmux", at: AT });
+        expect(readFileSync(events, "utf8")).toContain('"send_failed"');
+
+        // Read again: nothing is uncertain any more, so nothing is read.
+        expect(await verifyUncertainDeliveries({ file, events, now: atMs + 120_000 })).toEqual([]);
     });
 });

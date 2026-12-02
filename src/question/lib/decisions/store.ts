@@ -1786,6 +1786,64 @@ export async function restoreUndelivered({
     });
 }
 
+/**
+ * Settles a send whose outcome was unknown, once its conversation was read back (`verify-delivery.ts`). Only the
+ * exact uncertain send that was read is touched: a row another door moved since (resent, acknowledged, a newer send
+ * with another `at`) is left alone and false comes back. Delivered keeps the row `sent` and drops the doubt; not
+ * delivered is the compensating move of `restoreUndelivered`: back to `answered`, with the sentence why, so every
+ * surface offers to send it again.
+ */
+export async function settleUncertainDelivery({
+    file,
+    events,
+    id,
+    at,
+    delivered,
+    reason,
+    now = () => new Date().toISOString(),
+}: {
+    file: string;
+    events: string;
+    id: string;
+    /** The `delivery.at` of the uncertain send that was read back. */
+    at: string;
+    delivered: boolean;
+    /** One sentence: where the answer was found, or why it counts as not delivered. */
+    reason: string;
+    now?: () => string;
+}): Promise<boolean> {
+    return withDecisionsLock(file, () => {
+        const rows = readDecisions(file);
+        const row = rows.find((entry) => entry.id === id);
+        if (row?.state !== "sent" || !row.delivery?.uncertain || row.delivery.at !== at) {
+            return false;
+        }
+
+        const ts = laterThan(row.updatedTs, now);
+        const next: DecisionRecord = delivered
+            ? {
+                  ...row,
+                  delivery: {
+                      route: row.delivery.route,
+                      ...(row.delivery.target ? { target: row.delivery.target } : {}),
+                      at: ts,
+                  },
+              }
+            : { ...row, state: "answered", updatedTs: ts, delivery: { route: "queued", error: reason, at: ts } };
+        rewrite(
+            file,
+            rows.map((entry) => (entry.id === id ? next : entry))
+        );
+        appendEvent(
+            events,
+            delivered
+                ? { ev: "delivery", id, ts, route: row.delivery.route, verified: reason }
+                : { ev: "send_failed", id, ts, state: "answered", reason }
+        );
+        return true;
+    });
+}
+
 /** Reconcile only the exact answer revision reserved by this queue message. */
 export async function reconcileQueuedDecision({
     file,

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { decisionFiles as defaultDecisionFiles } from "@app/question/lib/decisions/read";
 import { reconcileQueuedDecision } from "@app/question/lib/decisions/store";
+import { type VerifiedDelivery, verifyUncertainDeliveries } from "@app/question/lib/decisions/verify-delivery";
 import {
     listSessionMessageOutcomes,
     type SessionMessage,
@@ -146,22 +147,71 @@ async function reconcileSessionQueue({
     }
 }
 
+/**
+ * Reads back the decision answers whose send ended uncertain (`verifyUncertainDeliveries`) and moves the widget
+ * messages that carried them: found in the conversation is sent, not found is failed with the reason, so the widget
+ * shows "Not delivered" with Retry instead of an unknown outcome nobody resolves.
+ */
+async function reconcileUncertainDecisions({
+    root,
+    decisions,
+    verify,
+}: {
+    root: string;
+    decisions: { file: string; events: string };
+    verify: (decisions: { file: string; events: string }) => Promise<VerifiedDelivery[]>;
+}): Promise<void> {
+    const verdicts = new Map(
+        (await verify(decisions))
+            .filter((entry) => entry.verdict !== "pending")
+            .map((entry) => [entry.id, entry] as const)
+    );
+    if (verdicts.size === 0) {
+        return;
+    }
+
+    await mutateWidgetState(root, (state) => {
+        for (const message of state.outgoing) {
+            const verdict = message.payload.kind === "decision" ? verdicts.get(message.payload.id) : undefined;
+            if (message.state !== "unknown" || !verdict) {
+                continue;
+            }
+
+            if (verdict.verdict === "delivered") {
+                message.state = "sent";
+                message.receipt = { channel: "decisions", delivered: true, at: Date.now(), detail: verdict.reason };
+                delete message.error;
+            } else {
+                message.state = "failed";
+                message.error = verdict.reason;
+            }
+        }
+    });
+}
+
 export async function processWidgetOutbox({
     root,
     dispatcher,
     signal,
     queueRoot,
     decisions = defaultDecisionFiles(),
+    verifyUncertain = verifyUncertainDeliveries,
 }: {
     root?: string;
     dispatcher: OutboxDispatcher;
     signal?: AbortSignal;
     queueRoot?: string;
     decisions?: { file: string; events: string };
+    /** Reads back the uncertain decision sends; tests pass a scripted one. */
+    verifyUncertain?: (decisions: { file: string; events: string }) => Promise<VerifiedDelivery[]>;
 }): Promise<void> {
     signal?.throwIfAborted();
     const directory = widgetRoot(root);
     await reconcileSessionQueue({ root: directory, queueRoot, decisions });
+    // A transcript that cannot be read must not stop the outbox: the doubtful sends stay as they are until next time.
+    await reconcileUncertainDecisions({ root: directory, decisions, verify: verifyUncertain }).catch((error) =>
+        logger.warn({ error }, "Widget could not read back the uncertain decision sends")
+    );
     const state = await readWidgetState(directory);
     if (!state.outgoing.some((message) => ["preparing", "review", "queued"].includes(message.state))) {
         return;
