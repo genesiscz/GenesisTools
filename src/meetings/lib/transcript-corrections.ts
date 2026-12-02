@@ -1,6 +1,7 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { languageSettings, type MeetingsConfig, resolveDictionary } from "@genesiscz/utils/meetings/config";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
+import { aliasRenames, participantNamer } from "@genesiscz/utils/meetings/participant-names";
 import {
     fusedConfidence,
     namedByVoice,
@@ -45,9 +46,12 @@ function unclearPassages(
         /** Count the findings that agree with a speaker range (`speakerLabels.fusion.mode`). */
         fused?: boolean;
         unclearLabel: string;
+        /** A name as its person's name in this meeting (`participantNamer`): two names of one person are one reading. */
+        name: (name: string) => string;
     }
 ): UnclearPassage[] {
     const applied = opts.applied ?? (() => false);
+    const people = (names: readonly string[]) => [...new Set(names.map(opts.name))];
     const open = openQuestions(record);
     const asked = new Set(open.flatMap((question) => question.decides));
     const confidenceOf = (item: MeetingItem) =>
@@ -99,11 +103,11 @@ function unclearPassages(
                           speaker: item.label,
                           ...rangeAddress(item),
                           ...(opts.guesses && item.speaker
-                              ? { guess: { name: item.speaker, confidence: item.confidence } }
+                              ? { guess: { name: opts.name(item.speaker), confidence: item.confidence } }
                               : {}),
                           readings: item.speaker
-                              ? withConfidence([item.speaker], item.confidence)
-                              : (item.candidates ?? []),
+                              ? withConfidence([opts.name(item.speaker)], item.confidence)
+                              : people(item.candidates ?? []),
                       },
                   ];
               }
@@ -142,12 +146,12 @@ function unclearPassages(
                               toSec: item.toSec,
                               speaker: item.label,
                               ...rangeAddress(item),
-                              readings: question.choices,
+                              readings: people(question.choices),
                               asked: true,
                               ...(opts.guesses && item.speaker
                                   ? {
                                         guess: {
-                                            name: item.speaker,
+                                            name: opts.name(item.speaker),
                                             confidence:
                                                 item.confidence !== undefined && item.confidence < opts.below
                                                     ? item.confidence
@@ -240,6 +244,9 @@ export function correctionsOf(
         fused && item.kind === "speaker-range" ? fusedConfidence(item) : item.confidence;
     const questionOwned = questionOwnedItems(record);
     const unclearLabel = languageSettings(config).render.unclearLabel;
+    // One name per person: a range, a choice or a label that names a participant's alias (the roster account beside
+    // the name the source's own label gives) reads as the participant.
+    const name = participantNamer(record.participants);
     const applies = (item: MeetingItem) =>
         item.status === "confirmed" ||
         (opts.include?.includes(item.id) === true && item.status !== "rejected" && !needsSpeakerReview(item)) ||
@@ -266,8 +273,9 @@ export function correctionsOf(
                   guesses: true,
                   fused,
                   unclearLabel,
+                  name,
               })
-            : unclearPassages(record, { below: config.global.suggest.listenBelow, unclearLabel })),
+            : unclearPassages(record, { below: config.global.suggest.listenBelow, unclearLabel, name })),
         ...unlabeled,
     ];
 
@@ -296,7 +304,7 @@ export function correctionsOf(
                       label: item.label,
                       fromSec: item.fromSec,
                       toSec: item.toSec,
-                      speaker: item.speaker,
+                      speaker: name(item.speaker),
                       item: item.id,
                       ...rangeAddress(item),
                       ...guessOf(item),
@@ -308,7 +316,7 @@ export function correctionsOf(
         label: assignment.label,
         fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
         toSec: assignment.toSec + LINE_AT_TOLERANCE_SEC,
-        speaker: assignment.person,
+        speaker: name(assignment.person),
         overrideJoin: true,
     }));
     const ranges = [...itemRanges, ...assignmentRanges];
@@ -333,7 +341,12 @@ export function correctionsOf(
         )?.speaker;
 
     return {
-        labels: record.speakers.labels,
+        labels: {
+            ...aliasRenames(record.participants),
+            ...Object.fromEntries(
+                Object.entries(record.speakers.labels).map(([label, person]): [string, string] => [label, name(person)])
+            ),
+        },
         // The removal's own line address, so two identical lines at one second are told apart, never both refused.
         removals: used.flatMap((item) =>
             item.kind === "removal"

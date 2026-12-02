@@ -1,0 +1,131 @@
+import { sameName } from "../transcribe/speakers";
+import type { MeetingParticipant } from "./record";
+
+/**
+ * One person per human in a meeting's participants. A platform roster names the recording user by the account
+ * (an email), and the source's own label names the same user by the display name; a calendar can list a person by
+ * the email beside the roster's name. Without one person for both, seats, voices, questions and line counts split
+ * them. The person keeps the real name, and every other name is an alias that resolves to it.
+ */
+type Named = Pick<MeetingParticipant, "name" | "aliases" | "self">;
+
+const keyOf = (name: string) => name.normalize("NFC").trim().toLowerCase();
+
+/** A roster account names a person only until a source or a person gives the real name. */
+const isAccount = (name: string) => name.includes("@");
+
+function namesOf(person: Named): string[] {
+    return [person.name, ...(person.aliases ?? [])];
+}
+
+/**
+ * The same person: a shared name or alias, or an account beside a name of the same words ("ann.lee@example.com" and
+ * "Lee Ann"), or the recording user's account beside the user's name. Two real names are two people, also when both
+ * carry `self`: a relink to an export someone else recorded names another person at the microphone.
+ */
+export function sameParticipant(a: Named, b: Named): boolean {
+    const known = new Set(namesOf(a).map(keyOf));
+
+    if (namesOf(b).some((name) => known.has(keyOf(name)))) {
+        return true;
+    }
+
+    if (isAccount(a.name) === isAccount(b.name)) {
+        return false;
+    }
+
+    return (a.self === true && b.self === true) || sameName(a.name, b.name);
+}
+
+/** `known` takes the names of `person`: the real name wins over an account, and every other name is an alias. */
+export function absorbNames(known: Named, person: Named): void {
+    const name = isAccount(known.name) && !isAccount(person.name) ? person.name : known.name;
+    const aliases = new Map<string, string>();
+
+    for (const other of [...namesOf(known), ...namesOf(person)]) {
+        if (keyOf(other) !== keyOf(name) && !aliases.has(keyOf(other))) {
+            aliases.set(keyOf(other), other);
+        }
+    }
+
+    known.name = name;
+
+    if (aliases.size > 0) {
+        known.aliases = [...aliases.values()];
+    }
+}
+
+/**
+ * The participants with one entry per person, or undefined when they already are. `selfLabel` is the name the
+ * source's own label gives the recording user: the participant marked `self` takes it when the roster knew only the
+ * account.
+ */
+export function unifyParticipants(
+    participants: readonly MeetingParticipant[],
+    selfLabel?: string
+): MeetingParticipant[] | undefined {
+    const unified: MeetingParticipant[] = [];
+    let changed = false;
+
+    for (const person of participants) {
+        const known = unified.find((existing) => sameParticipant(existing, person));
+
+        if (!known) {
+            unified.push({ ...person, from: [...person.from] });
+            continue;
+        }
+
+        changed = true;
+        absorbNames(known, person);
+        known.from = [...new Set([...known.from, ...person.from])];
+        known.self ||= person.self;
+        known.firstSeenSec =
+            known.firstSeenSec === undefined || person.firstSeenSec === undefined
+                ? (known.firstSeenSec ?? person.firstSeenSec)
+                : Math.min(known.firstSeenSec, person.firstSeenSec);
+        known.stays ??= person.stays;
+    }
+
+    const self = unified.find((person) => person.self);
+    const label = selfLabel?.trim();
+
+    if (self && label && !namesOf(self).some((name) => keyOf(name) === keyOf(label))) {
+        if (sameParticipant(self, { name: label, self: true })) {
+            absorbNames(self, { name: label });
+            changed = true;
+        }
+    }
+
+    return changed ? unified : undefined;
+}
+
+/**
+ * Resolves a name to its person's name in this meeting: an alias, the account of a participant listed twice, and
+ * (with `selfLabel`) the recording user's account all give the one name. A name no participant holds stays as it is.
+ */
+export function participantNamer(
+    participants: readonly MeetingParticipant[],
+    options: { selfLabel?: string } = {}
+): (name: string) => string {
+    const people = unifyParticipants(participants, options.selfLabel) ?? participants;
+    const names = new Map<string, string>();
+
+    for (const person of people) {
+        for (const name of namesOf(person)) {
+            if (!names.has(keyOf(name))) {
+                names.set(keyOf(name), person.name);
+            }
+        }
+    }
+
+    return (name) => names.get(keyOf(name)) ?? name;
+}
+
+/** The label renames the aliases imply: a source label that is a person's alias reads as the person. */
+export function aliasRenames(participants: readonly MeetingParticipant[]): Record<string, string> {
+    const people = unifyParticipants(participants) ?? participants;
+
+    return Object.fromEntries(
+        people.flatMap((person) => (person.aliases ?? []).map((alias): [string, string] => [alias, person.name]))
+    );
+}

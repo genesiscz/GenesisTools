@@ -86,6 +86,10 @@ async function collectForSuggest(
     const { platform, evidence, id } = opened.record;
 
     try {
+        // A record collected while the call was live can hold the recording user as the roster account beside the
+        // name the source's label gives: the rules would offer one person as two candidates.
+        await opened.joinParticipantNames();
+
         if (platform && opened.record.attendance && evidence?.channels) {
             // Older records may still say "unknown", or the owner may have changed the separation setting.
             const layout = opened.sourceRef ? (await opened.energy()).calibration?.layout : undefined;

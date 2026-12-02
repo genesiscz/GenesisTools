@@ -6,6 +6,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, resolveDictionary } from "@genesiscz/utils/meetings/config";
 import { collectEcho } from "@genesiscz/utils/meetings/echo";
 import { type ChannelCalibration, channelEnergy, type SilentCallSpan } from "@genesiscz/utils/meetings/energy";
+import { participantNamer, unifyParticipants } from "@genesiscz/utils/meetings/participant-names";
 import { type DeviceDecision, mappedRoomDevices, type RoomDevice } from "@genesiscz/utils/meetings/people";
 import { PeopleBook, type PeopleBookData, type PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { AttendanceUnavailableError } from "@genesiscz/utils/meetings/platform";
@@ -879,6 +880,10 @@ export class OpenedMeeting {
             const evidence = await this.evidence();
             const selfName = evidence?.selfName ?? this.current.participants.find((person) => person.self)?.name;
             if (evidence && selfName && this.current.participants.length) {
+                // Before the stays are derived per participant.
+                if (await this.joinParticipantNames()) {
+                    notes.push({ ok: true, text: "participants: the names of one person are one participant" });
+                }
                 const durationSec = await this.transcriptEndSec();
                 const derive = await this.stayDerivation({ evidence, selfName, durationSec });
                 let updated = false;
@@ -936,6 +941,45 @@ export class OpenedMeeting {
         }
 
         return this.current;
+    }
+
+    /**
+     * One participant per person, saved: the roster named the recording user by the account while the call was live,
+     * and the source's own label names the user; a calendar lists a person by the email beside the roster's name. The
+     * person keeps the name, the other names become aliases, and the seats follow. True when the record changed.
+     */
+    async joinParticipantNames(): Promise<boolean> {
+        const selfLabel = (await this.evidence())?.selfName;
+
+        if (!unifyParticipants(this.current.participants, selfLabel)) {
+            return false;
+        }
+
+        let joined = false;
+        this.current = await this.store.update(
+            this.current.id,
+            { command: "collect", change: "join the names of one person into one participant" },
+            (next) => {
+                const unified = unifyParticipants(next.participants, selfLabel);
+
+                if (!unified) {
+                    return MEETING_UNCHANGED;
+                }
+
+                next.participants = unified;
+                joined = true;
+                const personName = participantNamer(unified);
+
+                if (next.seats) {
+                    next.seats.room = next.seats.room.map((row) =>
+                        typeof row === "string" ? personName(row) : { ...row, name: personName(row.name) }
+                    );
+                    next.seats.remote = next.seats.remote.map((row) => ({ ...row, name: personName(row.name) }));
+                }
+            }
+        );
+
+        return joined;
     }
 
     /** Collects only when the record lacks the platform, the attendance or the channel layout. */

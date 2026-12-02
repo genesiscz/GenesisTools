@@ -28,6 +28,7 @@ import {
 } from "./config";
 import { collectEcho, correlateEcho, echoForRange, readEchoCache } from "./echo";
 import { calibrateChannels, channelEnergy, micShare } from "./energy";
+import { aliasRenames, participantNamer, sameParticipant, unifyParticipants } from "./participant-names";
 import { DEFAULT_POLISHED_PHRASES, POLISHED_PHRASES_BY_LANGUAGE } from "./polished";
 import {
     evidenceSources,
@@ -1988,5 +1989,65 @@ describe("speaker range strength", () => {
         expect(showsAsGuess(stated({ voice: 0.6 }), 0.7)).toBe(true);
         expect(showsAsGuess(stated({ voice: 0.6 }), 0.7, { fused: true })).toBe(false);
         expect(showsAsGuess(stated({ voice: 0.2 }), 0.7, { fused: true })).toBe(true);
+    });
+});
+
+describe("one participant per person", () => {
+    const roster = (name: string, extra: { self?: boolean; firstSeenSec?: number } = {}) => ({
+        name,
+        from: ["platform-roster"],
+        ...extra,
+    });
+
+    test("the recording user's roster account takes the name the source's own label gives", () => {
+        const unified = unifyParticipants(
+            [roster("user@example.com", { self: true, firstSeenSec: 1 }), roster("Ann Lee", { self: false })],
+            "Jan Novák"
+        );
+
+        expect(unified?.map((person) => person.name)).toEqual(["Jan Novák", "Ann Lee"]);
+        expect(unified?.[0]).toMatchObject({ self: true, aliases: ["user@example.com"], firstSeenSec: 1 });
+        // A second pass has nothing to join, so a saved record is not written again.
+        expect(unifyParticipants(unified!, "Jan Novák")).toBeUndefined();
+    });
+
+    test("a person listed by name and by email is one participant with the earliest first-seen time", () => {
+        const unified = unifyParticipants([
+            roster("Lee Ann", { firstSeenSec: 40 }),
+            { name: "ann.lee@example.com", from: ["calendar"], firstSeenSec: 5 },
+        ]);
+
+        expect(unified).toHaveLength(1);
+        expect(unified?.[0]).toMatchObject({
+            name: "Lee Ann",
+            aliases: ["ann.lee@example.com"],
+            firstSeenSec: 5,
+            from: ["platform-roster", "calendar"],
+        });
+    });
+
+    test("two real names stay two people, also when both sat at a microphone", () => {
+        expect(sameParticipant(roster("Jan Novák", { self: true }), roster("Ann Lee", { self: true }))).toBe(false);
+        expect(
+            unifyParticipants([roster("Jan Novák", { self: true }), roster("Ann Lee")], "Jan Novák")
+        ).toBeUndefined();
+        // A label that is not the user's account stays a label: nothing says the two are one person.
+        expect(unifyParticipants([roster("Jan Novák", { self: true })], "Speaker 2")).toBeUndefined();
+    });
+
+    test("every name of a person resolves to the person, and an unknown name stays", () => {
+        const stored = [{ ...roster("Jan Novák", { self: true }), aliases: ["user@example.com"] }, roster("Ann Lee")];
+        const name = participantNamer(stored);
+
+        expect(name("user@example.com")).toBe("Jan Novák");
+        expect(name("USER@example.com")).toBe("Jan Novák");
+        expect(name("Ann Lee")).toBe("Ann Lee");
+        expect(name("Speaker 5")).toBe("Speaker 5");
+        expect(aliasRenames(stored)).toEqual({ "user@example.com": "Jan Novák" });
+
+        // A record not joined yet reads the same way once the source's self label is known.
+        const live = participantNamer([roster("user@example.com", { self: true })], { selfLabel: "Jan Novák" });
+        expect(live("user@example.com")).toBe("Jan Novák");
+        expect(live("Jan Novák")).toBe("Jan Novák");
     });
 });

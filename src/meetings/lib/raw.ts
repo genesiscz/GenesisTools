@@ -4,6 +4,7 @@ import type { EchoMetric } from "@genesiscz/utils/meetings/echo";
  * was in the call, and per line what was said, under which label, on which channel, and what the platform showed.
  * No rule, no weight, no confidence: the agent decides, and writes items with its own reasons.
  */
+import { participantNamer } from "@genesiscz/utils/meetings/participant-names";
 import type { PairedPerson } from "@genesiscz/utils/meetings/people";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import {
@@ -126,7 +127,15 @@ export function rawMeeting(options: {
         options.energyMicShare,
         options.window ? { window: options.window } : {}
     );
-    const selfName = record.participants.find((person) => person.self)?.name;
+    // One person per human: the roster account of the recording user and the name the source's own label gives the
+    // user are one entry, under the name.
+    const personName = participantNamer(record.participants, {
+        selfLabel: meeting.speakers.find((speaker) => speaker.origin === "self")?.name,
+    });
+    const participantOf = (name: string) =>
+        record.participants.find((one) => personName(one.name) === name || sameName(one.name, name));
+    const rosterSelf = record.participants.find((person) => person.self)?.name;
+    const selfName = rosterSelf === undefined ? undefined : personName(rosterSelf);
     const facts = indicatorFacts(options);
     const assessment = assessIndicator({
         lines,
@@ -141,18 +150,20 @@ export function rawMeeting(options: {
         }).map((line) => line.index)
     );
     const names = [
-        ...new Set([
-            ...(presence?.map((person) => person.name) ?? []),
-            ...record.participants.map((person) => person.name),
-            ...roomSeatNames(record.seats),
-            ...(record.seats?.remote.map((person) => person.name) ?? []),
-            ...meeting.speakers.map((speaker) => speaker.name),
-            ...facts.people.filter(
-                (name) =>
-                    !record.participants.some((person) => sameName(person.name, name)) &&
-                    !meeting.speakers.some((speaker) => sameName(speaker.name, name))
-            ),
-        ]),
+        ...new Set(
+            [
+                ...(presence?.map((person) => person.name) ?? []),
+                ...record.participants.map((person) => person.name),
+                ...roomSeatNames(record.seats),
+                ...(record.seats?.remote.map((person) => person.name) ?? []),
+                ...meeting.speakers.map((speaker) => speaker.name),
+                ...facts.people.filter(
+                    (name) =>
+                        !record.participants.some((person) => sameName(person.name, name)) &&
+                        !meeting.speakers.some((speaker) => sameName(speaker.name, name))
+                ),
+            ].map(personName)
+        ),
     ];
 
     return {
@@ -176,22 +187,27 @@ export function rawMeeting(options: {
             unknownLines: lines.filter((line) => line.speakingUnknown).length,
         },
         people: names.map((name) => {
-            const origin = record.participants
-                .find((person) => sameName(person.name, name))
-                ?.from.includes("platform-roster")
+            const origin = participantOf(name)?.from.includes("platform-roster")
                 ? "platform-roster"
                 : (originOf(name) ?? (facts.people.some((person) => sameName(person, name)) ? "indicator" : undefined));
-            const person = record.participants.find((one) => sameName(one.name, name));
+            const person = participantOf(name);
             const details = personForAlias(options.people ?? [], name);
+            const aliases = [
+                ...new Set([
+                    ...(details?.aliases ?? []),
+                    ...(person?.aliases ?? []),
+                    ...(person && person.name !== name ? [person.name] : []),
+                ]),
+            ];
             return {
                 name,
                 ...(person?.firstSeenSec === undefined ? {} : { firstSeenSec: person.firstSeenSec }),
                 ...(details?.role ? { role: details.role } : {}),
-                ...(details?.aliases ? { aliases: details.aliases } : {}),
+                ...(aliases.length > 0 ? { aliases } : {}),
                 ...(origin ? { origin } : {}),
                 ...(selfName && sameName(name, selfName) ? { self: true } : {}),
                 stays: (presence ?? [])
-                    .filter((stay) => sameName(stay.name, name))
+                    .filter((stay) => personName(stay.name) === name || sameName(stay.name, name))
                     .map((stay) => {
                         const stored = person?.stays?.find((one) => one.fromSec === stay.fromSec);
                         const leaveSource =

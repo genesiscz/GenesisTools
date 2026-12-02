@@ -73,6 +73,11 @@ const staySourceSchema = z.enum([
 
 const participantSchema = z.object({
     name: z.string().min(1),
+    /**
+     * Other names of the same person in this meeting: the roster account beside the name the source's own label
+     * gives. Readers resolve them to `name` (`participantNamer`).
+     */
+    aliases: z.array(z.string().min(1)).optional(),
     self: z.boolean().optional(),
     firstSeenSec: z.number().nonnegative().optional(),
     stays: z

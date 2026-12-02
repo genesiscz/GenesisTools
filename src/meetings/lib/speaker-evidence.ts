@@ -1,6 +1,7 @@
 import { logger } from "@genesiscz/utils/logger";
 import { DEFAULT_SEAT_RETIRE, type SeatRetireMode } from "@genesiscz/utils/meetings/config";
 import { median, silentCallSpans } from "@genesiscz/utils/meetings/energy";
+import { participantNamer } from "@genesiscz/utils/meetings/participant-names";
 import { type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 
@@ -54,29 +55,36 @@ export class LineSpeakers {
         });
         const selfStays = presence?.map((stay) => (stay.self && selfName ? { ...stay, name: selfName } : stay));
         const transcriptLabels = new Set(lines.map((line) => line.label));
+        // One candidate per person: the roster account of the recording user and the name the source's own label gives
+        // the user were offered as two readings of one line.
+        const personName = participantNamer(record.participants, {
+            selfLabel: meeting.speakers.find((p) => p.origin === "self")?.name,
+        });
         const people = [
-            ...new Set([
-                ...record.participants.map((p) => p.name),
-                ...meeting.participants.map((p) => p.name),
-                // Attendance may list only the joiner. R20 also knows the platform labels actually used in the call.
-                ...meeting.speakers
-                    .filter((p) => p.origin === "platform" && (!presence?.length || transcriptLabels.has(p.name)))
-                    .map((p) => p.name),
-                ...Object.values(record.speakers.labels),
-                ...(options.people ?? []),
-                ...record.items.flatMap((item) =>
-                    item.kind === "speaker-range"
-                        ? [...(item.candidates ?? []), ...(item.speaker ? [item.speaker] : [])]
-                        : []
-                ),
-                ...lines.flatMap((line) => [
-                    ...(line.present ?? []),
-                    ...Object.keys(line.speaking),
-                    ...(line.muted ?? []),
-                    ...(line.liveName ? [line.liveName] : []),
-                    ...(line.voice?.person ? [line.voice.person] : []),
-                ]),
-            ]),
+            ...new Set(
+                [
+                    ...record.participants.map((p) => p.name),
+                    ...meeting.participants.map((p) => p.name),
+                    // Attendance may list only the joiner. R20 also knows the platform labels actually used in the call.
+                    ...meeting.speakers
+                        .filter((p) => p.origin === "platform" && (!presence?.length || transcriptLabels.has(p.name)))
+                        .map((p) => p.name),
+                    ...Object.values(record.speakers.labels),
+                    ...(options.people ?? []),
+                    ...record.items.flatMap((item) =>
+                        item.kind === "speaker-range"
+                            ? [...(item.candidates ?? []), ...(item.speaker ? [item.speaker] : [])]
+                            : []
+                    ),
+                    ...lines.flatMap((line) => [
+                        ...(line.present ?? []),
+                        ...Object.keys(line.speaking),
+                        ...(line.muted ?? []),
+                        ...(line.liveName ? [line.liveName] : []),
+                        ...(line.voice?.person ? [line.voice.person] : []),
+                    ]),
+                ].map(personName)
+            ),
         ];
         this.facts = { seats: record.seats, people, selfName, callStays: selfStays, devices: options.devices };
         for (const line of lines) {
