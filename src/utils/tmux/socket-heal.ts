@@ -154,6 +154,7 @@ export function realSocketDeps(): Omit<SocketHealDeps, "probe" | "isDefaultServe
                 }));
         },
         signal: (pid) => {
+            // pid-verified: a live command match: the pid comes from this call's process list, kept only when it is this user's one tmux server on the default socket with this TMUX_TMPDIR and child processes.
             process.kill(pid, "SIGUSR1");
         },
         ensureSocketDir: (dir) => {
