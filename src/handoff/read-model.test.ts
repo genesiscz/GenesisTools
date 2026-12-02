@@ -1,14 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { attachmentFilePath } from "./attachments";
 import { executeHandoffActions, getHandoff, postHandoff } from "./executor";
 import { generateEventUid } from "./ids";
+import * as logStore from "./log-store";
 import { appendHandoffEvents, handoffLogDir } from "./log-store";
 import {
     applyHandoffBatch,
     catchUpHandoffs,
+    flushHandoffCopies,
     getHandoffById,
     listHandoffEvents,
     listHandoffRows,
@@ -377,6 +379,33 @@ describe("handoff_events read-model (G1/G3)", () => {
 });
 
 describe("the work store writes first (P6)", () => {
+    test("a write commits to the store even when its log copy fails; the queued copy drains on the next flush", () => {
+        const env = freshEnv();
+        const append = spyOn(logStore, "appendHandoffEvents").mockImplementation(() => {
+            throw new Error("disk full");
+        });
+        let id: string;
+
+        try {
+            id = postHandoff({ title: "T", tasks: [{ text: "one" }] }, env.depsFor(A)).handoff.id;
+        } finally {
+            append.mockRestore();
+        }
+
+        const db = openHandoffModel(env.dbPath);
+        const queued = () =>
+            db.query("SELECT COUNT(*) AS n FROM handoff_replay WHERE copy_to IS NOT NULL").get() as { n: number };
+
+        try {
+            expect(getHandoffById(db, id)?.tasks.map((t) => t.id)).toEqual(["t1"]);
+            expect(queued().n).toBeGreaterThan(0);
+            flushHandoffCopies(db);
+            expect(queued().n).toBe(0);
+        } finally {
+            db.close();
+        }
+    });
+
     test("a write lands in the store before the log copy; the copy folds nothing twice; a rebuild from the log agrees", () => {
         const env = freshEnv();
         const posted = postHandoff({ title: "T", tasks: [{ text: "one" }] }, env.depsFor(A));
