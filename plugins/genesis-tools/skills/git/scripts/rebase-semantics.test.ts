@@ -454,6 +454,21 @@ describe("3.B reverse lookups (plan)", () => {
         expect(d.blind.nameOnly).toBe(1);
     });
 
+    test("RELIED_ON name: a removed enum member used through an import alias is found", async () => {
+        const fx = await build({
+            o: { "lib/actions.ts": 'export enum Actions {\n    A_ONE = "a",\n    B_TWO = "b",\n}\n' },
+            t: {
+                "z.test.ts": "export {};\n",
+                "lib/actions.ts": 'export enum Actions {\n    A_ONE = "a",\n}\n',
+            },
+            b: { "app/x.ts": 'import { Actions as A } from "../lib/actions";\nexport const y = A.B_TWO;\n' },
+        });
+        const d = await doc(fx.repo, plan);
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON" && f.kind === "name");
+
+        expect(rows.map((f) => f.unit)).toEqual(["lib/actions.ts#Actions.B_TWO"]);
+    });
+
     test("RELIED_ON name through an export list: each entry is its own name, also multi-line and renamed", async () => {
         const fx = await build({
             o: {
@@ -670,6 +685,25 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
         const red = await doc(fx.repo, verifyArgs(fx));
 
         expect(red.exitCode).toBe(2);
+    });
+
+    test("a gate receipt counts only for the command it was recorded for", async () => {
+        const fx = await build({
+            o: { "a.ts": SRC, "b.ts": SRC },
+            b: { "a.ts": `${SRC}// base\n` },
+            t: { "b.ts": `${SRC}// branch\n` },
+            r: {},
+        });
+        const before = await doc(fx.repo, verifyArgs(fx));
+        const file = await log(fx.repo);
+        await run(fx.repo, ["ack", "gate:typecheck", "--exit", "0", "--tree", before.tree, "--log", file]);
+        updateLedger(join(fx.repo.dir, ".git", "gt-semantics", fx.B), (ledger) => {
+            for (const gate of ledger.gates) {
+                gate.cmd = "another command";
+            }
+        });
+
+        expect((await doc(fx.repo, verifyArgs(fx))).verdict).toBe("REVIEW");
     });
 
     test("ack refuses ok on tier 0 and a tier 1 --why without path:line", async () => {

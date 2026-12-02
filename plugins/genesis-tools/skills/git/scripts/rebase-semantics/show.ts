@@ -83,14 +83,6 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
             throw new InputError(`--exit must be a whole exit status such as 0 or 1, got "${exit}"`);
         }
 
-        if (!/^\d+$/.test(exit)) {
-            throw new InputError(`--exit must be a decimal exit code, got ${JSON.stringify(exit)}`);
-        }
-
-        if (!/^-?\d+$/.test(exit.trim())) {
-            throw new InputError(`--exit must be an integer exit status, got "${exit}"`);
-        }
-
         if (git(cwd, ["cat-file", "-t", tree]).stdout.trim() !== "tree") {
             throw new InputError(`${tree} is not a tree`);
         }
@@ -100,13 +92,11 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
         }
 
         // A gate result is a fact about the tree: every run folder with a document for it gets the record.
-        const dirs = [
-            ...new Set(
-                documents(cwd)
-                    .filter((d) => d.doc.tree === tree)
-                    .map((d) => d.dir)
-            ),
-        ];
+        const forTree = documents(cwd).filter((d) => d.doc.tree === tree);
+        const dirs = [...new Set(forTree.map((d) => d.dir))];
+        const id = target.slice(5);
+        // The receipt names the command and paths the document's gate had, so it cannot close a changed gate.
+        const named = forTree.flatMap((d) => d.doc.gates ?? []).find((g) => g.id === id);
 
         if (dirs.length === 0) {
             throw new InputError(`no plan or verify document is for tree ${tree}; run verify on that tree first`);
@@ -114,7 +104,14 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
 
         for (const dir of dirs) {
             updateLedger(dir, (ledger) => {
-                ledger.gates.push({ id: target.slice(5), exit: Number(exit), tree, log, at: now() });
+                ledger.gates.push({
+                    id,
+                    exit: Number(exit),
+                    tree,
+                    log,
+                    at: now(),
+                    ...(named ? { cmd: named.cmd, paths: named.paths } : {}),
+                });
             });
         }
 

@@ -145,13 +145,15 @@ export function gateViews(a: Analysis, gates: GateConfig[], ledger: Ledger, g0: 
     const generated = a.findings.filter((f) => f.class === "GENERATED");
 
     if (generated.length > 0) {
+        const cmd = a.cfg.generated.regenerate ?? "<regenerate command>";
+        const paths = generated.map((f) => f.path);
         views.push({
             id: "regenerate",
-            cmd: a.cfg.generated.regenerate ?? "<regenerate command>",
+            cmd,
             mandatory: true,
             closes: generated.map((f) => f.id),
-            ran: latestGate(ledger, "regenerate", a.quad.R),
-            paths: generated.map((f) => f.path),
+            ran: latestGate(ledger, { id: "regenerate", cmd, paths }, a.quad.R),
+            paths,
             placeholder: !a.cfg.generated.regenerate,
         });
     }
@@ -168,7 +170,7 @@ export function gateViews(a: Analysis, gates: GateConfig[], ledger: Ledger, g0: 
             cmd: g.cmd,
             mandatory: g.mandatory === true,
             closes: a.findings.filter((f) => gateDecides(g, f, paths)).map((f) => f.id),
-            ran: latestGate(ledger, g.id, a.quad.R),
+            ran: latestGate(ledger, { id: g.id, cmd: g.cmd, paths: paths ?? [] }, a.quad.R),
             paths: paths ?? [],
             placeholder: g.placeholder === true,
         });
@@ -177,8 +179,27 @@ export function gateViews(a: Analysis, gates: GateConfig[], ledger: Ledger, g0: 
     return views;
 }
 
-function latestGate(ledger: Ledger, id: string, tree: string): GateRecord | null {
-    return ledger.gates.filter((g) => g.id === id && g.tree === tree).at(-1) ?? null;
+/**
+ * The newest receipt for this gate on this tree. It must name the command and paths the gate has now: a receipt for
+ * another command, another path list, or one written before receipts carried them, does not close the gate.
+ */
+function latestGate(
+    ledger: Ledger,
+    gate: { id: string; cmd: string; paths: string[] },
+    tree: string
+): GateRecord | null {
+    const paths = [...gate.paths].sort().join("\0");
+    return (
+        ledger.gates
+            .filter(
+                (g) =>
+                    g.id === gate.id &&
+                    g.tree === tree &&
+                    g.cmd === gate.cmd &&
+                    [...(g.paths ?? [])].sort().join("\0") === paths
+            )
+            .at(-1) ?? null
+    );
 }
 
 function isOpen(f: Finding): boolean {

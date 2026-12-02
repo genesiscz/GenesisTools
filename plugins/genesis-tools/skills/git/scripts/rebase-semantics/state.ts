@@ -46,6 +46,9 @@ export interface GateRecord {
     tree: string;
     log: string;
     at: string;
+    /** The command and paths the gate named when it was acknowledged: a receipt counts only for that same gate. */
+    cmd?: string;
+    paths?: string[];
 }
 
 export interface CauseRecord {
