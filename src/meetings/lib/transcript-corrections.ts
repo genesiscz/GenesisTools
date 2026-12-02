@@ -336,14 +336,29 @@ export function correctionsOf(
         })),
         ...assignmentRanges,
     ];
-    const voiceAt = (label: string, atSec: number, line: number | undefined) =>
-        voiceRanges.findLast(
+    const voiceAt = (label: string, atSec: number, line: number | undefined) => {
+        const rangeLine = (range: (typeof voiceRanges)[number]) => ("line" in range ? range.line : undefined);
+        const covering = voiceRanges.filter(
             (range) =>
                 range.label === label &&
                 range.fromSec <= atSec &&
                 atSec <= range.toSec &&
-                (!("line" in range) || range.line === undefined || line === undefined || range.line === line)
-        )?.speaker;
+                (rangeLine(range) === undefined || line === undefined || rangeLine(range) === line)
+        );
+
+        // With no line of its own, a correction takes an addressed range only when the addressed ranges at that second
+        // agree (an older record's join has no address); when two lines there belong to different people, only an
+        // unaddressed range answers, else the label stays.
+        if (line === undefined) {
+            const addressed = new Set(covering.filter((range) => rangeLine(range) !== undefined).map((r) => r.speaker));
+
+            if (addressed.size > 1) {
+                return covering.findLast((range) => rangeLine(range) === undefined)?.speaker;
+            }
+        }
+
+        return covering.at(-1)?.speaker;
+    };
 
     return {
         labels: {
