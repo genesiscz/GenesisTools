@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_CONFIG, DEFAULT_THROTTLE } from "@app/bazar/lib/config/defaults";
@@ -25,6 +25,8 @@ afterAll(() => {
     for (const db of dbs) {
         db.close();
     }
+
+    rmSync(tmp, { recursive: true, force: true });
 });
 
 const NOW = new Date("2026-12-01T10:00:00.000Z");
@@ -216,6 +218,31 @@ describe("planNotifications", () => {
         expect(overflow.digest.length).toBe(3);
     });
 
+    test("a rule that fails its thresholds does not stop a later rule the event passes", () => {
+        const rules: NotifyRule[] = [
+            {
+                id: "cheap-pro",
+                events: ["created"],
+                classes: ["ps5_pro"],
+                price: { maxCzk: 20_000, includeUnknown: false },
+            },
+            { id: "any-pro", events: ["created"], classes: ["ps5_pro"] },
+        ];
+        const run = (events: NotifyCandidate[], list: NotifyRule[]) =>
+            planNotifications({
+                profile: "ps5",
+                events,
+                rules: list,
+                throttle: DEFAULT_THROTTLE,
+                sentToday: 0,
+                history: [],
+                now: NOW,
+            });
+        expect(run([candidate({})], rules).send.map((s) => s.ruleId)).toEqual(["any-pro"]);
+        const held = run([candidate({})], [rules[0]]).held;
+        expect(held.map((h) => [h.ruleId, h.reason])).toEqual([["cheap-pro", "price_above_max"]]);
+    });
+
     test("far below market wording for price_far_below_band", () => {
         const text = renderNotification({
             dedupeKey: "k",
@@ -255,6 +282,53 @@ describe("reserve before send", () => {
         expect(second.sent).toBe(0);
         expect(second.duplicates).toBe(1);
         expect(sent).toEqual(["ps5/new-pro/bazos:1"]);
+    });
+
+    test("a digest that carries a time-sensitive item is sent time-sensitive", async () => {
+        const db = openBazarDb({ path: ":memory:" });
+        dbs.push(db);
+        db.raw.run(
+            "INSERT INTO runs (started_at, trigger, tool_version) VALUES ('2026-12-01T09:00:00Z', 'manual', 'test')"
+        );
+
+        for (const id of [1, 2]) {
+            db.raw.run(
+                `INSERT INTO listings (source, source_id, url, title, price_kind, availability, condition, content_hash,
+                    first_seen_run, first_seen_at, last_seen_run, last_seen_at)
+                 VALUES ('datart', '${id}', 'https://example.test/${id}', 'PS5 Pro', 'exact', 'in_stock', 'new', 'h', 1, 'x', 1, 'x')`
+            );
+            db.raw.run(
+                `INSERT INTO events (run_id, at, listing_id, kind) VALUES (1, '2026-12-01T09:50:00.000Z', ${id}, 'restocked')`
+            );
+        }
+
+        const urgent: Array<[string, boolean]> = [];
+        const dispatch = async (event: { id?: string; timeSensitive?: boolean }) => {
+            urgent.push([event.id ?? "", event.timeSensitive ?? false]);
+            return { delivered: true, sent: ["system" as const] };
+        };
+        const restocks = [1, 2].map((i) =>
+            candidate({
+                eventId: i,
+                listingId: i,
+                kind: "restocked",
+                key: `datart:${i}`,
+                rootKey: `datart:${i}`,
+                sellerKey: null,
+            })
+        );
+        const p = planNotifications({
+            profile: "ps5",
+            events: restocks,
+            rules: RULES,
+            throttle: { ...DEFAULT_THROTTLE, maxPerRun: 1 },
+            sentToday: 0,
+            history: [],
+            now: NOW,
+        });
+        expect(p.digest.map((d) => d.timeSensitive)).toEqual([true]);
+        await sendPlanned({ sql: db.raw, plan: p, dispatch, now: () => NOW, freshWithinHours: 6 });
+        expect(urgent.find(([id]) => id.includes("/digest/"))?.[1]).toBe(true);
     });
 
     test("digest items take their delivery from the summary, count once and do not lower the baseline", async () => {

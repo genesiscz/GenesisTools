@@ -77,6 +77,8 @@ export interface ListingsTable {
     gone_at: string | null;
     gone_reason: string | null;
     repost_of: number | null;
+    /** foldText(title), kept by insertListing and updateObserved; the repost match reads it through an index. */
+    title_folded: string | null;
 }
 
 export interface ListingQueriesTable {

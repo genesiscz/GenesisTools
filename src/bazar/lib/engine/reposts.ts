@@ -50,26 +50,17 @@ export function linkReposts(sql: Sql, input: { runId: number; at: string; listin
 type Candidate = Pick<ListingRow, "id" | "source" | "source_id" | "title" | "gone_at">;
 
 /**
- * The seller's most recently removed listing with the same folded title. The title is folded in code, so the rows are
- * streamed newest first and the walk stops at the first match: an older match is never cut off by a row limit, and
- * only the four columns the match needs are read.
+ * The seller's most recently removed listing with the same folded title, selected through the listings_repost index on
+ * the stored folded title: one row, however many gone listings the seller has.
  */
 function newestGoneWithTitle(sql: Sql, listing: ListingRow, folded: string): Candidate | null {
-    const rows = sql
+    return sql
         .query<Candidate, SQLQueryBindings[]>(
             `SELECT id, source, source_id, title, gone_at FROM listings
-             WHERE source = ? AND seller_key = ? AND id != ? AND state = 'gone'
-             AND gone_at IS NOT NULL AND gone_at <= ? ORDER BY gone_at DESC`
+             WHERE source = ? AND seller_key = ? AND title_folded = ? AND id != ? AND state = 'gone'
+             AND gone_at IS NOT NULL AND gone_at <= ? ORDER BY gone_at DESC LIMIT 1`
         )
-        .iterate(listing.source, listing.seller_key, listing.id, listing.first_seen_at);
-
-    for (const row of rows) {
-        if (foldText(row.title) === folded) {
-            return row;
-        }
-    }
-
-    return null;
+        .get(listing.source, listing.seller_key, folded, listing.id, listing.first_seen_at);
 }
 
 /** The first listing of a repost chain: the dedupe root of notifications. */

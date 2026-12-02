@@ -298,6 +298,7 @@ function stored(r: RawListing, extra: Partial<ListingRow> = {}): ListingRow {
         missing_since_run: null,
         absent_reads: 0,
         last_probed_at: null,
+        title_folded: null,
         gone_at: null,
         gone_reason: null,
         repost_of: null,
@@ -388,6 +389,16 @@ describe("netChanges", () => {
             "relisted",
             "removed",
         ]);
+    });
+
+    test("within an opposing availability pair the later event decides", () => {
+        expect(netChanges([event(1, "restocked"), event(2, "sold_out")])[0].net).toBe("sold_out");
+        expect(netChanges([event(1, "sold_out"), event(2, "restocked")])[0].net).toBe("restocked");
+        expect(netChanges([event(1, "reserved"), event(2, "unreserved")])[0].net).toBe("unreserved");
+        expect(netChanges([event(1, "unreserved"), event(2, "reserved")])[0].net).toBe("reserved");
+        expect(netChanges([event(1, "restocked"), event(2, "sold_out"), event(3, "price_changed")])[0].net).toBe(
+            "sold_out"
+        );
     });
 });
 
@@ -549,6 +560,27 @@ describe("runOnce", () => {
         expect(asked).toEqual([]);
     });
 
+    test("an unknown probe answer records the attempt, so the next run asks the next missing listing", async () => {
+        const asked: string[][] = [];
+        const source = fakeSource({
+            id: "bazos",
+            probe: (ids) => {
+                asked.push([...ids]);
+                return ids.map((sourceId) => ({ sourceId, state: "unknown", why: "test" }));
+            },
+        });
+        const h = harness([source], testConfig([source], { run: { confirmPerRun: 1, minRowsShare: 0 } }));
+        h.script.push(read("complete", [raw("1", "PS5 Slim 1", 9000), raw("2", "PS5 Slim 2", 9000)]));
+        await h.run();
+
+        for (let i = 0; i < 3; i++) {
+            h.script.push(read("complete", []));
+            await h.run();
+        }
+
+        expect(asked).toEqual([["1"], ["2"], ["1"]]);
+    });
+
     test("a bazaar ad absent from two complete reads stays missing even when the list is authoritative", async () => {
         const h = harness([fakeSource({ id: "bazos", absenceMeansGone: true })]);
         h.script.push(read("complete", [raw("1", "PS5 Pro", 30000), raw("2", "PS5 Slim", 9000)]));
@@ -612,6 +644,47 @@ describe("runOnce", () => {
             h.db.raw.query<{ status: string }, []>("SELECT status FROM reads ORDER BY run_id DESC LIMIT 1").get()
                 ?.status
         ).toBe("ok");
+        expect(listing(h.db, "bazos", "m9").state).toBe("missing");
+    });
+
+    function lastReadStatus(h: Harness): string | undefined {
+        return h.db.raw.query<{ status: string }, []>("SELECT status FROM reads ORDER BY run_id DESC LIMIT 1").get()
+            ?.status;
+    }
+
+    test("a source's own partial reads never count toward a sustained drop", async () => {
+        const h = harness([fakeSource({ id: "bazos" })]);
+        const ten = Array.from({ length: 10 }, (_, i) => raw(`m${i}`, `PS5 Slim ${i}`, 9000));
+        h.script.push(read("complete", ten));
+        await h.run();
+
+        for (let i = 0; i < 3; i++) {
+            h.script.push((input) => ({ ...read("partial", ten.slice(0, 3))(input), depth: "full" }));
+            await h.run();
+        }
+
+        h.script.push(read("complete", ten.slice(0, 3)));
+        await h.run();
+        expect(lastReadStatus(h)).toBe("partial");
+        expect(listing(h.db, "bazos", "m9").state).toBe("active");
+    });
+
+    test("an empty answer that lasts five guard downgrades becomes the query's new baseline", async () => {
+        const h = harness([fakeSource({ id: "bazos" })]);
+        const ten = Array.from({ length: 10 }, (_, i) => raw(`m${i}`, `PS5 Slim ${i}`, 9000));
+        h.script.push(read("complete", ten));
+        await h.run();
+
+        for (let i = 0; i < 5; i++) {
+            h.script.push(read("complete", []));
+            await h.run();
+            expect(lastReadStatus(h)).toBe("partial");
+            expect(listing(h.db, "bazos", "m9").state).toBe("active");
+        }
+
+        h.script.push(read("complete", []));
+        await h.run();
+        expect(lastReadStatus(h)).toBe("ok");
         expect(listing(h.db, "bazos", "m9").state).toBe("missing");
     });
 
@@ -743,6 +816,30 @@ describe("windows", () => {
         expect(count(h.db, `run_id = ${crashed}`)).toBe(0);
         expect(count(h.db, `run_id = ${next} AND kind = 'created'`)).toBe(1);
         expect(windowIds(h, { mode: "runs", n: 1 })).toEqual([next]);
+    });
+
+    test("an adopted event reaches a cursor acknowledged on a later verdict-time event", async () => {
+        const { h, runs, all } = await threeCreatedRuns(1);
+        const crashed = insertUnfinishedRun(h);
+        const seed = listing(h.db, "bazos", "seed").id;
+        h.db.raw.run(
+            "INSERT INTO events (run_id, at, listing_id, kind) VALUES (?, '2026-12-01T09:00:01Z', ?, 'created')",
+            [crashed, seed]
+        );
+        // A verdict after the crash writes on the newest finished run, above the crashed event's id.
+        h.db.raw.run(
+            "INSERT INTO events (run_id, at, listing_id, kind, profile, dedupe) VALUES (?, '2026-12-01T09:00:02Z', ?, 'reclassified', 'ps5', 'v')",
+            [runs[runs.length - 1], seed]
+        );
+        const verdictEvent = h.db.raw.query<{ id: number }, []>("SELECT MAX(id) AS id FROM events").get()?.id ?? 0;
+        ackCursor(h.db.raw, { name: "agent", eventId: verdictEvent, now: new Date() });
+        h.script.push(read("complete", [...all]));
+        const next = await h.run();
+        const window = resolveWindow(h.db.raw, { mode: "cursor", name: "agent" });
+        const events = readChanges(h.db.raw, { window, profile: "ps5", limit: 1000 }).events;
+        expect(events.filter((e) => e.kind === "created" && e.listing_id === seed).map((e) => e.run_id)).toEqual([
+            next,
+        ]);
     });
 
     test("a cursor window covers the acknowledged run while it shows later events of that run", async () => {

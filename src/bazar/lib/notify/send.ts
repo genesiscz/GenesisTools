@@ -187,7 +187,8 @@ function reserveDigest(input: {
             title: text.title,
             message: text.message,
             openUrl: null,
-            timeSensitive: false,
+            // A time-sensitive item that overflowed into the digest keeps its urgency on the message that carries it.
+            timeSensitive: fresh.some((item) => item.timeSensitive),
             reservedAt: at,
         };
         const id = reserveNotification(sql, reservation);

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type BazarDb, openBazarDb } from "@app/bazar/lib/store/db";
@@ -15,6 +15,8 @@ afterAll(() => {
     for (const db of dbs) {
         db.close();
     }
+
+    rmSync(tmp, { recursive: true, force: true });
 });
 
 function freshDb(): BazarDb {

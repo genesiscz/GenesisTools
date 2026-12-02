@@ -54,9 +54,11 @@ export function diffSnapshots(input: { from: RunSnapshot; to: RunSnapshot; sourc
     }
 
     const queries: SnapshotQueryDiff[] = [];
+    const beforeByKey = new Map(before.map((r) => [r.queryKey, r]));
+    const afterKeys = new Set(after.map((r) => r.queryKey));
 
     for (const a of after) {
-        const b = before.find((r) => r.queryKey === a.queryKey);
+        const b = beforeByKey.get(a.queryKey);
 
         if (!b) {
             continue;
@@ -95,8 +97,8 @@ export function diffSnapshots(input: { from: RunSnapshot; to: RunSnapshot; sourc
     }
 
     const unmatched = {
-        from: before.filter((b) => !after.some((a) => a.queryKey === b.queryKey)).map((b) => b.queryKey),
-        to: after.filter((a) => !before.some((b) => b.queryKey === a.queryKey)).map((a) => a.queryKey),
+        from: before.filter((b) => !afterKeys.has(b.queryKey)).map((b) => b.queryKey),
+        to: after.filter((a) => !beforeByKey.has(a.queryKey)).map((a) => a.queryKey),
     };
     return { ok: true, source: input.source, fromRun: input.from.run.id, toRun: input.to.run.id, queries, unmatched };
 }

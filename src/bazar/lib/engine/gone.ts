@@ -9,6 +9,7 @@ import {
     getListing,
     getListingBySourceId,
     liveListingsOfQuery,
+    markProbed,
     rowPrice,
     setListingState,
 } from "@app/bazar/lib/store/listings";
@@ -90,7 +91,9 @@ export interface ConfirmStats {
 }
 
 /**
- * Probes, within budget, the missing listings of one source (target classes first, then the longest missing). A
+ * Probes, within budget, the missing listings of one source (target classes first, then the never probed and the
+ * longest unprobed, then the longest missing). Every asked listing records the attempt, an unknown answer too, so an
+ * inconclusive listing does not take the whole budget run after run. A
  * bulkProbe source spends what is left of the budget on active target-class listings (the longest unprobed first), so a
  * disappearing Pro is known within a few runs. The budget bounds every id asked.
  * gone writes removed or delisted; alive returns the listing to active and applies the observed fields; unknown
@@ -128,7 +131,8 @@ export async function confirmMissing(
             `SELECT l.source_id FROM listings l
              LEFT JOIN listing_class lc ON lc.listing_id = l.id AND lc.profile = ?
              WHERE l.source = ? AND l.state = 'missing'
-             ORDER BY (lc.class IN (${targetMarks})) DESC, l.missing_since_run ASC, l.id ASC
+             ORDER BY (lc.class IN (${targetMarks})) DESC, l.last_probed_at IS NOT NULL, l.last_probed_at ASC,
+                l.missing_since_run ASC, l.id ASC
              LIMIT ?`
         )
         .all(input.profile, source.id, ...input.targets, budget)
@@ -168,6 +172,8 @@ export async function confirmMissing(
 
     const tx = { sql, runId: input.runId, at: input.at, source };
     immediate(sql, () => {
+        markProbed(sql, { source: source.id, sourceIds: [...ids], at: input.at });
+
         for (const answer of answers) {
             if (!ids.has(answer.sourceId)) {
                 continue;

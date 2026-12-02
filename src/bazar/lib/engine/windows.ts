@@ -20,8 +20,8 @@ export interface ResolvedWindow {
     baselineRunId: number;
     /** The newest finished run when the window was resolved. Inclusive. */
     headRunId: number;
-    /** Finished runs in (baseline, head]. A crashed or running run is never in it (G8). */
-    runIds: number[];
+    /** How many finished runs are in (baseline, head]. A crashed or running run is never counted (G8). */
+    runCount: number;
     /** Cursor windows: events after this id (G4). 0 for run-based windows. */
     afterEventId: number;
     from: string | null;
@@ -58,25 +58,22 @@ export function resolveWindow(sql: Sql, spec: WindowSpec): ResolvedWindow {
     }
 
     baseline = Math.min(baseline, head);
-    const runIds = sql
-        .query<{ id: number }, Params>(
-            "SELECT id FROM runs WHERE finished_at IS NOT NULL AND id > ? AND id <= ? ORDER BY id"
+    // Aggregated in SQL: the window's size never depends on how many runs the history holds.
+    const range = sql
+        .query<{ n: number; from_at: string | null }, Params>(
+            `SELECT agg.n, f.started_at AS from_at
+             FROM (SELECT COUNT(*) AS n, MIN(id) AS first FROM runs WHERE finished_at IS NOT NULL AND id > ? AND id <= ?) agg
+             LEFT JOIN runs f ON f.id = agg.first`
         )
-        .all(baseline, head)
-        .map((r) => r.id);
-    const first = runIds[0];
-    const from =
-        first === undefined
-            ? null
-            : (sql.query<{ started_at: string }, Params>("SELECT started_at FROM runs WHERE id = ?").get(first)
-                  ?.started_at ?? null);
+        .get(baseline, head);
+    const from = range?.from_at ?? null;
     const to =
         head === 0
             ? null
             : (sql.query<{ finished_at: string | null }, Params>("SELECT finished_at FROM runs WHERE id = ?").get(head)
                   ?.finished_at ?? null);
 
-    return { spec, baselineRunId: baseline, headRunId: head, runIds, afterEventId, from, to };
+    return { spec, baselineRunId: baseline, headRunId: head, runCount: range?.n ?? 0, afterEventId, from, to };
 }
 
 export interface WindowEvent extends EventRow {
@@ -169,6 +166,30 @@ const NET_PRIORITY: readonly NetKind[] = [
 /** The events that move a listing between live and gone; the last one in the window decides its net state. */
 const LIFECYCLE: readonly string[] = ["removed", "delisted", "relisted"];
 
+/** Opposite availability moves: within a pair only the later event says where the listing ended up. */
+const OPPOSING: ReadonlyArray<readonly [NetKind, NetKind]> = [
+    ["restocked", "sold_out"],
+    ["reserved", "unreserved"],
+];
+
+/** The kinds of a listing's events with each opposing pair reduced to its last event. */
+function finalKinds(list: readonly WindowEvent[]): string[] {
+    const kinds = list.map((e) => e.kind);
+    const drop = new Set<string>();
+
+    for (const pair of OPPOSING) {
+        const last = list.findLast((e) => pair.some((kind) => kind === e.kind));
+
+        for (const kind of pair) {
+            if (last && kind !== last.kind) {
+                drop.add(kind);
+            }
+        }
+    }
+
+    return kinds.filter((kind) => !drop.has(kind));
+}
+
 export interface NetChange {
     key: string;
     listingId: number;
@@ -255,7 +276,8 @@ export function netChanges(events: readonly WindowEvent[]): NetChange[] {
             continue;
         }
 
-        const net = NET_PRIORITY.find((kind) => kinds.includes(kind)) ?? "edited";
+        const remaining = finalKinds(list);
+        const net = NET_PRIORITY.find((kind) => remaining.includes(kind)) ?? "edited";
         const ofKind = list.filter((e) => e.kind === net);
         const firstOfKind = ofKind[0];
         const lastOfKind = ofKind[ofKind.length - 1];

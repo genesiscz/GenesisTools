@@ -146,11 +146,12 @@ function checkRule(rule: NotifyRule, c: NotifyCandidate): RuleCheck {
 }
 
 /**
- * Pure. Matches each event against the rules (first matching rule wins), then applies the throttles in order:
- * freshness, dedupe against history, per-listing cooldown, per-seller hourly cap, daily cap, per-run cap (the
- * overflow goes to one digest when digestOverflow is on). sentToday counts messages (a digest is one); history holds
- * every earlier reservation, because a dedupe key never expires, while the throttles read only its recent rows. Returns what to send and, for every event it held back,
- * the reason.
+ * Pure. Matches each event against the rules (the first rule whose kind, class and thresholds all pass wins; when none
+ * passes, the first rule of the event's kind and class names the reason), then applies the throttles in order:
+ * freshness, dedupe against history, per-listing cooldown, per-seller hourly cap, daily cap, per-run cap (the overflow
+ * goes to one digest when digestOverflow is on). sentToday counts messages (a digest is one); history holds every
+ * earlier reservation, because a dedupe key never expires, while the throttles read only its recent rows (one pass into
+ * a per-root and a per-seller map). Returns what to send and, for every event it held back, the reason.
  */
 export function planNotifications(input: {
     profile: string;
@@ -165,29 +166,45 @@ export function planNotifications(input: {
     const plan: NotifyPlan = { profile: input.profile, send: [], digest: [], held: [] };
     const nowMs = now.getTime();
     const knownKeys = new Set(input.history.map((h) => h.dedupeKey));
-    const accepted: Array<{ rootKey: string; sellerKey: string | null; at: number }> = input.history.map((h) => ({
-        rootKey: h.rootKey ?? "",
-        sellerKey: h.sellerKey,
-        at: Date.parse(h.reservedAt),
-    }));
+    const cooldownFrom = nowMs - throttle.perListingCooldownMinutes * 60_000;
+    const hourFrom = nowMs - 3_600_000;
+    // One pass over history: the newest reservation per root and the last hour's count per seller. Older rows only
+    // matter for dedupe, which the key set covers.
+    const latestByRoot = new Map<string, number>();
+    const sellerLastHour = new Map<string, number>();
+
+    for (const h of input.history) {
+        const at = Date.parse(h.reservedAt);
+        const root = h.rootKey ?? "";
+
+        if (at >= cooldownFrom && at > (latestByRoot.get(root) ?? Number.NEGATIVE_INFINITY)) {
+            latestByRoot.set(root, at);
+        }
+
+        if (h.sellerKey !== null && at >= hourFrom) {
+            sellerLastHour.set(h.sellerKey, (sellerLastHour.get(h.sellerKey) ?? 0) + 1);
+        }
+    }
+
     let planned = 0;
 
     for (const c of [...input.events].sort((a, b) => a.eventId - b.eventId)) {
         const hold = (reason: HoldReason, ruleId: string | null) =>
             plan.held.push({ eventId: c.eventId, key: c.key, kind: c.kind, ruleId, reason });
-        const rule = input.rules.find(
+        const matching = input.rules.filter(
             (r) => r.events.includes(c.kind) && c.class !== null && r.classes.includes(c.class)
         );
 
-        if (!rule) {
+        if (matching.length === 0) {
             hold("no_rule", null);
             continue;
         }
 
-        const check = checkRule(rule, c);
+        const rule = matching.find((r) => checkRule(r, c).ok);
 
-        if (!check.ok) {
-            hold(check.reason, rule.id);
+        if (!rule) {
+            const first = checkRule(matching[0], c);
+            hold(first.ok ? "no_rule" : first.reason, matching[0].id);
             continue;
         }
 
@@ -203,19 +220,12 @@ export function planNotifications(input: {
             continue;
         }
 
-        const cooldownFrom = nowMs - throttle.perListingCooldownMinutes * 60_000;
-
-        if (accepted.some((a) => a.rootKey === c.rootKey && a.at >= cooldownFrom)) {
+        if (latestByRoot.has(c.rootKey)) {
             hold("listing_cooldown", rule.id);
             continue;
         }
 
-        const hourFrom = nowMs - 3_600_000;
-
-        if (
-            c.sellerKey !== null &&
-            accepted.filter((a) => a.sellerKey === c.sellerKey && a.at >= hourFrom).length >= throttle.perSellerPerHour
-        ) {
+        if (c.sellerKey !== null && (sellerLastHour.get(c.sellerKey) ?? 0) >= throttle.perSellerPerHour) {
             hold("seller_hourly_cap", rule.id);
             continue;
         }
@@ -242,7 +252,11 @@ export function planNotifications(input: {
         }
 
         knownKeys.add(dedupeKey);
-        accepted.push({ rootKey: c.rootKey, sellerKey: c.sellerKey, at: nowMs });
+        latestByRoot.set(c.rootKey, nowMs);
+
+        if (c.sellerKey !== null) {
+            sellerLastHour.set(c.sellerKey, (sellerLastHour.get(c.sellerKey) ?? 0) + 1);
+        }
 
         if (!overflow) {
             plan.send.push(item);

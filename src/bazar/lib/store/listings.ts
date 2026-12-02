@@ -181,8 +181,9 @@ export function insertListing(
         .query<never, Params>(
             `INSERT INTO listings (source, source_id, url, title, description, description_complete, price_kind, price_czk,
                 availability, condition, topped, locality, zip, image_url, seller_key, seller_kind, posted_at, bumped_at,
-                attributes_json, content_hash, state, seeded, first_seen_run, first_seen_at, last_seen_run, last_seen_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`
+                attributes_json, content_hash, state, seeded, first_seen_run, first_seen_at, last_seen_run, last_seen_at,
+                title_folded)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`
         )
         .run(
             input.source,
@@ -209,7 +210,8 @@ export function insertListing(
             input.runId,
             input.at,
             input.runId,
-            input.at
+            input.at,
+            foldText(c.title)
         );
     return Number(result.lastInsertRowid);
 }
@@ -218,7 +220,7 @@ export function updateObserved(sql: Sql, id: number, c: ObservedColumns): void {
     sql.query<never, Params>(
         `UPDATE listings SET url = ?, title = ?, description = ?, description_complete = ?, price_kind = ?, price_czk = ?,
             availability = ?, condition = ?, topped = ?, locality = ?, zip = ?, image_url = ?, seller_key = ?,
-            seller_kind = ?, posted_at = ?, bumped_at = ?, attributes_json = ?, content_hash = ?
+            seller_kind = ?, posted_at = ?, bumped_at = ?, attributes_json = ?, content_hash = ?, title_folded = ?
          WHERE id = ?`
     ).run(
         c.url,
@@ -239,6 +241,7 @@ export function updateObserved(sql: Sql, id: number, c: ObservedColumns): void {
         c.bumped_at,
         c.attributes_json,
         c.content_hash,
+        foldText(c.title),
         id
     );
 }
@@ -274,6 +277,17 @@ export function setListingState(
     sql.query<never, Params>(
         "UPDATE listings SET state = 'active', missing_since_run = NULL, absent_reads = 0, last_probed_at = ? WHERE id = ?"
     ).run(input.at, input.id);
+}
+
+/** Records a probe attempt, whatever it answered, so the next run asks the listings that waited longest first. */
+export function markProbed(sql: Sql, input: { source: string; sourceIds: readonly string[]; at: string }): void {
+    for (let i = 0; i < input.sourceIds.length; i += 500) {
+        const chunk = input.sourceIds.slice(i, i + 500);
+        const marks = chunk.map(() => "?").join(", ");
+        sql.query<never, Params>(
+            `UPDATE listings SET last_probed_at = ? WHERE source = ? AND source_id IN (${marks})`
+        ).run(input.at, input.source, ...chunk);
+    }
 }
 
 export function setRepostOf(sql: Sql, id: number, repostOf: number): void {

@@ -29,6 +29,8 @@ export function applyRead(input: {
     source: Source;
     query: QueryRow;
     read: SourceRead;
+    /** ROW_SHARE_GUARD when the row-share guard downgraded the read; stored as the read's error. */
+    guard?: string | null;
     /** Listing ids seen by any read of this run; this read adds to it. */
     seen: Set<number>;
 }): ApplyReadResult {
@@ -49,7 +51,7 @@ export function applyRead(input: {
             rows_seen: read.listings.length,
             requests: read.coverage.requests,
             skipped_json: toJson(read.coverage.skipped),
-            error: "error" in read ? read.error : null,
+            error: "error" in read ? read.error : (input.guard ?? null),
             started_at: read.startedAt,
             finished_at: read.finishedAt,
         });

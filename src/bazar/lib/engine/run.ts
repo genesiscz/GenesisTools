@@ -5,7 +5,7 @@ import { applyAbsence, applyRead } from "@app/bazar/lib/engine/apply-read";
 import { classifyListings, profileWithBands } from "@app/bazar/lib/engine/classify";
 import { fetchDetails } from "@app/bazar/lib/engine/detail";
 import { type ConfirmStats, confirmMissing } from "@app/bazar/lib/engine/gone";
-import { guardRowShare } from "@app/bazar/lib/engine/guards";
+import { guardRowShare, ROW_SHARE_GUARD } from "@app/bazar/lib/engine/guards";
 import { linkReposts } from "@app/bazar/lib/engine/reposts";
 import type { AnyProfile, EngineDeps, ReclassifyCause } from "@app/bazar/lib/engine/types";
 import { notifyCandidates, notifyHistory } from "@app/bazar/lib/notify/candidates";
@@ -18,7 +18,7 @@ import type { SourceRead } from "@app/bazar/lib/pipeline/read";
 import { createRequestRecorder, pruneRequestLog, type RequestRecorder } from "@app/bazar/lib/pipeline/request-log";
 import type { Source } from "@app/bazar/lib/sources/types";
 import { staleLadderListingIds } from "@app/bazar/lib/store/classifications";
-import { type BazarDb, bazarDbPath, openBazarDb, type Sql } from "@app/bazar/lib/store/db";
+import { type BazarDb, bazarDbPath, immediate, openBazarDb, type Sql } from "@app/bazar/lib/store/db";
 import { eventsOfRun, fillClassAtEvent } from "@app/bazar/lib/store/events";
 import {
     finishRun,
@@ -29,7 +29,7 @@ import {
     setRunSnapshot,
     upsertQuery,
 } from "@app/bazar/lib/store/runs";
-import type { QueryRow, RunTrigger } from "@app/bazar/lib/store/schema";
+import type { EventRow, QueryRow, RunTrigger } from "@app/bazar/lib/store/schema";
 import {
     type RunSnapshot,
     SNAPSHOT_SCHEMA_VERSION,
@@ -272,7 +272,7 @@ async function runWithContexts(
         ? replayReads(sql, input.replay, deps)
         : (await fetchReads({ sql, input, deps, config, profileConfig, now, skipped, contexts })).map((c) => ({
               ...c,
-              read: guardRowShare(sql, {
+              ...guardRowShare(sql, {
                   queryId: c.planned.queryRow.id,
                   read: c.read,
                   minRowsShare: config.global.run.minRowsShare,
@@ -291,7 +291,7 @@ async function runWithContexts(
                 profile: input.profile,
                 toolVersion: deps.toolVersion,
             },
-            reads: collected.map((c) => snapshotReadOf(c.planned, c.read)),
+            reads: collected.map((c) => snapshotReadOf(c)),
         };
         snapshotPath = writeSnapshot(snapshot, { root: input.snapshotRoot });
         setRunSnapshot(sql, runId, snapshotPath);
@@ -304,7 +304,7 @@ async function runWithContexts(
     const newIds: number[] = [];
     const controlIds = new Map<string, string>();
 
-    for (const { planned, read } of collected) {
+    for (const { planned, read, guard } of collected) {
         const applied = applyRead({
             sql,
             runId,
@@ -312,6 +312,7 @@ async function runWithContexts(
             source: planned.source,
             query: planned.queryRow,
             read,
+            guard,
             seen,
         });
         for (const id of applied.seenIds) {
@@ -338,7 +339,7 @@ async function runWithContexts(
             seeding: applied.seeding,
             events: applied.events,
             markedMissing: 0,
-            error: "error" in read ? read.error : null,
+            error: "error" in read ? read.error : (guard ?? null),
         });
     }
 
@@ -489,13 +490,41 @@ function pruneRequestLogSafely(input: { root?: string; sql: Sql; keepDays: numbe
  * The run holds the lock, so a run without finished_at below it crashed. Its committed events (a new listing's
  * created event above all) move to this run, so they reach windows and notifications once this run finishes, and
  * the crashed run itself stays out of every window (G8). An event this run would duplicate stays where it was.
+ * A moved event gets a new id above every existing one: a cursor acknowledged on a later event (a verdict written
+ * after the crash) would otherwise skip it for ever.
  */
 function adoptCrashedRuns(sql: Sql, runId: number): void {
-    const adopted = sql
-        .query<never, SQLQueryBindings[]>(
-            "UPDATE OR IGNORE events SET run_id = ? WHERE run_id IN (SELECT id FROM runs WHERE finished_at IS NULL AND id < ?)"
-        )
-        .run(runId, runId).changes;
+    const adopted = immediate(sql, () => {
+        const crashed = sql
+            .query<EventRow, SQLQueryBindings[]>(
+                "SELECT * FROM events WHERE run_id IN (SELECT id FROM runs WHERE finished_at IS NULL AND id < ?) ORDER BY id"
+            )
+            .all(runId);
+        let moved = 0;
+
+        for (const e of crashed) {
+            const result = sql
+                .query<never, SQLQueryBindings[]>(
+                    `INSERT OR IGNORE INTO events (run_id, at, listing_id, kind, profile, old_json, new_json, class_at_event,
+                        dedupe) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                )
+                .run(runId, e.at, e.listing_id, e.kind, e.profile, e.old_json, e.new_json, e.class_at_event, e.dedupe);
+
+            if (result.changes === 0) {
+                continue;
+            }
+
+            const id = Number(result.lastInsertRowid);
+            sql.query<never, SQLQueryBindings[]>("UPDATE notifications SET event_id = ? WHERE event_id = ?").run(
+                id,
+                e.id
+            );
+            sql.query<never, SQLQueryBindings[]>("DELETE FROM events WHERE id = ?").run(e.id);
+            moved++;
+        }
+
+        return moved;
+    });
 
     if (adopted > 0) {
         log.warn({ runId, adopted }, "events of a crashed run moved to this run");
@@ -535,6 +564,8 @@ function activeSources(input: {
 interface CollectedRead {
     planned: PlannedRead;
     read: SourceRead;
+    /** ROW_SHARE_GUARD when the row-share guard downgraded the read. */
+    guard?: string | null;
 }
 
 async function fetchReads(input: {
@@ -694,7 +725,7 @@ async function readOne(input: {
     }
 }
 
-function snapshotReadOf(planned: PlannedRead, read: SourceRead): SnapshotRead {
+function snapshotReadOf({ planned, read, guard }: CollectedRead): SnapshotRead {
     return {
         source: planned.source.id,
         queryKey: planned.queryRow.query_key,
@@ -706,7 +737,7 @@ function snapshotReadOf(planned: PlannedRead, read: SourceRead): SnapshotRead {
         coverage: read.coverage,
         startedAt: read.startedAt,
         finishedAt: read.finishedAt,
-        error: "error" in read ? read.error : null,
+        error: "error" in read ? read.error : (guard ?? null),
         listings: read.listings,
     };
 }
@@ -741,16 +772,18 @@ function replayReads(sql: Sql, snapshot: RunSnapshot, deps: EngineDeps): Collect
             finishedAt: r.finishedAt,
         };
         let read: SourceRead;
+        let guard: string | null = null;
 
         if (r.status === "ok" && r.complete && r.depth === "full") {
             read = { ...base, status: "ok", complete: true, listings: r.listings };
         } else if (r.status === "ok" || r.status === "partial") {
             read = { ...base, status: r.status, complete: false, listings: r.listings };
+            guard = r.error === ROW_SHARE_GUARD ? ROW_SHARE_GUARD : null;
         } else {
             read = { ...base, status: r.status, complete: false, listings: [], error: r.error ?? r.status };
         }
 
-        out.push({ planned, read });
+        out.push({ planned, read, guard });
     }
 
     return out;
