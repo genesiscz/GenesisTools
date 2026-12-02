@@ -455,6 +455,21 @@ describe("3.B reverse lookups (plan)", () => {
         expect(d.blind.nameOnly).toBe(1);
     });
 
+    test("RELIED_ON name: an import of other names from the changed file does not prove a same-named local function", async () => {
+        const fx = await build({
+            o: { "lib/actions.ts": "export function load(): number {\n    return 1;\n}\nexport const stay = 2;\n" },
+            t: { "z.test.ts": "export {};\n", "lib/actions.ts": "export const stay = 2;\n" },
+            b: {
+                "app/local.ts":
+                    'import { stay } from "../lib/actions";\nfunction load(): number {\n    return stay;\n}\nexport const z = load();\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+
+        expect(d.findings.filter((f) => f.class === "RELIED_ON" && f.path === "app/local.ts")).toEqual([]);
+        expect(d.blind.nameOnly).toBe(1);
+    });
+
     test("RELIED_ON name: a removed enum member used through an import alias is found", async () => {
         const fx = await build({
             o: { "lib/actions.ts": 'export enum Actions {\n    A_ONE = "a",\n    B_TWO = "b",\n}\n' },

@@ -243,15 +243,18 @@ function lastSegment(spec: string): string {
     return moduleStem(spec.replace(/\/+$/, ""));
 }
 
-/** Files a file imports, resolved at one tree. */
-function importsAt(a: Analysis, tree: TreeName): (path: string) => Set<string> {
-    const memo = new Map<string, Set<string>>();
+/**
+ * Files a file imports, resolved at one tree, each with the names it takes from that file: null when it takes the
+ * whole module (a namespace, a star, a default, a require), which may hold any name.
+ */
+function importsAt(a: Analysis, tree: TreeName): (path: string) => Map<string, string[] | null> {
+    const memo = new Map<string, Map<string, string[] | null>>();
 
     return (path) => {
-        let set = memo.get(path);
+        let files = memo.get(path);
 
-        if (!set) {
-            set = new Set();
+        if (!files) {
+            files = new Map();
             const adapter = adapterFor(path);
             const text = a.text(tree, path);
 
@@ -259,17 +262,28 @@ function importsAt(a: Analysis, tree: TreeName): (path: string) => Set<string> {
                 for (const ref of adapter.refs(text)) {
                     const r = adapter.resolve(ref.spec, path, a.views[tree]);
 
-                    if (r.kind === "file") {
-                        set.add(r.path);
+                    if (r.kind !== "file") {
+                        continue;
                     }
+
+                    const known = files.get(r.path);
+                    const whole = ref.names === null || ref.names.includes("default");
+                    files.set(r.path, whole || known === null ? null : [...(known ?? []), ...(ref.names ?? [])]);
                 }
             }
 
-            memo.set(path, set);
+            memo.set(path, files);
         }
 
-        return set;
+        return files;
     };
+}
+
+/** Whether a file's import of `file` brings `name` in: named in it, or the whole module taken. */
+function importsName(files: Map<string, string[] | null>, file: string, name: string): boolean {
+    const names = files.get(file);
+
+    return names !== undefined && (names === null || names.includes(name));
 }
 
 function tokens(name: string): string[] {
@@ -706,7 +720,9 @@ function names(a: Analysis, scope: string[]): void {
                     continue;
                 }
 
-                if (!imports(hit.path).has(c.file)) {
+                // Any import of the changed file is not enough: a same-named local function is proved only by an
+                // import of that name (or of the member's parent).
+                if (!importsName(imports(hit.path), c.file, c.unit.parent ?? c.unit.name)) {
                     nameOnly.add(`${hit.path}|${c.file}#${c.unit.key}`);
                     continue;
                 }
@@ -758,7 +774,7 @@ function names(a: Analysis, scope: string[]): void {
             const rUnits = a.unitsOf(shaOf(a.trees.R.get(c.file)), c.file, adapterFor(c.file)!.units);
             const restored = !!rUnits && !["gone", "renamed"].includes(changeKind(c.unit, rUnits) ?? "");
 
-            return importsAtR(f.path).has(c.file) && !restored
+            return importsName(importsAtR(f.path), c.file, c.unit.parent ?? c.unit.name) && !restored
                 ? linesWhere(text, (line) => usesUnit(codeOfLine(line), c, importAliases(text)))
                 : [];
         });
@@ -840,10 +856,14 @@ function hollow(a: Analysis, scope: string[]): void {
             "m"
         ).test(a.text("T", path) ?? "");
 
-    a.blobs.load([...used.values()].flat().flatMap((h) => [...imports(h.path)].map((p) => shaOf(a.trees.T.get(p)))));
+    a.blobs.load(
+        [...used.values()].flat().flatMap((h) => [...imports(h.path).keys()].map((p) => shaOf(a.trees.T.get(p))))
+    );
 
     for (const [name, list] of [...used]) {
-        const kept = list.filter((hit) => [...imports(hit.path)].some((p) => a.trees.T.has(p) && declares(p, name)));
+        const kept = list.filter((hit) =>
+            [...imports(hit.path).keys()].some((p) => a.trees.T.has(p) && declares(p, name))
+        );
 
         if (kept.length === 0) {
             used.delete(name);
