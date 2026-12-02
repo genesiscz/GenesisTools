@@ -24,7 +24,10 @@ export function maxOf(values: Iterable<number>, floor = Number.NEGATIVE_INFINITY
     return max;
 }
 
-/** The `p`-th percentile (0..1) with linear interpolation between ranks; undefined for no values. */
+/**
+ * The `p`-th percentile (0..1) with linear interpolation between ranks; undefined for no values. An exact rank returns
+ * its value as it is (`Infinity` too); between two ranks a non-finite neighbour gives what IEEE arithmetic gives.
+ */
 export function percentile(values: readonly number[], p: number): number | undefined {
     if (values.length === 0) {
         return undefined;
@@ -34,6 +37,10 @@ export function percentile(values: readonly number[], p: number): number | undef
     const rank = Math.min(Math.max(p, 0), 1) * (sorted.length - 1);
     const low = Math.floor(rank);
     const high = Math.ceil(rank);
+
+    if (low === high) {
+        return sorted[low];
+    }
 
     return sorted[low] + (sorted[high] - sorted[low]) * (rank - low);
 }
