@@ -859,6 +859,18 @@ export interface TrimMomentCacheOptions {
  * Removes the clips used longest ago until the cache holds at most `capBytes`; returns how many went. Never throws: a
  * folder another process removed or that does not read is skipped, so cache upkeep never fails a finished clip.
  */
+const LIST_STALE_MS = 86_400_000;
+
+function dropStaleList(path: string, keep: string | undefined): void {
+    try {
+        if (path !== keep && Date.now() - statSync(path).mtimeMs > LIST_STALE_MS) {
+            unlinkSync(path);
+        }
+    } catch (error) {
+        log.debug({ error, path }, "an old concat list could not be removed");
+    }
+}
+
 export function trimMomentCache(options: TrimMomentCacheOptions = {}): number {
     const { capBytes = MOMENT_CACHE_BYTES, root = momentCacheDir(), keep } = options;
 
@@ -874,7 +886,17 @@ export function trimMomentCache(options: TrimMomentCacheOptions = {}): number {
         const dir = join(root, folder.name);
         return listCacheFolder(dir).flatMap(({ name }) => {
             // A cut still in progress is a hidden partial file: never counted, never removed here.
-            if (!name.endsWith(".wav") || name.startsWith(".")) {
+            if (name.startsWith(".")) {
+                return [];
+            }
+
+            // A play's concat list is keyed by its run, so old ones pile up: one a day old is no longer playing.
+            if (name.endsWith(".ffconcat")) {
+                dropStaleList(join(dir, name), keep);
+                return [];
+            }
+
+            if (!name.endsWith(".wav")) {
                 return [];
             }
 

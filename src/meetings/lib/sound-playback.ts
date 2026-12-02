@@ -88,7 +88,11 @@ export function slicePlaybackPlan(options: {
     }
 
     const run = [slice, ...(options.next ?? [])].map(playPart);
-    const listPath = join(momentCacheDir(slice.meeting), `run-${slice.track}.ffconcat`);
+    // One list per run (player, channel, each part's file and second): two plays never rename a list over each other.
+    const runKey = Bun.hash(SafeJSON.stringify({ player: player.id, channel: slice.channel ?? null, run })).toString(
+        16
+    );
+    const listPath = join(momentCacheDir(slice.meeting), `run-${slice.track}-${runKey}.ffconcat`);
 
     if (slice.channel === undefined || player.pans) {
         const opening = player.runOpening({
