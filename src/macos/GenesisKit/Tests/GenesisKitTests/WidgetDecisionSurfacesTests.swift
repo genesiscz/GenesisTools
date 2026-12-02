@@ -1358,10 +1358,17 @@ final class WidgetDecisionSurfacesTests: XCTestCase {
                 ? WidgetItemStagingHost(model: model, item: WidgetModel.inboxItem(card), surface: nil, sendsAll: true)
                 : WidgetCardStagingHost(model: model, card: card)
             XCTAssertEqual(host.stage.othersStaged, 1)
+            let (window, view) = WidgetInboxFeedTests.clickableHost(
+                WidgetStagedActions(host: host, placement: .row, identifier: "test.send", sendAllIdentifier: "test.sendAll"),
+                size: CGSize(width: 480, height: 120))
+            defer { window.close() }
+            WidgetInboxRender.settle()
             model.pickSet(try XCTUnwrap(model.cards.first { $0.number == 3 }), option: "c")
             WidgetInboxRender.settle()
             XCTAssertTrue(model.stagedForLeave.contains { $0.sourceId == "d3" })
-            host.sendAll()
+            let drawn = WidgetInboxFeedTests.recognized(view)
+            let sendAll = try XCTUnwrap(drawn.first { $0.text.contains("Send now") }, "no Send now in \(drawn.map(\.text))")
+            WidgetInboxFeedTests.click(sendAll.box, in: window, host: view)
             WidgetInboxRender.settle()
             let sent = calls.compactMap { value -> [WidgetJSON]? in
                 guard case .object(let fields) = value, fields["action"] == .string("send-staged"),

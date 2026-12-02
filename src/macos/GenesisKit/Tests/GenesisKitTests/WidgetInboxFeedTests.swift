@@ -542,12 +542,15 @@ final class WidgetInboxFeedTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let binary = root.appendingPathComponent("tools")
         let starts = root.appendingPathComponent("watch-starts")
+        let exited = root.appendingPathComponent("watch-exited")
         let script = """
         #!/bin/sh
         for arg in "$@"; do
             if [ "$arg" = "--restart-on-code-change" ]; then
                 echo started >> "\(starts.path)"
+                trap 'touch "\(exited.path)"; exit 0' TERM
                 while IFS= read -r line; do :; done
+                touch "\(exited.path)"
                 exit 0
             fi
         done
@@ -565,9 +568,12 @@ final class WidgetInboxFeedTests: XCTestCase {
         }
         model.start()
         for _ in 0..<10 where countStarts() < 1 { WidgetInboxRender.settle() }
+        func firstExited() -> Bool { FileManager.default.fileExists(atPath: exited.path) }
         XCTAssertEqual(countStarts(), 1)
+        XCTAssertFalse(firstExited(), "the first watch runs")
         model.retryInbox()
-        for _ in 0..<10 where countStarts() < 2 { WidgetInboxRender.settle() }
+        for _ in 0..<10 where countStarts() < 2 || !firstExited() { WidgetInboxRender.settle() }
+        XCTAssertTrue(firstExited(), "Try again stops the first watch")
         XCTAssertEqual(countStarts(), 2, "Try again replaces an active watch")
     }
 

@@ -455,6 +455,8 @@ final class HubInboxModel: ObservableObject {
         set { decisionLog.capture = newValue }
     }
     var reloadAfterWrite: (() -> Void)?
+    /// The widget send runner (tests replace it): `callWidget`, through `tools hub widget call`.
+    var runSend: @Sendable (WidgetJSON, [String], [String: String], Bool) async -> InboxDelivery = HubInboxModel.callWidget
     /// A load asked for while one ran (a write finished meanwhile). It runs when that one ends.
     private var reloadPending = false
     /// Sessions whose Send is running, by session id.
@@ -1102,9 +1104,10 @@ final class HubInboxModel: ObservableObject {
         let titles = [sessionId: session.displayTitle]
         HubPerf.log("inbox.\(action.rawValue) \(ids.count) to \(sessionId.prefix(8))")
         sendCancel[sessionId] = .available
+        let runSend = self.runSend
         sendTasks[sessionId] = Task { [weak self] in
             let span = HubPerf.begin("inbox.\(action.rawValue)")
-            let delivery = await Self.callWidget(request, ids: ids, titles: titles, resend: action == .resendAnswers)
+            let delivery = await runSend(request, ids, titles, action == .resendAnswers)
             span.end(delivery.isCancelled ? "cancelled" : delivery.isError ? "failed" : delivery.isQueued ? "waiting" : "delivered")
             guard let self else { return }
             self.endSend(sessionId)

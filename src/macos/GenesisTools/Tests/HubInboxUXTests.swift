@@ -814,6 +814,38 @@ final class HubInboxUXTests: XCTestCase {
         await fulfillment(of: [settled], timeout: 2)
     }
 
+    /// The card's Send goes through its staging host to the widget send of its own decision and session; a note changed
+    /// since it was staged is written first.
+    @MainActor
+    func testTheCardsSendSendsItsOwnDecisionAndAChangedNoteFirst() async throws {
+        for changed in [nil, "changed"] as [String?] {
+            let (inbox, item, session) = try await stagedNote("keep", result: ProcessCapture(status: 0, stdout: Data(), stderr: Data()))
+            let writes = WriteLog()
+            let sends = WriteLog()
+            inbox.captureWrite = { args in
+                writes.append(args)
+                return ProcessCapture(status: 0, stdout: Data("{}".utf8), stderr: Data())
+            }
+            inbox.reloadAfterWrite = {}
+            let sent = expectation(description: "the send ran")
+            inbox.runSend = { request, ids, _, _ in
+                guard case .object(let fields) = request, case .string(let action) = fields["action"],
+                      case .object(let targets) = fields["targets"] else { return .cancelled }
+                sends.append([action] + ids + targets.keys.sorted())
+                sent.fulfill()
+                return .cancelled
+            }
+            let host = HubInboxDecisionHost(inbox: inbox, session: session, item: item,
+                                            state: inbox.cardState(for: item, in: session, hubSession: nil),
+                                            note: { changed })
+            host.send()
+            await fulfillment(of: [sent], timeout: 3)
+            XCTAssertEqual(sends.all, [["send-staged", item.id, "s1"]], "Send sends this decision to its own session")
+            let noteWrites = writes.all.filter { args in args.contains { $0.contains("changed") } }
+            XCTAssertEqual(noteWrites.isEmpty, changed == nil, "a changed note is written before the send: \(writes.all)")
+        }
+    }
+
     @MainActor
     private func stagedNote(_ note: String, result: ProcessCapture) async throws -> (HubInboxModel, InboxItem, InboxSession) {
         let inbox = HubInboxModel()
