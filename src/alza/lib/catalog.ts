@@ -422,8 +422,11 @@ async function listCategoryAll(api: AlzaApi, opts: CategoryListingOptions): Prom
     };
     const start = Math.max(1, opts.page ?? 1);
     const first = await read(start);
+    // Only page 1 is a full page to estimate the page count from; a later start page may be the short last one, so
+    // there only the pager's own links count.
     const perPage = Math.max(1, first.items.length);
-    const lastPage = Math.max(start, ...first.pages, first.total ? Math.ceil(first.total / perPage) : 1);
+    const estimate = start === 1 && first.total ? Math.ceil(first.total / perPage) : 1;
+    const lastPage = Math.max(start, ...first.pages, estimate);
     const end = Math.min(lastPage, start + CATEGORY_ALL_MAX_PAGES - 1);
     const pages = Array.from({ length: end - start }, (_, i) => start + 1 + i);
     const rest = await mapPool({ items: pages, jobs: LISTING_JOBS, task: (page) => read(page) });

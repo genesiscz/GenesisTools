@@ -213,6 +213,8 @@ export async function accountStatus(
 
 /** After `auth.completeLogin`: one account read to learn the numeric user id the order and watchdog routes need. */
 export async function afterSignIn(ctx: AccountContext): Promise<{ userId?: number; userName?: string }> {
+    // A new sign-in never reads the cached answers of the account signed in before it.
+    ctx.api.requests.clearPersonal();
     const data = await readUserData(ctx);
     if (!data.user_id || data.user_id < 1) {
         logger.warn("alza getUserData did not name the account right after sign-in");
@@ -554,6 +556,12 @@ export function trustedContinuation(baseUrl: string, next: string | undefined, l
     return url.toString();
 }
 
+/** The `offset` of a paging link: where `orders list --offset` continues. */
+function offsetOf(link: string | undefined): number | undefined {
+    const raw = link ? /[?&]offset=(\d+)/.exec(link)?.[1] : undefined;
+    return raw === undefined ? undefined : Number(raw);
+}
+
 /** The archive answers at most 100 orders a page and links the next page (`paging.next`, an offset). */
 export const ARCHIVE_PAGE_MAX = 100;
 /** Archive pages an `all` read follows at most: 50 pages of 100 orders. */
@@ -575,7 +583,7 @@ export interface ArchiveReadOptions {
 export async function listArchivedOrders(
     ctx: AccountContext,
     opts: ArchiveReadOptions
-): Promise<{ orders: OrderSummary[]; hasMore: boolean; size?: number; pages: number }> {
+): Promise<{ orders: OrderSummary[]; hasMore: boolean; size?: number; pages: number; nextOffset?: number }> {
     const uid = await userId(ctx);
     const query = new URLSearchParams({
         hideCancelledOrders: opts.hideCancelled ? "true" : "false",
@@ -597,11 +605,12 @@ export async function listArchivedOrders(
     let url: string | undefined = `${listPath}?${query}`;
     let pages = 0;
     let hasMore = false;
+    let nextLink: string | undefined;
     let size: number | undefined;
     while (url && pages < ARCHIVE_MAX_PAGES && !visited.has(url)) {
         visited.add(url);
         const page = parseOrders(
-            await ctx.api.json(z.unknown(), url, { withToken: true, cacheSeconds: opts.cacheSeconds }),
+            await ctx.api.json(ordersPageSchema, url, { withToken: true, cacheSeconds: opts.cacheSeconds }),
             "archive"
         );
         pages++;
@@ -614,6 +623,7 @@ export async function listArchivedOrders(
         }
 
         hasMore = page.hasMore;
+        nextLink = page.next;
         // A page whose rows were all skipped (an unknown shape) still links on: only an empty page ends the archive.
         url =
             opts.all && page.rows > 0
@@ -621,14 +631,15 @@ export async function listArchivedOrders(
                 : undefined;
     }
 
-    logger.debug({ pages, orders: orders.length, size, hasMore, all: opts.all }, "alza order archive");
-    return { orders, hasMore, size, pages };
+    const nextOffset = hasMore ? offsetOf(nextLink) : undefined;
+    logger.debug({ pages, orders: orders.length, size, hasMore, nextOffset, all: opts.all }, "alza order archive");
+    return { orders, hasMore, size, pages, nextOffset };
 }
 
 export async function listOrders(
     ctx: AccountContext,
     opts: { archive?: boolean } & Omit<ArchiveReadOptions, "cacheSeconds">
-): Promise<{ orders: OrderSummary[]; hasMoreArchive: boolean; archiveSize?: number }> {
+): Promise<{ orders: OrderSummary[]; hasMoreArchive: boolean; archiveSize?: number; archiveNextOffset?: number }> {
     const uid = await userId(ctx);
     const active = await ctx.api.json(z.unknown(), `/api/users/${uid}/v1/orders/active?productFilterType=0`, {
         withToken: true,
@@ -641,7 +652,12 @@ export async function listOrders(
     const archive = await listArchivedOrders(ctx, opts);
     const activeIds = new Set(result.orders.map((order) => order.id));
     result.orders.push(...archive.orders.filter((order) => !activeIds.has(order.id)));
-    return { orders: result.orders, hasMoreArchive: archive.hasMore, archiveSize: archive.size };
+    return {
+        orders: result.orders,
+        hasMoreArchive: archive.hasMore,
+        archiveSize: archive.size,
+        archiveNextOffset: archive.nextOffset,
+    };
 }
 
 /**

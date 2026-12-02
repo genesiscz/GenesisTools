@@ -109,6 +109,19 @@ describe("price stats", () => {
         expect(priceStats(chart(0), { agoDays: 60, now }).now).toBeUndefined();
     });
 
+    test("a point after today or with no real date is left out", () => {
+        const base = chart(1000);
+        const stats = priceStats(
+            {
+                ...base,
+                points: [...base.points, { date: "2026-12-20", priceMin: 500 }, { date: "not a date", priceMin: 400 }],
+            },
+            { agoDays: 60, now }
+        );
+        expect(stats.min90).toBe(1000);
+        expect(stats.allTimeLow).toEqual({ price: 900, date: "2026-03-01" });
+    });
+
     test("an empty chart gives no verdict", () => {
         expect(priceStats({ points: [] }, { agoDays: 60, now })).toEqual({
             now: undefined,

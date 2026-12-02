@@ -254,8 +254,11 @@ export class AlzaApi {
 
         const method = init.method ?? "GET";
         const body = init.body === undefined ? undefined : SafeJSON.stringify(init.body);
-        const text = await this.requests.get({
-            key: init.cacheKey ?? `json ${method} ${url} ${body ?? ""}`,
+        // The cache holds the schema-checked answer, never the raw body: fields the schema drops (a question author's
+        // userEmail) never reach the disk, and a non-JSON or reshaped answer throws inside fetch and is not stored.
+        // "parsed" in the key keeps an older raw-text entry from being read as an answer.
+        return this.requests.get({
+            key: `parsed ${init.cacheKey ?? `json ${method} ${url} ${body ?? ""}`}`,
             maxAgeSeconds: init.cacheSeconds,
             // An answer read with the token belongs to the account: owner-only on disk, removed at sign-out.
             personal: Boolean(token),
@@ -274,10 +277,12 @@ export class AlzaApi {
                 }
 
                 this.assertOk(url, response);
-                return response.text;
+                return this.parseJson(schema, url, response.text);
             },
         });
+    }
 
+    private parseJson<S extends z.ZodType>(schema: S, url: string, text: string): z.infer<S> {
         let parsed: unknown = null;
         try {
             if (text.trim() !== "") {

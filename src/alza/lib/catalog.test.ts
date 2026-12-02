@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
     ImpersonatedHttpClient,
     type ImpersonatedRequest,
     type ImpersonatedResponse,
 } from "@genesiscz/utils/http/impersonate/client";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { Storage } from "@genesiscz/utils/storage";
 import { RequestCache } from "@genesiscz/utils/storage/request-cache";
 import { Command } from "commander";
+import { z } from "zod";
 import { registerCatalogCommands } from "../commands/catalog";
 import { AlzaApi } from "./api";
 import {
@@ -479,6 +484,28 @@ describe("category --all", () => {
         expect(first.requests).toHaveLength(9);
         expect(second.requests).toHaveLength(0);
         expect(requests.stats).toEqual({ requests: 9, cacheHits: 9 });
+    });
+
+    test("the cache stores the schema-checked answer: no dropped field on disk, no unparsable body stored", async () => {
+        const folder = `parsed-${Date.now()}`;
+        const requests = new RequestCache("alza-test", folder);
+        let body = SafeJSON.stringify({ text: "Is it quiet?", userEmail: "alice@example.com" });
+        const http = new CannedHttp((req) => ({ status: 200, url: req.url, headers: {}, text: body }));
+        const api = new AlzaApi({ http, requests });
+        const schema = z.object({ text: z.string() });
+        expect(await api.json(schema, "/api/q", { cacheSeconds: 60 })).toEqual({ text: "Is it quiet?" });
+        const dir = join(new Storage("alza-test").getCacheDir(), folder);
+        const stored = readdirSync(dir, { recursive: true, encoding: "utf8" })
+            .filter((name) => name.endsWith(".json"))
+            .map((name) => readFileSync(join(dir, name), "utf8"));
+        expect(stored).toHaveLength(1);
+        expect(stored[0]).not.toContain("alice@example.com");
+
+        body = "<html>challenge</html>";
+        await expect(api.json(schema, "/api/broken", { cacheSeconds: 60 })).rejects.toThrow(/non-JSON/);
+        body = SafeJSON.stringify({ text: "fine" });
+        expect(await api.json(schema, "/api/broken", { cacheSeconds: 60 })).toEqual({ text: "fine" });
+        expect(http.requests).toHaveLength(3);
     });
 
     test("--no-cache reads fresh and still counts every request", async () => {

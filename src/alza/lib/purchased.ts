@@ -97,7 +97,8 @@ export function joinPurchased(
     archive: OrderSummary[],
     details: Map<string, OrderSummary> = new Map()
 ): PurchasedGoods[] {
-    const byProduct = new Map<string, Array<{ order: OrderSummary; count?: number }>>();
+    // Product key, then order id (newest order first, as inserted), then that order's pieces of the product.
+    const byProduct = new Map<string, Map<string, { order: OrderSummary; count?: number }>>();
     const newestFirst = [...archive].sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
     for (const order of newestFirst) {
         for (const line of order.items ?? []) {
@@ -106,22 +107,22 @@ export function joinPurchased(
                 continue;
             }
 
-            const list = byProduct.get(key) ?? [];
-            const known = list.find((held) => held.order.id === order.id);
+            const orders = byProduct.get(key) ?? new Map<string, { order: OrderSummary; count?: number }>();
+            const known = orders.get(order.id);
             if (!known) {
-                list.push({ order, count: line.count });
+                orders.set(order.id, { order, count: line.count });
             } else if (line.count !== undefined) {
                 // One product on several lines of one order (split into parts): every line's pieces count.
                 known.count = (known.count ?? 0) + line.count;
             }
 
-            byProduct.set(key, list);
+            byProduct.set(key, orders);
         }
     }
 
     return items.map((item) => {
         const key = productKey(item.url);
-        const held = key ? (byProduct.get(key) ?? []) : [];
+        const held = key ? [...(byProduct.get(key)?.values() ?? [])] : [];
         const orderIds = held.map((h) => h.order.id);
         if (item.orderId && !orderIds.includes(item.orderId)) {
             orderIds.push(item.orderId);
@@ -160,22 +161,26 @@ export async function listPurchased(
     const raw: PurchasedRaw[] = [];
     const listPath = `/api/users/${uid}/v2/commodities/purchased`;
     let url: string | undefined = `${listPath}?limit=${PURCHASED_PAGE_SIZE}&offset=0&productFilterType=1`;
-    let refusedLink = false;
+    let stoppedAtLink = false;
+    const visited = new Set<string>();
     let size: number | undefined;
     let pages = 0;
-    while (url && pages < PURCHASED_MAX_PAGES) {
+    while (url && pages < PURCHASED_MAX_PAGES && !visited.has(url)) {
+        visited.add(url);
         const page = parsePurchasedPage(
             await ctx.api.json(purchasedPageSchema, url, { withToken: true, cacheSeconds: ALZA_CACHE_SECONDS.account })
         );
         pages++;
         raw.push(...page.items);
         size = page.size ?? size;
-        const next = page.items.length > 0 ? page.next : undefined;
-        url = trustedContinuation(ctx.api.storefront.baseUrl, next, listPath);
-        refusedLink = next !== undefined && url === undefined;
+        // An empty page with a link still links on while Alza's count says products are missing; the visited set and
+        // the page budget bound the loop.
+        const linksOn = page.items.length > 0 || (size !== undefined && raw.length < size);
+        url = linksOn ? trustedContinuation(ctx.api.storefront.baseUrl, page.next, listPath) : undefined;
+        stoppedAtLink = page.next !== undefined && url === undefined;
     }
 
-    const listComplete = url === undefined && !refusedLink;
+    const listComplete = url === undefined && !stoppedAtLink;
 
     const archive = await listArchivedOrders(ctx, {
         all: true,

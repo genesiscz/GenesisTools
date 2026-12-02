@@ -171,14 +171,21 @@ function orderLine(order: OrderSummary): string {
     return `- **${order.number ?? order.id}**${order.list ? ` (${order.list})` : ""}${bits ? ` ${bits}` : ""}`;
 }
 
-export function ordersMarkdown(r: { orders: OrderSummary[]; hasMoreArchive: boolean; archiveSize?: number }): string {
+export function ordersMarkdown(r: {
+    orders: OrderSummary[];
+    hasMoreArchive: boolean;
+    archiveSize?: number;
+    archiveNextOffset?: number;
+}): string {
+    const more = r.hasMoreArchive
+        ? `More archived orders exist${r.archiveSize ? ` (${r.archiveSize} in the archive)` : ""}: ${
+              r.archiveNextOffset === undefined ? "pass --all." : `continue with --offset ${r.archiveNextOffset}.`
+          }`
+        : "";
     if (r.orders.length === 0) {
-        return "No orders.";
+        return more ? `No orders on this page. ${more}` : "No orders.";
     }
 
-    const more = r.hasMoreArchive
-        ? `More archived orders exist${r.archiveSize ? ` (${r.archiveSize} in the archive)` : ""}: pass --all, or --offset.`
-        : "";
     return [...r.orders.map(orderLine), more].filter(Boolean).join("\n");
 }
 

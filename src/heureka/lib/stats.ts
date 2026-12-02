@@ -23,10 +23,17 @@ function round(value: number): number {
  * positive offer today, `now` and the verdict stay absent.
  */
 export function priceStats(chart: PriceChart, opts: { agoDays: number; now: Date }): PriceStats {
-    const points = [...chart.points]
-        .filter((point: PricePoint) => Number.isFinite(point.priceMin) && point.priceMin > 0)
-        .sort((a, b) => a.date.localeCompare(b.date));
     const today = Date.UTC(opts.now.getUTCFullYear(), opts.now.getUTCMonth(), opts.now.getUTCDate());
+    // A point counts only with a positive price and a real date no later than today.
+    const points = [...chart.points]
+        .filter(
+            (point: PricePoint) =>
+                Number.isFinite(point.priceMin) &&
+                point.priceMin > 0 &&
+                Number.isFinite(dayOf(point.date)) &&
+                dayOf(point.date) <= today
+        )
+        .sort((a, b) => a.date.localeCompare(b.date));
     // Only a positive offer Heureka lists today is "now": an older chart point would pass for a price you can pay today.
     const now =
         typeof chart.minPrice === "number" && Number.isFinite(chart.minPrice) && chart.minPrice > 0

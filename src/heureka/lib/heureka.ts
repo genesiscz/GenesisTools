@@ -183,7 +183,7 @@ export class HeurekaClient {
                 log.debug({ error }, "heureka: the tab never opened, nothing to close");
                 return undefined;
             });
-            tab?.close();
+            await tab?.close();
         }
     }
 }

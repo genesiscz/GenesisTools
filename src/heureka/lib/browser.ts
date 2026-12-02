@@ -1,6 +1,7 @@
 import { targets } from "@app/chrome-devtools/lib/cdp";
 import { discoverListeningCdpPorts } from "@app/chrome-devtools/lib/resolve-attach";
 import { createTabDriver, type TabDriver } from "@app/chrome-devtools/lib/tab-driver";
+import { closeTab } from "@app/chrome-devtools/lib/tabs";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -77,8 +78,17 @@ export class HeurekaTab {
         return answer;
     }
 
-    close(): void {
-        this.driver.close();
+    /** Closes the tab when this run opened it (a tab the user had open stays), then the CDP connection. */
+    async close(): Promise<void> {
+        try {
+            if (this.opened) {
+                await closeTab(this.port, this.tabId);
+            }
+        } catch (error) {
+            log.debug({ error, tabId: this.tabId }, "heureka: the tab this run opened did not close");
+        } finally {
+            this.driver.close();
+        }
     }
 }
 
