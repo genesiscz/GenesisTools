@@ -812,6 +812,73 @@ test("an exact attendance id reaches the Teams reader and chooses only that fixt
     }
 });
 
+test("a Teams cache older than the call is synced once, and the retry finds the attendance", async () => {
+    const cli = await import("@genesiscz/utils/cli");
+    const { store, record } = await newRecord();
+    const opened = OpenedMeeting.of(store, record, { source: fakeSource(), sourceMeetingId: "abc" });
+    let syncs = 0;
+    const exec = spyOn(cli, "execTool").mockImplementation(async (args) => {
+        if (args.includes("sync")) {
+            syncs += 1;
+            return { success: true, exitCode: 0, stderr: "", stdout: "" };
+        }
+
+        // Before the sync the cache holds no chat of this title.
+        if (syncs === 0) {
+            return {
+                success: false,
+                exitCode: 1,
+                stderr: "",
+                stdout: SafeJSON.stringify({ status: "none", candidates: [] }),
+            };
+        }
+
+        return {
+            success: true,
+            exitCode: 0,
+            stderr: "",
+            stdout: SafeJSON.stringify([
+                {
+                    meeting: {
+                        title: "Planning",
+                        startedAt: "2026-11-02T15:00:05.000Z",
+                        endedAt: "2026-11-02T15:10:05.000Z",
+                    },
+                    attendance: [
+                        {
+                            name: "Bob Example",
+                            joinedAt: "2026-11-02T15:00:05.000Z",
+                            leftAt: "2026-11-02T15:10:05.000Z",
+                        },
+                    ],
+                },
+            ]),
+        };
+    });
+    try {
+        expect(await opened.presence("teams")).toEqual([{ name: "Bob Example", fromSec: 0, toSec: 600 }]);
+        expect(exec.mock.calls.map(([args]) => args.slice(0, 2).join(" "))).toEqual([
+            "ms-teams meetings",
+            "ms-teams sync",
+            "ms-teams meetings",
+        ]);
+    } finally {
+        exec.mockRestore();
+    }
+});
+
+test("the Teams no-match hint names the chat id flag of attendance and of suggest", async () => {
+    const { TEAMS_CHAT_ID_HINT, teamsCacheLacksCall } = await import("./platforms/teams");
+
+    expect(TEAMS_CHAT_ID_HINT).toContain("--from teams --id <threadId>");
+    expect(TEAMS_CHAT_ID_HINT).toContain("--attendance teams --attendance-id <threadId>");
+    // Several matching chats are the user's choice, never a reason to sync.
+    const answer = (status: string) => ({ success: false, stdout: SafeJSON.stringify({ status, candidates: [] }) });
+    expect(teamsCacheLacksCall(answer("none"), null)).toBe(true);
+    expect(teamsCacheLacksCall(answer("ambiguous"), null)).toBe(false);
+    expect(teamsCacheLacksCall({ success: true, stdout: "[]" }, null)).toBe(true);
+});
+
 test("suggest's exact attendance id reaches the automatic collection, so the record keeps that chat's attendance", async () => {
     const cli = await import("@genesiscz/utils/cli");
     const { runSuggest } = await import("./suggest-run");

@@ -132,9 +132,33 @@ function readsTeamsAttendance(raw: string): boolean {
     }
 }
 
-async function readTeams(args: string[]) {
+/** The flag that takes a known chat id, by the command that asked: each command has its own. */
+export const TEAMS_CHAT_ID_HINT =
+    "With a known chat id: attendance <meeting> --from teams --id <threadId>, or suggest <meeting> --attendance teams --attendance-id <threadId>.";
+
+/** A sync reads the whole Teams store: 8 s measured on 458 conversations (2026-11-25). */
+const TEAMS_SYNC_TIMEOUT_MS = 120_000;
+
+/**
+ * Whether the answer looks like a cache older than the call: no chat matches the title, or the matching chat has no
+ * call near the meeting. Several matching chats are a choice for the user, not a stale cache.
+ */
+export function teamsCacheLacksCall(
+    result: { success: boolean; stdout: string },
+    attendance: PlatformAttendance | null
+): boolean {
+    if (result.success) {
+        return attendance === null;
+    }
+
+    const resolution = attendanceCandidatesSchema.safeParse(parseJSON(result.stdout));
+
+    return resolution.success && resolution.data.status === "none";
+}
+
+async function readTeams(args: string[], timeout = TEAMS_TIMEOUT_MS) {
     try {
-        return await execTool(args, { timeout: TEAMS_TIMEOUT_MS });
+        return await execTool(args, { timeout });
     } catch (cause) {
         throw new AttendanceUnavailableError("Teams attendance reader failed", { cause });
     }
@@ -151,20 +175,45 @@ export const teamsPlatform: MeetingPlatform = {
     async attendance(target, selection) {
         // Another tool, with its own data and its own privacy identity, so it runs as its own process.
         const args = selection ? ["--id", selection.id] : [target.title];
-        const result = await readTeams(["ms-teams", "meetings", "attendance", ...args, "--json"]);
-        log.debug({ title: target.title, exitCode: result.exitCode }, "ms-teams attendance");
+        const read = async () => {
+            const result = await readTeams(["ms-teams", "meetings", "attendance", ...args, "--json"]);
+            log.debug({ title: target.title, exitCode: result.exitCode }, "ms-teams attendance");
+
+            return {
+                result,
+                attendance: result.success
+                    ? teamsAttendanceFromJson(result.stdout, target, toolCommand("ms-teams"))
+                    : null,
+            };
+        };
+        let { result, attendance } = await read();
+        let synced = "";
+
+        // The Teams cache is as old as its last sync: a call that ended minutes ago has no chat in it yet, or its
+        // chat has no call near the meeting. One sync, one retry, and the answer says that it happened.
+        if (teamsCacheLacksCall(result, attendance)) {
+            const sync = await readTeams(["ms-teams", "sync"], TEAMS_SYNC_TIMEOUT_MS);
+            log.debug({ title: target.title, exitCode: sync.exitCode }, "ms-teams sync before an attendance retry");
+            synced = sync.success
+                ? `after one ${toolCommand("ms-teams", "sync")} of a Teams cache that did not hold the call`
+                : `${toolCommand("ms-teams", "sync")} failed (exit ${sync.exitCode}), so the Teams cache may be older than the call`;
+
+            if (sync.success) {
+                ({ result, attendance } = await read());
+            }
+        }
 
         if (!result.success) {
             const resolution = attendanceCandidatesSchema.safeParse(parseJSON(result.stdout));
             const reason = resolution.success
-                ? `${formatAttendanceCandidates(resolution.data.candidates.slice(0, 3))}\nUse --attendance-id <threadId> with a known chat id in suggest.`
+                ? `${formatAttendanceCandidates(resolution.data.candidates.slice(0, 3))}\n${TEAMS_CHAT_ID_HINT}`
                 : result.stderr.trim() || result.stdout.trim() || `exit ${result.exitCode}`;
             throw new AttendanceUnavailableError(
-                `${toolCommand("ms-teams", "meetings", "attendance", ...args)} failed: ${reason}`
+                `${toolCommand("ms-teams", "meetings", "attendance", ...args)} failed${synced ? ` ${synced}` : ""}: ${reason}`
             );
         }
 
-        return teamsAttendanceFromJson(result.stdout, target, toolCommand("ms-teams"));
+        return attendance && synced ? { ...attendance, note: `${attendance.note}, ${synced}` } : attendance;
     },
 
     attendanceFile: {
