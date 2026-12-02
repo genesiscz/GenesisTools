@@ -457,7 +457,6 @@ struct WidgetHostView: View {
     /// The top strip's gap between two session bubbles, which the bubbles split as hit padding.
     static let topBubbleGap: CGFloat = 5
 
-    /// The bubble's hover ring and the alert flash, in place of the rectangular hover plate of `.genHoverPlain`.
     /// The notch bar's caps: three session bubbles, and four module buttons beside the selected one.
     static let topBubbleLimit = 3
     static let topModuleLimit = 4
@@ -493,6 +492,7 @@ struct WidgetHostView: View {
         .onHover { model.hoverSession(session.key, on: surface, inside: $0) }
     }
 
+    /// The bubble's hover ring and the alert flash, in place of the rectangular hover plate of `.genHoverPlain`.
     private func bubbleChrome(_ session: WidgetSession, hitPadding: EdgeInsets = EdgeInsets()) -> WidgetBubbleChrome {
         var style = model.attentionStyle
         style.cornerRadius = 17

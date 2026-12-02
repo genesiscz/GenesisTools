@@ -935,11 +935,11 @@ final class WidgetInboxPolishTests: XCTestCase {
 
     func testChoiceTextDropsTheLetterTheBadgeAlreadyShows() {
         let choice = { (id: String, title: String) in WidgetChoice(id: id, title: title, recommended: false) }
-        XCTAssertEqual(LiveWidgetView.choiceText(choice("a", "a) Record the names")), "Record the names")
-        XCTAssertEqual(LiveWidgetView.choiceText(choice("b", "(B) Raise the cap")), "Raise the cap")
-        XCTAssertEqual(LiveWidgetView.choiceText(choice("c", "c. Commit")), "Commit")
-        XCTAssertEqual(LiveWidgetView.choiceText(choice("a", "Abstain")), "Abstain", "a word that starts with the letter stays")
-        XCTAssertEqual(LiveWidgetView.choiceText(choice("b", "a) mismatched letter")), "a) mismatched letter")
+        XCTAssertEqual(WidgetOptionText.choiceText(choice("a", "a) Record the names")), "Record the names")
+        XCTAssertEqual(WidgetOptionText.choiceText(choice("b", "(B) Raise the cap")), "Raise the cap")
+        XCTAssertEqual(WidgetOptionText.choiceText(choice("c", "c. Commit")), "Commit")
+        XCTAssertEqual(WidgetOptionText.choiceText(choice("a", "Abstain")), "Abstain", "a word that starts with the letter stays")
+        XCTAssertEqual(WidgetOptionText.choiceText(choice("b", "a) mismatched letter")), "a) mismatched letter")
     }
 
     func testCollapsedRowPreviewIsTheFirstLineOfProse() {

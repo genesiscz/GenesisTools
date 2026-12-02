@@ -47,7 +47,7 @@ struct WidgetDecisionOutcome: View {
                                     Color.green.opacity(0.2), in: RoundedRectangle(cornerRadius: 5))
                             // Inline markdown, as the option rows drew it before the answer (`WidgetOptionRow`): an
                             // option's `tools rm ask` is code, not words between two backticks.
-                            Text(WidgetOptionText.markdown(LiveWidgetView.choiceText(choice))).font(.system(size: 12))
+                            Text(WidgetOptionText.markdown(WidgetOptionText.choiceText(choice))).font(.system(size: 12))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }

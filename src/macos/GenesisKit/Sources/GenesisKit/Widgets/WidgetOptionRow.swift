@@ -41,7 +41,18 @@ public enum WidgetOptionText {
     /// The option text without a letter the agent already wrote ("a) Record…"); the row draws the letter itself. 176
     /// of 201 stored options began with their letter on 2026-10-27, and the hub drew "a) a) Record…" (UX audit F1).
     public static func text(_ option: String, letter: String) -> String {
-        LiveWidgetView.choiceText(WidgetChoice(id: letter, title: option, recommended: false))
+        choiceText(WidgetChoice(id: letter, title: option, recommended: false))
+    }
+
+    /// The option text without a letter the agent already wrote ("a) Record…"); the row draws the letter itself.
+    static func choiceText(_ choice: WidgetChoice) -> String {
+        let title = choice.title.trimmingCharacters(in: .whitespaces)
+        for prefix in [choice.id + ")", "(" + choice.id + ")", choice.id + ".", choice.id + ":"] {
+            if title.lowercased().hasPrefix(prefix.lowercased()) {
+                return title.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return title
     }
 
     /// An option's text as drawn: inline markdown (code, emphasis, links), whitespace kept, as the hub's
@@ -423,7 +434,7 @@ struct WidgetOptionButton: View {
         let stages = card.kind == "decision" && model.decisionClickStages
         // A decision that takes any set of its options: a check box per option, and a click only ticks it.
         let multiple = card.takesSeveral
-        let text = LiveWidgetView.choiceText(choice)
+        let text = WidgetOptionText.choiceText(choice)
         let pickedWord = model.stagePhase(card.sourceId, draftedAt: card.draftedAt).word
         return DecisionOptionButton(
             live: true,

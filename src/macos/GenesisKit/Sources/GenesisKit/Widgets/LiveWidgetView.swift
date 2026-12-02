@@ -935,17 +935,6 @@ public struct LiveWidgetView: View {
         return nil
     }
 
-    /// The option text without a letter the agent already wrote ("a) Record…"); the row draws the letter itself.
-    static func choiceText(_ choice: WidgetChoice) -> String {
-        let title = choice.title.trimmingCharacters(in: .whitespaces)
-        for prefix in [choice.id + ")", "(" + choice.id + ")", choice.id + ".", choice.id + ":"] {
-            if title.lowercased().hasPrefix(prefix.lowercased()) {
-                return title.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
-            }
-        }
-        return title
-    }
-
     private func formItem(_ item: WidgetFormItem, card: WidgetCard, showsPrompt: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             if showsPrompt {
