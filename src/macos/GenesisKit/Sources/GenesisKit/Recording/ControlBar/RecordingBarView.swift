@@ -54,6 +54,8 @@ final class RecordingBarMotion: ObservableObject {
     var decideGrowth: () -> RecordingBarGrowth = { .down }
     /// Makes the window `height` tall now, the first row where it is.
     var reserve: (CGFloat) -> Void = { _ in }
+    /// Moves the window up (a positive height) or down, its size kept: the notes changed sides of the first row.
+    var shift: (CGFloat) -> Void = { _ in }
     /// The drawer finished closing: the window takes the content's size.
     var settle: () -> Void = {}
     /// A picture of the motion: the drawer revealed this far (0 to 1), still. Nil in use.
@@ -158,6 +160,7 @@ public struct RecordingBarView: View {
     @State private var drawerOpen = false
     @State private var drawerHeight: CGFloat = 0
     @State private var headHeight: CGFloat = 0
+    @State private var notesHeight: CGFloat = 0
     /// Each drawer change gets a number, so a late completion of an interrupted change does nothing.
     @State private var drawerChange = 0
     @State private var pendingOpen = false
@@ -270,7 +273,7 @@ public struct RecordingBarView: View {
 
     private var head: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if motion.growth == .up { notes }
+            if motion.growth == .up, hasNotes { notesBlock }
             HStack(spacing: 4) {
                 RecordingGrip().frame(width: 14, height: RecordingBarMetrics.cell)
                     .overlay(RecordingWindowDragArea(dragged: onDrag))
@@ -287,7 +290,7 @@ public struct RecordingBarView: View {
             }
             .frame(height: RecordingBarMetrics.cell)
             statusLine
-            if motion.growth == .down { notes }
+            if motion.growth == .down, hasNotes { notesBlock }
         }
         .padding(.horizontal, 8).padding(.top, 7).padding(.bottom, 8)
     }
@@ -345,6 +348,22 @@ public struct RecordingBarView: View {
         let system = setup.systemAudio.enabled ? (setup.systemAudio.muted ? "system audio muted" : "system audio") : nil
         let sound = [mic, system].compactMap { $0 }.joined(separator: " and ")
         return "\(scope) · \(what) · " + (sound.isEmpty ? "No sound" : sound.prefix(1).uppercased() + sound.dropFirst())
+    }
+
+    /// True while the bar shows a note: a notice, a detail, or what the finished or failed take offers.
+    private var hasNotes: Bool {
+        if model.notice != nil || detail != nil { return true }
+        switch model.phase {
+        case .done, .failed: return true
+        default: return false
+        }
+    }
+
+    /// The notes as one block (the head's spacing between them), measured so the window can keep the first row still
+    /// when the block moves to the row's other side.
+    private var notesBlock: some View {
+        VStack(alignment: .leading, spacing: 6) { notes }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { notesHeight = $0 }
     }
 
     @ViewBuilder private var notes: some View {
@@ -843,7 +862,15 @@ public struct RecordingBarView: View {
         drawerChange += 1
         let change = drawerChange
         if open {
-            if !drawerMounted { motion.growth = motion.decideGrowth() }
+            if !drawerMounted {
+                let growth = motion.decideGrowth()
+                // Notes on screen move to the row's other side with the drawer; the window moves by their height (and
+                // the head's spacing) the other way, so the first row stays where it is.
+                if growth != motion.growth, hasNotes {
+                    motion.shift(growth == .up ? notesHeight + 6 : -(notesHeight + 6))
+                }
+                motion.growth = growth
+            }
             motion.begin()
             if drawerMounted && drawerHeight > 0 {
                 reveal(change)

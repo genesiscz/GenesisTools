@@ -82,6 +82,7 @@ public final class RecordingBarPanel {
         resize(to: size)
         motion.decideGrowth = { [weak self] in self?.growthFromHere() ?? .down }
         motion.reserve = { [weak self] height in self?.reserve(height: height) }
+        motion.shift = { [weak self] height in self?.shift(by: height) }
         motion.settle = { [weak self] in
             guard let self else { return }
             self.resize(to: self.measured)
@@ -170,9 +171,20 @@ public final class RecordingBarPanel {
     /// opens upward. It stays inside the visible screen.
     private func anchored(_ size: CGSize) -> CGRect {
         let frame = window.frame
-        let visible = window.screen?.visibleFrame ?? CGRect(origin: frame.origin, size: size)
-        var next = CGRect(x: frame.minX, y: motion.growth == .up ? frame.minY : frame.maxY - size.height,
-                          width: size.width, height: size.height)
+        return insideScreen(CGRect(x: frame.minX, y: motion.growth == .up ? frame.minY : frame.maxY - size.height,
+                                   width: size.width, height: size.height))
+    }
+
+    /// Moves the window up (a positive height) or down, its size kept. The view asks for it when its notes change sides
+    /// of the first row, so the row stays where it is on the screen.
+    private func shift(by height: CGFloat) {
+        window.setFrame(insideScreen(window.frame.offsetBy(dx: 0, dy: height)), display: false)
+    }
+
+    /// The frame moved inside the visible screen, 8 pt from its edges.
+    private func insideScreen(_ frame: CGRect) -> CGRect {
+        let visible = window.screen?.visibleFrame ?? frame
+        var next = frame
         next.origin.x = min(max(next.minX, visible.minX + 8), visible.maxX - 8 - next.width)
         next.origin.y = min(max(next.minY, visible.minY + 8), visible.maxY - 8 - next.height)
         return next.integral

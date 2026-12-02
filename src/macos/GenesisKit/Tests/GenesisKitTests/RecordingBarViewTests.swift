@@ -416,6 +416,42 @@ final class RecordingBarViewTests: XCTestCase {
                        "variable-height notices grow above the pinned first row")
     }
 
+    /// A notice already under the first row moves above it when the drawer then opens upward (Show controls on a
+    /// failed Stop); the window moves by the notice's height, so the first row stays where it is.
+    func testANoticeBelowTheFirstRowKeepsTheRowWhenTheDrawerThenOpensUpward() async throws {
+        let f = try fixture()
+        f.panel.motion.decideGrowth = { .down }
+        await firstFrame(f)
+        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        let window = f.panel.window
+        func rowOnScreen() throws -> CGFloat {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return window.frame.maxY - (try XCTUnwrap(FrameProbe.frames["recording.bar.target"])).minY
+        }
+        let oldHeight = window.frame.height
+        f.engine.failStop = true
+        f.model.stop()
+        await f.model.pendingCommand?.value
+        XCTAssertTrue(f.model.notice?.actions.contains(.retryStop) == true)
+        let noticeDeadline = ContinuousClock.now + .seconds(3)
+        while window.frame.height <= oldHeight {
+            guard ContinuousClock.now < noticeDeadline else { return XCTFail("the notice did not resize the bar") }
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let before = try rowOnScreen()
+        f.panel.motion.decideGrowth = { .up }
+        f.model.expanded = true
+        try await f.host.wait(for: liveExpandedControls)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while f.panel.motion.moving {
+            guard ContinuousClock.now < deadline else { return XCTFail("the drawer did not settle") }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(f.panel.motion.growth, .up)
+        XCTAssertEqual(try rowOnScreen(), before, accuracy: 0.5, "the notice moved above the row and took the row down")
+    }
+
     /// The owner saw the first row jump while "…" opened and closed the extra rows. Samples the first row's place on
     /// the screen through a real expand and collapse: it must hold still, and the window resizes once per change.
     func testExpansionKeepsTheFirstRowStillAndResizesTheWindowOncePerChange() async throws {
