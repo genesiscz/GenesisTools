@@ -30,6 +30,7 @@ import {
     claudeSessionsDir,
     listClaudeSessionInventory,
     type PeerSenderMode,
+    PeerUnreachableError,
     readPeerToken,
     sendClaudePeerMessage,
 } from "@genesiscz/utils/claude/peer-message";
@@ -686,6 +687,19 @@ async function sendToClaudePeer(
             timeoutMs: 5_000,
         });
     } catch (error) {
+        // The socket took no connection, so nothing was written: a live session whose socket file is gone (`ENOENT` on
+        // 2026-11-26 while the Claude process still ran) is reached through the next route, its cmux pane.
+        if (error instanceof PeerUnreachableError) {
+            log.warn(
+                { session, pid: target.peer.pid, socket: error.socketPath, code: error.code, error },
+                "native Claude receiver took no connection; trying the next route"
+            );
+            return {
+                kind: "absent",
+                reason: `The native Claude receiver's socket took no connection (${error.code ?? error.message}); nothing was written.`,
+            };
+        }
+
         log.warn({ session, pid: target.peer.pid, error }, "native Claude peer delivery has an unknown outcome");
         return {
             kind: "unknown",

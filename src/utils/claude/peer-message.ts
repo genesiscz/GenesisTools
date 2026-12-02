@@ -420,8 +420,29 @@ export function peerFrames(input: {
 export const PEER_MESSAGE_MAX_CHARS = 900_000;
 
 /**
+ * The receiver's socket took no connection: its file is gone (`ENOENT`), nothing listens on it (`ECONNREFUSED`), or the
+ * connect did not finish in time. Not one byte of the message was written, so a caller may try another way in. A
+ * failure after the socket opened stays a plain Error: part of the message may have arrived.
+ */
+export class PeerUnreachableError extends Error {
+    readonly code: string | undefined;
+
+    constructor(
+        readonly socketPath: string,
+        options: { cause: unknown }
+    ) {
+        const code = isRecord(options.cause) && typeof options.cause.code === "string" ? options.cause.code : undefined;
+        const reason = options.cause instanceof Error ? options.cause.message : String(options.cause);
+        super(`${socketPath} took no connection (${code ? `${code}: ` : ""}${reason})`, options);
+        this.name = "PeerUnreachableError";
+        this.code = code;
+    }
+}
+
+/**
  * Write one message to a live session's socket. Resolves once the bytes are flushed and the socket is
- * closed; rejects when the socket cannot be reached within `timeoutMs`.
+ * closed; rejects when the socket cannot be reached within `timeoutMs` (`PeerUnreachableError`: nothing was
+ * written) or fails after it opened (a plain Error: the message may have arrived).
  */
 export async function sendClaudePeerMessage(input: {
     session: Pick<ClaudeLiveSession, "sessionId" | "socketPath" | "pid">;
@@ -463,7 +484,7 @@ export async function sendClaudePeerMessage(input: {
 
             if (error) {
                 open?.end();
-                reject(error);
+                reject(open ? error : new PeerUnreachableError(input.session.socketPath, { cause: error }));
             } else {
                 resolve();
             }
@@ -486,6 +507,12 @@ export async function sendClaudePeerMessage(input: {
             unix: input.session.socketPath,
             socket: {
                 open(socket) {
+                    // A connect that finished after the deadline writes nothing: the caller already heard "unreachable".
+                    if (settled) {
+                        socket.end();
+                        return;
+                    }
+
                     open = socket;
                     writeRest(socket);
                 },

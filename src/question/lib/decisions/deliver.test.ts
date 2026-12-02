@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type CodexSessionMeta, CodexSessionStore } from "@app/codex/lib/store";
@@ -7,7 +7,12 @@ import { defaultGrokLeaderSocket, type GrokLeaderClient, matchLeaderSession } fr
 import { listSessionMessages } from "@genesiscz/utils/agent-sessions/message-queue";
 import { GrokAcpRefusedError } from "@genesiscz/utils/ai/grok/acp";
 import { withTimeout } from "@genesiscz/utils/async";
-import { claudeSessionsDir, listClaudeSessionInventory } from "@genesiscz/utils/claude/peer-message";
+import {
+    claudeSessionsDir,
+    listClaudeSessionInventory,
+    PeerUnreachableError,
+    sendClaudePeerMessage,
+} from "@genesiscz/utils/claude/peer-message";
 import { standInSender } from "@genesiscz/utils/claude/peer-sender";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -1405,5 +1410,105 @@ describe("the live receiver edges in a test run", () => {
         } finally {
             unlinkSync(grokSocket);
         }
+    });
+});
+
+describe("a Claude receiver's socket, read for real", () => {
+    function peerAt(socketPath: string) {
+        return {
+            pid: 42,
+            sessionId: "idle-session",
+            name: "fixture",
+            cwd: "/fixture/project",
+            status: "idle",
+            kind: "interactive",
+            socketPath,
+            file: "/fixture/home/sessions/42.json",
+        };
+    }
+
+    /** A fake idle Claude Code: every frame its socket reads becomes a row of its transcript, as the real one starts a turn. */
+    function idleReceiver(dir: string) {
+        const socketPath = join(dir, "r.sock");
+        const transcript = join(dir, "idle-session.jsonl");
+        writeFileSync(transcript, "");
+        let buffered = "";
+        let landed: () => void = () => {};
+        const rowLanded = new Promise<void>((resolve) => {
+            landed = resolve;
+        });
+        const server = Bun.listen({
+            unix: socketPath,
+            socket: {
+                data(_socket, data) {
+                    buffered += data.toString();
+                },
+                close() {
+                    appendFileSync(transcript, buffered);
+                    landed();
+                },
+            },
+        });
+        return { socketPath, transcript, server, rowLanded };
+    }
+
+    const peerDeps = {
+        nativeWorkers: () => [],
+        peerToken: () => null,
+        receiverMode: async () => "prompting" as const,
+        sendClaudePeer: sendClaudePeerMessage,
+        openDialog: () => null,
+    };
+
+    test("an idle receiver gets the answer through its socket, and the answer is a row of its transcript", async () => {
+        const receiver = idleReceiver(mkdtempSync(join(tmpdir(), "peer-")));
+        try {
+            const result = await deliverToSession(
+                { session: "idle-session", provider: "claude", text: "DECISION 70: c) ask for his opinion" },
+                {
+                    ...peerDeps,
+                    claudePeers: () => [peerAt(receiver.socketPath)],
+                    runTool: async () => {
+                        throw new Error("a reachable socket must not fall to the pane");
+                    },
+                }
+            );
+
+            expect(result).toMatchObject({ channel: "claude-peer", delivered: true });
+            await withTimeout(receiver.rowLanded, 5000);
+            expect(readFileSync(receiver.transcript, "utf8")).toContain("DECISION 70: c) ask for his opinion");
+        } finally {
+            receiver.server.stop(true);
+        }
+    });
+
+    test("a live session whose socket file is gone wrote nothing: the answer goes to its pane, never an unknown outcome", async () => {
+        const gone = join(mkdtempSync(join(tmpdir(), "peer-")), "gone.sock");
+        const sent = sendClaudePeerMessage({ session: peerAt(gone), text: "x", timeoutMs: 2000 });
+        await expect(sent).rejects.toBeInstanceOf(PeerUnreachableError);
+        await expect(sent).rejects.toMatchObject({ code: "ENOENT", socketPath: gone });
+
+        const typed: string[][] = [];
+        const result = await deliverToSession(
+            { session: "idle-session", provider: "claude", text: "DECISION 70: c) ask for his opinion" },
+            {
+                ...peerDeps,
+                claudePeers: () => [peerAt(gone)],
+                findTargets: livePaneTargets,
+                runTool: async (args) => {
+                    typed.push(args);
+                    return { success: true, stdout: '{"sent":true}', stderr: "" };
+                },
+            }
+        );
+        expect(result).toMatchObject({ channel: "cmux", delivered: true });
+        expect(typed).toHaveLength(1);
+
+        // With no pane either, the answer is a definite "not delivered", which a later send may repeat.
+        const nowhere = await deliverToSession(
+            { session: "idle-session", provider: "claude", text: "DECISION 70: c) ask for his opinion" },
+            { ...peerDeps, claudePeers: () => [peerAt(gone)], findTargets: noPaneTargets }
+        );
+        expect(nowhere).toMatchObject({ channel: "queued", delivered: false });
     });
 });
