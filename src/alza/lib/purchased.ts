@@ -132,8 +132,11 @@ export function joinPurchased(
         const lastPrice = orderIds
             .map(
                 (id) =>
-                    details.get(id)?.items?.find((line) => productKey(line.url) === key && line.price !== undefined)
-                        ?.price
+                    details
+                        .get(id)
+                        ?.items?.find(
+                            (line) => key !== undefined && productKey(line.url) === key && line.price !== undefined
+                        )?.price
             )
             .find((price) => price !== undefined);
         return {

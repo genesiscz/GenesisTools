@@ -112,6 +112,10 @@ export async function sendPlanned(input: {
     const { sql, plan } = input;
     const stats = emptyStats();
 
+    // Retries go first: a row dispatched in this call that reached no channel waits for the next run instead of
+    // spending another attempt at once.
+    await retryUndelivered({ ...input, stats });
+
     for (const item of plan.send) {
         await sendReserved({
             sql,
@@ -137,7 +141,6 @@ export async function sendPlanned(input: {
         }
     }
 
-    await retryUndelivered({ ...input, stats });
     return stats;
 }
 

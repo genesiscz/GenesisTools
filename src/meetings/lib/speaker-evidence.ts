@@ -202,13 +202,15 @@ export function retireContradictedSeats(options: {
 }) {
     const byIndex = new Map(options.lines.map((line) => [line.index, line]));
     const onlyContradicted = (options.mode ?? DEFAULT_SEAT_RETIRE) === "contradicted";
+    // Contradictions are judged against the items as the pass found them: a range retired below still counts.
+    const rejectedBefore = new Set(options.record.items.filter((one) => one.status === "rejected"));
     const namesSomeoneElse = (seat: MeetingItem & { kind: "speaker-range" }, line: LineEvidence) =>
         Object.keys(line.speaking).some((name) => !seat.speaker || !sameName(name, seat.speaker)) ||
         options.record.items.some(
             (other) =>
                 other !== seat &&
                 other.kind === "speaker-range" &&
-                other.status !== "rejected" &&
+                !rejectedBefore.has(other) &&
                 other.label === line.label &&
                 other.fromSec <= line.startSec &&
                 other.toSec >= line.startSec &&

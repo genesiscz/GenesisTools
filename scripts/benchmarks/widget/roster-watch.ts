@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /** Observe the current watch for 30 minutes. Timers overlap: CPU is process-wide during each named span. */
-import { createReadStream, readFileSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { loadavg } from "node:os";
 import { join } from "node:path";
 import { compareToBaseline, formatComparison, recordBaseline } from "@app/benchmark/lib";
@@ -55,6 +55,7 @@ const program = new Command()
                 throw new Error("Enable file profiling on the watch before measuring.");
             }
             const offset = file.size;
+            const identity = statSync(logPath);
             const values = new Map<string, number[]>();
             function sample(key: string, value: number) {
                 const samples = values.get(key) ?? [];
@@ -86,7 +87,13 @@ const program = new Command()
             if (!options.profileLog && formatLocalDate(new Date()) !== day) {
                 throw new Error("Daily log rotated during sampling. Use a fixed --profile-log across midnight.");
             }
-            const end = Bun.file(logPath).size;
+            const after = statSync(logPath, { throwIfNoEntry: false });
+            if (!after || after.ino !== identity.ino || after.dev !== identity.dev || after.size < offset) {
+                throw new Error(
+                    "The profile log was replaced or truncated during sampling. Use a stable --profile-log."
+                );
+            }
+            const end = after.size;
             const log =
                 end > offset ? createReadStream(logPath, { start: offset, end: end - 1 }) : new Blob([]).stream();
             let previous: string | undefined;

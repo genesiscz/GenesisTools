@@ -65,9 +65,15 @@ final class MarkdownNoteNames: @unchecked Sendable {
 
     /// The `name:` of the frontmatter at the head of the note at `path`, or nil.
     static func declaredName(of path: String) -> String? {
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), !isFolder.boolValue,
-              let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        // O_NONBLOCK: opening a named pipe for reading must not wait for a writer, and only a regular file is read.
+        let descriptor = open(path, O_RDONLY | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        var status = stat()
+        guard fstat(descriptor, &status) == 0, (status.st_mode & S_IFMT) == S_IFREG else {
+            close(descriptor)
+            return nil
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: headBytes) else { return nil }
         return declaredName(in: String(decoding: data, as: UTF8.self))

@@ -367,6 +367,7 @@ export const workMethods = {
         result: z.unknown(),
         resultName: `${reply}, data: Reply[] (one per call, in order; it stops at the first failure)`,
         effect: "reversible",
+        reaches: ["user"],
         doc: "Run several writes in order; it stops at the first one that fails.",
     }),
 } as const;

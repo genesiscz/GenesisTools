@@ -43,6 +43,9 @@ final class ScreenshotFeed: CaptureFeed {
     static let failuresToEnd = 5
     /// A screenshot that has not come back after this long counts as one that failed.
     static let stallSeconds = 10.0
+    /// Screenshots a tick gave up on that ScreenCaptureKit has not answered yet; at this many the recording ends
+    /// instead of waiting on another one.
+    static let maxAbandoned = 3
 
     private let recorder: NativeRecorder
     private let queue = DispatchQueue(label: "ax-tool.record.screenshots")
@@ -63,6 +66,8 @@ final class ScreenshotFeed: CaptureFeed {
     /// Which screenshot is on its way, so one that a tick gave up on cannot end a later one's turn.
     private var shotNumber = 0
     private var failures = 0
+    /// Screenshots a tick gave up on whose requests are still pending, so a stalled service cannot gather them without end.
+    private var abandoned = 0
     /// Counts filter and size changes: a screenshot asked for before one and arriving after it shows the old display.
     private var generation = 0
 
@@ -156,11 +161,18 @@ final class ScreenshotFeed: CaptureFeed {
             guard waited > Self.stallSeconds else { return }
             // Give up on it: its picture is dropped if it ever comes, because the generation moves on.
             self.takingSince = nil
+            abandoned += 1
             generation += 1
             // The service is that slow: the pace stretches as after a screenshot of that length.
             took = waited
             repace(sinceLast: waited)
             failed(screenshotError("a screenshot did not arrive within \(Int(Self.stallSeconds)) s"))
+            return
+        }
+        guard abandoned < Self.maxAbandoned else {
+            timer?.cancel()
+            timer = nil
+            recorder.feedFailed(screenshotError("\(abandoned) screenshots never came back from ScreenCaptureKit"))
             return
         }
         takingSince = Date()
@@ -178,7 +190,11 @@ final class ScreenshotFeed: CaptureFeed {
             }
             queue.async { [self] in
                 // A later tick gave up on this screenshot and counted it as failed.
-                guard number == shotNumber, let since = takingSince else { return }
+                guard number == shotNumber, let since = takingSince else {
+                    // A screenshot a tick gave up on has answered at last: it no longer counts.
+                    abandoned = max(0, abandoned - 1)
+                    return
+                }
                 takingSince = nil
                 if let failure {
                     failed(failure)

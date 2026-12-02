@@ -416,6 +416,23 @@ describe("github cache database", () => {
         expect(hybrid[0].number).toBe(2);
     });
 
+    test("one issue without a usable embedding stays reachable by keyword and does not abort the search", async () => {
+        const repo = getOrCreateRepo("acme", "widgets");
+        upsertIssue(issueFields(repo.id, { number: 1, title: "Blank window", body: "" }));
+        upsertIssue(issueFields(repo.id, { number: 2, title: "Blank window tracker", body: "" }));
+        const embedder = {
+            dimensions: 2,
+            isAvailable: async () => true,
+            embed: async (text: string) => ({
+                dimensions: 2,
+                vector: new Float32Array(text.includes("tracker") ? [0, 0] : [1, 0]),
+            }),
+        };
+        const deps = { cachePath: join(dir, "cache.db"), embedder };
+        const hybrid = await searchCachedIssues("blank window", "hybrid", {}, deps);
+        expect(hybrid.map((hit) => hit.number)).toContain(2);
+    });
+
     test("an issue is inserted with an id, then updated in place by repository and number", () => {
         const repo = getOrCreateRepo("acme", "widgets");
 

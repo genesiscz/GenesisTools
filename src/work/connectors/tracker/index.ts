@@ -244,6 +244,12 @@ export function pacedCall(
 
         const result = await retry(
             async () => {
+                // Checked right before the call, not once per item: a pacing delay or a slow call before it may have
+                // outlasted the lease, and the final SQLite fence cannot undo a remote write.
+                if (keepAlive?.() === false) {
+                    throw new Error("the sync lease was lost; the next pass pushes it");
+                }
+
                 const raw = await call(server, tool, args);
 
                 if (isError(raw) && RATE_LIMITED.test(text(raw))) {
@@ -354,9 +360,13 @@ function withOnly(patch: Record<string, unknown>, send: readonly SyncedFact[]): 
     return Object.fromEntries(Object.entries(patch).filter(([key]) => !dropped.has(key)));
 }
 
-/** A numeric key is sent as a number, as the task doors expect; any other key as it is. */
+/**
+ * A numeric key is sent as a number, as the task doors expect; any other key as it is. A key a number cannot hold
+ * exactly (beyond the safe integers, or with leading zeros) stays the string it is, so it names the paired task.
+ */
 function taskId(key: string): number | string {
-    return /^\d+$/.test(key) ? Number(key) : key;
+    const id = Number(key);
+    return /^\d+$/.test(key) && Number.isSafeInteger(id) && String(id) === key ? id : key;
 }
 
 /**

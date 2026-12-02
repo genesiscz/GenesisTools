@@ -111,19 +111,18 @@ export function createT3SessionHost(deps: T3HostDeps = LIVE_DEPS): SessionHostAd
         const home = deps.home();
         const threads = deps.threads(home);
         const held = new Map<string, HeldThread>();
-
-        if (threads.size === 0) {
-            return held;
-        }
-
         const pins = await deps.pins();
         const holding = new Map<string, string>();
 
         for (const sessionId of sessionIds) {
-            const thread = t3ThreadHolding({ thread: threads.get(sessionId), pin: pins.get(sessionId) });
+            const pin = pins.get(sessionId);
+            const thread = t3ThreadHolding({ thread: threads.get(sessionId), pin });
+            // T3 Code's state may be missing, locked or too old to list the thread: a newest pin that names a T3
+            // thread still holds the session, as `t3ThreadOfSession` reads it.
+            const threadId = thread?.threadId ?? (pin?.host?.kind === "t3" ? pin.host.id : undefined);
 
-            if (thread) {
-                holding.set(sessionId, thread.threadId);
+            if (threadId) {
+                holding.set(sessionId, threadId);
             }
         }
 

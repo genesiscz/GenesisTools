@@ -61,6 +61,11 @@ export function sessionAudioOf(
         .map((one) => one.trim())
         .filter(Boolean);
 
+    // An explicit `--audio ''` or `--audio ,` names no source: recording without sound would hide the typo.
+    if (flags.audio !== undefined && given.length === 0) {
+        throw new Error(`--audio takes system, mic or system,mic (got "${flags.audio}")`);
+    }
+
     if (given.some((one) => !CAPTURE_AUDIO_SOURCES.some((source) => source === one))) {
         throw new Error(`--audio takes system, mic or system,mic (got "${flags.audio}")`);
     }

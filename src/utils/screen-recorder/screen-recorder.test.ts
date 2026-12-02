@@ -3038,6 +3038,25 @@ describe("never-capture windows (capture-blockers)", () => {
         expect(calls.some((args) => args[0] === "quit-app" && args[2] === "12")).toBe(false);
     });
 
+    test("a quit never gives a read more time than the wait has left", async () => {
+        const timeouts: number[] = [];
+        const run: AxCommandRunner = async (args, { timeoutMs }): Promise<AxCommandResult> => {
+            if (args[0] === "capture-blockers") {
+                timeouts.push(timeoutMs);
+                await Bun.sleep(40);
+                return { status: 0, stdout: SafeJSON.stringify({ ok: true, apps: [dimmer] }), stderr: "" };
+            }
+
+            return { status: 0, stdout: SafeJSON.stringify({ ok: true }), stderr: "" };
+        };
+        const outcome = await quitCaptureBlockers({ run, apps: [dimmer], pollMs: 1, deadlineMs: 100 });
+
+        expect(outcome.stayed.map((app) => app.name)).toEqual(["Dimmer"]);
+        expect(timeouts.length).toBeGreaterThan(0);
+        expect(Math.max(...timeouts)).toBeLessThanOrEqual(100);
+        expect(timeouts).toEqual([...timeouts].sort((a, b) => b - a));
+    });
+
     test("a start again takes the bundle id, else the path, and names the apps that did not start", async () => {
         const { run, calls } = fakeRunner({ running: [], leaves: [], failLaunch: "com.example.shade" });
         const failures = await relaunchApps({

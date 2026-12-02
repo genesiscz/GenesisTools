@@ -19,7 +19,7 @@
  * --as-is leaves the truth in: the record is rendered as it is stored (with --pass, after the speakers pass with the
  * whole voice library), to compare what a reader sees before and after a change.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -104,7 +104,8 @@ function scratchHome(): string {
         throw new Error("Set GENESIS_TOOLS_HOME to a scratch copy: this benchmark never reads the user's own store.");
     }
 
-    if (resolve(home) === resolve(homedir())) {
+    // The real paths, so a symlink to the user's home cannot pass as a scratch folder.
+    if (realpathSync(home) === realpathSync(homedir())) {
         throw new Error("GENESIS_TOOLS_HOME is the user's home; use a scratch copy.");
     }
 
@@ -682,7 +683,12 @@ const report = {
     failed,
     results,
 };
-writeFileSync(resolve(args.out), SafeJSON.stringify(report, null, 1), { mode: 0o600 });
+const reportPath = resolve(args.out);
+// `mode` applies only to a file this call creates: an older report at the same path keeps its permissions otherwise.
+if (existsSync(reportPath)) {
+    chmodSync(reportPath, 0o600);
+}
+writeFileSync(reportPath, SafeJSON.stringify(report, null, 1), { mode: 0o600 });
 out.print(
     `${SafeJSON.stringify({ meetings: report.meetings, meetingsWithTruth: report.meetingsWithTruth, truthLines: report.truthLines, total, failed })}\n`
 );

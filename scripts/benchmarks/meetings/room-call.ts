@@ -108,10 +108,13 @@ function excludeTemporarySeeds() {
             build.onLoad({ filter: /[/\\]speaker-labels[/\\]voice-seeds\.ts$/ }, () => ({
                 loader: "object",
                 exports: {
-                    meetingVoiceSeeds: () => {
-                        calls++;
-                        return { certain: new Map(), seatOnlySeeds: new Set() };
-                    },
+                    meetingVoiceSeeds: Object.assign(
+                        () => {
+                            calls++;
+                            return { certain: new Map(), seatOnlySeeds: new Set() };
+                        },
+                        { heldOut: true }
+                    ),
                 },
             }));
         },
@@ -194,6 +197,16 @@ function predictions(options: {
 
 async function capture(): Promise<RoomCallSnapshot> {
     const calls = excludeTemporarySeeds();
+    // The replacement must be what the voice pass imports, for the baseline too: it has no seats, so `calls()` cannot show it.
+    const seedModule: { meetingVoiceSeeds: unknown } = await import(
+        "../../../src/meetings/lib/speaker-labels/voice-seeds"
+    );
+    if (typeof seedModule.meetingVoiceSeeds !== "function" || !("heldOut" in seedModule.meetingVoiceSeeds)) {
+        throw new Error(
+            "The held-out seed replacement did not take effect: the voice pass would read the target meeting's own seeds"
+        );
+    }
+
     const arm = z.enum(["baseline", "candidate"]).parse(args.capture);
     const file = required("holdout");
     const rawManifest = read(file);

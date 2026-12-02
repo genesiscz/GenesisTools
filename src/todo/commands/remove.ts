@@ -4,7 +4,7 @@ import {
     resolveProjectRoot,
     storeForProject,
 } from "@app/todo/lib/project";
-import { describeRemoval, removeSyncedItems } from "@app/todo/lib/synced-items";
+import { describeRemoval, ownsSyncedItems, removeSyncedItems } from "@app/todo/lib/synced-items";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -38,7 +38,7 @@ export function createRemoveCommand(): Command {
             }
 
             if (isInteractive() && !opts.yes) {
-                const synced = existing.reminders.some((reminder) => reminder.synced && reminder.syncId);
+                const synced = ownsSyncedItems({ store, todo: existing });
                 const confirm = await p.confirm({
                     message: `Remove "${existing.title}" (${id})${synced ? " and its Calendar event and Reminders item" : ""}?`,
                     cancel: "back",

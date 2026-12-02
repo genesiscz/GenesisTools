@@ -223,6 +223,11 @@ struct HubSessionDetailHost: View {
             activityShown = false
             liveHeader = nil
             publishActivity(nil)
+            // A failed host lookup belongs to the session it asked about; the next session opens without its notice.
+            if let failed = hostLookupFailure {
+                if bannerFailure?.report == failed { bannerFailure = nil }
+                hostLookupFailure = nil
+            }
             envelope = nil
             turns = []
             windowStart = 0
@@ -522,9 +527,19 @@ struct HubSessionDetailHost: View {
                 }
             } catch {
                 if id == session.sessionId {
-                    let report = FailureReport.toolsCall(error, outcome: "\(name) did not run", action: "\(name) the session where it runs",
-                                                         call: ledger.failed, title: "\(name) failed", area: "hub")
-                    showHostFailure(report, lookup: false, retry: { act(action) })
+                    // A timeout or a lost reply does not prove the host did nothing: Wake may have poked the thread or typed
+                    // into the pane already. Only Focus is safe to run twice; the others read where the session runs again.
+                    let repeatable = action == .focus
+                    let report = FailureReport.toolsCall(error, outcome: repeatable ? "\(name) did not run" : "\(name) may or may not have run; check the session before sending it again",
+                                                         action: "\(name) the session where it runs", call: ledger.failed,
+                                                         title: "\(name) failed", area: "hub")
+                    let retry: @MainActor () -> Void
+                    if repeatable {
+                        retry = { act(action) }
+                    } else {
+                        retry = { Task { await loadHost() } }
+                    }
+                    showHostFailure(report, lookup: false, retry: retry)
                 }
             }
             await loadHost()

@@ -120,7 +120,11 @@ const narrowArm: StatusArm = {
 
         if (record && hash && head && record.indexHash === hash && record.head === head) {
             if (!record.admitted) {
-                return { state: "unavailable", reason: `refused-${record.refusal ?? "unknown"}`, cost: NO_GIT };
+                return {
+                    state: "unavailable",
+                    reason: `refused-${record.refusal ?? "unknown"}`,
+                    cost: costOf({ cpuMs: 0, wallMs: 0, spawns: 0 }, false, started),
+                };
             }
 
             const narrow = readNarrowStatus(request.root, { need: request.need });

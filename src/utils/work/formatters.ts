@@ -11,6 +11,7 @@ import {
     type TableShape,
 } from "@genesiscz/utils/output/formatter";
 import type { Reply } from "@genesiscz/utils/output/reply";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
@@ -258,12 +259,12 @@ function syncLines(d: SyncReport): string[] {
     }
 
     for (const problem of d.problems ?? []) {
-        const note = problem.note.split("\n")[0].slice(0, 300);
+        const note = escapeTerminalControls(problem.note.split("\n")[0].slice(0, 300));
         lines.push(`  ${problem.state} ${problem.item} (${problem.connector}): ${note}`);
     }
 
     for (const note of d.notes ?? []) {
-        lines.push(`  note: ${note}`);
+        lines.push(`  note: ${escapeTerminalControls(note)}`);
     }
 
     return lines;

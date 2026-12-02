@@ -186,11 +186,17 @@ struct SpeakerChip: View {
         }
         let somebodyElse = MenuButtonItem.action("Somebody else…") { pick(.assign) }
         let question = Self.speakerQuestion(in: detail.record.value?.items ?? [], at: startSec, label: label)
-        if let question, let row = detail.rows.value?.rows.first(where: { $0.id == question.id }) {
-            items += reviewAnswerItems(for: row, detail: detail)
-            items.append(somebodyElse)
-            items.append(.divider)
-            items.append(.action("Show in Items") { detail.reveal(row: row.id) })
+        if let question {
+            if let row = detail.rows.value?.rows.first(where: { $0.id == question.id }) {
+                items += reviewAnswerItems(for: row, detail: detail)
+                items.append(somebodyElse)
+                items.append(.divider)
+                items.append(.action("Show in Items") { detail.reveal(row: row.id) })
+            } else {
+                // The Items rows load when that tab opens: lead there instead of answering around the open question.
+                items.append(.action("Show in Items") { detail.reveal(row: question.id) })
+                items.append(somebodyElse)
+            }
             return items
         }
         items += OpenSpeakerOffer.items(speaker: speaker, sourceLabel: sourceLabel, startSec: startSec,

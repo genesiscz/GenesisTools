@@ -18,6 +18,26 @@ function namesOf(person: Named): string[] {
     return [person.name, ...(person.aliases ?? [])];
 }
 
+type Stays = NonNullable<MeetingParticipant["stays"]>;
+
+/** The presence intervals of two entries of one person: each interval once, in time order. */
+function mergedStays(first: Stays | undefined, second: Stays): Stays {
+    const seen = new Set<string>();
+
+    return [...(first ?? []), ...second]
+        .filter((stay) => {
+            const key = `${stay.fromSec}|${stay.toSec ?? ""}|${stay.source}`;
+
+            if (seen.has(key)) {
+                return false;
+            }
+
+            seen.add(key);
+            return true;
+        })
+        .sort((a, b) => a.fromSec - b.fromSec);
+}
+
 /**
  * The same person: a shared name or alias, or an account beside a name of the same words ("ann.lee@example.com" and
  * "Lee Ann"), or the recording user's account beside the user's name. Two real names are two people, also when both
@@ -85,7 +105,9 @@ export function unifyParticipants(
             known.firstSeenSec === undefined || person.firstSeenSec === undefined
                 ? (known.firstSeenSec ?? person.firstSeenSec)
                 : Math.min(known.firstSeenSec, person.firstSeenSec);
-        known.stays ??= person.stays;
+        if (person.stays) {
+            known.stays = mergedStays(known.stays, person.stays);
+        }
     }
 
     const self = unified.find((person) => person.self);

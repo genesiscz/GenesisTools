@@ -162,9 +162,17 @@ final class PlayMeetingButton: RequestActionButton {
     }
 
     /// Whole seconds, as `play --at` reads them: the start rounded down and the end up, so the cut holds the range.
-    var argv: [String] {
-        ["meetings", "play", action.meeting, "--at", String(Int(action.fromSec.rounded(.down))),
-         "--to", String(Int(action.toSec.rounded(.up)))] + (action.track.map { ["--track", $0] } ?? []) + ["--json"]
+    /// Nil when a bound is not a whole number of seconds Swift can hold (a huge value): `Int(_:)` would trap the app.
+    var argv: [String]? {
+        guard let from = Int(exactly: action.fromSec.rounded(.down)), let to = Int(exactly: action.toSec.rounded(.up)),
+              from >= 0, to > from else { return nil }
+        return ["meetings", "play", action.meeting, "--at", String(from), "--to", String(to)]
+            + (action.track.map { ["--track", $0] } ?? []) + ["--json"]
+    }
+
+    private var invalidRange: RequestActionProblem {
+        RequestActionProblem(sentence: "This clip's time range cannot be played.",
+                             detail: "play-meeting fromSec \(action.fromSec), toSec \(action.toSec) is not a range of whole seconds")
     }
 
     var link: ApprovalLink {
@@ -178,6 +186,11 @@ final class PlayMeetingButton: RequestActionButton {
     var footnote: String { "\(action.label) only plays the clip." }
 
     func prepare() {
+        guard let argv else {
+            problem = invalidRange
+            changed?()
+            return
+        }
         context.tools(argv + ["--no-start"]) { [weak self] status, _, stderr in
             guard let self, status != 0, pid == nil else { return }
             problem = Self.problem(status: status, stderr: stderr)
@@ -186,7 +199,7 @@ final class PlayMeetingButton: RequestActionButton {
     }
 
     func play() {
-        guard pid == nil, !starting, problem == nil else { return }
+        guard pid == nil, !starting, problem == nil, let argv else { return }
         willPlay?()
         starting = true
         stopWhenStarted = false

@@ -94,6 +94,10 @@ if (mode === "each" || mode === "changes") {
             const result = await answer(call.argv);
             metrics[`${call.key}.${pass}.wallMs`] = performance.now() - started;
             metrics[`${call.key}.${pass}.cpuMs`] = cpuMs(cpu);
+            // One more tick, so a call that never gave the loop back is counted as one stall. The monitor stops before
+            // the digest below: hashing a large response is the benchmark's own work, not the call's stall.
+            await Bun.sleep(TICK_MS * 2);
+            metrics[`${call.key}.${pass}.stallMs`] = monitor.stop().maxStallMs;
             if (mode === "changes") {
                 metrics[`changes.${pass}.peakRssMb`] = Math.round(process.resourceUsage().maxRSS / 1024);
                 const hash = createHash("sha256").update(result.stdout).digest("hex");
@@ -104,9 +108,6 @@ if (mode === "each" || mode === "changes") {
                     throw new Error(`Changes stdout differs between cold and warm: ${digest} vs ${hash}`);
                 }
             }
-            // One more tick, so a call that never gave the loop back is counted as one stall.
-            await Bun.sleep(TICK_MS * 2);
-            metrics[`${call.key}.${pass}.stallMs`] = monitor.stop().maxStallMs;
             if (pass === "cold") {
                 metrics[`${call.key}.bytes`] = result.stdout.length;
             }

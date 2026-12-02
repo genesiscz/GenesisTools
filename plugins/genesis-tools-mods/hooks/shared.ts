@@ -119,6 +119,7 @@ export async function readHooksFile(host: Host, dir: string | undefined): Promis
 
 let cached: { at: number; value: ModsSettings } | undefined;
 let settingsRead: Promise<void> | undefined;
+let coldRead: Promise<ModsSettings> | undefined;
 
 /**
  * `modsSettings` of the hooks file, read at most every 10 s: a band redraws often, and the file changes rarely. Once
@@ -142,19 +143,31 @@ export async function settingsOf(host: Host): Promise<ModsSettings> {
         return cached.value;
     }
 
+    coldRead ??= readSettingsCold(host).finally(() => {
+        coldRead = undefined;
+    });
+
+    return coldRead;
+}
+
+/** The first read of the hooks file: every caller that asks before it ends shares it. */
+async function readSettingsCold(host: Host): Promise<ModsSettings> {
     const value = modsSettings(await readHooksFile(host, await agentsDir(host)));
-    cached = { at: now, value };
+    cached = { at: Date.now(), value };
 
     return value;
 }
 
-/** Reads the hooks file into the held settings; a read the engine aborted keeps them, and the next call reads again. */
+/** The engine's answer for a file that is not there: the defaults. Any other failed read says nothing about the file. */
+const MISSING_FILE = /ENOENT|no such file|not found/i;
+
+/** Reads the hooks file into the held settings; a read that failed for any reason but a missing file keeps them, and the next call reads again. */
 async function readSettingsAgain(host: Host): Promise<void> {
     try {
         const dir = await agentsDir(host);
         const text = dir
             ? await host.read(`${dir}/hooks.json`).catch((error: unknown) => {
-                  if (/abort/i.test(String(error))) {
+                  if (!MISSING_FILE.test(String(error))) {
                       throw error;
                   }
 
@@ -163,7 +176,7 @@ async function readSettingsAgain(host: Host): Promise<void> {
             : undefined;
         cached = { at: Date.now(), value: modsSettings(text) };
     } catch {
-        // Aborted: the settings held stay.
+        // A failed read (aborted, or an I/O error): the settings held stay.
     }
 }
 
@@ -178,6 +191,7 @@ export function settingsNow(): ModsSettings {
 /** Drops the remembered settings: a test sets up another hooks file. */
 export function forgetSettings(): void {
     cached = undefined;
+    coldRead = undefined;
 }
 
 /** Appends one JSON line, `at` first, to a `.jsonl` file (`Host.append`); a line that could not be written is dropped. */
@@ -432,6 +446,8 @@ export const HISTORY_SEED_ROWS = 1_000;
 /** The rows kept at most: past this and a margin the oldest go, so a long session does not grow the copy without end. */
 const HISTORY_KEPT_ROWS = 4_096;
 const HISTORY_PAGE_ROWS = 4_096;
+/** Full pages one catch-up reads before it gives up on the cursor and reads the newest rows again. */
+const HISTORY_CATCHUP_PAGES = 16;
 
 let history: { sessionId: string; rows: ChatMessage[]; seen: string | undefined } | undefined;
 let historyRead: Promise<unknown> = Promise.resolve();
@@ -460,6 +476,8 @@ async function readHistory(host: Host): Promise<ChatMessage[]> {
 
     const added: ChatMessage[] = [];
     let after = held.seen;
+    let pages = 0;
+    let dropped = false;
 
     for (;;) {
         const page = await host.messages({ after });
@@ -478,16 +496,31 @@ async function readHistory(host: Host): Promise<ChatMessage[]> {
         }
 
         added.push(...page.map(plainMessage));
+
+        // Only the newest rows are kept, so older ones need not wait for the last page.
+        if (added.length > HISTORY_KEPT_ROWS) {
+            added.splice(0, added.length - HISTORY_KEPT_ROWS);
+            dropped = true;
+        }
+
         const last = page.at(-1)?.uuid;
 
         if (page.length < HISTORY_PAGE_ROWS || last === undefined) {
             break;
         }
 
+        pages += 1;
+
+        // A cursor that did not move, or a catch-up this long, is as good as a lost row: read the newest rows again.
+        if (last === after || pages >= HISTORY_CATCHUP_PAGES) {
+            return seedHistory(host, sessionId);
+        }
+
         after = last;
     }
 
-    const rows = [...held.rows, ...added];
+    // Rows dropped from the middle of the catch-up leave a gap: the rows held before it go too.
+    const rows = dropped ? added : [...held.rows, ...added];
     history = {
         sessionId,
         rows: rows.length > HISTORY_KEPT_ROWS + 512 ? rows.slice(-HISTORY_KEPT_ROWS) : rows,

@@ -133,7 +133,11 @@ function writeMarks(path: string | null, slots: MarkSlots): void {
         return;
     }
 
-    writeFileSync(path, SafeJSON.stringify({ v: 2, arms: slots }), { mode: 0o600 });
+    try {
+        writeFileSync(path, SafeJSON.stringify({ v: 2, arms: slots }), { mode: 0o600 });
+    } catch (error) {
+        hookDiag("status marks not written, so post reads Git for them", { path, error: String(error) });
+    }
 }
 
 function sampled(call: StatusCall, every: number): boolean {

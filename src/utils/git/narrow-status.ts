@@ -235,6 +235,8 @@ const NARROW_TRACKED_ARGS = [
 ];
 const NARROW_UNTRACKED_ARGS = [
     "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=false",
     "ls-files",
     "--others",
     "--exclude-standard",

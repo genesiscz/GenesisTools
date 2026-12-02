@@ -62,6 +62,9 @@ describe("search page", () => {
     test("ranking puts the name that matches the query first, whatever the page order", () => {
         expect(rankByQuery("Acme TV 65X", parseSearchHtml(html))[0]?.productSlug).toBe("acme-tv-65x_2");
         expect(matchScore("tapo p110m", "TP-Link Tapo P110M")).toBeGreaterThan(matchScore("tapo p110m", "Tapo C110"));
+        const variant = matchScore("tapo p110m", "Tapo P110M V2");
+        expect(matchScore("tapo p110m", "Tapo P110M")).toBeGreaterThan(variant);
+        expect(matchScore("tapo p110m", "TP-Link Tapo P110M")).toBeGreaterThan(variant);
     });
 
     test("price ranges", () => {

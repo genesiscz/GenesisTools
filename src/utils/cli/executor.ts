@@ -331,8 +331,10 @@ export function suggestCommand(
 
     if (modifications.replace) {
         const [from, to] = modifications.replace;
-        const at = args.indexOf(from);
-        args = at < 0 ? [...args, to] : [...args.slice(0, at), to, ...args.slice(at + 1)];
+        // The global options at the front, and their values, are never the positional's slot, whatever they equal.
+        const { leading, rest } = splitLeadingOptions(args);
+        const at = rest.indexOf(from);
+        args = at < 0 ? [...args, to] : [...leading, ...rest.slice(0, at), to, ...rest.slice(at + 1)];
     }
 
     // Replace subcommand: keep global options (flags before the command name),

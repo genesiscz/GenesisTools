@@ -92,7 +92,9 @@ export function matchScore(query: string, name: string): number {
     const joined = have.join("");
     const found = wanted.filter((word) => have.includes(word) || joined.includes(word)).length;
     const exact = joined.includes(wanted.join("")) ? 0.5 : 0;
-    return found / wanted.length + exact;
+    // A name that ends with the query ("TP-Link Tapo P110M") beats a longer variant of it ("Tapo P110M V2").
+    const closes = have.slice(-wanted.length).join("") === wanted.join("") ? 0.25 : 0;
+    return found / wanted.length + exact + closes;
 }
 
 /** The results ordered by `matchScore`, page order breaking ties. */

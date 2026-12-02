@@ -349,6 +349,13 @@ describe("display ops: each display is a row, the movie shows one per segment", 
         expect(displayOpOverrides(ranges, frames, [{ op: "moveDisplaySwitch", at: 10, to: 7 }])).toEqual([
             { fromUs: 7_000_000, toUs: 10_000_000, displayId: 2 },
         ]);
+        // A switch never passes its neighbour: that would overwrite the segment between them.
+        expect(() => displayOpOverrides(ranges, frames, [{ op: "moveDisplaySwitch", at: 10, to: 25 }])).toThrow(
+            "cannot pass the one at 20 s"
+        );
+        expect(() => displayOpOverrides(ranges, frames, [{ op: "moveDisplaySwitch", at: 20, to: 5 }])).toThrow(
+            "cannot pass the one at 10 s"
+        );
         // The second op moves a switch the first op made.
         expect(
             displayOpOverrides(ranges, frames, [

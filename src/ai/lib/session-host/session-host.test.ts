@@ -154,6 +154,20 @@ describe("the T3 Code host", () => {
         expect(deps.sent).toEqual([`${THREAD}|${WAKE_TEXT}`]);
     });
 
+    test("a newest T3 pin still holds the session when T3 Code's state lists no thread", async () => {
+        const unreadable = { threads: () => new Map(), places: () => new Map() };
+        const pins = async () => new Map([["codex-session-1", { host: { kind: "t3", id: THREAD } }]]);
+        const pinned = createT3SessionHost(t3Deps({ ...unreadable, pins }));
+        const view = (await pinned.describe(["codex-session-1"])).get("codex-session-1");
+
+        expect(view).toMatchObject({ kind: "t3", label: THREAD, live: null });
+        expect(view?.actions.focus.enabled).toBe(true);
+
+        const noHost = async () => new Map([["codex-session-1", {}]]);
+        const left = createT3SessionHost(t3Deps({ ...unreadable, pins: noHost }));
+        expect((await left.describe(["codex-session-1"])).size).toBe(0);
+    });
+
     test("a newest pin with no host means the session left T3 Code", async () => {
         const host = createT3SessionHost(t3Deps({ pins: async () => new Map([["codex-session-1", {}]]) }));
 

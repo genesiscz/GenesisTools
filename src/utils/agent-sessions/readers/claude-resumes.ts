@@ -22,6 +22,11 @@ function delivery(row: Record<string, unknown>): PauseCause | null {
         return null;
     }
 
+    // Harness text (a skill body, a system reminder) and the compaction summary are written as user rows, but nobody delivered them.
+    if (row.isMeta === true || row.isCompactSummary === true) {
+        return null;
+    }
+
     const content = row.message.content;
     const parts = Array.isArray(content) ? content : [content];
     if (parts.some((part) => isObject(part) && part.type === "tool_result")) {

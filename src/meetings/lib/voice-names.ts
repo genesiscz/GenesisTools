@@ -355,6 +355,12 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
         const eligiblePeople = [...present.keys()].filter(
             (person) => !line.eligible || line.eligible.some((name) => sameName(name, person))
         );
+        // Someone the indicator never shows speaking and who has no print is not one of the voices of this line.
+        const splitPeople = eligiblePeople.filter(
+            (person) =>
+                profiles.has(profileKey(person, target)) ||
+                !options.neverShownSpeaking?.some((name) => sameName(name, person))
+        );
         // In a split between three or more people, a person with fewer prints than `minSamples` (saved samples and
         // the lines confirmed here, the line itself not counted) takes no part: one print cannot tell their voice from
         // the others', and the best sampled voice won lines that may be theirs. They count as a person with no sample.
@@ -364,7 +370,7 @@ export function nameByVoice(options: NamingInputs): LineLabel[] {
                 const profile = profiles.get(profileKey(person, target));
                 if (
                     profile &&
-                    eligiblePeople.length > 2 &&
+                    splitPeople.length > 2 &&
                     profile.count - overlappingWindows(profile, target).size < minSamples
                 ) {
                     few.add(person);

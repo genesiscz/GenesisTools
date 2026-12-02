@@ -12,6 +12,7 @@ import {
 } from "@genesiscz/utils/screen-recorder/library";
 import { trashRecordingFolder } from "@genesiscz/utils/screen-recorder/start";
 import { shellWord } from "@genesiscz/utils/shell/quote";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import {
     audioStreamCount,
     type MediaFacts,
@@ -208,7 +209,10 @@ const videoStreamSchema = z.object({
 /** An ffmpeg line a person pastes to make `<name>-<suffix><ext>` beside the movie. */
 function ffmpegHint(source: string, args: string, suffix: string): string {
     const copy = join(dirname(source), `${basename(source, extname(source))}-${suffix}${extname(source)}`);
-    return `ffmpeg -i ${shellWord(source)} ${args} ${shellWord(copy)}`;
+    const command = `ffmpeg -i ${shellWord(source)} ${args} ${shellWord(copy)}`;
+
+    // A name with a terminal control or a line break is not a line to paste: only the ffmpeg arguments are named.
+    return escapeTerminalControls(command) === command ? command : `ffmpeg with ${args} (rename the file first)`;
 }
 
 /** The movie's video as the editor reads it: its length, and which HDR it is when it is one. */
@@ -252,13 +256,13 @@ async function editorVideo(source: string): Promise<EditorVideo> {
 
     if (codec === "hevc" && video.codec_tag_string === "hev1") {
         throw new Error(
-            `${source} is not a movie the editor plays: its video is HEVC tagged hev1, which the editor (AVFoundation) does not play. Put it under the hvc1 tag first (nothing is encoded again): ${ffmpegHint(source, "-c copy -tag:v hvc1", "hvc1")}`
+            `${escapeTerminalControls(source)} is not a movie the editor plays: its video is HEVC tagged hev1, which the editor (AVFoundation) does not play. Put it under the hvc1 tag first (nothing is encoded again): ${ffmpegHint(source, "-c copy -tag:v hvc1", "hvc1")}`
         );
     }
 
     if (!EDITOR_VIDEO_CODECS.has(codec)) {
         throw new Error(
-            `${source} is not a movie the editor plays: its video is ${codec}, which the editor (AVFoundation) does not play. Convert it first: ${ffmpegHint(source, "-c:v libx264 -pix_fmt yuv420p -c:a aac", "h264")}`
+            `${escapeTerminalControls(source)} is not a movie the editor plays: its video is ${codec}, which the editor (AVFoundation) does not play. Convert it first: ${ffmpegHint(source, "-c:v libx264 -pix_fmt yuv420p -c:a aac", "h264")}`
         );
     }
 

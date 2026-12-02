@@ -13,7 +13,7 @@ import { probeAudio } from "./audio";
 import { CallTimeline } from "./call-timeline";
 import type { OpenedMeeting } from "./opened-meeting";
 import { ALIGN_MATCH_SEC, ALIGN_SEARCH_SEC, alignPiece, alignReferenceFromSec } from "./sound-align";
-import { recordSourceAudio } from "./source-audio";
+import { present, recordSourceAudio } from "./source-audio";
 import { isMeetingSourceId } from "./sources";
 
 const { log } = logger.scoped("meetings-sound");
@@ -506,7 +506,10 @@ async function soundSource(opened: OpenedMeeting): Promise<SoundInputs["source"]
         return undefined;
     }
 
-    const pieces = recordSourceAudio(opened.record)?.pieces;
+    // A recording whose file is gone is not offered as a piece: soundLength counts an unreadable file as covering every
+    // span, so it would be picked for a time whose sound cannot play. With none left, the combined file plays.
+    const kept = recordSourceAudio(opened.record)?.pieces?.filter((piece) => present(piece));
+    const pieces = kept?.length ? kept : undefined;
     return {
         ...file,
         layout: opened.record.evidence?.channels?.layout ?? "unknown",

@@ -5,6 +5,8 @@ import { onReleaseMemory } from "@genesiscz/utils/process/release-memory";
 
 export const CHUNK_BYTES = 8 * 1024 * 1024;
 const IDLE_MS = 10 * 60_000;
+/** The most bytes one record may hold while it waits for its newline; a longer one makes the window unavailable. */
+export const MAX_RECORD_BYTES = 16 * 1024 * 1024;
 
 export function changesCache<T>(name: string) {
     const entries = new Map<string, { used: number; state: T }>();
@@ -124,6 +126,10 @@ export function advanceLines<T>(options: {
             }
             if (from < count) {
                 fragments.push(data.subarray(from));
+
+                if (offset + count - fold.consumed > MAX_RECORD_BYTES) {
+                    throw new Error(`transcript record is longer than ${MAX_RECORD_BYTES} bytes`);
+                }
             }
             offset += count;
         }

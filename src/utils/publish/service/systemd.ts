@@ -28,6 +28,10 @@ export function stagedSystemdUnit(input: ServiceUnitInput): string {
 }
 
 function quote(value: string): string {
+    if (/\p{Cc}/u.test(value)) {
+        throw new Error("A systemd unit value cannot hold a line break or another control character.");
+    }
+
     const escaped = value
         .replaceAll("\\", "\\\\")
         .replaceAll('"', '\\"')

@@ -29,6 +29,7 @@ export interface FindClaudeExecutableDeps {
 
 const SHELL_LOOKUP_TIMEOUT_MS = 3000;
 const VERSION_PROBE_TIMEOUT_MS = 5000;
+const VERSION_SAMPLE_CHARS = 200;
 
 /**
  * Uses the user's rc files when Claude's PATH entry exists only in an interactive shell. Detached, so the shell leads
@@ -99,7 +100,7 @@ export async function claudeAnswersVersion(path: string, opts: { timeoutMs?: num
 
     try {
         proc = spawnVersionProbe(path);
-        const output = new Response(proc.stdout).text().finally(() => {
+        const output = stdoutSample(proc.stdout, VERSION_SAMPLE_CHARS).finally(() => {
             outputOpen = false;
         });
         const [stdout] = await Promise.race([
@@ -126,6 +127,25 @@ export async function claudeAnswersVersion(path: string, opts: { timeoutMs?: num
         if (proc) {
             endDetachedGroup(proc, { outputOpen, what: "claude --version probe" });
             proc.kill();
+        }
+    }
+}
+
+/** Drains a stream and keeps only its first `limit` characters, so a probe that never stops printing cannot grow memory. */
+async function stdoutSample(stream: ReadableStream<Uint8Array>, limit: number): Promise<string> {
+    const decoder = new TextDecoder();
+    const reader = stream.getReader();
+    let sample = "";
+
+    for (;;) {
+        const { done, value } = await reader.read();
+
+        if (done) {
+            return sample;
+        }
+
+        if (sample.length < limit) {
+            sample = (sample + decoder.decode(value, { stream: true })).slice(0, limit);
         }
     }
 }

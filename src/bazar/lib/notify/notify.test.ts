@@ -372,6 +372,11 @@ describe("reserve before send", () => {
         expect(item()?.delivered).toBe(0);
         expect(lowestAnnouncedCzkByRoot(db.raw, { profile: "ps5", rootKeys: ["bazos:1", "bazos:2"] }).size).toBe(0);
         expect(notifyHistory(db.raw, { profile: "ps5", now: NOW }).sentToday).toBe(2);
+        expect(
+            db.raw.query<{ attempts: number }, []>("SELECT MAX(attempts) AS attempts FROM notifications").get()
+        ).toEqual({
+            attempts: 1,
+        });
 
         channelUp = true;
         const empty = { ...p, send: [], digest: [] };

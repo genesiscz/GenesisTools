@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { cloneOrCopy, type Placement } from "@genesiscz/utils/fs/clone";
 import { sha256File } from "@genesiscz/utils/fs/hash";
@@ -192,9 +192,20 @@ export function importedMeetingRevision(id: string): string | undefined {
     return Bun.hash(SafeJSON.stringify(files)).toString(36);
 }
 
+/** True for a regular file that is not a link: an export from another Mac may not point the import at a file elsewhere. */
+function isPlainFile(path: string): boolean {
+    return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
 function findFile(folder: string, name: string): string | undefined {
-    const candidates = [join(folder, name), join(folder, RAW_SUBFOLDER, name)];
-    return candidates.find((path) => existsSync(path) && statSync(path).isFile());
+    const candidates = [join(folder, name)];
+
+    // `wispr-raw` may not be a link either, or every file under it would come from somewhere else.
+    if (lstatSync(join(folder, RAW_SUBFOLDER), { throwIfNoEntry: false })?.isDirectory()) {
+        candidates.push(join(folder, RAW_SUBFOLDER, name));
+    }
+
+    return candidates.find(isPlainFile);
 }
 
 function sameFile(a: string, b: string): boolean {
@@ -319,6 +330,13 @@ function importLocked(options: { folder: string; force?: boolean }, exported: Im
                 mayCopy: true,
             });
             copied.push({ name, from, placement });
+        }
+
+        // The file read under the lock is not necessarily the one validated before it: check the staged copy.
+        const staged = join(staging, MEETING_FILE);
+
+        if (!existsSync(staged) || parseExport(readFileSync(staged, "utf8"), staged).meeting.id !== id) {
+            throw new Error(`${options.folder} changed while it was imported; run the import again`);
         }
 
         if (aside) {

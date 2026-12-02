@@ -79,6 +79,17 @@ describe("spec-check", () => {
         expect(bare.some((e) => e.includes('needs "if not:"'))).toBe(true);
     });
 
+    test("a target written as a `*` or `+` list item is checked like a `-` item", () => {
+        const starred = errorsOf(
+            change(
+                "- ideally under 300 ms for 2,000 notes; way: one read of the index, no read per note; source: tool; if not: write\n  the measured time into Progress and go on.",
+                "* under 300 ms\n+ under 400 ms"
+            )
+        );
+
+        expect(starred.filter((e) => e.includes('needs "way:"')).length).toBe(2);
+    });
+
     test("a target with only one of way and if not, or an empty label, is an error", () => {
         const target = (rest: string) =>
             errorsOf(

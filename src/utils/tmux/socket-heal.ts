@@ -115,8 +115,10 @@ export function createSocketHealer(deps: SocketHealDeps, options: SocketHealOpti
         );
         deps.signal(pid);
 
-        for (let waited = 0; waited < settleMs; waited += SETTLE_STEP_MS) {
-            await deps.sleep(SETTLE_STEP_MS);
+        const deadline = deps.now() + settleMs;
+
+        while (deps.now() < deadline) {
+            await deps.sleep(Math.min(SETTLE_STEP_MS, deadline - deps.now()));
 
             if ((await deps.probe()) === "reachable") {
                 return { kind: "restored", pid };

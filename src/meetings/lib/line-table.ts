@@ -149,7 +149,7 @@ class Legend {
         const last = stays.at(-1);
         const seat = seatOf(this.raw.meeting.seats, name, last?.leaveSource ? last.toSec : undefined);
         const self = this.raw.people.some((person) => person.self && sameName(person.name, name));
-        const named = this.labels[name];
+        const named = Object.hasOwn(this.labels, name) ? this.labels[name] : undefined;
         this.entries.push({
             code,
             name,

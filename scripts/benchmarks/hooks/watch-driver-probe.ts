@@ -24,6 +24,7 @@ import { env } from "@genesiscz/utils/env";
 import { isWatchDriverId, WATCH_DRIVERS, type WatchDriverId } from "@genesiscz/utils/fs/watch-driver/registry";
 import type { WatchedRoot } from "@genesiscz/utils/fs/watch-driver/types";
 import { worktreeGitDir } from "@genesiscz/utils/git/hook-status";
+import { isolatedGitEnv } from "@genesiscz/utils/git/test-repo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { formatTable } from "@genesiscz/utils/table";
@@ -62,9 +63,7 @@ function git(cwd: string, args: string[]): void {
         stdout: "pipe",
         stderr: "pipe",
         env: {
-            ...env.getProcessEnv(),
-            GIT_CONFIG_GLOBAL: "/dev/null",
-            GIT_CONFIG_NOSYSTEM: "1",
+            ...isolatedGitEnv(),
             GIT_AUTHOR_NAME: "Probe",
             GIT_AUTHOR_EMAIL: "probe@example.com",
             GIT_COMMITTER_NAME: "Probe",

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
     existsSync,
     mkdirSync,
@@ -8,12 +8,14 @@ import {
     readFileSync,
     renameSync,
     rmSync,
+    symlinkSync,
     writeFileSync,
     writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import * as removal from "@genesiscz/utils/rm";
 import { vaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 import { atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
 import { groupTurns } from "@genesiscz/utils/transcribe/render";
@@ -1100,6 +1102,31 @@ describe("the platform roster of a Wispr meeting", () => {
 describe("an export imported from another Mac", () => {
     const meetingId = "imported-fixture-1";
 
+    // The import store lives in the suite's sandbox, but the rm trash is under /tmp/GenesisTools: a replaced import
+    // is removed here, so no test leaves a batch in the shared trash.
+    let restoreTrash: (() => void) | undefined;
+
+    beforeEach(() => {
+        const move = spyOn(removal, "moveToTrash").mockImplementation((requests) => {
+            for (const request of requests) {
+                rmSync(request.target.path, { recursive: true, force: true });
+            }
+
+            return {
+                id: "fixture-batch",
+                createdAt: new Date(0).toISOString(),
+                drainAfter: new Date(0).toISOString(),
+                caller: null,
+                items: [],
+            };
+        });
+        restoreTrash = () => move.mockRestore();
+    });
+
+    afterEach(() => {
+        restoreTrash?.();
+    });
+
     /** An export folder as `meetings export` writes it, with the raw Wispr files in `wispr-raw/`. */
     function exportFolder(title = "Fixture sync"): string {
         const folder = mkdtempSync(join(tmpdir(), "wispr-export-"));
@@ -1272,6 +1299,35 @@ describe("an export imported from another Mac", () => {
         expect(await importExport({ folder: exportFolder() })).toMatchObject({ status: "unchanged" });
         expect(existsSync(aside)).toBe(false);
         expect(importedMeetingFolder(meetingId)).toBe(target);
+    });
+
+    test("a linked file or a linked wispr-raw folder in the export is not followed", async () => {
+        const outside = mkdtempSync(join(tmpdir(), "wispr-outside-"));
+
+        try {
+            writeFileSync(join(outside, "upload.ogg"), "secret");
+            writeFileSync(join(outside, "live.ndjson"), "{}\n");
+            writeFileSync(join(outside, "meeting.json"), "{}");
+
+            const linkedFile = exportFolder();
+            rmSync(join(linkedFile, "upload.ogg"));
+            symlinkSync(join(outside, "upload.ogg"), join(linkedFile, "upload.ogg"));
+            const imported = await importExport({ folder: linkedFile, force: true });
+            expect(imported.copied.map((file) => file.name)).not.toContain("upload.ogg");
+            expect(imported.missing).toContain("upload.ogg");
+
+            const linkedRaw = exportFolder();
+            rmSync(join(linkedRaw, "wispr-raw"), { recursive: true });
+            symlinkSync(outside, join(linkedRaw, "wispr-raw"));
+            expect((await importExport({ folder: linkedRaw, force: true })).missing).toContain("live.ndjson");
+
+            const linkedMeeting = exportFolder();
+            rmSync(join(linkedMeeting, "meeting.json"));
+            symlinkSync(join(outside, "meeting.json"), join(linkedMeeting, "meeting.json"));
+            await expect(importExport({ folder: linkedMeeting, force: true })).rejects.toThrow("has no meeting.json");
+        } finally {
+            rmSync(outside, { recursive: true, force: true });
+        }
     });
 
     test("two imports of one meeting take turns", async () => {

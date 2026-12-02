@@ -1,4 +1,5 @@
 import { logger } from "@genesiscz/utils/logger";
+import { HeurekaBrowserError } from "./browser";
 import type { HeurekaClient } from "./heureka";
 import { priceStats } from "./stats";
 import type { ProductHistory } from "./types";
@@ -16,9 +17,10 @@ export interface HistoryFailure {
 export async function productHistories(
     client: HeurekaClient,
     opts: { inputs: string[]; agoDays: number; now?: Date }
-): Promise<{ products: ProductHistory[]; failures: HistoryFailure[] }> {
+): Promise<{ products: ProductHistory[]; failures: HistoryFailure[]; browserFailure?: HeurekaBrowserError }> {
     const products: ProductHistory[] = [];
     const failures: HistoryFailure[] = [];
+    let browserFailure: HeurekaBrowserError | undefined;
     for (const input of opts.inputs) {
         try {
             const ref = await client.resolve(input);
@@ -36,8 +38,11 @@ export async function productHistories(
         } catch (error) {
             logger.warn({ error, input }, "heureka history failed for one product");
             failures.push({ input, error: error instanceof Error ? error.message : String(error) });
+            if (error instanceof HeurekaBrowserError) {
+                browserFailure ??= error;
+            }
         }
     }
 
-    return { products, failures };
+    return { products, failures, browserFailure };
 }

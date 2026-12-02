@@ -166,6 +166,8 @@ export async function readVodPlayback({
     const first = await readPlaylist({ url: masterUrl, fetchText, signal });
 
     if (first.playlist.kind === "media") {
+        // A media playlist is the one rendition there is: it can be asked for only as `source`, `best` or `worst`.
+        chooseQuality({ options: ["source"], quality, names: (name) => [name], height: () => null });
         return {
             variantUrl: first.url,
             variantName: "source",

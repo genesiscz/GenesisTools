@@ -391,4 +391,14 @@ describe("bazos detail", () => {
         });
         expect(await bazos.detail({ id: "1", options: undefined }, gone200)).toMatchObject({ state: "gone" });
     });
+
+    test("a detail answer for another ad id is unknown, never alive", async () => {
+        const body = await fixture("detail.json");
+        const ctx = testContext({ source: "bazos", responder: () => ({ body }), now: NOW });
+
+        expect(await bazos.detail({ id: "1", options: undefined }, ctx)).toMatchObject({
+            sourceId: "1",
+            state: "unknown",
+        });
+    });
 });

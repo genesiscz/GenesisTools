@@ -182,7 +182,7 @@ public struct WidgetDecisionSendOutcome {
         if let error = failedSessions[session] { return .failed(reason: error) }
         if let entry = waiting.first(where: { $0.session == session }) { return .waiting(reason: entry.reason) }
         if deliveredSessions.contains(session) { return .delivered }
-        return !listsSessions && delivered ? .delivered : .skipped
+        return !listsSessions && sent > 0 && delivered ? .delivered : .skipped
     }
     /// The hub's raw reasons, one line per session, for Details and the log; nil when it gave none.
     public var details: String? {

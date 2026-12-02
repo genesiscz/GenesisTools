@@ -280,5 +280,16 @@ export async function localMeetingTranscript(record: MeetingRecord, store?: Meet
     if (!isMeetingSourceId(ref.sourceId)) {
         throw new Error(`Unknown source "${ref.sourceId}". Known: ${MEETING_SOURCE_IDS.join(", ")}`);
     }
-    return composedTranscript(await MEETING_SOURCES[ref.sourceId].localTranscript(ref.sourceMeetingId));
+    try {
+        return composedTranscript(await MEETING_SOURCES[ref.sourceId].localTranscript(ref.sourceMeetingId));
+    } catch (error) {
+        const saved = store ? readSourceCopy(store.folder(record.id), "meeting", ref) : undefined;
+
+        if (!saved) {
+            throw error;
+        }
+
+        log.warn({ error, meeting: record.id }, "the source cannot answer a local read; the record's own copy answers");
+        return composedTranscript(saved.value.transcript);
+    }
 }

@@ -231,6 +231,8 @@ interface Observation {
     need: string;
     outcome: string;
     reason: string | null;
+    /** What answered: `narrow` for the narrow reads, `admission` for the full status that admits a worktree. */
+    source: string | null;
     parity: ParityClass;
     cause: string | null;
     harness: string | null;
@@ -263,6 +265,7 @@ function observationOf(row: MetricEventRow): Observation | null {
         need: text(dims.need) ?? "all",
         outcome: text(dims.outcome) ?? "fallback",
         reason: text(dims.reason),
+        source: text(dims.source),
         parity: isParity(dims.parity) ? dims.parity : "none",
         cause: text(dims.cause),
         harness: text(dims.harness),
@@ -329,7 +332,8 @@ function armReport(arm: string, observations: readonly Observation[], walls: Map
         if (observation.outcome === "answered") {
             answered += 1;
 
-            if (observation.phase === "pre") {
+            // A narrow-git answer from the admission scan is a full Git status: it shows no narrow read ran.
+            if (observation.phase === "pre" && (observation.mode !== "narrow-git" || observation.source === "narrow")) {
                 (observation.need === "deletions" ? reads : writes).add(call);
             }
         } else {
@@ -384,12 +388,12 @@ function armReport(arm: string, observations: readonly Observation[], walls: Map
         cpuMs: { p50: cpu.p50, p90: cpu.p90 },
         wallMs: spread([...(walls.get(`${arm}\0pre`) ?? []), ...(walls.get(`${arm}\0post`) ?? [])]),
         phases: { pre: phaseCost("pre"), post: phaseCost("post") },
-        fullStatusPerCall: calls.size === 0 ? 0 : round(fullStatus / calls.size, 3),
+        fullStatusPerCall: calls.size === 0 ? 0 : fullStatus / calls.size,
         admitted: { reads: reads.size, writes: writes.size },
         roots: roots.size,
         linkedRoots: linkedRoots.size,
         harnesses: [...harnesses].sort(),
-        days: observations.length === 0 ? 0 : round((latest - earliest) / 86_400_000, 2),
+        days: observations.length === 0 ? 0 : (latest - earliest) / 86_400_000,
     };
 }
 

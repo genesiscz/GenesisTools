@@ -292,15 +292,21 @@ export interface VerifyControlRun {
     reason?: string;
 }
 
-const removeProbe = (probePath: string): void => {
+/** Why the probe is still on disk, or null when it is gone. */
+const removeProbe = (probePath: string): string | null => {
     try {
         fs.unlinkSync(probePath);
     } catch (err) {
         // ENOENT: the command removed the probe itself, so nothing is left behind.
         if (errnoCode(err) !== "ENOENT") {
-            console.error(`could not remove the verify control probe ${probePath}: ${String(err)}`);
+            const reason = `could not remove the verify control probe ${probePath}: ${String(err)}`;
+            console.error(reason);
+
+            return reason;
         }
     }
+
+    return null;
 };
 
 /**
@@ -333,7 +339,16 @@ export const runVerifyControl = (params: RunVerifyControlParams): VerifyControlR
             });
         }
         // "wx" fails on an existing file, so a file the user owns is never written over or removed.
-        fs.writeFileSync(probePath, control.probeContent, { flag: "wx" });
+        const fd = fs.openSync(probePath, "wx");
+        try {
+            fs.writeFileSync(fd, control.probeContent);
+        } catch (err) {
+            // This run created the file, so a write that fails (a full disk) must not leave it in the edited folder.
+            removeProbe(probePath);
+            throw err;
+        } finally {
+            fs.closeSync(fd);
+        }
     } catch (err) {
         return refuse(
             errnoCode(err) === "EEXIST"
@@ -343,13 +358,23 @@ export const runVerifyControl = (params: RunVerifyControlParams): VerifyControlR
     }
 
     let run: CapturedRun;
+    let leftBehind: string | null = null;
     try {
         run = captureRun({ command, cwd, timeoutMs });
     } finally {
-        removeProbe(probePath);
+        leftBehind = removeProbe(probePath);
     }
 
     const outputTail = outputLines(run.output).slice(-CONTROL_TAIL_LINES).map(clip);
+
+    if (leftBehind !== null) {
+        return {
+            state: "unknown",
+            exitCode: run.exitCode,
+            outputTail,
+            reason: `${leftBehind}; the real verify was skipped because the tree still holds the known-bad probe`,
+        };
+    }
 
     if (run.exitCode === null) {
         const reason = `the verify control run has no exit status (${verifyUnknownReason(run)})`;

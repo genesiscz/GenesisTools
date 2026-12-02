@@ -2152,6 +2152,8 @@ describe("start flags for a target", () => {
             systemAudioScope: "app",
         });
         expect(() => sessionAudioOf({ audio: "speakers" })).toThrow("--audio takes system, mic or system,mic");
+        expect(() => sessionAudioOf({ audio: "" })).toThrow("--audio takes system, mic or system,mic");
+        expect(() => sessionAudioOf({ audio: "," })).toThrow("--audio takes system, mic or system,mic");
         expect(() => sessionAudioOf({ micDevice: "BuiltInMicrophoneDevice" })).toThrow(
             "--mic-device needs --audio mic"
         );

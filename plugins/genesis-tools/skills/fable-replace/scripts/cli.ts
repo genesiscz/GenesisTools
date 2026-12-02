@@ -271,6 +271,13 @@ if ((jsonMode || values.has("--find") || values.has("--find-json")) && notWithJs
     await refuse(`--json answers a run or --find, not ${notWithJson.join(" or ")}. Nothing was done.`);
 }
 
+// A housekeeping command ends the call by itself: a door or a second command beside it would be dropped without a word.
+if (notWithJson.length > 0 && (doors.length > 0 || notWithJson.length > 1)) {
+    await refuse(
+        `${[...notWithJson, ...doors].join(" and ")} cannot share one call: each of them ends it alone. Nothing was done.`
+    );
+}
+
 const findOnly = ["--roots", "--ext"].filter((name) => values.has(name));
 if (findOnly.length > 0 && !values.has("--find")) {
     // --find-json reads its roots and exts from the JSON; a flag beside it would be ignored without a word.

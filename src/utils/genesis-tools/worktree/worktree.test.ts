@@ -291,6 +291,21 @@ describe("the worktree service's cooldown and CPU share", () => {
         }
     });
 
+    it("a watch whose stream failed is retired, so the next call opens a new one", async () => {
+        const driver = fakeDriver();
+        const service = createWorktreeService({ drivers: { watchman: driver } });
+
+        try {
+            const params = await ready(service);
+            driver.lose(repo.dir, "driver-error");
+            expect(await service.snapshot(params, live)).toEqual({ state: "unavailable", reason: "fence-timeout" });
+            expect(await service.snapshot(params, live)).toEqual({ state: "unavailable", reason: "opening" });
+            await ready(service);
+        } finally {
+            await service.dispose();
+        }
+    });
+
     it("marks the CPU of calls that overlapped as shared, and a lone call as its own", async () => {
         const driver = fakeDriver();
         const service = createWorktreeService({ drivers: { watchman: driver } });

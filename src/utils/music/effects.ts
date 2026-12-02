@@ -198,10 +198,14 @@ export function duck(buffer: Stereo, options: NonNullable<Effects["duck"]>, trig
     const hold = Math.round(((options.hold ?? 20) / 1000) * RATE);
     const release = Math.max(1, Math.round((options.release / 1000) * RATE));
 
-    for (const seconds of triggers) {
-        const hit = Math.round(seconds * RATE);
+    // One trigger per frame, in time order. A dip never rises after its hit, so the next trigger is as deep from its own
+    // hit onward and each dip only runs until then.
+    const hits = [...new Set(triggers.map((seconds) => Math.round(seconds * RATE)))].sort((a, b) => a - b);
 
-        for (let k = -attack; k < hold + release; k++) {
+    for (const [index, hit] of hits.entries()) {
+        const until = Math.min(hold + release, (hits[index + 1] ?? Number.POSITIVE_INFINITY) - hit);
+
+        for (let k = -attack; k < until; k++) {
             const n = hit + k;
 
             if (n < 0 || n >= total) {

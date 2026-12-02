@@ -293,6 +293,18 @@ function triageNext(item: Item, group: TriageGroup): NextAction[] {
 export async function triage(db: Database, project: string | undefined, alive: Liveness): Promise<TriageRow[]> {
     const view = sqlView(db);
     const rows: TriageRow[] = [];
+    const probes = new Map<string, Promise<boolean | null>>();
+    const probeOnce = (sessionId: string, harness: string): Promise<boolean | null> => {
+        const key = `${harness}\u0000${sessionId}`;
+        let probe = probes.get(key);
+
+        if (probe === undefined) {
+            probe = alive(sessionId, harness);
+            probes.set(key, probe);
+        }
+
+        return probe;
+    };
     const candidates = selectItems(db, {
         ...(project !== undefined ? { project } : {}),
         states: ["spotted", "reopened", "active"],
@@ -315,7 +327,7 @@ export async function triage(db: Database, project: string | undefined, alive: L
             const workerFor = (row: Item) =>
                 row.state === "active" ? latestClaim(view, row, true) : workerOf(db, row.id);
             worker = workerFor(item);
-            const live = worker?.sessionId ? await alive(worker.sessionId, worker.harness) : false;
+            const live = worker?.sessionId ? await probeOnce(worker.sessionId, worker.harness) : false;
             const current = view.item(item.id);
 
             if (current?.rev !== item.rev || current.state !== item.state) {

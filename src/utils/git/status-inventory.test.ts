@@ -156,6 +156,12 @@ describe("StatusInventory", () => {
         expect(reconciled.ran).toBe(true);
         expect(reconciled.drift.map((entry) => entry.path)).toEqual(["hidden.txt"]);
         expect(inventory.counters().drifts).toBe(1);
+
+        const afterRepair = await inventory.snapshot({
+            since: second.state === "ok" ? second.clock : null,
+            fenceMs: 50,
+        });
+        expect(afterRepair.state === "ok" && afterRepair.changed).toBeNull();
     });
 });
 

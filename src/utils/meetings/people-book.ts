@@ -48,6 +48,15 @@ export const peopleMergeSchema = z
     .loose();
 export type PeopleMerge = z.infer<typeof peopleMergeSchema>;
 
+const mergePersonKey = (person: PersonRefValue) =>
+    `${person.name.normalize("NFC").toLowerCase()}|${person.email?.toLowerCase() ?? ""}`;
+
+/** Whether two merges join the same two people under the same name, whichever order the people come in. */
+function sameMerge(a: PeopleMerge, b: PeopleMerge): boolean {
+    const people = (merge: PeopleMerge) => merge.people.map(mergePersonKey).sort();
+    return a.name === b.name && isDeepStrictEqual(people(a), people(b));
+}
+
 /** A person left out of every list until shown again. */
 export const hiddenPersonSchema = personRefSchema.extend({ at: isoTime }).loose();
 export type HiddenPerson = z.infer<typeof hiddenPersonSchema>;
@@ -325,6 +334,10 @@ export class PeopleBook {
         return this.change(
             (data) => {
                 const known = data.merges.find((one) => one.token === saved.token);
+                if (known && !sameMerge(known, saved)) {
+                    throw new Error(`Merge token ${saved.token} is already used for other people or another name.`);
+                }
+
                 if (known) {
                     return known;
                 }

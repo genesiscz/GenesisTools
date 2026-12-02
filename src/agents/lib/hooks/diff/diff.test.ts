@@ -771,6 +771,9 @@ describe("a command that edits a sibling repository", () => {
         expect(programDirs(`O=${other}; bun x.ts --cwd "$O"`, repo)).toEqual([other]);
         // `grep -C 3` names a number; the cwd is no program folder of its own; a file is no top folder.
         expect(programDirs("grep -C 3 needle kept.ts", repo)).toEqual([]);
+        // After `--` a `--cwd` is an operand, not a working folder.
+        expect(programDirs(`sed -i -- 's/old/new/' src/a.ts --cwd ${other}`, repo)).toEqual([]);
+        expect(programDirs(`sed -i --cwd ${other} -- 's/old/new/' src/a.ts`, repo)).toEqual([other]);
         expect(programDirs(`bun x.ts --cwd ${repo}`, repo)).toEqual([]);
         expect(programDirs(`bun x.ts ${other}/sibling.ts`, repo)).toEqual([]);
         // Only a script runner's argument counts, and only a folder inside a repository, as that repository's top.

@@ -118,6 +118,13 @@ function syncedIds({ store, todo }: { store: SyncStore; todo: Todo }): Record<Sy
     return ids;
 }
 
+/** True when removing the todo would delete a platform item: one on the record or one a sync receipt names. */
+export function ownsSyncedItems({ store, todo }: { store: SyncStore; todo: Todo }): boolean {
+    const ids = syncedIds({ store, todo });
+
+    return SYNCED_TARGETS.some((target) => ids[target].length > 0);
+}
+
 /**
  * Deletes the Calendar event and the Reminders item a todo was synced to. One outcome per item: a platform that refused
  * or could not be reached is a failed outcome, never an exception, so `remove` can still drop the todo and say what stayed.

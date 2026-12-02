@@ -107,9 +107,12 @@ export interface AxCommandResult {
 /** Runs one `ax-tool` command (the arguments after the binary) with a deadline. */
 export type AxCommandRunner = (args: string[], options: { timeoutMs: number }) => Promise<AxCommandResult>;
 
-/** `ax-tool capture-blockers` through `run`, 5 s at most; throws a CaptureError when it fails. */
-export async function readCaptureBlockers(run: AxCommandRunner): Promise<CaptureBlocker[]> {
-    const result = await run(["capture-blockers"], { timeoutMs: CAPTURE_BLOCKERS_TIMEOUT_MS });
+/** `ax-tool capture-blockers` through `run`, 5 s at most or `timeoutMs`; throws a CaptureError when it fails. */
+export async function readCaptureBlockers(
+    run: AxCommandRunner,
+    options: { timeoutMs?: number } = {}
+): Promise<CaptureBlocker[]> {
+    const result = await run(["capture-blockers"], { timeoutMs: options.timeoutMs ?? CAPTURE_BLOCKERS_TIMEOUT_MS });
 
     if (result.status !== 0) {
         throw new CaptureError(
@@ -206,8 +209,15 @@ export async function quitCaptureBlockers(options: {
     let left = new Set(asked.map((app) => app.pid));
 
     while (left.size > 0) {
+        const budget = deadline - Date.now();
+
+        if (budget <= 0) {
+            break;
+        }
+
         try {
-            const now = new Set((await readCaptureBlockers(run)).map((app) => app.pid));
+            const read = await readCaptureBlockers(run, { timeoutMs: Math.min(CAPTURE_BLOCKERS_TIMEOUT_MS, budget) });
+            const now = new Set(read.map((app) => app.pid));
             left = new Set([...left].filter((pid) => now.has(pid)));
         } catch (error) {
             log.debug({ error }, "capture blockers read failed while waiting for a quit");
