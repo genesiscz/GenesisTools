@@ -65,8 +65,33 @@ function writeAdmission(path: string, admission: NarrowAdmission): void {
     }
 }
 
-function costOf(read: { cpuMs: number; wallMs: number; spawns: number }, fullStatus: boolean): StatusCost {
-    return { cpuMs: read.cpuMs, wallMs: read.wallMs, gitSpawns: read.spawns, serviceCpuMs: null, fullStatus };
+/** Where an observation began: its wall clock and this process's CPU, so the cost covers the checks around the read. */
+interface Started {
+    wall: number;
+    cpu: NodeJS.CpuUsage;
+}
+
+function startCost(): Started {
+    return { wall: performance.now(), cpu: process.cpuUsage() };
+}
+
+/**
+ * The arm's whole cost: Git's own CPU, plus this process's CPU and the wall time since `started`, which take in the
+ * admission record read and the HEAD and index checks before and after the read.
+ */
+function costOf(
+    read: { cpuMs: number; wallMs: number; spawns: number },
+    fullStatus: boolean,
+    started: Started
+): StatusCost {
+    const own = process.cpuUsage(started.cpu);
+    return {
+        cpuMs: read.cpuMs + (own.user + own.system) / 1000,
+        wallMs: Math.max(read.wallMs, performance.now() - started.wall),
+        gitSpawns: read.spawns,
+        serviceCpuMs: null,
+        fullStatus,
+    };
 }
 
 const NO_GIT: StatusCost = { cpuMs: 0, wallMs: 0, gitSpawns: 0, serviceCpuMs: null, fullStatus: false };
@@ -81,6 +106,7 @@ const narrowArm: StatusArm = {
     id: "narrow-git",
     mode: "narrow-git",
     async observe(request): Promise<StatusAnswer> {
+        const started = startCost();
         const gitDir = worktreeGitDir(request.root);
 
         if (!gitDir) {
@@ -100,11 +126,15 @@ const narrowArm: StatusArm = {
             const narrow = readNarrowStatus(request.root, { need: request.need });
 
             if (!narrow.ok) {
-                return { state: "unavailable", reason: `narrow-${narrow.reason}`, cost: costOf(narrow.cost, false) };
+                return {
+                    state: "unavailable",
+                    reason: `narrow-${narrow.reason}`,
+                    cost: costOf(narrow.cost, false, started),
+                };
             }
 
             if (indexHash(gitDir) !== hash || headOf(gitDir) !== head) {
-                return { state: "unavailable", reason: "raced", cost: costOf(narrow.cost, false) };
+                return { state: "unavailable", reason: "raced", cost: costOf(narrow.cost, false, started) };
             }
 
             return {
@@ -112,7 +142,7 @@ const narrowArm: StatusArm = {
                 view: { head, entries: narrow.value },
                 mark: null,
                 source: "narrow",
-                cost: costOf(narrow.cost, false),
+                cost: costOf(narrow.cost, false, started),
             };
         }
 
@@ -123,7 +153,7 @@ const narrowArm: StatusArm = {
         }
 
         if (!status.ok) {
-            return { state: "unavailable", reason: "git-failed", cost: costOf(status.cost, true) };
+            return { state: "unavailable", reason: "git-failed", cost: costOf(status.cost, true, started) };
         }
 
         return {
@@ -131,7 +161,7 @@ const narrowArm: StatusArm = {
             view: { head: status.value.branch?.oid ?? head, entries: status.value.entries },
             mark: null,
             source: "admission",
-            cost: costOf(status.cost, true),
+            cost: costOf(status.cost, true, started),
         };
     },
 };

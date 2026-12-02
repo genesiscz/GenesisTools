@@ -476,8 +476,16 @@ async function allEvents(
 
         const oldest = page.rows.at(-1);
 
-        if (page.rows.length < PAGE || !oldest || rows.size === before) {
+        if (page.rows.length < PAGE || !oldest) {
             break;
+        }
+
+        // A full page with no new row: more than a page of events share the oldest row's millisecond, and the reader
+        // pages by time only. Stopping would drop them and every older event without a word, so the report refuses.
+        if (rows.size === before) {
+            throw new Error(
+                `More than ${PAGE} ${metric} events share ${new Date(oldest.at).toISOString()}; the report cannot page past them.`
+            );
         }
 
         // `until` is exclusive: one ms past the oldest row keeps the rows that share its time; the id set drops repeats.

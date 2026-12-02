@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { MetricsRecorder } from "@genesiscz/utils/metrics";
 import { isTestProcess } from "@genesiscz/utils/test-process";
@@ -213,7 +214,11 @@ async function confirmedParity(options: {
         got: again.view,
     });
 
-    return second.parity === "same" ? { ...first, parity: "unconfirmed" } : second;
+    // Confirmed only when the reread reproduces the same disagreement: a different one (a missing entry first, an
+    // unrelated extra entry second) is two transient states, not one difference seen twice.
+    return second.parity === first.parity && isDeepStrictEqual(second.differences, first.differences)
+        ? second
+        : { ...first, parity: "unconfirmed" };
 }
 
 async function defaultRecorder(): Promise<MetricsRecorder> {
