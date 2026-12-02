@@ -76,7 +76,12 @@ const status =
               config: diffSettings.status,
           })
         : undefined;
-const { flushed, decision, message } = composePostDiff({ payload, config, status });
+const { flushed, decision, message } = composePostDiff({
+    payload,
+    config,
+    status,
+    ...(status && post ? { capture: post.capture } : {}),
+});
 
 for (const item of [...flushed, decision]) {
     logDecision(

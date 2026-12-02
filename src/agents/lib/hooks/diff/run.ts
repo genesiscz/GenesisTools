@@ -704,9 +704,12 @@ function inTempScratch(path: string): boolean {
  * The roots of this call's post phase, read the way `runDiffPost` reads them (`roots.txt` and `heads.txt` of the call
  * folder), so the status reads can be prepared before the body runs. Null when the pre phase left no capture.
  */
-export function postRoots(
-    payload: HookPayload
-): { dir: string; roots: Array<{ root: string; head: string | null }>; background: boolean } | null {
+export function postRoots(payload: HookPayload): {
+    dir: string;
+    roots: Array<{ root: string; head: string | null }>;
+    background: boolean;
+    capture: PostCapture;
+} | null {
     const session = safeSegment(payload.sessionId);
     const call = safeSegment(payload.toolUseId);
 
@@ -721,15 +724,27 @@ export function postRoots(
         return null;
     }
 
-    const headsPath = join(dir, "heads.txt");
-    const heads = existsSync(headsPath) ? readFileSync(headsPath, "utf8").split("\n") : [];
-    const roots = readFileSync(rootsFile, "utf8")
-        .split("\n")
-        .filter((line) => line.length > 0)
-        .map((root, index) => ({ root, head: objectId(heads[index]?.trim()) }));
+    const capture = readPostCapture(dir);
+    const roots = capture.roots.map((root, index) => ({ root, head: objectId(capture.heads[index]?.trim()) }));
     const background = backgroundTaskOf(payload) !== null && existsSync(join(dir, "call.json"));
 
-    return { dir, roots, background };
+    return { dir, roots, background, capture };
+}
+
+/** The pre phase's capture of a call: its `roots.txt` lines and `heads.txt` lines, read once and handed on. */
+export interface PostCapture {
+    roots: string[];
+    heads: string[];
+}
+
+function readPostCapture(dir: string): PostCapture {
+    const headsPath = join(dir, "heads.txt");
+    return {
+        roots: readFileSync(join(dir, "roots.txt"), "utf8")
+            .split("\n")
+            .filter((line) => line.length > 0),
+        heads: existsSync(headsPath) ? readFileSync(headsPath, "utf8").split("\n") : [],
+    };
 }
 
 /** A call that went to the background, as its post phase left it in `background.json`. */
@@ -962,12 +977,15 @@ export function composePostDiff({
     config,
     record,
     status,
+    capture,
 }: {
     payload: HookPayload;
     config: HooksConfig;
     record?: EditRecorder;
     /** The prepared status reads of this call's own diff; a deferred diff always reads Git itself. */
     status?: StatusReads;
+    /** The roots and heads `postRoots` read for `status`, so the body does not read them again. */
+    capture?: PostCapture;
 }): { flushed: DiffDecision[]; decision: DiffDecision; message: string } {
     const maxChars = diffFor(config, payload.harness).maxMessageChars;
     const flushed = flushDeferred({ payload, config, record, maxChars: Math.floor(maxChars / 2) });
@@ -982,7 +1000,10 @@ export function composePostDiff({
         sessionId: payload.sessionId,
         toolUseId: payload.toolUseId,
     });
-    const decision = fitDecision(runDiffPost({ payload, config, record, maxChars: room, drawnByMod, status }), room);
+    const decision = fitDecision(
+        runDiffPost({ payload, config, record, maxChars: room, drawnByMod, status, capture }),
+        room
+    );
     const own = decision.message ? [heading ? `${heading}\n${decision.message}` : decision.message] : [];
     const message = [...own, ...flushedParts].join("\n\n");
 
@@ -1617,12 +1638,15 @@ export function runDiffPost({
     deferred = false,
     changeLogs,
     status,
+    capture,
 }: {
     payload: HookPayload;
     config: HooksConfig;
     record?: EditRecorder;
     /** The prepared status reads of this boundary (`prepareStatus`); absent: one Git read per root, as before. */
     status?: StatusReads;
+    /** The roots and heads `postRoots` already read for `status`; absent: read here, as before. */
+    capture?: PostCapture;
     /** The folder of the session change logs that attribution reads as proof; a test passes its own. */
     changeLogs?: string;
     /** The message budget when it must share the hook's one message (`flushDeferred`); else `diff.maxMessageChars`. */
@@ -1671,12 +1695,8 @@ export function runDiffPost({
         };
     }
 
-    const roots = readFileSync(rootsFile, "utf8")
-        .split("\n")
-        .filter((line) => line.length > 0);
+    const { roots, heads } = capture ?? readPostCapture(dir);
     const reads = status ?? gitReads("all");
-    const headsPath = join(dir, "heads.txt");
-    const heads = existsSync(headsPath) ? readFileSync(headsPath, "utf8").split("\n") : [];
     const stampPath = join(dir, "stamp");
     const since = existsSync(stampPath) ? Number(readFileSync(stampPath, "utf8").trim()) * 1000 : Date.now() - 20_000;
     // The stand-down is per FILE. The harness emits a payload on every call once the
