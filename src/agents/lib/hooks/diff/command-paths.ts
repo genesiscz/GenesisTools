@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import {
@@ -556,11 +556,7 @@ function firstRepositoryTop(candidates: readonly string[], tops: Map<string, str
     return undefined;
 }
 
-function repositoryTop(dir: string): string | null {
-    if (!isDirectory(dir)) {
-        return null;
-    }
-
+function walkToGit(dir: string): string | null {
     for (let at = dir; ; at = dirname(at)) {
         if (existsSync(resolve(at, ".git"))) {
             return at;
@@ -570,6 +566,35 @@ function repositoryTop(dir: string): string | null {
             return null;
         }
     }
+}
+
+function realOf(path: string): string | null {
+    try {
+        return realpathSync(path);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The checkout that holds `dir`, found from its real path: a link into another checkout belongs to that checkout, not
+ * to the one the link sits in. The answer keeps the caller's spelling when that spelling reaches the same checkout, so
+ * a cwd behind a link (macOS /tmp) still matches the folders spelled from it.
+ */
+function repositoryTop(dir: string): string | null {
+    if (!isDirectory(dir)) {
+        return null;
+    }
+
+    const real = realOf(dir);
+    const top = real ? walkToGit(real) : null;
+    const spelled = walkToGit(dir);
+
+    if (!top) {
+        return spelled;
+    }
+
+    return spelled && realOf(spelled) === top ? spelled : top;
 }
 
 /** `~` and `~/x` only. `~user` is a different lookup and is left alone. */
