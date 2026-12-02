@@ -281,11 +281,14 @@ function noteOf(manifest: ShareSnapshotManifest): PublishedNote {
  * The share server's source: `<dataDir>/<slug>/` folders written by `writeShareSnapshot`. A folder is read again
  * when its manifest changes, so a new upload shows at the next request.
  */
+const LISTING_TTL_MS = 10_000;
+
 export function snapshotShareSource(options: { dataDir: string; publicOrigin: string }): ShareSource {
     const { dataDir, publicOrigin } = options;
     const cache = new Map<string, { mtimeMs: number; manifest: ShareSnapshotManifest }>();
     // Oldest load goes first past this many, so a long-lived server does not keep every manifest it ever read.
     const cacheLimit = 1000;
+    let listing: { dirMtimeMs: number; at: number; notes: PublishedNote[] } | null = null;
 
     const load = async (slug: string): Promise<ShareSnapshotManifest | null> => {
         if (!SHARE_SLUG_RE.test(slug)) {
@@ -343,17 +346,19 @@ export function snapshotShareSource(options: { dataDir: string; publicOrigin: st
             return manifest ? noteOf(manifest) : null;
         },
         listPublished: async () => {
-            const names = await readdir(dataDir).catch(() => [] as string[]);
-            const notes: PublishedNote[] = [];
+            // Every page render resolves its wikilinks through this list, on a public route: one listing serves the
+            // renders of a few seconds while the folder's own entries stay the same (a new or removed snapshot moves
+            // the folder's mtime; a replaced manifest is caught when the age runs out).
+            const dirMtimeMs = (await stat(dataDir).catch(() => null))?.mtimeMs ?? -1;
 
-            for (const name of names) {
-                const manifest = await load(name);
-
-                if (manifest) {
-                    notes.push(noteOf(manifest));
-                }
+            if (listing && listing.dirMtimeMs === dirMtimeMs && Date.now() - listing.at < LISTING_TTL_MS) {
+                return listing.notes;
             }
 
+            const names = await readdir(dataDir).catch(() => [] as string[]);
+            const manifests = await Promise.all(names.map((name) => load(name)));
+            const notes = manifests.flatMap((manifest) => (manifest ? [noteOf(manifest)] : []));
+            listing = { dirMtimeMs, at: Date.now(), notes };
             return notes;
         },
         readNoteText: async (note) => {
