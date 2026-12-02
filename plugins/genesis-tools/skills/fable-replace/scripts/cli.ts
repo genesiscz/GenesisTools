@@ -494,9 +494,13 @@ const parseJsonInput = (text: string, door: RunDoor): unknown => {
     }
 };
 
-/** One argv word as a shell reads it back: bare when it is safe, else single-quoted. */
+/**
+ * One argv word as a shell reads it back: bare when it is safe, else single-quoted. A leading `=` is quoted too: zsh
+ * turns `=cat` into the path of `cat`. The plugin runs without the repo, so this mirrors `shellWord` of
+ * src/utils/shell/quote.ts instead of importing it.
+ */
 const shellWord = (word: string): string =>
-    /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+    /^(?!=)[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 
 /**
  * A run that wrote nothing hands its input back for the next call: input from stdin is saved 1:1 in the session
@@ -505,7 +509,7 @@ const shellWord = (word: string): string =>
  */
 const withRetry = (
     report: RunReportJson,
-    input: { door: RunDoor; text: string; runCwd: string; inputPath: string | undefined }
+    input: { door: RunDoor; bytes: Uint8Array; runCwd: string; inputPath: string | undefined }
 ): RunReportJson => {
     let file: string;
     if (input.inputPath !== undefined) {
@@ -513,7 +517,7 @@ const withRetry = (
     } else {
         try {
             file = path.join(scratchDir("retry", { cwd: input.runCwd }), SAVED_INPUT[input.door]);
-            fs.writeFileSync(file, input.text);
+            fs.writeFileSync(file, input.bytes);
         } catch (err) {
             console.error(`could not save the input for the next call: ${errorText(err)}`);
             return report;
@@ -555,9 +559,12 @@ const runDoor = async (): Promise<void> => {
     // and used to leave no trace in --history.
     entry.flags = [...flags, ...values.keys()];
     journalThisRun = true;
+    // The bytes as read, so a saved retry input is 1:1 even when it is not valid UTF-8.
+    let raw: Buffer;
     let text: string;
     try {
-        text = fs.readFileSync(inputPath ?? 0, "utf8");
+        raw = fs.readFileSync(inputPath ?? 0);
+        text = raw.toString("utf8");
     } catch (err) {
         entry.outcome = "spec-error";
         entry.message = `cannot read ${inputPath ?? "stdin"}: ${errorText(err)}`;
@@ -614,7 +621,7 @@ const runDoor = async (): Promise<void> => {
         entry.outcome = "spec-error";
         entry.specError = errorText(err);
         console.error(`SPEC ERROR: ${entry.specError}`);
-        return finish(2, withRetry(refusal(entry.specError), { door, text, runCwd, inputPath }));
+        return finish(2, withRetry(refusal(entry.specError), { door, bytes: raw, runCwd, inputPath }));
     }
 
     const opCount = edits.reduce((sum, e) => sum + (e.ops?.length ?? 0), 0);
@@ -701,8 +708,9 @@ const runDoor = async (): Promise<void> => {
             }
 
             const answer = reportToJson({ error: err, dryRun, warnings: specWarnings });
-            const wroteNothing = (failed?.written.length ?? 0) === 0 && err.code !== 3;
-            return finish(err.code, wroteNothing ? withRetry(answer, { door, text, runCwd, inputPath }) : answer);
+            // Only a report proves what landed: a write failure throws without one, after files may have changed.
+            const wroteNothing = failed !== undefined && failed.written.length === 0 && err.code !== 3;
+            return finish(err.code, wroteNothing ? withRetry(answer, { door, bytes: raw, runCwd, inputPath }) : answer);
         }
 
         entry.message = errorText(err);
