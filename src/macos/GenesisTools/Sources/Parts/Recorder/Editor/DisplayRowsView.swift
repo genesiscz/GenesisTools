@@ -57,6 +57,8 @@ private struct DisplayRowView: View {
     private struct Slot {
         let index: Int
         let range: DisplayPlan.Range
+        /// Where the card's first surviving piece starts in the movie: a cut can remove the range's own start.
+        let outputFromUs: Int64
         let rect: CGRect
         let shown: Bool
         let available: Bool
@@ -70,7 +72,7 @@ private struct DisplayRowView: View {
             guard let first = spans.first, let last = spans.last else { return nil }
             let x = scale.x(first.fromUs) + 1
             let rect = CGRect(x: x, y: 3, width: max(3, scale.x(last.toUs) - x - 1), height: DisplayRowsView.rowHeight - 6)
-            return Slot(index: index, range: range, rect: rect, shown: range.displayId == display.id,
+            return Slot(index: index, range: range, outputFromUs: first.fromUs, rect: rect, shown: range.displayId == display.id,
                         available: plan.hasFrames(display.id, before: range.toUs))
         }
     }
@@ -122,7 +124,7 @@ private struct DisplayRowView: View {
             focused = true
             guard let slot = slots.first(where: { $0.rect.minX <= point.x && point.x < $0.rect.maxX }) else { return }
             if slot.shown {
-                model.seek(TimelineMap.outputTime(ofSource: slot.range.fromUs, in: model.project) ?? 0)
+                model.seek(slot.outputFromUs)
             } else if slot.available {
                 model.switchDisplay(fromUs: slot.range.fromUs, toUs: slot.range.toUs, displayId: display.id)
             } else {
@@ -219,7 +221,8 @@ private struct DisplayRowView: View {
 }
 
 /// A switch point between two displays: a line through the display rows with a grip at the top. Dragging it moves
-/// the switch (one remake when it is let go); the time it would move to shows over the grip while it moves.
+/// the switch (one remake when it is let go); the time it would move to shows over the grip while it moves. With the
+/// keyboard focus on it, ← and → move it a second earlier or later, as VoiceOver's adjust actions do.
 private struct SwitchLineHandle: View {
     @Bindable var model: EditorModel
     let scale: TimelineScale
@@ -229,6 +232,7 @@ private struct SwitchLineHandle: View {
     @State private var dx: CGFloat = 0
     @State private var dragging = false
     @State private var hovering = false
+    @FocusState private var focused: Bool
     /// Where a released drag left the line, held until the remade movie's plan replaces this handle (or it failed).
     @State private var pending: CGFloat?
 
@@ -236,10 +240,11 @@ private struct SwitchLineHandle: View {
         let baseX = scale.x(outputUs)
         let shift = dragging ? dx : pending ?? 0
         let target = TimelineMap.sourceTime(atOutput: scale.us(baseX + dx), in: model.project)
+        let lit = dragging || hovering || focused
         ZStack(alignment: .top) {
             Rectangle()
-                .fill(Color.white.opacity(dragging || hovering ? 0.95 : 0.7))
-                .frame(width: dragging || hovering ? 2 : 1.5, height: height)
+                .fill(Color.white.opacity(lit ? 0.95 : 0.7))
+                .frame(width: lit ? 2 : 1.5, height: height)
             Capsule()
                 .fill(Color.white.opacity(0.95))
                 .overlay(Capsule().fill(Color.black.opacity(0.5)).frame(width: 1.5, height: 8))
@@ -265,25 +270,49 @@ private struct SwitchLineHandle: View {
                 dragging = true
                 dx = value.translation.width
             }
-            .onEnded { _ in
+            .onEnded { value in
                 dragging = false
-                if abs(dx) >= 2 {
-                    model.moveDisplaySwitch(atUs: atUs, toUs: target)
-                    if model.isSwitchingDisplay { pending = dx }
+                // From the release itself: `target` is from the last drawing, which can be a drag step behind.
+                let moved = value.translation.width
+                if abs(moved) >= 2 {
+                    model.moveDisplaySwitch(atUs: atUs, toUs: TimelineMap.sourceTime(atOutput: scale.us(baseX + moved),
+                                                                                      in: model.project))
+                    if model.isSwitchingDisplay { pending = moved }
                 }
                 dx = 0
             })
         .onChange(of: model.isSwitchingDisplay) { _, busy in
             if !busy { pending = nil }
         }
-        .instantTooltip("Display switch at \(formatClock(atUs, tenths: true)): drag to move it")
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.leftArrow) { step(seconds: -1) }
+        .onKeyPress(.rightArrow) { step(seconds: 1) }
+        .instantTooltip("Display switch at \(formatClock(atUs, tenths: true)): drag to move it, or click it and press ← or →")
         .accessibilityElement()
         .accessibilityLabel("Display switch at \(formatClock(atUs, tenths: true))")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: _ = step(seconds: 1)
+            case .decrement: _ = step(seconds: -1)
+            @unknown default: break
+            }
+        }
         .accessibilityIdentifier("recorder.timeline.displaySwitch.\(atUs)")
         .frameProbe("recorder.timeline.displaySwitch.\(atUs)")
         // Last, so the hit area moves with the drawing.
         .offset(x: baseX + shift - 7)
         // One line per display switch: its tooltip rests until the pointer reaches the line.
         .liveRow()
+    }
+
+    /// Moves the switch `seconds` later in the movie (earlier when negative), kept inside the movie.
+    private func step(seconds: Int64) -> KeyPress.Result {
+        let outUs = min(max(0, outputUs + seconds * 1_000_000), model.project.outputDurationUs)
+        let toUs = TimelineMap.sourceTime(atOutput: outUs, in: model.project)
+        guard toUs != atUs, !model.isSwitchingDisplay else { return .ignored }
+        model.moveDisplaySwitch(atUs: atUs, toUs: toUs)
+        return .handled
     }
 }

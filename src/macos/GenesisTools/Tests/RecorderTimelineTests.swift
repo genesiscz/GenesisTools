@@ -986,5 +986,19 @@ final class RecorderTimelineTests: XCTestCase {
         let scale = TimelineScale(pointsPerSecond: model.fittedPointsPerSecond)
         click(window, x: row.minX + scale.x(7_000_000), y: row.midY)
         XCTAssertEqual(calls.last, ["recorder", "proxy", recording.path, "--keep-plan", "--switch", "0.000-10.000=2"])
+
+        // A real drag of the 10 s line to 12 s moves that switch through the apply op.
+        model.undo()
+        pump(0.2)
+        let line = try XCTUnwrap(FrameProbe.frames["recorder.timeline.displaySwitch.10000000"], "the undo brought the 10 s line back")
+        drag(window, fromX: line.midX, toX: line.midX + scale.x(12_000_000) - scale.x(10_000_000), y: row.midY)
+        let moved = try XCTUnwrap(calls.last)
+        XCTAssertEqual(Array(moved.prefix(3)), ["recorder", "apply", recording.path], "dragging the line moves the switch")
+        let op = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(moved.last).utf8)) as? [String: Any])
+        XCTAssertEqual(op["op"] as? String, "moveDisplaySwitch")
+        XCTAssertEqual(op["at"] as? Double, 10)
+        // Synthetic drag events reach SwiftUI's DragGesture only in part, so the exact release time is not asserted.
+        let to = try XCTUnwrap(op["to"] as? Double)
+        XCTAssertTrue(to > 10 && to <= 12.05, "the switch moves toward the release point and never past it, got \(to)")
     }
 }
