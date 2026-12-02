@@ -4,12 +4,12 @@ import type { BazarConfig, ProfileConfig, SourceConfig } from "@app/bazar/lib/co
 import { applyAbsence, applyRead } from "@app/bazar/lib/engine/apply-read";
 import { classifyListings, profileWithBands } from "@app/bazar/lib/engine/classify";
 import { fetchDetails } from "@app/bazar/lib/engine/detail";
-import { type ConfirmStats, confirmMissing } from "@app/bazar/lib/engine/gone";
+import { type ConfirmStats, confirmMissing, mergeConfirmStats } from "@app/bazar/lib/engine/gone";
 import { guardRowShare, ROW_SHARE_GUARD } from "@app/bazar/lib/engine/guards";
 import { linkReposts } from "@app/bazar/lib/engine/reposts";
 import type { AnyProfile, EngineDeps, ReclassifyCause } from "@app/bazar/lib/engine/types";
 import { notifyCandidates, notifyHistory } from "@app/bazar/lib/notify/candidates";
-import { planNotifications } from "@app/bazar/lib/notify/plan";
+import { candidateKeys, planNotifications } from "@app/bazar/lib/notify/plan";
 import { renderHealth } from "@app/bazar/lib/notify/render";
 import { type SendStats, sendPlanned, sendReserved } from "@app/bazar/lib/notify/send";
 import type { BazarStepContext } from "@app/bazar/lib/pipeline/context";
@@ -389,31 +389,42 @@ async function runWithContexts(
         // One budget for the whole probe phase, and only sources this run read: a skipped sweep probes nothing.
         let probeBudget = config.global.run.confirmPerRun;
         const readSources = new Set(reads.map((r) => r.source));
+        const probing = activeSources({ deps, config, profileConfig, only: input.sources }).filter((source) =>
+            readSources.has(source.id)
+        );
+        const perSource = new Map<string, ConfirmStats>();
 
-        for (const source of activeSources({ deps, config, profileConfig, only: input.sources })) {
-            if (probeBudget <= 0 || !readSources.has(source.id)) {
-                continue;
+        // Missing listings of every source first; only then may a bulkProbe source fill the rest with active ones, so
+        // an earlier source's active fill never takes the budget a later source's disappearances need.
+        for (const phase of ["missing", "active"] as const) {
+            for (const source of probing) {
+                if (probeBudget <= 0 || (phase === "active" && !source.facts.bulkProbe)) {
+                    continue;
+                }
+
+                const sourceConfig = sourceConfigOf(config, source);
+                const stats = await confirmMissing(
+                    {
+                        sql,
+                        source,
+                        runId,
+                        at: now().toISOString(),
+                        budget: probeBudget,
+                        profile: input.profile,
+                        targets,
+                        options: optionsOf(source, sourceConfig),
+                        controlId: controlIds.get(source.id) ?? null,
+                        phase,
+                    },
+                    contexts.of(source)
+                );
+                probeBudget -= stats.asked;
+                const earlier = perSource.get(source.id);
+                perSource.set(source.id, earlier ? mergeConfirmStats(earlier, stats) : stats);
             }
-
-            const sourceConfig = sourceConfigOf(config, source);
-            const ctx = contexts.of(source);
-            const stats = await confirmMissing(
-                {
-                    sql,
-                    source,
-                    runId,
-                    at: now().toISOString(),
-                    budget: probeBudget,
-                    profile: input.profile,
-                    targets,
-                    options: optionsOf(source, sourceConfig),
-                    controlId: controlIds.get(source.id) ?? null,
-                },
-                ctx
-            );
-            probeBudget -= stats.asked;
-            confirm.push(stats);
         }
+
+        confirm.push(...perSource.values());
 
         const probed = confirm.flatMap((c) => c.refreshedIds);
 
@@ -877,12 +888,18 @@ async function notifyRun(input: {
         events,
         sourceLabels: sourceLabels(input.deps),
     });
-    const { sentToday, history } = notifyHistory(sql, { profile: input.profileId, now: input.now() });
+    const { rules, throttle } = profileConfig.notify;
+    const { sentToday, history } = notifyHistory(sql, {
+        profile: input.profileId,
+        now: input.now(),
+        keys: candidateKeys({ profile: input.profileId, events: candidates, rules }),
+        recentMinutes: throttle.perListingCooldownMinutes,
+    });
     const plan = planNotifications({
         profile: input.profileId,
         events: candidates,
-        rules: profileConfig.notify.rules,
-        throttle: profileConfig.notify.throttle,
+        rules,
+        throttle,
         sentToday,
         history,
         now: input.now(),

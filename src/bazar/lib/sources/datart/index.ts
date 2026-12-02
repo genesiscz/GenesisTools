@@ -145,8 +145,8 @@ const datartCategoryWalk = defineSourceType(
                     }
                 }
 
-                if (total !== null && seen.size !== total) {
-                    ctx.log.warn("datart: the walk collected a different number of products than the page states", {
+                if (total !== null && seen.size < total) {
+                    ctx.log.warn("datart: the walk collected fewer products than the page states", {
                         url,
                         total,
                         seen: seen.size,

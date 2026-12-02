@@ -9,7 +9,7 @@ import type { Price } from "@app/bazar/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 
 /** Bump together with ps5Profile.version whenever fold, tiers or flags change. */
-const PINNED = { version: 7, fingerprint: "0c8b6b82fabe60bf41da810b1d1645c6fd442ccdac9eec2cb4c78ed22d89466a" };
+const PINNED = { version: 8, fingerprint: "5b675c2e28fddf25587dcc98f6c0a45b43eb5331944f3c7ea57bca297d51f52c" };
 
 interface CorpusRow {
     source: string;
@@ -273,6 +273,9 @@ describe("ps5 profile rules", () => {
         const classOf = (title: string) => classify(ps5Profile, textInput({ title })).class;
         expect(classOf("PS5 CFI-7016")).toBe("ps5_pro");
         expect(classOf("PS5 CFI-1216A")).toBe("ps5_original");
+        // A model code with a letter suffix keeps a title without "ps5" out of not_a_console.
+        expect(classOf("Sony CFI-1216A")).toBe("ps5_original");
+        expect(classOf("Sony CFI-70123")).toBe("not_a_console");
         expect(classOf("PS5 CFI-70123")).not.toBe("ps5_pro");
         expect(classOf("PS5 CFI-20160")).not.toBe("ps5_slim");
     });

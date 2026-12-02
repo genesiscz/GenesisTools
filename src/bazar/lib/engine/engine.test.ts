@@ -560,6 +560,33 @@ describe("runOnce", () => {
         expect(asked).toEqual([]);
     });
 
+    test("every source's missing listings are probed before a bulkProbe source fills the budget with active ones", async () => {
+        const asked: Record<string, string[][]> = { bazos: [], sbazar: [] };
+        const make = (id: "bazos" | "sbazar", bulkProbe: boolean) =>
+            fakeSource({
+                id,
+                bulkProbe,
+                probe: (ids) => {
+                    asked[id]?.push([...ids]);
+                    return ids.map((sourceId) => ({ sourceId, state: "unknown", why: "test" }));
+                },
+            });
+        const bazos = make("bazos", true);
+        const sbazar = make("sbazar", false);
+        const h = harness([bazos, sbazar], testConfig([bazos, sbazar], { run: { confirmPerRun: 2, minRowsShare: 0 } }));
+        const pros = [raw("1", "PS5 Pro", 30000), raw("2", "PS5 Pro", 30000), raw("3", "PS5 Pro", 30000)];
+        h.script.push(read("complete", pros), read("complete", [raw("s1", "PS5 Pro", 30000)]));
+        await h.run();
+        asked.bazos = [];
+        asked.sbazar = [];
+
+        h.script.push(read("complete", pros), read("complete", []));
+        await h.run();
+
+        expect(asked.sbazar).toEqual([["s1"]]);
+        expect(asked.bazos.flat()).toHaveLength(1);
+    });
+
     test("an unknown probe answer records the attempt, so the next run asks the next missing listing", async () => {
         const asked: string[][] = [];
         const source = fakeSource({

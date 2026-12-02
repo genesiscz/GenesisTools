@@ -527,7 +527,7 @@ const PS5_FLAGS: readonly FlagRule[] = [
 
 export const ps5Profile: ProductProfile<Ps5Class> = {
     id: "ps5",
-    version: 7,
+    version: 8,
     classes: PS5_CLASSES,
     targets: ["ps5_pro"],
     unknownClass: "ps5_unknown",

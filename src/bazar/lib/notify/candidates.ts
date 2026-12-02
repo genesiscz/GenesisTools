@@ -99,31 +99,57 @@ export function notifyCandidates(
 
 /**
  * sentToday: messages reserved in the last 24 hours, a digest counted once (its summary row, not its items).
- * history: every earlier reservation except digest summaries. Its dedupe keys never expire (the table's key does not),
- * and the planner reads only the recent rows for the listing and seller throttles.
+ * history: the reservations the planner can use, digest summaries left out: the recent ones (the cooldown window, at
+ * least the last hour, for the listing and seller throttles) and the older ones whose dedupe key is one of `keys`
+ * (`candidateKeys` of this run's events). A dedupe key never expires, but only a key the planner asks about is read,
+ * so the cost follows the run, not the whole alert history.
  */
-export function notifyHistory(sql: Sql, input: { profile: string; now: Date }) {
+export function notifyHistory(
+    sql: Sql,
+    input: { profile: string; now: Date; keys: readonly string[]; recentMinutes?: number }
+) {
     const since = new Date(input.now.getTime() - 86_400_000).toISOString();
     const today = sql
         .query<{ n: number }, SQLQueryBindings[]>(
             "SELECT COUNT(*) AS n FROM notifications WHERE profile = ? AND reserved_at >= ? AND digest_id IS NULL"
         )
         .get(input.profile, since);
-    const rows = sql
-        .query<
-            {
-                dedupe_key: string;
-                rule_id: string;
-                root_key: string | null;
-                seller_key: string | null;
-                reserved_at: string;
-            },
-            SQLQueryBindings[]
-        >(
-            `SELECT dedupe_key, rule_id, root_key, seller_key, reserved_at FROM notifications
-             WHERE profile = ? AND rule_id != 'digest'`
-        )
-        .all(input.profile);
+    type Row = {
+        dedupe_key: string;
+        rule_id: string;
+        root_key: string | null;
+        seller_key: string | null;
+        reserved_at: string;
+    };
+    const columns = "SELECT dedupe_key, rule_id, root_key, seller_key, reserved_at FROM notifications";
+    const recentFrom = new Date(input.now.getTime() - Math.max(input.recentMinutes ?? 0, 60) * 60_000).toISOString();
+    const byKey = new Map<string, Row>();
+    const recent = sql
+        .query<Row, SQLQueryBindings[]>(`${columns} WHERE profile = ? AND rule_id != 'digest' AND reserved_at >= ?`)
+        .all(input.profile, recentFrom);
+
+    for (const row of recent) {
+        byKey.set(row.dedupe_key, row);
+    }
+
+    const keys = [...new Set(input.keys)];
+
+    // One placeholder per key: chunked, so a large run stays below SQLite's bind-variable limit.
+    for (let i = 0; i < keys.length; i += 500) {
+        const chunk = keys.slice(i, i + 500);
+        const marks = chunk.map(() => "?").join(", ");
+        const known = sql
+            .query<Row, SQLQueryBindings[]>(
+                `${columns} WHERE profile = ? AND rule_id != 'digest' AND dedupe_key IN (${marks})`
+            )
+            .all(input.profile, ...chunk);
+
+        for (const row of known) {
+            byKey.set(row.dedupe_key, row);
+        }
+    }
+
+    const rows = [...byKey.values()];
     return {
         sentToday: today?.n ?? 0,
         history: rows.map((r) => ({

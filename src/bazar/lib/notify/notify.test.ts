@@ -371,7 +371,7 @@ describe("reserve before send", () => {
         const item = () => rows().find((r) => r.digest_id !== null);
         expect(item()?.delivered).toBe(0);
         expect(lowestAnnouncedCzkByRoot(db.raw, { profile: "ps5", rootKeys: ["bazos:1", "bazos:2"] }).size).toBe(0);
-        expect(notifyHistory(db.raw, { profile: "ps5", now: NOW }).sentToday).toBe(2);
+        expect(notifyHistory(db.raw, { profile: "ps5", now: NOW, keys: [] }).sentToday).toBe(2);
         expect(
             db.raw.query<{ attempts: number }, []>("SELECT MAX(attempts) AS attempts FROM notifications").get()
         ).toEqual({
@@ -396,8 +396,14 @@ describe("reserve before send", () => {
             `INSERT INTO notifications (dedupe_key, profile, rule_id, root_key, reserved_at)
              VALUES ('ps5/new-pro/bazos:9', 'ps5', 'new-pro', 'bazos:9', '2026-11-29T22:00:00.000Z')`
         );
-        const history = notifyHistory(db.raw, { profile: "ps5", now: NOW });
+        db.raw.run(
+            `INSERT INTO notifications (dedupe_key, profile, rule_id, root_key, reserved_at)
+             VALUES ('ps5/new-pro/bazos:8', 'ps5', 'new-pro', 'bazos:8', '2026-11-29T21:00:00.000Z')`
+        );
+        const history = notifyHistory(db.raw, { profile: "ps5", now: NOW, keys: ["ps5/new-pro/bazos:9"] });
         expect(history.sentToday).toBe(0);
+        // An old reservation is read only when the run asks for its key: the cost follows the run.
+        expect(history.history.map((row) => row.dedupeKey)).toEqual(["ps5/new-pro/bazos:9"]);
         const relisted = candidate({ kind: "relisted", key: "bazos:9", rootKey: "bazos:9" });
         expect(plan([relisted], { history: history.history }).held[0].reason).toBe("duplicate");
     });
