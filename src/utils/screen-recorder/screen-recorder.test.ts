@@ -3019,7 +3019,13 @@ describe("never-capture windows (capture-blockers)", () => {
 
     test("a quit asks each app, waits for the ones that go, and names the one that stays", async () => {
         const { run, calls } = fakeRunner({ running: [dimmer, shade, unnamed], leaves: [11] });
-        const outcome = await quitCaptureBlockers({ run, apps: [dimmer, shade, unnamed], pollMs: 1, deadlineMs: 30 });
+        const outcome = await quitCaptureBlockers({
+            run,
+            apps: [dimmer, shade, unnamed],
+            pollMs: 1,
+            deadlineMs: 30,
+            isRunning: () => false,
+        });
 
         expect(outcome.gone.map((app) => app.name)).toEqual(["Dimmer"]);
         expect(outcome.stayed.map((app) => app.name)).toEqual(["Shade", "Unnamed"]);
@@ -3032,10 +3038,29 @@ describe("never-capture windows (capture-blockers)", () => {
     test("an app outside the allow list is never asked to quit", async () => {
         const { run, calls } = fakeRunner({ running: [dimmer, shade], leaves: [11, 12] });
         const plan = neverCapturePlan({ blockers: [dimmer, shade], action: "quit", quitApps: ["com.example.dimmer"] });
-        const outcome = await quitCaptureBlockers({ run, apps: plan.quit, pollMs: 1, deadlineMs: 30 });
+        const outcome = await quitCaptureBlockers({
+            run,
+            apps: plan.quit,
+            pollMs: 1,
+            deadlineMs: 30,
+            isRunning: () => false,
+        });
 
         expect(outcome).toEqual({ gone: [dimmer], stayed: [] });
         expect(calls.some((args) => args[0] === "quit-app" && args[2] === "12")).toBe(false);
+    });
+
+    test("an app whose never-capture window went but whose process still runs did not quit", async () => {
+        const { run } = fakeRunner({ running: [dimmer], leaves: [11] });
+        const outcome = await quitCaptureBlockers({
+            run,
+            apps: [dimmer],
+            pollMs: 1,
+            deadlineMs: 30,
+            isRunning: (pid) => pid === 11,
+        });
+
+        expect(outcome).toEqual({ gone: [], stayed: [dimmer] });
     });
 
     test("a quit never gives a read more time than the wait has left", async () => {
