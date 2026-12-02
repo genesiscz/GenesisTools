@@ -17,6 +17,7 @@ import {
     rmCallerFromRuntime,
 } from "@genesiscz/utils/rm";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 
 const log = logger.child({ component: "bazar:http" });
 const DAY_MS = 86_400_000;
@@ -92,6 +93,22 @@ function isSecretParam(name: string): boolean {
 }
 
 /** The URL with its user info and every credential-like query value replaced. A URL that does not parse stays. */
+/**
+ * The STATUS cell of the request inventory. A stored error starts with remote text (a refusal reason, a server
+ * message), so control characters are escaped before the cell reaches a terminal.
+ */
+export function requestStatusLabel(row: { sent: number; error: string | null; status: number | null }): string {
+    if (row.sent === 0) {
+        return "refused";
+    }
+
+    if (row.error) {
+        return escapeTerminalControls(row.error.split(":")[0] || "error");
+    }
+
+    return String(row.status);
+}
+
 export function redactUrl(url: string): string {
     if (!URL.canParse(url)) {
         return url;

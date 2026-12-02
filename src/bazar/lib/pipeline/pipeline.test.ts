@@ -21,6 +21,7 @@ import {
     recordingTransports,
     redactEntry,
     requestLogCutoff,
+    requestStatusLabel,
 } from "@app/bazar/lib/pipeline/request-log";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { fakeFetcher, testContext } from "@app/bazar/lib/pipeline/test-context";
@@ -314,6 +315,15 @@ describe("html-attr-json", () => {
         expect(out.coverage).toMatchObject({ complete: true, skipped: { attr_schema: 1, attr_json: 1 } });
     });
 
+    test("a tile link with a non-web scheme is dropped, not emitted", async () => {
+        const html = `<div class="box" data-row='{ "id": "a", "name": "n" }'><a href="javascript:alert(1)">x</a><img src="data:image/png;base64,AA"></div>`;
+        const out = await step.run([page(html)], ctx);
+
+        expect(out.data).toHaveLength(1);
+        expect(out.data[0]?.href).toBeNull();
+        expect(out.data[0]?.imageUrl).toBeNull();
+    });
+
     test("a page with no rows makes the read not complete", async () => {
         const out = await step.run([page(tile('{ "id": "a", "name": "n" }', "/a")), page("<html></html>")], ctx);
 
@@ -401,6 +411,15 @@ function fakeTransport(answer: (request: TransportRequest) => TransportResponse 
 }
 
 describe("request log", () => {
+    test("the status cell escapes control characters of a stored remote error", () => {
+        const label = requestStatusLabel({ sent: 1, error: "\u001b]0;pwned\u0007blocked: 403", status: null });
+
+        expect(label).not.toContain("\u001b");
+        expect(label).not.toContain("\u0007");
+        expect(requestStatusLabel({ sent: 0, error: null, status: null })).toBe("refused");
+        expect(requestStatusLabel({ sent: 1, error: null, status: 200 })).toBe("200");
+    });
+
     test("a 200, a 404 with its body and a timeout are each recorded in full", async () => {
         const recorder = memoryRequestRecorder();
         const plain = fakeTransport((request): TransportResponse | Error => {

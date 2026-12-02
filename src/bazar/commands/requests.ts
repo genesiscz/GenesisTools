@@ -1,5 +1,5 @@
 import { localTime, openReader, parseCount } from "@app/bazar/commands/shared";
-import { readRequestFile } from "@app/bazar/lib/pipeline/request-log";
+import { readRequestFile, requestStatusLabel } from "@app/bazar/lib/pipeline/request-log";
 import { requireDuration } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
@@ -92,15 +92,13 @@ export function registerRequestCommands(program: Command): void {
                     const table = createBoxTable(["ID", "AT", "RUN", "SOURCE", "VIA", "STATUS", "MS", "BYTES", "URL"]);
 
                     for (const r of rows) {
-                        const status =
-                            r.sent === 0 ? "refused" : r.error ? (r.error.split(":")[0] ?? "error") : String(r.status);
                         table.push([
                             String(r.id),
                             localTime(r.at),
                             r.run_id === null ? "-" : String(r.run_id),
                             r.source,
                             r.transport ?? "-",
-                            status,
+                            requestStatusLabel(r),
                             String(r.duration_ms),
                             String(r.response_bytes),
                             escapeTerminalControls(r.url.length > 90 ? `${r.url.slice(0, 87)}...` : r.url),

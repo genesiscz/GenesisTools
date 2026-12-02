@@ -106,7 +106,14 @@ function absolute(href: string | undefined, base: string): string | null {
     }
 
     const decoded = decodeEntities(href);
-    return URL.canParse(decoded, base) ? new URL(decoded, base).href : null;
+
+    if (!URL.canParse(decoded, base)) {
+        return null;
+    }
+
+    // Remote markup can carry javascript:, data: or file: links; only a web URL may reach a listing.
+    const url = new URL(decoded, base);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
 }
 
 /**
