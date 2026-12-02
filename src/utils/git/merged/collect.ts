@@ -4,7 +4,7 @@ import type { BaseSource, DetectedBase, OriginDriver, PrInfo, WorktreeInfo } fro
 import { logger } from "@genesiscz/utils/logger";
 import { shellQuote } from "@genesiscz/utils/shell/quote";
 import { createGit } from "../core";
-import { blobMap } from "../porcelain";
+import { modedBlobMap } from "../porcelain";
 import { contentVerdict, type How, historicBlobsOf, quickVerdict, type Verdict } from "./verdict";
 
 const SECONDS_PER_DAY = 86_400;
@@ -143,7 +143,7 @@ async function baseBlobsOf({
         return cached;
     }
 
-    const blobs = blobMap(await git.lsTree({ ref: baseRef }));
+    const blobs = modedBlobMap(await git.lsTree({ ref: baseRef }));
     ctx.baseBlobs.set(baseRef, blobs);
     return blobs;
 }
@@ -184,7 +184,7 @@ export async function collectRefReport(ctx: CollectContext, ref: string): Promis
         const livePaths = changes.filter((c) => c.status !== "D").map((c) => c.path);
         decision = contentVerdict({
             changes,
-            branchBlobs: blobMap(await git.lsTree({ ref: target })),
+            branchBlobs: modedBlobMap(await git.lsTree({ ref: target })),
             baseBlobs: await baseBlobsOf({ ctx, git, baseRef: base.ref }),
             historicBlobs: historicBlobsOf(
                 livePaths.length > 0

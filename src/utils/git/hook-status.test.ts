@@ -93,6 +93,26 @@ describe("hook status reads", () => {
         expect(staged.status.ok).toBe(true);
     });
 
+    it("a clean gitlink in the index refuses admission even with no .gitmodules", async () => {
+        const fixture = await TestRepo.create({ prefix: "narrow-gitlink-" });
+        const inner = await TestRepo.create({ prefix: "narrow-gitlink-inner-" });
+
+        try {
+            await fixture.commitMany({ files: { "a.txt": "a\n" }, message: "base" });
+            await inner.commitMany({ files: { "x.txt": "x\n" }, message: "inner" });
+            await fixture.git(["update-index", "--add", "--cacheinfo", `160000,${await inner.sha()},vendor/inner`]);
+            await fixture.git(["commit", "-qm", "embed"]);
+            const gitDir = worktreeGitDir(fixture.dir) ?? "";
+            const admitted = admitWorktree(fixture.dir, { head: await fixture.sha(), gitDir });
+
+            expect(admitted.admission?.admitted).toBe(false);
+            expect(admitted.admission?.refusal).toBe("gitlink");
+        } finally {
+            fixture.cleanup();
+            inner.cleanup();
+        }
+    });
+
     it("a failed git is ok: false, never an empty answer", async () => {
         const missing = join(repo.root, "no-such-folder");
         const sync = readHookStatus(missing);

@@ -625,7 +625,7 @@ describe("pure verdict", () => {
             { commit: "c2", oldMode: "0", newMode: "0", oldSha: "1111", newSha: "2222", status: "M", path: "a.txt" },
             { commit: "c2", oldMode: "0", newMode: "0", oldSha: "0", newSha: "3333", status: "A", path: "b.txt" },
         ]);
-        expect(blobs.get("a.txt")).toEqual(new Set(["1111", "2222"]));
+        expect(blobs.get("a.txt")).toEqual(new Set(["0 1111", "0 2222"]));
 
         const result = contentVerdict({
             changes: [
@@ -635,14 +635,35 @@ describe("pure verdict", () => {
                 { status: "D", path: "still.txt" },
             ],
             branchBlobs: new Map([
-                ["a.txt", "2222"],
-                ["b.txt", "9999"],
+                ["a.txt", "0 2222"],
+                ["b.txt", "0 9999"],
             ]),
-            baseBlobs: new Map([["still.txt", "abcd"]]),
+            baseBlobs: new Map([["still.txt", "0 abcd"]]),
             historicBlobs: blobs,
         });
         expect(result.verdict).toBe("UNMERGED");
         expect(result.unmerged.map((u) => u.path)).toEqual(["b.txt", "still.txt"]);
+    });
+
+    it("a branch whose only change is a mode flip is not merged: the same blob with +x is another version", () => {
+        const result = contentVerdict({
+            changes: [{ status: "M", path: "run.sh" }],
+            branchBlobs: new Map([["run.sh", "100755 aaaa"]]),
+            baseBlobs: new Map([["run.sh", "100644 aaaa"]]),
+            historicBlobs: historicBlobsOf([
+                {
+                    commit: "c1",
+                    oldMode: "100644",
+                    newMode: "100644",
+                    oldSha: "0",
+                    newSha: "aaaa",
+                    status: "M",
+                    path: "run.sh",
+                },
+            ]),
+        });
+        expect(result.verdict).not.toBe("MERGED");
+        expect(result.unmerged.map((u) => u.path)).toEqual(["run.sh"]);
     });
 });
 

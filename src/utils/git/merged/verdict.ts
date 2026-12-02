@@ -64,15 +64,15 @@ export function quickVerdict(facts: QuickFacts): VerdictResult | null {
 export interface ContentEvidence {
     /** Every path the branch changed since its merge-base with the base. */
     changes: NameStatusEntry[];
-    /** path → blob of the branch tip. */
+    /** path → "<mode> <blob>" of the branch tip (`modedBlobMap`). */
     branchBlobs: Map<string, string>;
-    /** path → blob of the base tip. */
+    /** path → "<mode> <blob>" of the base tip. */
     baseBlobs: Map<string, string>;
-    /** path → every blob the base's history gave that path between the merge-base and its tip. */
+    /** path → every "<mode> <blob>" the base's history gave that path between the merge-base and its tip. */
     historicBlobs: Map<string, Set<string>>;
 }
 
-/** Group `log --raw` changes into path → every blob that path was given. */
+/** Group `log --raw` changes into path → every "<mode> <blob>" that path was given; a mode flip is a new version. */
 export function historicBlobsOf(changes: RawChange[]): Map<string, Set<string>> {
     const seen = new Map<string, Set<string>>();
 
@@ -84,7 +84,7 @@ export function historicBlobsOf(changes: RawChange[]): Map<string, Set<string>> 
             seen.set(change.path, set);
         }
 
-        set.add(change.newSha);
+        set.add(`${change.newMode} ${change.newSha}`);
     }
 
     return seen;
