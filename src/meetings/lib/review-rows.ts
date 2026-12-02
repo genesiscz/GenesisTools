@@ -415,6 +415,7 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
             : new Map<string, number>();
     const presumed = term ? presumedOf(term, suggested) : undefined;
     const earlier = earlierAnswer(record, question);
+    const asked = question.proposed;
     const answer = (value: string) => ({ kind: "answer" as const, answer: value });
     const values = [...question.choices];
 
@@ -427,7 +428,7 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
         const role =
             earlier && value === earlier.answer
                 ? "earlier"
-                : suggested && lower === suggested.toLowerCase()
+                : suggested && lower === suggested.toLowerCase() && !(asked && lower !== asked.answer.toLowerCase())
                   ? "suggested"
                   : presumed && lower === presumed.term.toLowerCase()
                     ? "presumed"
@@ -451,8 +452,17 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
             action: answer(value),
             ...confidenceOf(confidence),
             ...(role === "earlier" && earlier ? { hint: `as at ${formatClock(earlier.atSec)}` } : {}),
+            // The asker proposed another answer: the voice model's pick is one candidate, named as such.
+            ...(asked && role === "candidate" && suggested && lower === suggested.toLowerCase()
+                ? { hint: "voice model" }
+                : {}),
         };
     });
+    const offered = asked && answers.find((choice) => choice.value.toLowerCase() === asked.answer.toLowerCase());
+
+    if (asked && offered) {
+        offered.role = "suggested";
+    }
 
     if (earlier && !values.includes(earlier.answer)) {
         answers.unshift({
@@ -464,8 +474,23 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
         });
     }
 
+    // The asker's proposal goes first, whatever the scores: a split ("A, then B") is no stored choice, so it is added.
+    const proposal: RowChoice[] =
+        asked && !offered
+            ? [
+                  {
+                      value: asked.answer,
+                      label: asked.from ? `${asked.answer} from "${asked.from}"` : asked.answer,
+                      role: "suggested",
+                      action: answer(asked.answer),
+                  },
+              ]
+            : [];
+    const rest = ordered(answers);
+
     return [
-        ...ordered(answers),
+        ...proposal,
+        ...(offered ? [offered, ...rest.filter((choice) => choice !== offered)] : rest),
         {
             value: NONE_OF_THESE,
             // A word question without a candidate has no "these": the same answer reads as what it does to the word.

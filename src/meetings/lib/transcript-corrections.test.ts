@@ -14,7 +14,7 @@ import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { prepareFindings } from "./add-findings";
-import { findingSchema } from "./findings";
+import { findingItems, findingSchema } from "./findings";
 import { lineSpeakerFacts } from "./look";
 import { answerQuestion } from "./question-answers";
 import { reviewRows } from "./review-rows";
@@ -1679,6 +1679,68 @@ describe("one speaker per line in every view", () => {
         const plain = fresh();
         answerQuestion(plain, "i2", { answer: "Ann Lee, then Jiri Roe", transcript: source, now: at });
         expect(plain.items[0]?.status).toBe("suggested");
+    });
+
+    test("a question's proposed split is the suggested choice first, and picking it splits the line at the given words", () => {
+        const source = [line("Voice", 5, "Yes, I agree. But we should wait for the review.")];
+        const range = item({
+            id: "i1",
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Voice",
+            fromSec: 5,
+            toSec: 5,
+            speaker: "Ann Lee",
+            confidence: 0.59,
+            rules: [MeetingRule.VoiceEmbedding],
+        });
+        const record = meetingRecordSchema.parse({
+            ...base,
+            items: [
+                range,
+                ...findingItems(
+                    [
+                        findingSchema.parse({
+                            kind: "question",
+                            from: 5,
+                            to: 5,
+                            question: "One line, two voices?",
+                            choices: ["Ann Lee", "Bob Roe"],
+                            proposed: { answer: "Ann Lee, then Bob Roe", from: "But we should" },
+                            decides: ["i1"],
+                        }),
+                    ],
+                    [range],
+                    at
+                ),
+            ],
+        });
+        const choices = reviewRows(record, { minPriority: 0, transcript: source }).rows.find(
+            (row) => row.kind === "question"
+        )!.choices;
+
+        expect(choices.slice(0, 3).map((choice) => [choice.label, choice.role, choice.hint])).toEqual([
+            ['Ann Lee, then Bob Roe from "But we should"', "suggested", undefined],
+            ["Ann Lee", "candidate", "voice model"],
+            ["Bob Roe", "candidate", undefined],
+        ]);
+        expect(choices[0]?.action).toEqual({ kind: "answer", answer: "Ann Lee, then Bob Roe" });
+
+        const question = record.items.find((one) => one.kind === "question")!;
+        answerQuestion(record, question.id, { answer: "Ann Lee, then Bob Roe", transcript: source, now: at });
+        expect(record.items[0]).toMatchObject({
+            status: "confirmed",
+            voices: ["Ann Lee", "Bob Roe"],
+            segments: [
+                { fromWord: 0, speaker: "Ann Lee" },
+                { fromWord: 3, speaker: "Bob Roe" },
+            ],
+        });
+        const entries = correctTranscript({ record, transcript: source, config, format: "json" }).entries;
+        expect(entries.map((entry) => [entry.speaker, entry.text])).toEqual([
+            ["Ann Lee", "Yes, I agree."],
+            ["Bob Roe", "But we should wait for the review."],
+        ]);
     });
 
     test("a merge of a merged person ends at one name, and an address names the person too", () => {

@@ -362,6 +362,12 @@ export const meetingItemSchema = z.discriminatedUnion("kind", [
         /** The words in question (about a term or text), as the transcript shows them; marked until answered. */
         heard: z.string().min(1).optional(),
         choices: z.array(z.string()).default([]),
+        /**
+         * The asker's own proposed answer (`items add`): a name, or people in order for a line with several voices
+         * ("Ann Lee, then Bob Roe"), then `from`: the words of the line where the second voice starts. The rows and
+         * `listen` show it first as the suggested choice; the voice model's pick is then a candidate.
+         */
+        proposed: z.object({ answer: z.string().min(1), from: z.string().min(1).optional() }).optional(),
         decides: z.array(itemIdSchema).default([]),
         answer: z.string().optional(),
         comment: z.string().optional(),

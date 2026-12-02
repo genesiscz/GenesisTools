@@ -309,6 +309,40 @@ function detachTargets(options: { question: QuestionItem; except?: readonly stri
 }
 
 /**
+ * Where the second voice of a question's proposed split starts on its line, as a word index: the first place the
+ * proposal's `from` words stand in the line, compared without case or punctuation. Undefined when the answer given is
+ * not the proposal, the line is not read, or the words are not on it (the split then falls on a sentence end).
+ */
+function proposedSplit(
+    record: MeetingRecord,
+    question: QuestionItem,
+    transcript: readonly TranscriptEntry[] | undefined
+): number | undefined {
+    const range = record.items.find(
+        (item): item is Extract<MeetingItem, { kind: "speaker-range" }> =>
+            item.kind === "speaker-range" && question.decides.includes(item.id)
+    );
+    const source = transcript?.find(
+        (line) => line.startSec === (range?.fromSec ?? question.fromSec) && (!range || line.speaker === range.label)
+    );
+    const fold = (text: string) =>
+        text
+            .toLowerCase()
+            .split(/\s+/u)
+            .map((word) => word.replace(/[^\p{L}\p{N}]+/gu, ""))
+            .filter(Boolean);
+    const words = source ? fold(source.text) : [];
+    const from = fold(question.proposed?.from ?? "");
+
+    if (from.length === 0) {
+        return undefined;
+    }
+
+    const at = words.findIndex((_, index) => from.every((word, offset) => words[index + offset] === word));
+    return at > 0 ? at : undefined;
+}
+
+/**
  * Writes an answer into the record: the question is confirmed, and each item it decides is confirmed with the answer
  * (a range's speaker, a term's spelling, a join's speaker) or rejected when the answer is "none of these". Returns
  * the confirmed term and join corrections for the ledger. Mutates `record`.
@@ -381,8 +415,18 @@ export function answerQuestion(
         );
     }
 
-    const segments = options.splitAtWords
-        ? [0, ...options.splitAtWords].map((fromWord, index) => ({ fromWord, speaker: voices![index]! }))
+    // The asker's proposed split, picked as it stands: the second voice starts at the words the proposal names.
+    const proposedAt =
+        !options.splitAtWords &&
+        !options.segments &&
+        voices?.length === 2 &&
+        question.proposed?.from &&
+        options.answer.trim().toLowerCase() === question.proposed.answer.trim().toLowerCase()
+            ? proposedSplit(record, question, options.transcript)
+            : undefined;
+    const splitAtWords = options.splitAtWords ?? (proposedAt === undefined ? undefined : [proposedAt]);
+    const segments = splitAtWords
+        ? [0, ...splitAtWords].map((fromWord, index) => ({ fromWord, speaker: voices![index]! }))
         : options.segments?.map((segment) => ({ ...segment, speaker: nameOf(segment.speaker) }));
     if (
         segments &&

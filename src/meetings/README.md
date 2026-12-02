@@ -583,6 +583,10 @@ hidden people). One person is the same email, or, when either side has no email,
 - **No stranger question on a settled line.** The voice's "does not sound like the seat's person" is not asked for a
   line at least 90 % on the microphone that the seat gives to the only person in the room, nor for a filler of three
   words or fewer (`strangerSettled`): the seat's own label stands there.
+- **A question can carry the asker's proposed answer.** A `question` finding of `items add` takes `"proposed": {
+  "answer": "Ann Lee, then Bob Roe", "from": "But we should" }` (a name alone works too). `rows`, the window and
+  `listen` show it first as the suggested choice; the voice model's pick is then a candidate with the hint "voice
+  model". Picking the proposal confirms the line with both voices, the second from the `from` words.
 - **One line, two voices, from the command line.** `listen <meeting> --item Q8 --answer "<A>, then <B>"
   --split-at-word <n>` confirms the line with both voices in order, the second from word `<n>` (the first word is 1;
   repeat the option for a third voice; the journal action carries it as `splitAtWords`, zero based). An answer names a

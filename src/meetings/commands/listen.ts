@@ -183,7 +183,11 @@ function choiceRows(options: {
     const { question, earlier } = options;
     const hintOf = (choice: string) => {
         const score = options.scores?.get(choice);
+        const asked = question.proposed;
         const hints = [
+            ...(asked && choice.toLowerCase() === asked.answer.toLowerCase()
+                ? [asked.from ? `suggested, from "${asked.from}"` : "suggested"]
+                : []),
             ...(score === undefined ? [] : [`${Math.round(score * 100)} %`]),
             ...(earlier && choice === earlier.answer ? [`as at ${formatClock(earlier.atSec)}`] : []),
         ];
@@ -307,9 +311,12 @@ async function ask(options: {
     const earlierNote = earlier
         ? `${pc.dim("↺")} ${pc.dim(`you answered these words at ${formatClock(earlier.atSec)}: `)}${pc.cyan(earlier.answer)}`
         : undefined;
-    const choices = earlier
-        ? [earlier.answer, ...question.choices.filter((choice) => choice !== earlier.answer)]
+    // The asker's own proposal (`items add`) is offered first, also when it is a split no stored choice holds.
+    const proposed = question.proposed?.answer;
+    const offered = proposed
+        ? [proposed, ...question.choices.filter((choice) => choice.toLowerCase() !== proposed.toLowerCase())]
         : question.choices;
+    const choices = earlier ? [earlier.answer, ...offered.filter((choice) => choice !== earlier.answer)] : offered;
 
     try {
         while (true) {

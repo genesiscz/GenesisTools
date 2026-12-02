@@ -95,6 +95,11 @@ export const savedFindingSchema = z.discriminatedUnion("kind", [
         question: text,
         heard: text.optional(),
         choices: z.array(text).default([]),
+        /**
+         * The answer you propose: a name, or people in order for one line with several voices ("Ann Lee, then Bob
+         * Roe") with `from`, the words of the line where the second voice starts. Shown first, as the suggested choice.
+         */
+        proposed: z.object({ answer: text, from: text.optional() }).optional(),
         /** Item ids (`i3`) or the refs of findings in the same batch. */
         decides: z.array(z.string().trim().min(1)).default([]),
         /**
@@ -277,6 +282,14 @@ function kindFields(finding: Finding, idOfRef: Map<string, string>): Record<stri
         question: finding.question,
         ...(finding.heard ? { heard: finding.heard } : {}),
         choices: finding.choices,
+        ...(finding.proposed
+            ? {
+                  proposed: {
+                      answer: finding.proposed.answer,
+                      ...(finding.proposed.from ? { from: finding.proposed.from } : {}),
+                  },
+              }
+            : {}),
         ...(finding.signature ? { signature: finding.signature } : {}),
         decides: finding.decides.map((id) => idOfRef.get(id) ?? id),
         ...(finding.priority === undefined ? {} : { priority: finding.priority }),
