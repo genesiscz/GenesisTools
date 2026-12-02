@@ -365,6 +365,13 @@ public struct RecordingBarView: View {
     private var notesBlock: some View {
         VStack(alignment: .leading, spacing: 6) { notes }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { notesHeight = $0 }
+            // The height describes notes on screen only: a block that left must not move the window later.
+            .onDisappear { notesHeight = 0 }
+    }
+
+    /// How far notes drawn above the first row push it down: the laid-out block and the head's spacing, or 0.
+    private func notesAbove(_ growth: RecordingBarGrowth, drawn: Bool) -> CGFloat {
+        growth == .up && drawn && notesHeight > 0 ? notesHeight + 6 : 0
     }
 
     @ViewBuilder private var notes: some View {
@@ -869,9 +876,12 @@ public struct RecordingBarView: View {
             if !drawerMounted {
                 let growth = motion.decideGrowth()
                 // Notes on screen move to the row's other side with the drawer; the window moves by their height (and
-                // the head's spacing) the other way, so the first row stays where it is.
-                if growth != motion.growth, hasNotes {
-                    motion.shift(growth == .up ? notesHeight + 6 : -(notesHeight + 6))
+                // the head's spacing) the other way, so the first row stays where it is. Both sides read the notes as
+                // last laid out: notes that expire in this update were still drawn above the row, and notes that
+                // arrive in it have no height yet, so they shift nothing until they are drawn.
+                if growth != motion.growth {
+                    let shift = notesAbove(growth, drawn: hasNotes) - notesAbove(motion.growth, drawn: true)
+                    if shift != 0 { motion.shift(shift) }
                 }
                 motion.growth = growth
             }
