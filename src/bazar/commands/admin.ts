@@ -12,7 +12,7 @@ import {
 import { bazarStorage, configValueAt, loadBazarConfig, setBazarConfigValue } from "@app/bazar/lib/config/load";
 import { readChanges, resolveWindow } from "@app/bazar/lib/engine/windows";
 import { notifyCandidates, notifyHistory } from "@app/bazar/lib/notify/candidates";
-import { planNotifications } from "@app/bazar/lib/notify/plan";
+import { candidateKeys, planNotifications } from "@app/bazar/lib/notify/plan";
 import { renderNotification } from "@app/bazar/lib/notify/render";
 import { createStepContext } from "@app/bazar/lib/pipeline/context";
 import {
@@ -170,12 +170,18 @@ export function registerAdminCommands(program: Command): void {
                 const events = changes.events;
                 const labels = Object.fromEntries(Object.values(SOURCES).map((s) => [s.id, s.label]));
                 const candidates = notifyCandidates(db.raw, { profile: ctx.id, events, sourceLabels: labels });
-                const history = notifyHistory(db.raw, { profile: ctx.id, now });
+                const { rules, throttle } = ctx.profileConfig.notify;
+                const history = notifyHistory(db.raw, {
+                    profile: ctx.id,
+                    now,
+                    keys: candidateKeys({ profile: ctx.id, events: candidates, rules }),
+                    recentMinutes: throttle.perListingCooldownMinutes,
+                });
                 const plan = planNotifications({
                     profile: ctx.id,
                     events: candidates,
-                    rules: ctx.profileConfig.notify.rules,
-                    throttle: ctx.profileConfig.notify.throttle,
+                    rules,
+                    throttle,
                     sentToday: history.sentToday,
                     history: history.history,
                     now,

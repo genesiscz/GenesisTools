@@ -99,6 +99,20 @@ export interface ConfirmStats {
  * gone writes removed or delisted; alive returns the listing to active and applies the observed fields; unknown
  * changes nothing. A probe that throws changes nothing.
  */
+/** Two passes of one source in one run, as one entry: the counts add up, the first error stays. */
+export function mergeConfirmStats(a: ConfirmStats, b: ConfirmStats): ConfirmStats {
+    return {
+        source: a.source,
+        asked: a.asked + b.asked,
+        gone: a.gone + b.gone,
+        alive: a.alive + b.alive,
+        unknown: a.unknown + b.unknown,
+        events: a.events + b.events,
+        error: a.error ?? b.error,
+        refreshedIds: [...a.refreshedIds, ...b.refreshedIds],
+    };
+}
+
 export async function confirmMissing(
     input: {
         sql: Sql;
@@ -110,6 +124,8 @@ export async function confirmMissing(
         targets: readonly string[];
         options: unknown;
         controlId: string | null;
+        /** `missing`: only missing listings; `active`: only a bulkProbe source's active fill; absent: both. */
+        phase?: "missing" | "active";
     },
     ctx: StepContext
 ): Promise<ConfirmStats> {
@@ -126,20 +142,23 @@ export async function confirmMissing(
     };
     const budget = Math.max(0, input.budget);
     const targetMarks = input.targets.map(() => "?").join(", ") || "''";
-    const missing = sql
-        .query<{ source_id: string }, SQLQueryBindings[]>(
-            `SELECT l.source_id FROM listings l
+    const missing: string[] =
+        input.phase === "active"
+            ? []
+            : sql
+                  .query<{ source_id: string }, SQLQueryBindings[]>(
+                      `SELECT l.source_id FROM listings l
              LEFT JOIN listing_class lc ON lc.listing_id = l.id AND lc.profile = ?
              WHERE l.source = ? AND l.state = 'missing'
              ORDER BY (lc.class IN (${targetMarks})) DESC, l.last_probed_at IS NOT NULL, l.last_probed_at ASC,
                 l.missing_since_run ASC, l.id ASC
              LIMIT ?`
-        )
-        .all(input.profile, source.id, ...input.targets, budget)
-        .map((r) => r.source_id);
+                  )
+                  .all(input.profile, source.id, ...input.targets, budget)
+                  .map((r) => r.source_id);
     const ids = new Set(missing);
 
-    if (source.facts.bulkProbe && input.targets.length > 0 && ids.size < budget) {
+    if (input.phase !== "missing" && source.facts.bulkProbe && input.targets.length > 0 && ids.size < budget) {
         const active = sql
             .query<{ source_id: string }, SQLQueryBindings[]>(
                 `SELECT l.source_id FROM listings l
