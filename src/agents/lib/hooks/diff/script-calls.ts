@@ -91,6 +91,11 @@ export async function scriptCallIdNotice({
         return null;
     }
 
+    // An ordinary tool call with code mode off can neither stamp nor warn: skip the shared lock and the stamp read.
+    if (toolUseId.startsWith(ids.rowPrefix) && !toolUseId.startsWith(ids.prefix) && !ids.codeModeOn(vars)) {
+        return null;
+    }
+
     try {
         return await withFileLock(
             `${stampPath}.lock`,
