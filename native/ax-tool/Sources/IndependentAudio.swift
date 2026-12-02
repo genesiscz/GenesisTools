@@ -116,6 +116,8 @@ private final class SystemAudioTap {
             try check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device), "Could not create the audio input")
             let bytesPerFrame = asbd.mBytesPerFrame
             let delivery = DispatchQueue(label: "ax-tool.audio-session.tap")
+            // The tap's thread cannot wait for the writer: at most 10 s of sound waits for it, then the recording fails.
+            let backlog = AudioBacklog(sampleRate: format.sampleRate)
             try check(AudioDeviceCreateIOProcIDWithBlock(&proc, device, delivery) { _, input, time, _, _ in
                 let count = Int(input.pointee.mBuffers.mDataByteSize / bytesPerFrame)
                 guard count > 0 else { return }
@@ -132,7 +134,17 @@ private final class SystemAudioTap {
                     audio.failed?("Could not copy a system audio buffer.")
                     return
                 }
-                audio.queue.async { audio.append(buffer, source: .system) }
+                switch backlog.add(count) {
+                case .queue:
+                    audio.queue.async {
+                        audio.append(buffer, source: .system)
+                        backlog.written(count)
+                    }
+                case .overflow(let reason):
+                    audio.failed?(reason)
+                case .drop:
+                    return
+                }
             }, "Could not connect the system audio writer")
             try check(AudioDeviceStart(device, proc), "Could not start System Audio Recording")
         } catch {

@@ -6,6 +6,21 @@ import XCTest
 @testable import ax_tool
 
 final class AudioSessionTests: XCTestCase {
+    func testAStalledWriterFailsTheRecordingOnceInsteadOfHoldingEverySystemBuffer() {
+        let backlog = AudioBacklog(sampleRate: 48_000, limitSeconds: 1)
+        XCTAssertEqual(backlog.add(24_000), .queue)
+        XCTAssertEqual(backlog.add(24_000), .queue)
+        guard case .overflow(let reason) = backlog.add(480) else { return XCTFail("the second past the limit fails") }
+        XCTAssertTrue(reason.contains("1 s behind"), reason)
+        XCTAssertEqual(backlog.add(480), .drop, "the failure is reported once")
+
+        let draining = AudioBacklog(sampleRate: 48_000, limitSeconds: 1)
+        for _ in 0..<10 {
+            XCTAssertEqual(draining.add(24_000), .queue)
+            draining.written(24_000)
+        }
+    }
+
     private func closedRows(_ lines: [Data]) throws -> [[String: Any]] {
         try lines.map { line in
             XCTAssertEqual(line.last, 0x0a)
