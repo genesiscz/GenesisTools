@@ -18,7 +18,10 @@ const program = new Command();
 program
     .name("task")
     .description("PTY-aware command wrapper with ordered log capture for agents")
-    .option("--session <name>", "Session name (fuzzy-matched)")
+    .option(
+        "--session <name>",
+        "Session name (exact, or the one name that contains it; stop and clean take the exact name)"
+    )
     .option("-v, --verbose", "Verbose logging");
 
 registerRunCommand(program);

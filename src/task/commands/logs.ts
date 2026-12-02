@@ -8,7 +8,7 @@ export function registerLogsCommand(program: Command): void {
     program
         .command("logs")
         .description("Read session log content (snapshot or live with --follow)")
-        .option("--session <name>", "Session name (fuzzy-matched; inherits global if unset)")
+        .option("--session <name>", "Session name (exact, or the one name that contains it; inherits global if unset)")
         .option("-H, --head <count>", "Show first N lines")
         .option("-t, --tail <count>", "Show last N lines")
         .option("--all", "Dump every line — overrides --head/--tail")

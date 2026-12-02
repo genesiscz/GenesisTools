@@ -8,7 +8,7 @@ export function registerCleanCommand(program: Command): void {
     program
         .command("clean")
         .description("Remove session log files (--session <name> for one, --all for all)")
-        .option("--session <name>", "Remove a single session by name (fuzzy-matched)")
+        .option("--session <name>", "Remove a single session by its exact name")
         .option("--all", "Remove all sessions")
         .action(async (opts: { all?: boolean; session?: string }) => {
             const globalOpts = program.opts<{ session?: string }>();
@@ -69,7 +69,13 @@ export function registerCleanCommand(program: Command): void {
 
                 session = picked;
             } else {
-                session = await store.resolveSession(session);
+                try {
+                    session = (await store.resolveNamedSession(session, { exactOnly: true })).session;
+                } catch (err) {
+                    out.printlnErr(`error: ${err instanceof Error ? err.message : String(err)}`);
+                    await out.flush();
+                    process.exit(1);
+                }
             }
 
             await store.deleteSession(session);

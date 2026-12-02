@@ -1,7 +1,7 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { loadTaskToolConfig, saveTaskToolConfig } from "@app/task/lib/config";
 import { pollSessionExit } from "@app/task/lib/detached-run";
 import { jsonlPath, sessionFilePaths } from "@app/task/lib/paths";
@@ -426,5 +426,68 @@ describe("saveTaskToolConfig", () => {
         await expect(saveTaskToolConfig({ gcOnRunStart: false }, path)).rejects.toThrow(/left untouched/);
         expect(readFileSync(path, "utf8")).toBe(torn);
         expect(loadTaskToolConfig(path)).toEqual({ sessionRetentionDays: 30, gcOnRunStart: false });
+    });
+});
+
+// The config test above leaves a torn config.json in the shared test home; setting the recent session needs a valid one.
+function resetTaskConfig(): void {
+    const path = new Storage("task").getConfigPath();
+
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "{}");
+}
+
+async function seedSessions(names: string[]): Promise<TaskSessionStore> {
+    const store = new TaskSessionStore();
+    await store.getSessionsDir();
+
+    for (const name of names) {
+        writeFileSync(jsonlPath(name), '{"type":"meta"}\n');
+    }
+
+    return store;
+}
+
+describe("TaskSessionStore.resolveNamedSession", () => {
+    beforeEach(resetTaskConfig);
+
+    it("takes the exact name, and a unique prefix with exact false", async () => {
+        const store = await seedSessions(["zq1-admin-test", "zq1-poc-test"]);
+
+        expect(await store.resolveNamedSession("zq1-admin-test")).toEqual({
+            session: "zq1-admin-test",
+            asked: "zq1-admin-test",
+            exact: true,
+        });
+        expect(await store.resolveNamedSession("zq1-admin")).toEqual({
+            session: "zq1-admin-test",
+            asked: "zq1-admin",
+            exact: false,
+        });
+    });
+
+    it("refuses a name that only holds the letters in order, and lists the sessions", async () => {
+        const store = await seedSessions(["zq2-admin-test"]);
+
+        await expect(store.resolveNamedSession("zq2-adm-tst")).rejects.toThrow(
+            /Session "zq2-adm-tst" not found\. Available:.*zq2-admin-test/
+        );
+    });
+
+    it("refuses two candidates, lists at most five, and counts the rest", async () => {
+        const store = await seedSessions(["zq3-a", "zq3-b", "zq3-c", "zq3-d", "zq3-e", "zq3-f", "zq3-g"]);
+
+        await expect(store.resolveNamedSession("zq3")).rejects.toThrow(
+            "7 sessions contain it and none is named exactly that: zq3-a, zq3-b, zq3-c, zq3-d, zq3-e (and 2 more)"
+        );
+    });
+
+    it("takes only the exact name with exactOnly, and names the one session a prefix would have found", async () => {
+        const store = await seedSessions(["zq4-lint"]);
+
+        expect((await store.resolveNamedSession("zq4-lint", { exactOnly: true })).session).toBe("zq4-lint");
+        await expect(store.resolveNamedSession("zq4-lin", { exactOnly: true })).rejects.toThrow(
+            /takes the exact name, and "zq4-lint" is the only name that contains it/
+        );
     });
 });

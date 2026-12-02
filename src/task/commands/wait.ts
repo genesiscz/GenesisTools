@@ -9,7 +9,7 @@ export function registerWaitCommand(program: Command): void {
     program
         .command("wait")
         .description("Block until session exits or PATTERN appears in stream")
-        .option("--session <name>", "Session name (fuzzy-matched)")
+        .option("--session <name>", "Session name (exact, or the one name that contains it)")
         .option("--exit-on-match <pat>", "Exit when PATTERN matches (regex); else wait for session exit")
         .option("--timeout <seconds>", "Deadline before non-zero exit")
         .option("--print-tail <n>", "Print last N lines before exiting", "0")

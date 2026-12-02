@@ -10,7 +10,7 @@ export function registerTailCommand(program: Command): void {
     program
         .command("tail")
         .description("Follow session logs live (same as logs --follow)")
-        .option("--session <name>", "Session name (fuzzy-matched; inherits global if unset)")
+        .option("--session <name>", "Session name (exact, or the one name that contains it; inherits global if unset)")
         .option("-H, --head <count>", "Show first N existing lines before follow")
         .option("-t, --tail <count>", "Show last N existing lines before follow")
         .option("--all", "Show all existing lines before follow — overrides --head/--tail")

@@ -183,7 +183,7 @@ nothing. `--json` prints a JSON array to stdout instead, one object per session 
 
 | Flag | Meaning |
 |---|---|
-| `--session <name>` | Stop one session (fuzzy-matched like `get`, `logs` and `tail`) |
+| `--session <name>` | Stop one session. The name must be exact (see [Session resolution](#session-resolution)) |
 | `--port <n>` | Stop the running session whose process tree holds a TCP listener on that port |
 | `--all` | Stop every running session |
 | `--timeout <seconds>` | Grace period before SIGKILL (default 5) |
@@ -225,8 +225,8 @@ finished, or no pid recorded (then the session is only marked stopped).
 - `clean` does not stop a running session. Run `stop` first.
 - It removes `.jsonl`, `.ui.jsonl`, `.log`, `.err.log` and `.meta.json`. It leaves `.worker.log` (see
   [An agent or a script](#an-agent-or-a-script)).
-- `--session` is fuzzy-matched like `stop` (see [Session resolution](#session-resolution)), so copy the exact name
-  from `tools task sessions` first. A name that matches nothing exits 1.
+- `--session` takes the exact name, like `stop` (see [Session resolution](#session-resolution)). A name that is not
+  exact exits 1 and deletes nothing. Copy the name from `tools task sessions`.
 
 ### config
 
@@ -265,8 +265,9 @@ tools task dashboard serve status              # pid, port, uptime, launchd stat
 | `dashboard serve uninstall` | Remove that launchd agent |
 
 - `dashboard open` takes `--session <name>`, `--port <n>` (default 7243) and `--no-qr`. With `--session`, it
-  fuzzy-matches the name first, opens `?source=task&session=<name>`, and prints that URL on stdout. A name that
-  does not resolve exits 1 instead of opening another session.
+  resolves the name like `get` does (see [Session resolution](#session-resolution)), opens
+  `?source=task&session=<name>`, and prints that URL on stdout. A name that does not resolve exits 1 instead of
+  opening another session.
 - `serve up`, `serve restart` and `serve install` take `-p, --port <n>` and `--force` (kill a process that holds the
   port). `up` and `restart` also take `--no-open` and `-i, --interactive`. `serve` takes `-i, --interactive` to force
   its menu.
@@ -391,17 +392,18 @@ leaves out a session whose name breaks that rule (`.tmp`, `build.`, `a b`).
 
 ### Session resolution
 
-`get`, `logs`, `tail` and `wait` find a session this way. `stop`, `clean` and `dashboard open` use step 1 only.
-Without `--session`, `stop` and `clean` show a picker in a terminal and exit 1 outside one, and `dashboard open`
-opens the viewer with no session selected.
+`get`, `logs`, `tail` and `wait` find a session this way. `dashboard open` uses step 1 only. `stop` and `clean` take
+only the exact name of step 1. Without `--session`, `stop` and `clean` show a picker in a terminal and exit 1 outside
+one, and `dashboard open` opens the viewer with no session selected.
 
-1. With `--session <name>`: the exact name, else the closest fuzzy match among all sessions (`metro` finds
-   `metro-2026-05-26_14-30-22`). With no match, the command exits 1 and lists the names.
-
-   The match is case-insensitive. It tries an exact name, then a prefix, then a substring, then any name that holds
-   the letters in order (`lnt` finds `lint`). When two names score the same, the first one in the directory listing
-   wins, not the newest. `stop --session` and `clean --session` match the same way, so `clean --session lnt`
-   deletes `lint`. Copy the exact name from `tools task sessions` before you stop or clean.
+1. With `--session <name>`: the exact name. If no session has exactly that name, the one session whose name contains
+   it (ignoring case), and stderr says so: `(resolved "metro" to "metro-2026-05-26_14-30-22": no session has exactly
+   that name)`.
+   - Two or more sessions contain the name: the command exits 1 and lists at most five of them.
+   - No session contains it: the command exits 1 and lists the names. Letters that only appear in order do not
+     match (`lnt` does not find `lint`).
+   - `stop --session` and `clean --session` accept the exact name only. A name that is not exact exits 1, names the
+     one session that contains it, and changes nothing.
 2. Without `--session`: the last session you ran or named, if it is still running; else the only running session;
    else exit 1 with `No active sessions` or `Multiple active sessions` (and a `get` command for each). The tool
    prints `(auto-resolved session: <name>)` to stderr.
@@ -509,7 +511,7 @@ as `2>&1 | tee own.log` still works on `run`.
 | Command | Exit code |
 |---|---|
 | `run` | The command's code. 1 when it is missing, cannot start, or has no `--session` outside a terminal |
-| `get`, `logs`, `tail` | 0. 1 when no session resolves, or on an invalid flag value (see below) |
+| `get`, `logs`, `tail` | 0. 1 when no session resolves or the name fits several, or on an invalid flag value (see below) |
 | `tail --propagate-exit` | The session's exit code (143 or 137 after `stop`) |
 | `tail --exit-on-match` | 0 on a match, 1 when the session ends first |
 | `wait` | 0 on a match or an exit, the command's code with `--propagate-exit`, 124 on timeout |
@@ -530,8 +532,10 @@ as `2>&1 | tee own.log` still works on `run`.
 - **`error: --session required in non-interactive mode.`** Pass `--session <name>` to `run`.
 - **`No active sessions` or `Multiple active sessions`.** Pass `--session`. Auto-resolution sees only running
   sessions that started less than one hour ago.
-- **`--session metro` reads the wrong session.** No session is named exactly `metro`, so the fuzzy match picked
-  another one. `tools task sessions` lists the exact names.
+- **`(resolved "metro" to "...": no session has exactly that name)`.** No session is named exactly `metro`, and one
+  session contains the name, so the command used it. Check that it is the session you meant. `tools task sessions`
+  lists the exact names.
+- **`Session "metro" not found: 3 sessions contain it`.** Pass one of the listed names.
 - **`wait --exit-on-match` returns at once.** A line from an earlier run of the same session matched (append mode).
   Clear the old lines with the `--clear-older-than-seq` command the banner printed, or use a new name.
 - **`wait --exit-on-match` never returns.** The session ended without a match. Add `--timeout`, or use

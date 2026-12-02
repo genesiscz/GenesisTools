@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { formatSessionCandidates, matchSessionName } from "@app/task/lib/match-session-name";
 import {
     getTaskSessionsDir,
     jsonlPath,
@@ -18,7 +19,7 @@ import type {
 } from "@app/task/types";
 import { suggestCommand } from "@genesiscz/utils/cli/executor";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { fuzzyResolveSession } from "@genesiscz/utils/log-session/fuzzy-resolver";
+import { formatSessionNotFound } from "@genesiscz/utils/log-session/fuzzy-resolver";
 import { filterLineRecords, readJsonlFile } from "@genesiscz/utils/log-session/jsonl-reader";
 import type { JsonlExitRecord, JsonlLineRecord, JsonlMetaRecord } from "@genesiscz/utils/log-session/types";
 import { logger } from "@genesiscz/utils/logger";
@@ -26,6 +27,18 @@ import { classifyPid, processStartMs, readProcessCommand, START_MS_TOLERANCE } f
 import { atomicWriteFileSync, Storage } from "@genesiscz/utils/storage/storage";
 
 export type { ResolvedRunSession } from "@app/task/types";
+
+export interface NamedSessionResolution {
+    session: string;
+    asked: string;
+    /** False when no session has exactly the asked name and one session that contains it was taken. */
+    exact: boolean;
+}
+
+export interface ResolveNamedSessionOptions {
+    /** Only a session with exactly this name counts: for commands that stop or delete one. */
+    exactOnly?: boolean;
+}
 
 const TOOL_NAME = "tools task";
 export const ACTIVE_THRESHOLD_MS = 60 * 60 * 1000;
@@ -471,18 +484,50 @@ export class TaskSessionStore {
         return active;
     }
 
-    async resolveSession(sessionFlag?: string): Promise<string> {
+    /**
+     * Finds the session a `--session` value names: the exact name, else the one session whose name
+     * contains it. With none or several candidates it throws, so a name that never started cannot
+     * answer with another run's session.
+     */
+    async resolveNamedSession(asked: string, opts: ResolveNamedSessionOptions = {}): Promise<NamedSessionResolution> {
         const names = await this.listSessionNames();
+        const match = matchSessionName(asked, names);
 
-        if (sessionFlag) {
-            const resolved = fuzzyResolveSession(sessionFlag, names, {
-                toolHint: TOOL_NAME,
-                startHint: `${TOOL_NAME} run --session ${sessionFlag} -- <cmd>`,
-            });
-            await this.setRecentSession(resolved);
-            return resolved;
+        if (match.kind === "exact" || (match.kind === "unique" && !opts.exactOnly)) {
+            await this.setRecentSession(match.name);
+            return { session: match.name, asked, exact: match.kind === "exact" };
         }
 
+        const tip = `${TOOL_NAME} sessions lists the exact names`;
+
+        if (match.kind === "unique") {
+            throw new Error(
+                `Session "${asked}" not found: this command takes the exact name, and "${match.name}" is the only name that contains it.\nTip: ${tip}`
+            );
+        }
+
+        if (match.kind === "ambiguous") {
+            const how = opts.exactOnly ? "this command takes the exact name" : "none is named exactly that";
+
+            throw new Error(
+                `Session "${asked}" not found: ${match.names.length} sessions contain it and ${how}: ${formatSessionCandidates(match.names)}\nTip: ${tip}`
+            );
+        }
+
+        throw new Error(
+            formatSessionNotFound(asked, names, {
+                toolHint: TOOL_NAME,
+                startHint: `${TOOL_NAME} run --session ${asked} -- <cmd>`,
+            })
+        );
+    }
+
+    async resolveSession(sessionFlag?: string): Promise<string> {
+        if (sessionFlag) {
+            return (await this.resolveNamedSession(sessionFlag)).session;
+        }
+
+        const names = await this.listSessionNames();
         const config = await this.loadConfig();
         if (config.recentSession && names.includes(config.recentSession)) {
             const meta = await this.reconcileSessionState(config.recentSession);

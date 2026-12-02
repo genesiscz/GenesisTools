@@ -5,6 +5,14 @@ export interface FuzzyResolveOptions {
     startHint?: string;
 }
 
+export function formatSessionNotFound(query: string, candidates: string[], opts?: FuzzyResolveOptions): string {
+    const available = candidates.length > 0 ? candidates.join(", ") : "(none)";
+    const toolHint = opts?.toolHint ?? "tools";
+    const startHint = opts?.startHint ?? `${toolHint} run --session <name>`;
+
+    return `Session "${query}" not found. Available: ${available}\nTip: ${startHint}`;
+}
+
 export function fuzzyResolveSession(query: string, candidates: string[], opts?: FuzzyResolveOptions): string {
     if (candidates.includes(query)) {
         return query;
@@ -15,9 +23,5 @@ export function fuzzyResolveSession(query: string, candidates: string[], opts?: 
         return match;
     }
 
-    const available = candidates.length > 0 ? candidates.join(", ") : "(none)";
-    const toolHint = opts?.toolHint ?? "tools";
-    const startHint = opts?.startHint ?? `${toolHint} run --session <name>`;
-
-    throw new Error(`Session "${query}" not found. Available: ${available}\nTip: ${startHint}`);
+    throw new Error(formatSessionNotFound(query, candidates, opts));
 }

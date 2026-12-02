@@ -8,7 +8,7 @@ export function registerGetCommand(program: Command): void {
     program
         .command("get")
         .description("Show session info panel (state, files, flags cheat sheet)")
-        .option("--session <name>", "Session name (fuzzy-matched; inherits global if unset)")
+        .option("--session <name>", "Session name (exact, or the one name that contains it; inherits global if unset)")
         .option("--clear-older-than-seq <n>", "Remove log lines with seq <= N before showing info")
         .action(async (opts: { session?: string; clearOlderThanSeq?: string }) => {
             const globalOpts = program.opts<{ session?: string }>();

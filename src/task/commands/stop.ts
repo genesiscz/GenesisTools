@@ -96,7 +96,7 @@ export function registerStopCommand(program: Command): void {
     program
         .command("stop")
         .description("SIGTERM (then SIGKILL after grace) a session's whole process tree, recorded as stopped")
-        .option("--session <name>", "Session name (fuzzy-matched)")
+        .option("--session <name>", "Session name (the exact name)")
         .option("--all", "Stop every currently running session")
         .option("--port <n>", "Stop the session that owns this TCP listener")
         .option("--timeout <seconds>", "Grace period before SIGKILL", String(DEFAULT_TIMEOUT_SECONDS))
@@ -196,7 +196,13 @@ export function registerStopCommand(program: Command): void {
 
                 session = picked;
             } else {
-                session = await store.resolveSession(session);
+                try {
+                    session = (await store.resolveNamedSession(session, { exactOnly: true })).session;
+                } catch (err) {
+                    out.printlnErr(`error: ${err instanceof Error ? err.message : String(err)}`);
+                    await out.flush();
+                    process.exit(1);
+                }
             }
 
             process.exitCode = (await runStop(session, timeoutSeconds)) ? 0 : 1;
