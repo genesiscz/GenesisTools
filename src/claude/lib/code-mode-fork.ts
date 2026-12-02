@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { loadPins, recordPin } from "@genesiscz/utils/agent-sessions/pins";
 import {
@@ -162,19 +162,6 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
             ? recovery
             : null;
     const sessionId = basename(sessionPath, ".jsonl");
-    const processes = claudeSessionHolderProcesses(sessionId);
-    const holders = processes.map((entry) => entry.pid);
-
-    if (holders.length > 0) {
-        return {
-            kind: "busy",
-            sessionId,
-            holders,
-            holderStarts: Object.fromEntries(processes.map((entry) => [entry.pid, entry.startSec * 1000])),
-            reason: `Session ${sessionId} is open in Claude Code (pid ${holders.join(", ")}). Exit it first.`,
-        };
-    }
-
     if (claudeCodeModePin(sessionPath) === true && (!saved || saved.complete === true)) {
         return {
             kind: "refused",
@@ -202,6 +189,20 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
 
     if (!title) {
         return { kind: "refused", reason: `Session ${sessionId} has no title. Pass --title <title>.` };
+    }
+
+    // Only a session that can be forked is worth stopping: every read-only refusal above comes first.
+    const processes = claudeSessionHolderProcesses(sessionId);
+    const holders = processes.map((entry) => entry.pid);
+
+    if (holders.length > 0) {
+        return {
+            kind: "busy",
+            sessionId,
+            holders,
+            holderStarts: Object.fromEntries(processes.map((entry) => [entry.pid, entry.startSec * 1000])),
+            reason: `Session ${sessionId} is open in Claude Code (pid ${holders.join(", ")}). Exit it first.`,
+        };
     }
 
     const backupId =
@@ -252,8 +253,8 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
         appendClaudeCodeModePin(sessionPath, sessionId);
     }
 
-    if (options.title && options.title !== ownTitle) {
-        appendClaudeTitle({ path: sessionPath, sessionId, title: options.title });
+    if (title !== ownTitle) {
+        appendClaudeTitle({ path: sessionPath, sessionId, title });
     }
 
     atomicWriteFileSync(statePath, SafeJSON.stringify({ plan, complete: true }), { mode: 0o600 });
@@ -313,8 +314,12 @@ export async function stopClaudeProcesses(
     const admitted = expectedStarts
         ? pids.filter((pid) => expectedStarts[pid] !== undefined && readProcess(pid)?.startMs === expectedStarts[pid])
         : pids;
-    const members = [...new Set(admitted.flatMap(launchChain))];
-    const starts = new Map(members.map((pid) => [pid, readProcess(pid)?.startMs]));
+    const chains = admitted.map((pid) => ({ pid, chain: launchChain(pid) }));
+    // A holder that ended while its launchers were looked up may have passed its pid on: it goes, with them.
+    const confirmed = chains.filter(({ pid }) => !expectedStarts || readProcess(pid)?.startMs === expectedStarts[pid]);
+    const members = [...new Set(confirmed.flatMap(({ chain }) => chain))];
+    // A holder keeps the start time that admitted it, so the guard never compares a reused pid with its own snapshot.
+    const starts = new Map(members.map((pid) => [pid, expectedStarts?.[pid] ?? readProcess(pid)?.startMs]));
     // The command each member runs as this stop begins. The SIGKILL comes up to termMs later, and a pid that ended and
     // went to another process meanwhile must not get it.
     const commands = new Map(members.map((pid) => [pid, readProcessCommand(pid)]));
@@ -439,17 +444,24 @@ export async function checkSessionIntoCodeMode(options: {
 
     const title = customTitle ?? lastClaudeAiTitleIn(found);
     let copy: { id: string; path: string } | null = null;
-    for (const name of readdirSync(dirname(found))) {
-        if (!name.endsWith(".jsonl")) {
-            continue;
-        }
-        const candidateId = name.slice(0, -6);
-        const path = join(dirname(found), name);
-        if ((await codeModeCopySourceOf(path, candidateId)) === id) {
-            copy = { id: candidateId, path };
-            break;
-        }
+    const statePath = `${found}.codemode-fork.json`;
+    const state: unknown = existsSync(statePath)
+        ? SafeJSON.parse(readFileSync(statePath, "utf8"), { strict: true })
+        : null;
+    const backupId =
+        isJsonObject(state) &&
+        isJsonObject(state.plan) &&
+        typeof state.plan.backupId === "string" &&
+        /^[a-f0-9-]{36}$/.test(state.plan.backupId)
+            ? state.plan.backupId
+            : null;
+    const backupPath = backupId ? join(dirname(found), `${backupId}.jsonl`) : null;
+
+    // The saved plan names the one copy `codeModeCopySourceOf` accepts: read it, not every transcript of the project.
+    if (backupId && backupPath && existsSync(backupPath) && (await codeModeCopySourceOf(backupPath, backupId)) === id) {
+        copy = { id: backupId, path: backupPath };
     }
+
     copy ??= title ? await findCopy(id, title, suffix) : null;
 
     if (!copy) {

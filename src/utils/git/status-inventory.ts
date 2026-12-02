@@ -1,7 +1,7 @@
-import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { WatchChange, WatchedRoot, WatchLoss } from "../fs/watch-driver/types";
-import { HOOK_GIT_TIMEOUT_MS, readHookStatusAsync, readStreamCapped } from "./hook-status";
+import { HOOK_GIT_TIMEOUT_MS, readHookStatusAsync, readSmallFile, readStreamCapped } from "./hook-status";
 import type { StatusEntry, StatusEntryKind } from "./porcelain";
 
 export const RESEED_REASONS = [
@@ -52,6 +52,8 @@ export interface InventoryCounters {
 
 const IGNORE_FILES = new Set([".gitignore", ".gitattributes", ".gitmodules"]);
 const BOUNDARY_LOG = 64;
+/** The most raw watcher changes the boundary log keeps in all; one batch past it is kept as a lost interval. */
+const MAX_RETAINED_CHANGES = 20_000;
 /** The largest `git ls-files -z` listing the inventory keeps in memory. */
 const MAX_LS_FILES_BYTES = 64_000_000;
 
@@ -95,15 +97,26 @@ function statStamp(path: string): string {
     return stat ? `${stat.ino}:${stat.size}:${stat.mtimeMs}` : "-";
 }
 
+/** The folder Git shares between worktrees: a linked worktree names it in `commondir`; any other admin folder is its own. */
+function commonDirOf(gitDir: string): string {
+    try {
+        const common = (readSmallFile(join(gitDir, "commondir")) ?? "").trim();
+        return common ? resolve(gitDir, common) : gitDir;
+    } catch {
+        // No commondir file: an ordinary admin folder is its own common folder.
+        return gitDir;
+    }
+}
+
 /**
  * Index stat, `logs/HEAD` stat and the text of `HEAD`, read without a Git process. `info/exclude` is in the stamp too:
- * it lives in the admin folder, which no driver reports.
+ * it lives in the common folder of a linked worktree (Git reads no private copy), which no driver reports.
  */
 export function gitStateStamp(gitDir: string): string {
     let head = "-";
 
     try {
-        head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+        head = readSmallFile(join(gitDir, "HEAD"))?.trim() ?? "-";
     } catch {
         // No HEAD file: the stamp says so, and a later HEAD changes it.
     }
@@ -111,7 +124,7 @@ export function gitStateStamp(gitDir: string): string {
     return [
         statStamp(join(gitDir, "index")),
         statStamp(join(gitDir, "logs", "HEAD")),
-        statStamp(join(gitDir, "info", "exclude")),
+        statStamp(join(commonDirOf(gitDir), "info", "exclude")),
         head,
     ].join("|");
 }
@@ -316,12 +329,21 @@ export class StatusInventory {
                 return { ran: false, drift: [] };
             }
 
-            this.remember(boundary.clock, boundary.changes);
+            if (limited) {
+                this.remember(boundary.clock, boundary.changes);
+            }
+
             const full = await this.read(this.root);
             this.count.reconciles += 1;
 
             if (!full.ok || this.entries === null) {
                 return { ran: true, drift: [] };
+            }
+
+            // Past the cutoff the clock moves only once the full read has replaced the entries: a failed read leaves it
+            // where the entries are, so the next snapshot sees these changes again and reseeds.
+            if (!limited) {
+                this.remember(boundary.clock, boundary.changes);
             }
 
             const drift = limited ? sameEntries(this.entries, full.value.entries) : [];
@@ -332,6 +354,13 @@ export class StatusInventory {
             if (drift.length > 0) {
                 this.count.drifts += 1;
                 this.count.reseeds.drift += 1;
+                // The watcher missed these paths, so the changes it listed since an earlier mark are incomplete: a client
+                // holding such a mark gets `changed: null` and reads in full.
+                const repaired = this.boundaries[this.boundaries.length - 1];
+
+                if (repaired) {
+                    repaired.changes = null;
+                }
             }
 
             return { ran: true, drift };
@@ -344,10 +373,13 @@ export class StatusInventory {
 
     private remember(clock: string, changes: WatchChange[] | null): void {
         this.clock = clock;
-        this.boundaries.push({ clock, changes });
+        // A batch past the cap is a lost interval: a client holding an older mark gets `changed: null` and reads in full.
+        const kept = changes !== null && changes.length > MAX_RETAINED_CHANGES ? null : changes;
+        this.boundaries.push({ clock, changes: kept });
+        let retained = this.boundaries.reduce((sum, boundary) => sum + (boundary.changes?.length ?? 0), 0);
 
-        if (this.boundaries.length > BOUNDARY_LOG) {
-            this.boundaries.splice(0, this.boundaries.length - BOUNDARY_LOG);
+        while (this.boundaries.length > BOUNDARY_LOG || retained > MAX_RETAINED_CHANGES) {
+            retained -= this.boundaries.shift()?.changes?.length ?? 0;
         }
     }
 
@@ -409,12 +441,15 @@ export class StatusInventory {
     }
 
     /** Asks Git again about the collapse points of the changed paths. False when Git failed. */
-    private async apply(points: readonly string[], cost: InventoryCost): Promise<boolean> {
+    private async apply(points: readonly string[], cost: InventoryCost, signal?: AbortSignal): Promise<boolean> {
         if (points.length === 0 || this.entries === null) {
             return true;
         }
 
-        const limited = await this.read(this.root, { pathspecs: points.map((point) => `:(literal)${point}`) });
+        const limited = await this.read(this.root, {
+            pathspecs: points.map((point) => `:(literal)${point}`),
+            signal,
+        });
         cost.gitRuns += 1;
         cost.cpuMs += limited.cost.cpuMs;
 
@@ -530,8 +565,9 @@ export class StatusInventory {
             return reseed(reason);
         }
 
-        if (!(await this.apply(points, cost))) {
-            return { state: "unavailable", reason: "git-failed" };
+        if (!(await this.apply(points, cost, options.signal))) {
+            // A caller that left killed the read: that is no Git failure, as at the top of this method.
+            return { state: "unavailable", reason: options.signal?.aborted ? "fence-timeout" : "git-failed" };
         }
 
         this.remember(boundary.clock, boundary.changes);

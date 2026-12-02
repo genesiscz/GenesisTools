@@ -362,30 +362,29 @@ export async function sectionsOfCalls({
     let spent = 0;
     let full = false;
 
-    const notes: (string | undefined)[] = [];
-
     for (let at = 0; at < ids.length; at += READS_AT_ONCE) {
-        const batch = ids.slice(at, at + READS_AT_ONCE).map((call) => read(call).catch(() => undefined));
-        notes.push(...(await Promise.all(batch)));
-    }
+        const calls = ids.slice(at, at + READS_AT_ONCE);
+        const notes = await Promise.all(calls.map((call) => read(call).catch(() => undefined)));
 
-    for (const [index, call] of ids.entries()) {
-        const note = notes[index];
+        // A batch is folded in call order before the next is read, so only one batch of raw text is alive at a time.
+        for (const [index, call] of calls.entries()) {
+            const note = notes[index];
 
-        if (note === undefined) {
-            continue;
-        }
-
-        for (const section of sectionsOf(note)) {
-            if (!full && spent + section.patch.length <= maxChars) {
-                spent += section.patch.length;
-                sections.push({ ...section, call });
+            if (note === undefined) {
                 continue;
             }
 
-            full = true;
-            omitted.push(call);
-            break;
+            for (const section of sectionsOf(note)) {
+                if (!full && spent + section.patch.length <= maxChars) {
+                    spent += section.patch.length;
+                    sections.push({ ...section, call });
+                    continue;
+                }
+
+                full = true;
+                omitted.push(call);
+                break;
+            }
         }
     }
 
