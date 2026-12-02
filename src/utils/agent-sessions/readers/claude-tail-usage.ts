@@ -168,8 +168,11 @@ export function parseClaudeTailUsage(lines: string[], filePath: string): ClaudeT
 /** The standard context window; a turn that read more ran with the 1M window (`[1m]`). */
 const STANDARD_CONTEXT_TOKENS = 200_000;
 
-/** How much of the transcript's end the resume model is read from. */
-const RESUME_MODEL_TAIL_BYTES = 512 * 1024;
+/**
+ * How much of the transcript's end the resume model is read from: the first window, then larger ones while a long
+ * trailing tool result holds no real turn, up to 32 MiB.
+ */
+const RESUME_MODEL_TAIL_BYTES = [512 * 1024, 4 * 1024 * 1024, 32 * 1024 * 1024];
 
 /**
  * The model a resume keeps: the last real turn's model, with `[1m]` when that turn read more context than the standard
@@ -178,10 +181,18 @@ const RESUME_MODEL_TAIL_BYTES = 512 * 1024;
  * 471,685 tokens of context came back on Fable 5.2).
  */
 export function claudeResumeModel(filePath: string): string | null {
-    const { lines } = readLastLines(filePath, { maxBytes: RESUME_MODEL_TAIL_BYTES });
-    const usage = parseClaudeTailUsage(lines, filePath);
+    let usage: ClaudeTailUsage | null = null;
 
-    if (!usage.model) {
+    for (const maxBytes of RESUME_MODEL_TAIL_BYTES) {
+        const { lines, wholeFile } = readLastLines(filePath, { maxBytes });
+        usage = parseClaudeTailUsage(lines, filePath);
+
+        if (usage.model || wholeFile) {
+            break;
+        }
+    }
+
+    if (!usage?.model) {
         return null;
     }
 

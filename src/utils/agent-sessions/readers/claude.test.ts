@@ -1138,7 +1138,7 @@ test("the pair check passes a clean move and fails a changed row and REPL in the
     appendFileSync(copyPath, `${line({ ...tool("REPL"), sessionId: FORK_ID })}\n`);
     expect((await run())["copy runs without Code Mode"]).toBe("fail");
 
-    writeFileSync(copyPath, readFileSync(copyPath, "utf8").replace("fix the invoice", "fix the receipt"));
+    writeFileSync(copyPath, wholeCopy.replace("fix the invoice", "fix the receipt"));
     expect((await run())["conversation copied whole"]).toBe("fail");
 });
 
@@ -1250,4 +1250,8 @@ test("a resume keeps the last real turn's model, with [1m] when that turn read m
         )
     ).toBe("claude-haiku-5-5");
     expect(claudeResumeModel(transcript("none.jsonl", [{ type: "user", message: { content: "hi" } }]))).toBeNull();
+    const toolResult = { type: "user", message: { content: [{ type: "tool_result", content: "x".repeat(700_000) }] } };
+    expect(claudeResumeModel(transcript("long-result.jsonl", [turn("claude-opus-5-5", 40_000), toolResult]))).toBe(
+        "claude-opus-5-5"
+    );
 });
