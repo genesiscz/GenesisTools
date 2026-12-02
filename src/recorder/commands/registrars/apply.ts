@@ -43,18 +43,19 @@ export function register(program: Command): void {
                 const displayOps = list.filter(isDisplayOp).map((op) => displayOpSchema.parse(op));
                 const rest = list.filter((op) => !isDisplayOp(op));
                 const ops = rest.length > 0 ? parseEditOps(rest) : [];
+                // The folder the display ops remade names the recording for the edit ops and the answer too, so `last`
+                // cannot move to another recording during the remake.
+                const target = displayOps.length > 0 ? await displayFramesFolder(value, "change") : value;
                 const displays =
-                    displayOps.length > 0
-                        ? (await applyDisplayOps(await displayFramesFolder(value, "change"), displayOps)).displays
-                        : undefined;
+                    displayOps.length > 0 ? (await applyDisplayOps(target, displayOps)).displays : undefined;
 
                 if (rest.length === 0) {
-                    const opened = await openProject(value);
+                    const opened = await openProject(target);
                     out.result({ ...describeProject(opened.project, opened.path), displays });
                     return;
                 }
 
-                const edited = await applyEdit(value, ops);
+                const edited = await applyEdit(target, ops);
                 // A normalize op also answers the loudness it measured, which the editor shows beside its button.
                 out.result({
                     ...describeProject(edited.project, edited.path),
