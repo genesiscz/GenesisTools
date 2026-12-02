@@ -55,7 +55,38 @@ public enum MarkdownDocumentLinks {
             let path = (target as NSString).expandingTildeInPath
             return exists(path) ? URL(fileURLWithPath: path) : nil
         }
+        if let url = resolvePath(target, folder: folder, vaultRoot: vaultRoot, index: index, exists: exists) {
+            return url
+        }
+        // Claude memory notes link each other by the `name:` in their frontmatter (`[[feedback-fable-replace]]`),
+        // and the file is often `feedback_fable_replace.md`. A bare name no file carries tries the other `-`/`_`
+        // spelling, then the names the notes in this folder and the vault root declare. A vault scan that has not
+        // finished is no miss yet: a file named so elsewhere in the vault still wins.
+        guard !target.contains("/"), index?.isReady != false else { return nil }
+        for spelling in otherSpellings(of: target) {
+            if let url = resolvePath(spelling, folder: folder, vaultRoot: vaultRoot, index: index, exists: exists) {
+                return url
+            }
+        }
+        var folders = [folder]
+        if let vaultRoot, !vaultRoot.isEmpty { folders.append(URL(fileURLWithPath: vaultRoot)) }
+        return MarkdownNoteNames.shared.note(named: target, in: folders, exists: exists)
+    }
 
+    /// `a-b_c` as `a_b_c` and `a-b-c`: the spellings of a note name that differ only in `-` against `_`.
+    static func otherSpellings(of name: String) -> [String] {
+        [name.replacingOccurrences(of: "-", with: "_"), name.replacingOccurrences(of: "_", with: "-")]
+            .filter { $0 != name }
+    }
+
+    /// A relative path or a bare note name, against the folder, the vault root and the vault's notes by name.
+    private static func resolvePath(
+        _ target: String,
+        folder: URL,
+        vaultRoot: String?,
+        index: VaultFileIndex?,
+        exists: (String) -> Bool
+    ) -> URL? {
         var roots = [folder]
         if let vaultRoot, !vaultRoot.isEmpty {
             roots.append(URL(fileURLWithPath: vaultRoot))

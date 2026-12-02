@@ -113,6 +113,48 @@ final class MarkdownDocumentWindowTests: XCTestCase {
             exists: files.contains))
     }
 
+    /// Claude Code memory notes link each other as `[[<name>]]` with the `name:` of their frontmatter, and the file
+    /// often spells it with `_` (`feedback-x-y` lives in `feedback_x_y.md`). A click on such a link said "Nothing
+    /// found". A file named in the other spelling wins over another note's `name:`.
+    @MainActor
+    func testAWikilinkResolvesByTheOtherSpellingThenByTheFrontmatterName() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("md-names-\(UUID().uuidString)")
+        let vault = dir.appendingPathComponent("vault")
+        let folder = vault.appendingPathComponent("memory")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let notes = [
+            "memory/a.md": "---\nname: note-b\ndescription: points at note_b by its name\n---\n# A",
+            "memory/note_b.md": "# B",
+            "memory/c.md": "---\ntype: feedback\nname: \"Plan-C\"\n---\n# C",
+            "memory/no-frontmatter.md": "name: note-d\n# D",
+            "rooted.md": "---\nname: root-note\n---\n",
+        ]
+        for (path, text) in notes {
+            try text.write(to: vault.appendingPathComponent(path), atomically: true, encoding: .utf8)
+        }
+        func resolve(_ ref: String) -> String? {
+            MarkdownDocumentLinks.resolve(ref, folder: folder, vaultRoot: vault.path)?.lastPathComponent
+        }
+        XCTAssertEqual(resolve("note-b"), "note_b.md", "the file in the other spelling wins over a.md's name")
+        XCTAssertEqual(resolve("plan-c#Heading"), "c.md", "a quoted frontmatter name, any case, with a heading")
+        XCTAssertEqual(resolve("root-note"), "rooted.md", "the vault root's notes are read after the folder's")
+        XCTAssertNil(resolve("note-d"), "a name: line outside a frontmatter block names nothing")
+        XCTAssertEqual(MarkdownDocumentLinks.otherSpellings(of: "a-b_c"), ["a_b_c", "a-b-c"])
+
+        try "---\nname: late-note\n---\n".write(to: folder.appendingPathComponent("late.md"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(resolve("late-note"), "late.md", "a note added to the folder is read again")
+
+        let model = MarkdownDocumentsModel(defaults: UserDefaults(suiteName: "md-test-\(UUID().uuidString)")!)
+        model.open([folder.appendingPathComponent("a.md")])
+        let doc = try XCTUnwrap(model.selected)
+        model.follow("nothing-named-so", from: doc)
+        XCTAssertEqual(model.notice?.text, "Nothing found for \u{201C}nothing-named-so\u{201D}.")
+        model.follow("note-b", from: doc)
+        XCTAssertEqual(model.selected?.url.lastPathComponent, "note_b.md")
+    }
+
     /// NSWindowController.init(window:) hands the window its own (empty) autosave name, so a name set on the window
     /// first was dropped and every launch opened at the default size.
     @MainActor
