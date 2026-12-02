@@ -66,21 +66,7 @@ async function placeTwitchClips({
     vod?: { vod: Vod; playback: VodPlayback };
 }): Promise<PlacedClips> {
     const vodById = new Map<string, Vod>(known ? [[known.vod.id, known.vod]] : []);
-    // A cut already read its VOD; the clip carries its own offset, so no channel list is needed.
-    // Only a clip with a VOD id can use the channel's VOD list.
-    const channels = known ? [] : new Set(clips.filter((clip) => clip.streamId).map((clip) => clip.channel));
-
-    for (const channel of channels) {
-        try {
-            for (const vod of await listTwitchVods(channel, signal)) {
-                vodById.set(vod.id, vod);
-            }
-        } catch (error) {
-            signal?.throwIfAborted();
-            logger.warn({ error, channel }, "Twitch VOD list failed; clips keep their offsets without stream times");
-        }
-    }
-
+    // Each clip names its VOD: only those are read, one request per distinct id, never the channel's whole archive.
     const missing = [...new Set(clips.map((clip) => clip.streamId))].filter(
         (id): id is string => id !== null && !vodById.has(id)
     );

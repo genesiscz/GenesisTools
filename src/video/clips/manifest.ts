@@ -286,7 +286,10 @@ export function recordVods(section: ProviderSection, vods: Array<{ vod: Vod; pla
             live: vod.live,
             access: vod.access,
             pageUrl: vod.pageUrl,
-            playlistStartAt: playback?.startAt ?? section.vods[vod.streamId]?.playlistStartAt ?? null,
+            // A live playlist lists a moving window, so its first segment is not the first frame of the VOD.
+            playlistStartAt: vod.live
+                ? null
+                : (playback?.startAt ?? section.vods[vod.streamId]?.playlistStartAt ?? null),
             checkedAt: now,
         };
     }
@@ -390,22 +393,27 @@ export function visitOverlaps(manifest: ClipsManifest, visit: (overlap: ClipOver
                 const withBoth = byWall
                     .filter((entry) => withOffset.has(entry.clip.id))
                     .sort((a, b) => a.span.start - b.span.start);
-                // One sweep over both lists by start: a timed span that ended before a wall span starts can meet no
-                // later wall span, so it leaves the active set instead of being compared again.
-                let active: PlacedEntry[] = [];
+                // One sweep over both lists by start (a wall span first on a tie). A span meets only the open spans of
+                // the other list, so a span that has ended or not yet started is never compared.
+                const walls = wallOnly.toSorted((a, b) => a.span.start - b.span.start);
+                let openWalls: PlacedEntry[] = [];
+                let openTimed: PlacedEntry[] = [];
+                let nextWall = 0;
                 let nextTimed = 0;
-                for (const wall of wallOnly.toSorted((a, b) => a.span.start - b.span.start)) {
-                    while (nextTimed < withBoth.length && withBoth[nextTimed].span.start < wall.span.end) {
-                        active.push(withBoth[nextTimed]);
-                        nextTimed++;
+
+                while (nextWall < walls.length || nextTimed < withBoth.length) {
+                    const takeWall =
+                        nextWall < walls.length &&
+                        (nextTimed >= withBoth.length || walls[nextWall].span.start <= withBoth[nextTimed].span.start);
+                    const entry = takeWall ? walls[nextWall++] : withBoth[nextTimed++];
+                    openWalls = openWalls.filter((open) => open.span.end > entry.span.start);
+                    openTimed = openTimed.filter((open) => open.span.end > entry.span.start);
+
+                    for (const open of takeWall ? openTimed : openWalls) {
+                        visit(overlapOf({ provider, streamId, first: open, second: entry }));
                     }
-                    active = active.filter((timed) => timed.span.end > wall.span.start);
-                    for (const timed of active) {
-                        if (timed.span.start < wall.span.end) {
-                            const [first, second] = wall.span.start <= timed.span.start ? [wall, timed] : [timed, wall];
-                            visit(overlapOf({ provider, streamId, first, second }));
-                        }
-                    }
+
+                    (takeWall ? openWalls : openTimed).push(entry);
                 }
             }
         }

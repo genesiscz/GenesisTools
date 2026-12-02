@@ -38,26 +38,6 @@ const RESERVED_PATHS = new Set(["api", "categories", "browse", "following", "sea
 /** No stream runs a week; a larger `vod_starts_at` is no offset. */
 const MAX_VOD_OFFSET_SEC = 7 * 86_400;
 
-const clipSchema = z.object({
-    id: z.string(),
-    title: z.string(),
-    /** An HLS media playlist with byte-range segments. */
-    clip_url: z.string(),
-    thumbnail_url: z.string().nullish(),
-    duration: z.number(),
-    views: z.number().nullish(),
-    view_count: z.number().nullish(),
-    likes: z.number().nullish(),
-    created_at: z.string(),
-    livestream_id: z.string().nullish(),
-    /** Whole seconds into the VOD, rounded down; 0 until Kick has placed the clip (seen 2026-11-19 on fresh clips). */
-    vod_starts_at: z.number().nullish(),
-    is_mature: z.boolean().nullish(),
-    category: z.object({ name: z.string(), slug: z.string() }).nullish(),
-    creator: z.object({ username: z.string(), slug: z.string() }).nullish(),
-    channel: z.object({ username: z.string(), slug: z.string() }),
-});
-
 /**
  * Kick writes a stream's start as `2026-11-19 17:28:55` (UTC) in lists and with `+00:00` in the VOD detail. A time
  * without a zone is UTC; a value that is no date is a schema issue, so the caller's invalid-answer handling reports it.
@@ -75,6 +55,26 @@ export const kickTimeSchema = z.string().transform((value, ctx) => {
     }
 
     return new Date(at).toISOString();
+});
+
+const clipSchema = z.object({
+    id: z.string(),
+    title: z.string(),
+    /** An HLS media playlist with byte-range segments. */
+    clip_url: z.string(),
+    thumbnail_url: z.string().nullish(),
+    duration: z.number(),
+    views: z.number().nullish(),
+    view_count: z.number().nullish(),
+    likes: z.number().nullish(),
+    created_at: kickTimeSchema,
+    livestream_id: z.string().nullish(),
+    /** Whole seconds into the VOD, rounded down; 0 until Kick has placed the clip (seen 2026-11-19 on fresh clips). */
+    vod_starts_at: z.number().nullish(),
+    is_mature: z.boolean().nullish(),
+    category: z.object({ name: z.string(), slug: z.string() }).nullish(),
+    creator: z.object({ username: z.string(), slug: z.string() }).nullish(),
+    channel: z.object({ username: z.string(), slug: z.string() }),
 });
 
 const livestreamSchema = z.object({

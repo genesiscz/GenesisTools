@@ -50,7 +50,7 @@ const clipSchema = z.object({
     url: z.string(),
     viewCount: z.number(),
     durationSeconds: z.number(),
-    createdAt: z.string(),
+    createdAt: z.iso.datetime({ offset: true }).transform((value) => new Date(value).toISOString()),
     thumbnailURL: z.string().nullish(),
     videoOffsetSeconds: z.number().nullish(),
     curator: z.object({ login: z.string(), displayName: z.string() }).nullish(),
@@ -323,7 +323,7 @@ export async function listTwitchClips({
 
         const nextCursor: string | null = edges.at(-1)?.cursor ?? null;
 
-        if (!pageInfo.hasNextPage) {
+        if (clips.length >= max || !pageInfo.hasNextPage) {
             break;
         }
 
