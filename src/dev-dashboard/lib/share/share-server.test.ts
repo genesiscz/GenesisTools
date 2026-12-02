@@ -267,7 +267,11 @@ describe("published note snapshots", () => {
             expect(outcomes).toEqual([{ target: "remote", url, change: "first" }]);
             const publication = await findPublication({ kind: "md", id: note.slug });
             const sync = publication?.syncs.remote;
-            expect(sync).toEqual({ syncedAt: expect.any(String), sourceModifiedAt: expect.any(String) });
+            expect(sync).toEqual({
+                syncedAt: expect.any(String),
+                sourceModifiedAt: expect.any(String),
+                sourceFingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+            });
             expect(await shareStatusFor(note)).toEqual([
                 {
                     target: "remote",

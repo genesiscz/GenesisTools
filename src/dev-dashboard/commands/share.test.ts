@@ -70,8 +70,10 @@ test("share sync prints each note's state, its file on this Mac and its link", a
     try {
         await runShareSync([], { all: true, targets: [], prune: false });
         expect(printed()).toEqual([line("new", alpha), line("new", beta), "2 notes: 2 new"]);
-        const edited = new Date(statSync(alpha).mtimeMs + 60_000);
-        utimesSync(alpha, edited, edited);
+        // A touch alone is the same version; a changed text is another one.
+        const touched = new Date(statSync(beta).mtimeMs + 60_000);
+        utimesSync(beta, touched, touched);
+        writeFileSync(alpha, "# Alpha\n\nEdited.\n");
         status.mockClear();
         links.mockClear();
         await runShareSync([], { all: true, targets: [], prune: false });
@@ -84,6 +86,28 @@ test("share sync prints each note's state, its file on this Mac and its link", a
         status.mockRestore();
         links.mockRestore();
     }
+});
+
+test("a changed picture makes the note updated, and share sync --changed sends it, while the note file keeps its time", async () => {
+    await updateShareConfig((config) => ({ ...config, defaults: { target: "desk" } }));
+    const vault = join(dir, "vault");
+    const alpha = join(vault, "Alpha.md");
+    writeFileSync(join(vault, "pic.png"), "first picture");
+    writeFileSync(alpha, "# Alpha\n\n![[pic.png]]\n");
+    const kept = statSync(alpha).mtime;
+    const first = await syncShares({ all: true, slugs: [], targetNames: [] });
+    expect(first.map(({ outcomes }) => outcomes)).toMatchObject([[{ change: "first" }], [{ change: "first" }]]);
+
+    expect(await syncShares({ all: true, slugs: [], targetNames: [], changedOnly: true })).toEqual([]);
+
+    writeFileSync(join(vault, "pic.png"), "second picture");
+    utimesSync(alpha, kept, kept);
+    const changed = await syncShares({ all: true, slugs: [], targetNames: [], changedOnly: true });
+    expect(changed.map(({ note, outcomes }) => [note.slug, outcomes])).toMatchObject([
+        ["Alpha", [{ target: "desk", change: "updated" }]],
+    ]);
+    const [publication] = (await listPublications("md")).filter(({ id }) => id === "Alpha");
+    expect(publication?.syncs.desk?.sourceFingerprint).toMatch(/^[0-9a-f]{64}$/);
 });
 
 test("non-interactive sync without a default suggests one command with both targets", async () => {

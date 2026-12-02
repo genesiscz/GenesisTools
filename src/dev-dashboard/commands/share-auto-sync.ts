@@ -13,7 +13,7 @@ const { log } = logger.scoped("share-auto-sync");
 export const SHARE_AUTO_SYNC_TASK = "share-md-auto-sync";
 export const DEFAULT_AUTO_SYNC_MINUTES = 10;
 
-/** The task: the main checkout's `tools` (a worktree may be gone later), sending only notes edited since their last sync. */
+/** The task: the main checkout's `tools` (a worktree may be gone later), sending only notes changed since their last sync. */
 export function autoSyncTaskOptions(input: { everyMinutes: number; repoRoot: string }): RegisterTaskOptions {
     return {
         name: SHARE_AUTO_SYNC_TASK,
@@ -32,7 +32,7 @@ export function autoSyncTaskOptions(input: { everyMinutes: number; repoRoot: str
         timeoutMs: 5 * 60_000,
         priority: "low",
         retention: { maxAgeDays: 3, minRuns: 20 },
-        description: `Send published notes edited since their last sync to their share targets (${toolCommand("dev-dashboard share sync --all --changed")})`,
+        description: `Send published notes changed since their last sync to their share targets (${toolCommand("dev-dashboard share sync --all --changed")})`,
     };
 }
 
@@ -51,7 +51,7 @@ export async function runShareAutoSync(input: {
         await registerTask(options);
         log.info({ task: options.name, command: options.command, every: options.every }, "share auto-sync on");
         out.println(
-            `auto-sync on: every ${everyMinutes} min the daemon task ${SHARE_AUTO_SYNC_TASK} sends notes edited since their last sync`
+            `auto-sync on: every ${everyMinutes} min the daemon task ${SHARE_AUTO_SYNC_TASK} sends notes changed since their last sync`
         );
         return;
     }

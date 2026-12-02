@@ -1,15 +1,17 @@
+import { cp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { getConfig, type PublishedNote, saveConfig, withConfigMutation } from "@app/dev-dashboard/config";
 import { findPublishedBySlug, publishNote, unpublishNote } from "@app/dev-dashboard/lib/obsidian/publish";
 import { mdKind } from "@app/dev-dashboard/lib/share/kind";
 import { importLegacyShare } from "@app/dev-dashboard/lib/share/legacy-share";
-import { writeShareSnapshot } from "@app/dev-dashboard/lib/share/snapshot";
+import { shareSnapshotFingerprint, writeShareSnapshot } from "@app/dev-dashboard/lib/share/snapshot";
 import { shareTitle } from "@app/dev-dashboard/lib/share/source";
 import { vaultShareSource } from "@app/dev-dashboard/lib/share/vault-source";
 import { publisher, type TargetOutcome } from "@genesiscz/utils/genesis-tools/publish/publisher";
 import { loadShareConfig } from "@genesiscz/utils/genesis-tools/publish/store";
 import { logger } from "@genesiscz/utils/logger";
-import { isEditedAfterSync } from "@genesiscz/utils/publish/freshness";
+import { makeTempDir } from "@genesiscz/utils/paths";
+import { isEditedAfterSync, type SyncRecord } from "@genesiscz/utils/publish/freshness";
 import { resolveTargets } from "@genesiscz/utils/publish/targets";
 
 export type { TargetOutcome } from "@genesiscz/utils/genesis-tools/publish/publisher";
@@ -18,23 +20,74 @@ export { ALL_TARGETS } from "@genesiscz/utils/publish/targets";
 const { log } = logger.scoped("share-targets");
 const md = publisher(mdKind);
 
-async function sendNote(note: PublishedNote, targetNames: readonly string[]): Promise<TargetOutcome[]> {
+/** A note's snapshot, built in a folder of its own before any send, with the fingerprint its state is decided by. */
+interface BuiltNote {
+    dir: string;
+    sourceModifiedAt?: string;
+    fingerprint: string;
+}
+
+/**
+ * Builds the snapshot a send would upload. Its fingerprint, not the note file's time, says whether the note changed:
+ * a changed picture or transcluded note changes the snapshot while the note file keeps its time.
+ */
+async function buildNote(note: PublishedNote): Promise<BuiltNote> {
     const source = vaultShareSource();
     const sourceModifiedAt = (await source.freshness(note)).editedAt;
-    const { outcomes } = await md.publish({
-        id: note.slug,
-        source: note.vaultPath,
-        title: shareTitle(note.vaultPath),
-        sourceModifiedAt,
-        targetNames,
-        build: async ({ dir }) => {
-            if (!(await findPublishedBySlug(note.slug))) {
-                throw new Error(`Note is no longer published: ${note.slug}`);
-            }
+    const dir = makeTempDir("share-note-");
+    try {
+        await writeShareSnapshot({ source, note, dir, sourceModifiedAt });
+        return { dir, sourceModifiedAt, fingerprint: await shareSnapshotFingerprint(dir) };
+    } catch (error) {
+        await rm(dir, { recursive: true, force: true });
+        throw error;
+    }
+}
 
-            await writeShareSnapshot({ source, note, dir, sourceModifiedAt });
-        },
-    });
+/**
+ * True when a target needs this build: it never got the note, or it holds another version. A sync record with a
+ * fingerprint is compared by it; an older record without one is compared by the note file's time.
+ */
+function needsSend(built: BuiltNote, sync: SyncRecord | undefined): boolean {
+    if (!sync) {
+        return true;
+    }
+
+    if (sync.sourceFingerprint !== undefined) {
+        return sync.sourceFingerprint !== built.fingerprint;
+    }
+
+    return isEditedAfterSync(built.sourceModifiedAt, sync);
+}
+
+async function sendNote(
+    note: PublishedNote,
+    targetNames: readonly string[],
+    prebuilt?: BuiltNote
+): Promise<TargetOutcome[]> {
+    const built = prebuilt ?? (await buildNote(note));
+    let outcomes: TargetOutcome[];
+    try {
+        ({ outcomes } = await md.publish({
+            id: note.slug,
+            source: note.vaultPath,
+            title: shareTitle(note.vaultPath),
+            sourceModifiedAt: built.sourceModifiedAt,
+            sourceFingerprint: built.fingerprint,
+            targetNames,
+            build: async ({ dir }) => {
+                if (!(await findPublishedBySlug(note.slug))) {
+                    throw new Error(`Note is no longer published: ${note.slug}`);
+                }
+
+                await cp(built.dir, dir, { recursive: true });
+            },
+        }));
+    } finally {
+        if (!prebuilt) {
+            await rm(built.dir, { recursive: true, force: true });
+        }
+    }
 
     const config = await loadShareConfig();
     const live = new Set(
@@ -92,7 +145,10 @@ export async function syncShares(options: {
     all: boolean;
     targetNames: readonly string[];
     pickFallback?: (candidates: string[]) => Promise<string | null>;
-    /** Only notes edited since their last sync to each target (or never sent there); a note whose vault file is gone is skipped. */
+    /**
+     * Only notes whose built snapshot changed since their last sync to each target (or never sent there): its text, a
+     * picture or a transcluded note. A note whose vault file is gone is skipped.
+     */
     changedOnly?: boolean;
     /** Called after each note, so a caller can report it while the next notes are still sent. */
     onResult?: (result: NoteSyncResult) => void;
@@ -112,16 +168,10 @@ export async function syncShares(options: {
     const byId = new Map(ledger.map((entry) => [entry.id, entry]));
     const selected = options.all ? publishedNotes : publishedNotes.filter((note) => options.slugs.includes(note.slug));
     const notes: PublishedNote[] = [];
-    const edits = new Map<string, string>();
     for (const note of selected) {
-        if (options.changedOnly) {
-            const { editedAt } = await vaultShareSource().freshness(note);
-            if (!editedAt) {
-                log.debug({ slug: note.slug }, "share sync --changed: source missing");
-                continue;
-            }
-
-            edits.set(note.slug, editedAt);
+        if (options.changedOnly && !(await vaultShareSource().freshness(note)).editedAt) {
+            log.debug({ slug: note.slug }, "share sync --changed: source missing");
+            continue;
         }
 
         notes.push(note);
@@ -150,31 +200,39 @@ export async function syncShares(options: {
         }
 
         let targetNames = options.targetNames.length ? options.targetNames : previous.length ? previous : fallback;
-        if (options.changedOnly) {
-            const syncs = byId.get(note.slug)?.syncs ?? {};
-            const editedAt = edits.get(note.slug);
-            targetNames = resolveTargets({
-                targets: config.targets,
-                defaultTarget: config.defaults.target,
-                names: targetNames,
-            })
-                .filter((target) => !syncs[target.name] || isEditedAfterSync(editedAt, syncs[target.name]))
-                .map((target) => target.name);
-            if (!targetNames.length) {
-                log.debug({ slug: note.slug, editedAt }, "share sync --changed: up to date");
-                continue;
-            }
-        }
-
         // One note that cannot be built (its vault file moved or was deleted) must not stop the notes after it.
         let outcomes: TargetOutcome[];
+        let built: BuiltNote | undefined;
         try {
-            outcomes = await sendNote(note, targetNames);
+            if (options.changedOnly) {
+                built = await buildNote(note);
+                const syncs = byId.get(note.slug)?.syncs ?? {};
+                const fresh = built;
+                targetNames = resolveTargets({
+                    targets: config.targets,
+                    defaultTarget: config.defaults.target,
+                    names: targetNames,
+                })
+                    .filter((target) =>
+                        needsSend(fresh, Object.hasOwn(syncs, target.name) ? syncs[target.name] : undefined)
+                    )
+                    .map((target) => target.name);
+                if (!targetNames.length) {
+                    log.debug({ slug: note.slug, fingerprint: built.fingerprint }, "share sync --changed: up to date");
+                    continue;
+                }
+            }
+
+            outcomes = await sendNote(note, targetNames, built);
         } catch (error) {
             // The outcome line below already tells the user; the stack goes to the day log only.
             log.debug({ error, slug: note.slug, vaultPath: note.vaultPath }, "share sync: note not sent");
             const reason = error instanceof Error ? error.message : String(error);
             outcomes = [{ target: targetNames.join(", ") || "default target", error: reason }];
+        } finally {
+            if (built) {
+                await rm(built.dir, { recursive: true, force: true });
+            }
         }
 
         const result: NoteSyncResult = {

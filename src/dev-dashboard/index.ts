@@ -312,7 +312,10 @@ share
     .option("--all", "every published note")
     .addOption(targetOption('send to this target instead (repeatable, or "all")'))
     .option("--prune", "also remove snapshots a target holds for notes no longer shared there")
-    .option("--changed", "only notes edited since their last sync (what auto-sync runs)")
+    .option(
+        "--changed",
+        "only notes whose page changed since their last sync: text, pictures or transcluded notes (what auto-sync runs)"
+    )
     .action(
         async (
             notes: string[],
@@ -339,7 +342,7 @@ share
 
 share
     .command("auto-sync")
-    .description("Send published notes edited since their last sync every N minutes, through a tools daemon task")
+    .description("Send published notes changed since their last sync every N minutes, through a tools daemon task")
     .argument("[state]", "on, off or status (default: status)")
     .option(
         "--every <minutes>",
