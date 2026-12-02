@@ -45,7 +45,6 @@ import { Command } from "commander";
 import { z } from "zod";
 import { renderLook } from "../../commands/look";
 import { registerServeCommand } from "../../commands/serve";
-
 import * as acoustic from "../acoustic";
 import { CallTimeline } from "../call-timeline";
 import { MeetingComments } from "../comments";
@@ -60,6 +59,7 @@ import { projectRequired } from "../project";
 import { persistClip } from "../saved-clip";
 import { errorText } from "../shared";
 import type { LinkedSource } from "../sources";
+import { assignmentConflicts } from "../speaker-assign";
 import { correctTranscript } from "../transcript-corrections";
 import { wordTimingModelFiles } from "../word-timing-worker";
 import { generateWordTimings, type WordTimingGenerateDeps, type WordTimingInput } from "../word-timings";
@@ -4837,4 +4837,41 @@ describe("explicit word timing generation", () => {
         });
         expect(read).toEqual([owned]);
     });
+});
+
+test("an assignment conflicts only with the lines whose saved answer is someone else, not every line of a split range", async () => {
+    const { store } = scratchStore();
+    const created = await store.create(
+        { title: "Split", start: "2026-11-01T10:00:00Z", createdBy: "new", project: "service-assign-split-fixture" },
+        { command: "new", change: "fixture" }
+    );
+    const record = await store.update(created.id, { command: "test", change: "a split confirmed range" }, (current) => {
+        current.items = [
+            {
+                id: "i1",
+                kind: "speaker-range" as const,
+                label: "Speaker 1",
+                fromSec: 10,
+                toSec: 40,
+                speaker: "Alice Example",
+                segments: [
+                    { fromWord: 0, speaker: "Bob Example" },
+                    { fromWord: 3, speaker: "Alice Example" },
+                ],
+                status: "confirmed" as const,
+                rules: [],
+                suggestedAt: "2026-11-01T10:00:00Z",
+                decision: { token: "t1", previous: { status: "suggested" as const }, actor: { kind: "cli" as const } },
+            },
+        ];
+    });
+    const transcript = [10, 20, 30].map((startSec) => ({ speaker: "Speaker 1", startSec, text: "words" }));
+    const conflicts = assignmentConflicts({
+        record,
+        transcript,
+        assigned: [{ label: "Speaker 1", fromSec: 0, toSec: 60, person: "Alice Example" }],
+    });
+
+    // Only the first line holds Bob's words; the later lines already carry Alice.
+    expect(conflicts.map((conflict) => conflict.lines)).toEqual([1]);
 });
