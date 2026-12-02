@@ -60,7 +60,7 @@ export const libSystem = defineSystemLibrary({
         getpgrp: { args: [], returns: FFIType.i32 },
         /** `pid_t tcgetpgrp(int fd)`: the foreground group of the terminal on `fd`, -1 when it is not the caller's terminal. */
         tcgetpgrp: { args: [FFIType.i32], returns: FFIType.i32 },
-        /** `int tcsetpgrp(int fd, pid_t pgrp)`: a caller in a background group must ignore SIGTTOU around it. */
+        /** `int tcsetpgrp(int fd, pid_t pgrp)`: a background caller must block or ignore SIGTTOU around it. */
         tcsetpgrp: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
         /**
          * `int pthread_sigmask(int how, const sigset_t *set, sigset_t *oset)`: the calling thread's mask (`sigset_t` is a

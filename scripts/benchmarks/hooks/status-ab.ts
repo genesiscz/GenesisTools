@@ -108,6 +108,8 @@ const ARMS: Record<string, ArmSpec> = MODES
           after: { dir: HERE, diff: BASE_DIFF },
       };
 const ARM_IDS = Object.keys(ARMS);
+/** Arms whose snapshot driver could not answer `ok` at the hooks' own bounds: their calls may time the Git fallback. */
+const UNREADY_ARMS: string[] = [];
 
 const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), "gt-bench-status-")));
 
@@ -423,9 +425,19 @@ async function benchmark(): Promise<void> {
         const watchman = startPrivateWatchman(SCRATCH);
         let service: Daemons["service"] | null = null;
 
+        // Without a private daemon of its own the Watchman arm would reach the user's watches, so it is not measured.
+        if (!watchman) {
+            const skipped = ARM_IDS.indexOf("snapshot:watchman");
+
+            if (skipped >= 0) {
+                ARM_IDS.splice(skipped, 1);
+                out.println("snapshot:watchman skipped: no private Watchman daemon");
+            }
+        }
+
         try {
             service = Bun.spawn(["bun", join(HERE, "src/genesis-tools/index.ts"), "serve"], {
-                env: { ...env.getProcessEnv(), ...(watchman ? { WATCHMAN_SOCK: watchman.sock } : {}) },
+                env: { ...env.getProcessEnv(), WATCHMAN_SOCK: watchman?.sock ?? join(SCRATCH, "watchman.sock") },
                 stdout: "ignore",
                 stderr: Bun.file(join(SCRATCH, "service.stderr.log")),
             });
@@ -461,6 +473,25 @@ async function benchmark(): Promise<void> {
                 out.println(
                     `warm-up ${arm}: ${last}; one ask at 500/700 ms: ${probed} in ${probe.wallMs.toFixed(0)} ms`
                 );
+
+                if (last !== "ok" || probed !== "ok") {
+                    throw new Error(
+                        `The ${arm} arm has no usable snapshot path (warm-up: ${last}; one ask at the hook bounds: ${probed}). Its numbers would measure the Git fallback under a snapshot label.`
+                    );
+                }
+
+                if (last !== "ok") {
+                    throw new Error(
+                        `${arm} never answered ok in ${WARM_DEADLINE_MS} ms (${last}): its timings would be Git's`
+                    );
+                }
+
+                if (probed !== "ok") {
+                    UNREADY_ARMS.push(arm);
+                    out.println(
+                        `UNREADY ${arm}: the hooks' own bounds got ${probed}, so its calls may time the Git fallback`
+                    );
+                }
             }
 
             return { service, watchman };
@@ -569,6 +600,7 @@ async function benchmark(): Promise<void> {
         notes: `${MODES ? "modes" : `before ${ARMS.before?.dir}`} | ${tracked.length} tracked files, ${dirty.length} dirty, 1 untracked directory | ${uptimeBefore} -> ${uptimeAfter}`,
         context: {
             scratch: SCRATCH,
+            unreadyArms: UNREADY_ARMS,
             arms: Object.fromEntries(ARM_IDS.map((arm) => [arm, ARMS[arm]?.dir])),
             trackedFiles: tracked.length,
             commands,

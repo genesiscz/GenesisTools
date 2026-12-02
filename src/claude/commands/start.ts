@@ -1270,8 +1270,10 @@ async function main(nameArg: string | undefined, opts: StartOptions, passthrough
             TOOLS_CLAUDE_AUTH: "keychain",
         };
         delete launchEnv.CLAUDE_CODE_OAUTH_TOKEN;
-        // A keychain login has its own scopes; a pinned parent's list belongs to the token removed above.
+        // A keychain login has its own scopes and plan; a pinned parent's scopes and plan name belong to the token
+        // removed above; an inherited plan name makes Claude Code skip the policy fetch that Code Mode needs.
         delete launchEnv.CLAUDE_CODE_OAUTH_SCOPES;
+        delete launchEnv.CLAUDE_CODE_SUBSCRIPTION_TYPE;
     } else {
         launchEnv = tokenLaunchEnv(account, {
             value: longLivedToken ?? "",

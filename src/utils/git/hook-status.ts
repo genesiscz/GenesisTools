@@ -74,8 +74,16 @@ export function hookStatusArgs(options: { trackedOnly?: boolean; pathspecs?: rea
     return args;
 }
 
-/** Runs one Git process synchronously. Exit 0 and 1 are answers; anything else is a failure with its reason. */
-export function runGitSync(root: string, args: readonly string[], timeoutMs = HOOK_GIT_TIMEOUT_MS): GitRead<string> {
+/**
+ * Runs one Git process synchronously. The exit codes in `answers` are answers (0 and 1 by default: `config --get` says
+ * "unset" with 1); anything else is a failure with its reason. A status read passes `[0]`: it never exits 1 for a dirty tree.
+ */
+export function runGitSync(
+    root: string,
+    args: readonly string[],
+    timeoutMs = HOOK_GIT_TIMEOUT_MS,
+    answers: readonly number[] = [0, 1]
+): GitRead<string> {
     const started = performance.now();
     let run: ReturnType<typeof Bun.spawnSync>;
 
@@ -105,7 +113,7 @@ export function runGitSync(root: string, args: readonly string[], timeoutMs = HO
         return { ok: false, reason: "timeout", detail: `git did not finish within ${timeoutMs} ms`, cost };
     }
 
-    if (run.exitCode !== 0 && run.exitCode !== 1) {
+    if (run.exitCode === null || !answers.includes(run.exitCode)) {
         const stderr = run.stderr ? run.stderr.toString().slice(0, 400) : "";
         return { ok: false, reason: "exit", detail: `exit ${run.exitCode ?? run.signalCode}: ${stderr}`, cost };
     }
@@ -118,7 +126,7 @@ export function readHookStatus(
     root: string,
     options: { trackedOnly?: boolean; timeoutMs?: number } = {}
 ): GitRead<StatusSummary> {
-    const run = runGitSync(root, hookStatusArgs({ trackedOnly: options.trackedOnly }), options.timeoutMs);
+    const run = runGitSync(root, hookStatusArgs({ trackedOnly: options.trackedOnly }), options.timeoutMs, [0]);
 
     if (!run.ok) {
         return run;
@@ -180,7 +188,7 @@ export async function readHookStatusAsync(
         return { ok: false, reason: "timeout", detail: `git did not finish within ${timeoutMs} ms`, cost };
     }
 
-    if (exitCode !== 0 && exitCode !== 1) {
+    if (exitCode !== 0) {
         return {
             ok: false,
             reason: "exit",
@@ -190,6 +198,20 @@ export async function readHookStatusAsync(
     }
 
     return { ok: true, value: parseStatusPorcelainV2Z(stdout.text), cost };
+}
+
+/** The largest Git admin text file (a gitfile, `HEAD`) read here: each holds one path or one ref line. */
+const MAX_ADMIN_FILE_BYTES = 64 * 1024;
+
+/** The text of a small regular file; null when it is missing, no regular file, or over `MAX_ADMIN_FILE_BYTES`. */
+export function readSmallFile(path: string): string | null {
+    const stat = statSync(path, { throwIfNoEntry: false });
+
+    if (!stat?.isFile() || stat.size > MAX_ADMIN_FILE_BYTES) {
+        return null;
+    }
+
+    return readFileSync(path, "utf8");
 }
 
 /** The worktree's Git admin folder, read from `.git` without a Git process; null when `root` is no worktree. */
@@ -210,13 +232,24 @@ export function worktreeGitDir(root: string): string | null {
     }
 
     // Git reads a gitfile as "gitdir: <path>" with only the line terminators stripped: a space at the end of the
-    // path is part of the folder name.
-    const text = readFileSync(dotGit, "utf8").replace(/[\r\n]+$/, "");
+    // path is part of the folder name, a line break inside it too, and an empty path is no gitfile.
+    const raw = readSmallFile(dotGit);
 
-    if (!text.startsWith("gitdir: ") || /[\r\n]/.test(text)) {
+    if (raw === null) {
+        return null;
+    }
+
+    const text = raw.replace(/[\r\n]+$/, "");
+
+    if (!text.startsWith("gitdir: ")) {
         return null;
     }
 
     const target = text.slice("gitdir: ".length);
+
+    if (target === "") {
+        return null;
+    }
+
     return isAbsolute(target) ? target : resolve(root, target);
 }
