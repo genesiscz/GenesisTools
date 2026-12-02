@@ -801,6 +801,7 @@ describe("worktree-lock", () => {
             join(homedir(), "e"),
         ]);
         expect(shellCommandPaths("echo hello")).toEqual([]);
+        expect(shellCommandPaths("PATH=/a/bin:/b/bin:$PATH ls")).toEqual(["/a/bin", "/b/bin"]);
     });
 
     it("SessionStart in a linked worktree (Grok's envelope) clears the stale lock and locks it", () => {
