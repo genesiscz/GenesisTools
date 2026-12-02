@@ -1213,7 +1213,8 @@ export function releaseSessionWorktree(options: { worktree: string; sessionId: s
 
 /**
  * The absolute paths a shell command names, `~/` expanded. Text only: a command that names no path
- * costs one regex and nothing else.
+ * costs one regex and nothing else. A `:` ends a path, so a `PATH=/a:/b` list is its folders: read as one path it
+ * failed every `.git` lookup with ENAMETOOLONG (2,304 warnings in the day log of 2026-12-01).
  */
 export function shellCommandPaths(command: string): string[] {
     if (!command.includes("/")) {
@@ -1224,7 +1225,7 @@ export function shellCommandPaths(command: string): string[] {
 
     for (const match of command
         .slice(0, MAX_COMMAND_CHARS)
-        .matchAll(/(?:^|[\s'"`=(:])(~?\/[^\s'"`;|&<>()$*?[\]{}]*)/g)) {
+        .matchAll(/(?:^|[\s'"`=(:])(~?\/[^\s'"`;:|&<>()$*?[\]{}]*)/g)) {
         const token = match[1] ?? "";
 
         // `//host/x` is the tail of a URL; `/` alone names the whole disk.
