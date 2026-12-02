@@ -1,3 +1,5 @@
+import { InvalidArgumentError } from "commander";
+
 /** Parses a CLI flag value as a non-negative integer, rejecting anything else with a clear error. */
 export function parseNonNegativeInt(value: string, flag: string): number {
     if (!/^\d+$/.test(value)) {
@@ -11,6 +13,21 @@ export function parseNonNegativeInt(value: string, flag: string): number {
     }
 
     return parsed;
+}
+
+/**
+ * Commander option parser factory for positive integers: `.option("--limit <n>", "...", parsePositiveInt("--limit"))`.
+ * Throws `InvalidArgumentError` (commander prints the message) for non-numeric input, a fraction, zero or a negative.
+ */
+export function parsePositiveInt(flag: string): (raw: string) => number {
+    return (raw: string): number => {
+        const trimmed = raw.trim();
+        if (!/^[1-9]\d*$/.test(trimmed) || !Number.isSafeInteger(Number(trimmed))) {
+            throw new InvalidArgumentError(`${flag} must be a positive integer (got "${raw}")`);
+        }
+
+        return Number.parseInt(trimmed, 10);
+    };
 }
 
 /** Parses a CLI flag value as a finite number from 0 up to `max` (when given), rejecting anything else with a clear error. */

@@ -14,7 +14,7 @@ export {
     suggestEnumFlag,
 } from "./executor";
 export { isQuietOutput } from "./output-mode";
-export { commandWords, parseByteSize, parseNonNegativeInt, parseNonNegativeNumber } from "./parse";
+export { commandWords, parseByteSize, parseNonNegativeInt, parseNonNegativeNumber, parsePositiveInt } from "./parse";
 export { recordRunOnExit } from "./run-record";
 export { printLn, writeStdout } from "./stdout";
 export { toolCommand } from "./tool-command";

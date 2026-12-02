@@ -1,3 +1,4 @@
+import { parsePositiveInt } from "@genesiscz/utils/cli";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
@@ -10,7 +11,7 @@ export function registerSearchCommand(program: Command): void {
         .command("search")
         .description("Search Heureka.cz: products with their price range, shop count and rating, best name match first")
         .argument("<query...>", "Search words")
-        .option("--limit <n>", "How many results (default 10)", (value) => Number.parseInt(value, 10))
+        .option("--limit <n>", "How many results (default 10)", parsePositiveInt("--limit"))
         .action(async (query: string[], flags: { limit?: number }, command: Command) => {
             const words = query.join(" ");
             await withClient(command, async (client, json) => {

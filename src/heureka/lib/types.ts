@@ -37,7 +37,7 @@ export interface PriceChart {
 export type Verdict = "good" | "typical" | "high";
 
 export interface PriceStats {
-    /** The lowest offer today (the chart's `minPrice`, else its newest point). */
+    /** The lowest offer today (the chart's `minPrice`); absent when no shop offers it today, never an older point. */
     now?: number;
     /** The newest point at or before `days` days ago. */
     ago: { days: number; date?: string; price?: number };

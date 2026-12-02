@@ -102,6 +102,13 @@ describe("price stats", () => {
         expect(priceStats(chart(800), { agoDays: 60, now }).allTimeLow).toEqual({ price: 800, date: "2026-11-29" });
     });
 
+    test("no offer today leaves now and the verdict absent, whatever the newest point says", () => {
+        const stats = priceStats({ ...chart(1000), minPrice: undefined }, { agoDays: 60, now });
+        expect(stats.now).toBeUndefined();
+        expect(stats.verdict).toBeUndefined();
+        expect(priceStats(chart(0), { agoDays: 60, now }).now).toBeUndefined();
+    });
+
     test("an empty chart gives no verdict", () => {
         expect(priceStats({ points: [] }, { agoDays: 60, now })).toEqual({
             now: undefined,

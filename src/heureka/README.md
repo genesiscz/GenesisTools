@@ -23,7 +23,7 @@ tools heureka --json history "Tapo P110M"                    # machine-readable
 Global flags: `--json`, `--no-cache` (fetch fresh; the answers are still stored), `--port <n>` (the browser's debug
 port), `-v` (also logs `requests: N (cache hits: M)` at the end).
 
-`history` prints per product: today's lowest offer (`now`), the price `--ago` days back (the newest weekly point
+`history` prints per product: today's lowest offer (`now`, empty when no shop offers it today), the price `--ago` days back (the newest weekly point
 at or before that day), the 90-day low (today included) and the 90-day average of the weekly lows, the all-time low
 of the chart with its date, and a verdict:
 

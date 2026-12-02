@@ -19,14 +19,19 @@ function round(value: number): number {
 /**
  * Today's price against the weekly chart: the price `agoDays` ago (the newest point at or before that day), the
  * 90-day low (today included) and average of the weekly lows, the all-time low with its date, and a verdict:
- * `good` at or within 1% of the 90-day low, `high` at 5% or more above the 90-day average, else `typical`.
+ * `good` at or within 1% of the 90-day low, `high` at 5% or more above the 90-day average, else `typical`. With no
+ * positive offer today, `now` and the verdict stay absent.
  */
 export function priceStats(chart: PriceChart, opts: { agoDays: number; now: Date }): PriceStats {
     const points = [...chart.points]
         .filter((point: PricePoint) => Number.isFinite(point.priceMin) && point.priceMin > 0)
         .sort((a, b) => a.date.localeCompare(b.date));
     const today = Date.UTC(opts.now.getUTCFullYear(), opts.now.getUTCMonth(), opts.now.getUTCDate());
-    const now = chart.minPrice ?? points.at(-1)?.priceMin;
+    // Only a positive offer Heureka lists today is "now": an older chart point would pass for a price you can pay today.
+    const now =
+        typeof chart.minPrice === "number" && Number.isFinite(chart.minPrice) && chart.minPrice > 0
+            ? chart.minPrice
+            : undefined;
 
     const agoDay = today - opts.agoDays * DAY_MS;
     const agoPoint = points.filter((point) => dayOf(point.date) <= agoDay).at(-1);
