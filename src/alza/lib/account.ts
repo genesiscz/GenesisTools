@@ -556,10 +556,15 @@ export function trustedContinuation(baseUrl: string, next: string | undefined, l
     return url.toString();
 }
 
-/** The `offset` of a paging link: where `orders list --offset` continues. */
-function offsetOf(link: string | undefined): number | undefined {
-    const raw = link ? /[?&]offset=(\d+)/.exec(link)?.[1] : undefined;
-    return raw === undefined ? undefined : Number(raw);
+/**
+ * The `offset` of a paging link that may be followed (see `trustedContinuation`), as a whole number: where
+ * `orders list --offset` continues. Undefined for a refused link or an offset that is not a whole number.
+ */
+function offsetOf(baseUrl: string, link: string | undefined, listPath: string): number | undefined {
+    const trusted = trustedContinuation(baseUrl, link, listPath);
+    const raw = trusted ? new URL(trusted).searchParams.get("offset") : null;
+
+    return raw !== null && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : undefined;
 }
 
 /** The archive answers at most 100 orders a page and links the next page (`paging.next`, an offset). */
@@ -607,8 +612,10 @@ export async function listArchivedOrders(
     let hasMore = false;
     let nextLink: string | undefined;
     let size: number | undefined;
+    let readOffset = opts.offset ?? 0;
     while (url && pages < ARCHIVE_MAX_PAGES && !visited.has(url)) {
         visited.add(url);
+        readOffset = offsetOf(ctx.api.storefront.baseUrl, url, listPath) ?? readOffset;
         const page = parseOrders(
             await ctx.api.json(ordersPageSchema, url, { withToken: true, cacheSeconds: opts.cacheSeconds }),
             "archive"
@@ -631,7 +638,9 @@ export async function listArchivedOrders(
                 : undefined;
     }
 
-    const nextOffset = hasMore ? offsetOf(nextLink) : undefined;
+    const next = hasMore ? offsetOf(ctx.api.storefront.baseUrl, nextLink, listPath) : undefined;
+    // A link back to a page already read would repeat it: only an offset past the last page read is a way forward.
+    const nextOffset = next !== undefined && next > readOffset ? next : undefined;
     logger.debug({ pages, orders: orders.length, size, hasMore, nextOffset, all: opts.all }, "alza order archive");
     return { orders, hasMore, size, pages, nextOffset };
 }
@@ -660,6 +669,13 @@ export async function listOrders(
     };
 }
 
+/** An archived detail is stored for good: an answer that is no order (an unexpected 200 envelope) must not be. */
+const usableOrderDetail = z.unknown().refine((value) => {
+    const parsed = orderSchema.safeParse(value);
+
+    return parsed.success && toOrderSummary(parsed.data) !== undefined;
+}, "not an order detail");
+
 /**
  * One order's detail. `archived` caches the answer for good (an archived order never changes); an active order is
  * always read fresh.
@@ -676,7 +692,7 @@ export async function showOrder(
 
     const uid = await userId(ctx);
     const raw = await ctx.api.json(
-        z.unknown(),
+        opts.archived ? usableOrderDetail : z.unknown(),
         `/api/users/${uid}/v1/orders/${orderId}?country=${ctx.api.storefront.country}`,
         { withToken: true, cacheSeconds: opts.archived ? FOREVER_SECONDS : undefined }
     );
