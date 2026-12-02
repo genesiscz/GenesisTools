@@ -27,18 +27,23 @@
 
 import {
     appendFileSync,
+    closeSync,
     copyFileSync,
     existsSync,
     mkdirSync,
     mkdtempSync,
+    openSync,
     readdirSync,
     readFileSync,
+    readSync,
     rmSync,
     statSync,
     writeFileSync,
+    writeSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { Glob } from "bun";
 
 type EventKind = "seat" | "session" | "spawn" | "resume" | "fresh" | "done" | "note" | "end";
@@ -510,6 +515,38 @@ function isPrompt(row: Row): boolean {
  * row's: that is when the request started, and when the prompt-cache window starts. `mainOnly` skips sidechain rows;
  * `from` and `to` (ms) keep the prompts and the whole calls that started inside a time window.
  */
+/** The lines of a file, read 1 MB at a time: a transcript of hundreds of MB is never one string in memory. */
+function* linesOf(file: string): Generator<string> {
+    const fd = openSync(file, "r");
+    const buffer = Buffer.alloc(1 << 20);
+    // A character can be split between two reads: the decoder keeps its first bytes for the next one.
+    const decoder = new StringDecoder("utf8");
+    let rest = "";
+
+    try {
+        for (;;) {
+            const read = readSync(fd, buffer, 0, buffer.length, null);
+
+            if (read === 0) {
+                break;
+            }
+
+            const text = rest + decoder.write(buffer.subarray(0, read));
+            const lines = text.split("\n");
+            rest = lines.pop() ?? "";
+            yield* lines;
+        }
+
+        rest += decoder.end();
+
+        if (rest) {
+            yield rest;
+        }
+    } finally {
+        closeSync(fd);
+    }
+}
+
 export function readTranscript(
     file: string,
     opts: { mainOnly?: boolean; from?: number; to?: number } = {}
@@ -519,7 +556,7 @@ export function readTranscript(
     const inWindow = (t: number) =>
         (opts.from === undefined || t >= opts.from) && (opts.to === undefined || t <= opts.to);
 
-    for (const line of readFileSync(file, "utf8").split("\n")) {
+    for (const line of linesOf(file)) {
         if (!line.includes('"assistant"') && !line.includes('"user"')) {
             continue;
         }
@@ -1041,11 +1078,11 @@ function priceWithTools(file: string): Priced {
 function priceWindow(file: string, sessionId: string, from: number, to: number): Priced {
     const dir = mkdtempSync(join(tmpdir(), "arena-main-"));
     const copy = join(dir, `${sessionId}.jsonl`);
-    const lines = readFileSync(file, "utf8").split("\n");
-    // Two passes, so no parsed row is kept: the first indexes each message id's first time, the second selects.
+    // Two passes over the file, so no parsed row and no copy of the file is kept: the first indexes each message id's
+    // first time, the second writes the selected rows straight to the copy.
     const firstAt = new Map<string, number>();
 
-    for (const line of lines) {
+    for (const line of linesOf(file)) {
         const row = line.trim() ? parseRow(line) : undefined;
         const t = row?.timestamp ? Date.parse(row.timestamp) : Number.NaN;
         const id = row?.message?.id;
@@ -1055,17 +1092,28 @@ function priceWindow(file: string, sessionId: string, from: number, to: number):
         }
     }
 
-    const rows = lines.filter((line) => {
+    const selected = (line: string): boolean => {
         const row = line.trim() ? parseRow(line) : undefined;
         const t = row?.timestamp ? Date.parse(row.timestamp) : Number.NaN;
         const id = row?.message?.id;
         const at = id !== undefined ? (firstAt.get(id) ?? t) : t;
 
         return row !== undefined && !row.isSidechain && at >= from && at <= to;
-    });
+    };
 
     try {
-        writeFileSync(copy, `${rows.join("\n")}\n`);
+        const out = openSync(copy, "w");
+
+        try {
+            for (const line of linesOf(file)) {
+                if (selected(line)) {
+                    writeSync(out, `${line}\n`);
+                }
+            }
+        } finally {
+            closeSync(out);
+        }
+
         return priceWithTools(copy);
     } finally {
         rmSync(dir, { recursive: true, force: true });
