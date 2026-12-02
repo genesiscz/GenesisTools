@@ -34,6 +34,8 @@ public final class RecordingBarModel: ObservableObject {
     @Published public private(set) var audioLevels: (microphone: Double, systemAudio: Double)?
     /// The display a "Follow display" take records now, as its engine reports it; nil before the first report.
     @Published public private(set) var liveDisplay: RecordingDisplay?
+    /// Counts the engine's display reports, so a refused target change keeps a report that arrived while it was pending.
+    private var liveDisplayReports = 0
     @Published public private(set) var audioInputs: [RecordingAudioDevice] = []
     @Published public private(set) var audioOutputs: [RecordingAudioDevice] = []
     @Published public private(set) var isRestartPending = false
@@ -199,6 +201,7 @@ public final class RecordingBarModel: ObservableObject {
             return false
         }
         let previousDisplay = liveDisplay
+        let reportsBefore = liveDisplayReports
         if case .target = change { liveDisplay = nil }
         do {
             try await engine.apply(change)
@@ -212,7 +215,7 @@ public final class RecordingBarModel: ObservableObject {
                     setup.target = target
                     liveDisplay = nil
                     phase = .recording(take: take)
-                } else if case .target = change {
+                } else if case .target = change, liveDisplayReports == reportsBefore {
                     liveDisplay = previousDisplay
                 }
                 report(error.localizedDescription, control: change.controlID)
@@ -395,7 +398,9 @@ public final class RecordingBarModel: ObservableObject {
         case let .elapsed(milliseconds): elapsedMs = milliseconds
         case let .warning(message): report(message, control: "recording")
         case let .audioLevels(microphone, systemAudio): audioLevels = (microphone, systemAudio)
-        case let .liveDisplay(display): if liveDisplay != display { liveDisplay = display }
+        case let .liveDisplay(display):
+            liveDisplayReports += 1
+            if liveDisplay != display { liveDisplay = display }
         }
     }
 

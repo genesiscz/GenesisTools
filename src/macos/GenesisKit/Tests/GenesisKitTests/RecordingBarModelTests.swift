@@ -116,6 +116,15 @@ final class RecordingBarModelTests: XCTestCase {
         model.apply(.target(display))
         await model.pendingCommand?.value
         XCTAssertEqual(model.liveDisplay, side, "a refused target keeps the current display")
+        let newer = RecordingDisplay(index: 3, name: "Newer", isPrimary: false, width: 1920, height: 1080)
+        engine.beforeApply = {
+            engine.emit(.liveDisplay(newer), take: "take-1")
+            for _ in 0..<200 where model.liveDisplay != newer { try? await Task.sleep(nanoseconds: 5_000_000) }
+        }
+        model.apply(.target(display))
+        await model.pendingCommand?.value
+        engine.beforeApply = nil
+        XCTAssertEqual(model.liveDisplay, newer, "a report that arrived while a refused target was pending stays")
         engine.rejection = nil
         model.apply(.target(display))
         await model.pendingCommand?.value
@@ -123,6 +132,12 @@ final class RecordingBarModelTests: XCTestCase {
         model.apply(.target(.followDisplay))
         await model.pendingCommand?.value
         XCTAssertNil(model.liveDisplay, "returning to Follow display waits for a new engine report")
+        let followed = expectation(description: "the current take reports its display again")
+        let followObservation = model.$liveDisplay.first(where: { $0 == side }).sink { _ in followed.fulfill() }
+        engine.emit(.liveDisplay(side), take: "take-1")
+        await fulfillment(of: [followed], timeout: 2)
+        followObservation.cancel()
+        XCTAssertEqual(model.liveDisplay, side, "the take reports its display before it is discarded")
         model.discard()
         await model.pendingCommand?.value
         XCTAssertNil(model.liveDisplay, "a discarded take forgets its display")
@@ -393,6 +408,8 @@ final class RecordingBarModelTests: XCTestCase {
         var calls: [Call] = []
         var rejection: RecordingEngineError?
         var pauseRejection: RecordingEngineError?
+        /// Runs inside `apply` before it answers, while the model waits for it.
+        var beforeApply: (@MainActor () async -> Void)?
 
         func emit(_ value: RecordingEngineEvent.Value, take: String) {
             stream.continuation.yield(RecordingEngineEvent(take: take, value: value))
@@ -405,6 +422,7 @@ final class RecordingBarModelTests: XCTestCase {
 
         func apply(_ change: RecordingSetupChange) async throws {
             calls.append(.apply(change))
+            await beforeApply?()
             if let rejection { throw rejection }
         }
 
