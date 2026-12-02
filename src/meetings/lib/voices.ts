@@ -890,6 +890,34 @@ export async function renameVoiceOwner(
         };
     }
 
+    // A retry of an applied re-key: its samples left `from`, so the receipt answers, not a new action from no ids.
+    const done = options.token
+        ? view.library.receipts.find((receipt) => receipt.kind === "correct" && receipt.token === options.token)
+        : undefined;
+
+    if (done?.kind === "correct") {
+        const same =
+            done.before.every((sample) => ownerKey(sample.owner) === ownerKey(from)) &&
+            done.after.every((sample) => ownerKey(sample.owner) === ownerKey(to));
+
+        if (!same) {
+            return { status: "refused" as const, reason: "Correction token belongs to a different request." };
+        }
+
+        return {
+            status: "applied" as const,
+            mechanism: "rekey" as const,
+            token: done.token,
+            revision: done.revision,
+            ids: done.after.map((sample) => sample.id),
+            affected: done.impact?.affected ?? [],
+            planToken: done.impact?.planToken ?? "",
+            from,
+            to,
+            undo: { method: "voices.undo" as const, token: done.token },
+        };
+    }
+
     if (!ids.length) {
         return {
             status: "refused" as const,
