@@ -369,7 +369,7 @@ await run({
     ...renameSymbolAcross({ files: counts, oldName: "oldName", newName: "newName" }), // counts pinned per file
   ],
   backupDir: scratchDir("rename-oldName"),
-  verifyCommand: "bunx tsgo --noEmit",
+  verifyCommand: "tsc-rs --noEmit -p tsconfig.json", // optional: the last batch of a change
   leftoversCheck: { names: ["oldName"], dirs: ["."] },
 });
 ```
@@ -406,9 +406,13 @@ mental model of the file is stale, which is the point. Traps that each cost a wa
 The report only proves the ops you DECLARED matched. It cannot know about a call site your
 recon never found. A 50-file rename once reported zero MISS and was still broken. So:
 
-- **Put the project's own check in `--verify` / `verifyCommand`** on every real sweep. A red
-  check keeps the sweep written, exits 3 and prints the undo command; fix forward with a small
-  follow-up spec. Write the BARE command: a `|`, a `;` chain or a background `&` outside quotes
+- **`--verify` / `verifyCommand` is optional, and you decide when to use it.** A batch in the
+  middle of a change needs no check: the files are not finished, and a typecheck or a test run
+  after each batch costs minutes for a red that the next batch fixes. The useful places are the
+  last batch of a change, and a sweep whose call sites your recon may have missed (a rename
+  across many files). You can also run the check yourself once after the last batch. When you
+  pass one, a red check keeps the sweep written, exits 3 and prints the undo command; fix forward
+  with a small follow-up spec. Write the BARE command: a `|`, a `;` chain or a background `&` outside quotes
   is refused in pre-flight (exit 2, nothing written), because both `/bin/sh` and `pipefail` lie
   about a pipeline's exit code, and the CLI trims the output itself. `&&`, `||` and redirects
   are fine; `2>/dev/null` only warns. The escape hatch names the risk in the command:

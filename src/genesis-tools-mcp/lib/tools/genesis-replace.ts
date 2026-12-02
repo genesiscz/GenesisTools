@@ -673,7 +673,8 @@ export const GENESIS_REPLACE_DESCRIPTION =
     "exactly as declared; the batch is all-or-nothing, with a backup in the session's scratch folder. dryRun: true " +
     'previews and writes nothing. diff: "none" | "stat" | "full", default "stat" on a dry run and a real run alike: ' +
     "full adds each changed file's diff text, and every changed file carries diffStat at any level (a FileEdit's " +
-    'own diff wins; renameModule asks full). verify: a command run in cwd after the write; verifyControl: "ts" ' +
+    "own diff wins; renameModule asks full). verify (optional: the last batch of a change, not every batch): a " +
+    'command run in cwd after the write; verifyControl: "ts" ' +
     "first plants a type error and runs that command on it, and the report's verify.control says what happened: " +
     "caught (it reported the probe, so the verify verdict counts) or missed (it did not, so the real verify never " +
     "ran and its status is unknown, exit 3); no control key means none was asked or it could not be measured. The " +
