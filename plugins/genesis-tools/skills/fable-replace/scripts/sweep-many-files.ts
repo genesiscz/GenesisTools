@@ -210,6 +210,61 @@ const diffStatOf = (hunks: Hunk[]): { added: number; removed: number } => ({
     removed: hunks.reduce((sum, h) => sum + h.removed.length, 0),
 });
 
+/** Cells of the LCS table a hunk may fill; a bigger hunk falls back to counting equal lines without their order. */
+const LCS_CELL_LIMIT = 4_000_000;
+
+/**
+ * Which added lines of a hunk keep their place. The patience diff leaves lines it found no anchor for on both sides of
+ * the hunk, so an added line on a longest common subsequence with the removed lines did not change, while one that only
+ * equals some removed line in another order did.
+ */
+const keptAddedLines = ({ removed, added }: Hunk): boolean[] => {
+    if (removed.length * added.length > LCS_CELL_LIMIT) {
+        const unchanged = new Map<string, number>();
+        for (const line of removed) {
+            unchanged.set(line, (unchanged.get(line) ?? 0) + 1);
+        }
+
+        return added.map((line) => {
+            const left = unchanged.get(line) ?? 0;
+            if (left > 0) {
+                unchanged.set(line, left - 1);
+                return true;
+            }
+
+            return false;
+        });
+    }
+
+    const width = added.length + 1;
+    const table = new Uint32Array((removed.length + 1) * width);
+    for (let i = removed.length - 1; i >= 0; i -= 1) {
+        for (let j = added.length - 1; j >= 0; j -= 1) {
+            table[i * width + j] =
+                removed[i] === added[j]
+                    ? table[(i + 1) * width + j + 1] + 1
+                    : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+        }
+    }
+
+    const kept = added.map(() => false);
+    let i = 0;
+    let j = 0;
+    while (i < removed.length && j < added.length) {
+        if (removed[i] === added[j]) {
+            kept[j] = true;
+            i += 1;
+            j += 1;
+        } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+
+    return kept;
+};
+
 /**
  * The first line of `after` (1-based) that the ops added or changed and that an occurrence of `text` covers, or null.
  * A line the patience diff found no anchor for comes back on both sides of its hunk although it did not change, so an
@@ -219,20 +274,8 @@ const diffStatOf = (hunks: Hunk[]): { added: number; removed: number } => ({
 const changedLineHolding = (hunks: Hunk[], after: string, text: string): number | null => {
     const changedLines = new Set<number>();
     for (const hunk of hunks) {
-        const unchanged = new Map<string, number>();
-        for (const line of hunk.removed) {
-            unchanged.set(line, (unchanged.get(line) ?? 0) + 1);
-        }
-        const changed = hunk.added.map((line) => {
-            const left = unchanged.get(line) ?? 0;
-            if (left > 0) {
-                unchanged.set(line, left - 1);
-                return false;
-            }
-            return true;
-        });
-        changed.forEach((isChanged, index) => {
-            if (isChanged) {
+        keptAddedLines(hunk).forEach((kept, index) => {
+            if (!kept) {
                 changedLines.add(hunk.bStart + index + 1);
             }
         });
@@ -246,12 +289,14 @@ const changedLineHolding = (hunks: Hunk[], after: string, text: string): number 
     // A text that ends with a newline covers the lines up to that newline, not the line after it.
     const covered = text.endsWith("\n") ? newlines : newlines + 1;
     let line = 1;
-    let scanned = 0;
+    // The next newline not yet counted. It only moves forward, so a long line is scanned once, not once per match.
+    let newline = after.indexOf("\n");
     for (let at = after.indexOf(text); at !== -1; at = after.indexOf(text, at + 1)) {
-        for (let i = after.indexOf("\n", scanned); i !== -1 && i < at; i = after.indexOf("\n", i + 1)) {
+        while (newline !== -1 && newline < at) {
             line += 1;
+            newline = after.indexOf("\n", newline + 1);
         }
-        scanned = at;
+
         for (let next = line; next < line + covered; next += 1) {
             if (changedLines.has(next)) {
                 return next;
@@ -310,6 +355,12 @@ const gitMoveRefusal = ({
     };
     if (fs.existsSync(to)) {
         return "the target already exists";
+    }
+
+    // git mv moves the link itself, and the content write after it would go through the link to wherever it points
+    // from the new folder: a file the plan never read and the rollback never saved.
+    if (fs.lstatSync(from, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        return "it is a symlink";
     }
 
     const tracked = git(["ls-files", "--error-unmatch", "--", name]);
@@ -1120,6 +1171,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                     fs.rmSync(plan.abs);
                     written.push(`${plan.edit.file} (deleted)`);
                     writtenPaths.push(plan.edit.file);
+                    firstWrittenDir ??= path.dirname(plan.abs);
                     continue;
                 }
 
