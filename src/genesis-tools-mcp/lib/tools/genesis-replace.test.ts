@@ -213,7 +213,7 @@ describe("genesis_replace with a fake spawner", () => {
             [{ cwd: "repo", edits: EDITS }, "cwd must be an absolute path"],
             [{ edits: EDITS }, "cwd is required"],
             [{ cwd: join(CWD, "no-such-folder-for-genesis-replace"), edits: EDITS }, "does not exist"],
-            [{ cwd: CWD }, "pass exactly one of edits, spec or renameModule"],
+            [{ cwd: CWD }, "pass exactly one of edits, spec, renameModule, editsFile or specFile"],
             [{ cwd: CWD, edits: EDITS, spec: "@@ a.ts" }, "(got edits and spec)"],
             [{ cwd: CWD, edits: [] }, "edits must be a non-empty array"],
             [{ cwd: CWD, edits: EDITS, dry: true }, 'unknown argument "dry"'],
@@ -294,6 +294,25 @@ describe("genesis_replace with a fake spawner", () => {
             "ts",
         ]);
         expect(SafeJSON.parse(calls[1].stdin ?? "", { strict: true })).toEqual(rename);
+    });
+
+    test("editsFile and specFile send the path and no stdin; a run that wrote nothing names the next call", async () => {
+        const { calls, spawn } = fakeSpawner({ stdout: SafeJSON.stringify(runReport()) });
+        await handleGenesisReplace({ cwd: CWD, editsFile: "/tmp/retry/edits.json" }, { spawn });
+        await handleGenesisReplace({ cwd: CWD, specFile: "/tmp/retry/spec.frspec" }, { spawn });
+        expect(calls[0].argv.slice(2, 4)).toEqual(["--edits", "/tmp/retry/edits.json"]);
+        expect(calls[0].stdin).toBeUndefined();
+        expect(calls[1].argv.slice(2, 4)).toEqual(["--spec", "/tmp/retry/spec.frspec"]);
+
+        const refused = detailOf(await handleGenesisReplace({ cwd: CWD, editsFile: "edits.json" }, { spawn }));
+        expect(String(refused.error)).toContain("editsFile must be an absolute path");
+
+        const retry = { file: "/tmp/retry/edits.json", door: "edits", next: "run it again" };
+        const missed = runReport({ ok: false, exitCode: 1, missCount: 1, retry });
+        const missSpawner = fakeSpawner({ exitCode: 1, stdout: SafeJSON.stringify(missed) });
+        const miss = detailOf(await handleGenesisReplace({ cwd: CWD, edits: EDITS }, { spawn: missSpawner.spawn }));
+        expect(String(miss.summary)).toContain("change that op in the variable");
+        expect(String(miss.summary)).toContain('{ cwd, editsFile: "/tmp/retry/edits.json" }');
     });
 });
 

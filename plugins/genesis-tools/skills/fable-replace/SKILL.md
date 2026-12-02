@@ -145,6 +145,28 @@ heredoc, and do not parse the printed lines.
 - **Backups** go to the session's scratch folder: `/tmp/cc/<project>/<session>/fable-replace/`
   in a Claude session, `/tmp/codex/…` in Codex. `tools rm` clears it with the session.
 
+## How big one batch is, and what to do after a MISS
+
+- **There is no maximum.** One batch is one logical change: a rename with its call sites, the
+  edits of one feature in three files. In the journal (6,301 runs, 2026-11-05 to 2026-12-02) the
+  share of runs with a MISS rises with the op count (1.9% at 1 op, 4.6% at 4 to 7, 7.2% at 8 to
+  15, 8.5% at 16 to 31), while the cost per op still falls. So a large batch is fine when a MISS
+  is cheap to fix.
+- **Code mode: keep the batch in a variable.** `const edits = [...]`, dry-run it, change only the
+  failed op (`edits[i].ops[j].find = …`), and send the same variable again. A MISS then costs one
+  corrected op, so the batch can be as large as the change.
+- **A shell without code mode: write the spec to a file first** (the Write tool, or `cat > file`),
+  then run `cli.ts --spec <file>`. On a MISS, edit only the failed op in that file and run the
+  same command. A heredoc spec over about 15 ops is the one case to split by file group, because
+  a MISS there makes you send the whole heredoc again.
+- **A failed run keeps its input for you.** When a run that read stdin writes nothing (a MISS, a
+  refusal, a spec error), the CLI saves that input 1:1 in the session scratch folder. The JSON
+  report names it in `retry` (`file`, `door`, `next`), and text mode prints a `NEXT:` line with the
+  command. Change only the failed op in that file and run that command. The MCP tool takes the
+  same file as `editsFile` or `specFile`, and its failure summary names that call, so a direct MCP
+  call never retypes the batch either. Input that came from a file is not copied: `retry` names
+  that file.
+
 ## Quick path: the CLI (use this 90% of the time)
 
 ```bash

@@ -43,7 +43,7 @@ const CHILD_NAME = "fable-replace CLI";
 const DIFF_LEVELS = ["none", "stat", "full"] as const;
 const VERIFY_CONTROLS = ["ts"] as const;
 const REGEX_FLAGS = /^[dgimsuvy]*$/;
-const REPLACE_DOORS = ["edits", "spec", "renameModule"] as const;
+const REPLACE_DOORS = ["edits", "spec", "renameModule", "editsFile", "specFile"] as const;
 const REPLACE_KEYS = [...REPLACE_DOORS, "cwd", "dryRun", "diff", "verify", "verifyControl", "sessionId"];
 const FIND_KEYS = ["cwd", "pattern", "regex", "flags", "roots", "exts"];
 
@@ -330,11 +330,26 @@ function optionalList(tool: string, args: Record<string, unknown>, key: string):
 }
 
 /** The door flag and the stdin payload of the one door the call names. */
-function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin: string } {
+function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: string } {
     const given = REPLACE_DOORS.filter((door) => args[door] !== undefined);
     if (given.length !== 1) {
         const got = given.length > 0 ? ` (got ${given.join(" and ")})` : "";
-        throw new Error(`genesis_replace: pass exactly one of edits, spec or renameModule${got}. Nothing was run.`);
+        throw new Error(
+            `genesis_replace: pass exactly one of edits, spec, renameModule, editsFile or specFile${got}. Nothing was run.`
+        );
+    }
+
+    // A file door: the input lives in a file, such as the retry.file a failed run saved, so a retry sends a path.
+    const fileDoor = args.editsFile !== undefined ? "editsFile" : args.specFile !== undefined ? "specFile" : undefined;
+    if (fileDoor !== undefined) {
+        const file = args[fileDoor];
+        if (typeof file !== "string" || !isAbsolute(file)) {
+            throw new Error(
+                `genesis_replace: ${fileDoor} must be an absolute path to the input file. Nothing was run.`
+            );
+        }
+
+        return { flags: [fileDoor === "editsFile" ? "--edits" : "--spec", file] };
     }
 
     if (args.edits !== undefined) {
@@ -513,6 +528,18 @@ function failureSummary(report: Record<string, unknown>, stderr: string[]): stri
         }
     }
 
+    if (isJsonObject(report.retry) && typeof report.retry.file === "string") {
+        const file = report.retry.file;
+        const key = report.retry.door === "spec" ? "specFile" : report.retry.door === "edits" ? "editsFile" : undefined;
+        lines.push("Next: fix only the failed op and send the same call again. Do not retype the whole batch.");
+        lines.push("In a REPL: change that op in the variable that holds your edits, and pass the same variable.");
+        if (key !== undefined) {
+            lines.push(
+                `Without a REPL: the input is saved 1:1 at ${file}. Edit only that op there, then call with { cwd, ${key}: "${file}" }.`
+            );
+        }
+    }
+
     if (report.exitCode === 3) {
         // written holds plain paths; a person reads a rename as its pair, which files[].renamedTo carries.
         const renamedFrom = new Map(
@@ -669,7 +696,8 @@ export const GENESIS_REPLACE_DESCRIPTION =
     'is { "kind": "rewrite", "content": "…", "expectSha256": "<sha256>" }: dry-run it without expectSha256, then send ' +
     "that report's sha256Before for the file as expectSha256, because a real run without it is refused), spec " +
     "(FRSPEC text, the heredoc format of the fable-replace skill), or renameModule ({ file, symbol, to, roots } " +
-    "renames a type or function, its file and every import of it, staged as a git rename). Every op must match " +
+    "renames a type or function, its file and every import of it, staged as a git rename), or editsFile / " +
+    "specFile (an absolute path to a file that holds that input). Every op must match " +
     "exactly as declared; the batch is all-or-nothing, with a backup in the session's scratch folder. dryRun: true " +
     'previews and writes nothing. diff: "none" | "stat" | "full", default "stat" on a dry run and a real run alike: ' +
     "full adds each changed file's diff text, and every changed file carries diffStat at any level (a FileEdit's " +
@@ -688,7 +716,8 @@ export const GENESIS_REPLACE_DESCRIPTION =
     "rename), backupDir (only when the run backed a file up, so a run that wrote nothing has none), verify, " +
     "warnings. A failure " +
     "THROWS in the REPL, and e.detail is the report, parsed, with a summary sentence that names the rollback command " +
-    "after exit 3; a refusal before the run is { v, ok: false, exitCode: 2, error, summary }. A MISS names the line " +
+    "after exit 3; a refusal before the run is { v, ok: false, exitCode: 2, error, summary }. A run that wrote " +
+    "nothing carries retry: { file, door, next }, its input saved 1:1, and the summary names the next call. A MISS names the line " +
     "to re-read: fix the op and run again; never resend the same edits after exit 3.";
 
 export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
@@ -707,6 +736,14 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
                 "absentInChange?, diff? }. A RegExp field is { source, flags }; an unknown key is refused",
         },
         spec: { type: "string", description: "FRSPEC text, the same format the fable-replace CLI reads on stdin" },
+        editsFile: {
+            type: "string",
+            description: "absolute path of a file that holds the edits JSON, e.g. the retry.file a failed run saved",
+        },
+        specFile: {
+            type: "string",
+            description: "absolute path of a file that holds the FRSPEC text, e.g. the retry.file a failed run saved",
+        },
         renameModule: {
             type: "object",
             properties: {

@@ -494,6 +494,51 @@ const parseJsonInput = (text: string, door: RunDoor): unknown => {
     }
 };
 
+/** One argv word as a shell reads it back: bare when it is safe, else single-quoted. */
+const shellWord = (word: string): string =>
+    /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+
+/**
+ * A run that wrote nothing hands its input back for the next call: input from stdin is saved 1:1 in the session
+ * scratch folder, input from a file is that file. The agent changes only the failed op there and runs `next`, so a
+ * MISS never costs the whole batch typed again. Text mode prints the step as a NEXT line.
+ */
+const withRetry = (
+    report: RunReportJson,
+    input: { door: RunDoor; text: string; runCwd: string; inputPath: string | undefined }
+): RunReportJson => {
+    let file: string;
+    if (input.inputPath !== undefined) {
+        file = path.resolve(input.inputPath);
+    } else {
+        try {
+            file = path.join(scratchDir("retry", { cwd: input.runCwd }), SAVED_INPUT[input.door]);
+            fs.writeFileSync(file, input.text);
+        } catch (err) {
+            console.error(`could not save the input for the next call: ${errorText(err)}`);
+            return report;
+        }
+    }
+
+    const rest: string[] = [];
+    for (let i = 0; i < argv.length; i += 1) {
+        if (argv[i] === `--${input.door}`) {
+            i += 1;
+            continue;
+        }
+
+        rest.push(argv[i]);
+    }
+
+    const command = ["bun", fileURLToPath(import.meta.url), `--${input.door}`, file, ...rest].map(shellWord).join(" ");
+    const next = `Change only the failed op in ${file}, then run: ${command}. Do not send the whole batch again.`;
+    if (!jsonMode) {
+        console.error(`NEXT: ${next}`);
+    }
+
+    return { ...report, retry: { file, door: input.door, next } };
+};
+
 /** A spec, FileEdit[] JSON or rename-module JSON, run through run(); in --json mode the report is the answer. */
 const runDoor = async (): Promise<void> => {
     const door: RunDoor = values.has("--edits") ? "edits" : values.has("--rename-module") ? "rename-module" : "spec";
@@ -569,7 +614,7 @@ const runDoor = async (): Promise<void> => {
         entry.outcome = "spec-error";
         entry.specError = errorText(err);
         console.error(`SPEC ERROR: ${entry.specError}`);
-        return finish(2, refusal(entry.specError));
+        return finish(2, withRetry(refusal(entry.specError), { door, text, runCwd, inputPath }));
     }
 
     const opCount = edits.reduce((sum, e) => sum + (e.ops?.length ?? 0), 0);
@@ -655,7 +700,9 @@ const runDoor = async (): Promise<void> => {
                 entry.outcome = "miss";
             }
 
-            return finish(err.code, reportToJson({ error: err, dryRun, warnings: specWarnings }));
+            const answer = reportToJson({ error: err, dryRun, warnings: specWarnings });
+            const wroteNothing = (failed?.written.length ?? 0) === 0 && err.code !== 3;
+            return finish(err.code, wroteNothing ? withRetry(answer, { door, text, runCwd, inputPath }) : answer);
         }
 
         entry.message = errorText(err);

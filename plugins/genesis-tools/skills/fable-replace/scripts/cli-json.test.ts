@@ -160,6 +160,26 @@ describe("--edits - --json", () => {
         expect(child.stderr).toBe("");
     });
 
+    test("a run that wrote nothing saves its stdin input 1:1 as retry.file, and the fixed file runs with --edits <file>", async () => {
+        put("retry/r.ts", "const r = 1;\n");
+        const input = JSON.stringify([{ file: "r.ts", ops: [{ find: "r = 9", replace: "r = 2" }] }]);
+        const dir = path.join(base, "retry");
+        const missed = await cli(["--edits", "-", "--json", "--cwd", dir], { cwd: base, stdin: input });
+
+        expect(missed.status).toBe(1);
+        const retry = reportOf(missed).retry;
+        expect(retry?.door).toBe("edits");
+        expect(fs.readFileSync(retry?.file ?? "", "utf8")).toBe(input);
+        expect(retry?.next).toContain(`--edits ${retry?.file}`);
+        expect(missed.stderr).toBe("");
+
+        fs.writeFileSync(retry?.file ?? "", input.replace("r = 9", "r = 1"));
+        const fixed = await cli(["--edits", retry?.file ?? "", "--json", "--cwd", dir], { cwd: base });
+        expect(fixed.status).toBe(0);
+        expect(reportOf(fixed).retry).toBeUndefined();
+        expect(read("retry/r.ts")).toBe("const r = 2;\n");
+    });
+
     test("a no-op refusal stays MISS in the v1 wire report and the batch writes nothing", async () => {
         put("edits/a.ts", "const x = 1;\n");
         put("edits/c.ts", "const c = 1;\n");

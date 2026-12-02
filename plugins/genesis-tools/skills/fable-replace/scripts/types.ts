@@ -378,6 +378,11 @@ export interface RunReportJson {
     /** The WARNING lines of the run (a spec's, a verify command's, a git move that fell back). */
     warnings?: string[];
     /**
+     * Set when a run wrote nothing (a MISS, a refusal, a spec error): the input to fix for the next call. Input from
+     * stdin is saved 1:1 in the session scratch folder; input from a file is that file. `next` is the command to run.
+     */
+    retry?: { file: string; door: "spec" | "edits" | "rename-module"; next: string };
+    /**
      * The thrown message: a refusal before any report exists (code 2), or the reason beside a report
      * run() threw (a stale prose mention after a green sweep, exit 3, has no other trace here).
      */
