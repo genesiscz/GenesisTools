@@ -960,17 +960,10 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                 diffsSuppressed += 1;
                 continue;
             }
-            plan.result.diff = formatHunks(plan.hunks, Math.min(maxDiffLines, diffBudget));
-            if (diffBudget > 0) {
-                const text =
-                    diffBudget >= maxDiffLines
-                        ? plan.result.diff
-                        : formatHunks(plan.hunks, Math.min(maxDiffLines, diffBudget));
-                diffBudget -= text.split("\n").length;
-                console.log(paint(COLORS.dim, text));
-            } else {
-                diffsSuppressed += 1;
-            }
+            const text = formatHunks(plan.hunks, Math.min(maxDiffLines, diffBudget));
+            plan.result.diff = text;
+            diffBudget -= text.split("\n").length;
+            console.log(paint(COLORS.dim, text));
         }
     }
 

@@ -93,7 +93,9 @@ heredoc, and do not parse the printed lines.
    declares}]}`. `count` and `total` count occurrences, not lines. It writes nothing.
 2. **The CLI with `--json`.** One door per call: `--edits <file|->` (FileEdit[] JSON),
    `--spec <file>`, `--rename-module <file|->` (the same object as `renameModule`) or
-   `--find <literal|/regex/flags>`. The process prints one JSON object on one line and nothing
+   `--find <literal|/regex/flags>` or `--find-json <file|->` (the object `genesis_replace_find`
+   takes: `{pattern, regex, flags, roots, exts}`, so roots, extensions and text with slashes stay
+   data). The process prints one JSON object on one line and nothing
    else, on stdout or stderr (a crash stack is the only exception), so the REPL's `$`, which
    merges the two streams, parses it with `.json()`:
 

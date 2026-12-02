@@ -111,7 +111,7 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
     }
 
     if (found !== want) {
-        const where = atLineStarts ? lines.join(", ") : matchLines({ content, needle: op.find });
+        const where = lineList(lines);
         return {
             content,
             result: {
@@ -162,7 +162,7 @@ const applyRegex = (content: string, op: RegexOp): AppliedOp => {
             result: {
                 status: op.optional ? "SKIP" : "MISS",
                 desc,
-                reason: `expected ${op.expect} match(es), found ${found} at line(s) ${matchLines({ content, needle: op.find })}`,
+                reason: `expected ${op.expect} match(es), found ${found} at line(s) ${lineList(lines)}`,
                 found,
                 lines,
             },
@@ -291,24 +291,33 @@ const lineAt = (content: string, at: number): number => content.slice(0, at).spl
 
 const WORD_CHAR = /[\p{L}\p{N}_$]/u;
 
-/** The offsets where `text` stands as its own token: a word character at its edge does not run on into the file. */
-const standaloneAt = (content: string, text: string): number[] => {
-    const at: number[] = [];
+/**
+ * Where `text` stands as its own token (a word character at its edge does not run on into the file): the first
+ * offset and the count. The count stops at `limit`, because the caller only compares it with one expected count.
+ */
+const standaloneAt = (content: string, text: string, limit: number): { first: number; count: number } => {
+    let first = -1;
+    let count = 0;
     const wordStart = WORD_CHAR.test(text.at(0) ?? "");
     const wordEnd = WORD_CHAR.test(text.at(-1) ?? "");
 
-    for (let i = content.indexOf(text); i !== -1; i = content.indexOf(text, i + text.length)) {
+    for (let i = content.indexOf(text); i !== -1 && count < limit; i = content.indexOf(text, i + text.length)) {
         const runsOn =
             (wordStart && WORD_CHAR.test(content[i - 1] ?? "")) ||
             (wordEnd && WORD_CHAR.test(content[i + text.length] ?? ""));
 
         if (!runsOn) {
-            at.push(i);
+            first = count === 0 ? i : first;
+            count += 1;
         }
     }
 
-    return at;
+    return { first, count };
 };
+
+/** The line numbers a count-mismatch message lists, cut after `cap` the way `matchLines` cuts them. */
+const lineList = (lines: number[], cap = 12): string =>
+    lines.length > cap ? `${lines.slice(0, cap).join(", ")}, …` : lines.join(", ");
 
 /**
  * Why did a literal needle miss? Say something a reader can act on: the file
@@ -339,9 +348,10 @@ export const nearestHint = ({
         // A short replacement ("x") occurs by chance, also inside a longer word ("export"). Only the count this op would
         // have left behind, counted where the replacement stands as its own token, reads as a re-run, so "all", which
         // leaves any count, never claims one.
-        const standalone = expected === "all" ? [] : standaloneAt(content, replacement);
-        if (standalone.length > 0 && standalone.length === (expected ?? 1)) {
-            return `the REPLACEMENT is already in the file (first at line ${lineAt(content, standalone[0])}): this edit was probably applied before (make the op optional to allow re-runs).`;
+        const want = expected === "all" ? 0 : (expected ?? 1);
+        const standalone = want > 0 ? standaloneAt(content, replacement, want + 1) : { first: -1, count: 0 };
+        if (standalone.count > 0 && standalone.count === want) {
+            return `the REPLACEMENT is already in the file (first at line ${lineAt(content, standalone.first)}): this edit was probably applied before (make the op optional to allow re-runs).`;
         }
     }
 

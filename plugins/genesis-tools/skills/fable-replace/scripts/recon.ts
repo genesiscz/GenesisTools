@@ -187,8 +187,17 @@ export const reconParamsFromJson = (
         }
         return item;
     };
+    let compiled: string | RegExp = pattern;
+    if (regex) {
+        try {
+            compiled = new RegExp(pattern, typeof flags === "string" ? flags : "");
+        } catch (err) {
+            const why = err instanceof Error ? err.message : String(err);
+            throw new FableReplaceError(`find JSON: pattern with flags is not a valid regex (${why})`, 2);
+        }
+    }
     return {
-        pattern: regex ? new RegExp(pattern, typeof flags === "string" ? flags : "") : pattern,
+        pattern: compiled,
         roots: list("roots"),
         exts: list("exts"),
     };

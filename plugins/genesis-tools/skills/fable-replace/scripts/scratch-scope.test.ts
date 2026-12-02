@@ -399,7 +399,7 @@ describe("fable-replace scratch follows a harness session into its session folde
         expect(scratchHarnessSession()).toEqual({ harness: "claude", sessionId: "claude-1" });
         setEnv("FABLE_REPLACE_HARNESS", "codex");
         expect(scratchHarnessSession()).toEqual({ harness: "codex", sessionId: "thread-1" });
-        // Grok sets no session variable, so it needs a session named for it.
+        // With GROK_SESSION_ID unset, selecting Grok alone does not identify a session.
         setEnv("FABLE_REPLACE_HARNESS", "grok");
         expect(scratchHarnessSession()).toBeNull();
         expect(scratchHarnessSession({ sessionId: "grok-1" })).toEqual({ harness: "grok", sessionId: "grok-1" });

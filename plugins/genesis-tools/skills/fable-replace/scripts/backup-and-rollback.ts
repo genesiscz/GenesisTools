@@ -309,7 +309,9 @@ const unstageGitMoves = ({
  * A file that changed AFTER the sweep wrote it (someone edited it by hand, a
  * formatter ran, a later sweep touched it) is reported as drifted and SKIPPED —
  * restoring it would destroy work the backup never saw. Pass `force: true`
- * to restore those too. A recorded `git mv` is unstaged first (`recordGitMove`).
+ * to restore those too. A recorded `git mv` is unstaged first (`recordGitMove`). A move whose index entry or
+ * files changed after the sweep is reported as drifted and its two files are skipped even with `force: true`,
+ * so later staged work is never reset.
  */
 export const rollback = ({ backupDir, force = false, only }: RollbackParams): RollbackReport => {
     const manifestPath = path.join(backupDir, MANIFEST_NAME);
