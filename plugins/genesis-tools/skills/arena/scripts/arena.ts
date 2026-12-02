@@ -7,6 +7,7 @@
  *   arena.ts track    --dir <d> --topic <T> --event spawn|resume|fresh|done|note --seat <n|role>
  *                     --phase <p> [--agent <id>] [--model <m>] [--note <text>]
  *   arena.ts track    --dir <d> --topic <T> --event session --note <main session id>
+ *   arena.ts track    --dir <d> --topic <T> --event end
  *   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds 240] [--fresh-start 66000]
  *   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
  *   arena.ts status   --dir <d> --topic <T>
@@ -37,10 +38,10 @@ import {
     writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Glob } from "bun";
 
-type EventKind = "seat" | "session" | "spawn" | "resume" | "fresh" | "done" | "note";
+type EventKind = "seat" | "session" | "spawn" | "resume" | "fresh" | "done" | "note" | "end";
 type SeatKey = number | string;
 
 interface TrackEvent {
@@ -62,6 +63,8 @@ interface Call {
     output: number;
     context: number;
     model?: string;
+    /** Set when the call wrote to the 1-hour cache instead of the default 5-minute one. */
+    cacheTtlSeconds?: number;
 }
 
 interface Transcript {
@@ -75,9 +78,13 @@ interface CacheBreak {
     contextBefore: number;
     rewritten: number;
     cause: "ttl" | "other";
+    phase?: string;
 }
 
+/** The resume cutoff: a safety margin under the cache lifetime, for advice only. */
 const WARM_SECONDS = 240;
+/** The default prompt-cache lifetime, used to classify a cache break as expiry. */
+const CACHE_TTL_SECONDS = 300;
 const ANCHOR_MS = 120_000;
 const MAIN = "main";
 const ARENA = "arena";
@@ -89,6 +96,7 @@ const USAGE = `usage:
   arena.ts init     --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--case <name>] [--session <main session id>]
   arena.ts track    --dir <d> --topic <T> --event spawn|resume|fresh|done|note --seat <n|role> --phase <p> [--agent <id>] [--model <m>] [--note <text>]
   arena.ts track    --dir <d> --topic <T> --event session --note <main session id>
+  arena.ts track    --dir <d> --topic <T> --event end
   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds ${WARM_SECONDS}] [--fresh-start 66000]
   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
   arena.ts status   --dir <d> --topic <T>
@@ -167,6 +175,12 @@ function parseSeat(value: string): SeatKey {
 }
 
 function paths(dir: string, topic: string) {
+    const unsafe = [...topic].some((c) => c === "/" || c === "\\" || c.charCodeAt(0) < 32);
+
+    if (!topic || unsafe || topic === "." || topic === "..") {
+        fail(`--topic must be one file name part, without / or \\ or control characters: ${JSON.stringify(topic)}`);
+    }
+
     return {
         brief1: join(dir, `${topic}.brief.1.md`),
         brief2: join(dir, `${topic}.brief.2.md`),
@@ -261,8 +275,18 @@ function cmdInit(flags: Map<string, string>): void {
         fail(`an arena needs two to five seats, got ${seats.length}`);
     }
 
-    mkdirSync(dir, { recursive: true });
     const p = paths(dir, topic);
+    const existing = readTrack(p.track);
+    const declared = existing.filter((e) => e.event === "seat");
+    const sameRoster =
+        declared.length === seats.length &&
+        declared.every((e, i) => e.model === seats[i].model && (e.effort ?? "default") === seats[i].effort);
+
+    if (declared.length > 0 && !sameRoster) {
+        fail(`${p.track} already declares other seats: ${declared.map((e) => `${e.model}:${e.effort}`).join(",")}`, 1);
+    }
+
+    mkdirSync(dir, { recursive: true });
     const created: string[] = [];
     const writeIfMissing = (file: string, body: string) => {
         if (!existsSync(file)) {
@@ -285,10 +309,9 @@ function cmdInit(flags: Map<string, string>): void {
         writeIfMissing(p.seat(i + 1), seatFile(topic, i + 1, seat.model, seat.effort, caseName));
     }
 
-    const existing = readTrack(p.track);
     const now = new Date().toISOString();
 
-    if (existing.length === 0) {
+    if (declared.length === 0) {
         const rows = seats.map((seat, i) =>
             JSON.stringify({ ts: now, event: "seat", seat: i + 1, model: seat.model, effort: seat.effort })
         );
@@ -310,7 +333,7 @@ function cmdTrack(flags: Map<string, string>): void {
     const p = paths(need(flags, "dir"), need(flags, "topic"));
     const event = need(flags, "event") as EventKind;
 
-    if (!["session", "spawn", "resume", "fresh", "done", "note"].includes(event)) {
+    if (!["session", "spawn", "resume", "fresh", "done", "note", "end"].includes(event)) {
         fail(`unknown --event ${event}`);
     }
 
@@ -324,6 +347,13 @@ function cmdTrack(flags: Map<string, string>): void {
         }
 
         const row: TrackEvent = { ts, event, seat: MAIN, note: id };
+        appendFileSync(p.track, `${JSON.stringify(row)}\n`);
+        process.stdout.write(`${JSON.stringify(row)}\n`);
+        return;
+    }
+
+    if (event === "end") {
+        const row: TrackEvent = { ts, event, seat: ARENA };
         appendFileSync(p.track, `${JSON.stringify(row)}\n`);
         process.stdout.write(`${JSON.stringify(row)}\n`);
         return;
@@ -357,33 +387,44 @@ function cmdTrack(flags: Map<string, string>): void {
     process.stdout.write(`${JSON.stringify(row)}\n`);
 }
 
-function newestMatch(pattern: string): string | undefined {
-    const root = join(homedir(), ".claude", "projects");
+/** Claude Code's project folders: `$CLAUDE_CONFIG_DIR/projects` when set, else both default homes. */
+function claudeProjectRoots(): string[] {
+    const configDir = process.env.CLAUDE_CONFIG_DIR;
 
-    if (!existsSync(root)) {
-        return undefined;
-    }
+    return configDir
+        ? [join(configDir, "projects")]
+        : [join(homedir(), ".claude", "projects"), join(homedir(), ".config", "claude", "projects")];
+}
 
-    let newest: { file: string; mtime: number } | undefined;
+function bestMatch(pattern: string, prefer: "newest" | "largest"): string | undefined {
+    let best: { file: string; key: number } | undefined;
 
-    for (const rel of new Glob(pattern).scanSync({ cwd: root, onlyFiles: true })) {
-        const file = join(root, rel);
-        const mtime = statSync(file).mtimeMs;
+    for (const root of claudeProjectRoots()) {
+        if (!existsSync(root)) {
+            continue;
+        }
 
-        if (!newest || mtime > newest.mtime) {
-            newest = { file, mtime };
+        for (const rel of new Glob(pattern).scanSync({ cwd: root, onlyFiles: true })) {
+            const file = join(root, rel);
+            const stats = statSync(file);
+            const key = prefer === "newest" ? stats.mtimeMs : stats.size;
+
+            if (!best || key > best.key) {
+                best = { file, key };
+            }
         }
     }
 
-    return newest?.file;
+    return best?.file;
 }
 
 export function findTranscript(agentId: string): string | undefined {
-    return newestMatch(`*/*/subagents/agent-${agentId.replace(/^agent-/, "")}.jsonl`);
+    return bestMatch(`*/*/subagents/agent-${agentId.replace(/^agent-/, "")}.jsonl`, "newest");
 }
 
+/** The largest copy: a cwd move can leave a newer, title-only stub of the session in another project folder. */
 export function findSessionTranscript(sessionId: string): string | undefined {
-    return newestMatch(`*/${sessionId}.jsonl`);
+    return bestMatch(`*/${sessionId}.jsonl`, "largest");
 }
 
 interface Row {
@@ -393,7 +434,15 @@ interface Row {
     isMeta?: boolean;
     origin?: unknown;
     sourceToolUseID?: string;
-    message?: { id?: string; model?: string; usage?: Record<string, number>; content?: unknown };
+    message?: { id?: string; model?: string; usage?: Usage; content?: unknown };
+}
+
+interface Usage {
+    input_tokens?: number;
+    cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
+    output_tokens?: number;
+    cache_creation?: { ephemeral_1h_input_tokens?: number };
 }
 
 function parseRow(line: string): Row | undefined {
@@ -427,7 +476,7 @@ function isPrompt(row: Row): boolean {
  * One call per API response: a response split over several transcript rows shares one message id, and the
  * output count grows while it streams, so the usage of the last row of an id wins. The time stays the first
  * row's: that is when the request started, and when the prompt-cache window starts. `mainOnly` skips sidechain rows;
- * `from` and `to` (ms) keep only rows inside a time window.
+ * `from` and `to` (ms) keep the prompts and the whole calls that started inside a time window.
  */
 export function readTranscript(
     file: string,
@@ -435,6 +484,8 @@ export function readTranscript(
 ): Transcript {
     const byId = new Map<string, Call>();
     const prompts: number[] = [];
+    const inWindow = (t: number) =>
+        (opts.from === undefined || t >= opts.from) && (opts.to === undefined || t <= opts.to);
 
     for (const line of readFileSync(file, "utf8").split("\n")) {
         if (!line.includes('"assistant"') && !line.includes('"user"')) {
@@ -449,12 +500,11 @@ export function readTranscript(
 
         const t = Date.parse(row.timestamp);
 
-        if ((opts.from !== undefined && t < opts.from) || (opts.to !== undefined && t > opts.to)) {
-            continue;
-        }
-
         if (isPrompt(row)) {
-            prompts.push(t);
+            if (inWindow(t)) {
+                prompts.push(t);
+            }
+
             continue;
         }
 
@@ -477,10 +527,13 @@ export function readTranscript(
             output: u.output_tokens ?? 0,
             context: input + cacheRead + cacheWrite,
             model: message.model,
+            ...((u.cache_creation?.ephemeral_1h_input_tokens ?? 0) > 0 ? { cacheTtlSeconds: 3600 } : {}),
         });
     }
 
-    return { calls: [...byId.values()].sort((a, b) => a.t - b.t), prompts: prompts.sort((a, b) => a - b) };
+    const calls = [...byId.values()].filter((call) => inWindow(call.t)).sort((a, b) => a.t - b.t);
+
+    return { calls, prompts: prompts.sort((a, b) => a - b) };
 }
 
 export function readCalls(file: string): Call[] {
@@ -489,11 +542,12 @@ export function readCalls(file: string): Call[] {
 
 /**
  * A call that re-wrote most of the context the previous call had cached. `ttl` when the gap reached the cache
- * lifetime; `other` when the cache broke sooner (a context edit, a changed system prompt or tool list).
+ * lifetime (the previous call's own lifetime when it wrote the 1-hour cache, else `ttlSeconds`, default 300 s);
+ * `other` when the cache broke sooner (a context edit, a changed system prompt or tool list).
  */
 export function cacheBreaks(calls: Call[], opts: { minContext?: number; ttlSeconds?: number } = {}): CacheBreak[] {
     const minContext = opts.minContext ?? 20_000;
-    const ttlSeconds = opts.ttlSeconds ?? WARM_SECONDS;
+    const ttlSeconds = opts.ttlSeconds ?? CACHE_TTL_SECONDS;
     const breaks: CacheBreak[] = [];
 
     for (let i = 1; i < calls.length; i++) {
@@ -507,7 +561,7 @@ export function cacheBreaks(calls: Call[], opts: { minContext?: number; ttlSecon
                 gapSeconds,
                 contextBefore: before.context,
                 rewritten: now.cacheWrite,
-                cause: gapSeconds >= ttlSeconds ? "ttl" : "other",
+                cause: gapSeconds >= (before.cacheTtlSeconds ?? ttlSeconds) ? "ttl" : "other",
             });
         }
     }
@@ -692,10 +746,23 @@ function ledgerCounts(file: string): Record<"rows" | "open" | "settled" | "decid
         return undefined;
     }
 
-    const rows = readFileSync(file, "utf8")
-        .split("\n")
-        .filter((l) => /^\|\s*[A-Z]*\d+\s*\|/.test(l));
-    const count = (status: string) => rows.filter((l) => new RegExp(`\\|\\s*${status}\\s*\\|`, "i").test(l)).length;
+    const lines = readFileSync(file, "utf8").split("\n");
+    // Cells split on unescaped pipes only; the Status column is found by its header, else the second to last.
+    const cellsOf = (line: string) =>
+        line
+            .split(/(?<!\\)\|/)
+            .slice(1, -1)
+            .map((cell) => cell.trim());
+    const header = lines.find((l) => /^\|\s*Id\s*\|/i.test(l));
+    const statusAt = header ? cellsOf(header).findIndex((cell) => /^status$/i.test(cell)) : -1;
+    const rows = lines.filter((l) => /^\|\s*[A-Z]*\d+\s*\|/.test(l));
+    const statusOf = (line: string) => {
+        const cells = cellsOf(line);
+        const cell = statusAt >= 0 ? cells[statusAt] : cells.at(-2);
+
+        return (cell ?? "").toLowerCase().split(/\s+/)[0];
+    };
+    const count = (status: string) => rows.filter((l) => statusOf(l) === status).length;
 
     return {
         rows: rows.length,
@@ -798,16 +865,45 @@ interface Priced {
     output?: number;
 }
 
+/**
+ * The `tools` launcher of the GenesisTools checkout this script runs from, so a worktree prices with its own code;
+ * a copied plugin has no checkout above it and uses the `tools` on PATH.
+ */
+function toolsLauncher(): { cmd: string; cwd?: string } | undefined {
+    let dir = import.meta.dir;
+
+    for (let i = 0; i < 8; i++) {
+        if (existsSync(join(dir, "tools")) && existsSync(join(dir, "src", "utils"))) {
+            return { cmd: join(dir, "tools"), cwd: dir };
+        }
+
+        const parent = dirname(dir);
+
+        if (parent === dir) {
+            break;
+        }
+
+        dir = parent;
+    }
+
+    const onPath = Bun.which("tools");
+
+    return onPath ? { cmd: onPath } : undefined;
+}
+
 /** Cost from `tools ai sessions report`; empty (printed as n/a) when `tools` is missing, fails or hangs. */
 function priceWithTools(file: string): Priced {
-    if (!Bun.which("tools")) {
+    const launcher = toolsLauncher();
+
+    if (!launcher) {
         return {};
     }
 
     let run: ReturnType<typeof Bun.spawnSync>;
 
     try {
-        run = Bun.spawnSync(["tools", "ai", "sessions", "report", file, "--provider", "claude", "--json"], {
+        run = Bun.spawnSync([launcher.cmd, "ai", "sessions", "report", file, "--provider", "claude", "--json"], {
+            cwd: launcher.cwd,
             stderr: "pipe",
             timeout: 120_000,
         });
@@ -829,18 +925,36 @@ function priceWithTools(file: string): Priced {
     }
 }
 
-/** Prices only the main-loop rows inside the window: a copy of those rows goes to a temporary file. */
+/**
+ * Prices only the main-loop calls that started inside the window: a copy of their rows goes to a temporary file.
+ * Every row of a streamed response goes with its first row, so a call is priced whole or not at all.
+ */
 function priceWindow(file: string, sessionId: string, from: number, to: number): Priced {
     const dir = mkdtempSync(join(tmpdir(), "arena-main-"));
     const copy = join(dir, `${sessionId}.jsonl`);
-    const rows = readFileSync(file, "utf8")
+    const parsed = readFileSync(file, "utf8")
         .split("\n")
-        .filter((line) => {
+        .map((line) => {
             const row = line.trim() ? parseRow(line) : undefined;
             const t = row?.timestamp ? Date.parse(row.timestamp) : Number.NaN;
 
-            return row !== undefined && !row.isSidechain && t >= from && t <= to;
+            return { line, row, t, id: row?.message?.id };
         });
+    const firstAt = new Map<string, number>();
+
+    for (const { t, id } of parsed) {
+        if (id !== undefined && !Number.isNaN(t)) {
+            firstAt.set(id, Math.min(firstAt.get(id) ?? t, t));
+        }
+    }
+
+    const rows = parsed
+        .filter(({ row, t, id }) => {
+            const at = id !== undefined ? (firstAt.get(id) ?? t) : t;
+
+            return row !== undefined && !row.isSidechain && at >= from && at <= to;
+        })
+        .map(({ line }) => line);
 
     try {
         writeFileSync(copy, `${rows.join("\n")}\n`);
@@ -866,24 +980,34 @@ interface Start {
 
 /**
  * The seat's start events (spawn, resume, fresh) in log order, each moved to the prompt row of its agent's
- * transcript nearest the logged time, within 120 s either side. A resume without --agent belongs to the
- * seat's latest agent. Unmatched starts keep their logged time.
+ * transcript nearest the logged time, within 120 s either side. Anchors keep the log order: a start takes no
+ * prompt before its agent's previous anchor, and no prompt nearer to its agent's next start; such a start stays
+ * unanchored. A resume without --agent belongs to the seat's latest agent. Unmatched starts keep their logged time.
  */
 export function anchorStarts(events: TrackEvent[], seat: SeatKey, promptsOf: (agent: string) => number[]): Start[] {
     const used = new Set<string>();
+    const lastAnchor = new Map<string, number>();
     const starts: Start[] = [];
+    const list = events.filter((x) => x.seat === seat && START_EVENTS.includes(x.event));
     let current: string | undefined;
+    const agentOf = list.map((e) => {
+        current = e.agent ?? current;
+        return current;
+    });
 
-    for (const e of events.filter((x) => x.seat === seat && START_EVENTS.includes(x.event))) {
+    for (const [i, e] of list.entries()) {
         const logged = Date.parse(e.ts);
-        const agent = e.agent ?? current;
-        current = agent;
+        const agent = agentOf[i];
+        const nextIndex = agentOf.findIndex((a, j) => j > i && a === agent);
+        const nextLogged = nextIndex >= 0 ? Date.parse(list[nextIndex].ts) : undefined;
+        const after = agent ? (lastAnchor.get(agent) ?? Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY;
         let best: number | undefined;
 
         for (const t of agent ? promptsOf(agent) : []) {
             const distance = Math.abs(t - logged);
+            const nearerNext = nextLogged !== undefined && Math.abs(t - nextLogged) < distance;
 
-            if (distance > ANCHOR_MS || used.has(`${agent}@${t}`)) {
+            if (distance > ANCHOR_MS || t <= after || nearerNext || used.has(`${agent}@${t}`)) {
                 continue;
             }
 
@@ -892,8 +1016,9 @@ export function anchorStarts(events: TrackEvent[], seat: SeatKey, promptsOf: (ag
             }
         }
 
-        if (best !== undefined) {
+        if (best !== undefined && agent) {
             used.add(`${agent}@${best}`);
+            lastAnchor.set(agent, best);
         }
 
         starts.push({ event: e.event, phase: e.phase, agent, t: best ?? logged, anchored: best !== undefined });
@@ -962,7 +1087,8 @@ export function seatUsage(
         cacheRead: 0,
         cacheWrite: 0,
         output: 0,
-        phases: {},
+        // No prototype: a phase is free CLI text, and "constructor" must not resolve to an inherited value.
+        phases: Object.create(null),
         breaks: [],
         resumes: [],
         fresh: events.filter((e) => e.seat === seat && e.event === "fresh").length,
@@ -996,7 +1122,9 @@ export function seatUsage(
             notes.push(`report counts ${one.priced.output} output tokens for ${agent}, the transcript ${output}`);
         }
 
-        usage.breaks.push(...cacheBreaks(one.calls, { ttlSeconds: warmSeconds }));
+        usage.breaks.push(
+            ...cacheBreaks(one.calls).map((b) => ({ ...b, phase: phaseAt(starts, agent, Date.parse(b.at)) }))
+        );
 
         for (const call of one.calls) {
             usage.calls++;
@@ -1094,7 +1222,8 @@ interface Totals {
     cacheRead: number;
     cacheWrite: number;
     output: number;
-    costUsd: number;
+    /** Absent when no transcript was priced. */
+    costUsd?: number;
     costComplete: boolean;
     breaksTtl: number;
     breaksOther: number;
@@ -1107,8 +1236,11 @@ function totalsOf(rows: SeatUsage[]): Totals {
             cacheRead: acc.cacheRead + s.cacheRead,
             cacheWrite: acc.cacheWrite + s.cacheWrite,
             output: acc.output + s.output,
-            costUsd: acc.costUsd + (s.costUsd ?? 0),
-            costComplete: acc.costComplete && (s.calls === 0 || (s.costUsd !== undefined && !s.costNote)),
+            costUsd: s.costUsd === undefined ? acc.costUsd : (acc.costUsd ?? 0) + s.costUsd,
+            costComplete:
+                acc.costComplete &&
+                s.missing.length === 0 &&
+                (s.calls === 0 || (s.costUsd !== undefined && !s.costNote)),
             breaksTtl: acc.breaksTtl + s.breaks.filter((b) => b.cause === "ttl").length,
             breaksOther: acc.breaksOther + s.breaks.filter((b) => b.cause === "other").length,
         }),
@@ -1117,7 +1249,6 @@ function totalsOf(rows: SeatUsage[]): Totals {
             cacheRead: 0,
             cacheWrite: 0,
             output: 0,
-            costUsd: 0,
             costComplete: true,
             breaksTtl: 0,
             breaksOther: 0,
@@ -1132,23 +1263,24 @@ function renderUsage(topic: string, rows: SeatUsage[], window: { from: number; t
         "",
         `Generated ${new Date().toISOString()} by arena.ts usage. Arena window ${new Date(window.from).toISOString()} to ${new Date(window.to).toISOString()} (${minutes} min).`,
         "",
-        "| Who | Model (transcript) | Agents | Calls | Cache read | Cache write | Output | Cost | Breaks ttl / other | Resumes warm / cold | Fresh |",
+        "| Who | Model (transcript) | Agents | Calls | Cache read | Cache write | Output | Cost | Breaks ttl / other | Resumes warm / cold / unknown | Fresh |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ];
 
     for (const s of rows) {
         const warm = s.resumes.filter((r) => r.warm).length;
+        const unknown = s.resumes.filter((r) => r.idleSeconds === null).length;
         const ttl = s.breaks.filter((b) => b.cause === "ttl").length;
         const cost = s.costUsd === undefined ? "n/a" : `$${s.costUsd.toFixed(2)}${s.costNote ? " (see notes)" : ""}`;
         out.push(
-            `| ${label(s.seat)} | ${modelCell(s)} | ${s.agents.length}${s.missing.length ? ` (${s.missing.length} missing)` : ""} | ${s.calls} | ${fmt(s.cacheRead)} | ${fmt(s.cacheWrite)} | ${fmt(s.output)} | ${cost} | ${ttl} / ${s.breaks.length - ttl} | ${warm} / ${s.resumes.length - warm} | ${s.fresh} |`
+            `| ${label(s.seat)} | ${modelCell(s)} | ${s.agents.length}${s.missing.length ? ` (${s.missing.length} missing)` : ""} | ${s.calls} | ${fmt(s.cacheRead)} | ${fmt(s.cacheWrite)} | ${fmt(s.output)} | ${cost} | ${ttl} / ${s.breaks.length - ttl} | ${warm} / ${s.resumes.length - warm - unknown} / ${unknown} | ${s.fresh} |`
         );
     }
 
     const total = totalsOf(rows);
     out.push(
         "",
-        `Total: ${total.calls} calls · cache read ${fmt(total.cacheRead)} · cache written ${fmt(total.cacheWrite)} · output ${fmt(total.output)} · cost $${total.costUsd.toFixed(2)}${total.costComplete ? "" : " (incomplete: see notes)"} · cache breaks ${total.breaksTtl} ttl / ${total.breaksOther} other`,
+        `Total: ${total.calls} calls · cache read ${fmt(total.cacheRead)} · cache written ${fmt(total.cacheWrite)} · output ${fmt(total.output)} · cost ${total.costUsd === undefined ? "n/a" : `$${total.costUsd.toFixed(2)}`}${total.costComplete ? "" : " (incomplete: see notes)"} · cache breaks ${total.breaksTtl} ttl / ${total.breaksOther} other`,
         ""
     );
 
@@ -1172,14 +1304,18 @@ function renderUsage(topic: string, rows: SeatUsage[], window: { from: number; t
     out.push(
         "## By phase",
         "",
-        "| Who | Phase | Calls | Cache read | Cache write | Output |",
-        "|---|---|---|---|---|---|"
+        "Cost is priced per transcript, so it is per seat and role above, not per phase.",
+        "",
+        "| Who | Phase | Calls | Cache read | Cache write | Output | Breaks ttl / other |",
+        "|---|---|---|---|---|---|---|"
     );
 
     for (const s of rows) {
         for (const [phase, b] of Object.entries(s.phases)) {
+            const breaks = s.breaks.filter((br) => br.phase === phase);
+            const ttl = breaks.filter((br) => br.cause === "ttl").length;
             out.push(
-                `| ${label(s.seat)} | ${phase} | ${b.calls} | ${fmt(b.cacheRead)} | ${fmt(b.cacheWrite)} | ${fmt(b.output)} |`
+                `| ${label(s.seat)} | ${phase} | ${b.calls} | ${fmt(b.cacheRead)} | ${fmt(b.cacheWrite)} | ${fmt(b.output)} | ${ttl} / ${breaks.length - ttl} |`
             );
         }
     }
@@ -1190,7 +1326,7 @@ function renderUsage(topic: string, rows: SeatUsage[], window: { from: number; t
         for (const r of s.resumes) {
             const idle = r.idleSeconds === null ? "idle unknown" : `idle ${r.idleSeconds}s`;
             out.push(
-                `- ${label(s.seat)}, ${r.phase ?? "?"}: ${idle}, ${r.warm ? "warm" : "COLD"}${r.brokeCache ? ", cache broke" : ""}${r.anchored ? "" : ", no prompt row found (logged time used)"}`
+                `- ${label(s.seat)}, ${r.phase ?? "?"}: ${idle}, ${r.idleSeconds === null ? "warmth unknown" : r.warm ? "warm" : "COLD"}${r.brokeCache ? ", cache broke" : ""}${r.anchored ? "" : ", no prompt row found (logged time used)"}`
             );
         }
 
@@ -1217,7 +1353,9 @@ function cmdUsage(flags: Map<string, string>): void {
 
     const warmSeconds = positiveNumber(flags, "warm-seconds", WARM_SECONDS);
     const times = events.map((e) => Date.parse(e.ts));
-    const window = { from: Math.min(...times), to: Math.max(...times) };
+    // An `end` event closes the window after the orchestrator's last work; without one, the newest event does.
+    const end = events.filter((e) => e.event === "end").at(-1);
+    const window = { from: Math.min(...times), to: end ? Date.parse(end.ts) : Math.max(...times) };
     const load = (agent: string): LoadedAgent | undefined => {
         const file = findTranscript(agent);
         return file ? { ...readTranscript(file), priced: priceWithTools(file) } : undefined;
@@ -1259,7 +1397,7 @@ function cmdUsage(flags: Map<string, string>): void {
         const logDir = join(homedir(), ".genesis-tools", "arena");
         mkdirSync(logDir, { recursive: true });
         const summary = {
-            schema: "arena.run@2",
+            schema: "arena.run@3",
             ts: new Date().toISOString(),
             topic,
             dir,
@@ -1277,7 +1415,8 @@ function cmdUsage(flags: Map<string, string>): void {
                 breaksTtl: s.breaks.filter((b) => b.cause === "ttl").length,
                 breaksOther: s.breaks.filter((b) => b.cause === "other").length,
                 resumesWarm: s.resumes.filter((r) => r.warm).length,
-                resumesCold: s.resumes.filter((r) => !r.warm).length,
+                resumesCold: s.resumes.filter((r) => !r.warm && r.idleSeconds !== null).length,
+                resumesUnknown: s.resumes.filter((r) => r.idleSeconds === null).length,
                 fresh: s.fresh,
             })),
         };

@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+    appendFileSync,
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -74,6 +83,27 @@ describe("readTranscript", () => {
         expect(calls[1].context).toBe(62_002);
     });
 
+    test("a window keeps a call that started inside it whole, and drops one that started before it", () => {
+        const file = join(scratch(), "agent-w.jsonl");
+        writeFileSync(
+            file,
+            [
+                row("m0", "2026-12-01T09:59:50Z", 0, 1000, 5),
+                row("m0", "2026-12-01T10:00:05Z", 0, 1000, 50),
+                row("m1", "2026-12-01T10:59:55Z", 0, 2000, 5),
+                row("m1", "2026-12-01T11:00:20Z", 0, 2000, 700),
+            ].join("\n")
+        );
+
+        const { calls } = readTranscript(file, {
+            from: Date.parse("2026-12-01T10:00:00Z"),
+            to: Date.parse("2026-12-01T11:00:00Z"),
+        });
+
+        expect(calls).toHaveLength(1);
+        expect(calls[0].output).toBe(700);
+    });
+
     test("prompt rows are prompts and orchestrator messages, never tool results or loaded skills", () => {
         const file = join(scratch(), "agent-p.jsonl");
         writeFileSync(
@@ -136,6 +166,14 @@ describe("cacheBreaks", () => {
                 cause: "ttl",
             },
         ]);
+    });
+
+    test("a break inside the 5-minute lifetime is not expiry, a 1-hour cache write lasts longer", () => {
+        const calls = [call("2026-12-01T10:00:00Z", 100_000, 1000), call("2026-12-01T10:04:05Z", 0, 101_500)];
+        const hour = [{ ...calls[0], cacheTtlSeconds: 3600 }, call("2026-12-01T10:10:00Z", 0, 101_500)];
+
+        expect(cacheBreaks(calls)[0].cause).toBe("other");
+        expect(cacheBreaks(hour)[0].cause).toBe("other");
     });
 
     test("a break after 69 s is not the cache expiring", () => {
@@ -254,6 +292,43 @@ describe("seatUsage", () => {
         expect(usage.resumes).toEqual([
             { phase: "round-1", idleSeconds: 480, warm: false, brokeCache: true, anchored: true },
         ]);
+    });
+
+    test("a late spawn does not take the next start's prompt, so phases stay in order", () => {
+        const events = [
+            { ts: "2026-12-01T10:01:45Z", event: "spawn" as const, seat: 1, phase: "blind", agent: "a1" },
+            { ts: "2026-12-01T10:02:20Z", event: "resume" as const, seat: 1, phase: "grounding" },
+        ];
+        const prompts = [Date.parse("2026-12-01T10:00:30Z"), Date.parse("2026-12-01T10:02:30Z")];
+
+        const starts = anchorStarts(events, 1, () => prompts);
+
+        expect(starts.map((s) => [s.phase, s.t])).toEqual([
+            ["blind", prompts[0]],
+            ["grounding", prompts[1]],
+        ]);
+    });
+
+    test("a phase named like an Object member gets its own bucket", () => {
+        const events = [
+            { ts: "2026-12-01T10:00:00Z", event: "spawn" as const, seat: 1, phase: "constructor", agent: "a" },
+        ];
+
+        const usage = seatUsage(events, 1, () => ({ calls: [call("2026-12-01T10:01:00Z", 0, 1000)], priced: {} }));
+
+        expect(usage.phases.constructor).toMatchObject({ calls: 1 });
+        expect(JSON.parse(JSON.stringify(usage.phases))).toHaveProperty("constructor");
+    });
+
+    test("a resume with no call and no done before it is unknown, not cold", () => {
+        const events = [
+            { ts: "2026-12-01T10:00:00Z", event: "spawn" as const, seat: 1, phase: "blind", agent: "a" },
+            { ts: "2026-12-01T10:00:00Z", event: "resume" as const, seat: 1, phase: "round-1" },
+        ];
+
+        const usage = seatUsage(events, 1, () => ({ calls: [], priced: {} }));
+
+        expect(usage.resumes[0]).toMatchObject({ idleSeconds: null, warm: false });
     });
 
     test("a prompt row more than 120 s away is not an anchor", () => {
@@ -387,13 +462,37 @@ describe("cli", () => {
         expect(undeclared.err).toContain("seat 4 was not declared");
         expect(cli("advise", ...base, "--seat", "1", "--warm-seconds", "abc").code).toBe(2);
         expect(cli("usage", ...base, "--warm-seconds", "0").code).toBe(2);
+        expect(cli("track", "--dir", dir, "--topic", "../escape", "--event", "end").code).toBe(2);
+        expect(cli("init", ...base, "--seats", "a,c").code).toBe(1);
+    });
+
+    test("init declares its seats in a track that a session event created first", () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T"];
+
+        expect(cli("track", ...base, "--event", "session", "--note", "s-main").code).toBe(0);
+        expect(cli("init", ...base, "--seats", "a,b").code).toBe(0);
+        expect(cli("init", ...base, "--seats", "a,b").code).toBe(0);
+        expect(readTrack(join(dir, "T.track.jsonl")).filter((e) => e.event === "seat")).toHaveLength(2);
+    });
+
+    test("status counts a ledger row by its Status cell only", () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T"];
+        expect(cli("init", ...base, "--seats", "a,b").code).toBe(0);
+        appendFileSync(join(dir, "T.ledger.md"), "| L1 | which \\| shape | open | closed | settled | r1 |\n");
+
+        const status = cli("status", ...base).out;
+
+        expect(status).toContain("ledger: 1 rows · open 0 · settled 1");
     });
 
     test("usage prints n/a for cost when tools is not on PATH", () => {
         const dir = scratch();
         const base = ["--dir", dir, "--topic", "T"];
         expect(cli("init", ...base, "--seats", "a,b").code).toBe(0);
-        const projects = join(dir, "home", ".claude", "projects", "p", "s", "subagents");
+        const config = join(dir, "home", ".claude");
+        const projects = join(config, "projects", "p", "s", "subagents");
         mkdirSync(projects, { recursive: true });
         writeFileSync(join(projects, "agent-a1.jsonl"), row("m1", new Date().toISOString(), 0, 1000));
         expect(cli("track", ...base, "--event", "spawn", "--seat", "1", "--phase", "blind", "--agent", "a1").code).toBe(
@@ -403,12 +502,17 @@ describe("cli", () => {
         const bin = join(dir, "bin");
         mkdirSync(bin);
         symlinkSync(process.execPath, join(bin, "bun"));
-        const run = Bun.spawnSync(["bun", SCRIPT, "usage", ...base], {
+        // A copy outside the checkout, as the plugin runs once installed, so no checkout `tools` is found above it.
+        const copy = join(dir, "arena.ts");
+        copyFileSync(SCRIPT, copy);
+        const run = Bun.spawnSync(["bun", copy, "usage", ...base], {
             stderr: "pipe",
-            env: { ...process.env, HOME: join(dir, "home"), PATH: bin },
+            env: { ...process.env, HOME: join(dir, "home"), CLAUDE_CONFIG_DIR: config, PATH: bin },
         });
+        const out = run.stdout.toString();
 
         expect(run.exitCode).toBe(0);
-        expect(run.stdout.toString()).toContain("n/a");
+        expect(out).toMatch(/^\| seat 1 \| [^|]+ \| 1 \| 1 \| 0 \| 1k \| 100 \| n\/a \|/m);
+        expect(out).toContain("cost n/a");
     });
 });

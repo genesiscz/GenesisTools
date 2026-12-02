@@ -1,6 +1,6 @@
 ---
 name: gt:arena
-description: "Consensus arena: two to five agent seats (different models when possible) design one artifact, first blind, then grounded in the real case, then they read and critique each other in rounds until a ledger of their disagreements stops moving; the orchestrator writes a master, every seat signs it off as the design to build, the master is built and an independent judge checks the build against it. Tracks every spawn, resume and idle gap so the 5-minute prompt cache is not wasted, and reports tokens and cost per seat, role, phase and for the orchestrator from the transcripts. Use it for a design, a method, a skill, a reference or an architecture where one attempt would lock in the wrong shape and the user wants several minds to agree, and whenever the user says \"arena\", \"consensus arena\", \"let the agents argue it out\", \"cross-review each other's designs\", \"until they agree\", \"debate this design\", \"three designers\", or asks for a master design that several models confirm. Not for: picking the best of N attempts without debate (a plain arena or race), reviewing finished code (an adversarial review), or a choice one agent can make."
+description: "Consensus arena: two to five agent seats (different models when possible) design one artifact, first blind, then grounded in the real case, then they read and critique each other in rounds until a ledger of their disagreements stops moving; the orchestrator writes a master, every seat signs it off as the design to build, the master is built and an independent judge checks the build against it. Tracks every spawn, resume and idle gap so the 5-minute prompt cache is not wasted, and reports tokens and cache breaks per seat, role and phase, and cost per seat, role and for the orchestrator, from the transcripts. Use it for a design, a method, a skill, a reference or an architecture where one attempt would lock in the wrong shape and the user wants several minds to agree, and whenever the user says \"arena\", \"consensus arena\", \"let the agents argue it out\", \"cross-review each other's designs\", \"until they agree\", \"debate this design\", \"three designers\", or asks for a master design that several models confirm. Not for: picking the best of N attempts without debate (a plain arena or race), reviewing finished code (an adversarial review), or a choice one agent can make."
 ---
 
 # gt:arena: designs that several agents argue into agreement
@@ -28,7 +28,7 @@ counts the orchestrator; for an arena that already runs, add it with `track --ev
 | `<Topic>.ledger.md` | orchestrator | One row per question the seats answer differently: each seat's position, status `open`/`settled`/`decided`/`dropped`, the round that settled it. |
 | `<Topic>.master.arena.md` | orchestrator | The agreed design. |
 | `<Topic>.track.jsonl` | `arena.ts track` | Every spawn, resume, fresh start and done, with time, phase and agent id. |
-| `<Topic>.usage.md` | `arena.ts usage --write` | Tokens, cost, cache breaks, warm and cold resumes per seat, role and phase, plus the orchestrator. |
+| `<Topic>.usage.md` | `arena.ts usage --write` | Tokens and cache breaks per seat, role and phase; cost and warm, cold and unknown resumes per seat and role; plus the orchestrator. |
 
 Put the folder where the user keeps design notes (a vault, `docs/`), not in `/tmp`: the files are
 the deliverable and the evidence.
@@ -140,6 +140,9 @@ nothing or twice.
 
 ### 7. Measure
 
+After the orchestrator's last build or review action, log the end with
+`arena.ts track --dir <d> --topic <T> --event end`: the orchestrator's window closes there (without it, at
+the newest track event, which leaves out the work after the judge's verdict).
 `arena.ts usage --dir <d> --topic <T> --write --record` writes `<Topic>.usage.md` and appends a
 summary (rounds, ledger rows by status, wall time, total tokens and cost) to
 `~/.genesis-tools/arena/runs.jsonl`, so runs can be compared. It covers the seats, the roles and
