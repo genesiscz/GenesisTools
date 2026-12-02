@@ -248,7 +248,7 @@ final class DisplayChangeTests: XCTestCase {
     }
 
     func testFollowingTakesWhicheverMovedLastThePointerOrTheFocus() {
-        var state = FollowState(holdTicks: 1)
+        var state = FollowState(holdTicks: 0)
         XCTAssertEqual(state.next(pointer: 1, focus: 2), 1, "the first tick takes the pointer's display")
         XCTAssertEqual(state.next(pointer: 1, focus: 2), 1, "nothing moved, so it stays")
         XCTAssertEqual(state.next(pointer: 1, focus: 1), 1)
@@ -270,12 +270,14 @@ final class DisplayChangeTests: XCTestCase {
         XCTAssertEqual(state.candidate, 2)
         XCTAssertEqual(state.next(pointer: 1, focus: 1), 1, "it came back: no switch, nothing pending")
         XCTAssertNil(state.candidate)
-        XCTAssertEqual(state.next(pointer: 2, focus: 1), 1)
-        XCTAssertEqual(state.next(pointer: 2, focus: 1), 2, "two ticks on display 2: the take switches")
-        XCTAssertEqual(state.next(pointer: 2, focus: 3), 2, "a window on display 3 took the focus, one tick")
-        XCTAssertEqual(state.next(pointer: 2, focus: 3), 3, "and held it")
+        XCTAssertEqual(state.next(pointer: 2, focus: 1), 1, "the first tick on display 2 starts the hold")
+        XCTAssertEqual(state.next(pointer: 2, focus: 1), 1, "250 ms on display 2 is not yet half a second")
+        XCTAssertEqual(state.next(pointer: 2, focus: 1), 2, "half a second on display 2: the take switches")
+        XCTAssertEqual(state.next(pointer: 2, focus: 3), 2, "a window on display 3 took the focus")
+        XCTAssertEqual(state.next(pointer: 2, focus: 3), 2, "250 ms later it still waits")
+        XCTAssertEqual(state.next(pointer: 2, focus: 3), 3, "and held it for half a second")
         XCTAssertEqual(state.next(pointer: nil, focus: 3), 3, "a pointer on no display changes nothing")
-        XCTAssertEqual(FollowState(holdTicks: 0).holdTicks, 1, "a hold below one tick switches at once")
+        XCTAssertEqual(FollowState(holdTicks: -1).holdTicks, 0, "a negative hold switches at once")
     }
 
     func testCursorTrackRectWidensASwitchedDisplayToTheMoviesShape() {

@@ -85,8 +85,8 @@ public func focusDisplay(window: CGRect?, mouse: CGPoint?, displays: [DisplayFra
 
 /// `--follow-focus` across moves: the display the pointer is on and the display of the focused window, each read every
 /// tick. The one that moved last wins, so the recording jumps to a screen when the pointer goes there or when a window
-/// on it takes the focus (⌘Tab, a click), and stays put while neither moves. A new display must be asked for
-/// `holdTicks` ticks in a row before the take switches, so a pointer that only crosses a display on its way to
+/// on it takes the focus (⌘Tab, a click), and stays put while neither moves. A new display must still be asked for
+/// `holdTicks` ticks after the tick that first asked for it before the take switches, so a pointer that only crosses a display on its way to
 /// another one leaves the take where it was.
 public struct FollowState: Equatable {
     private enum Mover: Equatable { case pointer, focus }
@@ -94,15 +94,16 @@ public struct FollowState: Equatable {
     public private(set) var pointer: CGDirectDisplayID?
     public private(set) var focus: CGDirectDisplayID?
     public private(set) var chosen: CGDirectDisplayID?
-    /// The display the last move asks for while it waits out the hold, and for how many ticks it has asked.
+    /// The display the last move asks for while it waits out the hold, and how many ticks passed since it first asked.
     public private(set) var candidate: CGDirectDisplayID?
     private var candidateTicks = 0
     private var mover: Mover?
-    /// Ticks in a row a new display must hold. 2 is half a second at the recorder's 250 ms tick; 1 switches at once.
+    /// Ticks a new display must hold after its first ask. 2 is half a second at the recorder's 250 ms tick; 0 switches
+    /// at once.
     public let holdTicks: Int
 
     public init(holdTicks: Int = 2) {
-        self.holdTicks = max(1, holdTicks)
+        self.holdTicks = max(0, holdTicks)
     }
 
     /// The display to record after this tick's reads; the first tick takes the pointer's display, else the focus's.
@@ -133,7 +134,7 @@ public struct FollowState: Equatable {
             candidateTicks += 1
         } else {
             candidate = wanted
-            candidateTicks = 1
+            candidateTicks = 0
         }
         if candidateTicks >= holdTicks {
             chosen = wanted
