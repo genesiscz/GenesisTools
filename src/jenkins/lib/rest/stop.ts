@@ -1,3 +1,4 @@
+import { logger } from "@genesiscz/utils/logger";
 import { getBeforeDeadline, type TriggerClient } from "./trigger";
 
 export interface StopBuildResult {
@@ -31,6 +32,36 @@ interface BuildInfo {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** A redirect to Jenkins' sign-in page (`/login?from=...` or the security realm's own login), not the page a stop sends you back to. */
+function isSignInRedirect(location: string): boolean {
+    try {
+        const url = new URL(location, "http://jenkins.invalid");
+
+        return (
+            /\/securityRealm\/commenceLogin\/?$/.test(url.pathname) ||
+            (/\/login\/?$/.test(url.pathname) && url.searchParams.has("from"))
+        );
+    } catch {
+        return false;
+    }
+}
+
+const SIGN_IN_PATH = /\/(login|securityRealm|oauth2?)(\/|$)/i;
+
+/** A stop answered with a redirect to a sign-in page was not accepted (the redirect is not followed). */
+function redirectsToSignIn(location: unknown): boolean {
+    if (typeof location !== "string") {
+        return false;
+    }
+
+    try {
+        return SIGN_IN_PATH.test(new URL(location, "http://jenkins.invalid/").pathname);
+    } catch (error) {
+        logger.debug({ error, location }, "jenkins: the Location of a stop answer is not a URL");
+        return false;
+    }
+}
 
 /** The build's status, or null when the answer has no boolean `building` (a sign-in page, a partial body). */
 function parseBuild(res: { status: number; data: unknown }, jobPath: string, build: string): BuildInfo | null {
@@ -82,6 +113,18 @@ export async function stopJenkinsBuild(
 
     if (res.status >= 400) {
         throw new Error(`Jenkins refused to stop the build (HTTP ${res.status}): ${jobPath}/${buildNumber}`);
+    }
+
+    const location = typeof res.headers?.location === "string" ? res.headers.location : "";
+
+    if (res.status >= 300 && isSignInRedirect(location)) {
+        throw new Error(
+            `Jenkins redirected the stop to its sign-in page (HTTP ${res.status} -> ${location}): ${jobPath}/${buildNumber}`
+        );
+    }
+
+    if (res.status >= 300 && redirectsToSignIn(res.headers.location)) {
+        throw new Error(`Jenkins sent the stop to a sign-in page (HTTP ${res.status}): ${jobPath}/${buildNumber}`);
     }
 
     const deadline = Date.now() + stopWaitMs;

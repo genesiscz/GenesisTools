@@ -7,7 +7,10 @@ interface Call {
     url: string;
 }
 
-function fakeClient(options: { reads: Array<{ status?: number; data?: unknown }>; post?: { status: number } }) {
+function fakeClient(options: {
+    reads: Array<{ status?: number; data?: unknown }>;
+    post?: { status: number; location?: string };
+}) {
     const calls: Call[] = [];
     const reads = [...options.reads];
     const client: TriggerClient = {
@@ -20,7 +23,10 @@ function fakeClient(options: { reads: Array<{ status?: number; data?: unknown }>
         async post(url) {
             calls.push({ method: "post", url });
 
-            return { status: options.post?.status ?? 200, headers: {} };
+            return {
+                status: options.post?.status ?? 200,
+                headers: options.post?.location ? { location: options.post.location } : {},
+            };
         },
     };
 
@@ -76,6 +82,26 @@ describe("stopJenkinsBuild", () => {
         );
     });
 
+    test("a redirect to the sign-in page is a refusal, not an accepted stop", async () => {
+        const { client } = fakeClient({
+            reads: [{ data: RUNNING }],
+            post: { status: 302, location: "https://jenkins.example/login?from=%2Fjob%2F41" },
+        });
+
+        await expect(stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST)).rejects.toThrow("sign-in");
+    });
+
+    test("a redirect back to the instance is the stop acknowledgement", async () => {
+        const { client } = fakeClient({
+            reads: [{ data: RUNNING }, { data: ABORTED }],
+            post: { status: 302, location: "https://jenkins.example/" },
+        });
+
+        const result = await stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST);
+
+        expect(result).toMatchObject({ state: "stopped", httpStatus: 302 });
+    });
+
     test("an unknown build throws before any stop is sent", async () => {
         const { client, calls } = fakeClient({ reads: [{ status: 404 }] });
 
@@ -126,5 +152,21 @@ describe("stopJenkinsBuild with answers it cannot read", () => {
 
         expect(result).toMatchObject({ state: "unconfirmed", httpStatus: 302 });
         expect(Date.now() - startedAt).toBeLessThan(500);
+    });
+
+    test("a stop that redirects to the sign-in page is refused", async () => {
+        const client: TriggerClient = {
+            async get() {
+                return { status: 200, data: RUNNING };
+            },
+            async post() {
+                return {
+                    status: 302,
+                    headers: { location: "https://jenkins.example/login?from=%2Fjob%2Fapp%2Fjob%2Fmain%2F41%2Fstop" },
+                };
+            },
+        };
+
+        await expect(stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST)).rejects.toThrow(/sign-in/);
     });
 });
