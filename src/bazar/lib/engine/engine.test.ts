@@ -177,6 +177,8 @@ interface Harness {
     clock: { ms: number };
     /** notify defaults to false, except on a replay, where it stays unset as a library caller would leave it. */
     run(extra?: { depth?: "head" | "full"; notify?: boolean; replay?: RunSnapshot }): Promise<number>;
+    /** One run with a source filter and `--max-age`, whatever its status. */
+    attempt(extra: { sources?: string[]; maxAgeMinutes?: number }): ReturnType<typeof runOnce>;
 }
 
 function testConfig(
@@ -242,6 +244,23 @@ function harness(sources: Source[], config?: BazarConfig): Harness {
         script,
         sent,
         clock,
+        attempt(extra) {
+            return runOnce(
+                {
+                    profile: "ps5",
+                    trigger: "manual",
+                    db,
+                    config: cfg,
+                    now,
+                    lockFile: join(tmp, `lock-${dbs.length}`),
+                    snapshotRoot: join(tmp, "snapshots"),
+                    requestLogRoot: join(tmp, "requests"),
+                    notify: false,
+                    ...extra,
+                },
+                deps
+            );
+        },
         async run(extra = {}) {
             const result = await runOnce(
                 {
@@ -962,6 +981,19 @@ describe("verdicts", () => {
             now: new Date(),
         });
         expect(brief.needsVerdict.find((n) => n.key === "bazos:7")?.why).toContain("verdict_stale");
+    });
+});
+
+describe("--max-age", () => {
+    test("a run over one source does not make a later run over every source fresh", async () => {
+        const h = harness([fakeSource({ id: "bazos" }), fakeSource({ id: "sbazar" })]);
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
+        expect((await h.attempt({ sources: ["bazos"] })).status).toBe("finished");
+
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]), read("complete", []));
+        expect((await h.attempt({ maxAgeMinutes: 10 })).status).toBe("finished");
+        expect((await h.attempt({ maxAgeMinutes: 10 })).status).toBe("fresh");
+        expect((await h.attempt({ sources: ["bazos"], maxAgeMinutes: 10 })).status).toBe("fresh");
     });
 });
 
