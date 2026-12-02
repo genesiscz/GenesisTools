@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 
 export interface PrivateWatchman {
     sock: string;
@@ -43,11 +43,17 @@ export function startPrivateWatchman(scratch: string): PrivateWatchman | null {
     return {
         sock,
         pid: () => {
-            if (!existsSync(pidFile)) {
+            let text: string;
+
+            try {
+                text = readFileSync(pidFile, "utf8");
+            } catch (error) {
+                // Missing, unreadable or gone between two samples: the optional CPU sample skips this one.
+                logger.debug({ error, pidFile }, "watchman pid file unreadable");
                 return null;
             }
 
-            const pid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+            const pid = Number.parseInt(text.trim(), 10);
             return Number.isInteger(pid) && pid > 0 ? pid : null;
         },
         stop: () => {

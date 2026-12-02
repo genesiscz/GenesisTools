@@ -52,9 +52,13 @@ function argValue(name: string): string | undefined {
     return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
+/** How long one setup Git command may run before the probe gives up on its repository. */
+const SETUP_GIT_TIMEOUT_MS = 30_000;
+
 function git(cwd: string, args: string[]): void {
     const run = Bun.spawnSync(["git", ...args], {
         cwd,
+        timeout: SETUP_GIT_TIMEOUT_MS,
         stdout: "pipe",
         stderr: "pipe",
         env: {
@@ -67,6 +71,10 @@ function git(cwd: string, args: string[]): void {
             GIT_COMMITTER_EMAIL: "probe@example.com",
         },
     });
+
+    if (run.exitedDueToTimeout) {
+        throw new Error(`git ${args.join(" ")} did not finish within ${SETUP_GIT_TIMEOUT_MS / 1000} s during setup`);
+    }
 
     if (run.exitCode !== 0) {
         throw new Error(`git ${args.join(" ")} failed: ${run.stderr.toString()}`);
@@ -208,6 +216,10 @@ function makeRepo(scratch: string): { main: string; linked: string } {
 async function child(): Promise<void> {
     const id = argValue("--driver") ?? "";
     const trials = Number(argValue("--trials") ?? "200");
+
+    if (!Number.isSafeInteger(trials) || trials < 1) {
+        throw new Error(`--trials must be a positive whole number, got ${argValue("--trials")}`);
+    }
     const outFile = argValue("--out") ?? "";
 
     if (!isWatchDriverId(id)) {

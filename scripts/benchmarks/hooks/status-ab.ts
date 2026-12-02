@@ -421,44 +421,57 @@ async function benchmark(): Promise<void> {
      */
     async function startDaemons(): Promise<Daemons> {
         const watchman = startPrivateWatchman(SCRATCH);
-        const service = Bun.spawn(["bun", join(HERE, "src/genesis-tools/index.ts"), "serve"], {
-            env: { ...env.getProcessEnv(), ...(watchman ? { WATCHMAN_SOCK: watchman.sock } : {}) },
-            stdout: "ignore",
-            stderr: Bun.file(join(SCRATCH, "service.stderr.log")),
-        });
-        const { callWorktreeSnapshot } = await import("@genesiscz/utils/genesis-tools/worktree/thin-client");
-        for (const arm of ARM_IDS) {
-            const driver = ARMS[arm]?.driver;
+        let service: Daemons["service"] | null = null;
 
-            if (!driver) {
-                continue;
-            }
+        try {
+            service = Bun.spawn(["bun", join(HERE, "src/genesis-tools/index.ts"), "serve"], {
+                env: { ...env.getProcessEnv(), ...(watchman ? { WATCHMAN_SOCK: watchman.sock } : {}) },
+                stdout: "ignore",
+                stderr: Bun.file(join(SCRATCH, "service.stderr.log")),
+            });
+            const { callWorktreeSnapshot } = await import("@genesiscz/utils/genesis-tools/worktree/thin-client");
+            for (const arm of ARM_IDS) {
+                const driver = ARMS[arm]?.driver;
 
-            const deadline = Date.now() + WARM_DEADLINE_MS;
-            let last = "not asked";
-
-            while (Date.now() < deadline) {
-                const answer = await callWorktreeSnapshot(
-                    { root: ROOT, driver, fenceMs: 2_000 },
-                    { deadlineMs: 5_000 }
-                );
-
-                if (answer.ok && answer.result.state === "ok") {
-                    last = "ok";
-                    break;
+                if (!driver) {
+                    continue;
                 }
 
-                last = answer.ok ? (answer.result.state === "ok" ? "ok" : answer.result.reason) : answer.reason;
-                await Bun.sleep(Math.min(250, Math.max(0, deadline - Date.now())));
+                const deadline = Date.now() + WARM_DEADLINE_MS;
+                let last = "not asked";
+
+                while (Date.now() < deadline) {
+                    const answer = await callWorktreeSnapshot(
+                        { root: ROOT, driver, fenceMs: 2_000 },
+                        { deadlineMs: 5_000 }
+                    );
+
+                    if (answer.ok && answer.result.state === "ok") {
+                        last = "ok";
+                        break;
+                    }
+
+                    last = answer.ok ? (answer.result.state === "ok" ? "ok" : answer.result.reason) : answer.reason;
+                    await Bun.sleep(Math.min(250, Math.max(0, deadline - Date.now())));
+                }
+
+                // One ask on the hooks' own default bounds tells whether the measured calls can be answered by the service.
+                const probe = await callWorktreeSnapshot({ root: ROOT, driver, fenceMs: 500 }, { deadlineMs: 700 });
+                const probed = probe.ok ? (probe.result.state === "ok" ? "ok" : probe.result.reason) : probe.reason;
+                out.println(
+                    `warm-up ${arm}: ${last}; one ask at 500/700 ms: ${probed} in ${probe.wallMs.toFixed(0)} ms`
+                );
             }
 
-            // One ask on the hooks' own default bounds tells whether the measured calls can be answered by the service.
-            const probe = await callWorktreeSnapshot({ root: ROOT, driver, fenceMs: 500 }, { deadlineMs: 700 });
-            const probed = probe.ok ? (probe.result.state === "ok" ? "ok" : probe.result.reason) : probe.reason;
-            out.println(`warm-up ${arm}: ${last}; one ask at 500/700 ms: ${probed} in ${probe.wallMs.toFixed(0)} ms`);
+            return { service, watchman };
+        } catch (error) {
+            // A failed start or warm-up never reaches the caller's finally, so it stops what it started itself.
+            await stopDaemons(service ? { service, watchman } : null);
+            if (!service) {
+                watchman?.stop();
+            }
+            throw error;
         }
-
-        return { service, watchman };
     }
 
     async function stopDaemons(daemons: Daemons | null): Promise<void> {
