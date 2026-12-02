@@ -250,14 +250,15 @@ function toClip(raw: z.infer<typeof clipSchema>): Clip {
 export function retryAfterMs(header: string | null, attempt: number, now = Date.now()): number {
     const seconds = Number(header);
 
-    if (header && Number.isFinite(seconds) && seconds > 0) {
+    // 0 and a date already past both allow a retry at once; only a missing or unreadable header falls back.
+    if (header?.trim() && Number.isFinite(seconds) && seconds >= 0) {
         return seconds * 1000;
     }
 
     const at = header ? Date.parse(header) : Number.NaN;
 
-    if (!Number.isNaN(at) && at > now) {
-        return at - now;
+    if (!Number.isNaN(at)) {
+        return Math.max(0, at - now);
     }
 
     return Math.min(RATE_LIMIT_MAX_WAIT_MS, 2000 * 2 ** attempt);

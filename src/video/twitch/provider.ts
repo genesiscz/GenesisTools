@@ -67,7 +67,8 @@ async function placeTwitchClips({
 }): Promise<PlacedClips> {
     const vodById = new Map<string, Vod>(known ? [[known.vod.id, known.vod]] : []);
     // A cut already read its VOD; the clip carries its own offset, so no channel list is needed.
-    const channels = known ? [] : new Set(clips.map((clip) => clip.channel));
+    // Only a clip with a VOD id can use the channel's VOD list.
+    const channels = known ? [] : new Set(clips.filter((clip) => clip.streamId).map((clip) => clip.channel));
 
     for (const channel of channels) {
         try {

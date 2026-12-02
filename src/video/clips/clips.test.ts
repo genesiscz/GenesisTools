@@ -276,6 +276,9 @@ describe("Kick API answers", () => {
     it("waits as long as Retry-After asks, and doubles up to 30 s without it", () => {
         expect(retryAfterMs("300", 0)).toBe(300_000);
         expect(retryAfterMs("Thu, 19 Nov 2026 00:01:00 GMT", 0, Date.parse("2026-11-19T00:00:00Z"))).toBe(60_000);
+        expect(retryAfterMs("0", 3)).toBe(0);
+        expect(retryAfterMs("Thu, 19 Nov 2026 00:00:00 GMT", 3, Date.parse("2026-11-19T00:01:00Z"))).toBe(0);
+        expect(retryAfterMs("", 1)).toBe(4000);
         expect(retryAfterMs(null, 1)).toBe(4000);
         expect(retryAfterMs(null, 6)).toBe(30_000);
     });

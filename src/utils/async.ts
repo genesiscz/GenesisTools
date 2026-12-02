@@ -340,6 +340,7 @@ export async function concurrentMap<T, R>({
 /**
  * Runs `task` over the items with at most `jobs` at once; each worker takes the next item when it finishes one, and the
  * results keep the item order. On abort the workers take no new item; the results of the items they finished come back.
+ * When a task throws, the workers take no new item, the tasks in flight finish, and then the first error is thrown.
  */
 export async function mapPool<T, R>({
     items,
@@ -357,14 +358,25 @@ export async function mapPool<T, R>({
     const finished: boolean[] = new Array(items.length).fill(false);
     let next = 0;
 
+    let failed = false;
+
     async function worker(): Promise<void> {
-        while (next < items.length && !signal?.aborted) {
+        while (!failed && next < items.length && !signal?.aborted) {
             const index = next++;
-            results[index] = await task(items[index], index);
-            finished[index] = true;
+            try {
+                results[index] = await task(items[index], index);
+                finished[index] = true;
+            } catch (error) {
+                failed = true;
+                throw error;
+            }
         }
     }
 
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(jobs, items.length)) }, worker));
+    const settled = await Promise.allSettled(Array.from({ length: Math.max(1, Math.min(jobs, items.length)) }, worker));
+    const rejected = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+    if (rejected) {
+        throw rejected.reason;
+    }
     return results.filter((_, index) => finished[index]);
 }

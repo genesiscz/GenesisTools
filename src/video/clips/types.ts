@@ -27,7 +27,10 @@ export interface Clip {
     creator: string | null;
     category: string | null;
     mature: boolean;
-    /** The stream the clip was cut from; the VOD of that stream carries the same `streamId`. */
+    /**
+     * The provider's key that groups a clip with its VOD, not always a native stream id: Kick's stream id, Twitch's VOD
+     * id (null when Twitch names no VOD). The VOD of that group carries the same `streamId`.
+     */
     streamId: string | null;
     /** The clip's start in its VOD as the site says it (Twitch; Kick rounds down to a whole second); null when unsaid. */
     vodOffsetSec: number | null;

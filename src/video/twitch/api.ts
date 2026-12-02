@@ -323,8 +323,15 @@ export async function listTwitchClips({
 
         const nextCursor: string | null = edges.at(-1)?.cursor ?? null;
 
-        if (!pageInfo.hasNextPage || edges.length === 0 || !nextCursor) {
+        if (!pageInfo.hasNextPage) {
             break;
+        }
+
+        if (!nextCursor) {
+            throw new TwitchApiError(
+                `Twitch says more clip pages of ${channel} follow page ${pages}, but names no cursor to reach them; stopped with ${clips.length} clips`,
+                null
+            );
         }
 
         if (nextCursor === cursor || seen.has(nextCursor)) {

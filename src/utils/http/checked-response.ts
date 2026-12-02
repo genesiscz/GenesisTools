@@ -71,7 +71,8 @@ export async function readResponseTextBounded({
             }
         }
     } finally {
-        await reader.cancel();
+        // A failed cancel must neither replace the read's own error nor keep the lock.
+        await reader.cancel().catch(() => undefined);
         reader.releaseLock();
     }
 

@@ -304,7 +304,10 @@ interface PlacedEntry {
 
 function offsetSpan(clip: ManifestClip): Span | null {
     const source = clip.source;
-    return source?.vodOffsetSec != null && source.vodEndOffsetSec != null
+    // An empty or reversed span places the clip nowhere on this axis.
+    return source?.vodOffsetSec != null &&
+        source.vodEndOffsetSec != null &&
+        source.vodEndOffsetSec > source.vodOffsetSec
         ? { start: source.vodOffsetSec, end: source.vodEndOffsetSec }
         : null;
 }
@@ -312,7 +315,7 @@ function offsetSpan(clip: ManifestClip): Span | null {
 function wallSpan(clip: ManifestClip): Span | null {
     const start = Date.parse(clip.source?.startAt ?? "") / 1000;
     const end = Date.parse(clip.source?.endAt ?? "") / 1000;
-    return Number.isFinite(start) && Number.isFinite(end) ? { start, end } : null;
+    return Number.isFinite(start) && Number.isFinite(end) && end > start ? { start, end } : null;
 }
 
 /** Calls `visit` for every pair of entries whose spans overlap; a sweep over the starts, no copy of the list. */
@@ -387,12 +390,18 @@ export function visitOverlaps(manifest: ClipsManifest, visit: (overlap: ClipOver
                 const withBoth = byWall
                     .filter((entry) => withOffset.has(entry.clip.id))
                     .sort((a, b) => a.span.start - b.span.start);
-                for (const wall of wallOnly) {
-                    for (const timed of withBoth) {
-                        if (timed.span.start >= wall.span.end) {
-                            break;
-                        }
-                        if (timed.span.end > wall.span.start) {
+                // One sweep over both lists by start: a timed span that ended before a wall span starts can meet no
+                // later wall span, so it leaves the active set instead of being compared again.
+                let active: PlacedEntry[] = [];
+                let nextTimed = 0;
+                for (const wall of wallOnly.toSorted((a, b) => a.span.start - b.span.start)) {
+                    while (nextTimed < withBoth.length && withBoth[nextTimed].span.start < wall.span.end) {
+                        active.push(withBoth[nextTimed]);
+                        nextTimed++;
+                    }
+                    active = active.filter((timed) => timed.span.end > wall.span.start);
+                    for (const timed of active) {
+                        if (timed.span.start < wall.span.end) {
                             const [first, second] = wall.span.start <= timed.span.start ? [wall, timed] : [timed, wall];
                             visit(overlapOf({ provider, streamId, first, second }));
                         }

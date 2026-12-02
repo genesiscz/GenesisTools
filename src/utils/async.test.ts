@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, jest, test } from "bun:test";
-import { concurrentMap, debounce, KeyedRerun, rateLimitAwareDelay, retry, throttle, withTimeout } from "./async";
+import {
+    concurrentMap,
+    debounce,
+    KeyedRerun,
+    mapPool,
+    rateLimitAwareDelay,
+    retry,
+    throttle,
+    withTimeout,
+} from "./async";
 
 // Bun supports advanceTimersByTime at runtime but the type definitions are incomplete
 declare module "bun:test" {
@@ -481,5 +490,30 @@ describe("rateLimitAwareDelay", () => {
 
         expect(getDelay(1, new Error("RESOURCE_EXHAUSTED"))).toBe(10000);
         expect(getDelay(1, new Error("quota exceeded"))).toBe(10000);
+    });
+});
+
+describe("mapPool", () => {
+    it("takes no new item after a task throws and rejects once the tasks in flight finish", async () => {
+        const started: number[] = [];
+        let inFlightDone = false;
+        const run = mapPool({
+            items: [0, 1, 2, 3, 4, 5],
+            jobs: 2,
+            task: async (item) => {
+                started.push(item);
+                if (item === 0) {
+                    throw new Error("boom");
+                }
+
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                inFlightDone = true;
+                return item;
+            },
+        });
+
+        await expect(run).rejects.toThrow("boom");
+        expect(started).toEqual([0, 1]);
+        expect(inFlightDone).toBe(true);
     });
 });
