@@ -211,11 +211,13 @@ const diffStatOf = (hunks: Hunk[]): { added: number; removed: number } => ({
 });
 
 /**
- * The first line of `after` (1-based) that the ops added or changed and that holds `text`, or null. A line the
- * patience diff found no anchor for comes back on both sides of its hunk although it did not change, so an added line
- * equal to a removed line of the same hunk is skipped. A text with a newline is searched in each hunk's added lines.
+ * The first line of `after` (1-based) that the ops added or changed and that an occurrence of `text` covers, or null.
+ * A line the patience diff found no anchor for comes back on both sides of its hunk although it did not change, so an
+ * added line equal to a removed line of the same hunk is skipped. The text is searched in the whole of `after`, so a
+ * text with a newline that reaches from an unchanged line into a changed one is found too.
  */
-const changedLineHolding = (hunks: Hunk[], text: string): number | null => {
+const changedLineHolding = (hunks: Hunk[], after: string, text: string): number | null => {
+    const changedLines = new Set<number>();
     for (const hunk of hunks) {
         const unchanged = new Map<string, number>();
         for (const line of hunk.removed) {
@@ -229,12 +231,30 @@ const changedLineHolding = (hunks: Hunk[], text: string): number | null => {
             }
             return true;
         });
-        const added = hunk.added.join("\n");
-        for (let at = added.indexOf(text); at !== -1; at = added.indexOf(text, at + 1)) {
-            const first = added.slice(0, at).split("\n").length - 1;
-            const last = first + text.split("\n").length - 1;
-            if (changed.slice(first, last + 1).some(Boolean)) {
-                return hunk.bStart + first + 1;
+        changed.forEach((isChanged, index) => {
+            if (isChanged) {
+                changedLines.add(hunk.bStart + index + 1);
+            }
+        });
+    }
+
+    if (changedLines.size === 0 || text.length === 0) {
+        return null;
+    }
+
+    const newlines = text.split("\n").length - 1;
+    // A text that ends with a newline covers the lines up to that newline, not the line after it.
+    const covered = text.endsWith("\n") ? newlines : newlines + 1;
+    let line = 1;
+    let scanned = 0;
+    for (let at = after.indexOf(text); at !== -1; at = after.indexOf(text, at + 1)) {
+        for (let i = after.indexOf("\n", scanned); i !== -1 && i < at; i = after.indexOf("\n", i + 1)) {
+            line += 1;
+        }
+        scanned = at;
+        for (let next = line; next < line + covered; next += 1) {
+            if (changedLines.has(next)) {
+                return next;
             }
         }
     }
@@ -644,6 +664,11 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             refuseFile(edit.file, structural);
         }
 
+        if (edit.absentInChange?.some((text) => text.length === 0)) {
+            // Every change holds the empty text, and a search for it never moves forward.
+            refuseFile(edit.file, "absentInChange holds an empty text; name the text that must not appear");
+        }
+
         // The hash guards the write, and a code-mode caller has no hasher: its dry run hands back sha256Before.
         if (!dryRun && edit.ops?.some((op) => op.kind === "rewrite" && op.expectSha256 === undefined)) {
             refuseFile(
@@ -884,7 +909,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             }
         }
         for (const text of edit.absentInChange ?? []) {
-            const line = changedLineHolding(hunks, text);
+            const line = changedLineHolding(hunks, after, text);
             if (line !== null) {
                 fileResult.postConditionFailures.push(
                     `absentInChange violated at line ${line}, a line the ops added or changed: "${preview(text)}"`

@@ -272,8 +272,10 @@ if ((jsonMode || values.has("--find") || values.has("--find-json")) && notWithJs
 }
 
 const findOnly = ["--roots", "--ext"].filter((name) => values.has(name));
-if (findOnly.length > 0 && !values.has("--find") && !values.has("--find-json")) {
-    await refuse(`${findOnly.join(" and ")} narrow --find only. Nothing was done.`);
+if (findOnly.length > 0 && !values.has("--find")) {
+    // --find-json reads its roots and exts from the JSON; a flag beside it would be ignored without a word.
+    const where = values.has("--find-json") ? "; with --find-json put roots and exts in the JSON" : "";
+    await refuse(`${findOnly.join(" and ")} narrow --find only${where}. Nothing was done.`);
 }
 
 // Before the console wrapper: the help text is the one answer that stays on stdout under --json.

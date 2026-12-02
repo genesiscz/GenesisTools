@@ -247,14 +247,25 @@ const unstageGitMoves = ({
             ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", relativeFrom, relativeTo],
             options
         );
-        const changedFiles = entries
-            .filter((entry) => entry.original === move.from || entry.original === move.to)
-            .some(
-                (entry) =>
-                    entry.hashAfter !== undefined &&
-                    hashOf(entry.original) !== entry.hashAfter &&
-                    (entry.stored !== null || fs.existsSync(entry.original))
-            );
+        let changedFiles: boolean;
+        try {
+            changedFiles = entries
+                .filter((entry) => entry.original === move.from || entry.original === move.to)
+                .some(
+                    (entry) =>
+                        entry.hashAfter !== undefined &&
+                        hashOf(entry.original) !== entry.hashAfter &&
+                        (entry.stored !== null || fs.existsSync(entry.original))
+                );
+        } catch (err) {
+            // A move path that cannot be read now (it became a folder) blocks this move only; the rest still restore.
+            const error = err instanceof Error ? err.message : String(err);
+            report.failed.push({ file: move.from, error: `could not inspect the git move to ${move.to}: ${error}` });
+            blocked.add(move.from);
+            blocked.add(move.to);
+            continue;
+        }
+
         if (
             index.status !== 0 ||
             (move.indexBefore !== undefined && index.stdout !== move.indexBefore && index.stdout !== move.indexAfter) ||
@@ -713,8 +724,6 @@ export const pruneScratch = ({
     // Each candidate carries the folder it must resolve inside. A symlinked session folder is never listed, and a
     // candidate whose real path leaves its boundary (a link anywhere above it) is refused, so a sweep cannot reach
     // a link's target and delete what lives there.
-    const realRoot = realpathOrNull(root);
-    const inRoot = (dir: string) => ({ dir, boundary: realRoot });
     const noLinkedAncestors = (dir: string): boolean => {
         let current = path.resolve(dir);
         const tmpRoot = path.resolve(os.tmpdir());
@@ -737,6 +746,9 @@ export const pruneScratch = ({
 
         return true;
     };
+    // The shared root gets the same check: a link above it would move the whole sweep into the link's target.
+    const realRoot = noLinkedAncestors(root) ? realpathOrNull(root) : null;
+    const inRoot = (dir: string) => ({ dir, boundary: realRoot });
     const realSession = isRealDir(sessionRoot) && noLinkedAncestors(sessionRoot) ? realpathOrNull(sessionRoot) : null;
     const ownSession = () =>
         realSession === null ? [] : listDirs(sessionRoot, () => true).map((dir) => ({ dir, boundary: realSession }));

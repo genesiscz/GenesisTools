@@ -198,6 +198,26 @@ describe("absentInChange", () => {
         expect(report.ok).toBe(true);
         expect(read("absent/a.ts")).toBe("legacyCall();\nexport const x = 2;\n");
     });
+
+    test("a text that reaches from an unchanged line into a changed one fails; an empty text is refused", async () => {
+        put("absent/b.md", "keep\nold\n");
+        const across = await failed({
+            edits: [{ ...literal("absent/b.md", "old", "new"), absentInChange: ["keep\nnew"] }],
+            dryRun: true,
+            cwd: dir,
+        });
+        expect(across.error.report?.files[0].postConditionFailures).toEqual([
+            'absentInChange violated at line 2, a line the ops added or changed: "keep\\nnew"',
+        ]);
+
+        const empty = await failed({
+            edits: [{ ...literal("absent/b.md", "old", ""), absentInChange: [""] }],
+            dryRun: true,
+            cwd: dir,
+        });
+        expect(empty.error.code).toBe(2);
+        expect(empty.error.message).toContain("absentInChange holds an empty text");
+    });
 });
 
 describe("pre-flight of the new fields", () => {
