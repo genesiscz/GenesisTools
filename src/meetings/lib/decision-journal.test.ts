@@ -5009,5 +5009,10 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
             "exactly what the agent decided"
         );
         expect(ask({ earlier: { ...earlier!, actor: person } })).toThrow("the agent's own entry");
+        // A request of another family, or one whose row shows other words, never proves the user saw the decision.
+        expect(ask({ request: { ...request, id: "custom:x" } })).toThrow("not a relay confirmation");
+        expect(ask({ request: { ...request, rows: [{ id: row, title: "i7", quote: "something else" }] } })).toThrow(
+            "did not show the relayed decision"
+        );
     });
 });

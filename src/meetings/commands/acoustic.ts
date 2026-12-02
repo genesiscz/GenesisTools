@@ -131,7 +131,10 @@ export function registerLegacyVoiceCommands(voice: Command): void {
                             `${TOOL} voices enroll ${shellWord(record.id)} --from ${opts.from} --to ${opts.to}`,
                             `--channel ${channel} --person ${shellWord(person)} --confirmed`,
                         ].join(" ");
-                        return { record, fromSec: opts.from, toSec: opts.to, person, channel, rerun };
+                        // The microphone sits on the right channel only in a right-mic layout, as sound.ts maps it.
+                        const micChannel = record.evidence?.channels?.layout === "right-mic" ? 1 : 0;
+                        const track = channel === micChannel ? "source-mic" : "source-call";
+                        return { record, fromSec: opts.from, toSec: opts.to, person, channel, track, rerun };
                     },
                 });
                 if (!confirmation.confirmed) {
