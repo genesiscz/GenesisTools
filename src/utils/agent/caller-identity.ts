@@ -30,25 +30,29 @@ export function whoIsCallingHere({ env, ...options }: CallerHereOptions = {}): A
     return whoIsCalling(input, options);
 }
 
-let localRecord: CallerRecord | undefined;
+let localRecord: { record: CallerRecord; at: number } | undefined;
+
+/** A resident process (the stdio MCP server lives for a whole agent session) reads its branch and model again after this. */
+const LOCAL_RECORD_TTL_MS = 30_000;
 
 /**
  * Who decides on this call, as a decision keeps it (`CallerRecord`): the identity with `CALLER_RECORD_FACETS`. A
- * local caller's record is read once per process, since its session, folder and terminal do not change while it runs;
+ * local caller's record is kept for 30 s: its session, folder and terminal do not change while it runs, but its git
+ * branch and transcript model do, and a resident server would keep them forever;
  * a caller in a request scope (the MCP gateway) is read for each request. Tests pass `env` and get a fresh read.
  */
 export function callerRecordHere(options: Pick<CallerHereOptions, "env" | "now" | "home"> = {}): CallerRecord {
     const scoped = currentCaller() !== undefined;
     const fresh = scoped || Object.keys(options).length > 0;
 
-    if (!fresh && localRecord) {
-        return localRecord;
+    if (!fresh && localRecord && Date.now() - localRecord.at < LOCAL_RECORD_TTL_MS) {
+        return localRecord.record;
     }
 
     const record = callerRecordOf(whoIsCallingHere({ ...options, facets: CALLER_RECORD_FACETS }));
 
     if (!fresh) {
-        localRecord = record;
+        localRecord = { record, at: Date.now() };
     }
 
     return record;
