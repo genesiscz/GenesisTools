@@ -240,7 +240,7 @@ final class RequestPresentTests: XCTestCase {
         let fake = FakeActions()
         let params = try Self.declared(actions: #"{"kind":"play-meeting","label":"Play clip","meeting":"m","fromSec":1,"toSec":2,"track":"mic-raw"}"#)
         let play = try XCTUnwrap(RequestActions.buttons(for: params, context: fake.context).first)
-        play.prepare()
+        play.prepare {}
         XCTAssertEqual(fake.runs, [["meetings", "play", "m", "--at", "1", "--to", "2", "--track", "mic-raw", "--json", "--no-start"]],
                        "the check plans the same play and starts no player")
         let refusal = #"{"error":{"code":-32000,"data":{"code":"no-transcript-source"},"message":"[no-transcript-source] m has no source with a transcript. Link one: tools meetings link m 'wisprflow:<id>'"}}"#
@@ -319,6 +319,25 @@ final class RequestPresentTests: XCTestCase {
            "action":{"kind":"play-meeting","label":"Play clip","meeting":"m2","fromSec":20,"toSec":25}}]}
         """
         return try JSONDecoder().decode(RequestPresentParams.self, from: Data(json.utf8))
+    }
+
+    func testAWindowWithManyClipRowsChecksTwoClipsAtATimeAndDropsTheRestWhenItCloses() throws {
+        let fake = FakeActions()
+        let rows = (0..<6).map { i in
+            #"{"id":"r\#(i)","title":"Row \#(i)","action":{"kind":"play-meeting","label":"Play clip","meeting":"m","fromSec":\#(i * 10),"toSec":\#(i * 10 + 5)}}"#
+        }.joined(separator: ",")
+        let json = #"{"kind":"notice","id":"many","title":"Many rows","reason":"Check the clips.","createdAt":"2026-11-24T21:00:00.000Z","rows":[\#(rows)]}"#
+        let params = try JSONDecoder().decode(RequestPresentParams.self, from: Data(json.utf8))
+        let buttons = (params.rows ?? []).compactMap { RequestActions.rowButtons(for: params, context: fake.context)[$0.id] }
+        XCTAssertEqual(buttons.count, 6)
+        let stop = RequestActions.prepare(buttons)
+        XCTAssertEqual(fake.runs.count, 2, "two checks run at once, not six")
+        fake.replies.removeFirst()(0, "{}", "")
+        XCTAssertEqual(fake.runs.count, 3, "an answered check starts the next one")
+        stop()
+        fake.replies.removeFirst()(0, "{}", "")
+        fake.replies.removeFirst()(0, "{}", "")
+        XCTAssertEqual(fake.runs.count, 3, "after the window closed, no waiting check starts")
     }
 
     func testRelayedRowsAreTickedOnTheirOwnAndConfirmAnswersOnlyTheTickedOnes() throws {

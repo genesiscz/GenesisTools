@@ -37,28 +37,22 @@ struct RequestActionContext {
     )
 
     /// One `tools` process with the app's scrubbed environment; it ends on its own (`meetings play` returns once its
-    /// player started), so the caller's queue waits for it.
-    private static func runTools(_ argv: [String]) -> (status: Int32, stdout: String, stderr: String) {
+    /// player started), so the caller's queue waits for it. Both pipes are read while it runs and it is killed after
+    /// `timeout` seconds (`runCapturing`), so a chatty stderr or a hung command never holds the queue for good.
+    static func runTools(_ argv: [String], timeout: TimeInterval = 60) -> (status: Int32, stdout: String, stderr: String) {
         let plan = ToolsBridge.launchPlan(binaryPath: ToolsBridge.defaultBinaryPath(), argv: argv)
         let process = Process()
         process.executableURL = plan.executable
         process.arguments = plan.arguments
         process.currentDirectoryURL = plan.workingDirectory
         process.environment = ToolsBridge.scrubbedEnvironment()
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
         process.standardInput = FileHandle.nullDevice
         do {
-            try process.run()
+            let capture = try process.runCapturing(timeout: timeout)
+            return (capture.status, String(decoding: capture.stdout, as: UTF8.self), String(decoding: capture.stderr, as: UTF8.self))
         } catch {
             return (-1, "", "\(error)")
         }
-        let out = stdout.fileHandleForReading.readDataToEndOfFile()
-        let err = stderr.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
     }
 }
 
@@ -84,8 +78,9 @@ protocol RequestActionButton: AnyObject {
     /// Called just before the button starts a clip, so the window stops the clip another button plays: a window plays
     /// one clip at a time.
     var willPlay: (() -> Void)? { get set }
-    /// The window is on screen: check, without side effects, whether a click could work.
-    func prepare()
+    /// The window is on screen: check, without side effects, whether a click could work, and call `done` once the check
+    /// answered (`RequestActions.prepare` starts the next one then).
+    func prepare(_ done: @escaping @MainActor () -> Void)
     /// Stop the clip this button plays, or the one it is starting; the button stays usable.
     func stopPlaying()
     /// The window closed: stop what this button started.
@@ -124,6 +119,22 @@ enum RequestActions {
             }
         }
         return buttons
+    }
+
+    /// Prepares `buttons` in order, at most `slots` at a time, so a checklist of 40 clip rows starts two
+    /// `tools meetings play --no-start` processes, not 40, before anyone plays a clip. The returned closure drops the
+    /// buttons that still wait (the window closed); a check already running answers into its button as before.
+    static func prepare(_ buttons: [RequestActionButton], slots: Int = 2) -> () -> Void {
+        var waiting = buttons[...]
+        var cancelled = false
+        func next() {
+            guard !cancelled, let button = waiting.popFirst() else { return }
+            button.prepare { next() }
+        }
+        for _ in 0..<min(slots, buttons.count) {
+            next()
+        }
+        return { cancelled = true }
     }
 
     static func button(for action: RequestPresentParamsActionsItem, context: RequestActionContext) -> RequestActionButton? {
@@ -185,13 +196,14 @@ final class PlayMeetingButton: RequestActionButton {
 
     var footnote: String { "\(action.label) only plays the clip." }
 
-    func prepare() {
+    func prepare(_ done: @escaping @MainActor () -> Void) {
         guard let argv else {
             problem = invalidRange
             changed?()
-            return
+            return done()
         }
         context.tools(argv + ["--no-start"]) { [weak self] status, _, stderr in
+            defer { done() }
             guard let self, status != 0, pid == nil else { return }
             problem = Self.problem(status: status, stderr: stderr)
             changed?()
@@ -324,7 +336,7 @@ final class OpenLinkButton: RequestActionButton {
 
     var footnote: String { "\(action.label) only opens the page." }
 
-    func prepare() {}
+    func prepare(_ done: @escaping @MainActor () -> Void) { done() }
 
     func close() {
         changed = nil
