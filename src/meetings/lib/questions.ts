@@ -205,6 +205,27 @@ function speakerChoices(
     );
 }
 
+/**
+ * Who a line that does not sound like its seat's only person can be: everyone else in the call at that time, never
+ * the seat person. The line's eligibility is no filter here: it names the people of the line's own seat, and the
+ * voice says the speaker is not one of them (2026-11-25: twelve such questions offered only the seat person).
+ */
+function strangerChoices(
+    owner: string,
+    ranges: readonly RangeItem[],
+    atSec: number,
+    context: QuestionContext
+): string[] {
+    const { present, absent } = presenceAt(context.presence, atSec);
+    const others = [
+        ...ranges.flatMap((r) => r.candidates ?? []),
+        ...present,
+        ...(context.presence?.length ? [] : (context.candidates ?? [])),
+    ].filter((name) => !sameName(name, owner));
+
+    return speakerChoices(others, undefined, absent, context.speakers);
+}
+
 /** Voice exclusions, stranger stretches and roster eliminations need a direct listen even on a short line. */
 export function groupSpeakerQuestions(
     items: MeetingItem[],
@@ -249,18 +270,21 @@ export function groupSpeakerQuestions(
         }
         const indices = ranges.flatMap((r) => context.speakers?.linesFor(r).map((line) => line.index) ?? []);
         const allowed = context.speakers?.choices(indices);
-        const choices = speakerChoices(
-            [
-                ...(typeof person === "string" ? [person] : []),
-                ...(typeof owner === "string" ? [owner] : []),
-                ...ranges.flatMap((r) => r.candidates ?? []),
-                ...(context.candidates ?? []),
-            ],
-            allowed,
-            // Line eligibility already covers attendance; the presence window is the fallback without it.
-            allowed ? [] : presenceAt(context.presence, fromSec).absent,
-            context.speakers
-        );
+        const choices =
+            stranger && typeof owner === "string"
+                ? strangerChoices(owner, ranges, fromSec, context)
+                : speakerChoices(
+                      [
+                          ...(typeof person === "string" ? [person] : []),
+                          ...(typeof owner === "string" ? [owner] : []),
+                          ...ranges.flatMap((r) => r.candidates ?? []),
+                          ...(context.candidates ?? []),
+                      ],
+                      allowed,
+                      // Line eligibility already covers attendance; the presence window is the fallback without it.
+                      allowed ? [] : presenceAt(context.presence, fromSec).absent,
+                      context.speakers
+                  );
         return {
             kind: "question",
             status: "suggested",
@@ -315,7 +339,8 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
             continue;
         }
-        const allowed = speakers.choices(indices);
+        // A stranger question offers the people of the other seat, whom the line's own eligibility leaves out.
+        const allowed = question.evidence?.reason === "not-the-seat-person" ? undefined : speakers.choices(indices);
         if (allowed) {
             const choices = speakerChoices(question.choices, allowed, [], speakers);
             if (!Bun.deepEquals(choices, question.choices)) {

@@ -288,6 +288,37 @@ describe("callers read line eligibility when it is given", () => {
         ]);
     });
 
+    test("a line that does not sound like its seat's only person offers the others in the call, never that person", () => {
+        const stranger = record([
+            {
+                ...range,
+                candidates: ["Alice Example"],
+                evidence: {
+                    reason: "not-the-seat-person",
+                    seatPerson: "Alice Example",
+                    strangerStretch: 1,
+                    endSec: 126,
+                },
+            },
+        ]).items[0]!;
+        const inCall = [
+            { name: "Alice Example", fromSec: 0, toSec: 200 },
+            { name: "Bob Example", fromSec: 0, toSec: 200 },
+            { name: "Carol Example", fromSec: 0, toSec: 200 },
+            { name: "Dan Example", fromSec: 0, toSec: 60 },
+        ];
+        const question = groupSpeakerQuestions([stranger], new Set(), {
+            listenBelow: 0.6,
+            transcript,
+            points: [],
+            presence: inCall,
+        })[0];
+
+        // Dan left at 60 s, before the line at 120 s.
+        expect(question?.choices).toEqual(["Bob Example", "Carol Example"]);
+        expect(question?.evidence).toMatchObject({ reason: "not-the-seat-person", seatPerson: "Alice Example" });
+    });
+
     test("a spot check keeps the eligible person the mute index rules out", () => {
         const prepare = (withSpeakers: boolean) => {
             // A spot check samples lines whose speaker confidence is between 0.5 and 0.7.
