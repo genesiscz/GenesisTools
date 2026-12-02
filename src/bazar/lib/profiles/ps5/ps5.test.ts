@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { classify, explainClassification, ladderFingerprint } from "@app/bazar/lib/profiles/engine";
 import { PS5_CLASSES, type Ps5Class, ps5Profile } from "@app/bazar/lib/profiles/ps5/profile";
 import { fold, foldWithMap, quoteSpan } from "@app/bazar/lib/profiles/text";
-import type { ClassifierInput } from "@app/bazar/lib/profiles/types";
+import type { ClassifierInput, ProductProfile } from "@app/bazar/lib/profiles/types";
 import type { Price } from "@app/bazar/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 
 /** Bump together with ps5Profile.version whenever fold, tiers or flags change. */
-const PINNED = { version: 6, fingerprint: "ce3dd207dcf43954c88026207cf6499003e3840b58b3dd8711f4d139dc88eb75" };
+const PINNED = { version: 7, fingerprint: "0c8b6b82fabe60bf41da810b1d1645c6fd442ccdac9eec2cb4c78ed22d89466a" };
 
 interface CorpusRow {
     source: string;
@@ -188,14 +188,28 @@ describe("ps5 profile corpus", () => {
     it("quotes only text that exists in the listing", () => {
         for (const row of corpus) {
             const result = classify(ps5Profile, inputOf(row));
-            const sources = [row.title, row.description ?? "", ...Object.values(row.attributes ?? {})];
+            const attributes = row.attributes ?? {};
+            const sources: Record<string, string> = {
+                title: row.title,
+                description: row.description ?? "",
+                // The ladder reads the attribute values sorted by key and joined, so a quote may span two of them.
+                attributes: Object.keys(attributes)
+                    .sort()
+                    .map((key) => attributes[key])
+                    .filter((value) => value.length > 0)
+                    .join(" | "),
+            };
 
             for (const evidence of result.evidence) {
                 if (evidence.field === "price") {
                     continue;
                 }
 
-                expect(sources.some((source) => source.includes(evidence.quote))).toBe(true);
+                expect(evidence.quote.length).toBeGreaterThan(0);
+                expect({ field: evidence.field, quoted: sources[evidence.field].includes(evidence.quote) }).toEqual({
+                    field: evidence.field,
+                    quoted: true,
+                });
             }
         }
     });
@@ -247,6 +261,70 @@ describe("ps5 profile rules", () => {
         const joined = classify(ps5Profile, { ...base, attributes: { a: "x\nb=y" } }).inputHash;
         const apart = classify(ps5Profile, { ...base, attributes: { a: "x", b: "y" } }).inputHash;
         expect(joined).not.toBe(apart);
+    });
+
+    it("counts a decimal number as one word of the negation window", () => {
+        const classOf = (description: string) => classify(ps5Profile, textInput({ title: "PS5", description })).class;
+        expect(classOf("Není ani 1.5 PS5 Pro.")).toBe("ps5_unknown");
+        expect(classOf("Není ani 2,5 PS5 Pro.")).toBe("ps5_unknown");
+    });
+
+    it("reads only a whole CFI model number", () => {
+        const classOf = (title: string) => classify(ps5Profile, textInput({ title })).class;
+        expect(classOf("PS5 CFI-7016")).toBe("ps5_pro");
+        expect(classOf("PS5 CFI-1216A")).toBe("ps5_original");
+        expect(classOf("PS5 CFI-70123")).not.toBe("ps5_pro");
+        expect(classOf("PS5 CFI-20160")).not.toBe("ps5_slim");
+    });
+
+    it("classifies a long number before a non-console title in linear time", () => {
+        const started = performance.now();
+        classify(ps5Profile, textInput({ title: `abc ${"1".repeat(60)} ps5 x` }));
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
+    it("names the rule that gave the tier its confidence", () => {
+        const profile = {
+            ...ps5Profile,
+            tiers: [
+                {
+                    id: "name",
+                    fields: ["title"],
+                    effect: "decide",
+                    rules: [
+                        { id: "weak", pattern: /\bps5\b/, means: "ps5_pro", confidence: 0.7, negatable: false },
+                        { id: "strong", pattern: /\bpro\b/, means: "ps5_pro", confidence: 0.95, negatable: false },
+                    ],
+                },
+            ],
+        } satisfies ProductProfile<Ps5Class>;
+        const result = explainClassification(profile, textInput({ title: "PS5 Pro" }));
+        expect([result.classification.confidence, result.classification.ruleId]).toEqual([0.95, "strong"]);
+        expect(result.rows.filter((row) => row.outcome === "decided").map((row) => row.rule)).toEqual(["strong"]);
+    });
+
+    it("reads attributes in a likely tier", () => {
+        const profile = {
+            ...ps5Profile,
+            tiers: [
+                {
+                    id: "storage",
+                    fields: ["attributes"],
+                    effect: "likely",
+                    rules: [
+                        {
+                            id: "storage.2tb",
+                            pattern: /\b2 ?tb\b/,
+                            means: "ps5_pro",
+                            confidence: 0.4,
+                            negatable: false,
+                        },
+                    ],
+                },
+            ],
+        } satisfies ProductProfile<Ps5Class>;
+        const result = classify(profile, { ...textInput({ title: "PS5" }), attributes: { capacity: "2 TB" } });
+        expect([result.class, result.likely]).toEqual(["ps5_unknown", "ps5_pro"]);
     });
 
     it("ends a negation at the end of its sentence", () => {

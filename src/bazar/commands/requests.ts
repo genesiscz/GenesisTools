@@ -2,6 +2,7 @@ import { localTime, openReader, parseCount } from "@app/bazar/commands/shared";
 import { readRequestFile } from "@app/bazar/lib/pipeline/request-log";
 import { requireDuration } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 
@@ -102,7 +103,7 @@ export function registerRequestCommands(program: Command): void {
                             status,
                             String(r.duration_ms),
                             String(r.response_bytes),
-                            r.url.length > 90 ? `${r.url.slice(0, 87)}...` : r.url,
+                            escapeTerminalControls(r.url.length > 90 ? `${r.url.slice(0, 87)}...` : r.url),
                         ]);
                     }
 
@@ -149,32 +150,35 @@ export function registerRequestCommands(program: Command): void {
                 return;
             }
 
-            out.println(`${entry.request.method} ${entry.request.url}`);
+            // A logged request holds remote text: control characters are shown escaped, never sent to the terminal.
+            // --json keeps the stored entry as it is.
+            const safe = escapeTerminalControls;
+            out.println(`${safe(entry.request.method)} ${safe(entry.request.url)}`);
             out.println(
                 `at ${localTime(entry.at)}  source ${entry.source}  run ${entry.runId ?? "-"}  via ${entry.transport ?? "-"}  ${entry.durationMs} ms`
             );
 
             for (const [name, value] of Object.entries(entry.request.headers)) {
-                out.println(`> ${name}: ${value}`);
+                out.println(`> ${safe(name)}: ${safe(value)}`);
             }
 
             if (entry.note) {
-                out.println(`note: ${entry.note}`);
+                out.println(`note: ${safe(entry.note)}`);
             }
 
             if (entry.error) {
-                out.println(`error: ${entry.error.name}: ${entry.error.message}`);
+                out.println(`error: ${safe(entry.error.name)}: ${safe(entry.error.message)}`);
             }
 
             if (entry.response) {
                 out.println(`< HTTP ${entry.response.status}`);
 
                 for (const [name, value] of Object.entries(entry.response.headers)) {
-                    out.println(`< ${name}: ${value}`);
+                    out.println(`< ${safe(name)}: ${safe(value)}`);
                 }
 
                 out.println("");
-                out.print(entry.response.body);
+                out.print(entry.response.body.split("\n").map(safe).join("\n"));
                 out.println("");
             }
         });

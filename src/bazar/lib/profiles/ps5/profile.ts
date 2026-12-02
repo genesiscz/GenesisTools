@@ -215,7 +215,8 @@ const NEUTRAL_WORDS = words([
 
 const UNKNOWN_WORD = `(?!(?:${NEUTRAL_WORDS})\\b)[a-z][a-z0-9']+`;
 const BEFORE_CONSOLE = "(?:(?!\\bps5)[\\s\\S])*?";
-const NEUTRAL_TOKEN = `(?:\\b(?:${NEUTRAL_WORDS})\\b|\\d[a-z0-9.]*)[\\W_]*`;
+/** A number is one whole token (never split in two), so repeating the token cannot backtrack through partitions. */
+const NEUTRAL_TOKEN = `(?:\\b(?:${NEUTRAL_WORDS})\\b|\\d[a-z0-9.]*(?![a-z0-9.]))[\\W_]*`;
 /** At most one unknown word before "ps5 pro" or "ps5 slim" still reads as a console ad: "Výprodej PS5 Pro". */
 const CONSOLE_AFTER_ONE_WORD = `^[\\W_]*(?:${NEUTRAL_TOKEN})*(?:[a-z][a-z0-9']*[\\W_]*)?(?:${NEUTRAL_TOKEN})*ps5[\\s,/-]*(?:pro|slim)\\b`;
 /** Words that mark a game listing even when it names the console: "Ninja Gaiden 4, 4K 60FPS HDR, PS5 PRO". */
@@ -224,7 +225,7 @@ const GAME_MARKERS = "steelbook|hdr|\\d+fps|4k|enhanced|dlc|titulky";
  * The game rule yields to a Pro name, a Pro CFI code or a console word, so a real Pro is never lost to an odd word
  * before it ("Sony výprodej PS5 Pro"). An explicit accessory noun or game marker keeps the game rule.
  */
-const CONSOLE_NAMED_WITHOUT_ACCESSORY = `^(?![\\s\\S]*\\b(?:${ACCESSORY_NOUNS}|${GAME_MARKERS})\\b)[\\s\\S]*(?:\\bps5[\\s,/-]*pro\\b|\\bcfi-7[01x][0-9x]{2}|\\bkonzol\\w*|\\bconsole\\b)`;
+const CONSOLE_NAMED_WITHOUT_ACCESSORY = `^(?![\\s\\S]*\\b(?:${ACCESSORY_NOUNS}|${GAME_MARKERS})\\b)[\\s\\S]*(?:\\bps5[\\s,/-]*pro\\b|\\bcfi-7[01x][0-9x]{2}(?![0-9])|\\bkonzol\\w*|\\bconsole\\b)`;
 
 const PS5_FOLD: readonly FoldRule[] = [
     ...CZECH_SLOVAK_FOLD,
@@ -370,21 +371,21 @@ const PS5_TIERS: readonly LadderTier<Ps5Class>[] = [
         rules: [
             {
                 id: "model.cfi_pro",
-                pattern: /\b(?<q>(?:cfi-|model )7[01x][0-9x]{2})/,
+                pattern: /\b(?<q>(?:cfi-|model )7[01x][0-9x]{2})(?![0-9])/,
                 means: "ps5_pro",
                 confidence: 0.99,
                 negatable: true,
             },
             {
                 id: "model.cfi_slim",
-                pattern: /\b(?<q>cfi-2[01x][0-9x]{2})/,
+                pattern: /\b(?<q>cfi-2[01x][0-9x]{2})(?![0-9])/,
                 means: "ps5_slim",
                 confidence: 0.99,
                 negatable: true,
             },
             {
                 id: "model.cfi_original",
-                pattern: /\b(?<q>cfi-1[0-2x][0-9x]{2})/,
+                pattern: /\b(?<q>cfi-1[0-2x][0-9x]{2})(?![0-9])/,
                 means: "ps5_original",
                 confidence: 0.99,
                 negatable: true,
@@ -526,7 +527,7 @@ const PS5_FLAGS: readonly FlagRule[] = [
 
 export const ps5Profile: ProductProfile<Ps5Class> = {
     id: "ps5",
-    version: 6,
+    version: 7,
     classes: PS5_CLASSES,
     targets: ["ps5_pro"],
     unknownClass: "ps5_unknown",

@@ -22,8 +22,9 @@ Data lives in `~/.genesis-tools/bazar/`: `bazar.db` (SQLite), `config.json`, `sn
 Writers (each writes the one thing its name says):
 
 - `run [--profile] [--source a,b] [--depth head|full] [--max-age 10m] [--trigger manual|scheduled|skill] [--no-notify]`:
-  the only command that fetches. `--replay <snapshot> --db <scratch.db>` applies a snapshot to a scratch database
-  instead (no network, no notification).
+  the bulk monitoring command, which reads every enabled source. Two narrower commands also send live requests:
+  `detail fetch <key>` (one listing's page) and `doctor --live` (one head read per source). `--replay <snapshot>
+  --db <scratch.db>` applies a snapshot to a scratch database instead (no network, no notification).
 - `verdict apply --file <verdicts.json> --author agent:<model>`, `verdict set <key> --class <class> [--note]`
 - `cursor ack <name> --event <id>` (or `--run <id>`), `cursor reset <name>`
 - `detail fetch <key>`: the full description of one listing (paced), then a new classification

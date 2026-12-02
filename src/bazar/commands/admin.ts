@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import {
     localTime,
     openReader,
@@ -15,10 +15,16 @@ import { notifyCandidates, notifyHistory } from "@app/bazar/lib/notify/candidate
 import { planNotifications } from "@app/bazar/lib/notify/plan";
 import { renderNotification } from "@app/bazar/lib/notify/render";
 import { createStepContext } from "@app/bazar/lib/pipeline/context";
-import { createRequestRecorder, pruneRequestLog } from "@app/bazar/lib/pipeline/request-log";
+import {
+    createRequestRecorder,
+    expiredRequestDays,
+    pruneRequestLog,
+    requestLogCutoff,
+    requestLogRoot,
+} from "@app/bazar/lib/pipeline/request-log";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { SOURCES } from "@app/bazar/lib/sources/index";
-import { bazarDbPath } from "@app/bazar/lib/store/db";
+import { bazarDbPath, type Sql } from "@app/bazar/lib/store/db";
 import { unknownOutcomeNotifications } from "@app/bazar/lib/store/notifications";
 import { applyPrune, listSnapshotFiles, planPrune } from "@app/bazar/lib/store/prune";
 import { latestFinishedRun } from "@app/bazar/lib/store/runs";
@@ -27,6 +33,7 @@ import { registerTask, unregisterTask } from "@app/daemon/lib/register";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import type { Command } from "commander";
 
 const log = logger.child({ component: "bazar:admin" });
@@ -34,6 +41,20 @@ const CANARY_DEADLINE_MS = 60_000;
 const DAEMON_TASK = "bazar:run";
 const PREVIEW_DEFAULT_RUNS = 10;
 const PREVIEW_EVENT_LIMIT = 5000;
+
+/** Read-only: the request-log day folders and index rows a prune would remove, by the cutoff pruneRequestLog uses. */
+function planRequestPrune(input: { root: string; sql: Sql; keepDays: number; now: Date }): {
+    days: string[];
+    rows: number;
+} {
+    const cutoff = requestLogCutoff({ now: input.now, keepDays: input.keepDays });
+    const rows =
+        input.sql.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM requests WHERE at < ?").get(cutoff)?.n ?? 0;
+    const days = existsSync(input.root)
+        ? expiredRequestDays({ days: readdirSync(input.root), now: input.now, keepDays: input.keepDays })
+        : [];
+    return { days: days.sort(), rows };
+}
 
 export function registerAdminCommands(program: Command): void {
     program
@@ -58,10 +79,19 @@ export function registerAdminCommands(program: Command): void {
                     });
                     const applied = opts.dryRun ? null : applyPrune(db.raw, plan);
                     // The request files of another database live beside it, so files and index rows go together.
-                    const requestDays = opts.dryRun
-                        ? 0
+                    const requestRoot = requestLogRootFor(opts.db);
+                    const requestPlan = opts.dryRun
+                        ? planRequestPrune({
+                              root: requestRoot ?? requestLogRoot(),
+                              sql: db.raw,
+                              keepDays: requestLog.keepDays,
+                              now: new Date(),
+                          })
+                        : null;
+                    const requestDays = requestPlan
+                        ? requestPlan.days.length
                         : pruneRequestLog({
-                              root: requestLogRootFor(opts.db),
+                              root: requestRoot,
                               sql: db.raw,
                               keepDays: requestLog.keepDays,
                               now: new Date(),
@@ -71,6 +101,7 @@ export function registerAdminCommands(program: Command): void {
                         toRemove: plan.remove.length,
                         applied,
                         requestDays,
+                        requestPlan,
                         dryRun: Boolean(opts.dryRun),
                     };
                 } finally {
@@ -100,7 +131,12 @@ export function registerAdminCommands(program: Command): void {
                 );
             }
 
-            if (!result.dryRun) {
+            if (result.requestPlan) {
+                const { days, rows } = result.requestPlan;
+                out.println(
+                    `Request log: ${days.length} day folder(s) older than the keep window would be removed${days.length > 0 ? ` (${days.join(", ")})` : ""}, and ${rows} index row(s).`
+                );
+            } else {
                 out.println(`Request log: ${result.requestDays} day folder(s) older than the keep window removed.`);
             }
         });
@@ -156,9 +192,16 @@ export function registerAdminCommands(program: Command): void {
                     );
                 }
 
-                for (const item of [...plan.send, ...plan.digest]) {
+                const rows = [
+                    ...plan.send.map((item) => ({ label: "send", item })),
+                    ...plan.digest.map((item) => ({ label: "digest", item })),
+                ];
+
+                for (const { label, item } of rows) {
                     const text = renderNotification(item);
-                    out.println(`send  ${item.ruleId.padEnd(12)} ${text.title}: ${text.message}`);
+                    out.println(
+                        `${label.padEnd(6)} ${item.ruleId.padEnd(12)} ${escapeTerminalControls(text.title)}: ${escapeTerminalControls(text.message)}`
+                    );
                 }
 
                 const reasons = new Map<string, number>();

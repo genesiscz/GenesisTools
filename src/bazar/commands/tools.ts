@@ -20,6 +20,7 @@ import { readSnapshot } from "@app/bazar/lib/store/snapshots";
 import { createSourceStateStore } from "@app/bazar/lib/store/source-state";
 import type { Price } from "@app/bazar/lib/types";
 import { out } from "@genesiscz/utils/logger";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import type { Command } from "commander";
 
 const DETAIL_DEADLINE_MS = 2 * 60_000;
@@ -312,7 +313,9 @@ export function registerToolCommands(program: Command): void {
                 }
 
                 for (const a of audit) {
-                    out.println(`${a.key}: verdict ${a.verdict}, ladder ${a.ladderNow}  ${a.title}`);
+                    out.println(
+                        `${a.key}: verdict ${a.verdict}, ladder ${a.ladderNow}  ${escapeTerminalControls(a.title)}`
+                    );
                 }
 
                 out.println(`${audit.length} disagreements`);

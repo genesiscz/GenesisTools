@@ -13,20 +13,46 @@ import { netChanges, readChanges, resolveWindow, windowCoverage } from "@app/baz
 import { formatPrice } from "@app/bazar/lib/notify/render";
 import { SOURCES } from "@app/bazar/lib/sources/index";
 import { getEffectiveClass } from "@app/bazar/lib/store/classifications";
+import type { Sql } from "@app/bazar/lib/store/db";
 import { eventsOfListing } from "@app/bazar/lib/store/events";
 import { fromJson } from "@app/bazar/lib/store/json";
 import { getListingByKey, listingKey, listListings, rowPrice } from "@app/bazar/lib/store/listings";
-import { eventCountsOfRun, listRuns, readsOfRun } from "@app/bazar/lib/store/runs";
+import { listRuns, readsOfRuns } from "@app/bazar/lib/store/runs";
 import type { ListingState } from "@app/bazar/lib/store/schema";
 import { listSourceStates } from "@app/bazar/lib/store/source-state";
 import { verdictsOf } from "@app/bazar/lib/store/verdicts";
 import { EVENT_KINDS, type EventKind } from "@app/bazar/lib/types";
 import { outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { out } from "@genesiscz/utils/logger";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 
 const STATES: readonly ListingState[] = ["active", "missing", "gone"];
+
+/** Event counts per kind for each run of a page, in one query. */
+function eventCountsOfRuns(sql: Sql, runIds: readonly number[]): Map<number, Record<string, number>> {
+    const counts = new Map<number, Record<string, number>>();
+
+    if (runIds.length === 0) {
+        return counts;
+    }
+
+    const rows = sql
+        .query<{ run_id: number; kind: string; n: number }, number[]>(
+            `SELECT run_id, kind, COUNT(*) AS n FROM events WHERE run_id IN (${runIds.map(() => "?").join(", ")})
+             GROUP BY run_id, kind`
+        )
+        .all(...runIds);
+
+    for (const row of rows) {
+        const forRun = counts.get(row.run_id) ?? {};
+        forRun[row.kind] = row.n;
+        counts.set(row.run_id, forRun);
+    }
+
+    return counts;
+}
 
 function addWindowFlags(command: Command): Command {
     return command
@@ -133,7 +159,7 @@ export function registerReadCommands(program: Command): void {
             for (const change of brief.changes) {
                 const l = brief.listings[change.key];
                 out.println(
-                    `  ${change.net.padEnd(14)} ${(l?.class ?? "-").padEnd(14)} ${l ? formatPrice(l.price) : ""}  ${l?.title ?? change.key}`
+                    `  ${change.net.padEnd(14)} ${(l?.class ?? "-").padEnd(14)} ${l ? formatPrice(l.price) : ""}  ${escapeTerminalControls(l?.title ?? change.key)}`
                 );
             }
 
@@ -251,16 +277,29 @@ export function registerReadCommands(program: Command): void {
             const db = openReader(opts.db);
 
             try {
-                const rows = listRuns(db.raw, last).map((run) => ({
+                // Two queries for the whole page, not two per run: --last has no upper bound.
+                const runs = listRuns(db.raw, last);
+                const runIds = runs.map((run) => run.id);
+                const readsByRun = new Map<number, ReturnType<typeof readsOfRuns>>();
+                const eventsByRun = eventCountsOfRuns(db.raw, runIds);
+                const reads = readsOfRuns(db.raw, runIds).sort(
+                    (a, b) => a.source.localeCompare(b.source) || a.query_id - b.query_id
+                );
+
+                for (const read of reads) {
+                    readsByRun.set(read.run_id, [...(readsByRun.get(read.run_id) ?? []), read]);
+                }
+
+                const rows = runs.map((run) => ({
                     ...run,
-                    reads: readsOfRun(db.raw, run.id).map((r) => ({
+                    reads: (readsByRun.get(run.id) ?? []).map((r) => ({
                         source: r.source,
                         status: r.status,
                         depth: r.depth,
                         complete: r.complete === 1,
                         rows: r.rows_seen,
                     })),
-                    events: eventCountsOfRun(db.raw, run.id),
+                    events: eventsByRun.get(run.id) ?? {},
                 }));
 
                 if (opts.json) {
@@ -327,11 +366,13 @@ export function registerReadCommands(program: Command): void {
                     return;
                 }
 
-                out.println(`${key}  ${listing.title}`);
+                // Title, locality and URL are seller text: control characters are shown escaped.
+                const safe = escapeTerminalControls;
+                out.println(`${key}  ${safe(listing.title)}`);
                 out.println(
-                    `  ${formatPrice(rowPrice(listing))} · ${listing.availability} · ${listing.state} · ${listing.locality ?? "-"}`
+                    `  ${formatPrice(rowPrice(listing))} · ${listing.availability} · ${listing.state} · ${safe(listing.locality ?? "-")}`
                 );
-                out.println(`  ${listing.url}`);
+                out.println(`  ${safe(listing.url)}`);
                 out.println(
                     `  class ${cls?.class ?? "-"} (${cls?.decided_by ?? "-"}, ${cls?.confidence ?? "-"}, ${cls?.rule_id ?? "-"})`
                 );
@@ -341,7 +382,7 @@ export function registerReadCommands(program: Command): void {
                 }
 
                 for (const v of verdicts) {
-                    out.println(`  verdict #${v.id} ${v.class} by ${v.author} ${v.note ?? ""}`);
+                    out.println(`  verdict #${v.id} ${v.class} by ${safe(v.author)} ${safe(v.note ?? "")}`);
                 }
             } finally {
                 db.close();
@@ -375,9 +416,16 @@ export function registerReadCommands(program: Command): void {
                     return;
                 }
 
-                const states = (parseList(opts.state) ?? []).filter((s): s is ListingState =>
-                    STATES.some((v) => v === s)
-                );
+                const stateList = parseList(opts.state) ?? [];
+                const badStates = stateList.filter((s) => !STATES.some((v) => v === s));
+
+                if (badStates.length > 0) {
+                    out.log.error(`Unknown listing state: ${badStates.join(", ")}. Known: ${STATES.join(", ")}`);
+                    process.exitCode = 1;
+                    return;
+                }
+
+                const states = stateList.filter((s): s is ListingState => STATES.some((v) => v === s));
                 const db = openReader(opts.db);
 
                 try {
@@ -402,7 +450,7 @@ export function registerReadCommands(program: Command): void {
                             r.class ?? "-",
                             formatPrice(rowPrice(r)),
                             r.state,
-                            r.title.slice(0, 60),
+                            escapeTerminalControls(r.title.slice(0, 60)),
                         ]);
                     }
 

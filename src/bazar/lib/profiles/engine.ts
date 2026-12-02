@@ -103,6 +103,11 @@ function endsClause(text: string, index: number): boolean {
     return /[.!?;]/.test(text[index]) && !isWordChar(text[index + 1] ?? "");
 }
 
+/** A "." or "," between two digits joins a decimal number into one word ("1.5", "2,5"). */
+function isDecimalSeparator(text: string, index: number): boolean {
+    return /[.,]/.test(text[index]) && /\d/.test(text[index - 1] ?? "") && /\d/.test(text[index + 1] ?? "");
+}
+
 /** Reads back from the hit at most NEGATION_WINDOW words, and never past the end of the previous sentence. */
 function isNegated(text: string, start: number): boolean {
     let index = start - 1;
@@ -121,7 +126,7 @@ function isNegated(text: string, start: number): boolean {
         }
 
         const end = index + 1;
-        while (index >= 0 && isWordChar(text[index])) {
+        while (index >= 0 && (isWordChar(text[index]) || isDecimalSeparator(text, index))) {
             index--;
         }
 
@@ -282,6 +287,11 @@ function scanTier<C extends string>({
     return { hits, rows };
 }
 
+/** The hit that gives a tier its confidence: the most confident one, the first of equals. */
+function strongestHit<C extends string>(hits: Hit<C>[]): Hit<C> {
+    return hits.reduce((top, hit) => (hit.confidence > top.confidence ? hit : top), hits[0]);
+}
+
 function answerOf<C extends string>(profile: ProductProfile<C>, tier: string, hits: Hit<C>[]): TierAnswer<C> {
     const classes = [...new Set(hits.map((hit) => hit.means))];
 
@@ -296,8 +306,8 @@ function answerOf<C extends string>(profile: ProductProfile<C>, tier: string, hi
         };
     }
 
-    const best = hits.reduce((top, hit) => (hit.confidence > top.confidence ? hit : top), hits[0]);
-    return { tier, class: classes[0], confidence: best.confidence, ruleId: hits[0].rule, hits, multiVariant: false };
+    const best = strongestHit(hits);
+    return { tier, class: classes[0], confidence: best.confidence, ruleId: best.rule, hits, multiVariant: false };
 }
 
 function hitRow<C extends string>(hit: Hit<C>, outcome: ExplainOutcome, reason: string): ExplainRow<C> {
@@ -350,10 +360,11 @@ function decidePass<C extends string>({
         if (!answer) {
             answer = answerOf(profile, tier.id, scan.hits);
             const decided = answer;
+            const winner = decided.multiVariant ? null : strongestHit(scan.hits);
             for (const hit of scan.hits) {
                 const outcome: ExplainOutcome = decided.multiVariant
                     ? "disagreed"
-                    : hit === scan.hits[0]
+                    : hit === winner
                       ? "decided"
                       : "agreed";
                 const reason = decided.multiVariant
@@ -463,11 +474,24 @@ function serializeRegex(pattern: RegExp | undefined): string | null {
 }
 
 /**
- * The hash of everything that decides a class: fold rules, tiers, flags and the SKU map. A test pins it together with
- * profile.version, so a rule change without a version bump fails.
+ * The hash of everything that decides a class: fold rules, tiers, flags, the SKU map, the unknown and target classes,
+ * and the engine's own settings (negation, confidence caps and floors). A test pins it together with profile.version,
+ * so a rule or setting change without a version bump fails. A change to the engine's code is not hashed: bump the
+ * version by hand when it can move a class.
  */
 export function ladderFingerprint<C extends string>(profile: ProductProfile<C>): string {
     const shape = {
+        unknownClass: profile.unknownClass,
+        targets: profile.targets,
+        engine: {
+            negationWords: NEGATION_WORDS,
+            negationWindow: NEGATION_WINDOW,
+            descriptionConfidenceCap: DESCRIPTION_CONFIDENCE_CAP,
+            titleConfidenceFloor: TITLE_CONFIDENCE_FLOOR,
+            multiVariantConfidence: MULTI_VARIANT_CONFIDENCE,
+            skuConfidence: SKU_CONFIDENCE,
+            skuAttributeKeys: SKU_ATTRIBUTE_KEYS,
+        },
         fold: profile.fold.map((rule) => [serializeRegex(rule.pattern), rule.replace]),
         tiers: profile.tiers.map((tier) => ({
             id: tier.id,
@@ -593,8 +617,11 @@ function evaluate<C extends string>(profile: ProductProfile<C>, input: Classifie
         }
     }
 
-    const likelyTexts: Texts = descriptionRead && description ? { title, description } : { title };
-    const likelyFields: TextField[] = descriptionRead ? ["title", "description"] : ["title"];
+    const likelyTexts: Texts =
+        descriptionRead && description ? { title, description, attributes } : { title, attributes };
+    const likelyFields: TextField[] = descriptionRead
+        ? ["title", "attributes", "description"]
+        : ["title", "attributes"];
     const likelyScan = likelyPass({ profile, texts: likelyTexts, fields: likelyFields, input });
     let likely: C | null = null;
 
