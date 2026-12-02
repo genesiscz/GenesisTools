@@ -3,10 +3,18 @@ import CoreGraphics
 import Foundation
 import SnapshotSupport
 
+/// Why the never-capture probe could not read the screen: a failed probe is not a clean display, so no caller may read it
+/// as "no blockers".
+struct NeverCaptureProbeError: Error, CustomStringConvertible {
+    let description: String
+}
+
 /// The on-screen windows with their sharing state and owner names. The window list gives these without the Screen
 /// Recording grant (only titles need it).
-private func sharingWindows() -> (facts: [SharingWindowFacts], names: [Int32: String]) {
-    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]] ?? []
+private func sharingWindows() throws -> (facts: [SharingWindowFacts], names: [Int32: String]) {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]] else {
+        throw NeverCaptureProbeError(description: "the window server gave no window list")
+    }
     var facts: [SharingWindowFacts] = []
     var names: [Int32: String] = [:]
     for window in list {
@@ -22,11 +30,17 @@ private func sharingWindows() -> (facts: [SharingWindowFacts], names: [Int32: St
     return (facts, names)
 }
 
-private func connectedDisplays() -> [DisplayFrame] {
+private func connectedDisplays() throws -> [DisplayFrame] {
     var count: UInt32 = 0
-    CGGetActiveDisplayList(0, nil, &count)
+    var status = CGGetActiveDisplayList(0, nil, &count)
+    guard status == .success else {
+        throw NeverCaptureProbeError(description: "the active display count failed (CGError \(status.rawValue))")
+    }
     var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-    CGGetActiveDisplayList(count, &ids, &count)
+    status = CGGetActiveDisplayList(count, &ids, &count)
+    guard status == .success else {
+        throw NeverCaptureProbeError(description: "the active display list failed (CGError \(status.rawValue))")
+    }
     return ids.prefix(Int(count)).map { DisplayFrame(id: $0, bounds: CGDisplayBounds($0)) }
 }
 
@@ -50,9 +64,10 @@ struct NeverCaptureApp {
 }
 
 /// The apps that keep a never-capture window on `display` (`nil`: on any display) right now (`NeverCaptureRule`).
-func neverCaptureApps(on display: CGDirectDisplayID? = nil) -> [NeverCaptureApp] {
-    let listed = sharingWindows()
-    let owners = NeverCaptureRule.owners(listed.facts, displays: connectedDisplays(), own: getpid())
+/// Throws `NeverCaptureProbeError` when the window list or the display list cannot be read.
+func neverCaptureApps(on display: CGDirectDisplayID? = nil) throws -> [NeverCaptureApp] {
+    let listed = try sharingWindows()
+    let owners = NeverCaptureRule.owners(listed.facts, displays: try connectedDisplays(), own: getpid())
     return NeverCaptureRule.blocking(owners, display: display).map { owner in
         let app = NSRunningApplication(processIdentifier: owner.pid)
         return NeverCaptureApp(owner: owner, name: app?.localizedName ?? listed.names[owner.pid] ?? "pid \(owner.pid)",
@@ -64,5 +79,9 @@ func neverCaptureApps(on display: CGDirectDisplayID? = nil) -> [NeverCaptureApp]
 
 /// `ax-tool capture-blockers`: the apps that make every capture stream on a display costly.
 func cmdCaptureBlockers() {
-    jsonOutput(["ok": true, "apps": neverCaptureApps().map(\.row)])
+    do {
+        jsonOutput(["ok": true, "apps": try neverCaptureApps().map(\.row)])
+    } catch {
+        errorExit("capture-blockers could not probe the screen: \(error)", code: "probe-failed")
+    }
 }

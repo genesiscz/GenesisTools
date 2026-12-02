@@ -1159,7 +1159,15 @@ func cmdCaptureScreen() {
 
     // A window marked never-capture on a display makes every open stream on it costly (`NeverCaptureRule`), so
     // `--frame-source auto` takes screenshots there. A recording that follows the focus can show any display.
-    let neverCapture = options.mode == "screen" ? neverCaptureApps(on: options.followFocus ? nil : display.id) : []
+    var neverCapture: [NeverCaptureApp] = []
+    if options.mode == "screen" {
+        do {
+            neverCapture = try neverCaptureApps(on: options.followFocus ? nil : display.id)
+        } catch {
+            // Unknown is not clean: the capture goes on as before, and the log says the probe did not answer.
+            FileHandle.standardError.write(Data("record: never-capture probe failed, capture source chosen without it: \(error)\n".utf8))
+        }
+    }
     var screenshotsAvailable = false
     if #available(macOS 14.0, *) { screenshotsAvailable = true }
     let frameSource: FrameSource
