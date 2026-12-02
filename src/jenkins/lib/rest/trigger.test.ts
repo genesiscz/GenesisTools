@@ -152,6 +152,15 @@ describe("triggerJenkinsBuild", () => {
         await expect(triggerJenkinsBuild(client, { jobPath: JOB, baseUrl: BASE }, FAST)).rejects.toThrow("cancelled");
     });
 
+    test("a 201 whose location is not a queue item is accepted but not followed", async () => {
+        const { client, calls } = fakeClient({ post: { status: 201, location: "https://jenkins.example/job/app/" } });
+
+        const result = await triggerJenkinsBuild(client, { jobPath: JOB, baseUrl: BASE }, FAST);
+
+        expect(result).toMatchObject({ state: "accepted", queueUrl: null });
+        expect(calls.some((c) => c.method === "get" && c.url.includes("/job/app/api/json"))).toBe(false);
+    });
+
     test("a 201 without a queue location is accepted but cannot be followed", async () => {
         const { client } = fakeClient({ post: { status: 201 } });
 

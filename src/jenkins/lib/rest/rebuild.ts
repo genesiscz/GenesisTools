@@ -98,7 +98,7 @@ export async function fetchBuildParameters(
     return paramsAction?.parameters ?? [];
 }
 
-const QUEUE_ITEM = /\/queue\/item\/\d+\/?$/;
+export const QUEUE_ITEM = /\/queue\/item\/\d+\/?$/;
 
 /**
  * Whether Jenkins accepted a build trigger: 201 Created, or another answer below 400 whose

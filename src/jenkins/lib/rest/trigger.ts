@@ -1,5 +1,5 @@
 import { assertOnInstance } from "./client";
-import { deriveQueueApiUrl, triggerAccepted } from "./rebuild";
+import { deriveQueueApiUrl, QUEUE_ITEM, triggerAccepted } from "./rebuild";
 
 /** What `triggerJenkinsBuild` and `stopJenkinsBuild` need from the shared axios client. A test passes a fake. */
 export interface TriggerClient {
@@ -113,7 +113,15 @@ export async function triggerJenkinsBuild(
         return { endpoint, state: "accepted", queueUrl: null, buildNumber: null, buildUrl: null };
     }
 
-    const queueApi = deriveQueueApiUrl(assertOnInstance(baseUrl, location));
+    const item = new URL(assertOnInstance(baseUrl, location));
+
+    if (!QUEUE_ITEM.test(item.pathname)) {
+        return { endpoint, state: "accepted", queueUrl: null, buildNumber: null, buildUrl: null };
+    }
+
+    item.search = "";
+    item.hash = "";
+    const queueApi = deriveQueueApiUrl(item.href);
     const deadline = Date.now() + queueWaitMs;
     let reason: string | undefined;
 
