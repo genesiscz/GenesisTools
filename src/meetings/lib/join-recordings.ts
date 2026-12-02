@@ -165,6 +165,8 @@ export interface JoinRequest {
     encode?: JoinedSoundEncoder;
     /** Opens one recording's own source (tests pass a fake); `recordingSource` by default. */
     open?: RecordingOpener;
+    /** Reads how long a preserved sound is (tests pass a fake); ffprobe by default. */
+    probe?: (path: string) => Promise<{ durationSec: number }>;
 }
 
 export interface JoinedPartPlan {
@@ -212,7 +214,11 @@ interface LoadedPart {
     endOwnSec: number;
 }
 
-async function loadPart(record: MeetingRecord, open: RecordingOpener): Promise<LoadedPart> {
+async function loadPart(
+    record: MeetingRecord,
+    open: RecordingOpener,
+    probe: (path: string) => Promise<{ durationSec: number }>
+): Promise<LoadedPart> {
     const ref = sourceRefOf(record);
 
     if (!ref) {
@@ -236,7 +242,7 @@ async function loadPart(record: MeetingRecord, open: RecordingOpener): Promise<L
     const lastLine = lines.entries.reduce((end, _entry, index) => Math.max(end, lines.end(index) ?? 0), 0);
     const audio = preservedSourceAudio(record);
     const soundSec = audio
-        ? await probeAudio(audio.path).then(
+        ? await probe(audio.path).then(
               (probe) => probe.durationSec,
               (error: unknown) => {
                   log.warn(
@@ -524,9 +530,9 @@ async function joinLocked({
 }): Promise<JoinResult> {
     const { store } = request;
     const open = request.open ?? ((recording: RecordingRef) => recordingSource(store, recording));
-    const loaded = (await Promise.all(records.map((record) => loadPart(record, open)))).sort(
-        (a, b) => a.zeroMs - b.zeroMs
-    );
+    const loaded = (
+        await Promise.all(records.map((record) => loadPart(record, open, request.probe ?? probeAudio)))
+    ).sort((a, b) => a.zeroMs - b.zeroMs);
     const refused = joinRefusal(loaded, store);
 
     if (refused) {

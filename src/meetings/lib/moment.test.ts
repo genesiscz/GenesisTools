@@ -2172,6 +2172,8 @@ describe("a joined meeting is one record of sound (join --repair moves the later
             backupRoot: mkdtempSync(join(tmpdir(), "join-copy-")),
             encode,
             open,
+            // The fixture's sound files are not audio: a join refuses a sound it cannot measure.
+            probe: async () => ({ durationSec: 70 }),
         });
         const copy = readSourceCopy(store.folder(earlier.id), "meeting", joinedRef);
 
