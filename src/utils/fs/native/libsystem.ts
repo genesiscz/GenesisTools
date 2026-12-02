@@ -62,8 +62,11 @@ export const libSystem = defineSystemLibrary({
         tcgetpgrp: { args: [FFIType.i32], returns: FFIType.i32 },
         /** `int tcsetpgrp(int fd, pid_t pgrp)`: a caller in a background group must ignore SIGTTOU around it. */
         tcsetpgrp: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-        /** `sig_t signal(int, sig_t)`: the handler as a pointer-sized integer (SIG_DFL 0, SIG_IGN 1, SIG_ERR all ones). */
-        signal: { args: [FFIType.i32, FFIType.u64], returns: FFIType.u64_fast },
+        /**
+         * `int pthread_sigmask(int how, const sigset_t *set, sigset_t *oset)`: the calling thread's mask (`sigset_t` is a
+         * `uint32_t` on macOS). Returns 0 or the error number, never -1 with errno.
+         */
+        pthread_sigmask: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     },
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -28,16 +28,20 @@ async function runInPty(reclaim: boolean, childGroup?: number): Promise<{ state:
         `writeFileSync(${SafeJSON.stringify(outFile)}, JSON.stringify({ state, raw }));`,
         "process.exit(0);",
     ].join("\n");
-    const proc = await boundedCommand({
-        command: ["script", "-q", "/dev/null", "bun", "-e", code],
-        timeoutMs: 5_000,
-        environment: { ...process.env, GENESIS_TOOLS_HOME: dir },
-    });
-    if (proc.status !== 0) {
-        throw new Error(`PTY fixture failed: ${proc.stderr}`);
-    }
+    try {
+        const proc = await boundedCommand({
+            command: ["script", "-q", "/dev/null", "bun", "-e", code],
+            timeoutMs: 5_000,
+            environment: { ...process.env, GENESIS_TOOLS_HOME: dir },
+        });
+        if (proc.status !== 0) {
+            throw new Error(`PTY fixture failed: ${proc.stderr}`);
+        }
 
-    return SafeJSON.parse(readFileSync(outFile, "utf8"), { strict: true }) as { state: unknown; raw: string };
+        return SafeJSON.parse(readFileSync(outFile, "utf8"), { strict: true }) as { state: unknown; raw: string };
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 }
 
 describe.skipIf(process.platform !== "darwin")("the terminal after a job-control child ends", () => {

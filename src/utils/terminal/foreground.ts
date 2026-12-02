@@ -5,8 +5,8 @@ const { log } = logger.scoped("terminal");
 
 /** `<sys/signal.h>` on macOS. */
 const SIGTTOU = 22;
-const SIG_IGN = 1;
-const SIG_ERR = 0xffff_ffff_ffff_ffffn;
+const SIG_BLOCK = 1;
+const SIG_SETMASK = 3;
 
 export type ForegroundState =
     /** The caller's group already held the terminal. */
@@ -17,18 +17,7 @@ export type ForegroundState =
     | { status: "unavailable"; reason: string }
     | { status: "failed"; errno: number };
 
-/**
- * Gives the terminal on `fd` back to the caller's process group.
- *
- * A child that runs an interactive shell with job control moves the terminal to a group of its own. `tools claude run`
- * starts Claude Code as `zsh -ic "exec ccc …"` so that a shell function such as `ccc` resolves: zsh forks claude into a
- * new group, gives that group the terminal, takes it for its own group when claude quits, and exits without handing it
- * back. The launcher is then a background job of its own terminal, and its next terminal call (raw mode for a prompt,
- * the mode reset at exit) stops it with SIGTTOU, which the shell shows as "suspended (tty output)" (2026-11-25).
- *
- * POSIX lets a background group take the terminal with `tcsetpgrp` only while it ignores SIGTTOU, so the handler is
- * set to SIG_IGN for that one call and put back right after.
- */
+/** The foreground process group of the terminal on `fd`; null when `fd` is not a terminal of this process or there is no binding. */
 export function terminalForegroundOwner(fd = 0): number | null {
     const calls = libSystem();
     if (!calls) {
@@ -38,6 +27,19 @@ export function terminalForegroundOwner(fd = 0): number | null {
     return holder >= 0 ? holder : null;
 }
 
+/**
+ * Gives the terminal on `fd` back to the caller's process group.
+ *
+ * A child that runs an interactive shell with job control moves the terminal to a group of its own. `tools claude run`
+ * starts Claude Code as `zsh -ic "exec ccc …"` so that a shell function such as `ccc` resolves: zsh forks claude into a
+ * new group, gives that group the terminal, takes it for its own group when claude quits, and exits without handing it
+ * back. The launcher is then a background job of its own terminal, and its next terminal call (raw mode for a prompt,
+ * the mode reset at exit) stops it with SIGTTOU, which the shell shows as "suspended (tty output)" (2026-11-25).
+ *
+ * POSIX lets a background group take the terminal with `tcsetpgrp` only while it blocks or ignores SIGTTOU. SIGTTOU is
+ * blocked on the calling thread for that one call and the thread's mask is put back after it, so the process-wide
+ * disposition (a handler with its own mask and flags) is never touched.
+ */
 export function reclaimTerminalForeground(
     fd = 0,
     launch?: { initial: number | null; childGroup: number }
@@ -63,12 +65,12 @@ export function reclaimTerminalForeground(
         return { status: "unavailable", reason: "the foreground group does not belong to this launch" };
     }
 
-    const previous = calls.signal(SIGTTOU, SIG_IGN);
+    const previous = new Uint32Array(1);
+    const blocked = calls.pthread_sigmask(SIG_BLOCK, new Uint32Array([1 << (SIGTTOU - 1)]), previous);
 
-    if (BigInt(previous) === SIG_ERR) {
-        const errno = errnoNow(calls);
-        log.warn({ fd, holder, own, errno }, "could not ignore SIGTTOU, so the terminal was not taken back");
-        return { status: "failed", errno };
+    if (blocked !== 0) {
+        log.warn({ fd, holder, own, errno: blocked }, "could not block SIGTTOU, so the terminal was not taken back");
+        return { status: "failed", errno: blocked };
     }
 
     let result: number;
@@ -81,7 +83,7 @@ export function reclaimTerminalForeground(
             errno = errnoNow(calls);
         }
     } finally {
-        calls.signal(SIGTTOU, previous);
+        calls.pthread_sigmask(SIG_SETMASK, previous, null);
     }
 
     if (result !== 0) {
