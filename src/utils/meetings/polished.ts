@@ -326,6 +326,38 @@ const MARKER = Symbol.for("genesiscz.meetings.polished");
 export type DefinedMeetingsPolished = MeetingsPolishedConfig & { readonly [MARKER]: true };
 
 /**
+ * A key an author writes inside a section where the config has a key of its own beside that section: `summary.diff`
+ * is the top-level `summaryDiff`. The schema's own message names only the unrecognized key, not where it belongs.
+ */
+const MISPLACED_KEYS: Record<string, Record<string, string>> = {
+    summary: { diff: "summaryDiff" },
+};
+
+function misplacedKeyHints(error: z.ZodError): string[] {
+    const hints: string[] = [];
+
+    for (const issue of error.issues) {
+        const section = issue.path.length === 1 ? MISPLACED_KEYS[String(issue.path[0])] : undefined;
+
+        if (issue.code !== "unrecognized_keys" || section === undefined) {
+            continue;
+        }
+
+        for (const key of issue.keys) {
+            const target = section[key];
+
+            if (target !== undefined) {
+                hints.push(
+                    `${String(issue.path[0])}.${key} is not a key: write the top-level key ${target} ({ md: "…" }) beside ${String(issue.path[0])}.`
+                );
+            }
+        }
+    }
+
+    return hints;
+}
+
+/**
  * Declares a meeting's polished file. Validated here, not only in the build, because the module is loaded by dynamic
  * import and nothing typechecks it at the moment it matters: `bun file.ts` reports a mistake too.
  */
@@ -333,7 +365,11 @@ export function defineMeetingsPolished(input: MeetingsPolishedInput): DefinedMee
     const parsed = meetingsPolishedSchema.safeParse(input);
 
     if (!parsed.success) {
-        throw new Error(`defineMeetingsPolished: ${z.prettifyError(parsed.error)}`);
+        const hints = misplacedKeyHints(parsed.error);
+
+        throw new Error(
+            `defineMeetingsPolished: ${z.prettifyError(parsed.error)}${hints.length > 0 ? `\n${hints.join("\n")}` : ""}`
+        );
     }
 
     return { ...parsed.data, [MARKER]: true };

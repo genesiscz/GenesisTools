@@ -79,6 +79,17 @@ describe("defineMeetingsPolished", () => {
             })
         ).toThrow(/not the record of any part/);
     });
+
+    test("names summaryDiff when the diff is written inside summary", () => {
+        expect(() =>
+            defineMeetingsPolished({
+                title: "Planning",
+                parts: [{ record: "r1", token: "t" }],
+                // @ts-expect-error the mistake under test: the diff of the summary is a key of its own
+                summary: { md: "Decisions", diff: "- old\n+ new" },
+            })
+        ).toThrow(/summary\.diff is not a key: write the top-level key summaryDiff/);
+    });
 });
 
 describe("adoptPolishedDraft", () => {

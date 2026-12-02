@@ -232,8 +232,8 @@ A missing meeting names only the store that was searched. To find which store ho
    <settled-item-ids>` before writing the polished file; keep unresolved findings open and visibly marked.
 6. **Write the one polished file** in the layout of [polishing.md](references/polishing.md#the-polished-file), then
    correct the source's summary against the polished transcript. Do not assemble it by hand: write the authored part
-   (parts with their records and time tokens, intro, participants, glossary, references, summary and its diff, extra
-   sections, unresolved readings, transcript marks, overrides) into `<name>.polished.ts` as
+   (parts with their records and time tokens, intro, participants, glossary, references, `summary` and its diff under
+   the top-level key `summaryDiff` (never `summary.diff`), extra sections, unresolved readings, transcript marks, overrides) into `<name>.polished.ts` as
    `export default defineMeetingsPolished({ … })`, then run `tools meetings polish build <name>.polished.ts`
    (REPL: `meetings.polish.build(file)`). It writes `<name>.polished.md` from that file and the live records: each
    part's transcript with `--with-suggested --apply-above 70`, the speaker and term diffs with confidence and evidence,
