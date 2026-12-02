@@ -169,15 +169,19 @@ export function neverCapturePlan(options: {
 /**
  * Asks each app to quit (`ax-tool quit-app --pid P --launch L`), then reads the blockers again every 500 ms for at
  * most 3 s until those pids are gone. An app without a launch time is never asked and stays. A failed read keeps the
- * last answer, so an app counts as gone only when a read showed it gone.
+ * last answer, so an app counts as gone only when a read showed it gone. The read lists only apps that still have a
+ * never-capture window, so an app missing from it counts as gone only when its process ended too (`isRunning`).
  */
 export async function quitCaptureBlockers(options: {
     run: AxCommandRunner;
     apps: readonly CaptureBlocker[];
     pollMs?: number;
     deadlineMs?: number;
+    /** Whether the process still runs; production asks the kernel (signal 0). */
+    isRunning?: (pid: number) => boolean;
 }): Promise<QuitOutcome> {
     const { run, apps } = options;
+    const isRunning = options.isRunning ?? processRuns;
     const asked: CaptureBlocker[] = [];
     const unasked: CaptureBlocker[] = [];
 
@@ -218,7 +222,7 @@ export async function quitCaptureBlockers(options: {
         try {
             const read = await readCaptureBlockers(run, { timeoutMs: Math.min(CAPTURE_BLOCKERS_TIMEOUT_MS, budget) });
             const now = new Set(read.map((app) => app.pid));
-            left = new Set([...left].filter((pid) => now.has(pid)));
+            left = new Set([...left].filter((pid) => now.has(pid) || isRunning(pid)));
         } catch (error) {
             log.debug({ error }, "capture blockers read failed while waiting for a quit");
         }
@@ -236,6 +240,16 @@ export async function quitCaptureBlockers(options: {
         gone: asked.filter((app) => !left.has(app.pid)),
         stayed: [...asked.filter((app) => left.has(app.pid)), ...unasked],
     };
+}
+
+/** Whether a process with this pid runs: signal 0 checks without sending anything; EPERM means it runs as another user. */
+function processRuns(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return error instanceof Error && "code" in error && error.code === "EPERM";
+    }
 }
 
 /** Starts each app again in the background (`ax-tool launch-app`), 10 s each; answers the ones that did not start. */
