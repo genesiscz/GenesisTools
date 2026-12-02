@@ -6,7 +6,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
-import { meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { applyCorrections } from "@genesiscz/utils/transcribe/apply";
@@ -1168,6 +1168,32 @@ test("an assignment reaches a join's voice within the line tolerance once, never
 
     expect(joinsAt(9.6)).toBe("Alice Example");
     expect(joinsAt(9.25)).toBe("Speaker 5");
+});
+
+test("a join with no line keeps its label where two addressed ranges at its second name different people", () => {
+    const range = (id: string, speaker: string, transcriptLine: number) =>
+        item({
+            id,
+            kind: "speaker-range",
+            label: "Speaker 5",
+            fromSec: 10,
+            toSec: 10,
+            speaker,
+            evidence: { transcriptLine },
+        });
+    const joinAt = (items: MeetingItem[]) =>
+        correctionsOf(
+            meetingRecordSchema.parse({
+                ...base,
+                items: [...items, item({ id: "i9", kind: "join", atSec: 10, joined: "dotáhnu", speaker: "Speaker 5" })],
+            }),
+            config,
+            { format: "txt", dictionary: false }
+        ).joins?.find((join) => join.item === "i9")?.speaker;
+
+    expect(joinAt([range("i1", "Alice Example", 1), range("i2", "Bob Example", 2)])).toBe("Speaker 5");
+    // An older record: one addressed range and a join with no address still takes its voice.
+    expect(joinAt([range("i1", "Alice Example", 1)])).toBe("Alice Example");
 });
 
 test("a marked term anchors on its literal heard word, as its mark applies", () => {
