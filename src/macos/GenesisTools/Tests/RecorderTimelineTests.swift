@@ -110,6 +110,17 @@ final class RecorderTimelineTests: XCTestCase {
         return TimelineScale(pointsPerSecond: fit)
     }
 
+    func testAZoomedLaneDrawsOnlyTheBarsNearTheScrollView() {
+        // 1,000 bars over 3,000 points; the window shows x 1,000 to 1,600 of them.
+        let shown = TimelineScale.bars(x: 0, width: 3_000, count: 1_000, in: 1_000...1_600)
+        XCTAssertLessThanOrEqual(shown.lowerBound, 333)
+        XCTAssertGreaterThanOrEqual(shown.upperBound, 534)
+        XCTAssertLessThan(shown.count, 210, "the bars far from the window are not drawn")
+        XCTAssertEqual(TimelineScale.bars(x: 5_000, width: 300, count: 100, in: 0...1_000), 0..<0)
+        XCTAssertEqual(TimelineScale.bars(x: 0, width: 300, count: 100, in: nil), 0..<100)
+        XCTAssertEqual(TimelineScale.bars(x: 100, width: 300, count: 100, in: -600...1_200), 0..<100)
+    }
+
     func testMarkerSelectionDeletesOnlyEditMarkersAndUndoRestoresThem() {
         let model = model(markers: [.init(id: "m1", atUs: 2_000_000, label: "Login")], rules: { project, op in
             var next = project

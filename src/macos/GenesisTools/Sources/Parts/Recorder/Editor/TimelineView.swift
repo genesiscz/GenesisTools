@@ -23,6 +23,23 @@ struct TimelineScale: Equatable {
     func x(_ us: Int64) -> CGFloat { inset + CGFloat(Double(us) / 1_000_000 * pointsPerSecond) }
     func us(_ x: CGFloat) -> Int64 { Int64(max(0, Double(x - inset) / pointsPerSecond * 1_000_000)) }
     func width(_ us: Int64) -> CGFloat { CGFloat(Double(us) / 1_000_000 * pointsPerSecond) }
+
+    /// The bars of a part `width` points wide that starts at `x`, cut into `count` bars, that fall inside `window`
+    /// (nil: all of them), so a zoomed lane draws what can be seen, not the whole recording.
+    static func bars(x: CGFloat, width: CGFloat, count: Int, in window: ClosedRange<CGFloat>?) -> Range<Int> {
+        guard let window, width > 0, count > 0 else { return 0..<max(0, count) }
+        guard x + width >= window.lowerBound, x <= window.upperBound else { return 0..<0 }
+        let lo = Int(((window.lowerBound - x) / width * CGFloat(count)).rounded(.down))
+        let hi = Int(((window.upperBound - x) / width * CGFloat(count)).rounded(.up)) + 1
+        return max(0, lo)..<min(count, max(max(0, lo), hi))
+    }
+}
+
+/// The scroll view's left edge in the timeline's content, read on every scroll and kept by the timeline only when it
+/// crosses into another viewport-wide page.
+private enum TimelineScrollX: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 struct TimelineView: View {
@@ -31,6 +48,9 @@ struct TimelineView: View {
     @AppStorage(EditorModel.lanesShownKey) private var lanesShown = 4
     @AppStorage(EditorModel.soundLanesShownKey) private var soundsShown = true
     @AppStorage(EditorModel.displaySwitchLinesKey) private var switchLinesEverywhere = true
+    /// The viewport-wide page the scroll view shows: the waveforms draw one page each side of it, and redraw only when
+    /// the page changes, not on every scroll step.
+    @State private var scrollPage = 0
 
     static let rulerHeight: CGFloat = 26
     static let clipLaneHeight: CGFloat = 64
@@ -94,7 +114,9 @@ struct TimelineView: View {
                         .offset(y: layout.audioTop)
                 }
                 if layout.soundHeight > 0 {
-                    SoundLanesView(model: model, scale: scale)
+                    let page = max(1, viewportWidth)
+                    SoundLanesView(model: model, scale: scale,
+                                   drawnX: CGFloat(scrollPage - 1) * page...CGFloat(scrollPage + 2) * page)
                         .frame(width: contentWidth)
                         .offset(y: layout.soundTop)
                 }
@@ -114,10 +136,18 @@ struct TimelineView: View {
                 PlayheadView(clock: model.clock, scale: scale, model: model, layout: layout)
             }
             .frame(width: contentWidth, height: layout.totalHeight, alignment: .topLeading)
+            .background(GeometryReader { geo in
+                Color.clear.preference(key: TimelineScrollX.self, value: -geo.frame(in: .named("recorder.timeline.scroll")).minX)
+            })
             .dropDestination(for: URL.self) { urls, _ in
                 guard urls.count == 1, let url = urls.first else { return false }
                 return model.acceptLayerFile(url)
             }
+        }
+        .coordinateSpace(name: "recorder.timeline.scroll")
+        .onPreferenceChange(TimelineScrollX.self) { x in
+            let page = Int(max(0, x) / max(1, viewportWidth))
+            if page != scrollPage { scrollPage = page }
         }
         .background(RecorderPalette.window)
         .onAppear { model.fittedPointsPerSecond = fit }
