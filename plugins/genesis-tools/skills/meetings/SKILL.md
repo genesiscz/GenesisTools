@@ -224,7 +224,10 @@ A missing meeting names only the store that was searched. To find which store ho
    `tools meetings rows <meeting> --json` shows the questions as the window does.
 5. **The agent finishes.** Take the answers from the subscription (or `tools meetings items <meeting> --kind
    question`) and carry each one to the other lines with the same evidence. Ask what is still open in rounds (the `grilling` style): numbered questions
-   with concrete quotes and timestamps, one recommendation each. Never settle a person's identity or a business term
+   with concrete quotes and timestamps, one recommendation each. Every question about a line the user can hear, in chat or
+   in a numbered decision, carries the line's play link (`https://genesis.tools/meetings/play?meeting=<id>&at=<time>`,
+   as `tools meetings transcript <meeting> --play-links` prints it) and the command `tools meetings listen <meeting>
+   --item <Q>`, so the user listens from the question itself. A quote without its link is not a question. Never settle a person's identity or a business term
    by guessing. `transcript` applies suggested findings only with `--with-suggested`; use that flag to preview
    unsettled findings. An open speaker question keeps its proposed voice as `[Name: NN %]` at every confidence.
    Without the flag, choices carry no borrowed range confidence. A complete supplied unclear term mark is rendered
@@ -293,6 +296,9 @@ A missing meeting names only the store that was searched. To find which store ho
   a confirmed spelling to the dictionary.
 - Never write to the source app, ADO, Teams or the vault's git. The user commits the vault.
 - Every change is visible in a `diff` block, with `//` lines that give the rule and the score.
+- A question about a heard line always has its play link
+  (`https://genesis.tools/meetings/play?meeting=<id>&at=<time>`) and its `tools meetings listen <meeting> --item <Q>`
+  command, also when you ask it a second time.
 
 ## Listening quality and voice evidence
 
