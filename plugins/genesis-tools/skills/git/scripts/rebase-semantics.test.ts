@@ -371,7 +371,12 @@ describe("run file and the layer invariant", () => {
                 "-C",
                 repo.dir,
             ],
-            { cwd: import.meta.dir, stdout: "pipe", stderr: "pipe" }
+            {
+                env: { ...process.env, GT_SEMANTICS_STATE_DIR: "" },
+                cwd: import.meta.dir,
+                stdout: "pipe",
+                stderr: "pipe",
+            }
         );
         const [stdout, stderr] = await Promise.all([
             new Response(proc.stdout).text(),
