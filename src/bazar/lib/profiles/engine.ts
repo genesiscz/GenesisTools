@@ -483,6 +483,12 @@ export function ladderFingerprint<C extends string>(profile: ProductProfile<C>):
     const shape = {
         unknownClass: profile.unknownClass,
         targets: profile.targets,
+        classes: profile.classes,
+        // The bands drive likely, the price flags and the console gate: a band edit changes stored classes too.
+        bands: profile.classes.flatMap((cls) => {
+            const band = bandOf(profile, cls);
+            return band ? [[cls, band.minCzk, band.maxCzk]] : [];
+        }),
         engine: {
             negationWords: NEGATION_WORDS,
             negationWindow: NEGATION_WINDOW,

@@ -9,7 +9,7 @@ import type { Price } from "@app/bazar/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 
 /** Bump together with ps5Profile.version whenever fold, tiers or flags change. */
-const PINNED = { version: 8, fingerprint: "5b675c2e28fddf25587dcc98f6c0a45b43eb5331944f3c7ea57bca297d51f52c" };
+const PINNED = { version: 8, fingerprint: "843631fefcda6c26dce8bb2d699fd06a24d29fe679c3cdf16823eafbd18411f1" };
 
 interface CorpusRow {
     source: string;
@@ -226,6 +226,12 @@ describe("ps5 profile corpus", () => {
 describe("ps5 profile rules", () => {
     it("pins the ladder fingerprint to the version: a rule change needs a version bump", () => {
         expect({ version: ps5Profile.version, fingerprint: ladderFingerprint(ps5Profile) }).toEqual(PINNED);
+    });
+
+    it("a price band edit moves the fingerprint, so it needs a version bump too", () => {
+        const moved = { ...ps5Profile, bands: { ...ps5Profile.bands, ps5_pro: { minCzk: 1, maxCzk: 2 } } };
+
+        expect(ladderFingerprint(moved)).not.toBe(ladderFingerprint(ps5Profile));
     });
 
     it("folds console spellings and quotes the original text", () => {
