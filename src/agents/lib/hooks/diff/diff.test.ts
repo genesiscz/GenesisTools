@@ -1662,6 +1662,16 @@ describe("files the command NAMES rather than works in", () => {
         expect(namedArguments(`python3 - <<'EOF'\nopen(f'${vault}/{n}.md')\nEOF`, [vault])).toEqual([]);
     });
 
+    it("a cd that may have failed keeps the folder the shell was in as a candidate; && proves it moved", () => {
+        const root = mkdtempSync(join(tmpdir(), "gt-cd-fallback-"));
+        mkdirSync(join(root, "sub"));
+        writeFileSync(join(root, "x.txt"), "");
+
+        expect(namedArguments("cd ./missing || printf y > ./x.txt", [root])).toContain(join(root, "x.txt"));
+        expect(namedArguments("cd ./missing; printf y > ./x.txt", [root])).toContain(join(root, "x.txt"));
+        expect(namedArguments("cd ./sub && printf y > ./x.txt", [root])).not.toContain(join(root, "x.txt"));
+    });
+
     it("reads a relative quoted file of a script against the folder the command runs in", () => {
         const note = join(vault, "wrapup.md");
 

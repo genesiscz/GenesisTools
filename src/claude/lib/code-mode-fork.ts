@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { loadPins, recordPin } from "@genesiscz/utils/agent-sessions/pins";
 import {
@@ -64,6 +64,8 @@ export interface CodeModeForkOptions {
     /** Added to the title of the copy without Code Mode. */
     backupSuffix?: string;
     dryRun?: boolean;
+    /** Runs after the copy and before the marker; a test changes the session there. */
+    beforeMarker?: () => void | Promise<void>;
 }
 
 /** An id or an id prefix first, then a `/rename` title. Only an exact title counts: a fork of the wrong session is two sessions to undo. */
@@ -226,6 +228,8 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
     }
 
     atomicWriteFileSync(statePath, SafeJSON.stringify({ plan, complete: false }), { mode: 0o600 });
+    // The session as it was copied: a Claude Code that opens it again and writes a turn makes the copy older than it.
+    const sizeAtCopy = statSync(sessionPath).size;
     // The copy comes first: when a later step fails, the conversation without Code Mode already exists.
     const reused = existsSync(plan.backupPath);
 
@@ -249,6 +253,27 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
     if (pin) {
         await recordPin({ ...pin, sessionId: backupId, launchId: undefined, at: Date.now(), source: "manual" });
     }
+    await options.beforeMarker?.();
+    // Checked again right before the marker: the holder check above ran before the copy and the pin writes.
+    const reopened = claudeSessionHolderProcesses(sessionId);
+
+    if (reopened.length > 0) {
+        return {
+            kind: "busy",
+            sessionId,
+            holders: reopened.map((entry) => entry.pid),
+            holderStarts: Object.fromEntries(reopened.map((entry) => [entry.pid, entry.startSec * 1000])),
+            reason: `Session ${sessionId} was opened in Claude Code while it was copied. Exit it first, then run again.`,
+        };
+    }
+
+    if (statSync(sessionPath).size !== sizeAtCopy) {
+        return {
+            kind: "refused",
+            reason: `Session ${sessionId} changed while it was copied, so ${plan.backupPath} is older than it. Remove that copy, then run again.`,
+        };
+    }
+
     if (claudeCodeModePin(sessionPath) !== true) {
         appendClaudeCodeModePin(sessionPath, sessionId);
     }

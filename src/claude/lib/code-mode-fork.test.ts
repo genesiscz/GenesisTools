@@ -140,3 +140,22 @@ test("a retry without --title still writes the title the interrupted move saved"
         expect(lastClaudeTitleIn(path)).toBe("Invoice totals");
     });
 });
+test("a session that changes while it is copied gets no Code Mode marker and the move stays incomplete", async () => {
+    const { home, path } = fixture();
+    await env.testing.withOverrides({ CLAUDE_CONFIG_DIR: home, GENESIS_TOOLS_HOME: home }, async () => {
+        const outcome = await forkSessionIntoCodeMode({
+            session: id,
+            title: "Invoice totals",
+            beforeMarker: () => {
+                writeFileSync(
+                    path,
+                    `${readFileSync(path, "utf8")}${SafeJSON.stringify({ type: "user", sessionId: id, message: { content: "more" } })}\n`
+                );
+            },
+        });
+
+        expect(outcome.kind).toBe("refused");
+        expect(claudeCodeModePin(path)).not.toBe(true);
+        expect(SafeJSON.parse(readFileSync(`${path}.codemode-fork.json`, "utf8"))).toMatchObject({ complete: false });
+    });
+});

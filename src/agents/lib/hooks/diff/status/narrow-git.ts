@@ -152,7 +152,7 @@ const narrowArm: StatusArm = {
 
         const { admission, status } = admitWorktree(request.root, { head, gitDir });
 
-        if (admission) {
+        if (admission && !request.readOnly) {
             writeAdmission(path, admission);
         }
 

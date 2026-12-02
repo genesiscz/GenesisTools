@@ -445,6 +445,26 @@ describe("the narrow-git mode", () => {
         await repo.git(["reset", "-q", "a.txt"]);
     });
 
+    it("a read-only read (modes try) writes no admission record; a normal read writes one", async () => {
+        const fixture = await TestRepo.create({ prefix: "narrow-read-only-" });
+        try {
+            await fixture.commitMany({ files: { "a.txt": "a\n" }, message: "base" });
+            appendFileSync(join(fixture.dir, "a.txt"), "edit\n");
+            const arm = narrowGitMode.primary({});
+            const readOnly = { ...request(fixture.dir), readOnly: true };
+
+            await arm.observe(readOnly);
+            const again = await arm.observe(readOnly);
+            expect(again.state === "ok" && again.source).toBe("admission");
+
+            await arm.observe(request(fixture.dir));
+            const narrowed = await arm.observe(request(fixture.dir));
+            expect(narrowed.state === "ok" && narrowed.source).toBe("narrow");
+        } finally {
+            fixture.cleanup();
+        }
+    });
+
     it("narrow reads honor configured untracked modes", async () => {
         const fixture = await TestRepo.create({ prefix: "narrow-untracked-" });
         try {
