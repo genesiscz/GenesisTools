@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Prove that a rebase, a stack move, a fleet move or a merge-based sync kept the meaning of the
- * code, not only its text. Design: GenesisBrain GenesisTools/Skills/Git/RebaseSemantics.master.arena.md.
+ * code, not only its text. Design: the RebaseSemantics master arena note.
  *
  *   rebase-semantics.ts plan     --base <B> (--branch <ref> [--old <T>] [--fork <O>] | --run <run.json> [--layer <name>]) [--max 25] [--json]
  *   rebase-semantics.ts verify   --base <B> (--branch <ref> [--old <T>] [--fork <O>] | --run <run.json> --layer <name>) [--result <ref>|<tree>|index|worktree] [--json]
