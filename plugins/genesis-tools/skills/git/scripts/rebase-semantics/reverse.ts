@@ -1,4 +1,4 @@
-import { adapterFor, changeKind, codeOfLine, moduleStem, quotedSpecs, type Unit } from "./adapters";
+import { type Adapter, adapterFor, changeKind, codeOfLine, moduleStem, type Unit } from "./adapters";
 import type { Analysis, Finding, TreeName } from "./analyze";
 import { git, shaOf } from "./git";
 
@@ -96,7 +96,48 @@ function counts(text: string | null): Map<string, number> {
 /** A line of B in that file that O does not hold as often. */
 const addedMemo = new WeakMap<Analysis, GrepHit[]>();
 
-/** Every base-added line (a trimmed line B holds more often than O) of the base-only code files, read once. */
+/** The B line numbers `git diff -U0 O B` marks as added, per path; a path whose header did not parse is absent. */
+function diffAdded(a: Analysis, paths: string[]): Map<string, Set<number>> {
+    const out = new Map<string, Set<number>>();
+
+    if (paths.length === 0) {
+        return out;
+    }
+
+    const r = git(a.cwd, ["diff", "-U0", "--no-color", "--no-renames", a.quad.O, a.quad.B, "--", ...paths]);
+    let current: Set<number> | null = null;
+
+    for (const line of r.stdout.split("\n")) {
+        if (line.startsWith("+++ ")) {
+            const path = line.startsWith("+++ b/") ? line.slice(6) : null;
+            current = path ? new Set() : null;
+
+            if (path && current) {
+                out.set(path, current);
+            }
+
+            continue;
+        }
+
+        const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+
+        if (hunk && current) {
+            const start = Number(hunk[1]);
+            const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
+
+            for (let n = start; n < start + count; n++) {
+                current.add(n);
+            }
+        }
+    }
+
+    return out;
+}
+
+/**
+ * Every base-added line of the base-only code files, read once: a line the O..B diff adds whose trimmed text B
+ * also holds more often than O. The diff names the occurrence; the count keeps a re-indented line out.
+ */
 function addedLines(a: Analysis, scope: string[]): GrepHit[] {
     const known = addedMemo.get(a);
 
@@ -106,19 +147,25 @@ function addedLines(a: Analysis, scope: string[]): GrepHit[] {
 
     const paths = scope.filter((p) => adapterFor(p) && a.trees.B.has(p));
     a.blobs.load(paths.flatMap((p) => [shaOf(a.trees.O.get(p)), shaOf(a.trees.B.get(p))]));
+    const diff = diffAdded(
+        a,
+        paths.filter((p) => a.trees.O.has(p))
+    );
     const lines: GrepHit[] = [];
 
     for (const path of paths) {
         const before = counts(a.text("O", path));
         const after = a.text("B", path) ?? "";
         const atB = counts(after);
+        // A new file adds every line; a path the diff did not name keeps the count-only reading.
+        const added = a.trees.O.has(path) ? diff.get(path) : null;
         let n = 0;
 
         for (const text of after.split("\n")) {
             n++;
             const t = text.trim();
 
-            if (t && (atB.get(t) ?? 0) > (before.get(t) ?? 0)) {
+            if (t && (atB.get(t) ?? 0) > (before.get(t) ?? 0) && (!added || added.has(n))) {
                 lines.push({ path, line: n, text });
             }
         }
@@ -343,6 +390,17 @@ export function siteFromR(a: Analysis, f: Finding, need: string, lines: (text: s
     f.uses = at.length;
 }
 
+/** Module specifiers by line, from the adapter's reference scan: a quoted path in a string is not an import. */
+function specLines(adapter: Adapter, text: string): Map<number, string[]> {
+    const out = new Map<number, string[]>();
+
+    for (const ref of adapter.refs(text)) {
+        out.set(ref.line, [...(out.get(ref.line) ?? []), ref.spec]);
+    }
+
+    return out;
+}
+
 /** 3.B `RELIED_ON module-gone`: base-added lines naming a module the branch deleted or moved. */
 function moduleGone(a: Analysis, scope: string[]): void {
     const { O, T } = a.trees;
@@ -359,17 +417,24 @@ function moduleGone(a: Analysis, scope: string[]): void {
         stems.set(s, [...(stems.get(s) ?? []), p]);
     }
 
-    const hits = addedLines(a, scope).filter((h) => quotedSpecs(h.text).some((s) => stems.has(lastSegment(s))));
+    const bySpecLine = new Map<string, Map<number, string[]>>();
+    const specsOf = (hit: GrepHit): string[] => {
+        let byLine = bySpecLine.get(hit.path);
+
+        if (!byLine) {
+            byLine = specLines(adapterFor(hit.path)!, a.text("B", hit.path) ?? "");
+            bySpecLine.set(hit.path, byLine);
+        }
+
+        return byLine.get(hit.line) ?? [];
+    };
+    const hits = addedLines(a, scope).filter((h) => specsOf(h).some((s) => stems.has(lastSegment(s))));
     const byKey = new Map<string, Finding>();
 
     for (const hit of hits) {
-        if (!codeOfLine(hit.text).trim()) {
-            continue;
-        }
-
         const adapter = adapterFor(hit.path)!;
 
-        for (const spec of quotedSpecs(hit.text)) {
+        for (const spec of specsOf(hit)) {
             const atO = adapter.resolve(spec, hit.path, a.views.O);
 
             if (atO.kind !== "file" || !deleted.has(atO.path)) {
@@ -429,7 +494,9 @@ function moduleGone(a: Analysis, scope: string[]): void {
                 adapter.resolve(spec, f.path, a.views.R).kind === "missing"
             );
         };
-        siteFromR(a, f, `names ${f.unit}`, (text) => linesWhere(text, (line) => quotedSpecs(line).some(stillGone)));
+        siteFromR(a, f, `names ${f.unit}`, (text) =>
+            [...specLines(adapter, text)].filter(([, specs]) => specs.some(stillGone)).map(([line]) => line)
+        );
     }
 }
 
@@ -501,7 +568,13 @@ function names(a: Analysis, scope: string[]): void {
     for (const hit of hits) {
         const code = codeOfLine(hit.text);
 
-        for (const [name, list] of byName) {
+        for (const name of new Set(words(hit.text))) {
+            const list = byName.get(name);
+
+            if (!list) {
+                continue;
+            }
+
             for (const c of list) {
                 if (!usesUnit(code, c)) {
                     continue;

@@ -192,13 +192,107 @@ const CALL_KIND: Record<string, Ref["kind"]> = {
     "jest.requireActual": "actual",
 };
 
+/**
+ * The [start, end) spans of string and template-literal text in comment-free code. A template's `${...}`
+ * expression is code again, nested to any depth. Each span is sorted by start.
+ */
+export function stringSpans(code: string): Array<[number, number]> {
+    const spans: Array<[number, number]> = [];
+    const resume: number[] = [];
+    let depth = 0;
+    let i = 0;
+    const readTemplate = (): void => {
+        const start = i;
+
+        while (i < code.length) {
+            const c = code[i];
+
+            if (c === "\\") {
+                i += 2;
+            } else if (c === "`") {
+                spans.push([start, i]);
+                i++;
+                return;
+            } else if (c === "$" && code[i + 1] === "{") {
+                spans.push([start, i]);
+                resume.push(depth);
+                depth++;
+                i += 2;
+                return;
+            } else {
+                i++;
+            }
+        }
+
+        spans.push([start, i]);
+    };
+
+    while (i < code.length) {
+        const c = code[i];
+
+        if (c === '"' || c === "'") {
+            const start = i++;
+
+            while (i < code.length && code[i] !== c && code[i] !== "\n") {
+                i += code[i] === "\\" ? 2 : 1;
+            }
+
+            spans.push([start + 1, i]);
+            i++;
+        } else if (c === "`") {
+            i++;
+            readTemplate();
+        } else if (c === "{") {
+            depth++;
+            i++;
+        } else if (c === "}") {
+            depth--;
+            i++;
+
+            if (resume.length > 0 && resume.at(-1) === depth) {
+                resume.pop();
+                readTemplate();
+            }
+        } else {
+            i++;
+        }
+    }
+
+    return spans;
+}
+
+function inSpan(spans: Array<[number, number]>, at: number): boolean {
+    let lo = 0;
+    let hi = spans.length - 1;
+
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const [s, e] = spans[mid]!;
+
+        if (at < s) {
+            hi = mid - 1;
+        } else if (at >= e) {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /** A scanner over the text, no AST: import/export-from, require, import(), jest.mock, jest.requireActual, vi.mock. */
 export function scanRefs(text: string): Ref[] {
     const code = stripComments(text);
     const starts = lineStarts(code);
     const refs: Ref[] = [];
+    const quoted = stringSpans(code);
 
     for (const m of code.matchAll(STATIC_REF)) {
+        if (inSpan(quoted, m.index!)) {
+            continue;
+        }
+
         refs.push({
             spec: m[4]!,
             kind: m[1] === "export" ? "export" : "import",
@@ -208,10 +302,18 @@ export function scanRefs(text: string): Ref[] {
     }
 
     for (const m of code.matchAll(BARE_IMPORT)) {
+        if (inSpan(quoted, m.index!)) {
+            continue;
+        }
+
         refs.push({ spec: m[2]!, kind: "import", names: [], line: lineAt(starts, m.index!) });
     }
 
     for (const m of code.matchAll(CALL_REF)) {
+        if (inSpan(quoted, m.index!)) {
+            continue;
+        }
+
         refs.push({ spec: m[3]!, kind: CALL_KIND[m[1]!]!, names: null, line: lineAt(starts, m.index!) });
     }
 
@@ -256,6 +358,23 @@ function normalize(path: string): string | null {
     return out.join("/");
 }
 
+/** A tsconfig `paths` value as written: entries whose targets are not a string array are left out (unresolved). */
+function pathTable(raw: unknown): Record<string, string[]> | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return null;
+    }
+
+    const out: Record<string, string[]> = {};
+
+    for (const [key, targets] of Object.entries(raw)) {
+        if (Array.isArray(targets)) {
+            out[key] = targets.filter((t): t is string => typeof t === "string");
+        }
+    }
+
+    return out;
+}
+
 /** The `paths` table of the root tsconfig.json of a tree, following `extends` inside the tree. */
 function pathRules(tree: TreeView): PathRule[] {
     const cached = tree.memo.get("ts:paths");
@@ -274,13 +393,15 @@ function pathRules(tree: TreeView): PathRule[] {
         seen.add(file);
         const json = parseJsonc(tree.read(file) ?? "") as {
             extends?: string;
-            compilerOptions?: { paths?: Record<string, string[]>; baseUrl?: string };
+            compilerOptions?: { paths?: unknown; baseUrl?: unknown };
         } | null;
         const current: string = file;
         const dir: string = posix.dirname(current) === "." ? "" : posix.dirname(current);
 
-        if (!paths && json?.compilerOptions?.paths) {
-            paths = json.compilerOptions.paths;
+        const table = pathTable(json?.compilerOptions?.paths);
+
+        if (!paths && table) {
+            paths = table;
             pathsDir = dir;
         }
 
@@ -326,7 +447,27 @@ const PROBE_EXT = [
     ...[".web", ".native", ".ios", ".android"].flatMap((p) => [`${p}.ts`, `${p}.tsx`, `${p}.js`, `${p}.jsx`]),
 ];
 
+/** TypeScript's ESM rule: `./x.js` names `x.ts` (or .tsx, .d.ts) when the emitted file is not in the tree. */
+const TS_FOR_JS: Record<string, string[]> = {
+    ".js": [".ts", ".tsx", ".d.ts"],
+    ".jsx": [".tsx"],
+    ".mjs": [".mts", ".d.mts"],
+    ".cjs": [".cts", ".d.cts"],
+};
+
 function probe(base: string, files: Map<string, string>): string | null {
+    const emitted = /\.(js|jsx|mjs|cjs)$/.exec(base);
+
+    if (emitted) {
+        const stem = base.slice(0, -emitted[0].length);
+
+        for (const ext of TS_FOR_JS[emitted[0]]!) {
+            if (files.has(stem + ext)) {
+                return stem + ext;
+            }
+        }
+    }
+
     for (const ext of PROBE_EXT) {
         if (ext && files.has(base + ext)) {
             return base + ext;
@@ -745,8 +886,10 @@ export type ChangeKind = "gone" | "renamed" | "interface" | "value" | "body";
  */
 export function matchUnit(before: Unit, after: Unit[]): Unit | undefined {
     const same = after.filter((u) => u.key === before.key);
+    // An exported unit never matches a private one: `export const X` -> `const X` is a removed export.
+    const candidates = before.exported ? same.filter((u) => u.exported) : same;
 
-    return same.find((u) => u.kind === before.kind) ?? (before.exported ? same.find((u) => u.exported) : same[0]);
+    return candidates.find((u) => u.kind === before.kind) ?? candidates[0];
 }
 
 function bracketStack(text: string): string[] {

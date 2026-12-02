@@ -74,6 +74,11 @@ export interface Finding {
     lineAudit?: unknown;
 }
 
+/** The unit-cache key and blob file name of one blob read as one file type. */
+function unitKey(sha: string, path: string): string {
+    return `${sha}.${/\.([\w]+)$/.exec(path)?.[1] ?? "ts"}`;
+}
+
 export function sha1(parts: Array<string | null>): string {
     return createHash("sha1")
         .update(parts.map((p) => p ?? "").join("\0"))
@@ -89,7 +94,9 @@ export class Analysis {
     readonly blind = { unparsed: [] as string[], unresolvedOnBothTrees: 0, nameOnly: 0 };
     readonly watch: string[] = [];
     private baseTouchMap: Map<string, CommitRef> | null = null;
+    /** Keyed by blob and parser mode (`<sha>.<ext>`): the same bytes can parse differently as .ts and .tsx. */
     private unitCache = new Map<string, Unit[] | null>();
+    private byId = new Map<string, Finding>();
 
     constructor(
         readonly cwd: string,
@@ -153,28 +160,30 @@ export class Analysis {
             return [];
         }
 
-        if (!this.unitCache.has(sha)) {
+        const key = unitKey(sha, path);
+
+        if (!this.unitCache.has(key)) {
             this.parseUnits([[sha, path]], units);
         }
 
-        return this.unitCache.get(sha) ?? null;
+        return this.unitCache.get(key) ?? null;
     }
 
     /** Writes each blob once as `<sha>.<ext>` and parses all of them in one batch. */
     parseUnits(items: Array<[string, string]>, units: (files: string[]) => Map<string, Unit[]>): void {
-        const todo = items.filter(([sha]) => sha && !this.unitCache.has(sha));
+        const todo = items.filter(([sha, path]) => sha && !this.unitCache.has(unitKey(sha, path)));
         this.blobs.load(todo.map(([sha]) => sha));
-        const files = new Map<string, string>();
+        const files = new Map<string, { key: string; path: string }>();
 
         for (const [sha, path] of todo) {
-            const ext = /\.([\w]+)$/.exec(path)?.[1] ?? "ts";
-            const file = join(this.dir, "blobs", `${sha}.${ext}`);
+            const key = unitKey(sha, path);
+            const file = join(this.dir, "blobs", key);
 
             if (!existsSync(file)) {
                 writeAtomic(file, this.blobs.text(sha) ?? "");
             }
 
-            files.set(file, sha);
+            files.set(file, { key, path });
         }
 
         if (files.size === 0) {
@@ -183,16 +192,12 @@ export class Analysis {
 
         const parsed = units([...files.keys()]);
 
-        for (const [file, sha] of files) {
+        for (const [file, { key, path }] of files) {
             const list = parsed.get(file) ?? null;
-            this.unitCache.set(sha, list);
+            this.unitCache.set(key, list);
 
-            if (!list) {
-                const path = todo.find(([s]) => s === sha)?.[1];
-
-                if (path && !this.blind.unparsed.includes(path)) {
-                    this.blind.unparsed.push(path);
-                }
+            if (!list && !this.blind.unparsed.includes(path)) {
+                this.blind.unparsed.push(path);
             }
         }
     }
@@ -223,12 +228,13 @@ export class Analysis {
             verdict: null,
         };
 
-        const known = this.findings.find((x) => x.id === finding.id);
+        const known = this.byId.get(finding.id);
 
         if (known) {
             return known;
         }
 
+        this.byId.set(finding.id, finding);
         this.findings.push(finding);
 
         return finding;
@@ -480,7 +486,15 @@ export function watchList(a: Analysis): void {
     a.watch.sort();
 }
 
-const MERGE_AUDIT = join(homedir(), ".claude", "skills", "merge-audit", "scripts", "merge-audit.ts");
+/**
+ * merge-audit.ts ships outside this plugin, so its location is configuration: GT_MERGE_AUDIT names the script,
+ * else the merge-audit skill's install path is tried. Without either, every row reads "unavailable".
+ */
+export function mergeAuditPath(): string {
+    return (
+        process.env.GT_MERGE_AUDIT || join(homedir(), ".claude", "skills", "merge-audit", "scripts", "merge-audit.ts")
+    );
+}
 const LOSS = new Set(["LOST ours", "LOST theirs", "LOST both", "DELETED", "MARKER"]);
 
 /** Line audit of RESOLVED files: one unreachable merge commit of R over T and B, read by merge-audit.ts --json. */
@@ -497,28 +511,36 @@ export function lineAudit(a: Analysis): void {
         }
     };
 
-    if (!existsSync(MERGE_AUDIT)) {
+    const script = mergeAuditPath();
+
+    if (!existsSync(script)) {
         unavailable();
 
         return;
     }
 
-    const commit = must(a.cwd, [
-        "commit-tree",
-        a.quad.R,
-        "-p",
-        a.quad.T,
-        "-p",
-        a.quad.B,
-        "-m",
-        "rebase-semantics line audit",
-    ]).trim();
-    const r = spawnSync(process.execPath, [MERGE_AUDIT, "--repo", a.cwd, "--json", commit], {
-        encoding: "utf8",
-        maxBuffer: 1 << 30,
-    });
-
     try {
+        const commit = must(a.cwd, [
+            "commit-tree",
+            a.quad.R,
+            "-p",
+            a.quad.T,
+            "-p",
+            a.quad.B,
+            "-m",
+            "rebase-semantics line audit",
+        ]).trim();
+        const r = spawnSync(process.execPath, [script, "--repo", a.cwd, "--json", commit], {
+            encoding: "utf8",
+            maxBuffer: 1 << 30,
+        });
+
+        if (r.error || r.status !== 0) {
+            unavailable();
+
+            return;
+        }
+
         const doc = JSON.parse(r.stdout) as {
             merges: Array<{
                 files: Array<{ path: string; note: string | null; findings: Array<{ category: string }> }>;
@@ -528,12 +550,18 @@ export function lineAudit(a: Analysis): void {
 
         for (const f of rows) {
             const audit = byPath.get(f.path);
-            const lost = audit?.findings.filter((x) => LOSS.has(x.category)).length ?? 0;
+
+            // A path the audit did not list was not audited: no evidence, not "exact".
+            if (!audit) {
+                f.lineAudit = "unavailable";
+                continue;
+            }
+
             f.lineAudit = {
                 commit,
-                lost,
-                exact: !audit || (audit.findings.length === 0 && !audit.note),
-                note: audit?.note ?? null,
+                lost: audit.findings.filter((x) => LOSS.has(x.category)).length,
+                exact: audit.findings.length === 0 && !audit.note,
+                note: audit.note,
             };
         }
     } catch {
@@ -565,9 +593,14 @@ export function causeScripts(a: Analysis): void {
         );
 
         if (f.tier > 0 && script) {
-            f.settledBy += `; the base added the script: bun run ${script}`;
+            f.settledBy += `; the base added the script ${JSON.stringify(script)} (read its body in package.json before you run it: bun run ${shellQuote(script)})`;
         }
     }
+}
+
+/** One POSIX shell argument: the name is data from a compared commit, never shell syntax. */
+function shellQuote(s: string): string {
+    return /^[\w.:@/+-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
 }
 
 /** `git cherry B T`: branch commits whose patch is already upstream. */

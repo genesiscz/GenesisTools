@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
     closeSync,
     existsSync,
@@ -8,9 +9,9 @@ import {
     renameSync,
     statSync,
     unlinkSync,
-    writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
+import { writeAtomicSync } from "../../../../lib/plugin-config.ts";
 import { commonDir, git } from "./git";
 
 export interface RunBranch {
@@ -118,14 +119,8 @@ export function readJson<T>(path: string, fallback: T): T {
     return JSON.parse(readFileSync(path, "utf8")) as T;
 }
 
-/** Writes a temporary file in the same folder and renames it into place: parallel runs on one state folder never leave a torn file. */
-export function writeAtomic(path: string, text: string): void {
-    const dir = dirname(path);
-    mkdirSync(dir, { recursive: true });
-    const temp = join(dir, `.${basename(path)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
-    writeFileSync(temp, text);
-    renameSync(temp, path);
-}
+/** The plugin's atomic write: parallel runs on one state folder never leave a torn file. */
+export const writeAtomic = writeAtomicSync;
 
 export function writeJson(path: string, value: unknown): void {
     writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -220,12 +215,15 @@ export function updateRun(dir: string, fallback: RunFile, change: (run: RunFile)
     return updateJson(join(dir, "run.json"), () => fallback, change);
 }
 
-/** A layer name usable as a file name. */
+/**
+ * A layer name usable as a file name. A ref the cleanup had to change gets a digest of the ref, so
+ * `feature/topic` and `feature-topic` never share a state file.
+ */
 export function layerName(ref: string): string {
-    return ref
-        .replace(/^refs\/heads\//, "")
-        .replace(/[^\w.-]+/g, "-")
-        .replace(/^-+|-+$/g, "");
+    const short = ref.replace(/^refs\/heads\//, "");
+    const clean = short.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "");
+
+    return clean === short ? clean : `${clean}-${createHash("sha1").update(short).digest("hex").slice(0, 8)}`;
 }
 
 /** Every state folder of the clone, newest first. */
@@ -284,10 +282,25 @@ export function withMandatoryGates(gates: GateConfig[]): GateConfig[] {
     return out;
 }
 
-export function readConfig(cwd: string): SemanticsConfig {
+/**
+ * The repository config, in the order `tools git config show` reads it (src/utils/git/repo-config.ts):
+ * `<checkout>/.claude/genesis-tools.config.json`, then the file in the common git dir. The plugin runs without the
+ * app's modules, so the order is repeated here; the checkout and main-checkout roots stay as older fallbacks.
+ */
+export function configCandidates(cwd: string): string[] {
     const top = git(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim();
-    const main = dirname(commonDir(cwd));
-    const file = [top, main].map((d) => join(d, "genesis-tools.config.json")).find((p) => existsSync(p));
+    const common = commonDir(cwd);
+
+    return [
+        join(top, ".claude", "genesis-tools.config.json"),
+        join(common, "genesis-tools.config.json"),
+        join(top, "genesis-tools.config.json"),
+        join(dirname(common), "genesis-tools.config.json"),
+    ];
+}
+
+export function readConfig(cwd: string): SemanticsConfig {
+    const file = configCandidates(cwd).find((p) => existsSync(p));
     const raw = file
         ? ((JSON.parse(readFileSync(file, "utf8")) as { git?: { semantics?: Partial<SemanticsConfig> } }).git
               ?.semantics ?? null)

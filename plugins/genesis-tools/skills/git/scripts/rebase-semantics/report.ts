@@ -75,10 +75,25 @@ export function applicableGates(a: Analysis, isLast: boolean): GateConfig[] {
     });
 }
 
-/** Rise rule: a tier 2 row that no gate covers, or of a kind no covering gate sees, is tier 1 (`DANGLING`: tier 0). */
-export function riseRule(a: Analysis, gates: GateConfig[]): void {
+/** The paths a path-taking gate is given (its `covers` over g0); null for a gate that takes no paths and sees the tree. */
+function gatePaths(g: GateConfig, g0: string[]): string[] | null {
+    return g.takesPaths ? g0.filter((p) => matches(g.covers, p)) : null;
+}
+
+/**
+ * A gate decides a row when it sees the row's kind and covers its path, and runs at all: a path-taking gate given no
+ * path is not shown and decides nothing. A test gate given some tests decides rows outside them too (tests reach code).
+ */
+function gateDecides(g: GateConfig, f: Finding, paths: string[] | null): boolean {
+    return gateSees(g, f) && (!paths || paths.length > 0);
+}
+
+/** Rise rule: a tier 2 row that no gate decides (kind, coverage and the paths it is given) is tier 1 (`DANGLING`: tier 0). */
+export function riseRule(a: Analysis, gates: GateConfig[], g0: string[]): void {
+    const given = gates.map((g) => [g, gatePaths(g, g0)] as const);
+
     for (const f of a.findings) {
-        if (f.tier === 2 && f.gateKind && !gates.some((g) => gateSees(g, f))) {
+        if (f.tier === 2 && f.gateKind && !given.some(([g, paths]) => gateDecides(g, f, paths))) {
             f.tier = f.class === "DANGLING" ? 0 : 1;
         }
     }
@@ -133,9 +148,9 @@ export function gateViews(a: Analysis, gates: GateConfig[], ledger: Ledger, g0: 
     }
 
     for (const g of gates) {
-        const paths = g.takesPaths ? g0.filter((p) => matches(g.covers, p)) : [];
+        const paths = gatePaths(g, g0);
 
-        if (g.takesPaths && paths.length === 0) {
+        if (paths && paths.length === 0) {
             continue;
         }
 
@@ -143,9 +158,9 @@ export function gateViews(a: Analysis, gates: GateConfig[], ledger: Ledger, g0: 
             id: g.id,
             cmd: g.cmd,
             mandatory: g.mandatory === true,
-            closes: a.findings.filter((f) => gateSees(g, f)).map((f) => f.id),
+            closes: a.findings.filter((f) => gateDecides(g, f, paths)).map((f) => f.id),
             ran: latestGate(ledger, g.id, a.quad.R),
-            paths,
+            paths: paths ?? [],
             placeholder: g.placeholder === true,
         });
     }

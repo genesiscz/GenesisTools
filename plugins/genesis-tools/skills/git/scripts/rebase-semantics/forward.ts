@@ -50,9 +50,15 @@ function exportedTop(units: Unit[] | null): Unit[] {
     return (units ?? []).filter((u) => u.exported && !u.parent);
 }
 
+/** Who imports a module: the union of names (null = every export), and each site with the names it takes. */
 interface Use {
     names: Set<string> | null;
-    sites: Site[];
+    refs: Array<{ site: Site; names: Set<string> | null }>;
+}
+
+/** The sites that take `name`: a site with no name list (a namespace or wildcard) takes every name. */
+function sitesFor(use: Use, name: string): Site[] {
+    return use.refs.filter((r) => !r.names || r.names.has(name)).map((r) => r.site);
 }
 
 interface Mock {
@@ -111,11 +117,12 @@ export function forward(a: Analysis): void {
                 mocks.push({ path: p, target: res.path, line: ref.line, manual: false });
             }
 
-            if (O.get(res.path) === B.get(res.path) || ref.kind === "mock" || ref.kind === "export") {
+            // A re-export (`export { x } from`, `export * from`) depends on the names it passes on, like an import.
+            if (O.get(res.path) === B.get(res.path) || ref.kind === "mock") {
                 continue;
             }
 
-            const use = uses.get(res.path) ?? { names: new Set<string>(), sites: [] };
+            const use = uses.get(res.path) ?? { names: new Set<string>(), refs: [] };
 
             if (ref.names === null) {
                 use.names = null;
@@ -125,7 +132,7 @@ export function forward(a: Analysis): void {
                 }
             }
 
-            use.sites.push({ path: p, line: ref.line });
+            use.refs.push({ site: { path: p, line: ref.line }, names: ref.names ? new Set(ref.names) : null });
             uses.set(res.path, use);
 
             if (a.role(p) === "test") {
@@ -195,8 +202,9 @@ function usesChanged(a: Analysis, side: TreeName, uses: Map<string, Use>): void 
 
         for (const u of wanted) {
             const kind = changeKind(u, after);
+            const sites = sitesFor(use, u.name);
 
-            if (!kind) {
+            if (!kind || sites.length === 0) {
                 continue;
             }
 
@@ -211,7 +219,7 @@ function usesChanged(a: Analysis, side: TreeName, uses: Map<string, Use>): void 
                 kind: early ? "body, early exit" : kind,
                 unit: `${target}#${u.key}`,
                 path: target,
-                sites: use.sites,
+                sites,
                 prints: {
                     O: u.print,
                     B: b?.print ?? null,
@@ -228,7 +236,7 @@ function usesChanged(a: Analysis, side: TreeName, uses: Map<string, Use>): void 
                     tier === 2 && !gone ? `USES_CHANGED ${target}` : tier === 2 ? `USES_CHANGED gone ${target}` : null,
                 gateKind: gone ? "gone" : kind,
                 importProved: true,
-                uses: use.sites.length,
+                uses: sites.length,
             });
             f.settledBy = f.settledBy.replace("<id>", f.id);
         }
@@ -528,17 +536,12 @@ function lyingMock(
 function baseTests(a: Analysis): void {
     const changed = new Set([...a.own].filter((p) => adapterFor(p)));
     const tests = baseOnly(a).filter((p) => a.trees.B.has(p) && adapterFor(p) && a.role(p) === "test");
-    const stems = new Set([...changed].map((p) => posix.basename(p).replace(/\..*$/, "")));
     a.blobs.load(tests.map((p) => shaOf(a.trees.B.get(p))));
     const side: TreeName = a.quad.mode === "plan" ? "M" : "R";
 
     for (const p of tests) {
+        // No filename prefilter: an alias (`@app/x`) can reach a changed module without naming it.
         const text = a.text("B", p) ?? "";
-
-        if (![...stems].some((s) => text.includes(s))) {
-            continue;
-        }
-
         const adapter = adapterFor(p)!;
 
         for (const ref of adapter.refs(text)) {
@@ -659,6 +662,11 @@ export function unitGrain(a: Analysis): void {
             if (notUnion.includes(p)) {
                 if (bc && tc && b !== t) {
                     cls = r === t ? "BASE_DROPPED" : r === b ? "BRANCH_DROPPED" : null;
+                } else if (bc && !tc && r !== b) {
+                    // A one-sided edit in a file that conflicted elsewhere: the resolution kept the side that did not change.
+                    cls = r === o ? "BASE_DROPPED" : null;
+                } else if (!bc && tc && r !== t) {
+                    cls = r === o ? "BRANCH_DROPPED" : null;
                 }
             } else if (deviations.includes(p)) {
                 if (r === m) {

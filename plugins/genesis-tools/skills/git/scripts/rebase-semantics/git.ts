@@ -217,21 +217,47 @@ export interface CommitRef {
     subject: string;
 }
 
-/** path -> the newest commit of `range` that touched it, from one `git log --name-only`. */
-export function lastTouch(cwd: string, range: string): Map<string, CommitRef> {
-    const out = must(cwd, ["log", "--no-renames", "--name-only", "--format=%x01%h%x09%s", range]);
-    const map = new Map<string, CommitRef>();
-    let current: CommitRef | null = null;
+/**
+ * One `git log -z --name-only` as commit records: raw paths (a tab or newline in a name stays as it is, so it matches
+ * `ls-tree -z`). Git prints `\x01<header>\0` then `\n<path>\0<path>\0...\0` for each commit.
+ */
+function logPaths(cwd: string, range: string): Array<{ header: string; paths: string[] }> {
+    const out = must(cwd, ["log", "-z", "--no-renames", "--name-only", "--format=%x01%h%x09%s", range]);
+    const records: Array<{ header: string; paths: string[] }> = [];
+    let current: { header: string; paths: string[] } | null = null;
+    let first = false;
 
-    for (const line of out.split("\n")) {
-        if (line.startsWith("\x01")) {
-            const [commit, ...subject] = line.slice(1).split("\t");
-            current = { commit: commit!, subject: subject.join("\t") };
+    for (const token of out.split("\0")) {
+        if (token.startsWith("\x01")) {
+            current = { header: token.slice(1), paths: [] };
+            records.push(current);
+            first = true;
             continue;
         }
 
-        if (line && current && !map.has(line)) {
-            map.set(line, current);
+        const path = first && token.startsWith("\n") ? token.slice(1) : token;
+        first = false;
+
+        if (path && current) {
+            current.paths.push(path);
+        }
+    }
+
+    return records;
+}
+
+/** path -> the newest commit of `range` that touched it. */
+export function lastTouch(cwd: string, range: string): Map<string, CommitRef> {
+    const map = new Map<string, CommitRef>();
+
+    for (const { header, paths } of logPaths(cwd, range)) {
+        const [commit, ...subject] = header.split("\t");
+        const ref = { commit: commit!, subject: subject.join("\t") };
+
+        for (const p of paths) {
+            if (!map.has(p)) {
+                map.set(p, ref);
+            }
         }
     }
 
@@ -239,7 +265,7 @@ export function lastTouch(cwd: string, range: string): Map<string, CommitRef> {
 }
 
 export function pathsTouched(cwd: string, range: string): Set<string> {
-    return new Set(must(cwd, ["log", "--no-renames", "--name-only", "--format=", range]).split("\n").filter(Boolean));
+    return new Set(logPaths(cwd, range).flatMap((r) => r.paths));
 }
 
 export function commonDir(cwd: string): string {

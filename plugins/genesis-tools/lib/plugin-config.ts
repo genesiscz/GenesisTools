@@ -30,6 +30,7 @@
  * `@genesiscz/utils`, so this module imports nothing outside node builtins and Bun.
  */
 
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { chmod, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -75,6 +76,29 @@ export async function writeAtomic(path: string, body: string): Promise<void> {
         await rename(tmp, path);
     } catch (err) {
         await rm(tmp, { force: true });
+        throw err;
+    }
+}
+
+/**
+ * writeAtomic for a caller that must stay synchronous (a file lock held across the write): a temporary file in the
+ * same folder, the destination's mode kept, the temporary file removed when the write fails.
+ */
+export function writeAtomicSync(path: string, body: string): void {
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const existed = existsSync(path);
+
+    try {
+        writeFileSync(tmp, body);
+
+        if (existed) {
+            chmodSync(tmp, statSync(path).mode & 0o777);
+        }
+
+        renameSync(tmp, path);
+    } catch (err) {
+        rmSync(tmp, { force: true });
         throw err;
     }
 }

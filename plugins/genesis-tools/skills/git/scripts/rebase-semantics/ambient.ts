@@ -54,7 +54,11 @@ function manifestsAbove(path: string): string[] {
     return out;
 }
 
-/** `DEP_DECLARED`: a package the branch's files import whose declaration changed or went away on the way to the root. */
+/**
+ * `DEP_DECLARED`: a package the branch's files import whose declaration changed or went away on the way to the root.
+ * Compared O to B (what the base changed) and, in verify, T to R (what the rebased result declares against the old tip,
+ * which also sees a declaration a conflict resolution on R dropped).
+ */
 function depDeclared(a: Analysis, side: TreeName): void {
     const users = new Map<string, Site[]>();
     const own = [...a.own].filter((p) => a.trees[side].has(p) && adapterFor(p));
@@ -77,33 +81,49 @@ function depDeclared(a: Analysis, side: TreeName): void {
         }
     }
 
-    const changedManifests = new Map<string, [Record<string, unknown> | null, Record<string, unknown> | null]>();
     const found = new Map<string, { manifest: string; pkg: string; sites: Site[]; gone: boolean }>();
+    const pairs: Array<[TreeName, TreeName]> =
+        a.quad.mode === "verify"
+            ? [
+                  ["O", "B"],
+                  ["T", "R"],
+              ]
+            : [["O", "B"]];
 
-    for (const [key, sites] of users) {
-        const [file, pkg] = key.split("\0") as [string, string];
+    for (const [from, to] of pairs) {
+        const changedManifests = new Map<string, [Record<string, unknown> | null, Record<string, unknown> | null]>();
 
-        for (const m of manifestsAbove(file)) {
-            if (a.trees.O.get(m) === a.trees.B.get(m)) {
-                continue;
+        for (const [key, sites] of users) {
+            const [file, pkg] = key.split("\0") as [string, string];
+
+            for (const m of manifestsAbove(file)) {
+                if (a.trees[from].get(m) === a.trees[to].get(m)) {
+                    continue;
+                }
+
+                if (!changedManifests.has(m)) {
+                    changedManifests.set(m, [parse(a.text(from, m)), parse(a.text(to, m))]);
+                }
+
+                const [o, b] = changedManifests.get(m)!;
+                const after = declaration(b, pkg);
+
+                if (declaration(o, pkg) === after) {
+                    continue;
+                }
+
+                const id = `${m}|${pkg}`;
+                const gone = after === declaration(null, pkg) || after === declaration({}, pkg);
+                const known = found.get(id) ?? { manifest: m, pkg, sites: [], gone };
+
+                for (const s of sites) {
+                    if (!known.sites.some((k) => k.path === s.path && k.line === s.line)) {
+                        known.sites.push(s);
+                    }
+                }
+
+                found.set(id, known);
             }
-
-            if (!changedManifests.has(m)) {
-                changedManifests.set(m, [parse(a.text("O", m)), parse(a.text("B", m))]);
-            }
-
-            const [o, b] = changedManifests.get(m)!;
-            const before = declaration(o, pkg);
-            const after = declaration(b, pkg);
-
-            if (before === after) {
-                continue;
-            }
-
-            const id = `${m}|${pkg}`;
-            const known = found.get(id) ?? { manifest: m, pkg, sites: [], gone: after === declaration(null, pkg) };
-            known.sites.push(...sites);
-            found.set(id, known);
         }
     }
 
@@ -149,8 +169,12 @@ export function rootLockVersions(path: string, text: string | null): Map<string,
                 const spec = Array.isArray(value) ? String(value[0]) : "";
                 out.set(key, spec.slice(spec.lastIndexOf("@") + 1));
             }
-        } else if (/^node_modules\/(@[^/]+\/)?[^/]+$/.test(key)) {
-            out.set(key.slice("node_modules/".length), String((value as { version?: string }).version ?? ""));
+        } else if (/^node_modules\/(@[^/]+\/)?[^/]+$/.test(key) && value && typeof value === "object") {
+            const version: unknown = (value as Record<string, unknown>).version;
+
+            if (typeof version === "string") {
+                out.set(key.slice("node_modules/".length), version);
+            }
         }
     }
 

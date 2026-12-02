@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
+import { matchUnit, resolveSpec, scanRefs, type TreeView, type Unit } from "./rebase-semantics/adapters";
+import { rootLockVersions } from "./rebase-semantics/ambient";
 import type { Finding } from "./rebase-semantics/analyze";
 import { commonDir } from "./rebase-semantics/git";
 import { type Doc, type GateView, renderRows, renderText } from "./rebase-semantics/report";
@@ -107,8 +108,12 @@ async function build(spec: { o: Files; b: Files; t: Files; r?: Files; t2?: Files
     return { repo, O, B, T, M, R };
 }
 
-async function run(repo: TestRepo, args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-    const env = { ...process.env };
+async function run(
+    repo: TestRepo,
+    args: string[],
+    extraEnv: Record<string, string> = {}
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    const env = { ...process.env, ...extraEnv };
     delete env.GT_SEMANTICS_STATE_DIR;
     const proc = Bun.spawn([process.execPath, SCRIPT, ...args, "-C", repo.dir], {
         env,
@@ -125,8 +130,12 @@ async function run(repo: TestRepo, args: string[]): Promise<{ exitCode: number; 
     return { exitCode, stdout, stderr };
 }
 
-async function doc(repo: TestRepo, args: string[]): Promise<DocJson & { exitCode: number }> {
-    const r = await run(repo, [...args, "--json"]);
+async function doc(
+    repo: TestRepo,
+    args: string[],
+    extraEnv: Record<string, string> = {}
+): Promise<DocJson & { exitCode: number }> {
+    const r = await run(repo, [...args, "--json"], extraEnv);
 
     if (!r.stdout.startsWith("{")) {
         throw new Error(`no JSON (exit ${r.exitCode}): ${r.stderr}`);
@@ -147,9 +156,6 @@ const verifyArgs = (fx: Fx): string[] => [
     "result",
 ];
 const classes = (d: DocJson): string[] => d.findings.map((f) => `${f.class}:${f.path}`).sort();
-
-/** Lines merge-audit reports lost in the BASE_DROPPED fixture: the base's `return 2;` and both sides' `other = 1`. */
-const LINE_AUDIT_LOST = 2;
 
 const SRC = "export const a = 1;\nexport function f(): number {\n    return 2;\n}\n";
 
@@ -282,7 +288,10 @@ describe("3.A the file table on R", () => {
 });
 
 describe("run file and the layer invariant", () => {
-    async function stack(leak: boolean): Promise<{ repo: TestRepo; runFile: string; base: string }> {
+    async function stack(
+        leak: boolean,
+        withOldBase = true
+    ): Promise<{ repo: TestRepo; runFile: string; base: string }> {
         const repo = await TestRepo.create();
         repos.push(repo);
         const O = await commitFiles(repo, { "p1.ts": SRC, "p2.ts": SRC, "z.ts": SRC }, "O");
@@ -297,7 +306,7 @@ describe("run file and the layer invariant", () => {
             runFile,
             JSON.stringify({
                 base: "master",
-                oldBase: O,
+                oldBase: withOldBase ? O : null,
                 branches: [
                     { name: "l1", ref: "l1", parent: null },
                     { name: "l2", ref: "l2", parent: "l1" },
@@ -336,6 +345,42 @@ describe("run file and the layer invariant", () => {
 
         expect(d.findings.filter((f) => f.class === "LAYER_LEAK")).toEqual([]);
         expect(d.findings.filter((f) => f.tier === 0)).toEqual([]);
+    });
+
+    test("a run file without oldBase still checks the layer against its parent", async () => {
+        const { repo, runFile } = await stack(true, false);
+        const d = await doc(repo, ["verify", "--base", "master", "--run", runFile, "--layer", "l2"]);
+
+        expect(d.findings.filter((f) => f.class === "LAYER_LEAK").map((f) => f.path)).toEqual(["p1.ts"]);
+    });
+
+    test("a relative --run is read from the -C directory, not the launch directory", async () => {
+        const { repo } = await stack(false);
+        const proc = Bun.spawn(
+            [
+                process.execPath,
+                SCRIPT,
+                "verify",
+                "--base",
+                "master",
+                "--run",
+                "../run.json",
+                "--layer",
+                "l2",
+                "--json",
+                "-C",
+                repo.dir,
+            ],
+            { cwd: import.meta.dir, stdout: "pipe", stderr: "pipe" }
+        );
+        const [stdout, stderr] = await Promise.all([
+            new Response(proc.stdout).text(),
+            new Response(proc.stderr).text(),
+        ]);
+        await proc.exited;
+
+        expect(stderr).not.toContain("does not exist");
+        expect(stdout.startsWith("{")).toBe(true);
     });
 });
 
@@ -384,7 +429,10 @@ describe("3.B reverse lookups (plan)", () => {
             'export enum Actions {\n    A_ONE = "a",\n    B_TWO = "b",\n}\nexport function load(): number {\n    return 1;\n}\nexport const stay = 2;\n';
         const fx = await build({
             o: { "lib/actions.ts": actions },
-            t: { "lib/actions.ts": 'export enum Actions {\n    A_ONE = "a",\n}\nexport const stay = 2;\n' },
+            t: {
+                "z.test.ts": "export {};\n",
+                "lib/actions.ts": 'export enum Actions {\n    A_ONE = "a",\n}\nexport const stay = 2;\n',
+            },
             b: {
                 "app/x.ts":
                     'import { Actions, load } from "../lib/actions";\nexport const y = Actions.B_TWO;\nexport const z = load();\n',
@@ -931,6 +979,7 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
             o: { "lib.ts": lib },
             b: { "lib.ts": libB },
             t: {
+                "z.test.ts": "export {};\n",
                 "use.ts":
                     'import { C, f, P, r, X } from "./lib";\nexport const u: P = { a: String(X + f(1) + r(1)) + C };\n',
             },
@@ -1018,7 +1067,7 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
         const fx = await build({
             o: { "both.ts": fn("1", "2") },
             b: { "both.ts": fn("10", "2") },
-            t: { "both.ts": fn("1", "20") },
+            t: { "both.ts": fn("1", "20"), "z.test.ts": "export {};\n" },
         });
         const d = await doc(fx.repo, plan);
 
@@ -1028,28 +1077,66 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
         expect(d.groups.filter((g) => g.class === "BOTH")).toHaveLength(1);
     });
 
-    test("BASE_DROPPED: a resolved conflict whose unit equals the branch's side", async () => {
-        const fn = (v: string) => `export function pick(): number {\n    return ${v};\n}\nexport const other = 1;\n`;
+    test("BOTH with no test path to give the test gate: no gate runs, so the row rises to tier 1", async () => {
+        const fn = (x: string, y: string) =>
+            `export function long(): number {\n    const one = ${x};\n    const pad1 = 0;\n    const pad2 = 0;\n    const pad3 = 0;\n    const two = ${y};\n    return one + two;\n}\n`;
         const fx = await build({
+            o: { "both.ts": fn("1", "2") },
+            b: { "both.ts": fn("10", "2") },
+            t: { "both.ts": fn("1", "20") },
+        });
+        const d = await doc(fx.repo, plan);
+
+        expect(d.findings.filter((f) => f.class === "BOTH").map((f) => f.tier)).toEqual([1]);
+        expect(d.gates.map((g) => g.id)).not.toContain("tests");
+    });
+
+    const droppedFixture = (): Promise<Fx> => {
+        const fn = (v: string) => `export function pick(): number {\n    return ${v};\n}\nexport const other = 1;\n`;
+        return build({
             o: { "c.ts": fn("1") },
             b: { "c.ts": fn("2") },
             t: { "c.ts": fn("3") },
             r: { "c.ts": fn("3").replace("other = 1", "other = 5") },
         });
-        const d = await doc(fx.repo, verifyArgs(fx));
+    };
+    /** A stand-in for merge-audit.ts that prints `body` as its --json answer and exits with `code`. */
+    const fakeAudit = (fx: Fx, body: unknown, code = 0): string => {
+        const path = join(fx.repo.root, "fake-merge-audit.ts");
+        writeFileSync(path, `process.stdout.write(${JSON.stringify(JSON.stringify(body))});\nprocess.exit(${code});\n`);
+        return path;
+    };
+    const auditOf = (d: DocJson): unknown =>
+        (d.findings.find((f) => f.class === "COLLISION") as unknown as { lineAudit: unknown }).lineAudit;
+    const lost2 = {
+        merges: [
+            { files: [{ path: "c.ts", note: null, findings: [{ category: "LOST ours" }, { category: "LOST both" }] }] },
+        ],
+    };
+
+    test("BASE_DROPPED: a resolved conflict whose unit equals the branch's side", async () => {
+        const fx = await droppedFixture();
+        const d = await doc(fx.repo, verifyArgs(fx), { GT_MERGE_AUDIT: fakeAudit(fx, lost2) });
 
         expect(d.findings.filter((f) => f.class === "BASE_DROPPED").map((f) => `${f.tier} ${f.unit}`)).toEqual([
             "1 c.ts#pick",
         ]);
-        const collision = d.findings.find((f) => f.class === "COLLISION") as unknown as {
-            lineAudit: "unavailable" | { lost: number; exact: boolean };
-        };
+        expect(auditOf(d)).toMatchObject({ lost: 2, exact: false });
+    });
 
-        if (existsSync(join(homedir(), ".claude", "skills", "merge-audit", "scripts", "merge-audit.ts"))) {
-            expect(collision.lineAudit).toMatchObject({ lost: LINE_AUDIT_LOST, exact: false });
-        } else {
-            expect(collision.lineAudit).toBe("unavailable");
-        }
+    test("line audit: a missing, failing or silent auditor is unavailable, never exact", async () => {
+        const fx = await droppedFixture();
+        const missing = await doc(fx.repo, verifyArgs(fx), { GT_MERGE_AUDIT: join(fx.repo.root, "absent.ts") });
+        const failing = await doc(fx.repo, verifyArgs(fx), { GT_MERGE_AUDIT: fakeAudit(fx, lost2, 1) });
+        const silent = await doc(fx.repo, verifyArgs(fx), {
+            GT_MERGE_AUDIT: fakeAudit(fx, { merges: [{ files: [] }] }),
+        });
+
+        expect([auditOf(missing), auditOf(failing), auditOf(silent)]).toEqual([
+            "unavailable",
+            "unavailable",
+            "unavailable",
+        ]);
     });
 });
 
@@ -1071,6 +1158,7 @@ describe("3.D ambient", () => {
             o: { "package.json": manifest("1.0.0", "1.0.0"), "genesis-tools.config.json": config },
             b: { "package.json": manifest("1.3.0", "2.0.0") },
             t: {
+                "z.test.ts": "export {};\n",
                 "use.ts":
                     'import pad from "left-pad";\nimport { x } from "@cz.cez.cpr.restapi/x/sub";\nimport { s } from "stay";\nimport { readFileSync } from "node:fs";\nexport const u = [pad, x, s, readFileSync];\n',
             },
@@ -1083,6 +1171,29 @@ describe("3.D ambient", () => {
                 .map((f) => `${f.tier} ${f.unit}`)
                 .sort()
         ).toEqual(["1 @cz.cez.cpr.restapi/x", "2 left-pad"]);
+    });
+
+    test("DEP_DECLARED in verify: a declaration the resolution dropped on R, while O and B agree", async () => {
+        const use = 'import pad from "left-pad";\nexport const u = pad;\n';
+        const fx = await build({
+            o: { "package.json": manifest("1.0.0", "1.0.0"), "z.ts": SRC },
+            b: { "z.ts": `${SRC}// base\n` },
+            t: { "use.ts": use },
+            r: { "package.json": JSON.stringify({ dependencies: { stay: "1.0.0" } }) },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+
+        expect(d.findings.filter((f) => f.class === "DEP_DECLARED").map((f) => `${f.kind} ${f.unit}`)).toEqual([
+            "gone left-pad",
+        ]);
+    });
+
+    test("rootLockVersions skips a null or versionless package-lock entry", () => {
+        const text = JSON.stringify({
+            packages: { "node_modules/a": null, "node_modules/b": { version: "2.1.0" }, "node_modules/c": {} },
+        });
+
+        expect([...rootLockVersions("package-lock.json", text)]).toEqual([["b", "2.1.0"]]);
     });
 
     test("LOCK_ROOT_DOWN: a root lock entry the branch ran with steps down a major version", async () => {
@@ -1369,5 +1480,107 @@ describe("the state folder", () => {
         write(oldTip);
 
         expect((await doc(repo, verify)).refs.T).toBe(oldTip);
+    });
+});
+
+describe("PR 881 review: references, resolution and unit matching", () => {
+    const view = (files: Record<string, string>): TreeView => ({
+        name: "B",
+        files: new Map(Object.keys(files).map((p) => [p, p])),
+        read: (p) => files[p] ?? null,
+        memo: new Map(),
+    });
+
+    test("an import written inside a string or template text is not a reference; one inside ${} is", () => {
+        const text = [
+            'const s = `import x from "./fake"`;',
+            "const t = \"require('./nope')\";",
+            'const u = `${require("./inner")}`;',
+            'import { a } from "./real";',
+        ].join("\n");
+
+        expect(
+            scanRefs(text)
+                .map((r) => r.spec)
+                .sort()
+        ).toEqual(["./inner", "./real"]);
+    });
+
+    test("./x.js resolves to x.ts, and a string paths entry does not abort resolution", () => {
+        const tree = view({
+            "src/widget.ts": "export const w = 1;\n",
+            "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@a/*": "src/*", "@b/*": ["src/*"] } } }),
+        });
+
+        expect(resolveSpec("./widget.js", "src/a.ts", tree)).toMatchObject({ kind: "file", path: "src/widget.ts" });
+        expect(resolveSpec("@b/widget", "src/a.ts", tree)).toMatchObject({ kind: "file", path: "src/widget.ts" });
+        expect(() => resolveSpec("@a/widget", "src/a.ts", tree)).not.toThrow();
+    });
+
+    test("an exported unit does not match the private declaration left behind", () => {
+        const unit = (exported: boolean): Unit => ({
+            key: "X",
+            name: "X",
+            parent: null,
+            parentKind: null,
+            kind: "const",
+            exported,
+            print: "p",
+            signature: "const X",
+            start: 1,
+            end: 1,
+        });
+
+        expect(matchUnit(unit(true), [unit(false)])).toBeUndefined();
+        expect(matchUnit(unit(false), [unit(false)])).toBeDefined();
+    });
+});
+
+describe("PR 881 review: the forward walk", () => {
+    const plan = ["plan", "--base", "master", "--branch", "feat"];
+
+    test("a re-export depends on the names it passes on; each finding lists only the files that take that name", async () => {
+        const fx = await build({
+            o: { "m.ts": "export const a = 1;\nexport const b = 2;\n" },
+            b: { "m.ts": "export const b = 2;\n" },
+            t: {
+                "barrel.ts": 'export { a } from "./m";\n',
+                "y.ts": 'import { b } from "./m";\nexport const v = b;\n',
+            },
+        });
+        const d = await doc(fx.repo, plan);
+        const used = d.findings.filter((f) => f.class === "USES_CHANGED");
+
+        expect(used.map((f) => `${f.unit} ${f.sites.map((s) => s.path).join(",")}`)).toEqual(["m.ts#a barrel.ts"]);
+    });
+
+    test("a base test that reaches a changed module through a path alias is still checked", async () => {
+        const fx = await build({
+            o: {
+                "tsconfig.json": JSON.stringify({
+                    compilerOptions: { baseUrl: ".", paths: { "@thing": ["src/zq.ts"] } },
+                }),
+                "src/zq.ts": SRC,
+            },
+            b: { "src/thing.test.ts": 'import { a } from "@thing";\ntest("t", () => a);\n' },
+            t: { "src/zq.ts": SRC.replace("return 2;", "return 3;") },
+        });
+        const d = await doc(fx.repo, plan);
+
+        expect(d.findings.filter((f) => f.class === "STALE_TEST").map((f) => f.path)).toContain("src/thing.test.ts");
+    });
+
+    test("a resolved conflict that took the branch's whole file drops a base-only edit elsewhere in it", async () => {
+        const fn = (x: string, g: string) =>
+            `export const x = ${x};\n// 1\n// 2\n// 3\n// 4\n// 5\nexport function g(): number {\n    return ${g};\n}\n`;
+        const fx = await build({
+            o: { "c.ts": fn("1", "1") },
+            b: { "c.ts": fn("2", "2") },
+            t: { "c.ts": fn("3", "1") },
+            r: { "c.ts": fn("3", "1") },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+
+        expect(d.findings.filter((f) => f.class === "BASE_DROPPED").map((f) => f.unit)).toContain("c.ts#g");
     });
 });

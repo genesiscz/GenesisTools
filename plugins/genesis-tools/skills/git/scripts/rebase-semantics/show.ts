@@ -27,14 +27,39 @@ export function documents(cwd: string): Located[] {
     return out.sort((a, b) => b.at - a.at);
 }
 
+/** An exact id in any document wins (newest first); a prefix must name one id across all documents. */
 function findById(cwd: string, id: string): { at: Located; finding: Finding | null; group: GroupView | null } {
-    for (const at of documents(cwd)) {
-        const finding = at.doc.findings?.find((f) => f.id === id || f.id.startsWith(id)) ?? null;
-        const group = at.doc.groups?.find((g) => g.id === id || g.id.startsWith(id)) ?? null;
+    const docs = documents(cwd);
+    const lookup = (
+        match: (x: string) => boolean
+    ): Array<{ at: Located; finding: Finding | null; group: GroupView | null }> =>
+        docs.flatMap((at) => {
+            const finding = at.doc.findings?.find((f) => match(f.id)) ?? null;
+            const group = at.doc.groups?.find((g) => match(g.id)) ?? null;
+            return finding || group ? [{ at, finding, group }] : [];
+        });
+    const exact = lookup((x) => x === id);
 
-        if (finding || group) {
-            return { at, finding, group };
-        }
+    if (exact[0]) {
+        return exact[0];
+    }
+
+    const byPrefix = lookup((x) => x.startsWith(id));
+    const ids = new Set(
+        docs.flatMap((at) => [
+            ...(at.doc.findings ?? []).filter((f) => f.id.startsWith(id)).map((f) => f.id),
+            ...(at.doc.groups ?? []).filter((g) => g.id.startsWith(id)).map((g) => g.id),
+        ])
+    );
+
+    if (ids.size > 1) {
+        throw new InputError(
+            `the prefix ${id} names ${ids.size} ids (${[...ids].slice(0, 5).join(", ")}); give more characters`
+        );
+    }
+
+    if (byPrefix[0]) {
+        return byPrefix[0];
     }
 
     throw new InputError(`no plan or verify document holds the id ${id}`);
@@ -63,10 +88,10 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
             throw new InputError(`the log ${log} does not exist`);
         }
 
-        const at = documents(cwd).find((d) => d.doc.tree === tree) ?? documents(cwd)[0];
+        const at = documents(cwd).find((d) => d.doc.tree === tree);
 
         if (!at) {
-            throw new InputError("no plan or verify document yet; run verify first");
+            throw new InputError(`no plan or verify document is for tree ${tree}; run verify on that tree first`);
         }
 
         updateLedger(at.dir, (ledger) => {
@@ -141,8 +166,45 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
     return `recorded ${verdict} for ${id} (${finding?.class ?? group!.class}) on ${at.doc.layer}\n`;
 }
 
-/** Lines of `after` not in `before` (+) and of `before` not in `after` (-), as multisets. */
+/** An order-sensitive line diff (longest common subsequence): a swap of two lines shows as a change. */
 function lineDiff(before: string, after: string): string[] {
+    const x = before.split("\n");
+    const y = after.split("\n");
+
+    if (x.length * y.length > 4_000_000) {
+        return multisetDiff(before, after);
+    }
+
+    const lcs: Uint32Array[] = Array.from({ length: x.length + 1 }, () => new Uint32Array(y.length + 1));
+
+    for (let i = x.length - 1; i >= 0; i--) {
+        for (let j = y.length - 1; j >= 0; j--) {
+            lcs[i]![j] = x[i] === y[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+        }
+    }
+
+    const out: string[] = [];
+    let i = 0;
+    let j = 0;
+
+    while (i < x.length && j < y.length) {
+        if (x[i] === y[j]) {
+            i++;
+            j++;
+        } else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) {
+            out.push(`- ${x[i++]}`);
+        } else {
+            out.push(`+ ${y[j++]}`);
+        }
+    }
+
+    out.push(...x.slice(i).map((l) => `- ${l}`), ...y.slice(j).map((l) => `+ ${l}`));
+
+    return out;
+}
+
+/** Lines of `after` not in `before` (+) and of `before` not in `after` (-), as multisets: the fallback for huge texts. */
+function multisetDiff(before: string, after: string): string[] {
     const count = (t: string): Map<string, number> => {
         const m = new Map<string, number>();
 

@@ -195,7 +195,20 @@ function resultTree(cwd: string, dir: string, spec: string): string {
 }
 
 /** O, B, T, M and R of one layer, from the flags or the recorded run file. */
-export function resolveQuad(cwd: string, args: Args, mode: "plan" | "verify", layerOverride?: string): Resolved {
+/** A relative `--run` path is read from the `-C` directory, like every other input. */
+function runFlag(cwd: string, args: Args): string | undefined {
+    const raw = flag(args, "--run");
+    return raw ? resolve(cwd, raw) : undefined;
+}
+
+/** O, B, T, M and R of one layer. `recorded` is a run file already copied into the state folder (one snapshot per summary). */
+export function resolveQuad(
+    cwd: string,
+    args: Args,
+    mode: "plan" | "verify",
+    layerOverride?: string,
+    recorded?: RunFile
+): Resolved {
     const baseRef = flag(args, "--base");
 
     if (!baseRef) {
@@ -204,7 +217,7 @@ export function resolveQuad(cwd: string, args: Args, mode: "plan" | "verify", la
 
     const trunk = revParse(cwd, baseRef);
     const dir = stateDir(cwd, trunk);
-    const runPath = flag(args, "--run");
+    const runPath = runFlag(cwd, args);
     let run: RunFile;
     let entry: RunBranch;
 
@@ -213,11 +226,9 @@ export function resolveQuad(cwd: string, args: Args, mode: "plan" | "verify", la
             throw new InputError(`run file ${runPath} does not exist`);
         }
 
-        run = recordRun(
-            cwd,
-            dir,
-            readJson<RunFile>(runPath, { base: baseRef, oldBase: null, branches: [], order: [] })
-        );
+        run =
+            recorded ??
+            recordRun(cwd, dir, readJson<RunFile>(runPath, { base: baseRef, oldBase: null, branches: [], order: [] }));
         const name = layerOverride ?? flag(args, "--layer");
         const found = run.branches.find((b) => b.name === name);
 
@@ -245,7 +256,7 @@ export function resolveQuad(cwd: string, args: Args, mode: "plan" | "verify", la
             }
 
             if (old) {
-                known.oldTip ??= revParse(cwd, old);
+                known.oldTip = revParse(cwd, old);
             } else if (!known.oldTip) {
                 if (mode === "verify") {
                     throw new InputError(`no recorded old tip for ${branch}; pass --old <T> or run plan first`);
@@ -273,6 +284,10 @@ export function resolveQuad(cwd: string, args: Args, mode: "plan" | "verify", la
     } else if (parent?.oldTip) {
         B = revParse(cwd, parent.ref);
         O = fork ? revParse(cwd, fork) : mergeBase(cwd, T, parent.oldTip);
+
+        if (mode === "verify") {
+            invariant = { name: parent.name, T: parent.oldTip, R: revParse(cwd, parent.ref, "tree") };
+        }
     } else {
         O = fork ? revParse(cwd, fork) : mergeBase(cwd, T, B);
     }
@@ -291,16 +306,37 @@ export function resolveQuad(cwd: string, args: Args, mode: "plan" | "verify", la
 
 /** A deviation whose path is a site of a join finding, or that `ack --because` linked, has a settled cause: tier 3. */
 function linkCauses(a: Analysis, causes: Array<{ path: string; because: string }>): void {
+    const byPath = new Map<string, string[]>();
+    const push = (path: string, id: string): void => {
+        const list = byPath.get(path);
+
+        if (list) {
+            list.push(id);
+        } else {
+            byPath.set(path, [id]);
+        }
+    };
+
+    for (const x of a.findings) {
+        if (TABLE_CLASSES.has(x.class)) {
+            continue;
+        }
+
+        for (const path of new Set(x.sites.map((s) => s.path))) {
+            push(path, x.id);
+        }
+    }
+
+    for (const c of causes) {
+        push(c.path, c.because);
+    }
+
     for (const f of a.findings) {
         if (f.class !== "ADAPTED") {
             continue;
         }
 
-        const links = a.findings
-            .filter((x) => !TABLE_CLASSES.has(x.class) && x.sites.some((s) => s.path === f.path))
-            .map((x) => x.id);
-        links.push(...causes.filter((c) => c.path === f.path).map((c) => c.because));
-        f.causeLinks = [...new Set(links)];
+        f.causeLinks = [...new Set(byPath.get(f.path) ?? [])];
 
         if (f.causeLinks.length > 0) {
             f.tier = 3;
@@ -383,10 +419,11 @@ export function analyzeLayer(
     causeScripts(a);
     unparsedRows(a);
     const gates = applicableGates(a, isLast);
-    riseRule(a, gates);
+    const g0 = testPaths(a);
+    riseRule(a, gates, g0);
     applyLedger(a, ledger);
     const groups = groupsOf(a.findings);
-    const views = gateViews(a, gates, ledger, testPaths(a));
+    const views = gateViews(a, gates, ledger, g0);
     const { verdict, exit } = decide(mode, a.findings, groups, views, ledger);
     const branchCommits = count(cwd, `${quad.O}..${quad.T}`);
     const known = [...quad.conflicts.keys()].filter((p) =>
@@ -464,16 +501,26 @@ interface SummaryRow {
 
 /** `plan --run` with no --layer: one row per branch and the proposed order. Records every old tip once. */
 export function runSummary(cwd: string, args: Args): { schema: 1; mode: "plan"; rows: SummaryRow[]; order: string[] } {
-    const runPath = flag(args, "--run")!;
-    const names = readJson<RunFile>(runPath, { base: "", oldBase: null, branches: [], order: [] }).branches.map(
-        (b) => b.name
-    );
+    const runPath = runFlag(cwd, args)!;
+    const baseRef = flag(args, "--base");
+
+    if (!baseRef) {
+        throw new InputError("--base <B> is required");
+    }
+
+    if (!existsSync(runPath)) {
+        throw new InputError(`run file ${runPath} does not exist`);
+    }
+
+    const file = readJson<RunFile>(runPath, { base: baseRef, oldBase: null, branches: [], order: [] });
+    const recorded = recordRun(cwd, stateDir(cwd, revParse(cwd, baseRef)), file);
+    const names = file.branches.map((b) => b.name);
     const triples = new Map<string, Set<string>>();
     const rows: SummaryRow[] = [];
     let order: string[] = names;
 
     for (const name of names) {
-        const { quad, run } = resolveQuad(cwd, args, "plan", name);
+        const { quad, run } = resolveQuad(cwd, args, "plan", name, recorded);
         order = run.order.length ? run.order : names;
         const [O, B, T] = [lsTree(cwd, quad.O), lsTree(cwd, quad.B), lsTree(cwd, quad.T)];
         const own = [...new Set([...O.keys(), ...T.keys()])].filter((p) => O.get(p) !== T.get(p));

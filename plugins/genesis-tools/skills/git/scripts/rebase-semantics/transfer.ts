@@ -66,7 +66,7 @@ export function divergences(a: Analysis, store: Store): void {
             key: `${r.layer}|${r.path}`,
             tier: 1,
             class: "RESOLUTION_DIVERGES",
-            kind: r.conflict ? "conflict" : "shared-cause",
+            kind: a.quad.conflicts.has(r.path) ? "conflict" : "shared-cause",
             unit: null,
             path: r.path,
             sites: [
@@ -183,7 +183,20 @@ export function transfer(a: Analysis, plan: Doc, from: string[]): TransferResult
     const unmatched: TransferResult["unmatched"] = [];
 
     for (const r of sources) {
-        if (copied.has(r.path)) {
+        const picked = copied.get(r.path)?.record;
+
+        if (picked) {
+            // Another layer's record for a copied path stays visible when it disagrees with the one taken.
+            const agrees = picked.result === r.result && picked.triple.every((x, i) => x === r.triple[i]);
+
+            if (picked !== r && !agrees) {
+                unmatched.push({
+                    path: r.path,
+                    from: r.layer,
+                    why: `superseded by ${picked.layer}'s record, which differs`,
+                });
+            }
+
             continue;
         }
 
