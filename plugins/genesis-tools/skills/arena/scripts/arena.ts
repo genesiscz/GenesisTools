@@ -100,6 +100,9 @@ function fail(message: string, code = 2): never {
     process.exit(code);
 }
 
+/** Flags that take no operand; every other flag needs one. */
+const BOOLEAN_FLAGS = new Set(["json", "write", "record", "force"]);
+
 function parseArgs(argv: string[]): { command: string; flags: Map<string, string> } {
     const [command = "", ...rest] = argv;
     const flags = new Map<string, string>();
@@ -111,14 +114,21 @@ function parseArgs(argv: string[]): { command: string; flags: Map<string, string
             fail(`unexpected argument ${key}\n${USAGE}`);
         }
 
+        const name = key.slice(2);
+
+        if (BOOLEAN_FLAGS.has(name)) {
+            flags.set(name, "true");
+            continue;
+        }
+
         const next = rest[i + 1];
 
         if (next === undefined || next.startsWith("--")) {
-            flags.set(key.slice(2), "true");
-        } else {
-            flags.set(key.slice(2), next);
-            i++;
+            fail(`--${name} needs a value\n${USAGE}`);
         }
+
+        flags.set(name, next);
+        i++;
     }
 
     return { command, flags };
@@ -129,6 +139,23 @@ function need(flags: Map<string, string>, name: string): string {
 
     if (!value) {
         fail(`missing --${name}\n${USAGE}`);
+    }
+
+    return value;
+}
+
+/** A positive finite number from a flag, or the default when the flag is absent. */
+function positiveNumber(flags: Map<string, string>, name: string, fallback: number): number {
+    const raw = flags.get(name);
+
+    if (raw === undefined) {
+        return fallback;
+    }
+
+    const value = Number(raw);
+
+    if (!Number.isFinite(value) || value <= 0) {
+        fail(`--${name} must be a positive number, got ${raw}`);
     }
 
     return value;
@@ -230,8 +257,8 @@ function cmdInit(flags: Map<string, string>): void {
             return { model, effort };
         });
 
-    if (seats.length < 2) {
-        fail("an arena needs at least two seats");
+    if (seats.length < 2 || seats.length > 5) {
+        fail(`an arena needs two to five seats, got ${seats.length}`);
     }
 
     mkdirSync(dir, { recursive: true });
@@ -306,6 +333,10 @@ function cmdTrack(flags: Map<string, string>): void {
 
     if (seat === MAIN || seat === ARENA) {
         fail(`--seat ${seat} is reserved; the orchestrator's session is --event session --note <id>`);
+    }
+
+    if (typeof seat === "number" && !seatNumbers(readTrack(p.track)).includes(seat)) {
+        fail(`seat ${seat} was not declared by init`, 1);
     }
 
     const row: TrackEvent = { ts, event, seat, phase: need(flags, "phase") };
@@ -394,7 +425,8 @@ function isPrompt(row: Row): boolean {
 
 /**
  * One call per API response: a response split over several transcript rows shares one message id, and the
- * output count grows while it streams, so the last row of an id wins. `mainOnly` skips sidechain rows;
+ * output count grows while it streams, so the usage of the last row of an id wins. The time stays the first
+ * row's: that is when the request started, and when the prompt-cache window starts. `mainOnly` skips sidechain rows;
  * `from` and `to` (ms) keep only rows inside a time window.
  */
 export function readTranscript(
@@ -436,8 +468,9 @@ export function readTranscript(
         const input = u.input_tokens ?? 0;
         const cacheRead = u.cache_read_input_tokens ?? 0;
         const cacheWrite = u.cache_creation_input_tokens ?? 0;
-        byId.set(message.id ?? `${row.timestamp}-${byId.size}`, {
-            t,
+        const id = message.id ?? `${row.timestamp}-${byId.size}`;
+        byId.set(id, {
+            t: Math.min(byId.get(id)?.t ?? t, t),
             input,
             cacheRead,
             cacheWrite,
@@ -576,8 +609,8 @@ function cmdAdvise(flags: Map<string, string>): void {
         contextTokens: calls.at(-1)?.context ?? 0,
         stateTokens: arenaStateTokens(dir, topic, seatNumbers(events)),
         now: Date.now(),
-        warmSeconds: Number(flags.get("warm-seconds") ?? WARM_SECONDS),
-        freshStart: Number(flags.get("fresh-start") ?? 66_000),
+        warmSeconds: positiveNumber(flags, "warm-seconds", WARM_SECONDS),
+        freshStart: positiveNumber(flags, "fresh-start", 66_000),
     });
 
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -765,10 +798,22 @@ interface Priced {
     output?: number;
 }
 
+/** Cost from `tools ai sessions report`; empty (printed as n/a) when `tools` is missing, fails or hangs. */
 function priceWithTools(file: string): Priced {
-    const run = Bun.spawnSync(["tools", "ai", "sessions", "report", file, "--provider", "claude", "--json"], {
-        stderr: "pipe",
-    });
+    if (!Bun.which("tools")) {
+        return {};
+    }
+
+    let run: ReturnType<typeof Bun.spawnSync>;
+
+    try {
+        run = Bun.spawnSync(["tools", "ai", "sessions", "report", file, "--provider", "claude", "--json"], {
+            stderr: "pipe",
+            timeout: 120_000,
+        });
+    } catch {
+        return {};
+    }
 
     if (run.exitCode !== 0) {
         return {};
@@ -1170,7 +1215,7 @@ function cmdUsage(flags: Map<string, string>): void {
         fail(`no seats in ${p.track}; run init first`, 1);
     }
 
-    const warmSeconds = Number(flags.get("warm-seconds") ?? WARM_SECONDS);
+    const warmSeconds = positiveNumber(flags, "warm-seconds", WARM_SECONDS);
     const times = events.map((e) => Date.parse(e.ts));
     const window = { from: Math.min(...times), to: Math.max(...times) };
     const load = (agent: string): LoadedAgent | undefined => {

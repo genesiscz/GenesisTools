@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -70,6 +70,7 @@ describe("readTranscript", () => {
 
         expect(calls).toHaveLength(2);
         expect(calls[0].output).toBe(900);
+        expect(calls[0].t).toBe(Date.parse("2026-12-01T10:00:00Z"));
         expect(calls[1].context).toBe(62_002);
     });
 
@@ -370,5 +371,44 @@ describe("cli", () => {
         expect(status.out).toContain("seat 1 (opus, xhigh)");
         expect(cli("track", "--dir", dir, "--topic", "T", "--event", "session", "--note", "s-main").code).toBe(0);
         expect(readTrack(join(dir, "T.track.jsonl")).at(-1)).toMatchObject({ event: "session", seat: "main" });
+    });
+
+    test("refuses bad operands: seat count, a missing value, an undeclared seat, a non-number", () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T"];
+
+        expect(cli("init", ...base, "--seats", "a").code).toBe(2);
+        expect(cli("init", ...base, "--seats", "a,b,c,d,e,f").code).toBe(2);
+        expect(cli("init", "--dir", "--topic", "T", "--seats", "a,b").err).toContain("--dir needs a value");
+        expect(cli("init", ...base, "--seats", "a,b").code).toBe(0);
+
+        const undeclared = cli("track", ...base, "--event", "spawn", "--seat", "4", "--phase", "blind", "--agent", "x");
+        expect(undeclared.code).toBe(1);
+        expect(undeclared.err).toContain("seat 4 was not declared");
+        expect(cli("advise", ...base, "--seat", "1", "--warm-seconds", "abc").code).toBe(2);
+        expect(cli("usage", ...base, "--warm-seconds", "0").code).toBe(2);
+    });
+
+    test("usage prints n/a for cost when tools is not on PATH", () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T"];
+        expect(cli("init", ...base, "--seats", "a,b").code).toBe(0);
+        const projects = join(dir, "home", ".claude", "projects", "p", "s", "subagents");
+        mkdirSync(projects, { recursive: true });
+        writeFileSync(join(projects, "agent-a1.jsonl"), row("m1", new Date().toISOString(), 0, 1000));
+        expect(cli("track", ...base, "--event", "spawn", "--seat", "1", "--phase", "blind", "--agent", "a1").code).toBe(
+            0
+        );
+
+        const bin = join(dir, "bin");
+        mkdirSync(bin);
+        symlinkSync(process.execPath, join(bin, "bun"));
+        const run = Bun.spawnSync(["bun", SCRIPT, "usage", ...base], {
+            stderr: "pipe",
+            env: { ...process.env, HOME: join(dir, "home"), PATH: bin },
+        });
+
+        expect(run.exitCode).toBe(0);
+        expect(run.stdout.toString()).toContain("n/a");
     });
 });
