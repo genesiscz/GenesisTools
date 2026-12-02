@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
-import { interactiveShellLookup } from "./executable";
+import { claudeAnswersVersion, interactiveShellLookup } from "./executable";
 import {
     _setFindClaudeCommandTestHooks,
     type ClaudeCandidateVerdict,
@@ -184,10 +184,12 @@ describe("probeScript in a real shell", () => {
 describe("findClaudeExecutable", () => {
     const home = "/Users/alice";
     const noShell = async () => null;
+    const runs = async () => true;
 
     test("PATH wins, then the installers' folders, then the interactive shell", async () => {
         expect(
             await findClaudeExecutable({
+                answers: runs,
                 which: () => "/usr/bin/claude",
                 isExecutable: () => true,
                 shellLookup: noShell,
@@ -198,6 +200,7 @@ describe("findClaudeExecutable", () => {
         const local = `${home}/.local/bin/claude`;
         expect(
             await findClaudeExecutable({
+                answers: runs,
                 which: () => null,
                 isExecutable: (path) => path === local,
                 shellLookup: noShell,
@@ -207,6 +210,7 @@ describe("findClaudeExecutable", () => {
 
         expect(
             await findClaudeExecutable({
+                answers: runs,
                 which: () => null,
                 isExecutable: (path) => path === "/opt/tools/claude",
                 shellLookup: async () => "/opt/tools/claude",
@@ -225,10 +229,14 @@ describe("findClaudeExecutable", () => {
             await mkdir(join(fixture, ".claude/local"), { recursive: true });
             await writeFile(first, "stale", { mode: 0o644 });
             await symlink("/bin/sh", second);
-            expect(await findClaudeExecutable({ which: () => null, home: fixture, shellLookup: noShell })).toBe(second);
+            expect(
+                await findClaudeExecutable({ answers: runs, which: () => null, home: fixture, shellLookup: noShell })
+            ).toBe(second);
             await rm(first);
             await mkdir(first);
-            expect(await findClaudeExecutable({ which: () => null, home: fixture, shellLookup: noShell })).toBe(second);
+            expect(
+                await findClaudeExecutable({ answers: runs, which: () => null, home: fixture, shellLookup: noShell })
+            ).toBe(second);
         } finally {
             await rm(fixture, { recursive: true, force: true });
         }
@@ -236,7 +244,9 @@ describe("findClaudeExecutable", () => {
 
     test("a missing shell is optional when Claude is not installed", async () => {
         await env.testing.withOverrides({ SHELL: "/nonexistent/fixture-shell" }, async () => {
-            expect(await findClaudeExecutable({ which: () => null, isExecutable: () => false, home })).toBeNull();
+            expect(
+                await findClaudeExecutable({ answers: runs, which: () => null, isExecutable: () => false, home })
+            ).toBeNull();
         });
     });
 
@@ -299,9 +309,52 @@ describe("findClaudeExecutable", () => {
         }
     });
 
+    test("a claude on PATH that does not run (the cmux wrapper without Claude Code) is skipped", async () => {
+        const wrapper = "/Applications/cmux.app/Contents/Resources/bin/claude";
+        const local = `${home}/.local/bin/claude`;
+        const asked: string[] = [];
+        const answers = async (path: string) => {
+            asked.push(path);
+            return path === local;
+        };
+
+        expect(
+            await findClaudeExecutable({
+                which: () => wrapper,
+                isExecutable: () => true,
+                shellLookup: noShell,
+                answers,
+                home,
+            })
+        ).toBe(local);
+        expect(asked).toEqual([wrapper, local]);
+
+        expect(
+            await findClaudeExecutable({
+                which: () => wrapper,
+                isExecutable: (path) => path === wrapper,
+                shellLookup: async () => wrapper,
+                answers: async () => false,
+                home,
+            })
+        ).toBeNull();
+    });
+
+    test("--version must exit 0", async () => {
+        expect(await claudeAnswersVersion("/usr/bin/false")).toBe(false);
+        expect(await claudeAnswersVersion("/usr/bin/true")).toBe(true);
+        expect(await claudeAnswersVersion("/nonexistent/claude")).toBe(false);
+    });
+
     test("a Mac without Claude Code answers null, so tools update skips the plugin steps instead of failing them", async () => {
         expect(
-            await findClaudeExecutable({ which: () => null, isExecutable: () => false, shellLookup: noShell, home })
+            await findClaudeExecutable({
+                answers: runs,
+                which: () => null,
+                isExecutable: () => false,
+                shellLookup: noShell,
+                home,
+            })
         ).toBeNull();
         expect(claudeInstallLocations(home)).toContain(`${home}/.claude/local/claude`);
     });

@@ -62,7 +62,7 @@ async function runClaude(args: string[]): Promise<number> {
 
 /** Every claude step's wall time goes to the day log, so a slow update names the step that held it. */
 function logClaudeStep(args: string[], exitCode: number, started: number): void {
-    logger.info({ args, exitCode, ms: Math.round(performance.now() - started) }, "update: claude step finished");
+    logger.debug({ args, exitCode, ms: Math.round(performance.now() - started) }, "update: claude step finished");
 }
 
 /** Run a `claude … --json` query and parse it; null on spawn failure, non-zero exit or bad output. */
