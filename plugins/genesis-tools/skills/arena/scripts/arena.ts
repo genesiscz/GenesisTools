@@ -465,10 +465,22 @@ interface Usage {
     cache_creation?: { ephemeral_1h_input_tokens?: number; ephemeral_5m_input_tokens?: number };
 }
 
+/** An assistant row can hold its message as a JSON string (the report reader decodes it too): decode it here. */
 function parseRow(line: string): Row | undefined {
     try {
         const row: unknown = JSON.parse(line);
-        return typeof row === "object" && row !== null ? (row as Row) : undefined;
+
+        if (typeof row !== "object" || row === null) {
+            return undefined;
+        }
+
+        const raw = row as { type?: unknown; message?: unknown };
+
+        if (raw.type === "assistant" && typeof raw.message === "string") {
+            return { ...(row as Row), message: JSON.parse(raw.message) };
+        }
+
+        return row as Row;
     } catch {
         return undefined;
     }
@@ -537,7 +549,10 @@ export function readTranscript(
         const u = message.usage;
         const input = u.input_tokens ?? 0;
         const cacheRead = u.cache_read_input_tokens ?? 0;
-        const cacheWrite = u.cache_creation_input_tokens ?? 0;
+        const nested = u.cache_creation;
+        const cacheWrite = nested
+            ? (nested.ephemeral_5m_input_tokens ?? 0) + (nested.ephemeral_1h_input_tokens ?? 0)
+            : (u.cache_creation_input_tokens ?? 0);
         const id = message.id ?? `${row.timestamp}-${byId.size}`;
         byId.set(id, {
             t: Math.min(byId.get(id)?.t ?? t, t),
@@ -583,7 +598,11 @@ export function cacheBreaks(calls: Call[], opts: { minContext?: number; ttlSecon
             lifetime = before.cacheTtlSeconds ?? ttlSeconds;
         }
 
-        if (before.context >= minContext && now.cacheRead < before.context * 0.5) {
+        if (
+            before.context >= minContext &&
+            now.cacheRead < before.context * 0.5 &&
+            now.cacheWrite >= before.context * 0.5
+        ) {
             const gapSeconds = Math.round((now.t - before.t) / 1000);
             breaks.push({
                 at: new Date(now.t).toISOString(),
@@ -660,6 +679,19 @@ export function advise(opts: {
     };
 }
 
+/** The agent a seat runs now: its latest spawn, fresh or resume that names one. A resume without an id and any other event keep it. */
+export function activeAgent(events: TrackEvent[], seat: SeatKey): string | undefined {
+    let current: string | undefined;
+
+    for (const e of events) {
+        if (e.seat === seat && e.agent && (e.event === "spawn" || e.event === "fresh" || e.event === "resume")) {
+            current = e.agent;
+        }
+    }
+
+    return current;
+}
+
 function seatAgents(events: TrackEvent[], seat: SeatKey): string[] {
     return [...new Set(events.filter((e) => e.seat === seat && e.agent).map((e) => e.agent as string))];
 }
@@ -681,7 +713,7 @@ function cmdAdvise(flags: Map<string, string>): void {
         fail(`seat ${seat} is not in the track`, 1);
     }
 
-    const agent = seatAgents(events, seat).at(-1);
+    const agent = activeAgent(events, seat);
     const transcript = agent ? findTranscript(agent) : undefined;
     const calls = transcript ? readCalls(transcript) : [];
     const result = advise({
@@ -892,6 +924,8 @@ function cmdStatus(flags: Map<string, string>): void {
 interface Priced {
     costUsd?: number;
     output?: number;
+    /** Models the report could not price: their calls are in the output count but not in the dollars. */
+    unpricedModels?: string[];
 }
 
 /**
@@ -920,6 +954,55 @@ function toolsLauncher(): { cmd: string; cwd?: string } | undefined {
     return onPath ? { cmd: onPath } : undefined;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null;
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+    return isRecord(value) ? value : {};
+}
+
+function isUsd(value: unknown): value is number {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isCount(value: unknown): value is number {
+    return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isNames(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every((name) => typeof name === "string");
+}
+
+/** The cost and output count of a usage report; empty (printed as n/a) when it is not shaped as documented. */
+function readPricedReport(data: unknown, file: string): Priced {
+    const { report } = recordOf(data);
+    const { cost, tokens, models } = recordOf(report);
+    const { totalUsd, unpricedModels: unpriced = [] } = recordOf(cost);
+    const { output } = recordOf(tokens);
+    const invalid = [
+        totalUsd !== undefined && !isUsd(totalUsd) ? "cost.totalUsd" : undefined,
+        output !== undefined && !isCount(output) ? "tokens.output" : undefined,
+        isNames(unpriced) ? undefined : "cost.unpricedModels",
+    ].find(Boolean);
+
+    if (invalid) {
+        process.stderr.write(`arena: ignoring the usage report of ${file}: ${invalid} is not valid\n`);
+        return {};
+    }
+
+    const unpricedModels = isNames(unpriced) ? unpriced : [];
+    const modelCount = Array.isArray(models) ? models.length : 0;
+    // Every call is unpriced: the dollars say nothing, so the cost is n/a.
+    const allUnpriced = unpricedModels.length > 0 && unpricedModels.length >= modelCount;
+
+    return {
+        costUsd: isUsd(totalUsd) && !allUnpriced ? totalUsd : undefined,
+        output: isCount(output) ? output : undefined,
+        unpricedModels,
+    };
+}
+
 /** Cost from `tools ai sessions report`; empty (printed as n/a) when `tools` is missing, fails or hangs. */
 function priceWithTools(file: string): Priced {
     const launcher = toolsLauncher();
@@ -945,10 +1028,7 @@ function priceWithTools(file: string): Priced {
     }
 
     try {
-        const data = JSON.parse(run.stdout?.toString() ?? "") as {
-            report?: { cost?: { totalUsd?: number }; tokens?: { output?: number } };
-        };
-        return { costUsd: data.report?.cost?.totalUsd, output: data.report?.tokens?.output };
+        return readPricedReport(JSON.parse(run.stdout?.toString() ?? ""), file);
     } catch {
         return {};
     }
@@ -1152,6 +1232,10 @@ export function seatUsage(
         if (one.priced.costUsd !== undefined) {
             usage.costUsd = (usage.costUsd ?? 0) + one.priced.costUsd;
             priced++;
+        }
+
+        if (one.priced.costUsd !== undefined && one.priced.unpricedModels?.length) {
+            notes.push(`cost leaves out the unpriced ${one.priced.unpricedModels.join(", ")} for ${agent}`);
         }
 
         if (one.priced.output !== undefined && Math.abs(one.priced.output - output) > Math.max(100, output * 0.01)) {
@@ -1415,18 +1499,19 @@ function cmdUsage(flags: Map<string, string>): void {
 
     const totals = totalsOf(rows);
 
+    const text = renderUsage(topic, rows, window);
+
+    if (flags.has("write")) {
+        writeFileSync(p.usage, text);
+        process.stderr.write(`wrote ${p.usage}\n`);
+    }
+
     if (flags.has("json")) {
         process.stdout.write(
             `${JSON.stringify({ schema: "arena.usage@2", topic, dir, window, rows, totals }, null, 2)}\n`
         );
     } else {
-        const text = renderUsage(topic, rows, window);
         process.stdout.write(text);
-
-        if (flags.has("write")) {
-            writeFileSync(p.usage, text);
-            process.stderr.write(`wrote ${p.usage}\n`);
-        }
     }
 
     if (flags.has("record")) {
