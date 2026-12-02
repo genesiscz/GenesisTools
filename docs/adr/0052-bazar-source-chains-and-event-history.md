@@ -15,9 +15,10 @@ against 20/30). The design notes live in the owner's notes, outside the reposito
 `tools bazar` (`src/bazar/`) owns bazaar ads and shop products alike. A step kind is `defineSourceType`, a
 factory that keeps its generics, and a source is `defineSource` with routes built as `pipe(step).to(step).normalize(fn)`;
 the compiler checks that the output of each step is the input of the next. Sources sit in one table, `SOURCES`, and
-`SourceId` and the config types derive from it, so a source is one folder plus one line. Datart and Smarty are bazar
-sources with `lifecycle: "stock"`, not `tools shops` clients: shops has no removal, event or completeness model,
-its matcher and notification reasons are grocery shaped, and each shop there edits two shared files.
+`SourceId` and the config types derive from it, so a source is one folder plus one line. Datart is a bazar source
+with `lifecycle: "stock"`, not a `tools shops` client: shops has no removal, event or completeness model, its matcher
+and notification reasons are grocery shaped, and each shop there edits two shared files. A later shop source (Smarty
+was named as one) would be another stock-lifecycle bazar source; none ships today.
 
 History is an append-only `events` table keyed by run. A read is `CompleteRead`, `PartialRead` or `FailedRead`,
 and `markMissing` accepts only the complete type, so a blocked, cut or failed read cannot remove a listing; a missing

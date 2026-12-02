@@ -1,4 +1,11 @@
-import { openReader, openWriter, resolveProfile, withRunLock } from "@app/bazar/commands/shared";
+import {
+    openReader,
+    openWriter,
+    parseCount,
+    requestLogRootFor,
+    resolveProfile,
+    withRunLock,
+} from "@app/bazar/commands/shared";
 import { classifierInput, classifyListings, profileWithBands } from "@app/bazar/lib/engine/classify";
 import { fetchDetails } from "@app/bazar/lib/engine/detail";
 import { diffSnapshots } from "@app/bazar/lib/engine/snapshot-diff";
@@ -8,6 +15,7 @@ import { classify, explainClassification } from "@app/bazar/lib/profiles/engine"
 import { SOURCES } from "@app/bazar/lib/sources/index";
 import { getListingByKey, parseListingKey } from "@app/bazar/lib/store/listings";
 import { getRun, runForOutOfRunEvent } from "@app/bazar/lib/store/runs";
+import type { ListingRow } from "@app/bazar/lib/store/schema";
 import { readSnapshot } from "@app/bazar/lib/store/snapshots";
 import { createSourceStateStore } from "@app/bazar/lib/store/source-state";
 import type { Price } from "@app/bazar/lib/types";
@@ -15,6 +23,12 @@ import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 
 const DETAIL_DEADLINE_MS = 2 * 60_000;
+
+interface AuditRow extends ListingRow {
+    verdict_class: string;
+    ladder_stored: string | null;
+    verdict_note: string | null;
+}
 
 interface DetailClassRow {
     class: string;
@@ -56,7 +70,11 @@ export function registerToolCommands(program: Command): void {
                     pacing: { ...source.defaults.pacing, ...ctx.config.sources[source.id]?.pacing },
                     store: createSourceStateStore(db.raw),
                     signal: AbortSignal.timeout(DETAIL_DEADLINE_MS),
-                    recorder: createRequestRecorder({ sql: db.raw, enabled: ctx.config.global.requestLog.enabled }),
+                    recorder: createRequestRecorder({
+                        root: requestLogRootFor(opts.db),
+                        sql: db.raw,
+                        enabled: ctx.config.global.requestLog.enabled,
+                    }),
                     runId: runForOutOfRunEvent(db.raw),
                     timeoutMs: ctx.config.global.http.timeoutMs,
                 });
@@ -66,7 +84,7 @@ export function registerToolCommands(program: Command): void {
                     const runId = runForOutOfRunEvent(db.raw);
 
                     if (!listing || runId === null) {
-                        return { ok: false as const, reason: listing ? "no run yet" : "unknown listing" };
+                        return { ok: false as const, reason: listing ? "no run yet" : "unknown listing", stats: null };
                     }
 
                     const stats = await fetchDetails(
@@ -90,6 +108,12 @@ export function registerToolCommands(program: Command): void {
                         runId,
                         at: new Date().toISOString(),
                     });
+
+                    if (stats.failed > 0 || stats.unknown > 0) {
+                        const reason = stats.failed > 0 ? "the fetch failed" : "the source gave no answer";
+                        return { ok: false as const, reason, stats };
+                    }
+
                     const refreshed = getListingByKey(db.raw, key);
                     // The fetched text changes the input hash: a verdict must use this one, not the brief's.
                     const classification = refreshed
@@ -106,6 +130,10 @@ export function registerToolCommands(program: Command): void {
                 }
             });
 
+            if (!result.ok) {
+                process.exitCode = 1;
+            }
+
             if (opts.json) {
                 out.result(result);
                 return;
@@ -113,7 +141,6 @@ export function registerToolCommands(program: Command): void {
 
             if (!result.ok) {
                 out.log.error(`${key}: ${result.reason}.`);
-                process.exitCode = 1;
                 return;
             }
 
@@ -131,13 +158,17 @@ export function registerToolCommands(program: Command): void {
         .option("--json", "print JSON")
         .option("--db <path>", "database path")
         .action((opts: { source: string; from: string; to: string; json?: boolean; db?: string }) => {
+            const from = parseCount({ flag: "--from", value: opts.from, min: 1 });
+            const to = parseCount({ flag: "--to", value: opts.to, min: 1 });
+
+            if (from === null || to === null) {
+                return;
+            }
+
             const db = openReader(opts.db);
 
             try {
-                const runs = [
-                    getRun(db.raw, Number.parseInt(opts.from, 10)),
-                    getRun(db.raw, Number.parseInt(opts.to, 10)),
-                ];
+                const runs = [getRun(db.raw, from), getRun(db.raw, to)];
                 const missing = runs.find((r) => !r?.snapshot_path);
 
                 if (missing !== undefined || !runs[0]?.snapshot_path || !runs[1]?.snapshot_path) {
@@ -195,13 +226,14 @@ export function registerToolCommands(program: Command): void {
             ) => {
                 const ctx = await resolveProfile({ given: opts.profile, subcommand: ["ladder", "explain"] });
 
-                if (!ctx) {
+                const czk =
+                    opts.price === undefined ? null : parseCount({ flag: "--price", value: opts.price, min: 0 });
+
+                if (!ctx || (opts.price !== undefined && czk === null)) {
                     return;
                 }
 
-                const price: Price = opts.price
-                    ? { kind: "exact", czk: Number.parseInt(opts.price, 10) }
-                    : { kind: "unknown" };
+                const price: Price = czk === null ? { kind: "unknown" } : { kind: "exact", czk };
                 const result = explainClassification(profileWithBands(ctx.profile, ctx.profileConfig.bands), {
                     title,
                     description: opts.description ?? null,
@@ -244,39 +276,25 @@ export function registerToolCommands(program: Command): void {
             const db = openReader(opts.db);
 
             try {
+                // Every verdict row, filtered by the ladder's answer today: the stored ladder class can be stale.
                 const rows = db.raw
-                    .query<
-                        {
-                            source: string;
-                            source_id: string;
-                            title: string;
-                            class: string;
-                            ladder_class: string;
-                            note: string | null;
-                            id: number;
-                        },
-                        [string]
-                    >(
-                        `SELECT l.id, l.source, l.source_id, l.title, lc.class, lc.ladder_class, lc.note FROM listing_class lc
-                         JOIN listings l ON l.id = lc.listing_id
-                         WHERE lc.profile = ? AND lc.decided_by = 'verdict' AND lc.class != lc.ladder_class ORDER BY l.id DESC`
+                    .query<AuditRow, [string]>(
+                        `SELECT l.*, lc.class AS verdict_class, lc.ladder_class AS ladder_stored, lc.note AS verdict_note
+                         FROM listing_class lc JOIN listings l ON l.id = lc.listing_id
+                         WHERE lc.profile = ? AND lc.decided_by = 'verdict' ORDER BY l.id DESC`
                     )
                     .all(ctx.id);
-                const audit = rows.map((r) => {
-                    const listing = getListingByKey(db.raw, `${r.source}:${r.source_id}`);
-                    const now = listing
-                        ? classify(profileWithBands(ctx.profile, ctx.profileConfig.bands), classifierInput(listing))
-                              .class
-                        : null;
-                    return {
+                const profile = profileWithBands(ctx.profile, ctx.profileConfig.bands);
+                const audit = rows
+                    .map((r) => ({
                         key: `${r.source}:${r.source_id}`,
                         title: r.title,
-                        verdict: r.class,
-                        ladderStored: r.ladder_class,
-                        ladderNow: now,
-                        note: r.note,
-                    };
-                });
+                        verdict: r.verdict_class,
+                        ladderStored: r.ladder_stored,
+                        ladderNow: classify(profile, classifierInput(r)).class,
+                        note: r.verdict_note,
+                    }))
+                    .filter((a) => a.ladderNow !== a.verdict);
 
                 if (opts.json) {
                     out.result({ audit });
@@ -284,7 +302,7 @@ export function registerToolCommands(program: Command): void {
                 }
 
                 for (const a of audit) {
-                    out.println(`${a.key}: verdict ${a.verdict}, ladder ${a.ladderNow ?? a.ladderStored}  ${a.title}`);
+                    out.println(`${a.key}: verdict ${a.verdict}, ladder ${a.ladderNow}  ${a.title}`);
                 }
 
                 out.println(`${audit.length} disagreements`);

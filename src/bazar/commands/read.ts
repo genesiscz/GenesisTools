@@ -1,12 +1,14 @@
+import { resolve } from "node:path";
 import {
     localTime,
     openReader,
+    parseCount,
     parseList,
     resolveProfile,
     type WindowFlags,
     windowFromFlags,
 } from "@app/bazar/commands/shared";
-import { buildBrief, DEFAULT_BRIEF_MAX_BYTES } from "@app/bazar/lib/brief";
+import { BriefBudgetError, buildBrief, DEFAULT_BRIEF_MAX_BYTES } from "@app/bazar/lib/brief";
 import { netChanges, readChanges, resolveWindow, windowCoverage } from "@app/bazar/lib/engine/windows";
 import { formatPrice } from "@app/bazar/lib/notify/render";
 import { SOURCES } from "@app/bazar/lib/sources/index";
@@ -37,7 +39,7 @@ function addWindowFlags(command: Command): Command {
 interface BriefOptions extends WindowFlags {
     profile?: string | boolean;
     save?: boolean;
-    maxBytes?: string;
+    maxBytes: string;
     json?: boolean;
     db?: string;
 }
@@ -56,35 +58,62 @@ export function registerReadCommands(program: Command): void {
     addWindowFlags(
         program
             .command("brief")
-            .description("Reader: the agent's bounded JSON (coverage, changes, needsVerdict, watch, listings, next)")
+            .description(
+                "Reader: with --json the agent's bounded JSON (coverage, changes, needsVerdict, watch, listings, next); without it a short summary"
+            )
             .option("--profile [id]", "profile")
             .option("--save", "also write the full brief file and return its path")
-            .option("--max-bytes <n>", "stdout bound", String(DEFAULT_BRIEF_MAX_BYTES))
-            .option("--json", "print JSON")
+            .option(
+                "--max-bytes <n>",
+                `stdout bound of the --json output (at most ${DEFAULT_BRIEF_MAX_BYTES})`,
+                String(DEFAULT_BRIEF_MAX_BYTES)
+            )
+            .option("--json", "print the bounded JSON brief (the agent contract)")
             .option("--db <path>", "database path")
     ).action(async (opts: BriefOptions) => {
         const ctx = await resolveProfile({ given: opts.profile, subcommand: ["brief"] });
         const now = new Date();
         const window = windowFromFlags(opts, { mode: "runs", n: 1 }, now);
+        const maxBytes = parseCount({
+            flag: "--max-bytes",
+            value: opts.maxBytes,
+            min: 1,
+            max: DEFAULT_BRIEF_MAX_BYTES,
+        });
 
-        if (!ctx || !window) {
+        if (!ctx || !window || maxBytes === null) {
             return;
         }
 
         const db = openReader(opts.db);
 
         try {
-            const { brief, bytes } = buildBrief({
-                sql: db.raw,
-                profileId: ctx.id,
-                profile: ctx.profile,
-                targets: ctx.targets,
-                window,
-                sources: ctx.sources,
-                maxBytes: opts.maxBytes ? Number.parseInt(opts.maxBytes, 10) : undefined,
-                now,
-                save: opts.save,
-            });
+            let built: ReturnType<typeof buildBrief>;
+
+            try {
+                built = buildBrief({
+                    sql: db.raw,
+                    profileId: ctx.id,
+                    profile: ctx.profile,
+                    targets: ctx.targets,
+                    window,
+                    sources: ctx.sources,
+                    maxBytes,
+                    now,
+                    save: opts.save,
+                    db: opts.db === undefined ? undefined : resolve(opts.db),
+                });
+            } catch (err) {
+                if (!(err instanceof BriefBudgetError)) {
+                    throw err;
+                }
+
+                out.log.error(`${err.message} Raise --max-bytes or narrow the window.`);
+                process.exitCode = 1;
+                return;
+            }
+
+            const { brief, bytes } = built;
 
             if (opts.json) {
                 out.result(brief);
@@ -111,6 +140,12 @@ export function registerReadCommands(program: Command): void {
             out.println(
                 `needsVerdict ${brief.needsVerdict.length}, watch ${brief.watch.length}${brief.briefPath ? `, full brief ${brief.briefPath}` : ""}`
             );
+
+            if (brief.eventsCapped) {
+                out.log.warn(
+                    "The window holds more events than one brief reads; acknowledge and read again for the rest."
+                );
+            }
 
             if (brief.next.ack) {
                 out.println(`Next: ${brief.next.ack}`);
@@ -139,8 +174,9 @@ export function registerReadCommands(program: Command): void {
         const ctx = await resolveProfile({ given: opts.profile, subcommand: ["changes"] });
         const now = new Date();
         const spec = windowFromFlags(opts, { mode: "runs", n: 1 }, now);
+        const limit = parseCount({ flag: "--limit", value: opts.limit, min: 1 });
 
-        if (!ctx || !spec) {
+        if (!ctx || !spec || limit === null) {
             return;
         }
 
@@ -162,7 +198,7 @@ export function registerReadCommands(program: Command): void {
                 profile: ctx.id,
                 kinds: kinds?.filter((k): k is EventKind => EVENT_KINDS.some((e) => e === k)),
                 classes: parseList(opts.class),
-                limit: Number.parseInt(opts.limit, 10),
+                limit,
             });
             const net = netChanges(changes.events);
             const coverage = windowCoverage(db.raw, { window, sources: ctx.sources, now });
@@ -173,10 +209,22 @@ export function registerReadCommands(program: Command): void {
                 return;
             }
 
-            for (const entry of net) {
-                out.println(
-                    `${entry.net.padEnd(14)} ${(entry.classAtEvent ?? "-").padEnd(14)} ${entry.key}  run ${entry.runId}${entry.steps ? ` (${entry.steps} steps)` : ""}`
-                );
+            if (byRun) {
+                for (const [runId, events] of Object.entries(byRun)) {
+                    out.println(`run ${runId}: ${events.length} events`);
+
+                    for (const e of events) {
+                        out.println(
+                            `  #${e.id} ${e.kind.padEnd(14)} ${(e.class_at_event ?? "-").padEnd(14)} ${e.source}:${e.source_id}`
+                        );
+                    }
+                }
+            } else {
+                for (const entry of net) {
+                    out.println(
+                        `${entry.net.padEnd(14)} ${(entry.classAtEvent ?? "-").padEnd(14)} ${entry.key}  run ${entry.runId}${entry.steps ? ` (${entry.steps} steps)` : ""}`
+                    );
+                }
             }
 
             out.println(
@@ -194,10 +242,16 @@ export function registerReadCommands(program: Command): void {
         .option("--json", "print JSON")
         .option("--db <path>", "database path")
         .action((opts: { last: string; json?: boolean; db?: string }) => {
+            const last = parseCount({ flag: "--last", value: opts.last, min: 1 });
+
+            if (last === null) {
+                return;
+            }
+
             const db = openReader(opts.db);
 
             try {
-                const rows = listRuns(db.raw, Number.parseInt(opts.last, 10)).map((run) => ({
+                const rows = listRuns(db.raw, last).map((run) => ({
                     ...run,
                     reads: readsOfRun(db.raw, run.id).map((r) => ({
                         source: r.source,
@@ -315,8 +369,9 @@ export function registerReadCommands(program: Command): void {
                 db?: string;
             }) => {
                 const ctx = await resolveProfile({ given: opts.profile, subcommand: ["listings"] });
+                const limit = parseCount({ flag: "--limit", value: opts.limit, min: 1 });
 
-                if (!ctx) {
+                if (!ctx || limit === null) {
                     return;
                 }
 
@@ -331,7 +386,7 @@ export function registerReadCommands(program: Command): void {
                         classes: parseList(opts.class),
                         states,
                         source: opts.source,
-                        limit: Number.parseInt(opts.limit, 10),
+                        limit,
                     });
 
                     if (opts.json) {
@@ -417,7 +472,10 @@ function groupByRun<T extends { run_id: number }>(events: readonly T[]): Record<
     const out: Record<string, T[]> = {};
 
     for (const e of events) {
-        out[String(e.run_id)] = [...(out[String(e.run_id)] ?? []), e];
+        const key = String(e.run_id);
+        const group = out[key] ?? [];
+        group.push(e);
+        out[key] = group;
     }
 
     return out;

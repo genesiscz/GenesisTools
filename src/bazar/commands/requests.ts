@@ -1,4 +1,4 @@
-import { localTime, openReader } from "@app/bazar/commands/shared";
+import { localTime, openReader, parseCount } from "@app/bazar/commands/shared";
 import { readRequestFile } from "@app/bazar/lib/pipeline/request-log";
 import { requireDuration } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
@@ -46,12 +46,19 @@ export function registerRequestCommands(program: Command): void {
                 json?: boolean;
                 db?: string;
             }) => {
+                const limit = parseCount({ flag: "--limit", value: opts.limit, min: 1 });
+                const runId = opts.run === undefined ? null : parseCount({ flag: "--run", value: opts.run, min: 1 });
+
+                if (limit === null || (opts.run !== undefined && runId === null)) {
+                    return;
+                }
+
                 const where: string[] = [];
                 const params: Binding[] = [];
 
-                if (opts.run) {
+                if (runId !== null) {
                     where.push("run_id = ?");
-                    params.push(Number.parseInt(opts.run, 10));
+                    params.push(runId);
                 } else {
                     where.push("at >= ?");
                     params.push(new Date(Date.now() - requireDuration(opts.since)).toISOString());
@@ -66,7 +73,7 @@ export function registerRequestCommands(program: Command): void {
                     where.push("(error IS NOT NULL OR sent = 0 OR status IS NULL OR status < 200 OR status >= 300)");
                 }
 
-                params.push(Number.parseInt(opts.limit, 10));
+                params.push(limit);
                 const db = openReader(opts.db);
 
                 try {

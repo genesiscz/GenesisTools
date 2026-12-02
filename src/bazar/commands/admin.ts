@@ -3,6 +3,7 @@ import {
     localTime,
     openReader,
     openWriter,
+    requestLogRootFor,
     resolveProfile,
     type WindowFlags,
     windowFromFlags,
@@ -31,6 +32,8 @@ import type { Command } from "commander";
 const log = logger.child({ component: "bazar:admin" });
 const CANARY_DEADLINE_MS = 60_000;
 const DAEMON_TASK = "bazar:run";
+const PREVIEW_DEFAULT_RUNS = 10;
+const PREVIEW_EVENT_LIMIT = 5000;
 
 export function registerAdminCommands(program: Command): void {
     program
@@ -43,7 +46,7 @@ export function registerAdminCommands(program: Command): void {
         .option("--db <path>", "database path")
         .action(async (opts: { dryRun?: boolean; json?: boolean; db?: string }) => {
             const { snapshots, requestLog } = (await loadBazarConfig()).global;
-            const result = await withRunLock(async () => {
+            const prune = async () => {
                 const db = opts.dryRun ? openReader(opts.db) : openWriter(opts.db);
 
                 try {
@@ -54,9 +57,15 @@ export function registerAdminCommands(program: Command): void {
                         keepDailyDays: snapshots.keepDailyDays,
                     });
                     const applied = opts.dryRun ? null : applyPrune(db.raw, plan);
+                    // The request files of another database live beside it, so files and index rows go together.
                     const requestDays = opts.dryRun
                         ? 0
-                        : pruneRequestLog({ sql: db.raw, keepDays: requestLog.keepDays, now: new Date() });
+                        : pruneRequestLog({
+                              root: requestLogRootFor(opts.db),
+                              sql: db.raw,
+                              keepDays: requestLog.keepDays,
+                              now: new Date(),
+                          });
                     return {
                         kept: plan.keep.length,
                         toRemove: plan.remove.length,
@@ -67,7 +76,9 @@ export function registerAdminCommands(program: Command): void {
                 } finally {
                     db.close();
                 }
-            });
+            };
+            // A dry run writes nothing, not even the lock file and its folder on a fresh home.
+            const result = opts.dryRun ? await prune() : await withRunLock(prune);
 
             if (opts.json) {
                 out.result(result);
@@ -89,7 +100,7 @@ export function registerAdminCommands(program: Command): void {
         .description("Which events of a window the rules would send, and why each other one was held back")
         .option("--profile [id]", "profile")
         .option("--cursor <name>", "window: after a cursor")
-        .option("--runs <n>", "window: the newest N runs", "10")
+        .option("--runs <n>", "window: the newest N runs (default 10)")
         .option("--since <when>", "window: since a duration or time")
         .option("--since-run <id>", "window: after a run id")
         .option("--json", "print JSON")
@@ -97,8 +108,7 @@ export function registerAdminCommands(program: Command): void {
         .action(async (opts: WindowFlags & { profile?: string | boolean; json?: boolean; db?: string }) => {
             const ctx = await resolveProfile({ given: opts.profile, subcommand: ["notify", "preview"] });
             const now = new Date();
-            const flags = opts.cursor || opts.since || opts.sinceRun ? { ...opts, runs: undefined } : opts;
-            const spec = windowFromFlags(flags, { mode: "runs", n: 10 }, now);
+            const spec = windowFromFlags(opts, { mode: "runs", n: PREVIEW_DEFAULT_RUNS }, now);
 
             if (!ctx || !spec) {
                 return;
@@ -108,7 +118,8 @@ export function registerAdminCommands(program: Command): void {
 
             try {
                 const window = resolveWindow(db.raw, spec);
-                const events = readChanges(db.raw, { window, profile: ctx.id, limit: 5000 }).events;
+                const changes = readChanges(db.raw, { window, profile: ctx.id, limit: PREVIEW_EVENT_LIMIT });
+                const events = changes.events;
                 const labels = Object.fromEntries(Object.values(SOURCES).map((s) => [s.id, s.label]));
                 const candidates = notifyCandidates(db.raw, { profile: ctx.id, events, sourceLabels: labels });
                 const history = notifyHistory(db.raw, { profile: ctx.id, now });
@@ -116,15 +127,21 @@ export function registerAdminCommands(program: Command): void {
                     profile: ctx.id,
                     events: candidates,
                     rules: ctx.profileConfig.notify.rules,
-                    throttle: { ...ctx.profileConfig.notify.throttle, freshWithinHours: Number.MAX_SAFE_INTEGER },
+                    throttle: ctx.profileConfig.notify.throttle,
                     sentToday: history.sentToday,
                     history: history.history,
                     now,
                 });
 
                 if (opts.json) {
-                    out.result(plan);
+                    out.result({ ...plan, eventsCapped: changes.hasMore });
                     return;
+                }
+
+                if (changes.hasMore) {
+                    out.log.warn(
+                        `The window holds more than ${PREVIEW_EVENT_LIMIT} events; only the oldest ${PREVIEW_EVENT_LIMIT} were planned. Narrow it with --runs, --since or --since-run.`
+                    );
                 }
 
                 for (const item of [...plan.send, ...plan.digest]) {
@@ -208,8 +225,8 @@ export function registerAdminCommands(program: Command): void {
                             pacing: { ...source.defaults.pacing, ...sourceConfig?.pacing },
                             store: createSourceStateStore(db.raw, { readonly: true }),
                             signal: AbortSignal.timeout(CANARY_DEADLINE_MS),
-                            // A diagnostic writes no index row: the request goes to the log files and the day log only.
-                            recorder: createRequestRecorder({ sql: null, enabled: config.global.requestLog.enabled }),
+                            // A diagnostic writes no archive file and no index row: the request goes to the day log only.
+                            recorder: createRequestRecorder({ sql: null, enabled: false }),
                             timeoutMs: config.global.http.timeoutMs,
                         });
 

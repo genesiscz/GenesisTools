@@ -1,8 +1,8 @@
-import { enumFlag, openWriter, parseList, resolveProfile } from "@app/bazar/commands/shared";
+import { enumFlag, openWriter, parseList, requestLogRootFor, resolveProfile } from "@app/bazar/commands/shared";
 import { defaultEngineDeps } from "@app/bazar/lib/engine/deps";
-import { runOnce } from "@app/bazar/lib/engine/run";
+import { type RunOnceResult, runOnce } from "@app/bazar/lib/engine/run";
 import type { ReadDepth } from "@app/bazar/lib/pipeline/define";
-import { SOURCES } from "@app/bazar/lib/sources/index";
+import { isSourceId, SOURCES } from "@app/bazar/lib/sources/index";
 import type { RunTrigger } from "@app/bazar/lib/store/schema";
 import { readSnapshot } from "@app/bazar/lib/store/snapshots";
 import { requireDuration } from "@genesiscz/utils/format";
@@ -61,7 +61,7 @@ export function registerRunCommand(program: Command): void {
             }
 
             const sources = parseList(opts.source);
-            const unknown = (sources ?? []).filter((s) => !(s in SOURCES));
+            const unknown = (sources ?? []).filter((s) => !isSourceId(s));
 
             if (unknown.length > 0) {
                 out.log.error(`Unknown source: ${unknown.join(", ")}. Known: ${Object.keys(SOURCES).join(", ")}`);
@@ -89,9 +89,15 @@ export function registerRunCommand(program: Command): void {
                         db,
                         config: ctx.config,
                         replay: opts.replay ? readSnapshot(opts.replay) : undefined,
+                        requestLogRoot: requestLogRootFor(opts.db),
                     },
                     defaultEngineDeps()
                 );
+                const exitCode = runExitCode(result);
+
+                if (exitCode !== 0) {
+                    process.exitCode = exitCode;
+                }
 
                 if (opts.json) {
                     out.result(result);
@@ -100,7 +106,6 @@ export function registerRunCommand(program: Command): void {
 
                 if (result.status === "locked") {
                     out.log.warn("Another bazar run is in progress. Nothing was fetched.");
-                    process.exitCode = 3;
                     return;
                 }
 
@@ -131,10 +136,32 @@ export function registerRunCommand(program: Command): void {
                         `Notifications: ${result.notifications.sent} sent, ${result.notifications.duplicates} already sent.`
                     );
                 }
+
+                if (exitCode !== 0) {
+                    out.log.error("Every read of this run failed: nothing new is known.");
+                }
             } finally {
                 db.close();
             }
         });
+}
+
+/**
+ * The exit code follows the result, not the output format: 3 when another run holds the lock, 1 when the run read
+ * sources and every read failed (a cooldown skip is not a failure), else 0.
+ */
+function runExitCode(result: RunOnceResult): number {
+    if (result.status === "locked") {
+        return 3;
+    }
+
+    if (result.status !== "finished") {
+        return 0;
+    }
+
+    const attempted = result.reads.filter((r) => r.status !== "skipped_cooldown");
+    const gotRows = attempted.some((r) => r.status === "ok" || r.status === "partial");
+    return attempted.length > 0 && !gotRows ? 1 : 0;
 }
 
 function depthOf(value: string | null | undefined): ReadDepth | undefined {

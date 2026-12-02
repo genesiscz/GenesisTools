@@ -1,3 +1,4 @@
+import { dirname, join, resolve } from "node:path";
 import { loadBazarConfig } from "@app/bazar/lib/config/load";
 import type { BazarConfig, ProfileConfig } from "@app/bazar/lib/config/types";
 import type { AnyProfile } from "@app/bazar/lib/engine/types";
@@ -45,15 +46,16 @@ export async function enumFlag(input: {
 }): Promise<string | null> {
     const given = typeof input.given === "string" ? input.given : undefined;
 
-    if (given && input.values.includes(given)) {
+    if (given !== undefined && input.values.includes(given)) {
         return given;
     }
 
-    if (!given && input.fallback !== undefined) {
+    // Only an omitted flag takes the fallback: a bare flag (true) asks, an empty value is wrong.
+    if (input.given === undefined && input.fallback !== undefined) {
         return input.fallback;
     }
 
-    if (!given && isInteractive()) {
+    if (given === undefined && isInteractive()) {
         const picked = await p.select({
             message: `${input.flag}`,
             options: input.values.map((v) => ({ value: v, label: v })),
@@ -124,27 +126,13 @@ export function windowFromFlags(flags: WindowFlags, fallback: WindowSpec, now: D
     }
 
     if (flags.runs !== undefined) {
-        const n = Number.parseInt(flags.runs, 10);
-
-        if (!Number.isFinite(n) || n < 1) {
-            out.log.error(`--runs takes a positive number, got "${flags.runs}".`);
-            process.exitCode = 1;
-            return null;
-        }
-
-        return { mode: "runs", n };
+        const n = parseCount({ flag: "--runs", value: flags.runs, min: 1 });
+        return n === null ? null : { mode: "runs", n };
     }
 
     if (flags.sinceRun !== undefined) {
-        const runId = Number.parseInt(flags.sinceRun, 10);
-
-        if (!Number.isFinite(runId) || runId < 0) {
-            out.log.error(`--since-run takes a run id, got "${flags.sinceRun}".`);
-            process.exitCode = 1;
-            return null;
-        }
-
-        return { mode: "sinceRun", runId };
+        const runId = parseCount({ flag: "--since-run", value: flags.sinceRun, min: 0 });
+        return runId === null ? null : { mode: "sinceRun", runId };
     }
 
     if (flags.since !== undefined) {
@@ -160,6 +148,24 @@ export function windowFromFlags(flags: WindowFlags, fallback: WindowSpec, now: D
     }
 
     return fallback;
+}
+
+/**
+ * A whole decimal number from a CLI flag, from min up to max. The whole token must be digits ("1.5", "12x" and "-1"
+ * are refused), so a negative SQL LIMIT, which SQLite reads as no limit, never reaches a query. Null after the error.
+ */
+export function parseCount(input: { flag: string; value: string; min: number; max?: number }): number | null {
+    const token = input.value.trim();
+    const n = /^\d+$/.test(token) ? Number(token) : Number.NaN;
+
+    if (!Number.isSafeInteger(n) || n < input.min || (input.max !== undefined && n > input.max)) {
+        const range = input.max === undefined ? `at least ${input.min}` : `from ${input.min} to ${input.max}`;
+        out.log.error(`${input.flag} takes a whole number ${range}, got "${input.value}".`);
+        process.exitCode = 1;
+        return null;
+    }
+
+    return n;
 }
 
 function sinceCutoff(value: string, now: Date): Date | null {
@@ -181,6 +187,18 @@ export function openReader(path?: string): BazarDb {
 
 export function openWriter(path?: string): BazarDb {
     return openBazarDb({ path: path ?? bazarDbPath() });
+}
+
+/**
+ * Request files stay beside their index rows: the default database uses the default request root (undefined), another
+ * database a requests/ folder next to it, so a prune of one never deletes the files the other indexes.
+ */
+export function requestLogRootFor(dbPath?: string): string | undefined {
+    if (dbPath === undefined || resolve(dbPath) === resolve(bazarDbPath())) {
+        return undefined;
+    }
+
+    return join(dirname(resolve(dbPath)), "requests");
 }
 
 /** The run lock: a verdict, a cursor move and a detail fetch never write events among a running run's events. */
