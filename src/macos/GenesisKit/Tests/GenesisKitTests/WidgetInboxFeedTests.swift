@@ -360,9 +360,10 @@ final class WidgetInboxFeedTests: XCTestCase {
             guard case .object(let fields) = value else { return false }
             return fields["action"] == .string("inbox-read") && fields["id"] == .string(answer.id)
         }.count, 1)
+        let beforeClose = calls.count
         model.togglePreviewEntry(answer)
         WidgetInboxRender.settle()
-        XCTAssertEqual(calls.count, 1, "closing the preview sends no additional read")
+        XCTAssertEqual(calls.count, beforeClose, "closing the preview sends no additional read: \(calls)")
     }
 
     /// Decision 30 a: the Items list also lists the messages and answers already read, grey and below the unread ones
