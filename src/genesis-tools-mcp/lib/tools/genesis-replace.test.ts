@@ -317,6 +317,12 @@ describe("genesis_replace with a fake spawner", () => {
         expect(String(miss.summary)).toContain("change that op in the variable");
         expect(String(miss.summary)).toContain('{ editsFile: "/tmp/retry/edits.json" } in place of edits');
         expect(String(miss.summary)).toContain("keeping cwd, dryRun");
+
+        const fromFile = detailOf(
+            await handleGenesisReplace({ cwd: CWD, editsFile: "/tmp/retry/edits.json" }, { spawn: missSpawner.spawn })
+        );
+        expect(String(fromFile.summary)).toContain("The input is the file /tmp/retry/edits.json");
+        expect(String(fromFile.summary)).not.toContain("variable");
     });
 });
 

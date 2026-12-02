@@ -533,7 +533,7 @@ function objects(value: unknown): Record<string, unknown>[] {
 }
 
 /** What a person reads of a failed run: the summary line, each MISS with its reason, and after exit 3 the undo. */
-function failureSummary(report: Record<string, unknown>, stderr: string[]): string {
+function failureSummary(report: Record<string, unknown>, stderr: string[], inlineInput: boolean): string {
     const lines = [runSummary(report)];
     for (const entry of objects(report.files)) {
         for (const op of objects(entry.ops).filter(
@@ -552,8 +552,14 @@ function failureSummary(report: Record<string, unknown>, stderr: string[]): stri
         const file = report.retry.file;
         const door = typeof report.retry.door === "string" ? RETRY_DOORS[report.retry.door] : undefined;
         lines.push("Next: fix only the failed op and send the same call again. Do not retype the whole batch.");
-        lines.push("In a REPL: change that op in the variable that holds your edits, and pass the same variable.");
-        if (door !== undefined) {
+        if (!inlineInput) {
+            // The call read a file: retry.file is that file, so the edit goes there and the same call reads it again.
+            lines.push(`The input is the file ${file}. Edit only that op in it, then send the same call again.`);
+        } else {
+            lines.push("In a REPL: change that op in the variable that holds your edits, and pass the same variable.");
+        }
+
+        if (inlineInput && door !== undefined) {
             // The retry keeps every other argument: dropping dryRun would turn a preview into a real write.
             lines.push(
                 `Without a REPL: the input is saved 1:1 at ${file}. Edit only that op there, then send the same call with { ${door.fileKey}: "${file}" } in place of ${door.field}, keeping cwd, dryRun, diff, verify, verifyControl and sessionId as they were.`
@@ -645,7 +651,7 @@ export async function handleGenesisReplace(
 
     const stderr = tail(result.stderr, STDERR_TAIL_LINES, "stderr");
     if (!report.ok) {
-        return failure(report, failureSummary(report, stderr));
+        return failure(report, failureSummary(report, stderr, call.stdin !== undefined));
     }
 
     return { text: SafeJSON.stringify(report, { strict: true }), structuredContent: report, isError: false };
