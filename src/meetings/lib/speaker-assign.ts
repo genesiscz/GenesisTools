@@ -282,12 +282,20 @@ export function assignmentConflicts(options: {
                 continue;
             }
 
+            // The saved answer per line: the segments split only the line at the range's start; every other line
+            // carries item.speaker. Only a line whose answer is someone else is overridden.
+            const segments = item.segments ?? [];
+            const answerOf = (line: TranscriptEntry): string[] =>
+                segments.length > 0 && Math.abs((line.startSec ?? 0) - item.fromSec) <= LINE_AT_TOLERANCE_SEC
+                    ? segments.map((segment) => segment.speaker)
+                    : [item.speaker ?? ""];
             const lines = transcript?.filter(
                 (line) =>
                     line.speaker === item.label &&
                     line.startSec !== undefined &&
                     line.startSec >= fromSec &&
-                    line.startSec <= toSec
+                    line.startSec <= toSec &&
+                    !answerOf(line).every((name) => samePerson(name, one.person))
             ).length;
 
             if (lines === 0) {
