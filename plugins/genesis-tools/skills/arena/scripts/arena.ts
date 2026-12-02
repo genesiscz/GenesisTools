@@ -70,6 +70,8 @@ interface Call {
     model?: string;
     /** Set when the call wrote to the 1-hour cache instead of the default 5-minute one. */
     cacheTtlSeconds?: number;
+    /** The part of cacheWrite written to the 1-hour cache. */
+    cacheWriteHour?: number;
 }
 
 interface Transcript {
@@ -599,6 +601,7 @@ export function readTranscript(
             output: u.output_tokens ?? 0,
             context: input + cacheRead + cacheWrite,
             model: message.model,
+            ...(nested ? { cacheWriteHour: nested.ephemeral_1h_input_tokens ?? 0 } : {}),
             // Only a write wholly to the 1-hour cache lasts an hour; a mixed write keeps the 5-minute lifetime.
             ...((u.cache_creation?.ephemeral_1h_input_tokens ?? 0) > 0 && !u.cache_creation?.ephemeral_5m_input_tokens
                 ? { cacheTtlSeconds: 3600 }
@@ -625,15 +628,14 @@ export function cacheBreaks(calls: Call[], opts: { minContext?: number; ttlSecon
     const minContext = opts.minContext ?? 20_000;
     const ttlSeconds = opts.ttlSeconds ?? CACHE_TTL_SECONDS;
     const breaks: CacheBreak[] = [];
-    let lifetime = calls[0]?.cacheTtlSeconds ?? ttlSeconds;
+    // The tokens held in the 1-hour cache: what a call wrote there, kept while later calls read at least that much.
+    // A mixed write (99k for an hour, 1k for 5 minutes) loses only the 1k at 5 minutes, so a near-total miss then is
+    // no expiry.
+    let hourTokens = calls[0] ? hourTokensAfter(calls[0], 0) : 0;
 
     for (let i = 1; i < calls.length; i++) {
         const before = calls[i - 1];
         const now = calls[i];
-
-        if (before.cacheWrite > 0) {
-            lifetime = before.cacheTtlSeconds ?? ttlSeconds;
-        }
 
         if (
             before.context >= minContext &&
@@ -646,12 +648,31 @@ export function cacheBreaks(calls: Call[], opts: { minContext?: number; ttlSecon
                 gapSeconds,
                 contextBefore: before.context,
                 rewritten: now.cacheWrite,
-                cause: gapSeconds >= lifetime ? "ttl" : "other",
+                cause:
+                    gapSeconds >= HOUR_SECONDS || (gapSeconds >= ttlSeconds && hourTokens < before.context * 0.5)
+                        ? "ttl"
+                        : "other",
             });
         }
+
+        hourTokens = hourTokensAfter(now, hourTokens);
     }
 
     return breaks;
+}
+
+const HOUR_SECONDS = 3600;
+
+/**
+ * The tokens in the 1-hour cache after a call: what it read of them plus what it wrote there. A call that names no
+ * 1-hour part but has a 1-hour lifetime keeps its whole context for an hour.
+ */
+function hourTokensAfter(call: Call, before: number): number {
+    if (call.cacheWriteHour === undefined && call.cacheTtlSeconds === HOUR_SECONDS) {
+        return call.context;
+    }
+
+    return Math.min(before, call.cacheRead) + (call.cacheWriteHour ?? 0);
 }
 
 export interface Advice {

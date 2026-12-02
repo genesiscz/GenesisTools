@@ -93,6 +93,23 @@ describe("readTranscript", () => {
         expect(cacheBreaks(calls)[0].cause).toBe("other");
     });
 
+    test("a miss 10 minutes after a mixed write that kept most tokens for an hour is no expiry", () => {
+        const call = (t: number, write: number, hour: number, read = 0) => ({
+            t,
+            input: 2,
+            cacheRead: read,
+            cacheWrite: write,
+            cacheWriteHour: hour,
+            output: 10,
+            context: 2 + read + write,
+        });
+        const mostlyHour = [call(0, 100_000, 99_000), call(600_000, 100_000, 99_000)];
+        const mostlyShort = [call(0, 100_000, 1_000), call(600_000, 100_000, 1_000)];
+
+        expect(cacheBreaks(mostlyHour)[0]?.cause).toBe("other");
+        expect(cacheBreaks(mostlyShort)[0]?.cause).toBe("ttl");
+    });
+
     test("counts a response split over several rows once, with the output of its last row", () => {
         const file = join(scratch(), "agent-x.jsonl");
         writeFileSync(
