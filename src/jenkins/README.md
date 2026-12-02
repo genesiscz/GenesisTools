@@ -466,8 +466,10 @@ The 13 tools:
 - `get_build_history`: the last `limit` builds (default 10). `expand` (default true) adds the display name, causes,
   parameters, branch, SCM revision and estimated duration.
 - `stop_build`: POSTs `<build>/stop` for a running build and throws when Jenkins refuses (403, 404). `buildNumber` is
-  required. A finished build gets no request (`state: notRunning`). It returns `state` (`stopped`, `stopping`),
-  `result` and `httpStatus`; it waits up to 5 seconds for the build to leave the running state.
+  required. A finished build gets no request (`state: notRunning`), and an answer without the build's running state
+  throws before any request. It returns `state` (`stopped`, `stopping`, or `unconfirmed` when no read after the
+  stop named the running state), `result` and `httpStatus`; it waits up to 5 seconds for the build to leave the
+  running state.
 - `get_queue`: the queue. `limit`.
 - `get_job_config`: selected fields of the job's `api/json`.
 - `get_pipeline_stages`: `wfapi/describe`. `expand` adds the parallel branches.

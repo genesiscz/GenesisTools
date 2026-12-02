@@ -83,3 +83,48 @@ describe("stopJenkinsBuild", () => {
         expect(calls.some((c) => c.method === "post")).toBe(false);
     });
 });
+
+describe("stopJenkinsBuild with answers it cannot read", () => {
+    test("an answer without a boolean building throws before any stop is sent", async () => {
+        const { client, calls } = fakeClient({ reads: [{ data: "<html>Sign in</html>" }] });
+
+        await expect(stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST)).rejects.toThrow(
+            "no stop was sent"
+        );
+        expect(calls.some((c) => c.method === "post")).toBe(false);
+    });
+
+    test("reads after the stop without a boolean building report an unconfirmed stop", async () => {
+        const { client } = fakeClient({ reads: [{ data: RUNNING }, { data: { number: 41 } }] });
+
+        const result = await stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST);
+
+        expect(result).toMatchObject({ state: "unconfirmed", building: true, httpStatus: 200 });
+    });
+
+    test("a read that outlives the deadline ends the wait as unconfirmed", async () => {
+        let reads = 0;
+        const client: TriggerClient = {
+            async get(_url, config) {
+                reads++;
+
+                if (reads === 1) {
+                    return { status: 200, data: RUNNING };
+                }
+
+                return new Promise((_, reject) => {
+                    config?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+                });
+            },
+            async post() {
+                return { status: 302, headers: {} };
+            },
+        };
+
+        const startedAt = Date.now();
+        const result = await stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST);
+
+        expect(result).toMatchObject({ state: "unconfirmed", httpStatus: 302 });
+        expect(Date.now() - startedAt).toBeLessThan(500);
+    });
+});
