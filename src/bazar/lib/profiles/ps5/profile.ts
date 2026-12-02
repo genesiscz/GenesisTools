@@ -66,7 +66,7 @@ const ACCESSORY_NOUNS = words([
     "filtr\\w*",
 ]);
 
-/** Accessory nouns that, right after the console word, still mean the console: "PS5 disk", "PS5 mechanika". */
+/** Nouns that signal an accessory even immediately after the console name; bare `disk` and `mechanika` are excluded. */
 const ACCESSORY_NOUNS_AFTER_CONSOLE = words([
     "blu-ray mechanik[au]",
     "ovladac\\w*",
@@ -316,7 +316,11 @@ const PS5_TIERS: readonly LadderTier<Ps5Class>[] = [
                 pattern: new RegExp(
                     `^${BEFORE_CONSOLE}\\b(?<q>${ACCESSORY_NOUNS}|mechanik\\w*)\\b${BEFORE_CONSOLE}\\bps5`
                 ),
-                unless: new RegExp(`\\b(?:konzol\\w*|console)\\b[\\s\\S]*\\b(?:${ACCESSORY_NOUNS})\\b`),
+                // The console named before the accessory ("Konzole PS5 Pro + 2 ovladače"), or joined to it as part of a
+                // bundle ("2 ovladače + konzole PS5 Pro"). "Ovladač pro konzoli PS5" stays an accessory.
+                unless: new RegExp(
+                    `\\b(?:konzol\\w*|console)\\b[\\s\\S]*\\b(?:${ACCESSORY_NOUNS})\\b|(?:[+&,]|\\b(?:a|s|plus)\\b)\\s*(?:herni\\s+)?(?:konzol\\w*|console)\\b`
+                ),
                 means: "accessory_or_game",
                 confidence: 0.9,
                 negatable: false,
@@ -394,9 +398,10 @@ const PS5_TIERS: readonly LadderTier<Ps5Class>[] = [
         rules: [
             {
                 id: "name.pro",
-                pattern: /\b(?<q>ps5[\s,/-]*pro)\b/,
-                // "Přešel jsem na PS5 Pro": the seller moved up to a Pro and sells the older console.
-                unless: /\b(?:presel|preshel|prechazim|upgradoval|upgrade|podarilo se mi (?:zakoupit|koupit|sehnat))(?:\s+(?:jsem|sem|se mi|si))*(?:\s+(?:na|novou|nove))?\s+ps5[\s,/-]*pro\b/,
+                // "Přešel jsem na PS5 Pro": the seller moved up to a Pro and sells the older console. Only that mention
+                // is skipped, so "Prodám PS5 Pro. Přešel jsem na PS5 Pro loni." still names the Pro it sells.
+                pattern:
+                    /(?<!\b(?:presel|preshel|prechazim|upgradoval|upgrade|podarilo se mi (?:zakoupit|koupit|sehnat))(?:\s+(?:jsem|sem|se mi|si))*(?:\s+(?:na|novou|nove))?\s+)\b(?<q>ps5[\s,/-]*pro)\b/,
                 means: "ps5_pro",
                 confidence: 0.9,
                 negatable: true,
@@ -477,11 +482,17 @@ const PS5_TIERS: readonly LadderTier<Ps5Class>[] = [
     },
 ];
 
-const DRIVE = "(?<!\\bbez )\\b(?:s mechanikou|mechanik\\w*|blu-ray|disc drive|disk drive)\\b";
+/** "bez mechaniky", "bez optické mechaniky": the title says the drive is missing. */
+const NO_DRIVE = "(?<!\\bbez (?:(?:optick\\w*|diskov\\w*|blu-ray|externi\\w*) )?)";
+const DRIVE = `${NO_DRIVE}\\b(?:s mechanikou|mechanik\\w*|blu-ray|disc drive|disk drive)\\b`;
 
 const PS5_FLAGS: readonly FlagRule[] = [
     { id: "digital", pattern: /\bdigi\w*/, fields: ["title"] },
-    { id: "disc", pattern: new RegExp(`${DRIVE}|\\bdis[ck](?: edition| verze)?\\b|\\bdiskov\\w*`), fields: ["title"] },
+    {
+        id: "disc",
+        pattern: new RegExp(`${DRIVE}|${NO_DRIVE}\\bdis[ck](?: edition| verze)?\\b|${NO_DRIVE}\\bdiskov\\w*`),
+        fields: ["title"],
+    },
     {
         id: "bundle",
         pattern:
@@ -515,7 +526,7 @@ const PS5_FLAGS: readonly FlagRule[] = [
 
 export const ps5Profile: ProductProfile<Ps5Class> = {
     id: "ps5",
-    version: 5,
+    version: 6,
     classes: PS5_CLASSES,
     targets: ["ps5_pro"],
     unknownClass: "ps5_unknown",

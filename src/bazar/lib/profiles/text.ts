@@ -54,6 +54,11 @@ function globalCopy(pattern: RegExp): RegExp {
 
 function applyRule(folded: FoldedText, rule: FoldRule): FoldedText {
     const regex = globalCopy(rule.pattern);
+    if (!regex.test(folded.text)) {
+        return folded;
+    }
+
+    regex.lastIndex = 0;
     let text = "";
     const starts: number[] = [];
     const ends: number[] = [];
@@ -78,8 +83,9 @@ function applyRule(folded: FoldedText, rule: FoldRule): FoldedText {
         const spanStart = folded.starts[from];
         const spanEnd = folded.ends[to - 1];
 
-        for (const char of replacement) {
-            text += char;
+        // One map entry per UTF-16 code unit: regex indices count code units, so an emoji takes two entries.
+        for (let i = 0; i < replacement.length; i++) {
+            text += replacement[i];
             starts.push(spanStart);
             ends.push(spanEnd);
         }
@@ -96,7 +102,10 @@ function applyRule(folded: FoldedText, rule: FoldRule): FoldedText {
     return { original: folded.original, text, starts, ends };
 }
 
-/** Lower case and no diacritics, one original character at a time, so every folded character keeps its source. */
+/**
+ * Lower case and no diacritics, one original code point at a time, so every folded character keeps its source. The
+ * maps hold one entry per UTF-16 code unit of the folded text, the unit regex indices count in.
+ */
 function baseFold(original: string): FoldedText {
     let text = "";
     const starts: number[] = [];
@@ -106,8 +115,8 @@ function baseFold(original: string): FoldedText {
     for (const char of original) {
         const folded = removeDiacritics(char.toLowerCase());
 
-        for (const out of folded) {
-            text += out;
+        for (let i = 0; i < folded.length; i++) {
+            text += folded[i];
             starts.push(offset);
             ends.push(offset + char.length);
         }

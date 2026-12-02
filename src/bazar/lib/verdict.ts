@@ -1,10 +1,12 @@
-import type { AnyProfile } from "@app/bazar/lib/engine/types";
+import { classifierInput } from "@app/bazar/lib/engine/classify";
+import type { AnyProfile, Classifier } from "@app/bazar/lib/engine/types";
 import { getClassification, getEffectiveClass } from "@app/bazar/lib/store/classifications";
 import { setCursor } from "@app/bazar/lib/store/cursors";
 import { immediate, type Sql } from "@app/bazar/lib/store/db";
 import { getEvent, insertEvent, maxEventIdOfRunsUpTo } from "@app/bazar/lib/store/events";
 import { getListingByKey } from "@app/bazar/lib/store/listings";
-import { runForOutOfRunEvent } from "@app/bazar/lib/store/runs";
+import { getRun, runForOutOfRunEvent } from "@app/bazar/lib/store/runs";
+import type { ListingRow } from "@app/bazar/lib/store/schema";
 import { insertVerdict } from "@app/bazar/lib/store/verdicts";
 
 export interface VerdictInputRow {
@@ -21,6 +23,14 @@ export type VerdictRefusal = "unknown_listing" | "unknown_class" | "not_classifi
 export type VerdictRowResult =
     | { key: string; status: "applied"; verdictId: number; from: string | null; to: string; reclassified: boolean }
     | { key: string; status: "refused"; reason: VerdictRefusal; expectedInputHash?: string };
+
+/**
+ * The inputHash of the listing's current text, from the same classifier the runs use: what a verdict must have been
+ * judged on.
+ */
+export function currentInputHash(input: { classify: Classifier; profile: AnyProfile; listing: ListingRow }): string {
+    return input.classify(input.profile, classifierInput(input.listing)).inputHash;
+}
 
 /** Narrows a verdicts file from unknown. Each bad row is reported by index; the good rows still apply. */
 export function parseVerdictRows(value: unknown): { rows: VerdictInputRow[]; errors: string[] } {
@@ -67,6 +77,8 @@ export function applyVerdicts(input: {
     sql: Sql;
     profileId: string;
     profile: AnyProfile;
+    /** The classifier the runs use; its inputHash of the current listing text is the one a row must match. */
+    classify: Classifier;
     author: string;
     rows: readonly VerdictInputRow[];
     now: Date;
@@ -103,12 +115,16 @@ export function applyVerdicts(input: {
                 continue;
             }
 
-            if (classification.input_hash !== row.inputHash) {
+            // Compared with the listing text itself, not the stored classification: a run that stopped between writing
+            // the text and classifying it leaves the classification with the old hash.
+            const currentHash = currentInputHash({ classify: input.classify, profile: input.profile, listing });
+
+            if (currentHash !== row.inputHash) {
                 results.push({
                     key: row.key,
                     status: "refused",
                     reason: "stale_input_hash",
-                    expectedInputHash: classification.input_hash,
+                    expectedInputHash: currentHash,
                 });
                 continue;
             }
@@ -170,6 +186,16 @@ export function ackCursor(
 
         lastEventId = input.eventId;
     } else if (input.runId !== undefined) {
+        const run = getRun(sql, input.runId);
+
+        if (!run) {
+            throw new Error(`run ${input.runId} does not exist`);
+        }
+
+        if (run.finished_at === null) {
+            throw new Error(`run ${input.runId} has not finished`);
+        }
+
         lastEventId = maxEventIdOfRunsUpTo(sql, input.runId);
     } else {
         throw new Error("cursor ack needs --event <id> or --run <id>");

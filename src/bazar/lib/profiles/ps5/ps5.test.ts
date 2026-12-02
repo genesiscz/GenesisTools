@@ -9,14 +9,15 @@ import type { Price } from "@app/bazar/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 
 /** Bump together with ps5Profile.version whenever fold, tiers or flags change. */
-const PINNED = { version: 5, fingerprint: "15928992edf732727bf9ecaa896f91a238d31db4c7e22983c0c895233a498a2f" };
+const PINNED = { version: 6, fingerprint: "ce3dd207dcf43954c88026207cf6499003e3840b58b3dd8711f4d139dc88eb75" };
 
 interface CorpusRow {
     source: string;
     title: string;
     price: Price;
     expected: Ps5Class;
-    likely?: Ps5Class;
+    /** Omitted: not checked. null: the row must have no likely class. */
+    likely?: Ps5Class | null;
     flags?: string[];
     description?: string;
     descriptionComplete?: boolean;
@@ -30,6 +31,10 @@ function isPs5Class(value: unknown): value is Ps5Class {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 const PRICE_KINDS: readonly string[] = ["exact", "agreement", "in_text", "offer", "free", "auction_bid", "unknown"];
@@ -65,8 +70,12 @@ function toRow(value: unknown, line: number): CorpusRow {
         throw new Error(`corpus line ${line} is not a row`);
     }
 
-    if (value.likely !== undefined && !isPs5Class(value.likely)) {
+    if (value.likely !== undefined && value.likely !== null && !isPs5Class(value.likely)) {
         throw new Error(`corpus line ${line} has an unknown likely class`);
+    }
+
+    if (value.flags !== undefined && !isStringArray(value.flags)) {
+        throw new Error(`corpus line ${line} has flags that are not an array of strings`);
     }
 
     return {
@@ -74,8 +83,8 @@ function toRow(value: unknown, line: number): CorpusRow {
         title: value.title,
         price: value.price,
         expected: value.expected,
-        likely: value.likely,
-        flags: Array.isArray(value.flags) ? value.flags.filter((flag) => typeof flag === "string") : undefined,
+        likely: value.likely === null || isPs5Class(value.likely) ? value.likely : undefined,
+        flags: isStringArray(value.flags) ? value.flags : undefined,
         description: typeof value.description === "string" ? value.description : undefined,
         descriptionComplete: value.descriptionComplete === true,
         attributes: isRecord(value.attributes) ? stringRecord(value.attributes) : undefined,
@@ -100,18 +109,29 @@ function inputOf(row: CorpusRow): ClassifierInput {
     };
 }
 
-function isTargetError(expected: Ps5Class, actual: Ps5Class): boolean {
-    if (actual === "ps5_pro") {
-        return expected !== "ps5_pro";
-    }
-
-    return expected === "ps5_pro" && actual !== "ps5_unknown";
+/** A listing with no attributes and no price; a description counts as complete unless the test says otherwise. */
+function textInput(input: { title: string; description?: string; descriptionComplete?: boolean }): ClassifierInput {
+    return {
+        title: input.title,
+        description: input.description ?? null,
+        descriptionComplete: input.descriptionComplete ?? input.description !== undefined,
+        attributes: {},
+        price: { kind: "agreement" },
+    };
 }
+
+/** A Pro that is missed (also as ps5_unknown) or a non-Pro labelled Pro. */
+function isTargetError(expected: Ps5Class, actual: Ps5Class): boolean {
+    return (expected === "ps5_pro") !== (actual === "ps5_pro");
+}
+
+/** The corpus size the baseline below was measured on: a lost or added row must update it on purpose. */
+const CORPUS_ROWS = 612;
 
 describe("ps5 profile corpus", () => {
     const corpus = loadCorpus();
 
-    it("labels every real title with zero target-class errors and above 95% agreement", () => {
+    it("labels every real title as the corpus expects, with zero target-class errors", () => {
         const mismatches: string[] = [];
         const targetErrors: string[] = [];
         const confusion = new Map<string, number>();
@@ -160,8 +180,9 @@ describe("ps5 profile corpus", () => {
             console.log(`mismatches:\n  ${mismatches.join("\n  ")}`);
         }
 
+        expect(corpus.length).toBe(CORPUS_ROWS);
         expect(targetErrors).toEqual([]);
-        expect(accuracy).toBeGreaterThan(0.95);
+        expect(mismatches).toEqual([]);
     });
 
     it("quotes only text that exists in the listing", () => {
@@ -212,5 +233,63 @@ describe("ps5 profile rules", () => {
         const same = classify(ps5Profile, { ...base, title: "ps5 pro" }).inputHash;
         expect(classify(ps5Profile, base).inputHash).toBe(same);
         expect(classify(ps5Profile, { ...base, title: "PS5 Pro 2TB" }).inputHash).not.toBe(same);
+    });
+
+    it("moves the input hash when an incomplete description changes and keeps attribute fields apart", () => {
+        const base = textInput({ title: "PS5", description: "verze slim", descriptionComplete: false });
+        const slim = classify(ps5Profile, base);
+        const pro = classify(ps5Profile, { ...base, description: "Prodám PS5 Pro" });
+        expect([slim.class, pro.class]).toEqual(["ps5_slim", "ps5_pro"]);
+        expect(pro.inputHash).not.toBe(slim.inputHash);
+        expect(classify(ps5Profile, { ...base, description: "VERZE  Slim" }).inputHash).toBe(slim.inputHash);
+        expect(classify(ps5Profile, { ...base, descriptionComplete: true }).inputHash).not.toBe(slim.inputHash);
+
+        const joined = classify(ps5Profile, { ...base, attributes: { a: "x\nb=y" } }).inputHash;
+        const apart = classify(ps5Profile, { ...base, attributes: { a: "x", b: "y" } }).inputHash;
+        expect(joined).not.toBe(apart);
+    });
+
+    it("ends a negation at the end of its sentence", () => {
+        const classOf = (description: string) => classify(ps5Profile, textInput({ title: "PS5", description })).class;
+        expect(classOf("Bez krabice. Prodám PS5 Pro.")).toBe("ps5_pro");
+        expect(classOf("Není to PS5 Pro.")).toBe("ps5_unknown");
+    });
+
+    it("skips only the Pro mention the seller upgraded to", () => {
+        const classOf = (description: string) => classify(ps5Profile, textInput({ title: "PS5", description })).class;
+        expect(classOf("Prodám PS5 Pro. Přešel jsem na PS5 Pro loni.")).toBe("ps5_pro");
+        expect(classOf("Prodám PS5, přešel jsem na PS5 Pro.")).toBe("ps5_unknown");
+    });
+
+    it("reads only the SKU map's own keys", () => {
+        const classOf = (sku: string) =>
+            classify(ps5Profile, { ...textInput({ title: "PS5" }), attributes: { sku } }).class;
+        expect(classOf("constructor")).toBe("ps5_unknown");
+        expect(classOf("sonps5pro")).toBe("ps5_pro");
+    });
+
+    it("quotes the original text after an emoji, also when a fold rule writes one", () => {
+        const folded = foldWithMap("🎮 PlayStation 5 PRO", ps5Profile.fold);
+        const start = folded.text.indexOf("ps5 pro");
+        expect(quoteSpan(folded, { start, end: start + "ps5 pro".length })).toBe("PlayStation 5 PRO");
+
+        const replaced = foldWithMap("x PS5", [{ pattern: /x/g, replace: "🎮" }]);
+        const at = replaced.text.indexOf("ps5");
+        expect(quoteSpan(replaced, { start: at, end: at + "ps5".length })).toBe("PS5");
+    });
+
+    it("reads a console bundle as the console, and an accessory for a Pro as an accessory", () => {
+        const classOf = (title: string) => classify(ps5Profile, textInput({ title })).class;
+        expect(classOf("2 ovladače + konzole PS5 Pro")).toBe("ps5_pro");
+        expect(classOf("Ovladač pro PS5 Pro")).toBe("accessory_or_game");
+        expect(classOf("Ovladač pro konzoli PS5 Pro")).toBe("accessory_or_game");
+    });
+
+    it("does not flag a drive the title says is missing", () => {
+        const flagsOf = (title: string) => classify(ps5Profile, textInput({ title })).flags;
+        expect(flagsOf("PS5 Pro bez optické mechaniky")).not.toContain("disc");
+        expect(flagsOf("PS5 Pro bez optické mechaniky")).not.toContain("drive_added");
+        expect(flagsOf("PS5 Pro bez diskové mechaniky")).not.toContain("disc");
+        expect(flagsOf("PS5 Pro s mechanikou")).toEqual(expect.arrayContaining(["disc", "drive_added"]));
     });
 });

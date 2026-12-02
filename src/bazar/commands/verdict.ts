@@ -1,10 +1,11 @@
-import { openWriter, resolveProfile, withRunLock } from "@app/bazar/commands/shared";
-import { getClassification } from "@app/bazar/lib/store/classifications";
+import { openWriter, parseList, resolveProfile, withRunLock } from "@app/bazar/commands/shared";
+import { classify } from "@app/bazar/lib/profiles/engine";
 import { deleteCursor } from "@app/bazar/lib/store/cursors";
 import { getListingByKey } from "@app/bazar/lib/store/listings";
 import {
     ackCursor,
     applyVerdicts,
+    currentInputHash,
     parseVerdictRows,
     type VerdictInputRow,
     type VerdictRowResult,
@@ -13,11 +14,21 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 
-function printResults(
-    results: readonly VerdictRowResult[],
-    json: boolean | undefined,
-    errors: readonly string[] = []
-): void {
+/** A whole non-negative number, or null: Number.parseInt would read "17x" as 17. */
+function parseId(value: string): number | null {
+    const id = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+    return Number.isSafeInteger(id) ? id : null;
+}
+
+function printResults({
+    results,
+    json,
+    errors = [],
+}: {
+    results: readonly VerdictRowResult[];
+    json: boolean | undefined;
+    errors?: readonly string[];
+}): void {
     const refused = results.filter((r) => r.status === "refused").length;
 
     if (json) {
@@ -69,6 +80,7 @@ export function registerVerdictCommands(program: Command): void {
                             sql: db.raw,
                             profileId: ctx.id,
                             profile: ctx.profile,
+                            classify,
                             author: opts.author,
                             rows: parsed.rows,
                             now: new Date(),
@@ -77,7 +89,7 @@ export function registerVerdictCommands(program: Command): void {
                         db.close();
                     }
                 });
-                printResults(results, opts.json, parsed.errors);
+                printResults({ results, json: opts.json, errors: parsed.errors });
             }
         );
 
@@ -115,21 +127,18 @@ export function registerVerdictCommands(program: Command): void {
 
                     try {
                         const listing = getListingByKey(db.raw, key);
-                        const current = listing ? getClassification(db.raw, listing.id, ctx.id) : null;
                         const row: VerdictInputRow = {
                             key,
-                            inputHash: current?.input_hash ?? "",
+                            inputHash: listing ? currentInputHash({ classify, profile: ctx.profile, listing }) : "",
                             class: opts.class,
-                            flags: opts.flags
-                                ?.split(",")
-                                .map((f) => f.trim())
-                                .filter(Boolean),
+                            flags: parseList(opts.flags),
                             note: opts.note,
                         };
                         return applyVerdicts({
                             sql: db.raw,
                             profileId: ctx.id,
                             profile: ctx.profile,
+                            classify,
                             author: opts.author,
                             rows: [row],
                             now: new Date(),
@@ -138,7 +147,7 @@ export function registerVerdictCommands(program: Command): void {
                         db.close();
                     }
                 });
-                printResults(results, opts.json);
+                printResults({ results, json: opts.json });
             }
         );
 
@@ -158,14 +167,25 @@ export function registerVerdictCommands(program: Command): void {
                 return;
             }
 
+            const eventId = opts.event === undefined ? undefined : parseId(opts.event);
+            const runId = opts.run === undefined ? undefined : parseId(opts.run);
+
+            if (eventId === null || runId === null) {
+                out.log.error(
+                    `${eventId === null ? "--event" : "--run"} takes a whole event or run id, got "${opts.event ?? opts.run}".`
+                );
+                process.exitCode = 1;
+                return;
+            }
+
             const result = await withRunLock(async () => {
                 const db = openWriter(opts.db);
 
                 try {
                     return ackCursor(db.raw, {
                         name,
-                        eventId: opts.event === undefined ? undefined : Number.parseInt(opts.event, 10),
-                        runId: opts.run === undefined ? undefined : Number.parseInt(opts.run, 10),
+                        eventId,
+                        runId,
                         now: new Date(),
                     });
                 } finally {

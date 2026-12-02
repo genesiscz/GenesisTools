@@ -94,13 +94,43 @@ function tester(pattern: RegExp): RegExp {
     return new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ""));
 }
 
+function isWordChar(char: string): boolean {
+    return /[a-z0-9]/.test(char);
+}
+
+/** A sentence or clause ends at index: ".", "!", "?" or ";" not followed by a letter or digit (so "1.5" is one word). */
+function endsClause(text: string, index: number): boolean {
+    return /[.!?;]/.test(text[index]) && !isWordChar(text[index + 1] ?? "");
+}
+
+/** Reads back from the hit at most NEGATION_WINDOW words, and never past the end of the previous sentence. */
 function isNegated(text: string, start: number): boolean {
-    const before = text
-        .slice(0, start)
-        .split(/[^a-z0-9]+/)
-        .filter(Boolean)
-        .slice(-NEGATION_WINDOW);
-    return before.some((word) => NEGATION_WORDS.includes(word));
+    let index = start - 1;
+
+    for (let words = 0; words < NEGATION_WINDOW; words++) {
+        while (index >= 0 && !isWordChar(text[index])) {
+            if (endsClause(text, index)) {
+                return false;
+            }
+
+            index--;
+        }
+
+        if (index < 0) {
+            return false;
+        }
+
+        const end = index + 1;
+        while (index >= 0 && isWordChar(text[index])) {
+            index--;
+        }
+
+        if (NEGATION_WORDS.includes(text.slice(index + 1, end))) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 interface RuleMatch {
@@ -143,6 +173,17 @@ interface TierScan<C extends string> {
     rows: ExplainRow<C>[];
 }
 
+/** The class a SKU names: only the profile's own keys (upper case first), never an inherited Object member. */
+function skuClass<C extends string>(skuMap: ProductProfile<C>["skuMap"], value: string): C | undefined {
+    for (const key of [value.toUpperCase(), value]) {
+        if (Object.hasOwn(skuMap, key)) {
+            return skuMap[key];
+        }
+    }
+
+    return undefined;
+}
+
 function skuHits<C extends string>(profile: ProductProfile<C>, tier: LadderTier<C>, input: ClassifierInput): Hit<C>[] {
     const hits: Hit<C>[] = [];
 
@@ -152,7 +193,7 @@ function skuHits<C extends string>(profile: ProductProfile<C>, tier: LadderTier<
             continue;
         }
 
-        const means = profile.skuMap[value.trim().toUpperCase()] ?? profile.skuMap[value.trim()];
+        const means = skuClass(profile.skuMap, value.trim());
         if (!means) {
             continue;
         }
@@ -402,16 +443,19 @@ function foldedAttributes(
     return foldWithMap(values.join(" | "), rules);
 }
 
-/** sha256 of the folded title, the complete description and the sorted attributes. */
+/**
+ * sha256 of a JSON array: the folded title, the folded description with its completeness (a snippet can raise the
+ * class too) and the sorted attribute pairs. JSON keeps every field apart, whatever characters a value holds.
+ */
 export function classifierInputHash<C extends string>(profile: ProductProfile<C>, input: ClassifierInput): string {
     const title = foldWithMap(input.title, profile.fold).text;
-    const description =
-        input.descriptionComplete && input.description ? foldWithMap(input.description, profile.fold).text : "";
+    const description = input.description ? foldWithMap(input.description, profile.fold).text : null;
+    const descriptionComplete = description !== null && input.descriptionComplete;
     const attributes = Object.keys(input.attributes)
         .sort()
-        .map((key) => `${key}=${input.attributes[key]}`)
-        .join("\n");
-    return createHash("sha256").update(`${title}\n${description}\n${attributes}`).digest("hex");
+        .map((key) => [key, input.attributes[key]]);
+    const encoded = SafeJSON.stringify([title, description, descriptionComplete, attributes], { strict: true });
+    return createHash("sha256").update(encoded).digest("hex");
 }
 
 function serializeRegex(pattern: RegExp | undefined): string | null {
@@ -419,7 +463,7 @@ function serializeRegex(pattern: RegExp | undefined): string | null {
 }
 
 /**
- * The hash of everything that decides a class: fold rules, tiers and flags. A test pins it together with
+ * The hash of everything that decides a class: fold rules, tiers, flags and the SKU map. A test pins it together with
  * profile.version, so a rule change without a version bump fails.
  */
 export function ladderFingerprint<C extends string>(profile: ProductProfile<C>): string {
@@ -439,6 +483,9 @@ export function ladderFingerprint<C extends string>(profile: ProductProfile<C>):
             ]),
         })),
         flags: profile.flags.map((flag) => [flag.id, serializeRegex(flag.pattern), flag.fields]),
+        sku: Object.keys(profile.skuMap)
+            .sort()
+            .map((key) => [key, profile.skuMap[key]]),
     };
     return createHash("sha256")
         .update(SafeJSON.stringify(shape, { strict: true }))
