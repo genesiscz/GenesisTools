@@ -83,7 +83,7 @@ final class RecordingBarViewTests: XCTestCase {
     private final class Engine: RecordingEngineAdapter {
         let stream = AsyncStream<RecordingEngineEvent>.makeStream()
         let nextTakeID = "fixture-take"
-        let capabilities = RecordingCapabilities(targets: Set(RecordingTargetKind.allCases), liveTargetSwitch: true,
+        var capabilities = RecordingCapabilities(targets: Set(RecordingTargetKind.allCases), liveTargetSwitch: true,
                                                 liveMicrophoneMute: true, liveMicrophoneDevice: true,
                                                 liveSystemAudioMute: true, liveFrameRate: true,
                                                 liveCamera: false, reasonUnavailable: ["camera": "The camera starts with the recording."])
@@ -116,16 +116,17 @@ final class RecordingBarViewTests: XCTestCase {
     }
 
     private let firstRow = ["target", "microphone", "systemAudio", "camera", "frameRate", "expand", "hide"]
-    private let phaseControls = ["record", "countdown", "cancel", "starting", "clock", "pause", "resume", "stop",
-                                 "finishing", "use", "finder", "newRecording", "failed"]
+    private let phaseControls = ["record", "countdown", "cancel", "starting", "clock", "pause", "resume", "restart",
+                                 "discard", "stop", "finishing", "use", "finder", "newRecording", "failed"]
     private let expandedControls = ["quality", "stillFrameRate", "threshold", "placement"]
     /// While a take runs the drawer holds what applies to it; the setup-only choices wait for the next recording.
     private let liveExpandedControls = ["stillFrameRate", "threshold", "placement"]
 
     private func fixture(countdown: Int? = nil, expanded: Bool = false, look: String? = nil,
-                         changeThreshold: Bool = false) throws -> Fixture {
+                         changeThreshold: Bool = false, liveRestart: Bool = true) throws -> Fixture {
         _ = NSApplication.shared
         let engine = Engine()
+        engine.capabilities.liveRestart = liveRestart
         let setup = RecordingSetup(target: .display(index: 0, name: "Studio"), countdownSeconds: countdown)
         let name = "test.recording.bar.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -210,7 +211,7 @@ final class RecordingBarViewTests: XCTestCase {
         try await assertBar(f, shows: ["record"])
         try await snapshot(f, "setup-glass")
         await firstFrame(f)
-        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"])
         try await snapshot(f, "recording-glass")
     }
 
@@ -231,8 +232,22 @@ final class RecordingBarViewTests: XCTestCase {
     func testRecordingKeepsTheFirstRowAndOffersPauseAndStop() async throws {
         let f = try fixture()
         await firstFrame(f)
-        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"])
         try await snapshot(f, "recording")
+    }
+
+    func testRestartIsDimmedWhenTheRecorderCannotRestartAndDiscardStaysUsable() async throws {
+        let live = try fixture()
+        await firstFrame(live)
+        try await assertBar(live, shows: ["clock", "pause", "restart", "discard", "stop"])
+        XCTAssertEqual(live.host.controls["recording.bar.restart"]?.isEnabled, true)
+        XCTAssertEqual(live.host.controls["recording.bar.discard"]?.isEnabled, true)
+
+        let fixed = try fixture(liveRestart: false)
+        await firstFrame(fixed)
+        try await assertBar(fixed, shows: ["clock", "pause", "restart", "discard", "stop"])
+        XCTAssertEqual(fixed.host.controls["recording.bar.restart"]?.isEnabled, false, "a recorder without Restart dims it")
+        XCTAssertEqual(fixed.host.controls["recording.bar.discard"]?.isEnabled, true)
     }
 
     func testPausedKeepsTheFirstRowAndOffersResumeAndStop() async throws {
@@ -240,7 +255,7 @@ final class RecordingBarViewTests: XCTestCase {
         await firstFrame(f)
         f.model.pause()
         await f.model.pendingCommand?.value
-        try await assertBar(f, shows: ["clock", "resume", "stop"])
+        try await assertBar(f, shows: ["clock", "resume", "restart", "discard", "stop"])
         try await snapshot(f, "paused")
     }
 
@@ -291,7 +306,7 @@ final class RecordingBarViewTests: XCTestCase {
     func testUnavailableCameraExposesTheEngineReasonAndIsDisabled() async throws {
         let f = try fixture()
         await firstFrame(f)
-        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"])
         let camera = try XCTUnwrap(f.host.controls["recording.bar.camera"])
         XCTAssertFalse(camera.isEnabled)
         XCTAssertEqual(camera.label, "Camera")
@@ -325,7 +340,7 @@ final class RecordingBarViewTests: XCTestCase {
     func testOptionsOpenTheDrawerWhileRecordingAndGrowTheSameWindow() async throws {
         let f = try fixture()
         await firstFrame(f)
-        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"])
         let height = f.panel.window.frame.height
         let growth = expectation(description: "The drawer fits inside the panel")
         let resize = NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: f.panel.window)
@@ -334,7 +349,7 @@ final class RecordingBarViewTests: XCTestCase {
         try await f.host.press("expand")
         await fulfillment(of: [growth], timeout: 3)
         XCTAssertTrue(f.model.expanded)
-        try await assertBar(f, shows: ["clock", "pause", "stop"] + liveExpandedControls)
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"] + liveExpandedControls)
         XCTAssertNil(f.host.controls["recording.bar.quality"], "a choice for the next recording waits for its setup")
         try await snapshot(f, "recording-expanded")
         let collapsed = expectation(description: "Original panel height restored")
@@ -344,7 +359,7 @@ final class RecordingBarViewTests: XCTestCase {
         try await f.host.press("expand")
         await fulfillment(of: [collapsed], timeout: 3)
         XCTAssertFalse(f.model.expanded)
-        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"])
     }
 
     /// A bar window shorter than its content (a reserve that fell short of the drawer, or content that grew a turn
@@ -386,7 +401,7 @@ final class RecordingBarViewTests: XCTestCase {
         let f = try fixture()
         f.panel.motion.decideGrowth = { .up }
         await firstFrame(f)
-        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"])
         f.model.expanded = true
         try await f.host.wait(for: liveExpandedControls)
         let deadline = ContinuousClock.now + .seconds(3)
@@ -422,7 +437,7 @@ final class RecordingBarViewTests: XCTestCase {
         let f = try fixture()
         f.panel.motion.decideGrowth = { .down }
         await firstFrame(f)
-        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"])
         let window = f.panel.window
         func rowOnScreen() throws -> CGFloat {
             window.contentView?.layoutSubtreeIfNeeded()
@@ -457,7 +472,7 @@ final class RecordingBarViewTests: XCTestCase {
     func testExpansionKeepsTheFirstRowStillAndResizesTheWindowOncePerChange() async throws {
         let f = try fixture()
         await firstFrame(f)
-        try await assertBar(f, shows: ["clock", "pause", "stop"])
+        try await assertBar(f, shows: ["clock", "pause", "restart", "discard", "stop"])
         // Drawn (an alpha-0 window skips the animation) but still below the desktop, so never on screen.
         f.panel.window.alphaValue = 0.01
         let window = f.panel.window
