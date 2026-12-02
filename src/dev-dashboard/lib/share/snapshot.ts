@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { join, posix, sep } from "node:path";
 import type { PublishedNote } from "@app/dev-dashboard/config";
 import {
     codeLanguageFor,
@@ -214,6 +215,39 @@ export async function writeShareSnapshot(options: {
     log.debug({ slug: note.slug, assets: written.size, missing: missing.size }, "share snapshot written");
 
     return manifest;
+}
+
+/**
+ * The fingerprint of a snapshot folder `writeShareSnapshot` built: every file's bytes (the note text and each
+ * asset's served body), and the manifest without the time of the build (`snapshotAt`) and of the note file
+ * (`sourceModifiedAt`). A changed picture or transcluded note changes it although the note file did not change; a note
+ * file that was only touched keeps it.
+ */
+export async function shareSnapshotFingerprint(dir: string): Promise<string> {
+    const names = (await readdir(dir, { recursive: true })).map((name) => name.split(sep).join("/")).sort();
+    const hash = createHash("sha256");
+
+    for (const name of names) {
+        const path = join(dir, name);
+
+        if (!(await stat(path)).isFile()) {
+            continue;
+        }
+
+        let body: Uint8Array = await readFile(path);
+
+        if (name === SNAPSHOT_MANIFEST) {
+            const manifest = ShareSnapshotManifestSchema.parse(
+                SafeJSON.parse(Buffer.from(body).toString("utf8"), { strict: true })
+            );
+            const { snapshotAt: _snapshotAt, sourceModifiedAt: _sourceModifiedAt, ...stable } = manifest;
+            body = Buffer.from(SafeJSON.stringify(stable), "utf8");
+        }
+
+        hash.update(`${name}\0${createHash("sha256").update(body).digest("hex")}\n`);
+    }
+
+    return hash.digest("hex");
 }
 
 /** Parse a manifest, or null when it is missing or not a manifest this version reads. */
