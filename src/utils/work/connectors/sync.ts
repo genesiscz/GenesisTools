@@ -820,26 +820,17 @@ export interface SyncOptions {
     all?: boolean;
 }
 
-function pairedItems(db: Database): ItemId[] {
+/**
+ * One page of the items a pass retries: every paired item with --all, else the held ones and the failed ones old
+ * enough to try again. Keyed by item id, so a pass walks all of them in pages, as `previewSync` does.
+ */
+function retryPage(db: Database, input: { after: string; all: boolean; retryBefore: string }): ItemId[] {
     return db
-        .query<{ item: ItemId }, []>("SELECT DISTINCT item FROM pairings")
-        .all()
-        .map(({ item }) => item);
-}
-
-function heldItems(db: Database): ItemId[] {
-    return db
-        .query<{ item: ItemId }, [number]>("SELECT DISTINCT item FROM pairings WHERE state = 'held' LIMIT ?")
-        .all(BATCH)
-        .map(({ item }) => item);
-}
-
-function failedBefore(db: Database, retryBefore: string): ItemId[] {
-    return db
-        .query<{ item: ItemId }, [string, number]>(
-            "SELECT DISTINCT item FROM pairings WHERE state = 'failed' AND updated_ts <= ? ORDER BY updated_ts LIMIT ?"
+        .query<{ item: ItemId }, [string, number, string, number]>(
+            `SELECT DISTINCT item FROM pairings WHERE item > ? AND
+             (? = 1 OR state = 'held' OR (state = 'failed' AND updated_ts <= ?)) ORDER BY item LIMIT ?`
         )
-        .all(retryBefore, BATCH)
+        .all(input.after, input.all ? 1 : 0, input.retryBefore, BATCH)
         .map(({ item }) => item);
 }
 
@@ -906,10 +897,56 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
     try {
         let cursor = (db.query("SELECT seq FROM cursors WHERE consumer = ?").get(CURSOR) as { seq: number }).seq;
         const retryBefore = new Date(Date.parse(now) - RETRY_AFTER_MS).toISOString();
-        let retryFailed = true;
+        // The retries first, in pages: every held item (and with --all every paired one) gets its turn, and no pass
+        // holds more than one page of items. An item pushed here carries its newest state, so the journal pages
+        // below skip it.
+        const retried = new Set<ItemId>();
+        let after = "";
+
+        for (;;) {
+            const page = retryPage(db, { after, all: options.all === true, retryBefore });
+
+            if (page.length === 0) {
+                break;
+            }
+
+            const pageTouched = new Set(
+                page.filter((id) =>
+                    db
+                        .query(
+                            "SELECT 1 FROM changes WHERE item = ? AND seq > ? AND json_extract(origin, '$.via') <> 'connector' LIMIT 1"
+                        )
+                        .get(id, cursor)
+                )
+            );
+            await pushItems({
+                deps,
+                items: page.map((id) => selectItem(db, id)).filter((item) => item !== null),
+                mode: {
+                    kind: "sync",
+                    cursor,
+                    lease,
+                    touched: pageTouched,
+                    retryBefore,
+                    preview: false,
+                    all: options.all,
+                },
+                report,
+            });
+
+            for (const id of page) {
+                retried.add(id);
+            }
+
+            if (!renewLease(db, lease, deps.now())) {
+                return { ...report, cursor, skipped: "lease" };
+            }
+
+            after = page.at(-1) ?? after;
+        }
+
         for (;;) {
             const changes = selectChangesAfter(db, cursor, BATCH);
-            const forced = retryFailed && options.all === true ? pairedItems(db) : [];
             const touched = new Set<ItemId>();
 
             for (const change of changes) {
@@ -919,10 +956,8 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
                 }
             }
 
-            const retries = retryFailed ? [...failedBefore(db, retryBefore), ...heldItems(db)] : [];
-            retryFailed = false;
-            const ids = new Set([...forced, ...touched, ...retries]);
-            const items = [...ids].map((id) => selectItem(db, id)).filter((item) => item !== null);
+            const ids = [...touched].filter((id) => !retried.has(id));
+            const items = ids.map((id) => selectItem(db, id)).filter((item) => item !== null);
             await pushItems({
                 deps,
                 items,
