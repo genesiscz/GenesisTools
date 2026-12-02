@@ -7,6 +7,12 @@ import { argvWithChildDeadline as wrapArgvWithChildDeadline } from "@genesiscz/u
 import { profiler } from "@genesiscz/utils/profile";
 import { buildTerminalSpawnEnv, stripTestSandboxEnv } from "@genesiscz/utils/terminal/locale";
 import { resolveTmuxBin } from "@genesiscz/utils/tmux/bin";
+import {
+    createSocketHealer,
+    defaultTmuxSocketPath,
+    realSocketDeps,
+    type SocketHeal,
+} from "@genesiscz/utils/tmux/socket-heal";
 import type { TmuxSessionInfo } from "@genesiscz/utils/tmux/types";
 
 export interface TmuxSpawnResult {
@@ -380,6 +386,49 @@ export async function listTmuxSessionActivePanes(): Promise<Map<string, TmuxActi
     return inflightActivePanes;
 }
 
+/** Asks the default tmux server for its pid: the cheapest question that needs a running server. */
+async function probeDefaultTmuxServer(): Promise<"reachable" | "absent" | "unknown"> {
+    let tmuxBin: string;
+
+    try {
+        tmuxBin = resolveTmuxBin();
+    } catch {
+        return "unknown";
+    }
+
+    const result = await runTmux([tmuxBin, "display-message", "-p", "#{pid}"]);
+
+    if (result.exitCode === 0) {
+        return "reachable";
+    }
+
+    return result.exitCode !== null && TMUX_ABSENT.test(result.stderr?.trim() ?? "") ? "absent" : "unknown";
+}
+
+let socketHealer: (() => Promise<SocketHeal>) | undefined;
+
+/**
+ * Brings the default tmux socket back when its server is alive but the socket is gone or stale. The dashboard's
+ * terminals read "no sessions" in that state, and a `new-session` client would start a second server on the path.
+ * See {@link createSocketHealer} for what it signals and when it stays out.
+ */
+export function healDefaultTmuxSocket(): Promise<SocketHeal> {
+    if (!socketHealer) {
+        const base = realSocketDeps();
+        const defaultSocket = defaultTmuxSocketPath({ tmpdir: base.tmpdir, uid: base.uid });
+        socketHealer = createSocketHealer({
+            ...base,
+            probe: probeDefaultTmuxServer,
+            isDefaultServerCommand: (command) => {
+                const socket = tmuxSocketFromCommand(command);
+                return socket === undefined || (socket.flag === "-S" && socket.value === defaultSocket);
+            },
+        });
+    }
+
+    return socketHealer();
+}
+
 async function listTmuxSessionActivePanesUncoalesced(): Promise<Map<string, TmuxActivePaneInfo>> {
     let tmuxBin: string;
 
@@ -389,12 +438,22 @@ async function listTmuxSessionActivePanesUncoalesced(): Promise<Map<string, Tmux
         return new Map();
     }
 
-    const result = await runTmux([
+    const listArgv = [
         tmuxBin,
         "list-sessions",
         "-F",
         formatWithRecordSeparator(["#{session_name}", "#{pane_current_command}", "#{pane_title}"]),
-    ]);
+    ];
+    let result = await runTmux(listArgv);
+
+    if (
+        result.exitCode !== null &&
+        result.exitCode !== 0 &&
+        TMUX_ABSENT.test(result.stderr?.trim() ?? "") &&
+        (await healDefaultTmuxSocket()).kind === "restored"
+    ) {
+        result = await runTmux(listArgv);
+    }
 
     if (result.exitCode !== 0) {
         return new Map();
