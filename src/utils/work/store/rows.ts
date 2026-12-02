@@ -183,6 +183,18 @@ export function selectChanges(db: Database, item: string, limit = 500): Change[]
         .reverse();
 }
 
+/** The newest "moved to done" change of one item that a real actor made (not the legacy import), in one indexed read. */
+export function selectLatestFinish(db: Database, item: string): Change | null {
+    const row = db
+        .query<ChangeRow, [string]>(
+            `SELECT ${CHANGE_COLUMNS} FROM changes WHERE item = ? AND kind = 'moved'
+             AND json_extract(payload, '$.to') = 'done' AND json_extract(actor, '$.kind') <> 'legacy'
+             ORDER BY seq DESC LIMIT 1`
+        )
+        .get(item);
+    return row ? rowToChange(row) : null;
+}
+
 export function selectChangesAfter(db: Database, seq: number, limit: number): Change[] {
     return db
         .query<ChangeRow, [number, number]>(`SELECT ${CHANGE_COLUMNS} FROM changes WHERE seq > ? ORDER BY seq LIMIT ?`)
