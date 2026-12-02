@@ -9121,6 +9121,26 @@ describe("meetings join: one clock for two recordings", () => {
             expect({ moved: repaired.moved, unplaced: repaired.unplaced }).toEqual({ moved: 2, unplaced: 1 });
         });
 
+        test("an address that fits its line both ways stays and is counted as ambiguous", () => {
+            const spanning = [
+                ...joinedTranscript(parts[0]!, lines(["Alice Example", "Bob Example", "Alice Example"])),
+                ...joinedTranscript(
+                    parts[1]!,
+                    lines(["Alice Example", "Bob Example", "Alice Example", "Alice Example"])
+                ),
+            ];
+            // A range over the later recording's 600 to 630: its own line 3 and the joined line 6 are both Alice's.
+            const wide = { ...range("i1", "Alice Example", 600, 3), toSec: 630 };
+            const repaired = joinedLineAddresses({ join, items: [wide] }, spanning);
+
+            expect(repaired.items[0]?.evidence?.transcriptLine).toBe(3);
+            expect({ moved: repaired.moved, unplaced: repaired.unplaced, ambiguous: repaired.ambiguous }).toEqual({
+                moved: 0,
+                unplaced: 0,
+                ambiguous: 1,
+            });
+        });
+
         test("a repair moves the journal's addresses the same way: item snapshots, findings and assigned lines", () => {
             const snapshot = (status: string, transcriptLine: number) => ({
                 id: "i2",

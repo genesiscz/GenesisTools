@@ -404,13 +404,13 @@ async function joinRepairCommand(ref: string, opts: { dryRun?: boolean; json?: b
 
     if (result.lines) {
         ui.ok(
-            `${result.dryRun ? "Would move" : "Moved"} ${result.lines.moved} line addresses of the later recordings onto the joined transcript's lines${result.lines.unplaced ? `; ${result.lines.unplaced} name no line of their item and stay` : ""}.`
+            `${result.dryRun ? "Would move" : "Moved"} ${result.lines.moved} line addresses of the later recordings onto the joined transcript's lines${result.lines.unplaced ? `; ${result.lines.unplaced} name no line of their item and stay` : ""}${result.lines.ambiguous ? `; ${result.lines.ambiguous} fit two lines of their item and stay` : ""}.`
         );
     }
 
     if (result.journal) {
         ui.ok(
-            `${result.dryRun ? "Would move" : "Moved"} ${result.journal.moved} line addresses of the later recordings in the decision journal (the items an Undo puts back, the findings an add saved)${result.journal.unplaced ? `; ${result.journal.unplaced} name no line of their item and stay` : ""}.`
+            `${result.dryRun ? "Would move" : "Moved"} ${result.journal.moved} line addresses of the later recordings in the decision journal (the items an Undo puts back, the findings an add saved)${result.journal.unplaced ? `; ${result.journal.unplaced} name no line of their item and stay` : ""}${result.journal.ambiguous ? `; ${result.journal.ambiguous} fit two lines of their item and stay` : ""}.`
         );
     }
 

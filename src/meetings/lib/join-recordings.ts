@@ -1037,12 +1037,12 @@ export interface JoinRepairResult {
      * The later recordings' line addresses (an item's `transcriptLine`) that a join before 2026-11-25 left on their own
      * recording's lines, moved onto the joined transcript's; `unplaced` name no line of their item either way and stay.
      */
-    lines?: { moved: number; unplaced: number };
+    lines?: { moved: number; unplaced: number; ambiguous: number };
     /**
      * The same for the decision journal (`decisions.ndjson`): the line addresses of the item snapshots an Undo puts
      * back, of the findings an `add` saved and of the lines an `assign` named.
      */
-    journal?: { moved: number; unplaced: number };
+    journal?: { moved: number; unplaced: number; ambiguous: number };
     /**
      * The ranges a naming pass set aside for `speaker-eligibility` between the join and the address repair, when their
      * stale address named another line (`staleRetirements`), judged again by a pass planned on their own line:
@@ -1136,7 +1136,11 @@ export async function repairJoin(request: JoinRepairRequest): Promise<JoinRepair
         reads
             ? joinedMeeting(record, joinParts(record), reads.meetings).transcript
             : (await OpenedMeeting.of(store, record).meeting()).transcript;
-    const linesOf = (plan: JoinedLines | JoinedJournal) => ({ moved: plan.moved, unplaced: plan.unplaced });
+    const linesOf = (plan: JoinedLines | JoinedJournal) => ({
+        moved: plan.moved,
+        unplaced: plan.unplaced,
+        ambiguous: plan.ambiguous,
+    });
     // An Undo puts back the item a journal entry saved, with its line address: a record repaired before the journal
     // moved too keeps the old addresses there, so the journal is checked on every repair, line by line.
     const journalPath = (record: MeetingRecord) => join(store.folder(record.id), JOURNAL_FILE);
@@ -1147,7 +1151,7 @@ export async function repairJoin(request: JoinRepairRequest): Promise<JoinRepair
         const entries = readNdjson(journalPath(record));
         return hasLaterJournalAddresses(record, entries)
             ? joinedJournalAddresses(record, await transcript(), entries)
-            : { entries, moved: 0, unplaced: 0 };
+            : { entries, moved: 0, unplaced: 0, ambiguous: 0 };
     };
     // What a repair starts from: the recordings read when the record keeps no copy yet, the joined transcript (loaded
     // once, and only when the items' or the journal's addresses need the check) and the journal checked against it.
@@ -1325,7 +1329,7 @@ export async function repairJoin(request: JoinRepairRequest): Promise<JoinRepair
                     record.id,
                     {
                         command: "join",
-                        change: `repair: ${lines.moved} ${LINE_ADDRESS_REPAIR} (${lines.unplaced} name no line and stay); backup ${backup}`,
+                        change: `repair: ${lines.moved} ${LINE_ADDRESS_REPAIR} (${lines.unplaced} name no line and stay, ${lines.ambiguous} fit two lines and stay); backup ${backup}`,
                     },
                     (next) => {
                         const moved = joinedLineAddresses(next, joined);

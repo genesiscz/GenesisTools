@@ -234,6 +234,8 @@ export interface JoinedLines {
     moved: number;
     /** Addresses whose line was found neither way; they stay as they were. */
     unplaced: number;
+    /** Addresses that name a line of their item both ways (an item that spans lines); they stay as they were. */
+    ambiguous: number;
 }
 
 /** The line an address names: its item's seconds and, for a speaker range or a label item, its label. */
@@ -248,7 +250,7 @@ type PlaceLine = (line: number, site: LineSite) => number;
 /**
  * The check every line address of a record joined before addresses moved with the join goes through: an address that
  * names a line of its item's recording, label and seconds stays; one whose line is `firstLine` lines on moves; one
- * that fits neither stays and is counted as unplaced.
+ * that fits neither stays and is counted as unplaced; one that fits both stays and is counted as ambiguous.
  */
 function linePlacer(record: Pick<MeetingRecord, "join">, transcript: readonly TranscriptEntry[]) {
     let before = 0;
@@ -257,7 +259,7 @@ function linePlacer(record: Pick<MeetingRecord, "join">, transcript: readonly Tr
         before += transcript.filter((entry) => entry.sourceMeetingId === part.sourceMeetingId).length;
         return { ...part, firstLine };
     });
-    const counts = { moved: 0, unplaced: 0 };
+    const counts = { moved: 0, unplaced: 0, ambiguous: 0 };
     const place: PlaceLine = (line, at) => {
         const found = joinPartAt(record, at.fromSec);
         const part = found ? parts[found.index] : undefined;
@@ -278,6 +280,11 @@ function linePlacer(record: Pick<MeetingRecord, "join">, transcript: readonly Tr
         };
 
         if (names(line)) {
+            // The moved line fits too: which one the address meant cannot be told, so it stays and is counted.
+            if (names(line + part.firstLine)) {
+                counts.ambiguous++;
+            }
+
             return line;
         }
 
@@ -367,6 +374,7 @@ export interface JoinedJournal {
     entries: unknown[];
     moved: number;
     unplaced: number;
+    ambiguous: number;
 }
 
 /** Each line address of the journal entries placed by `place`; every other value stays as the entry wrote it. */
