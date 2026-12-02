@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
 import { atomicWriteFileStreamed } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { claudeCodePatches } from "../../../lib/patches";
 import { applyPatches, inspectPatch } from "../../../lib/patches/apply";
 import type { AstPatchMatch, ClaudeCodePatch } from "../../../lib/patches/define-patch";
-import { type BunModule, extractBunModules, replaceBunModule } from "./bun-binary";
+import { assertBunModulesReplaceable, type BunModule, extractBunModules, replaceBunModule } from "./bun-binary";
 
 export function readClaudeModules(binary: Buffer, path: string): BunModule[] {
     try {
@@ -254,9 +255,12 @@ export async function backupManagedTarget(target: ManagedPatchTarget): Promise<"
 }
 
 export function assertManagedReplacement(target: ManagedPatchTarget): void {
-    for (const module of target.originalModules.filter((entry) => entry.loader === 1)) {
-        replaceBunModule(Buffer.from(target.original), module.name, module.contents);
-    }
+    assertBunModulesReplaceable(
+        target.original,
+        target.originalModules
+            .filter((entry) => entry.loader === 1)
+            .map((module) => ({ name: module.name, length: module.contents.length }))
+    );
 }
 
 export async function applyManagedPlan(
@@ -286,10 +290,10 @@ export async function applyManagedPlan(
             await chmod(temporary, mode);
 
             if (modules.size) {
-                runCodesign(["--force", "--sign", "-", temporary]);
+                await runCodesign(["--force", "--sign", "-", temporary]);
             }
 
-            runCodesign(["--verify", temporary]);
+            await runCodesign(["--verify", temporary]);
             const nextHash = digest(await readBinary(temporary));
             // Either hash remains valid if interrupted between the receipt write and rename.
             const receipt = `${target.originalHash}\n${target.currentHash}\n${nextHash}\n`;
@@ -302,10 +306,18 @@ export async function applyManagedPlan(
     });
 }
 
-function runCodesign(args: string[]): void {
-    const result = Bun.spawnSync(["/usr/bin/codesign", ...args]);
+/** How long one codesign run may take: it runs while the target's patch lock is held. */
+const CODESIGN_TIMEOUT_MS = 120_000;
 
-    if (result.exitCode !== 0) {
-        throw new Error(`codesign failed: ${result.stderr.toString().trim()}`);
+/** Runs codesign with a deadline; a failure or a timeout throws, so the caller never publishes the temporary file. */
+export async function runCodesign(args: string[]): Promise<void> {
+    const result = await boundedCommand({ command: ["/usr/bin/codesign", ...args], timeoutMs: CODESIGN_TIMEOUT_MS });
+
+    if (result.status === null) {
+        throw new Error(`codesign ${args.join(" ")} did not finish within ${CODESIGN_TIMEOUT_MS / 1000} s`);
+    }
+
+    if (result.status !== 0) {
+        throw new Error(`codesign failed: ${result.stderr.trim()}`);
     }
 }

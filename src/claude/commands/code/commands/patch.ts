@@ -20,6 +20,7 @@ import {
     planManagedPatches,
     readClaudeModules,
     readManagedTarget,
+    runCodesign,
 } from "../lib/managed-patches";
 import { renderPatchPreview, renderRecoveryPreview } from "../lib/patch-preview";
 
@@ -163,11 +164,7 @@ export function registerPatchCommands(code: Command): void {
 
             await publishExecutable(output, async (temporary) => {
                 await Bun.write(temporary, binary);
-                const sign = Bun.spawnSync(["/usr/bin/codesign", "--force", "--sign", "-", temporary]);
-
-                if (sign.exitCode !== 0) {
-                    throw new Error(`codesign failed: ${sign.stderr.toString().trim()}`);
-                }
+                await runCodesign(["--force", "--sign", "-", temporary]);
             });
         });
 
@@ -179,11 +176,7 @@ export function registerPatchCommands(code: Command): void {
             await publishExecutable(destination, async (temporary) => {
                 await copyFile(artifact, temporary);
                 await readTarget({ binary: temporary, patch: [] });
-                const verify = Bun.spawnSync(["/usr/bin/codesign", "--verify", temporary]);
-
-                if (verify.exitCode !== 0) {
-                    throw new Error(`Invalid executable signature: ${verify.stderr.toString().trim()}`);
-                }
+                await runCodesign(["--verify", temporary]);
             });
         });
 }

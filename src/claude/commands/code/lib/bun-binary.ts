@@ -150,19 +150,40 @@ export function extractBunModules(binary: Uint8Array): BunModule[] {
 }
 
 export function replaceBunModule(binary: Buffer, name: string, source: Uint8Array): void {
-    const matches = locateBunModules(binary).filter((module) => module.name === name);
+    const module = replaceableBunModule(locateBunModules(binary), name, source.length);
+    module.contents.set(source);
+    // CompiledModuleGraphFile stores bytecode as its fourth offset/length pair.
+    // Clear the pointer so Bun evaluates the updated JavaScript.
+    binary.fill(0, module.tableOffset + 24, module.tableOffset + 32);
+}
+
+/**
+ * Throws unless `replaceBunModule` could replace each named module with a source of the given length. Locates the
+ * module table once and reads only, so checking every module needs no copy of the executable.
+ */
+export function assertBunModulesReplaceable(
+    binary: Uint8Array,
+    wanted: readonly { name: string; length: number }[]
+): void {
+    const modules = locateBunModules(binary);
+
+    for (const { name, length } of wanted) {
+        replaceableBunModule(modules, name, length);
+    }
+}
+
+/** The one JavaScript module named `name` in a 52-byte table, with contents of `length` bytes; throws otherwise. */
+function replaceableBunModule(modules: readonly LocatedModule[], name: string, length: number): LocatedModule {
+    const matches = modules.filter((module) => module.name === name);
     const [module] = matches;
 
     if (!module || matches.length !== 1 || module.stride !== STRIDE_NEW || module.loader !== 1) {
         throw new Error(`Expected one JavaScript module in a 52-byte Bun module table: ${name}`);
     }
 
-    if (source.length !== module.contents.length) {
+    if (length !== module.contents.length) {
         throw new Error("Replacement must preserve the original module byte length");
     }
 
-    module.contents.set(source);
-    // CompiledModuleGraphFile stores bytecode as its fourth offset/length pair.
-    // Clear the pointer so Bun evaluates the updated JavaScript.
-    binary.fill(0, module.tableOffset + 24, module.tableOffset + 32);
+    return module;
 }
