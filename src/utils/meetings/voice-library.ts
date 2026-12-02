@@ -1204,6 +1204,9 @@ export function changeVoiceLearning(options: {
         const beforeReceipts = [...library.receipts];
         type LearnReceipt = Extract<VoiceReceipt, { kind: "learn" }>;
         const latestReceipt = new Map<SampleId, LearnReceipt>();
+        // Where each learning receipt sits, so retiring one needs no scan; checked on use, since a legacy insert below
+        // can filter the list.
+        const receiptAt = new Map<LearnReceipt, number>();
         const byDecision = new Map<string, number[]>();
         const byAttachment = new Map<string, number[]>();
         const decisionKey = (row: { project: string; token?: string }, value?: string) =>
@@ -1214,6 +1217,7 @@ export function changeVoiceLearning(options: {
                 continue;
             }
             latestReceipt.set(receipt.id, receipt);
+            receiptAt.set(receipt, index);
             const item = decisionKey(receipt, receipt.item);
             const sample = decisionKey(receipt, receipt.id);
             const decisions = byDecision.get(item) ?? [];
@@ -1226,14 +1230,23 @@ export function changeVoiceLearning(options: {
 
         const remaining = new Map<SampleId, { sample: VoiceSample; print?: VoicePrint }>();
         const byPrint = new Map<string, SampleId[]>();
+        // The remaining samples by the token of their learning receipt: a removal visits only its own decision's rows.
+        const byToken = new Map<string | undefined, SampleId[]>();
         const printKey = (project: string, print: VoicePrint) =>
             SafeJSON.stringify([project, print.meeting, print.sourceSha, print.track, print.fromSec, print.toSec]);
 
         function indexSamples() {
             remaining.clear();
             byPrint.clear();
+            byToken.clear();
             for (const sample of library.samples) {
                 remaining.set(sample.id, { sample });
+                const learned = latestReceipt.get(sample.id);
+                if (learned) {
+                    const sameToken = byToken.get(learned.token) ?? [];
+                    sameToken.push(sample.id);
+                    byToken.set(learned.token, sameToken);
+                }
                 const key = printKey(sample.project, sample);
                 const ids = byPrint.get(key) ?? [];
                 ids.push(sample.id);
@@ -1297,16 +1310,19 @@ export function changeVoiceLearning(options: {
             }
             remaining.delete(sample.id);
             const retire = (learned: LearnReceipt) => {
-                const at = library.receipts.indexOf(learned);
+                const known = receiptAt.get(learned) ?? -1;
+                const at = library.receipts[known] === learned ? known : library.receipts.indexOf(learned);
                 if (at >= 0 && learned.active !== false) {
                     library.receipts[at] = { ...learned, active: false, revision: library.revision + 1 };
                 }
             };
             // A backfill after a join could learn this decision's line again under the joined record's id: the
             // decision's rows of one line go together, each with its learning receipt.
-            for (const [id, row] of remaining) {
+            for (const id of byToken.get(owned.token) ?? []) {
+                const row = remaining.get(id);
                 const learned = latestReceipt.get(id);
                 if (
+                    row &&
                     learned &&
                     learned.token === owned.token &&
                     row.sample.project === sample.project &&
