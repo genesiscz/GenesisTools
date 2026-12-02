@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { WATCH_DRIVER_IDS, WATCH_DRIVERS, type WatchDriverId } from "@genesiscz/utils/fs/watch-driver/registry";
 import { logger, out } from "@genesiscz/utils/logger";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import {
     createBoxTable,
     formatDotStatus,
@@ -206,7 +207,9 @@ async function tryArms(rootArg: string | undefined, flags: { json?: boolean }): 
             );
 
             for (const difference of row.parity.differences.slice(0, 10)) {
-                out.println(`  ${difference.reference ?? "--"} -> ${difference.got ?? "--"}  ${difference.path}`);
+                out.println(
+                    `  ${difference.reference ?? "--"} -> ${difference.got ?? "--"}  ${escapeTerminalControls(difference.path)}`
+                );
             }
         }
     }
@@ -215,7 +218,7 @@ async function tryArms(rootArg: string | undefined, flags: { json?: boolean }): 
         renderCliSection(`Git entries (${reference.view.entries.length})`);
 
         for (const entry of reference.view.entries.slice(0, 20)) {
-            out.println(`  ${entry.index}${entry.worktree} ${entry.path}`);
+            out.println(`  ${entry.index}${entry.worktree} ${escapeTerminalControls(entry.path)}`);
         }
     }
 
