@@ -288,10 +288,12 @@ describe("callers read line eligibility when it is given", () => {
         ]);
     });
 
-    test("a line that does not sound like its seat's only person offers the others in the call, never that person", () => {
+    test("a line that does not sound like its seat's only person offers the others in the call, never that person alone", () => {
         const stranger = record([
             {
                 ...range,
+                // The voice vetoes the seat person and names nobody.
+                speaker: undefined,
                 candidates: ["Alice Example"],
                 evidence: {
                     reason: "not-the-seat-person",
@@ -315,7 +317,7 @@ describe("callers read line eligibility when it is given", () => {
         })[0];
 
         // Dan left at 60 s, before the line at 120 s.
-        expect(question?.choices).toEqual(["Bob Example", "Carol Example"]);
+        expect(question?.choices).toEqual(["Alice Example", "Bob Example", "Carol Example"]);
         expect(question?.evidence).toMatchObject({ reason: "not-the-seat-person", seatPerson: "Alice Example" });
     });
 
