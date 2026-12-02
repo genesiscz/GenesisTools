@@ -21,8 +21,9 @@
  * whose patch the base already holds (its cherry-pick detection runs before the replay).
  *
  * `--reapply-cherry-picks` passes git's flag of that name through: such a commit is replayed
- * too. With `--empty=keep` it survives as an empty commit, so no commit is dropped; with
- * `--empty=drop` git drops it again as empty.
+ * too. With `--empty=keep` it survives as an empty commit, so no non-merge commit is dropped (a merge commit in the
+ * range is not replayed: `git rebase` flattens it without `--rebase-merges`); with `--empty=drop` git drops it again as
+ * empty.
  * <oracle-ref> is normally a tag that points at a TREE (`git tag oracle/<iid>
  * $(git write-tree)` taken from a resolved, verified `git merge --no-commit`). See
  * the gt:git skill, references/oracle-merge.md.
@@ -340,13 +341,13 @@ function fileLines(cwd: string, spec: string): Set<string> | null {
  */
 function printLostLines(cwd: string, base: string, preTip: string, upstream?: string): number {
     const mergeBase = upstream ?? git(cwd, ["merge-base", base, preTip]).stdout.trim();
-    const diff = git(cwd, ["diff", "--name-only", "--no-renames", mergeBase, preTip]);
+    const diff = git(cwd, ["diff", "-z", "--name-only", "--no-renames", mergeBase, preTip]);
 
     if (!mergeBase || diff.status !== 0) {
         throw new Error(`git diff ${mergeBase || "<no merge base>"} ${preTip} failed: ${diff.stderr.trim()}`);
     }
 
-    const files = diff.stdout.split("\n").filter(Boolean);
+    const files = diff.stdout.split("\0").filter(Boolean);
     let realLoss = 0;
     let rewritten = 0;
     let rewrittenLines = 0;
@@ -460,7 +461,8 @@ function parseArgs(argv: string[]): ParsedArgs | null {
         positional.push(arg);
     }
 
-    if (positional.length !== 2 || !cwd) {
+    // An option-like ref would be read by git rebase as an option (--exec=<cmd>).
+    if (positional.length !== 2 || !cwd || positional.some((p) => p.startsWith("-")) || upstream?.startsWith("-")) {
         return null;
     }
 
@@ -525,12 +527,31 @@ function main(argv: string[]): number {
 
     const oracleTree = git(cwd, ["rev-parse", `${oracle}^{tree}`]).stdout.trim();
     const preTip = git(cwd, ["rev-parse", "HEAD"]).stdout.trim();
+    // Resolved before the rebase moves HEAD: `HEAD~1` names another commit afterwards.
+    const upstreamSha = upstream
+        ? git(cwd, ["rev-parse", "--verify", "--quiet", `${upstream}^{commit}`]).stdout.trim()
+        : undefined;
+
+    if (upstream && !upstreamSha) {
+        process.stderr.write(`::error:: ${upstream} does not resolve to a commit\n`);
+
+        return 2;
+    }
+
+    const baseSha = git(cwd, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]).stdout.trim();
+
+    if (!baseSha) {
+        process.stderr.write(`::error:: ${base} does not resolve to a commit\n`);
+
+        return 2;
+    }
+
     const quietEditor = { GIT_EDITOR: "true" };
     const rebaseArgs = [
         "rebase",
         `--empty=${empty}`,
         ...(reapplyCherryPicks ? ["--reapply-cherry-picks"] : []),
-        ...(upstream ? ["--onto", base, upstream] : [base]),
+        ...(upstreamSha ? ["--onto", baseSha, upstreamSha] : [baseSha]),
     ];
     const started = git(cwd, rebaseArgs, quietEditor);
 
@@ -621,8 +642,8 @@ function main(argv: string[]): number {
     }
 
     try {
-        printLineAudit(cwd, base, preTip, upstream);
-        printLostLines(cwd, base, preTip, upstream);
+        printLineAudit(cwd, base, preTip, upstreamSha);
+        printLostLines(cwd, base, preTip, upstreamSha);
     } catch (err) {
         process.stderr.write(`::error:: audit failed: ${err instanceof Error ? err.message : String(err)}\n`);
         return 1;

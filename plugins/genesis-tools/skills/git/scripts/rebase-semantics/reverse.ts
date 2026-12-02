@@ -1,6 +1,6 @@
 import { type Adapter, adapterFor, changeKind, codeOfLine, moduleStem, type Unit } from "./adapters";
 import type { Analysis, Finding, TreeName } from "./analyze";
-import { git, shaOf } from "./git";
+import { git, must, shaOf } from "./git";
 
 const KEYWORDS = new Set(
     (
@@ -96,6 +96,46 @@ function counts(text: string | null): Map<string, number> {
 /** A line of B in that file that O does not hold as often. */
 const addedMemo = new WeakMap<Analysis, GrepHit[]>();
 
+const C_ESCAPES: Record<string, number> = { t: 9, n: 10, r: 13, a: 7, b: 8, f: 12, v: 11, '"': 34, "\\": 92 };
+
+/** Git writes a name with a quote, backslash or control character as a C string: `\"a\\b\"`, octal bytes for the rest. */
+function unquoteC(text: string): string {
+    const bytes: number[] = [];
+
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i]!;
+
+        if (c !== "\\") {
+            bytes.push(...Buffer.from(c));
+            continue;
+        }
+
+        const octal = /^[0-7]{3}/.exec(text.slice(i + 1));
+
+        if (octal) {
+            bytes.push(Number.parseInt(octal[0], 8));
+            i += 3;
+            continue;
+        }
+
+        i++;
+        bytes.push(C_ESCAPES[text[i] ?? ""] ?? (text[i] ?? "\\").charCodeAt(0));
+    }
+
+    return Buffer.from(bytes).toString("utf8");
+}
+
+/** The path of a `+++ ` header: git ends a name that holds a space with a TAB and quotes the odd ones. */
+function headerPath(header: string): string | null {
+    let name = header.replace(/\t$/, "");
+
+    if (name.startsWith('"') && name.endsWith('"')) {
+        name = unquoteC(name.slice(1, -1));
+    }
+
+    return name.startsWith("b/") ? name.slice(2) : null;
+}
+
 /** The B line numbers `git diff -U0 O B` marks as added, per path; a path whose header did not parse is absent. */
 function diffAdded(a: Analysis, paths: string[]): Map<string, Set<number>> {
     const out = new Map<string, Set<number>>();
@@ -104,12 +144,31 @@ function diffAdded(a: Analysis, paths: string[]): Map<string, Set<number>> {
         return out;
     }
 
-    const r = git(a.cwd, ["diff", "-U0", "--no-color", "--no-renames", a.quad.O, a.quad.B, "--", ...paths]);
+    // One command line holds only so many bytes: the paths go in batches, and a failing batch stops the run.
+    const budget = 100_000;
+    const batches: string[][] = [[]];
+    let bytes = 0;
+
+    for (const p of paths) {
+        const size = Buffer.byteLength(p) + 1;
+
+        if (bytes + size > budget && batches.at(-1)!.length > 0) {
+            batches.push([]);
+            bytes = 0;
+        }
+
+        batches.at(-1)!.push(p);
+        bytes += size;
+    }
+
+    const stdout = batches
+        .map((batch) => must(a.cwd, ["diff", "-U0", "--no-color", "--no-renames", a.quad.O, a.quad.B, "--", ...batch]))
+        .join("");
     let current: Set<number> | null = null;
 
-    for (const line of r.stdout.split("\n")) {
+    for (const line of stdout.split("\n")) {
         if (line.startsWith("+++ ")) {
-            const path = line.startsWith("+++ b/") ? line.slice(6) : null;
+            const path = headerPath(line.slice(4));
             current = path ? new Set() : null;
 
             if (path && current) {
@@ -222,9 +281,64 @@ function tokens(name: string): string[] {
 }
 
 const renameMemo = new WeakMap<Analysis, Map<string, Map<string, string>>>();
+const declMemo = new WeakMap<Analysis, Map<string, string>>();
+const successorMemo = new WeakMap<Analysis, Map<string, string[]>>();
+
+/** `git grep -l` for a declaration of `name` on one side, run once per analysis and name. */
+function declarationFiles(a: Analysis, side: "T" | "B", name: string): string {
+    const memo = declMemo.get(a) ?? new Map<string, string>();
+    declMemo.set(a, memo);
+    const key = `${side}|${name}`;
+    const known = memo.get(key);
+
+    if (known !== undefined) {
+        return known;
+    }
+
+    const out = git(a.cwd, [
+        "grep",
+        "-l",
+        "-w",
+        "-E",
+        `(export|function|const|class|interface|type|enum) +${name.replace(/\$/g, "\\$")}`,
+        a.quad[side],
+        "--",
+        ...CODE_PATHSPECS,
+    ]).stdout;
+    memo.set(key, out);
+
+    return out;
+}
+
+const lookupMemo = new WeakMap<Analysis, Map<string, string[]>>();
+
+/** One lookup per analysis and key: many lines name the same removed unit, and each lookup searches the whole tree or the history. */
+function memoized(a: Analysis, key: string, lookup: () => string[]): string[] {
+    let memo = lookupMemo.get(a);
+
+    if (!memo) {
+        memo = new Map();
+        lookupMemo.set(a, memo);
+    }
+
+    const hit = memo.get(key);
+
+    if (hit) {
+        return [...hit];
+    }
+
+    const value = lookup();
+    memo.set(key, value);
+
+    return [...value];
+}
 
 /** Where a removed module or unit went on the side that removed it: rename detection, then a same-name declaration. */
 export function movedTo(a: Analysis, side: "T" | "B", path: string | null, name: string): string[] {
+    return memoized(a, `moved\0${side}\0${path ?? ""}\0${name}`, () => movedToUncached(a, side, path, name));
+}
+
+function movedToUncached(a: Analysis, side: "T" | "B", path: string | null, name: string): string[] {
     const found: string[] = [];
 
     if (path) {
@@ -259,16 +373,7 @@ export function movedTo(a: Analysis, side: "T" | "B", path: string | null, name:
     }
 
     if (/^[\w$]+$/.test(name)) {
-        const out = git(a.cwd, [
-            "grep",
-            "-l",
-            "-w",
-            "-E",
-            `(export|function|const|class|interface|type|enum) +${name.replace(/\$/g, "\\$")}`,
-            a.quad[side],
-            "--",
-            ...CODE_PATHSPECS,
-        ]).stdout;
+        const out = declarationFiles(a, side, name);
 
         for (const line of out.split("\n")) {
             const p = line.slice(a.quad[side].length + 1);
@@ -284,20 +389,34 @@ export function movedTo(a: Analysis, side: "T" | "B", path: string | null, name:
 
 /** Commits of the removing side that touched the name, ranked by shared name tokens. */
 export function successors(a: Analysis, side: "T" | "B", name: string): string[] {
+    return memoized(a, `successors\0${side}\0${name}`, () => successorsUncached(a, side, name));
+}
+
+function successorsUncached(a: Analysis, side: "T" | "B", name: string): string[] {
     if (!/^[\w$]{3,}$/.test(name)) {
         return [];
     }
 
+    const memo = successorMemo.get(a) ?? new Map<string, string[]>();
+    successorMemo.set(a, memo);
+    const known = memo.get(`${side}|${name}`);
+
+    if (known) {
+        return [...known];
+    }
+
     const want = tokens(name);
     const out = git(a.cwd, ["log", `-S${name}`, "--format=%h %s", `${a.quad.O}..${a.quad[side]}`]).stdout;
-
-    return out
+    const ranked = out
         .split("\n")
         .filter(Boolean)
         .map((line) => ({ line, score: want.filter((t) => line.toLowerCase().includes(t)).length }))
         .sort((x, y) => y.score - x.score)
         .slice(0, 3)
         .map((x) => x.line);
+    memo.set(`${side}|${name}`, ranked);
+
+    return [...ranked];
 }
 
 /** What keeps a STALE_TEST row open: a row R re-reads, R's lines that still need `unit`, or null (R cannot tell). */
@@ -628,9 +747,14 @@ function names(a: Analysis, scope: string[]): void {
     const importsAtR = importsAt(a, "R");
 
     for (const [f, c] of removedUses) {
-        siteFromR(a, f, `uses ${c.unit.key} with an import of ${c.file}`, (text) =>
-            importsAtR(f.path).has(c.file) ? linesWhere(text, (line) => usesUnit(codeOfLine(line), c)) : []
-        );
+        siteFromR(a, f, `uses ${c.unit.key} with an import of ${c.file}`, (text) => {
+            const rUnits = a.unitsOf(shaOf(a.trees.R.get(c.file)), c.file, adapterFor(c.file)!.units);
+            const restored = !!rUnits && !["gone", "renamed"].includes(changeKind(c.unit, rUnits) ?? "");
+
+            return importsAtR(f.path).has(c.file) && !restored
+                ? linesWhere(text, (line) => usesUnit(codeOfLine(line), c))
+                : [];
+        });
     }
 }
 

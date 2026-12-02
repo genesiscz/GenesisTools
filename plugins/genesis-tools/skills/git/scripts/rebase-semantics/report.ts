@@ -99,11 +99,20 @@ export function riseRule(a: Analysis, gates: GateConfig[], g0: string[]): void {
     }
 }
 
+/** A tier 1 verdict must name the place it read, as `path:line`. */
+export const PATH_LINE = /\S+:\d+/;
+
 export function applyLedger(a: Analysis, ledger: Ledger): void {
     for (const f of a.findings) {
         const v = ledger.verdicts[f.id];
 
-        if (v && v.rPrint === f.prints.R) {
+        // The rules of `ack` hold at the row's tier now, not at the tier it had when the verdict was recorded.
+        if (
+            v &&
+            v.rPrint === f.prints.R &&
+            !(f.tier === 0 && v.verdict === "ok") &&
+            !(f.tier === 1 && !PATH_LINE.test(v.why))
+        ) {
             f.verdict = v;
             f.inheritedFrom = v.layer !== a.quad.layer ? v.layer : null;
         }
@@ -228,13 +237,14 @@ export function decide(
 /** Open rows per tier (call after `decide`, which closes the groups). */
 export function counts(findings: Finding[], groups: GroupView[]): Doc["counts"] {
     const open = groups.filter((g) => !g.closedBy);
+    const openIds = new Set(open.flatMap((g) => g.findings));
     const openTier = (tier: number): number => findings.filter((f) => f.tier === tier && isOpen(f)).length;
     const settled = findings.filter((f) => f.tier < 2 && !isOpen(f)).length + groups.filter((g) => g.closedBy).length;
 
     return {
         tier0: openTier(0),
         tier1: openTier(1),
-        tier2: { groups: open.length, findings: open.reduce((n, g) => n + g.findings.length, 0) },
+        tier2: { groups: open.length, findings: findings.filter((f) => openIds.has(f.id) && isOpen(f)).length },
         tier3: findings.filter((f) => f.tier === 3).length,
         settled,
     };
@@ -263,7 +273,7 @@ const GATE_BLIND = new Set(["RELIED_ON", "HOLLOW"]);
 function sortKey(f: Finding, gates: GateView[]): number[] {
     const covered = !GATE_BLIND.has(f.class) && gates.some((g) => g.closes.includes(f.id)) ? 1 : 0;
 
-    return [f.tier, covered, f.importProved ? 0 : 1, -f.uses];
+    return [f.tier, f.verdict ? 1 : 0, covered, f.importProved ? 0 : 1, -f.uses];
 }
 
 function compare(a: number[], b: number[]): number {
@@ -293,7 +303,7 @@ export function renderRows(doc: Doc, max: number): string[] {
     const tier1: string[] = [];
 
     for (const list of collapsed.values()) {
-        const f = list[0]!;
+        const f = list.find((x) => !x.verdict) ?? list[0]!;
 
         if (list.length === 1 || !f.cause) {
             tier1.push(...list.map(row));
@@ -309,10 +319,12 @@ export function renderRows(doc: Doc, max: number): string[] {
         );
     }
 
-    const tier2 = doc.groups.map(
-        (g) =>
-            `2 ${g.id} ${g.class} ${g.key} ${g.findings.length} finding(s) — ${g.closedBy ?? "a covering gate green on this tree, or one verdict"}`
-    );
+    const tier2 = [...doc.groups]
+        .sort((x, y) => Number(!!x.closedBy) - Number(!!y.closedBy))
+        .map(
+            (g) =>
+                `2 ${g.id} ${g.class} ${g.key} ${g.findings.length} finding(s) — ${g.closedBy ?? "a covering gate green on this tree, or one verdict"}`
+        );
     const budget = Math.max(0, max - rows.length);
     const rest = [...tier1, ...tier2];
     rows.push(...rest.slice(0, budget));

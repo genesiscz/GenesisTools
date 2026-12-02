@@ -326,11 +326,16 @@ export function quotedSpecs(line: string): string[] {
 }
 
 function parseJsonc(text: string): unknown {
-    try {
-        return JSON.parse(stripComments(text).replace(/,(\s*[}\]])/g, "$1"));
-    } catch {
-        return null;
+    const plain = stripComments(text);
+
+    // Strict first: the trailing-comma cleanup would also rewrite a string such as "a,}".
+    for (const candidate of [plain, plain.replace(/,(\s*[}\]])/g, "$1")]) {
+        try {
+            return JSON.parse(candidate);
+        } catch {}
     }
+
+    return null;
 }
 
 interface PathRule {
@@ -544,26 +549,38 @@ function resolveUncached(spec: string, fromPath: string, tree: TreeView): Resolu
     return { kind: "missing" };
 }
 
+/** A stalled parser must not hang the CLI: a chunk that runs longer than this counts as unparsed. */
+const SKELETON_TIMEOUT_MS = 120_000;
+
 /** The skeleton of `tools ts skeleton`, one process per chunk of files. */
 function skeletonUnits(blobFiles: string[]): Map<string, Unit[]> {
     const result = new Map<string, Unit[]>();
     const byName = new Map(blobFiles.map((f) => [basename(f), f]));
     let chunk: string[] = [];
     let bytes = 0;
+    let warned = false;
+    const command = process.env.GT_SEMANTICS_TOOLS || "tools";
     const flush = (): void => {
         if (chunk.length === 0) {
             return;
         }
 
         const r = spawnSync(
-            "tools",
+            command,
             ["ts", "skeleton", ...chunk, "--include-hash", "--include-names", "--json-compact", "--tests"],
-            { encoding: "utf8", maxBuffer: 1 << 30 }
+            { encoding: "utf8", maxBuffer: 1 << 30, timeout: SKELETON_TIMEOUT_MS, killSignal: "SIGKILL" }
         );
         chunk = [];
         bytes = 0;
 
         if (r.error || r.status !== 0) {
+            // A parser that did not start is not a file that did not parse: name the cause once.
+            if (!warned) {
+                warned = true;
+                const cause = r.error ? r.error.message : `exit ${r.status}: ${(r.stderr ?? "").split("\n")[0]}`;
+                process.stderr.write(`rebase-semantics: parser unavailable (${command} ts skeleton): ${cause}\n`);
+            }
+
             return;
         }
 

@@ -29,9 +29,9 @@
  * Exit codes: 0 PASS · 1 REVIEW (an open tier 1 row or tier 2 group, or a mandatory gate not
  * recorded green on R's tree) · 2 FAIL (an open tier 0 row, or a gate recorded red) · 3 bad input
  * (unknown ref, no recorded old tip, several merge bases without --fork) · 4 a file in scope did
- * not parse and has no verdict.
+ * not parse and has no verdict · 5 a git call timed out (analysis incomplete).
  */
-import { copyFileSync, existsSync, unlinkSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { adapterFor } from "./rebase-semantics/adapters";
 import { ambient } from "./rebase-semantics/ambient";
@@ -47,7 +47,16 @@ import {
     watchList,
 } from "./rebase-semantics/analyze";
 import { forward, unitGrain } from "./rebase-semantics/forward";
-import { git, InputError, lsTree, mergeBase, mergeTree, must, revParse } from "./rebase-semantics/git";
+import {
+    git,
+    IncompleteAnalysis,
+    InputError,
+    lsTree,
+    mergeBase,
+    mergeTree,
+    must,
+    revParse,
+} from "./rebase-semantics/git";
 import {
     applicableGates,
     applyLedger,
@@ -73,6 +82,7 @@ import {
     updateRun,
     writeJson,
 } from "./rebase-semantics/state";
+import { withTempIndex } from "./rebase-semantics/temp-index";
 import { divergences, renderTransfer, storeRecords, transfer, transferDir } from "./rebase-semantics/transfer";
 
 const USAGE = `usage:
@@ -173,22 +183,17 @@ function resultTree(cwd: string, dir: string, spec: string): string {
 
     if (spec === "worktree") {
         const index = resolve(cwd, must(cwd, ["rev-parse", "--git-path", "index"]).trim());
-        const temp = join(dir, `worktree.${process.pid}.index`);
 
-        if (existsSync(index)) {
-            copyFileSync(index, temp);
-        }
+        return withTempIndex(
+            dir,
+            (temp) => {
+                const env = { GIT_INDEX_FILE: temp };
+                must(cwd, ["add", "-A"], { env });
 
-        try {
-            const env = { GIT_INDEX_FILE: temp };
-            must(cwd, ["add", "-A"], { env });
-
-            return must(cwd, ["write-tree"], { env }).trim();
-        } finally {
-            if (existsSync(temp)) {
-                unlinkSync(temp);
-            }
-        }
+                return must(cwd, ["write-tree"], { env }).trim();
+            },
+            index
+        );
     }
 
     return revParse(cwd, spec, "tree");
@@ -376,7 +381,7 @@ function testPaths(a: Analysis): string[] {
     }
 
     for (const f of a.findings) {
-        if (f.class === "STALE_TEST") {
+        if (f.class === "STALE_TEST" && a.trees.R.has(f.path)) {
             g0.add(f.path);
         }
     }
@@ -480,10 +485,12 @@ export function analyzeLayer(
         `tier 2 ${c.tier2.groups} group(s) (${c.tier2.findings}), tier 3 ${c.tier3}` +
         `${c.settled > 0 ? `, ${c.settled} settled` : ""}; route ${doc.route.take} (${doc.route.why})` +
         `${cfg.configured ? "" : "; gates are placeholders (no git.semantics config)"}.`;
-    writeJson(join(dir, `${quad.layer}.${mode}.json`), doc);
+    const docPath = join(dir, `${quad.layer}.${mode}.json`);
 
     if (mode === "verify" && verdict === "PASS") {
-        storeRecords(a, ledger.causes);
+        storeRecords(a, { causes: ledger.causes, writeDoc: () => writeJson(docPath, doc) });
+    } else {
+        writeJson(docPath, doc);
     }
 
     return { doc, a };
@@ -555,11 +562,24 @@ export function runSummary(cwd: string, args: Args): { schema: 1; mode: "plan"; 
             .reduce((sum, [, set]) => sum + [...set].filter((t) => mine.has(t)).length, 0);
     }
 
-    const proposed = [...ranked].sort(
-        (x, y) =>
-            rows.find((r) => r.name === y)!.covers - rows.find((r) => r.name === x)!.covers ||
-            ranked.indexOf(x) - ranked.indexOf(y)
-    );
+    // Bottom first: a layer waits until its parent is placed, and among the ready layers the widest cover goes first.
+    const parentOf = new Map<string, string | null>(recorded.branches.map((b) => [b.name, b.parent]));
+    const covers = new Map<string, number>(rows.map((r) => [r.name, r.covers]));
+    const proposed: string[] = [];
+    const waiting = [...ranked];
+
+    while (waiting.length > 0) {
+        const ready = waiting.filter((n) => {
+            const parent = parentOf.get(n);
+
+            return !parent || !triples.has(parent) || proposed.includes(parent);
+        });
+        // A parent cycle in the run file leaves nothing ready: keep the order that came in.
+        const pool = ready.length > 0 ? ready : waiting;
+        const next = pool.reduce((best, n) => (covers.get(n)! > covers.get(best)! ? n : best));
+        proposed.push(next);
+        waiting.splice(waiting.indexOf(next), 1);
+    }
 
     return { schema: 1, mode: "plan", rows, order: proposed };
 }
@@ -658,6 +678,11 @@ if (import.meta.main) {
         if (err instanceof InputError) {
             process.stderr.write(`rebase-semantics: ${err.message}\n`);
             process.exit(3);
+        }
+
+        if (err instanceof IncompleteAnalysis) {
+            process.stderr.write(`rebase-semantics: ${err.message}\n`);
+            process.exit(5);
         }
 
         throw err;

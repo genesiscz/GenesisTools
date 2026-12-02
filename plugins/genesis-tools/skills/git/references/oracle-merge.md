@@ -51,7 +51,13 @@ correctly, 8858 tests green, 14 commits dropped as already upstream.
    <branch> --result worktree` (or the `transfer` tree). Close tier 0, read and close tier 1, run
    the mandatory gates it names and `ack gate:<id>` each. Tag in step 5 only on PASS: that tree is X.
 5. **Tag the tree and abort the merge:** `git tag oracle/<id> $(git write-tree)` then
-   `git merge --abort`. A tag may point at a tree; it survives the abort.
+   `git merge --abort`. A tag may point at a tree; it survives the abort. On the `transfer` path no
+   merge ran and the real index holds nothing of the candidate: tag the tree `transfer` printed
+   (`git tag oracle/<id> <tree>`) and skip `git merge --abort`.
+5a. **Return to `<branch>`'s own worktree.** Step 6 rebases the CHECKED-OUT branch, and step 3a left the
+   scratch branch checked out in its worktree. `git -C <path> branch --show-current` must print `<branch>`;
+   pass that path as `--worktree` and never replay from the scratch worktree. Remove the scratch
+   worktree and branch afterwards.
 6. **Replay against the oracle:**
    `bun "${CLAUDE_PLUGIN_ROOT}/skills/git/scripts/rebase-with-oracle.ts" oracle/<id> origin/<base> [--worktree <path>]`
    It runs `git rebase --empty=drop`, writes `git show oracle/<id>:<file>` over every conflicted
@@ -59,15 +65,15 @@ correctly, 8858 tests green, 14 commits dropped as already upstream.
    files `merge-tree` never listed: a three-way merge sees the net result, a replay sees
    intermediate states. It caps at 150 stops and logs every file decision.
 6a. **A stack layer** adds `--upstream <old parent tip>` (only the layer's own commits move);
-   **a project that keeps every commit** adds `--empty=keep --reapply-cherry-picks` (the second
-   flag keeps a commit already upstream, as an empty one). The tree gate must end on X, or on
+   **a project that keeps every commit of a linear branch** adds `--empty=keep --reapply-cherry-picks` (the second
+   flag keeps a commit already upstream, as an empty one; a merge commit in the range is flattened, not kept). The tree gate must end on X, or on
    X minus the fixes that policy puts in one commit on top.
 7. **The gate:** `git diff oracle/<id> HEAD^{tree}`. Empty = exact. Non-empty = read it: either
    the replay is MORE right than the merge (a hunk taken wholesale from the base that also
    carried the branch's own new work, such as README lines documenting the branch's new flags:
    keep HEAD) or a regression (fix it).
 7a. **Run `rebase-semantics.ts verify` on the new tip, then the gates it names**
-   (`rebase-semantics.md`). It prints PASS at once when the tree is X. Then `git range-diff` for
+   (`rebase-semantics.md`). On the tree X it reports no findings; the verdict is PASS once the mandatory gates are recorded green. Then `git range-diff` for
    the history.
 8. **List the dropped commits by subject** against the base before pushing; each must be upstream
    in equal or better form.

@@ -13,22 +13,27 @@ const DECLARATION_KEYS = [
     "resolutions",
 ];
 const BUILTIN = new Set(builtinModules);
+/** What a manifest says about a package it does not declare, and what a missing manifest says. */
+const ABSENT = JSON.stringify(DECLARATION_KEYS.map(() => null));
 
 function parse(text: string | null): Record<string, unknown> | null {
     if (!text) {
         return null;
     }
 
-    try {
-        return JSON.parse(text.replace(/,(\s*[}\]])/g, "$1")) as Record<string, unknown>;
-    } catch {
-        return null;
+    // Strict first: the trailing-comma cleanup would also rewrite a string such as "a,}".
+    for (const candidate of [text, text.replace(/,(\s*[}\]])/g, "$1")]) {
+        try {
+            return JSON.parse(candidate) as Record<string, unknown>;
+        } catch {}
     }
+
+    return null;
 }
 
 function declaration(manifest: Record<string, unknown> | null, pkg: string): string {
     if (!manifest) {
-        return "";
+        return ABSENT;
     }
 
     return JSON.stringify(
@@ -113,7 +118,7 @@ function depDeclared(a: Analysis, side: TreeName): void {
                 }
 
                 const id = `${m}|${pkg}`;
-                const gone = after === declaration(null, pkg) || after === declaration({}, pkg);
+                const gone = after === ABSENT;
                 const known = found.get(id) ?? { manifest: m, pkg, sites: [], gone };
 
                 for (const s of sites) {

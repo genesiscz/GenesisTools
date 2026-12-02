@@ -31,7 +31,7 @@
  */
 
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { chmod, rename, rm, stat } from "node:fs/promises";
+import { chmod, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -62,15 +62,15 @@ export function expandHome(p: string): string {
  * the current umask and would silently widen a private 0600 file to 0644.
  */
 export async function writeAtomic(path: string, body: string): Promise<void> {
-    const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
+    const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const existed = await Bun.file(path).exists();
+    const mode = existed ? (await stat(path)).mode & 0o777 : 0o666;
 
     try {
-        await Bun.write(tmp, body);
+        await writeFile(tmp, body, { mode, flag: "wx" });
 
         if (existed) {
-            const { mode } = await stat(path);
-            await chmod(tmp, mode & 0o777);
+            await chmod(tmp, mode);
         }
 
         await rename(tmp, path);
@@ -88,12 +88,13 @@ export function writeAtomicSync(path: string, body: string): void {
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const existed = existsSync(path);
+    const mode = existed ? statSync(path).mode & 0o777 : 0o666;
 
     try {
-        writeFileSync(tmp, body);
+        writeFileSync(tmp, body, { mode, flag: "wx" });
 
         if (existed) {
-            chmodSync(tmp, statSync(path).mode & 0o777);
+            chmodSync(tmp, mode);
         }
 
         renameSync(tmp, path);

@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { adapterFor, changeKind, matchUnit, type Ref, stripComments, type Unit } from "./adapters";
+import { adapterFor, changeKind, matchUnit, type Ref, stringSpans, stripComments, type Unit } from "./adapters";
 import type { Analysis, Finding, Site, TreeName } from "./analyze";
 import { shaOf } from "./git";
 import { baseOnly, siteFromR, staleTest } from "./reverse";
@@ -37,13 +37,16 @@ function exits(text: string | null, u: Unit | undefined): number {
         return 0;
     }
 
-    return (
+    const code = stripComments(
         text
             .split("\n")
             .slice(u.start - 1, u.end)
             .join("\n")
-            .match(EXIT)?.length ?? 0
     );
+    const strings = stringSpans(code);
+    const inString = (at: number): boolean => strings.some(([from, to]) => at >= from && at < to);
+
+    return [...code.matchAll(EXIT)].filter((m) => !inString(m.index!)).length;
 }
 
 function exportedTop(units: Unit[] | null): Unit[] {
@@ -88,7 +91,10 @@ function mockedModule(a: Analysis, tree: TreeName, path: string): string | null 
 export function forward(a: Analysis): void {
     const side: TreeName = a.quad.mode === "plan" ? "M" : "R";
     const { O, B } = a.trees;
-    const own = [...a.own].filter((p) => a.trees[side].has(p) && adapterFor(p) && !a.quad.conflicts.has(p));
+    // In plan M holds markers in a conflict file; in verify R holds the resolution, which is read like any other file.
+    const own = [...a.own].filter(
+        (p) => a.trees[side].has(p) && adapterFor(p) && (a.quad.mode === "verify" || !a.quad.conflicts.has(p))
+    );
     a.blobs.load(own.map((p) => shaOf(a.trees[side].get(p))));
     const uses = new Map<string, Use>();
     const mocks: Mock[] = [];
@@ -256,7 +262,12 @@ function lyingMocks(a: Analysis, side: TreeName, mocks: Mock[], uses: Map<string
         }
 
         const why = m.manual
-            ? mockLies(lost, exportedNames(unitsAt(a, side, m.path)), uses.get(m.target)?.names ?? null, null)
+            ? mockLies(
+                  lost,
+                  exportedNames(unitsAt(a, side, m.path)),
+                  uses.get(m.target)?.names ?? null,
+                  importedNamesAt(a, "T", m.target)
+              )
             : mockLies(
                   lost,
                   factoryNames(a.text(side, m.path) ?? "", m.line),
@@ -268,6 +279,42 @@ function lyingMocks(a: Analysis, side: TreeName, mocks: Mock[], uses: Map<string
             lyingMock(a, m.path, m.target, m.line, "base", why);
         }
     }
+}
+
+/** The names the branch's own files import from `target`, read from `tree`; null when one import takes the whole module. */
+function importedNamesAt(a: Analysis, tree: TreeName, target: string): Set<string> | null {
+    const names = new Set<string>();
+
+    for (const p of a.own) {
+        const adapter = adapterFor(p);
+        const text = adapter && a.trees[tree].has(p) ? a.text(tree, p) : null;
+
+        if (!adapter || !text) {
+            continue;
+        }
+
+        for (const ref of adapter.refs(text)) {
+            if (ref.kind === "mock" || ref.kind === "actual") {
+                continue;
+            }
+
+            const res = adapter.resolve(ref.spec, p, a.views[tree]);
+
+            if (res.kind !== "file" || res.path !== target) {
+                continue;
+            }
+
+            if (ref.names === null) {
+                return null;
+            }
+
+            for (const n of ref.names) {
+                names.add(n);
+            }
+        }
+    }
+
+    return names;
 }
 
 function exportedNames(units: Unit[] | null): Set<string> | null {
@@ -362,6 +409,21 @@ function closeOf(text: string, open: number): number {
     return -1;
 }
 
+/** The index of the quote that closes the string opened at `open`. */
+function stringEnd(text: string, open: number): number {
+    const quote = text[open];
+
+    for (let i = open + 1; i < text.length; i++) {
+        if (text[i] === "\\") {
+            i++;
+        } else if (text[i] === quote) {
+            return i;
+        }
+    }
+
+    return text.length - 1;
+}
+
 function topLevel(text: string, sep: string): string[] {
     const parts: string[] = [];
     let depth = 0;
@@ -371,8 +433,7 @@ function topLevel(text: string, sep: string): string[] {
         const c = text[i]!;
 
         if (c === "'" || c === '"' || c === "`") {
-            const end = closeOf(text, i);
-            i = end === -1 ? i : end;
+            i = stringEnd(text, i);
             continue;
         }
 
@@ -551,7 +612,7 @@ function baseTests(a: Analysis): void {
                 continue;
             }
 
-            const why = ref.kind === "mock" ? branchMockLies(a, side, "B", p, res.path, ref.line) : null;
+            const why = ref.kind === "mock" ? branchMockLies(a, side, "B", "T", p, res.path, ref.line) : null;
 
             if (why) {
                 const f = lyingMock(a, p, res.path, ref.line, "branch", why);
@@ -581,7 +642,7 @@ function refsTo(a: Analysis, testPath: string, target: string, text: string): Re
 /** The lines of a base test's text at R whose mock of `target` still lies. */
 function lyingMockLines(a: Analysis, testPath: string, target: string, text: string): number[] {
     return refsTo(a, testPath, target, text)
-        .filter((ref) => ref.kind === "mock" && branchMockLies(a, "R", "R", testPath, target, ref.line) !== null)
+        .filter((ref) => ref.kind === "mock" && branchMockLies(a, "R", "R", "R", testPath, target, ref.line) !== null)
         .map((ref) => ref.line);
 }
 
@@ -590,15 +651,16 @@ function branchMockLies(
     a: Analysis,
     side: TreeName,
     testTree: TreeName,
+    over: TreeName,
     testPath: string,
     target: string,
     line: number
 ): string | null {
-    if (!a.trees.T.has(target)) {
+    if (!a.trees[over].has(target)) {
         return "the branch deleted the mocked module";
     }
 
-    const lost = lostNames(a, "T", target);
+    const lost = lostNames(a, over, target);
 
     if (!lost) {
         return null;
@@ -641,8 +703,9 @@ export function unitGrain(a: Analysis): void {
             (["O", "B", "T", "M", "R"] as TreeName[]).map((t): [TreeName, string] => [t, p])
         )
     );
-    const print = (units: Unit[] | null, key: string): string | null =>
-        units?.find((u) => u.key === key)?.print ?? null;
+    const idOf = (u: Unit): string => `${u.key}\0${u.kind === "re-export" ? "list" : "decl"}`;
+    const print = (units: Unit[] | null, id: string): string | null =>
+        units?.find((u) => idOf(u) === id)?.print ?? null;
 
     for (const p of [...notUnion, ...deviations, ...both]) {
         const [uo, ub, ut, um, ur] = (["O", "B", "T", "M", "R"] as TreeName[]).map((t) => unitsAt(a, t, p));
@@ -651,10 +714,11 @@ export function unitGrain(a: Analysis): void {
             continue;
         }
 
-        const keys = new Set([...uo, ...ub, ...ut, ...ur].map((u) => u.key));
+        const ids = new Set([...uo, ...ub, ...ut, ...ur].map(idOf));
 
-        for (const key of keys) {
-            const [o, b, t, m, r] = [print(uo, key), print(ub, key), print(ut, key), print(um, key), print(ur, key)];
+        for (const id of ids) {
+            const key = id.split("\0")[0]!;
+            const [o, b, t, m, r] = [print(uo, id), print(ub, id), print(ut, id), print(um, id), print(ur, id)];
             const bc = o !== b;
             const tc = o !== t;
             let cls: string | null = null;
@@ -698,7 +762,7 @@ export function unitGrain(a: Analysis): void {
                 kind: deviations.includes(p) ? "unit" : null,
                 unit: `${p}#${key}`,
                 path: p,
-                sites: [{ path: p, line: ur.find((u) => u.key === key)?.start }],
+                sites: [{ path: p, line: ur.find((u) => idOf(u) === id)?.start }],
                 prints: { O: o, B: b, T: t, R: r },
                 movedTo: [],
                 successors: [],
@@ -732,6 +796,16 @@ function lineCounts(text: string | null): Map<string, number> {
 /** R holds every line both sides kept or added, and none either side removed: B + T - O per line. */
 function exactUnion(a: Analysis, path: string): boolean {
     const [o, b, t, r] = (["O", "B", "T", "R"] as TreeName[]).map((x) => lineCounts(a.text(x, path)));
+    const sameCounts = (x: Map<string, number>, y: Map<string, number>): boolean =>
+        x.size === y.size && [...x].every(([line, n]) => y.get(line) === n);
+
+    // A side that changed the file without adding or removing a line (a swap, a reorder) leaves no trace in the counts.
+    if (
+        (a.trees.O.get(path) !== a.trees.B.get(path) && sameCounts(o!, b!)) ||
+        (a.trees.O.get(path) !== a.trees.T.get(path) && sameCounts(o!, t!))
+    ) {
+        return false;
+    }
 
     for (const line of new Set([...o!.keys(), ...b!.keys(), ...t!.keys(), ...r!.keys()])) {
         const want = Math.max(0, (b!.get(line) ?? 0) + (t!.get(line) ?? 0) - (o!.get(line) ?? 0));

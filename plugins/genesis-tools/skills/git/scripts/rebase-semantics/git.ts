@@ -11,6 +11,19 @@ export interface GitResult {
 
 /** spawnSync's default is 1 MiB; an overflow kills git and reads as an empty answer. */
 const MAX_BUFFER = 1 << 30;
+/** A git call that outlives this (a merge driver that never returns) ends the analysis as incomplete. */
+const GIT_TIMEOUT_MS = Number(process.env.GT_SEMANTICS_GIT_TIMEOUT_MS) || 300_000;
+
+/** A git call hit its deadline: the answer is unknown, so the analysis is incomplete (exit 5). */
+export class IncompleteAnalysis extends Error {}
+
+function spawnFailure(error: Error, what: string): Error {
+    if ("code" in error && error.code === "ETIMEDOUT") {
+        return new IncompleteAnalysis(`${what} timed out after ${GIT_TIMEOUT_MS / 1000} s: analysis incomplete`);
+    }
+
+    return error;
+}
 
 export function git(
     cwd: string,
@@ -22,10 +35,12 @@ export function git(
         maxBuffer: MAX_BUFFER,
         input: opts.input,
         env: opts.env ? { ...process.env, ...opts.env } : process.env,
+        timeout: GIT_TIMEOUT_MS,
+        killSignal: "SIGKILL",
     });
 
     if (r.error) {
-        throw r.error;
+        throw spawnFailure(r.error, `git ${args.join(" ")}`);
     }
 
     return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
@@ -161,11 +176,15 @@ function conflictType(s: Set<number>): ConflictType {
 /** Every blob text read once per run through one `git cat-file --batch` per load. */
 export class Blobs {
     private cache = new Map<string, string>();
+    /** Objects `cat-file` reported missing: not an empty blob, never cached as one. */
+    private missing = new Set<string>();
 
     constructor(private cwd: string) {}
 
     load(shas: Iterable<string | null>): void {
-        const want = [...new Set([...shas].filter((s): s is string => !!s && !this.cache.has(s)))];
+        const want = [
+            ...new Set([...shas].filter((s): s is string => !!s && !this.cache.has(s) && !this.missing.has(s))),
+        ];
 
         if (want.length === 0) {
             return;
@@ -174,10 +193,12 @@ export class Blobs {
         const r = spawnSync("git", ["-C", this.cwd, "cat-file", "--batch"], {
             input: `${want.join("\n")}\n`,
             maxBuffer: MAX_BUFFER,
+            timeout: GIT_TIMEOUT_MS,
+            killSignal: "SIGKILL",
         });
 
         if (r.error) {
-            throw r.error;
+            throw spawnFailure(r.error, "git cat-file --batch");
         }
 
         const buf = r.stdout as Buffer;
@@ -189,7 +210,7 @@ export class Blobs {
             at = nl + 1;
 
             if (header[1] === "missing" || header.length < 3) {
-                this.cache.set(header[0]!, "");
+                this.missing.add(header[0]!);
                 continue;
             }
 
@@ -204,7 +225,7 @@ export class Blobs {
             return null;
         }
 
-        if (!this.cache.has(sha)) {
+        if (!this.cache.has(sha) && !this.missing.has(sha)) {
             this.load([sha]);
         }
 
