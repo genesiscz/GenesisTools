@@ -16,6 +16,7 @@ import {
 import { parseEntityId, parseWatcherInput, parseWatcherPatch, WatcherValidationError } from "@app/monitor/lib/validate";
 import { concurrentMap } from "@genesiscz/utils/async";
 import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatRelativeTime } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
@@ -433,11 +434,22 @@ export function registerWatcherCommands(program: Command): void {
         )
         .argument("[id]", "Watcher id")
         .option("--url <target>", "Ad-hoc target to probe without saving a watcher")
-        .option("-k, --kind <kind>", "Kind for --url (default: guessed)")
+        .option("-k, --kind [kind]", "Kind for --url (default: guessed)")
         .option("--json", "Emit JSON")
-        .action(async (id: string | undefined, opts: { url?: string; kind?: string; json?: boolean }) => {
+        .action(async (id: string | undefined, opts: { url?: string; kind?: string | boolean; json?: boolean }) => {
             if (opts.url) {
-                const input = buildInput(opts.url, { kind: opts.kind, notify: true, deliver: true });
+                const kind = await pickEnumFlag({
+                    tool: toolCommand("monitor", "check"),
+                    subcommand: ["check"],
+                    flag: "--kind",
+                    given: opts.kind,
+                    values: WATCHER_KINDS,
+                });
+                if (kind === null) {
+                    return;
+                }
+
+                const input = buildInput(opts.url, { kind, notify: true, deliver: true });
                 const check = await runCheck(input);
 
                 if (opts.json) {

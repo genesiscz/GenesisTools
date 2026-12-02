@@ -41,7 +41,7 @@ interface WorkersFlags {
     until?: string;
     timezone?: string;
     by?: string | boolean;
-    backend?: string;
+    backend?: string | true;
     harness?: string | true;
     label?: string;
     backfill?: boolean;
@@ -258,7 +258,7 @@ export function registerWorkersCommand(program: Command): Command {
             "--by [dims]",
             `Group by a comma list of: ${WORKER_STATS_DIMENSIONS.join(", ")} (default: backend,model)`
         )
-        .option("--backend <list>", `Only these backends: ${BACKENDS.join(", ")}`);
+        .option("--backend [list]", `Only these backends: ${BACKENDS.join(", ")}`);
 
     return addHarnessOption(workers, "--backend")
         .option("--label <substr>", "Only sessions whose spawn --label contains this")
@@ -273,7 +273,8 @@ export function registerWorkersCommand(program: Command): Command {
             // Resolved before any mode, so a conflicting or unknown list is refused before a ledger write.
             const harness = resolveHarnessFlag({
                 harness: flags.harness,
-                legacy: flags.backend,
+                // A bare --backend is a given flag with an empty list, refused below with the list of backends.
+                legacy: flags.backend === true ? "" : flags.backend,
                 legacyFlag: "--backend",
             });
 
@@ -284,7 +285,12 @@ export function registerWorkersCommand(program: Command): Command {
             const backends = harness.raw !== undefined ? parseList(harness.raw, BACKENDS) : undefined;
 
             if (harness.raw !== undefined && !backends) {
-                out.printlnErr(suggestEnumFlag(TOOL, harness.flag, BACKENDS, { given: harness.raw || undefined }));
+                out.printlnErr(
+                    suggestEnumFlag(TOOL, harness.flag, BACKENDS, {
+                        subcommand: ["workers"],
+                        given: harness.raw || undefined,
+                    })
+                );
                 process.exitCode = 1;
                 return;
             }

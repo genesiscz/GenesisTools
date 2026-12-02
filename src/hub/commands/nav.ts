@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { createBuildProgressDisplay } from "@app/macos/lib/permissions/swift-progress";
 import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatRelativeTime } from "@genesiscz/utils/format";
 import { logger, out } from "@genesiscz/utils/logger";
@@ -275,7 +276,7 @@ export function registerNavCommands(program: Command): void {
         .option("--work <ref>", "open a Work item, handoff slot, or legacy task ledger id")
         .option("--session <id>", "select this session (id or prefix)")
         .option("--agent <id>", "open this agent in the Agents mode")
-        .option("--mode <mode>", HUB_MODES.join("|"))
+        .option("--mode [mode]", HUB_MODES.join("|"))
         .option("--tab <tab>", HUB_TABS.join("|"))
         .option("--reveal <path>", "with --pr: this repo-relative file in its review")
         .option("--actor <actor>", `${NAV_ACTORS.join("|")} (default: agent inside an agent session, else link)`)
@@ -284,7 +285,20 @@ export function registerNavCommands(program: Command): void {
         .option("--print-url", "print the hub link (with actor, note, from) instead of opening and recording")
         .option("--no-activate", "open behind the window in front, without taking focus")
         .option("--no-build", "never build; fail when GenesisTools.app is missing or stale")
-        .action(async (input: string | undefined, flags: NavOpenFlags) => navOpen(input, flags));
+        .action(async (input: string | undefined, flags: Omit<NavOpenFlags, "mode"> & { mode?: string | boolean }) => {
+            const mode = await pickEnumFlag({
+                tool: toolCommand("hub", "nav", "open"),
+                subcommand: ["nav", "open"],
+                flag: "--mode",
+                given: flags.mode,
+                values: HUB_MODES,
+            });
+            if (mode === null) {
+                return;
+            }
+
+            await navOpen(input, { ...flags, mode });
+        });
 
     nav.command("configure")
         .description("Persist the History limit and prune the log immediately")

@@ -61,6 +61,7 @@ Most tools follow these common patterns:
     - TTY: prompt with the possible values (`p.select` / `p.multiselect`).
     - non-TTY, or an invalid value: print `suggestEnumFlag("tools my-tool", "--flag", VALUES)` from `@genesiscz/utils/cli` (possible values plus a filled `suggestCommand` line), set `process.exitCode = 1`, return. Do not prompt.
     - Reference: `src/config/commands/profiling.ts` (`--scopes`, `--detail`).
+    - `pickEnumFlag` (`@genesiscz/utils/cli/enum-flag`) does all three for one value; with no `fallback` an absent flag is `undefined`. Lint `enum-flag-optional-value` refuses a `<value>` declaration of a flag whose value reaches `pickEnumFlag` in the same file.
 
 **Output Handling**: multiple destinations, colors, `--silent` / `--verbose`, and human inventory lists (never multi-column data through `out.log.info`): `.claude/rules/logging.md`.
 

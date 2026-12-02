@@ -8,7 +8,9 @@ import {
     resolveWorkItemId,
 } from "@app/azure-devops/lib/comments";
 import { requireConfig } from "@app/azure-devops/utils";
-import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable, renderCliHeader } from "@genesiscz/utils/table";
@@ -43,16 +45,17 @@ export function registerCommentCommand(program: Command): void {
         .alias("ls")
         .description("List the comments of a work item, newest first")
         .argument("<workitem>", "Work item id or URL")
-        .option("--format <format>", "Output format: table|json", "table")
-        .action(async (input: string, options: { format: string }) => {
-            if (!(LIST_FORMATS as readonly string[]).includes(options.format)) {
-                out.error(
-                    suggestEnumFlag(`${TOOL} comment list`, "--format", LIST_FORMATS, {
-                        subcommand: ["comment", "list"],
-                        given: options.format,
-                    })
-                );
-                process.exitCode = 1;
+        .option("--format [format]", "Output format: table|json", "table")
+        .action(async (input: string, options: { format: string | boolean }) => {
+            const format = await pickEnumFlag({
+                tool: toolCommand("azure-devops", "comment", "list"),
+                subcommand: ["comment", "list"],
+                flag: "--format",
+                given: options.format,
+                values: LIST_FORMATS,
+                fallback: "table",
+            });
+            if (!format) {
                 return;
             }
 
@@ -60,7 +63,7 @@ export function registerCommentCommand(program: Command): void {
             const workItemId = resolveWorkItemId(input, config.org);
             const comments = await new Api(config).getComments(workItemId);
 
-            if (options.format === "json") {
+            if (format === "json") {
                 out.result(comments);
                 return;
             }

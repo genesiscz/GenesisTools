@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { createBuildProgressDisplay } from "@app/macos/lib/permissions/swift-progress";
 import { isInteractive, runTool, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseSince, parseUntil } from "@genesiscz/utils/date";
 import { PR_LIST_STATES, type PrListState, parsePrRef, summarizeHostError } from "@genesiscz/utils/git/origins";
@@ -62,15 +63,11 @@ import {
     TIMELINE_RANGE_PRESETS,
     type TimelineKind,
 } from "./lib/timeline";
-import { TIMELINE_DETAIL_KINDS, type TimelineDetailKind, timelineDetail } from "./lib/timeline-detail";
+import { TIMELINE_DETAIL_KINDS, timelineDetail } from "./lib/timeline-detail";
 import { HUB_REGISTRARS } from "./registrars";
 
 function isPrListState(value: unknown): value is PrListState {
     return typeof value === "string" && (PR_LIST_STATES as readonly string[]).includes(value);
-}
-
-function isTimelineDetailKind(value: string): value is TimelineDetailKind {
-    return (TIMELINE_DETAIL_KINDS as readonly string[]).includes(value);
 }
 
 function isTimelineKind(value: string): value is TimelineKind {
@@ -659,7 +656,7 @@ timeline
     .description(
         "What one Activity row folds open to: a session's prompts and files, a commit's files, a push's commits, a PR's checks, a whole review thread"
     )
-    .requiredOption("--kind <kind>", TIMELINE_DETAIL_KINDS.join("|"))
+    .option("--kind [kind]", `${TIMELINE_DETAIL_KINDS.join("|")} (required)`)
     .requiredOption("--id <id>", "the row's id (commit:<sha>, turn:<session>, thread:<comment>, …) or the bare key")
     .option("--repo <path>", "the repository (commit, push)")
     .option("--pr <url>", "the PR/MR URL (pr, ci, thread)")
@@ -673,7 +670,7 @@ timeline
     .option("--json", "machine-readable output")
     .action(
         async (opts: {
-            kind: string;
+            kind?: string | boolean;
             id: string;
             repo?: string;
             pr?: string;
@@ -686,14 +683,15 @@ timeline
             maxCacheAge?: number;
             json?: boolean;
         }) => {
-            if (!isTimelineDetailKind(opts.kind)) {
-                out.log.error(
-                    suggestEnumFlag("tools hub", "--kind", TIMELINE_DETAIL_KINDS, {
-                        subcommand: ["timeline", "detail"],
-                        given: opts.kind,
-                    })
-                );
-                process.exitCode = 1;
+            // Required: an absent --kind asks like a bare one instead of commander's "required option" line.
+            const kind = await pickEnumFlag({
+                tool: toolCommand("hub", "timeline", "detail"),
+                subcommand: ["timeline", "detail"],
+                flag: "--kind",
+                given: opts.kind ?? true,
+                values: TIMELINE_DETAIL_KINDS,
+            });
+            if (!kind) {
                 return;
             }
 
@@ -725,7 +723,7 @@ timeline
             try {
                 const detail = await timelineDetail({
                     request: {
-                        kind: opts.kind,
+                        kind,
                         id: opts.id,
                         repo: opts.repo ? resolve(opts.repo) : undefined,
                         pr: opts.pr,

@@ -73,6 +73,27 @@ function rules(source: string, file = "src/example.ts"): string[] {
     return checkSource(file, source).map((f) => f.rule);
 }
 
+describe("enum-flag-optional-value", () => {
+    const picked =
+        'await pickEnumFlag({ tool: "tools x", subcommand: [], flag: "--mode", given: o.mode, values: MODES });\n';
+
+    test("a flag whose value goes to pickEnumFlag must not be declared <value>", () => {
+        expect(rules(`${picked}cmd.option("--mode <mode>", "a|b");`)).toContain("enum-flag-optional-value");
+        expect(rules(`${picked}cmd.option("-m, --mode <mode>", "a|b");`)).toContain("enum-flag-optional-value");
+        expect(rules(`${picked}cmd.requiredOption("--mode <mode>", "a|b");`)).toContain("enum-flag-optional-value");
+    });
+
+    test("an optional value, another flag, or a file without pickEnumFlag passes", () => {
+        expect(rules(`${picked}cmd.option("--mode [mode]", "a|b");`)).not.toContain("enum-flag-optional-value");
+        expect(rules(`${picked}cmd.option("--name <name>", "free text");`)).not.toContain("enum-flag-optional-value");
+        expect(rules('cmd.option("--mode <mode>", "a|b");')).not.toContain("enum-flag-optional-value");
+        // Another command of the file declares the picked flag [value]: the <value> one is a different flag.
+        expect(rules(`${picked}a.option("--mode [mode]", "a|b");\nb.option("--mode <text>", "free");`)).not.toContain(
+            "enum-flag-optional-value"
+        );
+    });
+});
+
 describe("swift-hand-joined-genesis-tools", () => {
     const join = 'let socket = home.appendingPathComponent(".genesis-tools/hub/server/hub.sock")';
 

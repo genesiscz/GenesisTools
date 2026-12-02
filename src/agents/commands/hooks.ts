@@ -6,6 +6,7 @@ import { hooksConfigPath } from "@genesiscz/utils/agents/hooks/config-section";
 import { harnessHooks } from "@genesiscz/utils/ai/providers/harness-hooks";
 import { harnessLabel } from "@genesiscz/utils/ai/providers/harness-index";
 import { suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
@@ -53,7 +54,6 @@ import {
     MOD_SWITCHES,
     MODS_PLUGIN,
     MODS_SCOPES,
-    type ModsScope,
     modSwitchKeys,
     modsPluginState,
     modsWatchState,
@@ -1095,14 +1095,19 @@ function registerMods(hooks: Command): void {
 
     mods.command("install")
         .description("Install the mods plugin from this repository's marketplace")
-        .option("--scope <scope>", `Where Claude Code records it: ${MODS_SCOPES.join(", ")}`, "user")
+        .option("--scope [scope]", `Where Claude Code records it: ${MODS_SCOPES.join(", ")}`, "user")
         .option("--write", "Actually install; without it this is a dry run")
-        .action((options: { scope: string; write?: boolean }) => {
-            const scope = MODS_SCOPES.find((candidate): candidate is ModsScope => candidate === options.scope);
+        .action(async (options: { scope: string | boolean; write?: boolean }) => {
+            const scope = await pickEnumFlag({
+                tool: toolCommand("agents", "hooks", "mods", "install"),
+                subcommand: ["hooks", "mods", "install"],
+                flag: "--scope",
+                given: options.scope,
+                values: MODS_SCOPES,
+                fallback: "user",
+            });
 
             if (!scope) {
-                ui.raw(suggestEnumFlag("tools agents hooks mods install", "--scope", MODS_SCOPES));
-                process.exitCode = 1;
                 return;
             }
 

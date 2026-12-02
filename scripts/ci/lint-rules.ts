@@ -107,6 +107,28 @@ interface Rule {
     allowedCounts?: ReadonlyMap<string, number>;
 }
 
+/** `"--mode <mode>"` or `"-m, --mode <mode>"`: a flag declared with a required value; group 1 is the long flag. */
+const ANGLE_VALUE_FLAG = /^["'`](?:-[A-Za-z?], )?(--[a-z][\w-]*) <[^>]+>["'`]$/;
+const PICKED_FLAG = /\bflag:\s*["'`](--[a-z][\w-]*)["'`]/g;
+const OPTIONAL_VALUE_FLAG = /["'`](?:-[A-Za-z?], )?(--[a-z][\w-]*) \[[^\]]+\]["'`]/g;
+let pickedFlagsCache: { source: string; flags: ReadonlySet<string> } | undefined;
+
+/**
+ * The `flag:` names of a file that calls pickEnumFlag, less the flags the file also declares `[value]`: that
+ * declaration is the one the pick reads, and a `<value>` one of the same name belongs to another command.
+ */
+function pickedEnumFlags(source: string): ReadonlySet<string> {
+    if (pickedFlagsCache?.source !== source) {
+        const optional = new Set([...source.matchAll(OPTIONAL_VALUE_FLAG)].map((match) => match[1]));
+        const flags = source.includes("pickEnumFlag(")
+            ? new Set([...source.matchAll(PICKED_FLAG)].map((match) => match[1]).filter((flag) => !optional.has(flag)))
+            : new Set<string>();
+        pickedFlagsCache = { source, flags };
+    }
+
+    return pickedFlagsCache.flags;
+}
+
 function ruleApplies(rule: Rule, file: string, ratchets = true): boolean {
     return (
         (rule.onlyIn?.test(file) ?? true) && !rule.allowedIn?.test(file) && !(ratchets && rule.allowedFiles?.has(file))
@@ -871,6 +893,29 @@ export function execCallWithoutDeadline(node: SgNode): boolean {
 }
 
 const RULES: Rule[] = [
+    {
+        name: "enum-flag-optional-value",
+        severity: "error",
+        message:
+            "This flag's value goes to pickEnumFlag, so declare it `--flag [value]`: with `<value>` commander refuses a " +
+            'bare flag before the helper can open its picker or list the values (.claude/rules/tools.md "Enumerated flags"). ' +
+            "Only a pickEnumFlag call in the same file is seen.",
+        kinds: ["arguments"],
+        matcher: {
+            rule: {
+                kind: "arguments",
+                inside: { kind: "call_expression", has: { field: "function", regex: "\\.(?:option|requiredOption)$" } },
+            },
+        },
+        test: (_text, node) => {
+            const spec = node
+                .children()
+                .find((child) => child.isNamed())
+                ?.text();
+            const declared = spec ? ANGLE_VALUE_FLAG.exec(spec)?.[1] : undefined;
+            return declared !== undefined && pickedEnumFlags(node.getRoot().root().text()).has(declared);
+        },
+    },
     {
         name: "no-hand-rolled-app-check",
         severity: "error",

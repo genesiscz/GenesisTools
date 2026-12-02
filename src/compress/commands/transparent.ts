@@ -1,4 +1,5 @@
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { availableTransparentWriter, type TransparentWriter } from "@genesiscz/utils/compress/transparent";
 import type { TransparentAlgorithm } from "@genesiscz/utils/compress/transparent-native";
 import { formatBytes } from "@genesiscz/utils/format";
@@ -8,13 +9,14 @@ import type { Command } from "commander";
 import { type TransparentOptions as Options, runTransparentPaths } from "../lib/transparent";
 
 const ALGORITHMS = ["zlib", "lzvn", "lzfse"] as const;
+const PRESETS = ["agents"] as const;
 async function writerFor(value: string | boolean | undefined, mode: string): Promise<TransparentWriter | null> {
     if (value === undefined) {
         return availableTransparentWriter();
     }
 
     const selected = await pickEnumFlag({
-        tool: "compress",
+        tool: toolCommand("compress", "transparent", mode),
         subcommand: ["transparent", mode],
         flag: "--algorithm",
         given: value,
@@ -48,7 +50,7 @@ export function registerTransparentCommands(program: Command): void {
                 (value: string, previous: string[]) => [...previous, value],
                 []
             )
-            .option("--preset <name>", "agents: configured harness roots")
+            .option("--preset [name]", "agents: configured harness roots")
             .option("--older <duration>", "minimum file age, defaults to configured 3d")
             .option("--min-kb <n>", "minimum logical size, defaults to configured 64 KiB")
             .option("--ext <list>", "comma-separated text extensions")
@@ -59,12 +61,28 @@ export function registerTransparentCommands(program: Command): void {
             .option("--on-battery", "explicitly permit apply on battery")
             .option("--json", "machine-readable result")
             .action(async (paths: string[], options: Options) => {
+                const preset = await pickEnumFlag({
+                    tool: toolCommand("compress", "transparent", mode),
+                    subcommand: ["transparent", mode],
+                    flag: "--preset",
+                    given: options.preset,
+                    values: PRESETS,
+                });
+                if (preset === null) {
+                    return;
+                }
+
                 const writer = await writerFor(options.algorithm, mode);
                 if (!writer) {
                     return;
                 }
 
-                const result = await runTransparentPaths({ paths, options, apply: mode === "apply", writer });
+                const result = await runTransparentPaths({
+                    paths,
+                    options: { ...options, preset },
+                    apply: mode === "apply",
+                    writer,
+                });
                 if (options.json) {
                     out.result(result);
                 } else {

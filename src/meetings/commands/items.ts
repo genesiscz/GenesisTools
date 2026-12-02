@@ -385,7 +385,7 @@ async function suggest(
 
 async function items(
     ref: string,
-    opts: { status?: string | boolean; kind?: string; json?: boolean; format?: string | boolean }
+    opts: { status?: string | boolean; kind?: string | boolean; json?: boolean; format?: string | boolean }
 ): Promise<void> {
     const format = await listingFormat({ opts, values: ITEM_FORMATS, piped: "tsv", subcommand: ["items"] });
 
@@ -508,8 +508,18 @@ function findingFromFlags(opts: AddOptions): Record<string, unknown> {
  */
 async function addItems(ref: string, own: AddOptions, command: Command): Promise<void> {
     // The parent `items` has a `--kind` filter of its own, and Commander gives a shared flag to the parent.
-    const parentKind = command.parent?.opts<{ kind?: string }>().kind;
-    const opts: AddOptions = { ...own, ...(own.kind === undefined && parentKind ? { kind: parentKind } : {}) };
+    const parentKind = command.parent?.opts<{ kind?: string | boolean }>().kind;
+    const given = own.kind ?? parentKind;
+    const kind =
+        given === undefined
+            ? undefined
+            : await resolveEnum({ value: given, values: FINDING_KINDS, flag: "--kind", subcommand: ["items", "add"] });
+
+    if (given !== undefined && !kind) {
+        return;
+    }
+
+    const opts: AddOptions = { ...own, kind };
     const store = new MeetingStore();
     const record = requireMeeting(store, ref);
 
@@ -647,11 +657,20 @@ async function decide(
         minConfidence?: string;
         reason?: string;
         json?: boolean;
-        kind?: RejectFilter["kind"];
+        kind?: string | boolean;
         where?: string;
         relayed?: boolean;
     }
 ): Promise<void> {
+    const kind =
+        opts.kind === undefined
+            ? undefined
+            : await resolveEnum({ value: opts.kind, values: FINDING_KINDS, flag: "--kind", subcommand: ["reject"] });
+
+    if (opts.kind !== undefined && !kind) {
+        return;
+    }
+
     const store = new MeetingStore();
     const record = requireMeeting(store, ref);
 
@@ -662,7 +681,7 @@ async function decide(
     // The filter goes with the reject, so the journal checks it again under its lock: an item confirmed or changed
     // between this pick and the save keeps its newer state.
     const filter: RejectFilter | undefined =
-        status === "rejected" && (opts.kind || opts.where) ? { kind: opts.kind, where: opts.where } : undefined;
+        status === "rejected" && (kind || opts.where) ? { kind, where: opts.where } : undefined;
 
     if (filter) {
         if (ids.length > 0 || opts.minConfidence !== undefined) {
@@ -1049,19 +1068,19 @@ export function registerItemCommands(program: Command): void {
         .command("reject")
         .argument("<meeting>", MEETING_REF)
         .argument("[items...]")
-        .option("--kind <kind>", "suggested item kind")
+        .option("--kind [kind]", "suggested item kind")
         .option("--where <comparison>", "confidence<0.6 or priority>=1")
         .option("--json", "print decision JSON")
         .action(
             (
                 ref: string,
                 ids: string[],
-                opts: { kind?: RejectFilter["kind"]; where?: string; json?: boolean },
+                opts: { kind?: string | boolean; where?: string; json?: boolean },
                 command: Command
             ) => {
                 // The parent `items` has `--kind` and `--json` of its own, and Commander gives a shared flag to the
                 // parent: read them from there when this command did not get them.
-                const shared = command.parent?.opts<{ kind?: RejectFilter["kind"]; json?: boolean }>() ?? {};
+                const shared = command.parent?.opts<{ kind?: string | boolean; json?: boolean }>() ?? {};
                 return decide("rejected", ref, ids, {
                     ...opts,
                     kind: opts.kind ?? shared.kind,
@@ -1128,7 +1147,7 @@ export function registerItemCommands(program: Command): void {
         .argument("<meeting>", MEETING_REF)
         .description("The meeting's items with their status, confidence and rules")
         .option("--status [status]", ITEM_STATUSES.join(" | "))
-        .option("--kind <kind>", "speaker-range | label | join | term | question")
+        .option("--kind [kind]", "speaker-range | label | join | term | question")
         .option("--format [format]", `${ITEM_FORMATS.join(" | ")} (default: table in a terminal, tsv in a pipe)`)
         .option("--json", "print JSON")
         .action(items)
@@ -1137,7 +1156,7 @@ export function registerItemCommands(program: Command): void {
         .description(
             `Add an agent's finding (a speaker range, a join or a term, with a confidence and a reason; a label that tracks no one person in a stretch, with a reason) or a question for ${toolCommand("meetings", "listen")}`
         )
-        .option("--kind <kind>", `${FINDING_KINDS.join(" | ")} (default question)`)
+        .option("--kind [kind]", `${FINDING_KINDS.join(" | ")} (default question)`)
         .option("--listen", "same as --kind question")
         .option("--from-file <json>", "a batch: an array of findings in the shape the flags make (see the README)")
         .option("--from <time>", "range start: 37:43, 1:02:10 or seconds (speaker-range, label, question)")
@@ -1199,7 +1218,7 @@ export function registerItemCommands(program: Command): void {
 
         if (status === "rejected") {
             command
-                .option("--kind <kind>", "reject suggested items of this kind")
+                .option("--kind [kind]", "reject suggested items of this kind")
                 .option("--where <comparison>", "confidence<0.6 or priority>=1");
         }
         // Only a confirm takes a value: a reject keeps nothing of the item.

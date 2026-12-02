@@ -24,6 +24,8 @@ import { POINT_OUTCOMES, type SuiteKind } from "@app/azure-devops/lib/test-plans
 import { parseFieldSpec } from "@app/azure-devops/lib/work-item-update";
 import { requireConfig } from "@app/azure-devops/utils";
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { type Command, Option } from "commander";
 import pc from "picocolors";
@@ -32,6 +34,7 @@ const TOOL = "tools azure-devops";
 const FORMATS = ["md", "json"] as const;
 const SEARCH_KINDS: readonly SearchKind[] = ["plan", "suite", "case"];
 const SUITE_KINDS: readonly SuiteKind[] = ["static", "requirement", "query"];
+const PLAN_STATES = ["Active", "Inactive"] as const;
 const OUTCOMES = [...POINT_OUTCOMES, "active"] as const;
 
 interface FormatOptions {
@@ -165,21 +168,21 @@ interface PlanFlags extends FormatOptions {
     start?: string;
     end?: string;
     description?: string;
-    state?: string;
+    state?: string | boolean;
     confirm?: boolean;
 }
 
-function planInput(options: PlanFlags, subcommand: string[]): PlanInput | null {
-    let state: PlanInput["state"];
+async function planInput(options: PlanFlags, subcommand: string[]): Promise<PlanInput | null> {
+    const state = await pickEnumFlag({
+        tool: toolCommand("azure-devops", ...subcommand),
+        subcommand,
+        flag: "--state",
+        given: options.state,
+        values: PLAN_STATES,
+    });
 
-    if (options.state !== undefined) {
-        const picked = pick(options.state, ["Active", "Inactive"] as const, "--state", subcommand);
-
-        if (!picked) {
-            return null;
-        }
-
-        state = picked;
+    if (state === null) {
+        return null;
     }
 
     return {
@@ -201,7 +204,7 @@ function withPlanFields(command: Command): Command {
         .option("--start <date>", "Start date (ISO, e.g. 2026-11-04)")
         .option("--end <date>", "End date (ISO)")
         .option("--description <file>", "Description from a file ('-' reads stdin)")
-        .option("--state <state>", "Active|Inactive");
+        .option("--state [state]", "Active|Inactive");
 }
 
 interface CaseFlags extends FormatOptions {
@@ -318,7 +321,7 @@ export function registerTestPlanCommand(program: Command, caseService: typeof se
 
     withConfirm(withPlanFields(testplan.command("create").description("Create a test plan"))).action(
         async (options: PlanFlags) => {
-            const input = planInput(options, ["testplan", "create"]);
+            const input = await planInput(options, ["testplan", "create"]);
 
             if (!input) {
                 return;
@@ -349,7 +352,7 @@ export function registerTestPlanCommand(program: Command, caseService: typeof se
                 .argument("<plan>", "Plan id or URL")
         )
     ).action(async (planArg: string, options: PlanFlags) => {
-        const input = planInput(options, ["testplan", "update"]);
+        const input = await planInput(options, ["testplan", "update"]);
 
         if (!input) {
             return;
