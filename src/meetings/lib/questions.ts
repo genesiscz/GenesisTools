@@ -206,16 +206,31 @@ function speakerChoices(
 }
 
 /**
- * Who a line that does not sound like its seat's only person can be: everyone else in the call at that time, never
- * the seat person. The line's eligibility is no filter here: it names the people of the line's own seat, and the
- * voice says the speaker is not one of them (2026-11-25: twelve such questions offered only the seat person).
+ * Who a line that does not sound like its seat's only person can be: never the seat person. The people the line's
+ * eligibility allows beside that person are the choices (it knows who was muted or away). When it allows only the
+ * seat person, it names the line's own seat, and the voice says the speaker is not there: then everyone else in the
+ * call at that time is a choice (2026-11-25: twelve such questions offered only the seat person).
  */
 function strangerChoices(
     owner: string,
     ranges: readonly RangeItem[],
     atSec: number,
-    context: QuestionContext
+    context: QuestionContext,
+    allowed: string[] | undefined
 ): string[] {
+    const eligible = allowed?.filter((name) => !sameName(name, owner)) ?? [];
+
+    if (eligible.length > 0) {
+        return speakerChoices(
+            [...ranges.flatMap((r) => r.candidates ?? []), ...(context.candidates ?? [])].filter(
+                (name) => !sameName(name, owner)
+            ),
+            eligible,
+            [],
+            context.speakers
+        );
+    }
+
     const { present, absent } = presenceAt(context.presence, atSec);
     const others = [
         ...ranges.flatMap((r) => r.candidates ?? []),
@@ -272,7 +287,7 @@ export function groupSpeakerQuestions(
         const allowed = context.speakers?.choices(indices);
         const choices =
             stranger && typeof owner === "string"
-                ? strangerChoices(owner, ranges, fromSec, context)
+                ? strangerChoices(owner, ranges, fromSec, context, allowed)
                 : speakerChoices(
                       [
                           ...(typeof person === "string" ? [person] : []),
@@ -339,9 +354,14 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
             continue;
         }
-        // A stranger question offers the people of the other seat, whom the line's own eligibility leaves out.
-        const allowed = question.evidence?.reason === "not-the-seat-person" ? undefined : speakers.choices(indices);
-        if (allowed) {
+        // A stranger question never offers its seat person, and it keeps the people of the other seat when the
+        // line's own eligibility allows nobody else.
+        const seatPerson =
+            question.evidence?.reason === "not-the-seat-person" ? question.evidence.seatPerson : undefined;
+        const eligible = speakers.choices(indices);
+        const allowed =
+            typeof seatPerson === "string" ? eligible?.filter((name) => !sameName(name, seatPerson)) : eligible;
+        if (allowed && (typeof seatPerson !== "string" || allowed.length > 0)) {
             const choices = speakerChoices(question.choices, allowed, [], speakers);
             if (!Bun.deepEquals(choices, question.choices)) {
                 question.choices = choices;
