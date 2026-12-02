@@ -318,6 +318,9 @@ function summaryOf(input: {
             .query<{ czk: number }, Params>(
                 `SELECT l.price_czk AS czk FROM listings l JOIN listing_class lc ON lc.listing_id = l.id AND lc.profile = ?
                  WHERE l.state = 'active' AND lc.class = ? AND l.price_kind = 'exact' AND l.price_czk IS NOT NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM json_each(COALESCE(lc.verdict_flags_json, lc.flags_json)) WHERE value = 'deposit_price'
+                   )
                  ORDER BY l.price_czk`
             )
             .all(input.profileId, target)
