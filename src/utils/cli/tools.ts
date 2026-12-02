@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
@@ -251,6 +252,45 @@ export async function collectOutput(
 }
 
 /**
+ * The error of a tool start whose working folder is missing. Bun reports it as `ENOENT … posix_spawn '<program>'`,
+ * which names the launcher although the launcher exists; this one names the folder.
+ */
+export class MissingWorkingFolderError extends Error {
+    readonly code = "ENOENT";
+
+    constructor(
+        readonly path: string,
+        cause: unknown
+    ) {
+        super(
+            `the working folder ${path} does not exist, so the tool could not start (${cause instanceof Error ? cause.message : String(cause)})`,
+            { cause }
+        );
+        this.name = "MissingWorkingFolderError";
+    }
+}
+
+function isEnoent(error: unknown): boolean {
+    return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+/**
+ * Runs one spawn of a tool in `cwd`. When Bun throws ENOENT and the folder is gone, the error names the folder
+ * (`MissingWorkingFolderError`); any other error passes as it is.
+ */
+function spawnInFolder<T>(cwd: string, spawn: (cwd: string) => T): T {
+    try {
+        return spawn(cwd);
+    } catch (error) {
+        if (isEnoent(error) && !existsSync(cwd)) {
+            throw new MissingWorkingFolderError(cwd, error);
+        }
+
+        throw error;
+    }
+}
+
+/**
  * Spawn a GenesisTools tool and capture its output.
  * Usage: `execTool(["claude", "usage"])` runs `tools claude usage`
  */
@@ -260,14 +300,16 @@ export async function execTool(args: string[], options?: RunToolOptions): Promis
     // An output cap counts: past it the child is stopped, and so must everything it started.
     const bounded =
         options?.timeout !== undefined || options?.signal !== undefined || options?.maxOutputBytes !== undefined;
-    const proc = Bun.spawn([namedBunExecPath("tools"), "run", getToolsPath(), ...args], {
-        cwd: options?.cwd ?? process.cwd(),
-        stdin: options?.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...env.getProcessEnv(), ...options?.env },
-        detached: bounded,
-    });
+    const proc = spawnInFolder(options?.cwd ?? process.cwd(), (cwd) =>
+        Bun.spawn([namedBunExecPath("tools"), "run", getToolsPath(), ...args], {
+            cwd,
+            stdin: options?.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
+            stdout: "pipe",
+            stderr: "pipe",
+            env: { ...env.getProcessEnv(), ...options?.env },
+            detached: bounded,
+        })
+    );
     const { stdout, stderr, exitCode, timedOut, truncated } = await collectOutput(proc, options?.timeout, {
         group: bounded,
         signal: options?.signal,
@@ -302,13 +344,15 @@ export function spawnToolDetached(args: string[], options?: DetachedToolOptions)
     const command = [namedBunExecPath("tools"), "run", getToolsPath(), ...args];
     const argv =
         options?.reparent && process.platform !== "win32" ? ["/bin/sh", "-c", '("$@" &)', "sh", ...command] : command;
-    const proc = Bun.spawn(argv, {
-        cwd: options?.cwd ?? process.cwd(),
-        stdio: ["ignore", "ignore", "ignore"],
-        // The `tools` wrapper skips its orphan watchdog for this start.
-        env: { ...env.getProcessEnv(), ...options?.env, [DETACHED_ENV]: "1" },
-        detached: true,
-    });
+    const proc = spawnInFolder(options?.cwd ?? process.cwd(), (cwd) =>
+        Bun.spawn(argv, {
+            cwd,
+            stdio: ["ignore", "ignore", "ignore"],
+            // The `tools` wrapper skips its orphan watchdog for this start.
+            env: { ...env.getProcessEnv(), ...options?.env, [DETACHED_ENV]: "1" },
+            detached: true,
+        })
+    );
     proc.unref();
     return proc.pid;
 }
@@ -321,11 +365,13 @@ export async function execToolInteractive(
     args: string[],
     options?: Omit<RunToolOptions, "timeout">
 ): Promise<ExecResult> {
-    const proc = Bun.spawn([namedBunExecPath("tools"), "run", getToolsPath(), ...args], {
-        cwd: options?.cwd ?? process.cwd(),
-        stdio: ["inherit", "inherit", "inherit"],
-        env: { ...env.getProcessEnv(), ...options?.env },
-    });
+    const proc = spawnInFolder(options?.cwd ?? process.cwd(), (cwd) =>
+        Bun.spawn([namedBunExecPath("tools"), "run", getToolsPath(), ...args], {
+            cwd,
+            stdio: ["inherit", "inherit", "inherit"],
+            env: { ...env.getProcessEnv(), ...options?.env },
+        })
+    );
 
     const exitCode = await proc.exited;
 

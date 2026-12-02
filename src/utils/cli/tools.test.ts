@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
-import { collectOutput } from "./tools";
+import { collectOutput, execTool, execToolInteractive, MissingWorkingFolderError, spawnToolDetached } from "./tools";
 
 async function until(check: () => boolean, deadlineMs: number): Promise<boolean> {
     const end = Date.now() + deadlineMs;
@@ -105,5 +105,26 @@ describe.skipIf(process.platform === "win32")("collectOutput bounds", () => {
         const result = await collectOutput(proc, undefined, { signal: controller.signal, graceMs: 200 });
 
         expect(result).toMatchObject({ exitCode: 124, timedOut: true });
+    });
+});
+
+describe("a tool start in a missing working folder", () => {
+    const missing = join(mkdtempSync(join(tmpdir(), "tool-cwd-")), "gone");
+
+    test("execTool names the folder, not the launcher", async () => {
+        const started = execTool(["--version"], { cwd: missing });
+        await expect(started).rejects.toBeInstanceOf(MissingWorkingFolderError);
+        await expect(started).rejects.toThrow(`the working folder ${missing} does not exist`);
+    });
+
+    test("spawnToolDetached and execToolInteractive name it too", async () => {
+        expect(() => spawnToolDetached(["--version"], { cwd: missing })).toThrow(missing);
+        await expect(execToolInteractive(["--version"], { cwd: missing })).rejects.toThrow(missing);
+    });
+
+    test("the error keeps the ENOENT code and Bun's own message", () => {
+        const error = new MissingWorkingFolderError(missing, new Error("ENOENT: posix_spawn '/bin/x'"));
+        expect(error.code).toBe("ENOENT");
+        expect(error.message).toContain("posix_spawn '/bin/x'");
     });
 });
