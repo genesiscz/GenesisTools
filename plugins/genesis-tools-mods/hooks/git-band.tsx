@@ -501,11 +501,39 @@ async function gitText(host: Host, argv: string[], root: string, ttlMs: number):
 }
 
 /**
+ * The checkouts whose folder was gone at the last read. A removed worktree keeps its row, so every pass of every
+ * session that had touched it started `git status` in a folder that is not there (2026-12-01 and 12-02: 3,914 spawns
+ * that failed with ENOENT, 15 folders). A folder in this set is asked for with one `exists` until it is back.
+ */
+const goneRoots = new Set<string>();
+
+/**
  * A checkout's `git status --porcelain --branch`, shared with every session (and the /tmp usage mod) that reads the
  * same checkout. `--no-optional-locks`: a background read never takes the index lock a commit or a stage needs.
  */
-export function checkoutStatus(host: Host, root: string, ttlMs = TIMER_SHARED_MS): Promise<string | undefined> {
-    return gitText(host, ["git", "--no-optional-locks", "status", "--porcelain", "--branch"], root, ttlMs);
+export async function checkoutStatus(host: Host, root: string, ttlMs = TIMER_SHARED_MS): Promise<string | undefined> {
+    const isThere = () => host.exists(root).catch(() => true);
+
+    if (goneRoots.has(root)) {
+        if (!(await isThere())) {
+            return undefined;
+        }
+
+        goneRoots.delete(root);
+    }
+
+    const status = await gitText(
+        host,
+        ["git", "--no-optional-locks", "status", "--porcelain", "--branch"],
+        root,
+        ttlMs
+    );
+
+    if (status === undefined && !(await isThere())) {
+        goneRoots.add(root);
+    }
+
+    return status;
 }
 
 async function readRow(

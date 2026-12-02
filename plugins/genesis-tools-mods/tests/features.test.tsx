@@ -74,6 +74,7 @@ import {
 } from "../hooks/genesis";
 import {
     checkCounts,
+    checkoutStatus,
     checksOf,
     fitLabels,
     ghFailureTtl,
@@ -5555,4 +5556,45 @@ test("takesSeveral: the plugin's copy follows the source's rules", () => {
     expect(takesSeveral({ prompt: "Should users select multiple sessions?", options: ["x", "y"] })).toBe(false);
     expect(takesSeveral({ prompt: "Pick several of these:", options: ["x", "y"] })).toBe(true);
     expect(takesSeveral({ prompt: "Tick all that apply.", options: ["x", "y"] })).toBe(true);
+});
+
+test("git band: a checkout whose folder is gone gets one git status, then only an exists until it is back", async () => {
+    // 2026-12-02: 15 removed worktrees kept their rows, and each pass started `git status` in a folder that is not there.
+    const base = checkoutHost();
+    const spawns: string[] = [];
+    let isThere = false;
+    const host: Host = {
+        ...base,
+        async exists(path) {
+            return path === "/work/gone-wt" ? isThere : base.exists(path);
+        },
+        async run(argv, init) {
+            if (init?.cwd === "/work/gone-wt" && argv[0] === "git") {
+                spawns.push(argv.join(" "));
+
+                if (!isThere) {
+                    throw new Error("$.process.run(git) failed to start: ENOENT");
+                }
+
+                return {
+                    exitCode: 0,
+                    stdout: "## main\n",
+                    stderr: "",
+                    isStdoutTruncated: false,
+                    isStderrTruncated: false,
+                };
+            }
+
+            return base.run(argv, init);
+        },
+    };
+
+    expect(await checkoutStatus(host, "/work/gone-wt", 0)).toBeUndefined();
+    expect(await checkoutStatus(host, "/work/gone-wt", 0)).toBeUndefined();
+    expect(await checkoutStatus(host, "/work/gone-wt", 0)).toBeUndefined();
+    expect(spawns).toHaveLength(1);
+
+    isThere = true;
+    expect(await checkoutStatus(host, "/work/gone-wt", 0)).toBe("## main\n");
+    expect(spawns).toHaveLength(2);
 });
