@@ -17,8 +17,10 @@ the real output.
 > `status: blind-done` in its frontmatter. Name the alternatives you considered and why you rejected
 > them. Score your design against each rubric criterion in one line each.
 >
-> You may read code, docs and tools on this machine to test an idea, but change nothing outside your
-> seat file. Report in at most five lines: the core idea, and the one question you are least sure of.
+> This phase has NO project context. Use brief 1, references that are not part of the project (published
+> docs, a library's public source) and synthetic experiments in a scratch folder to test an idea. Do not read
+> the real project's code, docs or notes: they arrive with brief 2. Change nothing outside your seat file.
+> Report in at most five lines: the core idea, and the one question you are least sure of.
 
 ## Phase 2: grounding (resume the same seat at once)
 

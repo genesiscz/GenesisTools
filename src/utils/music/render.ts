@@ -236,6 +236,14 @@ export async function renderScore(options: {
         let trimDb = 0;
 
         let lowCutDb = 0;
+        // The limited file and its loudness depend on the margin alone: an encoder retry (trimDb) keeps them.
+        let limited:
+            | {
+                  margin: number;
+                  reached: Awaited<ReturnType<typeof limitToTarget>>;
+                  measured?: Awaited<ReturnType<typeof analyze>>;
+              }
+            | undefined;
 
         if (limiter) {
             mix ??= await readFloat(raw, samples);
@@ -254,15 +262,22 @@ export async function renderScore(options: {
 
             if (limiter && mix) {
                 source = join(folder, "limited.wav");
-                const reached = await limitToTarget({
-                    mix,
-                    file: source,
-                    trim,
-                    targetLufs,
-                    ceilingDb: peakDb - margin,
-                    clipDb: score.master?.clip ?? 3,
-                    maxLossDb: guard ? MAX_LIMITER_LOSS_DB : Number.POSITIVE_INFINITY,
-                });
+                if (limited?.margin !== margin) {
+                    limited = {
+                        margin,
+                        reached: await limitToTarget({
+                            mix,
+                            file: source,
+                            trim,
+                            targetLufs,
+                            ceilingDb: peakDb - margin,
+                            clipDb: score.master?.clip ?? 3,
+                            maxLossDb: guard ? MAX_LIMITER_LOSS_DB : Number.POSITIVE_INFINITY,
+                        }),
+                    };
+                }
+
+                const { reached } = limited;
                 goal = Math.min(targetLufs, reached.lufs + 0.15);
                 report = {
                     limiterLossDb: Number(reached.lossDb.toFixed(2)),
@@ -272,7 +287,11 @@ export async function renderScore(options: {
                 };
             }
 
-            const measured = await analyze(source, trim);
+            if (limited && !limited.measured) {
+                limited.measured = await analyze(source, trim);
+            }
+
+            const measured = limited?.measured ?? (await analyze(source, trim));
             const gainDb = goal - measured.lufs - trimDb;
             const over = measured.truePeakDb + gainDb - peakDb;
 

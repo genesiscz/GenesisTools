@@ -66,8 +66,14 @@ const HEADER_RE = new RegExp(
 );
 
 function jsonString(literal: string): string | undefined {
-    const value: unknown = SafeJSON.parse(literal, { strict: true });
-    return typeof value === "string" ? value : undefined;
+    try {
+        const value: unknown = SafeJSON.parse(literal, { strict: true });
+        return typeof value === "string" ? value : undefined;
+    } catch (error) {
+        // An escape such as \x fits the header pattern but is no JSON: the whole file is read and checked instead.
+        log.debug({ error }, "a source copy header field is not a JSON string");
+        return undefined;
+    }
 }
 
 /** The whole copy file, or undefined when it is missing, cut short or of another shape (a valid answer then replaces it). */
@@ -156,6 +162,19 @@ function digest(value: unknown): string {
     return createHash("sha256").update(SafeJSON.stringify(value)).digest("hex");
 }
 
+/** A saved value has the shape of its part: a meeting has a transcript list, evidence and clock are objects or null. */
+function hasPartShape(part: SourceCopyPart, value: unknown): boolean {
+    if (value === null) {
+        return part !== "meeting";
+    }
+
+    if (typeof value !== "object" || Array.isArray(value)) {
+        return false;
+    }
+
+    return part !== "meeting" || ("transcript" in value && Array.isArray(value.transcript));
+}
+
 /** The saved copy of one part for this source meeting; undefined when none is saved or it names another meeting. */
 export function readSourceCopy<P extends SourceCopyPart>(
     folder: string,
@@ -165,6 +184,11 @@ export function readSourceCopy<P extends SourceCopyPart>(
     const file = readCopyFile(copyPath(folder, part));
 
     if (!file || file.sourceId !== ref.sourceId || file.sourceMeetingId !== ref.sourceMeetingId) {
+        return undefined;
+    }
+
+    if (!hasPartShape(part, file.value)) {
+        log.warn({ folder, part }, "the record's source copy holds a value of another shape; it is ignored");
         return undefined;
     }
 
@@ -307,7 +331,8 @@ export function copyBackedSource(
         }
 
         if (!saving) {
-            return value;
+            // Not writing must not change what a probe reads: a null answer still falls back to the copy, as keep does.
+            return value === null ? (readSourceCopy(folder, part, refOf(sourceMeetingId))?.value ?? value) : value;
         }
 
         try {
@@ -322,7 +347,10 @@ export function copyBackedSource(
     return {
         ...source,
         load: async (id) => {
-            const first = saving && !copyHeader(folder, "meeting", refOf(id));
+            const complete = (["meeting", "evidence", "clock"] as const).every((part) =>
+                copyHeader(folder, part, refOf(id))
+            );
+            const first = saving && !complete;
             const meeting = await backed(
                 "meeting",
                 id,

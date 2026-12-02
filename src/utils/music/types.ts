@@ -229,7 +229,8 @@ export const sourceSchema = z.discriminatedUnion("kind", [
          */
         mode: z.enum(["hit", "pitched", "slices"]).default("hit"),
         root: z.number().int().min(0).max(127).default(60),
-        slices: z.number().int().min(1).max(128).default(16),
+        /** Note 36 plays the first slice and note 127 the 92nd, so a part cannot address more. */
+        slices: z.number().int().min(1).max(92).default(16),
         /** Speed factor. Score bpm divided by loop bpm fits a loop to the score. */
         speed: z.number().positive().max(8).default(1),
     }),

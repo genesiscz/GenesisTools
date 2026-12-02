@@ -735,7 +735,16 @@ async function mainCheckoutOf(path: string): Promise<string | null> {
     }
 
     const common = res.stdout.trim();
-    return common.endsWith("/.git") ? canonicalWorktreePath(dirname(common)) : canonicalWorktreePath(common);
+
+    if (common.endsWith("/.git")) {
+        return canonicalWorktreePath(dirname(common));
+    }
+
+    // A repository made with --separate-git-dir keeps its metadata away from the checkout: the first entry of the
+    // worktree list is the main checkout. A bare repository has no checkout, so its common directory stays the key.
+    const main = (await createGit({ cwd: path }).worktrees()).find((entry) => entry.isMain && !entry.isBare);
+
+    return canonicalWorktreePath(main?.path ?? common);
 }
 
 /**

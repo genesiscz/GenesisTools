@@ -70,6 +70,13 @@ function meetingEndSec(record: MeetingRecord): number | undefined {
     return record.end ? (Date.parse(record.end) - Date.parse(record.start)) / 1000 : undefined;
 }
 
+type RosterPerson = MeetingRecord["participants"][number];
+
+/** The intervals a participant was in the call: their own stays, else one from the first time they were seen. */
+function rosterIntervals(person: RosterPerson): Array<{ fromSec: number; toSec?: number }> {
+    return person.stays ?? (person.firstSeenSec === undefined ? [] : [{ fromSec: person.firstSeenSec }]);
+}
+
 /**
  * Who a record without attendance shows in the call: each participant's own stays, as `rosterPresence` reads them,
  * else one stay from the first time they were seen, and each remote seat of a person who is no participant, for the
@@ -80,14 +87,13 @@ function rosterStays(record: MeetingRecord, endSec: number): AttendanceStay[] {
     const remote = (record.seats?.remote ?? []).flatMap((seat): AttendanceStay[] => {
         const fromSec = seat.fromSec ?? 0;
         const toSec = seat.toSec ?? endSec;
-        return toSec > fromSec && !record.participants.some((person) => sameName(person.name, seat.name))
-            ? [{ name: seat.name, fromSec, toSec }]
-            : [];
+        const held = record.participants.some(
+            (person) => sameName(person.name, seat.name) && rosterIntervals(person).length > 0
+        );
+        return toSec > fromSec && !held ? [{ name: seat.name, fromSec, toSec }] : [];
     });
     const participants = record.participants.flatMap((person) => {
-        const stays: Array<{ fromSec: number; toSec?: number }> =
-            person.stays ?? (person.firstSeenSec === undefined ? [] : [{ fromSec: person.firstSeenSec }]);
-        return stays.flatMap((stay): AttendanceStay[] => {
+        return rosterIntervals(person).flatMap((stay): AttendanceStay[] => {
             const toSec = stay.toSec ?? endSec;
             return toSec > stay.fromSec ? [{ name: person.name, fromSec: stay.fromSec, toSec }] : [];
         });

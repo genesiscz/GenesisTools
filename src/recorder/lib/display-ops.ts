@@ -46,7 +46,7 @@ export function isDisplayOp(raw: unknown): boolean {
         typeof raw === "object" &&
         raw !== null &&
         "op" in raw &&
-        (DISPLAY_OP_NAMES as readonly unknown[]).includes((raw as { op: unknown }).op)
+        (DISPLAY_OP_NAMES as readonly unknown[]).includes(raw.op)
     );
 }
 
@@ -234,6 +234,19 @@ export function displayOpOverrides(
                         boundaries.map((boundary) => `${seconds(boundary.atUs)} s`).join(", ") ||
                         "no time (one display shows throughout)"
                     }`
+                );
+            }
+
+            const crossed = boundaries.find(
+                (boundary) =>
+                    boundary !== nearest &&
+                    boundary.atUs > Math.min(nearest.atUs, toUs) &&
+                    boundary.atUs < Math.max(nearest.atUs, toUs)
+            );
+
+            if (crossed) {
+                throw new Error(
+                    `moveDisplaySwitch: the switch at ${seconds(nearest.atUs)} s cannot pass the one at ${seconds(crossed.atUs)} s; move it to a time between them, or use switchDisplay`
                 );
             }
 

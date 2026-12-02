@@ -17,6 +17,7 @@ import { fakeDriver } from "@genesiscz/utils/fs/watch-driver/fake";
 import { startGenesisToolsService } from "@genesiscz/utils/genesis-tools/service/host";
 import { createWorktreeService } from "@genesiscz/utils/genesis-tools/worktree/service";
 import { readNarrowStatus } from "@genesiscz/utils/git/narrow-status";
+import type { StatusEntry } from "@genesiscz/utils/git/porcelain";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { MetricsRecorder } from "@genesiscz/utils/metrics";
@@ -375,6 +376,24 @@ describe("parity and eligibility", () => {
         ]);
     });
 
+    it("a collapse or a cookie explains a difference only for untracked paths that one view lacks", () => {
+        const untracked = (path: string) => ({ kind: "untracked" as const, path, index: "?", worktree: "?" });
+        const causeOf = (reference: StatusEntry[], got: StatusEntry[]) =>
+            compareToReference({
+                need: "all",
+                phase: "pre",
+                reference: { head: "a", entries: reference },
+                got: { head: "a", entries: got },
+            }).cause;
+
+        expect(causeOf([untracked("dir/")], [untracked("dir/a.txt"), untracked("dir/b.txt")])).toBe(
+            "untracked-collapse"
+        );
+        expect(causeOf([entry("dir/a.txt", "M")], [untracked("dir/")])).toBeNull();
+        expect(causeOf([], [untracked(".watchman-cookie-host-1-2")])).toBe("watchman-cookie");
+        expect(causeOf([entry(".watchman-cookie-host-1-2", "M")], [])).toBeNull();
+    });
+
     it("a background job, a detached writer and a test process use Git only", () => {
         expect(statusEligible({ ...call, command: "sleep 5 &" }, { background: false, deferred: false })).toBe(false);
         expect(statusEligible({ ...call, command: "nohup make" }, { background: false, deferred: false })).toBe(false);
@@ -576,6 +595,7 @@ describe("the report and the gates", () => {
         call: string;
         at: number;
         differences?: Array<{ path: string; reference: string | null; got: string | null }>;
+        fullStatus?: boolean;
     }): MetricEventRow => ({
         id: ++id,
         at: options.at,
@@ -594,7 +614,12 @@ describe("the report and the gates", () => {
             root: "r1",
             linked: false,
         },
-        context: { session: "s", toolUseId: options.call, fullStatus: false, differences: options.differences ?? [] },
+        context: {
+            session: "s",
+            toolUseId: options.call,
+            fullStatus: options.fullStatus ?? false,
+            differences: options.differences ?? [],
+        },
     });
     const day = 86_400_000;
     const cpu = [
@@ -654,6 +679,25 @@ describe("the report and the gates", () => {
         expect(git ? gateRows(git) : null).toEqual([]);
     });
 
+    it("the full-status gate reads the unrounded share: 3,004 full reads in 10,000 calls fails", () => {
+        const rows = Array.from({ length: 10_000 }, (_, i) =>
+            event({
+                arm: "snapshot:watchman",
+                mode: "snapshot",
+                phase: "pre",
+                need: "all",
+                parity: "same",
+                call: `c${i}`,
+                at: 0,
+                fullStatus: i < 3_004,
+            })
+        );
+        const arm = reportFromEvents({ cpu: rows, wall: [] }).arms.find((row) => row.arm === "snapshot:watchman");
+
+        expect(arm?.fullStatusPerCall).toBeCloseTo(0.3004, 6);
+        expect((arm ? gateRows(arm) : []).find((gate) => gate.id === "full-status")).toMatchObject({ holds: false });
+    });
+
     it("the cost spreads count answered reads only, not a budget skip at 0 ms", () => {
         const wall = (value: number, outcome: string): MetricEventRow => ({
             ...event({
@@ -681,6 +725,25 @@ describe("the report and the gates", () => {
         expect(arm?.cpuMs.p50).toBeGreaterThanOrEqual(90);
         expect(arm?.wallMs.p50).toBeGreaterThanOrEqual(90);
         expect(arm?.phases.pre.observations).toBe(2);
+    });
+
+    it("a narrow-git answer from the admission scan is not an admitted write", () => {
+        const answered = (call: string, source: string) => {
+            const row = event({
+                arm: "narrow-git",
+                mode: "narrow-git",
+                phase: "pre",
+                need: "all",
+                parity: "same",
+                call,
+                at: 0,
+            });
+
+            return { ...row, dims: { ...row.dims, source } };
+        };
+        const report = reportFromEvents({ cpu: [answered("a", "narrow"), answered("b", "admission")], wall: [] });
+
+        expect(report.arms.find((row) => row.arm === "narrow-git")?.admitted).toEqual({ reads: 0, writes: 1 });
     });
 
     it("buildStatusReport pages the events newest first and drops the rows it saw twice", async () => {

@@ -22,6 +22,8 @@ import { captureSync } from "@genesiscz/utils/process/capture";
 const ZERO = "0000000000000000000000000000000000000000";
 /** `gh pr list` stops at 30 PRs unless asked for more; a branch with this many open children is reported as unchecked. */
 const PR_LIST_LIMIT = 1000;
+/** Every command of the guard has this long: a stalled `gh` or `git fetch` ends as the warn-and-continue path, never a hung push. */
+const COMMAND_TIMEOUT_MS = 20_000;
 
 export interface RefUpdate {
     localSha: string;
@@ -144,8 +146,19 @@ export function findOrphanedChildren(
 
 function run(args: string[]): { ok: boolean; out: string; err: string } {
     const [command, ...rest] = args;
-    const result = captureSync(command, rest);
+    const result = captureSync(command, rest, { timeoutMs: COMMAND_TIMEOUT_MS });
     return { ok: result.status === 0, out: result.stdout, err: result.stderr.trim() };
+}
+
+/**
+ * `--repo HOST/OWNER/REPO` for the remote a push goes to. Without it `gh` picks the repository itself, and in a checkout
+ * with both a fork and an upstream that can be another one than the one receiving the push.
+ */
+export async function ghRepoArgs(remoteUrl: string): Promise<string[]> {
+    const { projectRefFromRemote } = await import("@genesiscz/utils/git/origins/prs");
+    const project = projectRefFromRemote(remoteUrl);
+
+    return project?.kind === "github" ? ["--repo", `${project.host}/${project.path}`] : [];
 }
 
 function hasCommit(sha: string): boolean {
@@ -159,18 +172,28 @@ async function main(): Promise<number> {
 
     const remote = process.argv[2] ?? "origin";
     const updates = parsePrePushLines(await Bun.stdin.text());
-    const rewritten = updates.filter(
-        (u) =>
-            branchOf(u.remoteRef) &&
-            u.localSha !== ZERO &&
-            u.remoteSha !== ZERO &&
-            hasCommit(u.remoteSha) &&
-            !run(["git", "merge-base", "--is-ancestor", u.remoteSha, u.localSha]).ok
-    );
+    const rewritten = updates.filter((u) => {
+        const branch = branchOf(u.remoteRef);
+
+        if (!branch || u.localSha === ZERO || u.remoteSha === ZERO) {
+            return false;
+        }
+
+        if (!hasCommit(u.remoteSha)) {
+            process.stderr.write(
+                `⚠ stack guard: this clone does not have the old tip of ${branch} (${u.remoteSha.slice(0, 9)}); a rewrite of it was not checked for stacked pull requests\n`
+            );
+            return false;
+        }
+
+        return !run(["git", "merge-base", "--is-ancestor", u.remoteSha, u.localSha]).ok;
+    });
     if (rewritten.length === 0) {
         return 0;
     }
 
+    const pushUrl = run(["git", "remote", "get-url", "--push", remote]);
+    const repoArgs = await ghRepoArgs(pushUrl.ok && pushUrl.out.trim() ? pushUrl.out.trim() : remote);
     const children = new Map<string, ChildPr[]>();
     for (const update of rewritten) {
         const parent = branchOf(update.remoteRef);
@@ -182,6 +205,7 @@ async function main(): Promise<number> {
             "gh",
             "pr",
             "list",
+            ...repoArgs,
             "--state",
             "open",
             "--base",

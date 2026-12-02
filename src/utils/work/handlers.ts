@@ -739,6 +739,22 @@ export const workHandlers: WorkHandlers = {
                 { dryRun: true, diagnostics: [infoDiagnostic("PREVIEW", message)] }
             );
 
+        if (p.resolve === undefined && (p.take !== undefined || p.facts !== undefined)) {
+            return failReply("sync", [
+                errorDiagnostic(
+                    "RESOLVE_REQUIRED",
+                    "--take and --facts only apply with --resolve <ref|all>.",
+                    "resolve"
+                ),
+            ]);
+        }
+
+        if (p.resolve !== undefined && (p.release !== undefined || p.all === true)) {
+            return failReply("sync", [
+                errorDiagnostic("OPTIONS_CONFLICT", "--resolve cannot be combined with --release or --all.", "resolve"),
+            ]);
+        }
+
         if (p.resolve !== undefined) {
             if (p.take === undefined) {
                 return failReply("sync", [

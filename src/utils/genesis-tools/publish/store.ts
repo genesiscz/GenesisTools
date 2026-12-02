@@ -61,7 +61,10 @@ export interface Publication {
 
 const NameSchema = z.string().regex(TARGET_NAME_RE);
 const ServiceId = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$/);
-const AbsoluteDir = z.string().refine(isAbsolute, "expected an absolute folder path");
+const AbsoluteDir = z
+    .string()
+    .refine(isAbsolute, "expected an absolute folder path")
+    .refine((path) => !/\p{Cc}/u.test(path), "expected a folder path without control characters");
 
 export const ShareServerConfigSchema: z.ZodType<ShareServerConfig> = z.object({
     name: NameSchema,

@@ -263,7 +263,8 @@ tool added there appears here with no edit to this server.
 - **Data.** The server keeps no store of its own. The question and handoff tools write the question store under
   `~/.genesis-tools/question/` (the Q and A log, `qa.db`, pending forms, `decisions/`, and `handoff/<date>.jsonl`).
   Recorded screenshots are copied to `~/.genesis-tools/attachments/images/`. `annotate_image` writes beside its input.
-  `genesis_replace` writes the files under its `cwd` and keeps its backups in the session's scratch folder.
+  `genesis_replace` resolves relative edit paths against its `cwd`, but `cwd` does not restrict writes to that
+  directory (an edit's `file` may be absolute); backups go in the session's scratch folder.
   `GENESIS_TOOLS_HOME` replaces the home folder that holds `.genesis-tools`, so the tree moves to
   `$GENESIS_TOOLS_HOME/.genesis-tools/`. The full layout is in
   [`../question/README.md`](../question/README.md).

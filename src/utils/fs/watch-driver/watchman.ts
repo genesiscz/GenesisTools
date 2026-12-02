@@ -194,12 +194,19 @@ export function watchmanDriver(): WatchDriver {
                         }
                     }
 
-                    const files = Array.isArray(answer.files) ? answer.files : [];
+                    if (!Array.isArray(answer.files)) {
+                        return { kind: "lost", reason: "driver-error", detail: "query gave no files" };
+                    }
+
                     const changes: WatchChange[] = [];
 
-                    for (const file of files) {
-                        if (isRecord(file) && typeof file.name === "string" && reported(file.name)) {
-                            changes.push({ path: toPosix(file.name), exists: file.exists !== false });
+                    for (const file of answer.files) {
+                        if (!isRecord(file) || typeof file.name !== "string" || typeof file.exists !== "boolean") {
+                            return { kind: "lost", reason: "driver-error", detail: "query gave a malformed file row" };
+                        }
+
+                        if (reported(file.name)) {
+                            changes.push({ path: toPosix(file.name), exists: file.exists });
                         }
                     }
 

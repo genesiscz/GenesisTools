@@ -198,6 +198,19 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** False when the schema names types and none of them can hold the value, so a string member never answers for an object. */
+function canHold(schema: JsonSchema, value: unknown): boolean {
+    const types = Array.isArray(schema.type) ? schema.type : schema.type ? [schema.type] : [];
+
+    if (types.length === 0) {
+        return true;
+    }
+
+    const actual = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+
+    return types.some((type) => type === actual || (type === "integer" && Number.isInteger(value)));
+}
+
 /**
  * The paths of the keys in `value` that `schema` does not declare (`$.lines[0].extra`): an object schema with
  * properties declares only those, unless its additionalProperties is a schema; a union takes the member that leaves
@@ -206,15 +219,23 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 export function undeclaredKeys(value: unknown, schema: JsonSchema, path = "$"): string[] {
     const union = schema.anyOf ?? schema.oneOf;
     if (union?.length) {
-        const tries = union.map((member) =>
+        const fitting = union.filter((member) => canHold(member, value));
+        const tries = (fitting.length > 0 ? fitting : union).map((member) =>
             undeclaredKeys(value, { ...schema, anyOf: undefined, oneOf: undefined, ...member }, path)
         );
         return tries.reduce((best, one) => (one.length < best.length ? one : best));
     }
 
     if (Array.isArray(value)) {
-        const items = Array.isArray(schema.items) ? undefined : schema.items;
-        return items ? value.flatMap((one, index) => undeclaredKeys(one, items, `${path}[${index}]`)) : [];
+        // prefixItems, or a tuple written as an items array, names the fixed positions; a single items schema covers the rest.
+        const fixed = schema.prefixItems ?? (Array.isArray(schema.items) ? schema.items : []);
+        const tail = Array.isArray(schema.items) ? undefined : schema.items;
+
+        return value.flatMap((one, index) => {
+            const member = index < fixed.length ? fixed[index] : tail;
+
+            return member ? undeclaredKeys(one, member, `${path}[${index}]`) : [];
+        });
     }
 
     if (!isPlainRecord(value)) {

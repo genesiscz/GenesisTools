@@ -487,6 +487,18 @@ describe("purchased goods", () => {
         expect(trustedContinuation("https://www.alza.cz", "/api/users/42/v1/orders/active", list)).toBeUndefined();
     });
 
+    test("joinPurchased gives a row with no product URL no price from an order line that has none either", () => {
+        const detail: OrderSummary = { id: "1000000007", parts: [], items: [{ price: "99 Kč" }] };
+        const [item] = joinPurchased(
+            [{ name: "No link", orderCount: 1, orderId: detail.id }],
+            [],
+            new Map([[detail.id, detail]])
+        );
+
+        expect(item?.orderIds).toEqual([detail.id]);
+        expect(item?.lastPrice).toBeUndefined();
+    });
+
     test("joinPurchased keeps an item no archived order holds", () => {
         expect(joinPurchased([{ name: "X", url: "https://a/x", orderCount: 1 }], [])).toEqual([
             { name: "X", url: "https://a/x", orders: 1, orderIds: [] },

@@ -185,7 +185,21 @@ function sliceCachePath(slice: MeetingSlice, next: readonly PlayPart[] = []): st
             slice.fileFromSec,
             slice.fileToSec,
             // A cut that joins later pieces names them; a cut of one file keeps its earlier key.
-            ...(next.length > 0 ? [next.map((part) => [part.path, part.fileFromSec, part.fileToSec])] : []),
+            ...(next.length > 0
+                ? [
+                      next.map((part) => {
+                          const later = statSync(part.path);
+                          return [
+                              part.path,
+                              later.mtimeMs,
+                              later.size,
+                              part.channel ?? null,
+                              part.fileFromSec,
+                              part.fileToSec,
+                          ];
+                      }),
+                  ]
+                : []),
         ])
     ).toString(36);
     const name = `${formatClock(slice.fromSec)}-${slice.track}`.replace(/[^\p{L}\p{N}]+/gu, "-");

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { appendFileSync, mkdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hookStatusArgs, readHookStatus, readHookStatusAsync, worktreeGitDir } from "./hook-status";
+import { hookStatusArgs, readHookStatus, readHookStatusAsync, runGitSync, worktreeGitDir } from "./hook-status";
 import { admitWorktree, indexHash, readNarrowStatus } from "./narrow-status";
 import type { StatusEntry } from "./porcelain";
 import { TestRepo } from "./test-repo";
@@ -100,5 +100,13 @@ describe("hook status reads", () => {
         expect(sync.ok ? "" : sync.reason).toBe("exit");
         expect(readNarrowStatus(missing, { need: "all" }).ok).toBe(false);
         expect((await readHookStatusAsync(missing)).ok).toBe(false);
+    });
+
+    it("a status read takes only exit 0 as an answer; other reads may take exit 1", () => {
+        const differs = ["diff", "--no-index", "--quiet", "/dev/null", "a.txt"];
+        expect(runGitSync(repo.dir, differs).ok).toBe(true);
+        const strict = runGitSync(repo.dir, differs, undefined, [0]);
+        expect(strict.ok).toBe(false);
+        expect(strict.ok ? "" : strict.reason).toBe("exit");
     });
 });

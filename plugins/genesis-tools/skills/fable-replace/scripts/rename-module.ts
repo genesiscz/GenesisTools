@@ -16,7 +16,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { FableReplaceError, identifierPattern } from "./internal";
-import { countMatches, findFiles } from "./recon";
+import { countMatches, listFiles } from "./recon";
 import { renameSymbolAcross } from "./rename-symbols";
 import { mergeFileEdits } from "./sweep-many-files";
 import type { FileEdit } from "./types";
@@ -151,11 +151,11 @@ export const renameModuleSymbol = ({
         const rel = path.relative(base, abs);
         return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? abs : rel;
     };
+    // Paths only: the twin check needs names, and countMatches below is the one pass that reads each file.
     const files = [
         ...new Set(
-            findFiles({
+            listFiles({
                 roots: [moduleFile, ...resolvedRoots],
-                containing: /^/,
                 exts: [...new Set([...SEARCHED_EXTS, ext])],
             })
         ),

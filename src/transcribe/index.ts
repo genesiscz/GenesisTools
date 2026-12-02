@@ -392,6 +392,12 @@ const program = new Command()
     .action(
         async (file: string | undefined, opts: Omit<TranscribeFlags, "provider"> & { provider?: string | boolean }) => {
             if (!file) {
+                if (opts.provider !== undefined && opts.provider !== false) {
+                    out.error(pc.red("--provider needs a file or URL; without one the wizard asks for the provider."));
+                    process.exitCode = 1;
+                    return;
+                }
+
                 await interactiveMode();
                 return;
             }

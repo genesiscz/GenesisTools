@@ -491,6 +491,14 @@ describe("the tracker connector", () => {
         ).toBeUndefined();
     });
 
+    test("a parent key that a number cannot hold exactly goes as the string it is", () => {
+        const parentOf = (parentKey: string) =>
+            patchOf({ item, pairing: null, labels: [], parentKey }, true, settings).parentId;
+        expect(parentOf("3540")).toBe(3540);
+        expect(parentOf("007")).toBe("007");
+        expect(parentOf("9007199254740993")).toBe("9007199254740993");
+    });
+
     test("a rate limit is waited out: Retry-After when named, else a doubling pause up to the cap", () => {
         const limits = { baseMs: 1000, maxMs: 30_000 };
         expect(rateLimitPause('{"code":"rate_limited"} Retry-After: 7', 0, limits)).toBe(7000);
@@ -558,6 +566,19 @@ describe("the tracker connector", () => {
             maxAttempts: 3,
         });
         await expect(answered("tracker", "update", {})).rejects.toThrow("rate_limited");
+    });
+
+    test("a paced call sends nothing once the lease is lost, even on its first try", async () => {
+        let sent = 0;
+        const call = pacedCall(
+            async () => {
+                sent++;
+                return { content: [{ type: "text", text: "{}" }] };
+            },
+            { keepAlive: () => false }
+        );
+        await expect(call("tracker", "update", {})).rejects.toThrow("lease was lost");
+        expect(sent).toBe(0);
     });
 
     test("links read back from either side; relates counts both ways, the others only from their own side", () => {

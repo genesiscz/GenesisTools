@@ -116,6 +116,10 @@ export function registerSessionAnalysis(sessions: Command): void {
                     if (opts.project && !opts.since) {
                         throw new Error("--project requires --since.");
                     }
+
+                    if (opts.cold && opts.ttlOnly) {
+                        throw new Error("--cold and --ttl-only cannot be combined: --cold prints the cold comparison.");
+                    }
                     const seconds = Number(opts.minGap);
                     if (!opts.minGap.trim() || !Number.isFinite(seconds) || seconds < 0) {
                         throw new Error("--min-gap needs a non-negative number of seconds.");

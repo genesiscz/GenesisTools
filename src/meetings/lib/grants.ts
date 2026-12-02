@@ -55,7 +55,7 @@ function unavailable(read: ReturnType<typeof identityNow>): GrantOutcome {
         read.granted === undefined
             ? `could not read the grant for Screen Recording (${read.identity}): ${read.error ?? "missing live value"}`
             : `Screen Recording is not granted to ${read.identity}.`;
-    return { granted: false, identity: read.identity, message: reason };
+    return { granted: false, identity: read.identity, microphone: read.microphone, message: reason };
 }
 
 /** Missing or unreadable screen access rules out frame capture. Sound-only and unattended starts return immediately. */
@@ -81,6 +81,7 @@ export async function ensureScreenRecording(
         return {
             granted: false,
             identity: first.identity,
+            microphone: first.microphone,
             message: `Screen Recording is not granted to ${first.identity}. ${installHint}`,
         };
     }
@@ -107,6 +108,7 @@ export async function ensureScreenRecording(
     return {
         granted: false,
         identity: second.identity,
+        microphone: second.microphone,
         message: `${unavailable(second).message} ${installHint}`,
     };
 }

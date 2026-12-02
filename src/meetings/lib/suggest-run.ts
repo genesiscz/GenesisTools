@@ -519,6 +519,7 @@ export async function previewSuggestionRuns(
     draft: MeetingsConfig,
     signal?: AbortSignal
 ) {
+    signal?.throwIfAborted();
     const record = opened.record;
     const seed = previewSeed(record);
     const warnings: string[] = [];
@@ -634,6 +635,7 @@ export async function previewSuggestions(options: {
     rules: SuggestRule[];
     signal?: AbortSignal;
 }) {
+    options.signal?.throwIfAborted();
     const opened = OpenedMeeting.of(options.store, options.record);
     const config = await opened.config();
     const warnings: string[] = [];

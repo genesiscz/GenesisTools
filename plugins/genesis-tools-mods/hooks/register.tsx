@@ -216,13 +216,16 @@ async function firstReads(host: Host, reader: Host, reads: readonly Held<unknown
         }
 
         const all = Promise.all(missing).then(() => undefined);
-        await Promise.race([
-            all,
-            (host.sleep?.(FIRST_DRAW_MS) ?? Promise.reject(new Error("no clock"))).then(
-                () => undefined,
-                () => all
-            ),
-        ]);
+        // A host with no clock (a test) waits for the reads; a clock that fails ends the wait, and the redraw below follows.
+        const deadline = host.sleep
+            ? Promise.resolve()
+                  .then(() => host.sleep?.(FIRST_DRAW_MS))
+                  .then(
+                      () => undefined,
+                      () => undefined
+                  )
+            : all;
+        await Promise.race([all, deadline]);
     }
 
     for (const held of reads) {

@@ -4,9 +4,6 @@ import type { MeetingRecord } from "./record";
 
 const keyOf = (name: string) => name.normalize("NFC").trim().toLowerCase();
 
-/** At most this many hops: a merge of a merged person (A into B, then B into C) still ends at one name. */
-const MAX_HOPS = 4;
-
 /**
  * The name a meeting shows for a person, the same in the transcript, the rows and the listen choices: a participant's
  * alias reads as the participant (`participantNamer`), and a name or an address that a people-book merge joins reads
@@ -37,9 +34,12 @@ export function meetingNamer(
     };
 
     return (name) => {
+        const seen = new Set<string>();
         let current = name;
 
-        for (let hop = 0; hop < MAX_HOPS; hop += 1) {
+        // A merge of a merged person (A into B, then B into C) ends at one name, however long the chain.
+        while (!seen.has(keyOf(current))) {
+            seen.add(keyOf(current));
             const next = once(current);
 
             if (keyOf(next) === keyOf(current)) {
@@ -49,7 +49,14 @@ export function meetingNamer(
             current = next;
         }
 
-        return current;
+        // The names merge into each other in a ring: every one of them reads as the ring's smallest name.
+        const ring = [current];
+
+        for (let next = once(current); keyOf(next) !== keyOf(current); next = once(next)) {
+            ring.push(next);
+        }
+
+        return ring.reduce((least, one) => (keyOf(one) < keyOf(least) ? one : least));
     };
 }
 

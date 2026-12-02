@@ -823,22 +823,35 @@ function markedJoin(marker: string): string | undefined {
 
 /**
  * The joined record that absorbed the recording `id` (a later recording's old id), with that recording's part: read
- * from the marker its folder keeps, else (also when the marker is unreadable) from the records' join blocks. Undefined
- * for any other id.
+ * from the marker its folder keeps, else (also when the marker is unreadable, or names a record that is gone or does
+ * not claim the part) from the records' join blocks. `records` lists them: a caller that resolves many ids passes one
+ * list for all of them. Undefined for any other id.
  */
-export function joinedAway(store: MeetingStore, id: string): { record: MeetingRecord; part: JoinPart } | undefined {
+export function joinedAway(
+    store: MeetingStore,
+    id: string,
+    records: () => readonly MeetingRecord[] = () => store.list()
+): { record: MeetingRecord; part: JoinPart } | undefined {
     if (!FOLDER_NAME.test(id)) {
         return undefined;
     }
 
-    const named = markedJoin(join(store.folder(id), JOIN_PART_FILE));
-    const candidates = named ? [store.read(named)] : store.list();
-
-    for (const record of candidates) {
+    const claiming = (record: MeetingRecord | undefined) => {
         const part = record?.join?.parts.find((one) => one.record === id);
+        return record && part && record.id !== id ? { record, part } : undefined;
+    };
+    const named = markedJoin(join(store.folder(id), JOIN_PART_FILE));
+    const marked = named ? claiming(store.read(named)) : undefined;
 
-        if (record && part && record.id !== id) {
-            return { record, part };
+    if (marked) {
+        return marked;
+    }
+
+    for (const record of records()) {
+        const found = claiming(record);
+
+        if (found) {
+            return found;
         }
     }
 

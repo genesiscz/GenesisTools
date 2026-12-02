@@ -9,7 +9,7 @@ import type {
     LocalSourceAudio,
     SourceMeeting,
 } from "@genesiscz/utils/meetings/sources";
-import { importedRecordedBy, importedStoreRoot, readImportedExport } from "./imported";
+import { importedMeetingFolder, importedRecordedBy, importedStoreRoot, readImportedExport } from "./imported";
 import { toIso, WISPR_DIR } from "./local";
 
 const { log } = logger.scoped("wisprflow-source-audio");
@@ -132,6 +132,19 @@ async function appMeeting(dir: string, id: string): Promise<SourceMeeting | null
     return meeting ? metadataOnly(meeting) : null;
 }
 
+/** Whether a meeting folder holds audio, by the test `audioFilesIn` applies: a regular, non-empty upload.ogg. */
+async function holdsAudio(folder: string): Promise<boolean> {
+    try {
+        const file = await lstat(join(folder, "upload.ogg"));
+        return file.isFile() && file.size > 0;
+    } catch (error) {
+        if (missing(error)) {
+            return false;
+        }
+        throw error;
+    }
+}
+
 /**
  * One meeting's metadata from its imported export's meeting.json, never from flow.sqlite. It names who recorded it,
  * so a record the audio discovery makes first does not call that person "you".
@@ -169,7 +182,23 @@ export function wisprAudioAccess(options: { dir: string; importedRoot?: () => st
             return [...own, ...imported].sort((a, b) => a.sourceMeetingId.localeCompare(b.sourceMeetingId));
         },
         legacyFiles: (meetingsRoot) => audioFilesIn(join(dirname(meetingsRoot), "meetings-audio-archive")),
-        load: async (id) => (await appMeeting(dir, id)) ?? importedMeeting(id, importedRoot()),
+        load: async (id) => {
+            const imported = importedMeeting(id, importedRoot());
+            const importedFolder = importedMeetingFolder(id, importedRoot());
+
+            // files() lists the import's recording only when the app has no audio of its own, so the metadata follows
+            // that choice: an app row without audio must not label the imported recording as this Mac's.
+            if (
+                imported &&
+                importedFolder &&
+                (await holdsAudio(importedFolder)) &&
+                !(await holdsAudio(join(dir, "meetings", id)))
+            ) {
+                return imported;
+            }
+
+            return (await appMeeting(dir, id)) ?? imported;
+        },
     };
 }
 

@@ -349,11 +349,18 @@ function programTargets({
     into: DirTarget[];
 }): void {
     const words = rawWords(scanned, token.start + token.text.length, element).map((word) => shellWord(word));
+    // After a bare `--` the words are operands: `sed -i -- 's/a/b/' x.ts --cwd /other` names no working folder.
+    let optionsEnded = false;
 
     for (let at = 0; at < words.length; at += 1) {
         const raw = words[at] ?? null;
 
         if (raw === null) {
+            continue;
+        }
+
+        if (raw === "--") {
+            optionsEnded = true;
             continue;
         }
 
@@ -367,7 +374,7 @@ function programTargets({
             }
         }
 
-        if (DIR_FLAGS.has(raw) || raw === SHORT_DIR_FLAG) {
+        if (!optionsEnded && (DIR_FLAGS.has(raw) || raw === SHORT_DIR_FLAG)) {
             const value = wordValue(words[at + 1] ?? null, known);
 
             if (value) {
@@ -385,7 +392,7 @@ function programTargets({
 
         const eq = raw.indexOf("=");
 
-        if (raw.startsWith("--") && eq > 0 && DIR_FLAGS.has(raw.slice(0, eq))) {
+        if (!optionsEnded && raw.startsWith("--") && eq > 0 && DIR_FLAGS.has(raw.slice(0, eq))) {
             const value = wordValue(raw.slice(eq + 1), known);
 
             if (value) {

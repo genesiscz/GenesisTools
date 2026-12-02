@@ -538,6 +538,10 @@ async function blockers(opts: { quit?: boolean; json?: boolean }): Promise<void>
                 return;
             }
 
+            if (result.stayed.length > 0) {
+                process.exitCode = 1;
+            }
+
             if (opts.json) {
                 return;
             }
@@ -554,7 +558,7 @@ async function blockers(opts: { quit?: boolean; json?: boolean }): Promise<void>
 
             if (result.outside.length > 0) {
                 ui.info(
-                    `Not quit, not in the allow list: ${names(result.outside)}. Add a bundle id to ${result.configKey}: ${toolCommand("meetings", "config", "set", result.configKey, '["com.example.app"]')}`
+                    `Not quit, not in the allow list: ${names(result.outside)}. To quit them too, add their bundle ids (${result.outside.flatMap((app) => (app.bundleId ? [app.bundleId] : [])).join(", ")}) to ${result.configKey}. "config set" replaces the whole list, so read the current one first (${toolCommand("meetings", "config", "show", result.configKey)}) and keep its entries.`
                 );
             }
 
@@ -569,6 +573,11 @@ async function blockers(opts: { quit?: boolean; json?: boolean }): Promise<void>
 
         if (opts.json) {
             out.result(windowJson(view));
+
+            if (!view.listed || !view.apps) {
+                process.exitCode = 1;
+            }
+
             return;
         }
 

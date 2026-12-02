@@ -68,7 +68,13 @@ export async function runVideoCommand({
     if (result.error || result.status !== 0) {
         const stderr = redactUrlQueries(result.stderr);
         logger.warn(
-            { error: result.error, status: result.status, stderr: stderr.slice(-4000) },
+            {
+                error: result.error
+                    ? { name: result.error.name, message: redactUrlQueries(result.error.message) }
+                    : undefined,
+                status: result.status,
+                stderr: stderr.slice(-4000),
+            },
             "Video process failed"
         );
         const notRun = result.error ? null : watchdogReason({ program: command[0], status: result.status });

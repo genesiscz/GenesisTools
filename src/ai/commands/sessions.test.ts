@@ -317,6 +317,21 @@ describe("sessions range flags", () => {
             reopened.close();
         }
     });
+    test("resumes refuses --cold with --ttl-only instead of ignoring one of them", async () => {
+        const { exitCode, errors } = await run([
+            "sessions",
+            "resumes",
+            "session-1",
+            "--provider",
+            "claude",
+            "--cold",
+            "--ttl-only",
+        ]);
+
+        expect(exitCode).toBe(1);
+        expect(errors.join("\n")).toContain("--cold and --ttl-only");
+    });
+
     test("resumes --ttl-only groups the observed model and excludes compacted and model-changing gaps", async () => {
         const path = join(mkdtempSync(join(tmpdir(), "resumes-cli-")), "session.jsonl");
         const call = (id: string, minute: number, model: string, read: number) => ({

@@ -112,11 +112,14 @@ export function agreeingFindings(item: Pick<MeetingItem, "evidence">): AgreeingF
         return [];
     }
 
-    return Object.entries(saved).flatMap(([key, confidence]) =>
-        typeof confidence === "number" && confidence > 0 && confidence <= 1
-            ? [{ sources: key.split("+"), confidence }]
-            : []
-    );
+    return Object.entries(saved).flatMap(([key, confidence]) => {
+        const sources = key.split("+");
+        const known = sources.every((source) => EVIDENCE_SOURCES.some((evidence) => evidence === source));
+
+        return known && typeof confidence === "number" && confidence > 0 && confidence <= 1
+            ? [{ sources, confidence }]
+            : [];
+    });
 }
 
 /**

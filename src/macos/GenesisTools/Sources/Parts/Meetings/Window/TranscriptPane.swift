@@ -348,6 +348,7 @@ struct TranscriptBlocksPane: View {
                 ListenCheckPopover(detail: detail, rate: projection?.spotCheck) { group in
                     paneSheet = nil
                     questionGroup = group
+                    detail.itemsFilter = .all
                     detail.show(.items)
                 }
             }

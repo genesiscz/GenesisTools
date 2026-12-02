@@ -282,7 +282,8 @@ export class WidgetRosterReader {
                         this.backfill = { revision, cursor: page.next };
                         this.error = undefined;
                         const id = event.data.id;
-                        void Promise.resolve(this.options.changed())
+                        void Promise.resolve()
+                            .then(() => this.options.changed())
                             .then(() => {
                                 if (!this.stopped && this.worker === worker && id === this.pending) {
                                     worker.postMessage({ id, received: true });

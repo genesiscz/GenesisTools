@@ -75,7 +75,8 @@ function coerce(schema: JsonSchema, raw: unknown): unknown {
         return raw
             .split(",")
             .map((v) => v.trim())
-            .filter((v) => v.length > 0);
+            .filter((v) => v.length > 0)
+            .map((v) => coerce(items ?? {}, v));
     }
 
     if (kind === "boolean" && (raw === "true" || raw === "false")) {

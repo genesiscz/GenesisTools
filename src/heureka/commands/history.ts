@@ -32,9 +32,10 @@ export function registerHistoryCommand(program: Command): void {
         .action(async (inputs: string[], flags: { ago?: number }, command: Command) => {
             const agoDays = flags.ago ?? 60;
             await withClient(command, async (client, json) => {
-                const { products, failures } = await productHistories(client, { inputs, agoDays });
+                const { products, failures, browserFailure } = await productHistories(client, { inputs, agoDays });
                 if (failures.length > 0) {
-                    process.exitCode = 1;
+                    // 2 is "no debuggable browser" (README, withClient); a product that merely failed is 1.
+                    process.exitCode = browserFailure ? 2 : 1;
                 }
 
                 if (json) {

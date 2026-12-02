@@ -20,6 +20,7 @@ import {
     type PreservedSourceAudio,
 } from "@genesiscz/utils/meetings/record";
 import { SOURCE_AUDIO_FOLDER } from "@genesiscz/utils/meetings/source-audio-paths";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 import { isClaimFile } from "./merge";
 import {
     AUDIO_FOLDER,
@@ -436,7 +437,7 @@ export function repairReadme(options: { ids: string[]; root: string; at: Date })
         "`before/<id>/` holds each folder as it was. `derived/` holds the caches the repair replaced; `moved/` what it",
         "moved out of a later recording's folder. To undo the repair, put each `before/<id>` back over the store folder:",
         "",
-        ...options.ids.map((id) => `    rsync -a --delete before/${id}/ ${join(options.root, id)}/`),
+        ...options.ids.map((id) => `    rsync -a --delete before/${id}/ ${shellWord(join(options.root, id, "/"))}`),
         "",
     ].join("\n");
 }

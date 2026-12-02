@@ -313,6 +313,28 @@ export const shadowedFiles = ({ files, name }: ShadowedFilesParams): { shadows: 
 };
 
 /**
+ * Every file under `roots` that ends in one of `exts` (any file when `exts` is empty), sorted. It reads no file, so a
+ * caller that only needs the paths does not pay for a content pass; findFiles adds the content filter on top.
+ */
+export const listFiles = ({ roots, exts = [".ts", ".tsx"] }: { roots: string[]; exts?: string[] }): string[] => {
+    const all: string[] = [];
+    for (const root of roots) {
+        if (!fs.existsSync(root)) {
+            continue;
+        }
+        // A plain file is a legitimate root too (README.md, CLAUDE.md): readdirSync on
+        // it used to throw a bare ENOTDIR.
+        if (fs.statSync(root).isFile()) {
+            all.push(root);
+        } else {
+            walk(root, all);
+        }
+    }
+
+    return all.filter((file) => exts.length === 0 || exts.some((ext) => file.endsWith(ext))).sort();
+};
+
+/**
  * Every file under `roots` whose CONTENT matches — the recon step that has to happen
  * BEFORE countMatches/grepPreview, which both take an already-known file list.
  *
@@ -331,29 +353,14 @@ export const findFiles = ({ roots, containing, exts = [".ts", ".tsx"] }: FindFil
     }
 
     const rx = typeof containing === "string" ? new RegExp(escapeRegex(containing)) : stateless(containing);
-    const all: string[] = [];
-    for (const root of roots) {
-        if (!fs.existsSync(root)) {
-            continue;
+
+    return listFiles({ roots, exts }).filter((file) => {
+        try {
+            return rx.test(fs.readFileSync(file, "utf8"));
+        } catch {
+            return false;
         }
-        // A plain file is a legitimate root too (README.md, CLAUDE.md): readdirSync on
-        // it used to throw a bare ENOTDIR.
-        if (fs.statSync(root).isFile()) {
-            all.push(root);
-        } else {
-            walk(root, all);
-        }
-    }
-    return all
-        .filter((file) => exts.length === 0 || exts.some((ext) => file.endsWith(ext)))
-        .filter((file) => {
-            try {
-                return rx.test(fs.readFileSync(file, "utf8"));
-            } catch {
-                return false;
-            }
-        })
-        .sort();
+    });
 };
 
 /**

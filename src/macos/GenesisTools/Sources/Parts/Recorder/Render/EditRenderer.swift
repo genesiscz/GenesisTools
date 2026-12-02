@@ -714,6 +714,7 @@ private struct SourceAudioMix {
                 var origin = originUs
                 if let periodUs, start > origin { origin += (start - origin) / periodUs * periodUs }
                 repeat {
+                    try Task.checkCancellation()
                     let from = max(start, origin + soundStart)
                     let to = min(end, origin + min(soundEnd, periodUs ?? soundEnd))
                     for piece in EditRenderer.audible(from..<max(from, to), muted: muted) {

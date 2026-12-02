@@ -115,9 +115,12 @@ Write the master from the seats' current designs and the ledger: the design, the
 names for each part which seat it came from, then what was rejected and why. Send the master to
 every seat (`advise` first). Each seat writes `## 5. Sign-off` in its OWN seat file: `confirmed`
 or `dissent` on the first line, then its answer to two questions. Does it agree with the master as
-THE design to build? Does the master hold every settled row as the ledger states it? A dissent is
-fixed in the master or reopens its row for one more round. Do not build before every seat
-confirmed or every dissent is answered.
+THE design to build? Does the master hold every settled row as the ledger states it? Give the master a revision number
+and have each sign-off name the revision it confirms. A dissent is fixed in the master, which makes a new
+revision, or reopens its row for one more round. After any change to the master, send the new revision
+to every seat and collect a fresh sign-off on it: an answer to a dissent is not a confirmation. Do not
+build before every seat has confirmed the final revision. When the user approves building with a dissent
+still open, name that seat and its dissent in the report as a non-consensus outcome.
 
 Sign-off by the same agent or a fresh one is a tradeoff. The seat that argued holds the reasons
 behind its positions, so its sign-off is the agreement the user asked for; resuming it cold

@@ -260,6 +260,11 @@ async function probeClaudeCandidate(input: {
             return "no-answer";
         }
 
+        if (stdout.trim() === "") {
+            // A wrapper can swallow a failed version call and still exit 0: that is no answer, not proof it is not Claude.
+            return "no-answer";
+        }
+
         return stdout.includes("Claude Code") ? "is-claude" : "not-claude";
     } catch {
         // Timeout or spawn failure

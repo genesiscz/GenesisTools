@@ -30,6 +30,8 @@ def report(root):
         data = json.loads(source.read_text())
         if not data.get('complete'):
             raise ValueError(f'Incomplete benchmark: {filename}')
+        if not data['rows']:
+            raise ValueError(f'No benchmark rows in {filename}')
         groups = defaultdict(list)
         for row in data['rows']:
             groups[row.get('algorithm', 'ditto')].append(row)

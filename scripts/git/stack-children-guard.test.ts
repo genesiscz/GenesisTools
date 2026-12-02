@@ -3,6 +3,7 @@ import {
     type ChildPr,
     type CommitGraph,
     findOrphanedChildren,
+    ghRepoArgs,
     parsePrePushLines,
     parsePrList,
     type RefUpdate,
@@ -75,5 +76,16 @@ describe("parsePrList", () => {
         expect(parsePrList("not json")).toBeNull();
         expect(parsePrList('{"message":"rate limited"}')).toBeNull();
         expect(parsePrList('[{"number":"9"}]')).toBeNull();
+    });
+});
+
+describe("ghRepoArgs", () => {
+    test("names the repository the push goes to, for an ssh and an https remote", async () => {
+        expect(await ghRepoArgs("git@github.com:o/r.git")).toEqual(["--repo", "github.com/o/r"]);
+        expect(await ghRepoArgs("https://github.com/o/r")).toEqual(["--repo", "github.com/o/r"]);
+    });
+
+    test("a remote that is not on GitHub leaves gh to choose, as before", async () => {
+        expect(await ghRepoArgs("git@gitlab.example.com:g/p.git")).toEqual([]);
     });
 });

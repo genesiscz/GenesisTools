@@ -89,6 +89,39 @@ export function setsToInstall(only?: string): string[] {
     return sets;
 }
 
+/** The body of `response`, read as it arrives and refused once it passes `limit` bytes: the size the manifest pins. */
+async function readPinned(response: Response, limit: number, remote: string): Promise<Uint8Array> {
+    const declared = Number(response.headers.get("content-length"));
+
+    if (Number.isFinite(declared) && declared > limit) {
+        await response.body?.cancel();
+        throw new Error(`Sample download is ${declared} bytes, the manifest pins ${limit}: ${remote}`);
+    }
+
+    const reader = response.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+
+    while (reader) {
+        const { done, value } = await reader.read();
+
+        if (done) {
+            break;
+        }
+
+        total += value.byteLength;
+
+        if (total > limit) {
+            await reader.cancel();
+            throw new Error(`Sample download passed the ${limit} bytes the manifest pins: ${remote}`);
+        }
+
+        chunks.push(value);
+    }
+
+    return Buffer.concat(chunks, total);
+}
+
 /** One file of a set: kept when its hash matches, else fetched, checked and renamed in. True when it downloaded. */
 async function installSample(options: {
     entry: SampleSet;
@@ -97,7 +130,7 @@ async function installSample(options: {
     signal: AbortSignal;
 }): Promise<boolean> {
     const { entry } = options;
-    const [path, , sha256] = options.file;
+    const [path, pinnedBytes, sha256] = options.file;
     const file = join(options.folder, path);
 
     if (existsSync(file) && (await fileHash(file)) === sha256) {
@@ -118,7 +151,7 @@ async function installSample(options: {
         throw new Error(`Sample download failed: HTTP ${response.status} for ${remote}`);
     }
 
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const bytes = await readPinned(response, pinnedBytes, remote);
 
     if (createHash("sha256").update(bytes).digest("hex") !== sha256) {
         throw new Error(`Sample download checksum mismatch: ${remote}`);

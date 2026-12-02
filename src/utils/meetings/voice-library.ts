@@ -440,9 +440,15 @@ function recordedRoot(store: MeetingStore, id: string) {
  * other id. The join half of `meetingAddress`: an id with a record keeps it, and an id without one never reaches the
  * store's prefix match, which could name another meeting.
  */
-function joinedPart(store: MeetingStore, id: string): { root: string; offsetMs: number } | undefined {
+function joinedPart(
+    store: MeetingStore,
+    id: string,
+    records?: () => readonly MeetingRecord[]
+): { root: string; offsetMs: number } | undefined {
     const away =
-        /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id) && !existsSync(store.path(id)) ? joinedAway(store, id) : undefined;
+        /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id) && !existsSync(store.path(id))
+            ? joinedAway(store, id, records)
+            : undefined;
     return away ? { root: voiceRootMeeting(store, away.record), offsetMs: away.part.offsetMs } : undefined;
 }
 
@@ -586,6 +592,9 @@ function reconcile(projects: string[], options: MigrationOptions) {
     const store = new MeetingStore();
     const roots = new Map<string, string>();
     const parts = new Map<string, ReturnType<typeof joinedPart>>();
+    // One listing of the store serves every root without a record folder.
+    let listed: MeetingRecord[] | undefined;
+    const records = () => (listed ??= store.list());
     for (const source of librarySources(library)) {
         const id = source.rootMeeting;
         if (!roots.has(id)) {
@@ -597,7 +606,7 @@ function reconcile(projects: string[], options: MigrationOptions) {
             changed = true;
         }
         if (!parts.has(recorded)) {
-            parts.set(recorded, joinedPart(store, recorded));
+            parts.set(recorded, joinedPart(store, recorded, records));
         }
         readOnJoin(source, parts.get(recorded));
     }

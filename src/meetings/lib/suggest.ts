@@ -1470,6 +1470,20 @@ function buildSuggestions(options: SuggestInputs): void {
             (item.kind === "speaker-range" && item.evidence?.reviewOnly && item.speaker
                 ? priorByKey.get(itemKey({ ...item, speaker: undefined }))
                 : undefined);
+        // A rule's one-line range never contradicts a line a person or an agent named, whatever its age: it would
+        // only stand beside the stated name as a weaker doubt, and it never updates or reactivates an earlier one.
+        if (
+            item.kind === "speaker-range" &&
+            item.fromSec === item.toSec &&
+            rangeStrength(item) === RangeStrength.Automatic
+        ) {
+            const index = typeof item.evidence?.transcriptLine === "number" ? item.evidence.transcriptLine : undefined;
+            const speaker = item.speaker;
+            if (statedAt(item.label, item.fromSec, index).some((name) => !speaker || !sameName(name, speaker))) {
+                continue;
+            }
+        }
+
         const retiredByEligibility =
             prior?.status === "rejected" && prior.evidence?.retired === "speaker-eligibility" && !prior.decidedAt;
         if (
@@ -1505,20 +1519,6 @@ function buildSuggestions(options: SuggestInputs): void {
         // Older removals can address a passage only by its time and words.
         if (known.has(key) || (item.kind === "removal" && known.has(`removal|${item.fromSec}|${item.heard}`))) {
             continue;
-        }
-
-        // A rule's one-line range never contradicts a line a person or an agent named, whatever its age: it would
-        // only stand beside the stated name as a weaker doubt.
-        if (
-            item.kind === "speaker-range" &&
-            item.fromSec === item.toSec &&
-            rangeStrength(item) === RangeStrength.Automatic
-        ) {
-            const index = typeof item.evidence?.transcriptLine === "number" ? item.evidence.transcriptLine : undefined;
-            const speaker = item.speaker;
-            if (statedAt(item.label, item.fromSec, index).some((name) => !speaker || !sameName(name, speaker))) {
-                continue;
-            }
         }
 
         known.add(key);

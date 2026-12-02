@@ -284,6 +284,8 @@ function noteOf(manifest: ShareSnapshotManifest): PublishedNote {
 export function snapshotShareSource(options: { dataDir: string; publicOrigin: string }): ShareSource {
     const { dataDir, publicOrigin } = options;
     const cache = new Map<string, { mtimeMs: number; manifest: ShareSnapshotManifest }>();
+    // Oldest load goes first past this many, so a long-lived server does not keep every manifest it ever read.
+    const cacheLimit = 1000;
 
     const load = async (slug: string): Promise<ShareSnapshotManifest | null> => {
         if (!SHARE_SLUG_RE.test(slug)) {
@@ -310,7 +312,16 @@ export function snapshotShareSource(options: { dataDir: string; publicOrigin: st
             return null;
         }
 
+        cache.delete(slug);
         cache.set(slug, { mtimeMs: info.mtimeMs, manifest });
+
+        if (cache.size > cacheLimit) {
+            const oldest = cache.keys().next().value;
+
+            if (oldest !== undefined) {
+                cache.delete(oldest);
+            }
+        }
 
         return manifest;
     };

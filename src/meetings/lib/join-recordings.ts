@@ -19,6 +19,7 @@ import {
     nextId,
 } from "@genesiscz/utils/meetings/record";
 import { type MeetingSeats, seatSpan, storedMeetingSeatsSchema } from "@genesiscz/utils/meetings/seats";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
@@ -237,7 +238,15 @@ async function loadPart(record: MeetingRecord, open: RecordingOpener): Promise<L
     const soundSec = audio
         ? await probeAudio(audio.path).then(
               (probe) => probe.durationSec,
-              () => 0
+              (error: unknown) => {
+                  log.warn(
+                      { error, meeting: record.id, path: audio.path },
+                      "join: the preserved sound could not be probed"
+                  );
+                  throw new Error(
+                      `${record.id}: the preserved sound ${audio.path} cannot be read, so where it ends is unknown and the join cannot tell whether the recordings overlap.`
+                  );
+              }
           )
         : 0;
     return {
@@ -440,7 +449,7 @@ function backupReadme(options: { ids: string[]; root: string; folder: string; at
         "",
         "```sh",
         toolCommand("rm", ...ids.map((id) => join(root, id))),
-        ...ids.map((id) => `cp -cR ${join(folder, "before", id)} ${join(root, id)}`),
+        ...ids.map((id) => `cp -cR ${shellWord(join(folder, "before", id))} ${shellWord(join(root, id))}`),
         "```",
         "",
     ].join("\n");

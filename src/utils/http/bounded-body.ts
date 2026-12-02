@@ -91,7 +91,8 @@ export async function readBoundedNodeBody(request: IncomingMessage, maxBytes: nu
 
     const chunks: Buffer[] = [];
     let bytes = 0;
-    for await (const chunk of request) {
+    // The default iterator destroys the request on an early exit, which drops the socket before the caller can send a 413.
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         bytes += buffer.byteLength;
         if (bytes > maxBytes) {

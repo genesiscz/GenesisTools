@@ -191,7 +191,7 @@ export const recordGitMove = (backupDir: string, move: { from: string; to: strin
     }
 
     const indexBefore = state.stdout;
-    const indexAfter = indexBefore.replace(`\t${from}\0`, `\t${to}\0`);
+    const indexAfter = indexBefore.replace(`\t${from}\0`, () => `\t${to}\0`);
     manifest.gitMoves = [
         ...(manifest.gitMoves ?? []),
         {
@@ -548,7 +548,15 @@ const scratchProjectAround = (cwd: string, session: { harness: Harness; sessionI
     }
 
     // macOS reaches /tmp through /private/tmp, so both sides are compared as real paths.
-    const [project, sessionDir] = path.relative(fs.realpathSync(agentDir), fs.realpathSync(cwd)).split(path.sep);
+    let relative: string;
+    try {
+        relative = path.relative(fs.realpathSync(agentDir), fs.realpathSync(cwd));
+    } catch {
+        // A cwd that is gone is no folder of this session: the project is then named from its path.
+        return undefined;
+    }
+
+    const [project, sessionDir] = relative.split(path.sep);
     return project && project !== ".." && !path.isAbsolute(project) && sessionDir === path.basename(own)
         ? project
         : undefined;

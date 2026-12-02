@@ -328,7 +328,9 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
     const attributionLine = new Map(lines.map((line) => [line, indexOf.get(line)]));
     const joinedOrigins =
         corrections.joins?.length && corrections.ranges?.some((range) => range.overrideJoin)
-            ? new Map(lines.map((line) => [line, [{ label: line.speaker, atSec: line.startSec }]]))
+            ? new Map(
+                  lines.map((line) => [line, [{ label: line.speaker, atSec: line.startSec, line: indexOf.get(line) }]])
+              )
             : undefined;
     const voiced = new Map<TranscriptEntry, string | undefined>();
     const ranged = new Set<TranscriptEntry>();
@@ -438,7 +440,8 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
                             origin.label === range.label &&
                             origin.atSec !== undefined &&
                             origin.atSec >= range.fromSec &&
-                            origin.atSec <= range.toSec
+                            origin.atSec <= range.toSec &&
+                            (range.line === undefined || origin.line === range.line)
                     );
             }
             const sec = attributionTime.get(line);

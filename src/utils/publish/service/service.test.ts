@@ -26,6 +26,16 @@ const input: ServiceUnitInput = {
     home: "/home/desk",
 };
 
+test("a path with a line break cannot add a directive to a systemd unit", () => {
+    const linux = {
+        ...input,
+        server: { ...server, service: { manager: "systemd" as const, user: "desk", unit: "fixture.service" } },
+        checkoutDir: "/srv/project\nExecStartPre=/bin/evil",
+    };
+
+    expect(() => SERVICE_INSTALLERS.systemd.render(linux)).toThrow("control character");
+});
+
 test("service renderers use the same config-based serve invocation", () => {
     const linux = {
         ...input,

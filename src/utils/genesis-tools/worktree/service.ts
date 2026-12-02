@@ -201,6 +201,20 @@ export function createWorktreeService(
 
         const key = `${params.driver}\0${root}`;
         let entry = roots.get(key);
+        let generation: string;
+
+        try {
+            generation = generationOf(root, gitDir);
+        } catch (error) {
+            log.debug({ error, root }, "worktree root changed while it was read");
+            return { state: "unavailable", reason: "not-a-worktree" };
+        }
+
+        // A checkout replaced in place (a new clone at the same path) is a new root: its watch, inventory and marks go.
+        if (entry && entry.generation !== generation) {
+            closeEntry(key, entry);
+            entry = undefined;
+        }
 
         if (entry?.state === "failed" && Date.now() - entry.failedAt > RETRY_FAILED_MS) {
             closeEntry(key, entry);
@@ -215,7 +229,7 @@ export function createWorktreeService(
             entry = {
                 driver: params.driver,
                 root,
-                generation: generationOf(root, gitDir),
+                generation,
                 state: "opening",
                 closed: false,
                 failure: null,
@@ -262,6 +276,12 @@ export function createWorktreeService(
             if (snap.state !== "ok") {
                 if (snap.loss === "fence-timeout" && !signal.aborted) {
                     entry.cooldownUntil = Date.now() + fenceCooldownMs;
+                }
+
+                // A stream that closed or failed stays failed for the watch's lifetime (Parcel keeps its error): retire the
+                // entry so the next call opens a new watch instead of answering from a dead one until eviction.
+                if (snap.loss === "closed" || snap.loss === "driver-error") {
+                    closeEntry(key, entry);
                 }
 
                 return { state: "unavailable", reason: snap.reason };

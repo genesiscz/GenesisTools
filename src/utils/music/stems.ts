@@ -37,7 +37,7 @@ export function resolvePatch(patch: string | Patch): Patch {
         return patch;
     }
 
-    const preset = SYNTH_PRESETS[patch];
+    const preset = Object.hasOwn(SYNTH_PRESETS, patch) ? SYNTH_PRESETS[patch] : undefined;
 
     if (!preset) {
         throw new Error(`Unknown synth preset ${patch}; choose ${Object.keys(SYNTH_PRESETS).join(", ")}`);
@@ -72,15 +72,26 @@ export async function writeFloatWav(file: string, buffer: Stereo): Promise<void>
     await writeFile(file, bytes);
 }
 
+/** The longest sample file a part decodes, about 230 MB as stereo floats. */
+const MAX_SAMPLE_SECONDS = 600;
+
 /**
  * Any audio file as 48 kHz stereo floats: its whole length, or cut or padded to `samples`. With `samples`, ffmpeg
- * stops decoding there. The scratch file goes away on success, on failure and on cancellation.
+ * stops decoding there. With `maxSamples` and no `samples`, it stops one second past that and a longer file is refused.
+ * The scratch file goes away on success, on failure and on cancellation.
  */
-export async function readFloat(file: string, samples?: number): Promise<Stereo> {
+export async function readFloat(file: string, samples?: number, maxSamples?: number): Promise<Stereo> {
     const bytes = await withMusicScratch(async (folder) => {
         const raw = join(folder, "audio.f32");
         // One sample more than asked, so rounding of the duration never comes up a sample short.
-        const limit = samples === undefined ? [] : ["-t", `${(samples + 1) / RATE}`];
+        let limit: string[] = [];
+
+        if (samples !== undefined) {
+            limit = ["-t", `${(samples + 1) / RATE}`];
+        } else if (maxSamples !== undefined) {
+            limit = ["-t", `${maxSamples / RATE + 1}`];
+        }
+
         await runAudio([
             "ffmpeg",
             "-hide_banner",
@@ -104,6 +115,11 @@ export async function readFloat(file: string, samples?: number): Promise<Stereo>
     // Read in place: the decoded bytes may not start on a 4-byte boundary, and a copy of them doubles the memory.
     const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const available = Math.floor(bytes.byteLength / 8);
+
+    if (samples === undefined && maxSamples !== undefined && available > maxSamples) {
+        throw new Error(`${file} is longer than ${maxSamples / RATE} seconds; a sample file may not be`);
+    }
+
     const out = stereo(samples ?? available);
     const frames = Math.min(out.left.length, available);
 
@@ -171,7 +187,7 @@ async function sampleStem(part: ScorePart, source: SampleSource, context: StemCo
     let data = context.files.get(file);
 
     if (!data) {
-        data = await readFloat(file);
+        data = await readFloat(file, undefined, MAX_SAMPLE_SECONDS * RATE);
         context.files.set(file, data);
     }
 
@@ -227,7 +243,7 @@ export async function mixScore(options: { score: Score; folder: string; soundfon
     const samples = Math.round(score.seconds * RATE);
     const context: StemContext = { ...options, samples, files: new Map() };
     const mix = stereo(samples);
-    const send = stereo(samples);
+    const send = score.room ? stereo(samples) : undefined;
     // Two parts may share a name: a duck by that name hears the notes of both.
     const starts = new Map<string, number[]>();
 
@@ -258,13 +274,18 @@ export async function mixScore(options: { score: Score; folder: string; soundfon
 
         await applyEffects({ buffer, effects: part.effects ?? {}, lanes, triggers: (name) => starts.get(name) ?? [] });
         const reverb = part.effects?.reverb ?? 0;
+        const into = reverb > 0 ? send : undefined;
         let peak = 0;
 
         for (let n = 0; n < samples; n++) {
             mix.left[n] += buffer.left[n];
             mix.right[n] += buffer.right[n];
-            send.left[n] += buffer.left[n] * reverb;
-            send.right[n] += buffer.right[n] * reverb;
+
+            if (into) {
+                into.left[n] += buffer.left[n] * reverb;
+                into.right[n] += buffer.right[n] * reverb;
+            }
+
             peak = Math.max(peak, Math.abs(buffer.left[n]), Math.abs(buffer.right[n]));
         }
 
@@ -279,7 +300,7 @@ export async function mixScore(options: { score: Score; folder: string; soundfon
         );
     }
 
-    if (score.room) {
+    if (score.room && send) {
         await musicCheckpoint();
         const wet = await room(send, score.room);
 

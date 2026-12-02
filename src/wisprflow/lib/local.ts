@@ -116,6 +116,25 @@ function matchesQuery(row: MeetingRow, query: string): boolean {
     );
 }
 
+/** The first `limit` rows that match the query. The rows come one at a time, so the scan stops at the limit. */
+function firstMatches(rows: Iterable<MeetingRow>, query: string, limit: number): MeetingRow[] {
+    const found: MeetingRow[] = [];
+
+    for (const row of rows) {
+        if (!matchesQuery(row, query)) {
+            continue;
+        }
+
+        found.push(row);
+
+        if (found.length >= limit) {
+            break;
+        }
+    }
+
+    return found;
+}
+
 export function listLocalMeetings(filter: ListFilter, dir = WISPR_DIR): MeetingSummary[] {
     return withDb((db) => {
         const where = ["isDeleted = 0"];
@@ -143,11 +162,7 @@ export function listLocalMeetings(filter: ListFilter, dir = WISPR_DIR): MeetingS
         const sql = `SELECT * FROM Meetings WHERE ${where.join(" AND ")} ORDER BY createdAt DESC`;
         // With a query, the limit counts the meetings that match, so it applies after the text filter.
         const rows = query
-            ? db
-                  .query<MeetingRow, string[]>(sql)
-                  .all(...params)
-                  .filter((row) => matchesQuery(row, query))
-                  .slice(0, limit)
+            ? firstMatches(db.query<MeetingRow, string[]>(sql).iterate(...params), query, limit)
             : db.query<MeetingRow, (string | number)[]>(`${sql} LIMIT ?`).all(...params, limit);
         log.debug({ count: rows.length, filter }, "listed local meetings");
 

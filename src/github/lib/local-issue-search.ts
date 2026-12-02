@@ -179,19 +179,23 @@ export async function searchCachedIssues(
         const maxChars = maxEmbedChars("darwinkit");
         const embed = async (value: string) => {
             const { vector } = await embedder.embed(value.slice(0, maxChars), { language: "en" });
-            if (
-                vector.length !== embedder.dimensions ||
-                !vector.every(Number.isFinite) ||
-                !vector.some((v) => v !== 0)
-            ) {
-                throw new Error("DarwinKit could not produce a usable English sentence embedding.");
-            }
-            return vector;
+            const usable =
+                vector.length === embedder.dimensions && vector.every(Number.isFinite) && vector.some((v) => v !== 0);
+            return { vector, usable };
         };
-        const queryVector = await embed(text);
+        const query = await embed(text);
+        if (!query.usable) {
+            throw new Error("DarwinKit could not produce a usable English sentence embedding.");
+        }
+
+        const queryVector = query.vector;
         for (const [id, issue] of byId) {
             await engine.insert({ id, title: issue.title, body: issue.body });
-            vectors.store(id, await embed(`${issue.title}\n${issue.body}`));
+            // One unusable document vector must not discard the rest: that issue stays reachable by the keyword arm.
+            const document = await embed(`${issue.title}\n${issue.body}`);
+            if (document.usable) {
+                vectors.store(id, document.vector);
+            }
         }
         const hits =
             mode === "semantic"

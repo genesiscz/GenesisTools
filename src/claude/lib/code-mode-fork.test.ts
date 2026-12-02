@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPins, recordPin } from "@genesiscz/utils/agent-sessions/pins";
 import { claudeCodeModePin, writeSessionCopy } from "@genesiscz/utils/agent-sessions/readers/claude-fork";
+import { lastClaudeTitleIn } from "@genesiscz/utils/agent-sessions/readers/claude-title";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readProcess } from "@genesiscz/utils/process/processes";
@@ -111,5 +112,31 @@ test("a partial move reuses the published backup and finishes its missing writes
         expect(readFileSync(backupPath, "utf8")).toBe(before);
         expect(claudeCodeModePin(path)).toBe(true);
         expect(readdirSync(directory).filter((name) => name.endsWith(".jsonl"))).toHaveLength(2);
+    });
+});
+
+test("a retry without --title still writes the title the interrupted move saved", async () => {
+    const { home, path, directory } = fixture();
+    const backupPath = join(directory, backupId + ".jsonl");
+    const plan = {
+        sessionId: id,
+        sessionPath: path,
+        title: "Invoice totals",
+        backupId,
+        backupPath,
+        backupTitle: "Invoices-without-codemode",
+    };
+    await writeSessionCopy({
+        sourceId: id,
+        sourcePath: path,
+        copyId: backupId,
+        copyPath: backupPath,
+        title: plan.backupTitle,
+    });
+    writeFileSync(path + ".codemode-fork.json", SafeJSON.stringify({ plan, complete: false }));
+    await env.testing.withOverrides({ CLAUDE_CONFIG_DIR: home, GENESIS_TOOLS_HOME: home }, async () => {
+        const outcome = await forkSessionIntoCodeMode({ session: id });
+        expect(outcome.kind).toBe("forked");
+        expect(lastClaudeTitleIn(path)).toBe("Invoice totals");
     });
 });

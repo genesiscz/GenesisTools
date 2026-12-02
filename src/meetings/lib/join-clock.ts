@@ -178,7 +178,12 @@ export function movedValue<T>(value: T, move: PartMove, key?: string, inFinding 
             parseClock(field) !== undefined
         ) {
             out[name] = movedSec(parseClock(field)!, move);
-        } else if (typeof field === "string" && ID_KEYS.has(name)) {
+        } else if (
+            typeof field === "string" &&
+            ID_KEYS.has(name) &&
+            // A question keeps its prompt text under `question`; only a journal or log line names an id there.
+            !(name === "question" && (value as { kind?: unknown }).kind === "question")
+        ) {
             out[name] = movedId(field, move);
         } else if (typeof field === "string" && name === "label" && move.labels?.has(field)) {
             out[name] = move.labels.get(field);

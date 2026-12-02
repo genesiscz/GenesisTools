@@ -271,8 +271,8 @@ struct MeetingSeatsDraft: Equatable {
             else { source = "hand" }
             var text: String
             if from <= startSlack { text = "there when the recording started" }
-            else if source == roster { text = "first seen \(ListenPresenceStrip.clock(from))" }
-            else { text = "joined at \(ListenPresenceStrip.clock(from))" }
+            else if source == roster { text = "first seen \(Self.displayClock(from))" }
+            else { text = "joined at \(Self.displayClock(from))" }
             if source == roster { text += ", the exact join time is unknown" }
             clauses.append((ListenPresenceStrip.sourceWords(source), text))
         }
@@ -281,8 +281,8 @@ struct MeetingSeatsDraft: Equatable {
             if let stay = person?.stays?.first(where: { same($0.toSec, to) }) { source = stay.leaveSource ?? stay.source }
             else if attended.contains(where: { same($0.toSec, to) }) { source = "attendance" }
             else { source = "hand" }
-            let text = source == roster ? "last seen \(ListenPresenceStrip.clock(to)), the exact leave time is unknown"
-                : "left at \(ListenPresenceStrip.clock(to))"
+            let text = source == roster ? "last seen \(Self.displayClock(to)), the exact leave time is unknown"
+                : "left at \(Self.displayClock(to))"
             clauses.append((ListenPresenceStrip.sourceWords(source), text))
         }
         guard let first = clauses.first else { return "Whole meeting." }

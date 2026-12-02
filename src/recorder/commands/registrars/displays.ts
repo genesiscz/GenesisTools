@@ -31,7 +31,7 @@ export function register(program: Command): void {
 
                 if (!timeline) {
                     out.printlnErr(
-                        `It has no display plan yet. Make its movie first: ${toolCommand("recorder proxy")} ${value}`
+                        `It has no display plan yet. Make its movie first: ${toolCommand("recorder proxy", value)}`
                     );
                     return;
                 }

@@ -208,7 +208,13 @@ export const evidence = defineMethod({
         .strict()
         .refine((options) => options.to === undefined || options.to >= (options.from ?? 0), {
             message: "to must be at or after from",
-        }),
+        })
+        .refine(
+            (options) =>
+                (options.wordCheck === undefined && options.screenLines === undefined) ||
+                (options.from === undefined && options.to === undefined),
+            { message: "wordCheck and screenLines go with raw without from/to; a window returns the per-line evidence" }
+        ),
     result: z.unknown(),
     effect: "read",
     doc: `Read screen --at before attributing an idea shown on screen. Channel evidence; table (or raw with from/to) returns the per-line evidence of that window. raw without from/to is ${toolCommand("meetings", "evidence")} <meeting> --raw: seats, project roles, the terms (each unknown word, vocabulary run and spoken identifier with the screen OCR lines near it that sound like it: atSec, frame, form, text, score) and screen, the screen record they come from (or recorded false). wordCheck and screenLines are its --word-check and --screen-lines.`,

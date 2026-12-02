@@ -80,6 +80,13 @@ class BenchmarkTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Incomplete benchmark'):
                 report(root)
 
+    def test_report_refuses_a_complete_file_without_rows(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / 'results.json').write_text(json.dumps({'complete': True, 'rows': []}))
+            with self.assertRaisesRegex(ValueError, 'No benchmark rows'):
+                report(root)
+
     def test_report_uses_only_the_supplied_writer_rows(self):
         row = dict(plain=dict(size=20, allocated=16), compressed=dict(allocated=4),
                    compression=[dict(elapsed_ms=2)], cmp=[dict(elapsed_ms=1)],

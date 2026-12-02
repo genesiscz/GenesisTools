@@ -168,7 +168,14 @@ export async function writeThenPublish({
             return "saved";
         } catch (error) {
             if (errorCode(error) === "EEXIST") {
-                return "exists";
+                // Only a non-empty regular file is a finished download; a folder or an empty file in the way is not.
+                if (regularFileBytes(output) > 0) {
+                    return "exists";
+                }
+
+                throw new Error(`${output} exists but is not a non-empty file; move it away or use --force`, {
+                    cause: error,
+                });
             }
 
             throw new Error(

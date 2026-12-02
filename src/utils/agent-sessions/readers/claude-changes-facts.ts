@@ -311,7 +311,23 @@ export function sessionFacts(files: ReadonlyMap<string, FoldedFacts>) {
         }
     }
     wildcards.sort(byTime);
-    const sorted = new Map<string, WindowWriter[]>();
+    for (const list of writers.values()) {
+        list.sort(byTime);
+    }
+
+    // Merged on each lookup and never cached per path: a copy of every wildcard writer for each queried path would grow with both counts.
+    const withWildcards = (direct: readonly WindowWriter[]): WindowWriter[] => {
+        const merged: WindowWriter[] = [];
+        let d = 0;
+        let w = 0;
+
+        while (d < direct.length && w < wildcards.length) {
+            merged.push(byTime(wildcards[w], direct[d]) < 0 ? wildcards[w++] : direct[d++]);
+        }
+
+        return merged.concat(direct.slice(d), wildcards.slice(w));
+    };
+
     return {
         cwds: [...cwds],
         editedDirs: [...dirs],
@@ -324,12 +340,7 @@ export function sessionFacts(files: ReadonlyMap<string, FoldedFacts>) {
             if (!direct) {
                 return wildcards;
             }
-            let list = sorted.get(path);
-            if (!list) {
-                list = [...direct, ...wildcards].sort(byTime);
-                sorted.set(path, list);
-            }
-            return list;
+            return withWildcards(direct);
         },
     };
 }

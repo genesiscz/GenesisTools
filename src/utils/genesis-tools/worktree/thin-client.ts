@@ -108,6 +108,12 @@ export async function callWorktreeSnapshot(
             unix: socketPath,
             socket: {
                 open(opened) {
+                    // The deadline passed while this connection was still opening: send nothing and close it.
+                    if (settled) {
+                        opened.end();
+                        return;
+                    }
+
                     socket = opened;
                     opened.write(
                         `${StrictJSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { caller: "agent" } })}\n${StrictJSON.stringify(

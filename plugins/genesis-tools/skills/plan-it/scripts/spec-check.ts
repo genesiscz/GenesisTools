@@ -306,7 +306,7 @@ function checkTargets(p: Package, findings: Finding[]): void {
         return;
     }
 
-    const bullets = targets.text.split(/\n(?=- )/).filter((b) => b.trim().startsWith("- "));
+    const bullets = targets.text.split(/\n(?=[-*+] )/).filter((b) => /^[-*+] /.test(b.trim()));
     bullets.forEach((bullet, i) => {
         const where = `${p.id} target ${i + 1}`;
         const source = /source:\s*([a-z-]+)/i.exec(bullet)?.[1].toLowerCase();

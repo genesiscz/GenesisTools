@@ -108,31 +108,66 @@ function entryKey(entry: StatusEntry): string {
     return `${isTracked(entry) ? "tracked" : "other"}\0${entry.path}`;
 }
 
+/** A difference on one untracked path that only one of the two views lists: the only kind a named cause may explain. */
+function isUntrackedOnOneSide(difference: ParityDifference): boolean {
+    return (
+        (difference.reference === null) !== (difference.got === null) &&
+        (difference.reference ?? difference.got) === "??"
+    );
+}
+
+function sideOf(difference: ParityDifference): "reference" | "got" {
+    return difference.reference === null ? "got" : "reference";
+}
+
 /**
  * Named explainers of a difference, first match wins. Each one says why a disagreement is expected, so the report can
- * list the unexplained ones first.
+ * list the unexplained ones first. Both name untracked paths that one view lists and the other does not: a tracked
+ * entry, or a status letter that differs, is never an expected difference.
  */
 const CAUSES: ReadonlyArray<{ id: string; explains(differences: readonly ParityDifference[]): boolean }> = [
     {
         id: "watchman-cookie",
-        explains: (differences) => differences.every((difference) => difference.path.includes(".watchman-cookie-")),
+        explains: (differences) =>
+            differences.every(
+                (difference) => isUntrackedOnOneSide(difference) && /(^|\/)\.watchman-cookie-/.test(difference.path)
+            ),
     },
     {
+        // One view lists a collapsed directory, the other the paths inside it: the two sit on opposite sides.
         id: "untracked-collapse",
         explains: (differences) => {
-            const sorted = differences.map((difference) => difference.path).sort();
-            const directories = new Set(sorted.filter((path) => path.endsWith("/")));
-            return sorted.every((path, index) => {
-                if (path.endsWith("/")) {
-                    return sorted[index + 1]?.startsWith(path) ?? false;
-                }
-                for (let slash = path.indexOf("/"); slash >= 0; slash = path.indexOf("/", slash + 1)) {
-                    if (directories.has(path.slice(0, slash + 1))) {
-                        return true;
+            if (!differences.every(isUntrackedOnOneSide)) {
+                return false;
+            }
+
+            const directories = new Map(
+                differences
+                    .filter((difference) => difference.path.endsWith("/"))
+                    .map((difference) => [difference.path, sideOf(difference)])
+            );
+            const collapsedAround = (difference: ParityDifference): string[] => {
+                const found: string[] = [];
+
+                for (
+                    let slash = difference.path.indexOf("/");
+                    slash >= 0;
+                    slash = difference.path.indexOf("/", slash + 1)
+                ) {
+                    const directory = difference.path.slice(0, slash + 1);
+                    const side = directories.get(directory);
+
+                    if (directory !== difference.path && side !== undefined && side !== sideOf(difference)) {
+                        found.push(directory);
                     }
                 }
-                return false;
-            });
+
+                return found;
+            };
+            const opened = new Set(differences.flatMap(collapsedAround));
+            return differences.every(
+                (difference) => collapsedAround(difference).length > 0 || opened.has(difference.path)
+            );
         },
     },
 ];

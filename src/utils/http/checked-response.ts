@@ -1,4 +1,22 @@
 import { REDIRECT_STATUSES } from "./redirect";
+import { sensitiveHeaderKind } from "./sensitive-headers";
+
+/** `init` without the headers that carry a credential: a browser drops them on a cross-origin redirect, a manual hop must too. */
+function withoutCredentials(init: RequestInit | undefined): RequestInit | undefined {
+    if (!init?.headers) {
+        return init;
+    }
+
+    const headers = new Headers(init.headers);
+
+    for (const name of [...headers.keys()]) {
+        if (sensitiveHeaderKind(name) !== null) {
+            headers.delete(name);
+        }
+    }
+
+    return { ...init, headers };
+}
 
 /** Follow a bounded redirect chain, validating each destination before sending a request there. */
 export async function fetchWithCheckedRedirects({
@@ -13,9 +31,10 @@ export async function fetchWithCheckedRedirects({
     maxRedirects?: number;
 }): Promise<{ response: Response; url: string }> {
     let current = url;
+    let requestInit = init;
     for (let hop = 0; ; hop++) {
         validate(current);
-        const response = await fetch(current, { ...init, redirect: "manual" });
+        const response = await fetch(current, { ...requestInit, redirect: "manual" });
         if (!REDIRECT_STATUSES.has(response.status)) {
             return { response, url: response.url || current };
         }
@@ -26,7 +45,13 @@ export async function fetchWithCheckedRedirects({
             throw new Error("The remote response has an invalid or excessive redirect chain");
         }
 
-        current = new URL(location, current).href;
+        const next = new URL(location, current);
+
+        if (next.origin !== new URL(current).origin) {
+            requestInit = withoutCredentials(requestInit);
+        }
+
+        current = next.href;
     }
 }
 

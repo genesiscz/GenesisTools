@@ -161,7 +161,8 @@ export function findingsFromDecisions(meeting: DecisionMeeting, decisions: reado
         const label = entry.speaker;
         const decision = decided.get(index);
         const speaker = decision ? resolve(decision.speaker)! : undefined;
-        const person = meeting.record.speakers.labels[label] ?? label;
+        const savedLabels = meeting.record.speakers.labels;
+        const person = (Object.hasOwn(savedLabels, label) ? savedLabels[label] : undefined) ?? label;
 
         if (!decision || !speaker || (speaker !== UNSURE_SPEAKER && sameName(speaker, person))) {
             open.delete(label);
@@ -189,8 +190,10 @@ export function findingsFromDecisions(meeting: DecisionMeeting, decisions: reado
         open.set(label, group);
     });
 
+    const starts = startsByLabel(transcript);
+
     return groups
-        .flatMap((group) => exactGroups(group, transcript))
+        .flatMap((group) => exactGroups(group, transcript, starts))
         .sort((a, b) => a.lines[0]! - b.lines[0]!)
         .map((group) => findingOf(group, transcript));
 }
@@ -199,25 +202,66 @@ export function findingsFromDecisions(meeting: DecisionMeeting, decisions: reado
  * A range reaches every line of its label that starts in it. When lines out of time order would put another line of
  * the label inside a group's range, the group splits into one finding per line.
  */
-function exactGroups(group: Group, transcript: readonly TranscriptEntry[]): Group[] {
+function exactGroups(
+    group: Group,
+    transcript: readonly TranscriptEntry[],
+    starts: ReadonlyMap<string, readonly number[]>
+): Group[] {
     if (group.lines.length === 1) {
         return [group];
     }
 
     const { from, to } = span(group, transcript);
-    const reached = transcript.filter(
-        (entry) =>
-            entry.speaker === group.label &&
-            entry.startSec !== undefined &&
-            entry.startSec >= from &&
-            entry.startSec <= to
-    ).length;
+    const reached = countBetween(starts.get(group.label) ?? [], from, to);
 
     if (reached === group.lines.length) {
         return [group];
     }
 
     return group.lines.map((line, index) => ({ ...group, lines: [line], decisions: [group.decisions[index]!] }));
+}
+
+/** Each label's line start times, sorted, so a range counts the lines it reaches without scanning the transcript. */
+function startsByLabel(transcript: readonly TranscriptEntry[]): Map<string, number[]> {
+    const starts = new Map<string, number[]>();
+
+    for (const entry of transcript) {
+        if (entry.startSec === undefined) {
+            continue;
+        }
+
+        const list = starts.get(entry.speaker) ?? [];
+        list.push(entry.startSec);
+        starts.set(entry.speaker, list);
+    }
+
+    for (const list of starts.values()) {
+        list.sort((a, b) => a - b);
+    }
+
+    return starts;
+}
+
+/** How many of the sorted `values` lie in `from..to`, both ends included. */
+function countBetween(values: readonly number[], from: number, to: number): number {
+    const below = (limit: number, inclusive: boolean): number => {
+        let low = 0;
+        let high = values.length;
+
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+
+            if (inclusive ? values[mid]! <= limit : values[mid]! < limit) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+
+        return low;
+    };
+
+    return below(to, true) - below(from, false);
 }
 
 function span(group: Group, transcript: readonly TranscriptEntry[]): { from: number; to: number } {

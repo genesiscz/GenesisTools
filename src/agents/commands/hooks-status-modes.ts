@@ -272,11 +272,11 @@ function printReport(report: StatusReport, gateRows: typeof import("../lib/hooks
             String(arm.observations),
             asked === 0 ? "—" : `${((arm.answered / asked) * 100).toFixed(1)}%`,
             truncateDisplay(reasons, 40),
-            String(arm.fullStatusPerCall),
+            arm.fullStatusPerCall.toFixed(3),
             String(arm.roots),
             String(arm.linkedRoots),
             arm.harnesses.join(", "),
-            String(arm.days),
+            arm.days.toFixed(2),
         ]);
     }
 
