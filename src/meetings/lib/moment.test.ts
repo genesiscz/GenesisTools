@@ -2134,6 +2134,80 @@ describe("a joined meeting is one record of sound (join --repair moves the later
         expect(readdirSync(backupRoot)).toEqual([]);
     });
 
+    test("a join that fails at the record's update puts both meeting folders back as they were", async () => {
+        const store = new MeetingStore(new Storage(`meetings-join-rollback-${process.pid}`));
+        const recorded = async (meetingId: string, startSec: number, sha: string) => {
+            const created = await store.create(
+                { title: "Planning", start: at(startSec), createdBy: "new", sources: { wisprflow: { meetingId } } },
+                { command: "new", change: "test" }
+            );
+            const folder = store.folder(created.id);
+            const body = `the recording of ${meetingId}`;
+            mkdirSync(join(folder, "source-audio"), { recursive: true });
+            const path = join(folder, "source-audio", `${sha}.ogg`);
+            writeFileSync(path, body);
+            return store.update(created.id, { command: "audio preserve", change: "test" }, (next) => {
+                next.audio = {
+                    sources: {
+                        wisprflow: {
+                            sourceMeetingId: meetingId,
+                            path,
+                            sha256: sha,
+                            bytes: Buffer.byteLength(body),
+                            savedAt: now,
+                        },
+                    },
+                };
+            });
+        };
+        const earlier = await recorded("abc", 0, "c".repeat(64));
+        const later = await recorded("def", 600, "d".repeat(64));
+        const { open: own } = recordingOpener();
+        const open = async (recording: { sourceMeetingId: string }) => {
+            const source = await own(recording);
+            const meeting = await source.load(recording.sourceMeetingId);
+            return { ...source, load: async () => ({ ...meeting, transcript }) };
+        };
+        const listing = (id: string) => {
+            const folder = store.folder(id);
+            return readdirSync(folder, { recursive: true, encoding: "utf8" })
+                .sort()
+                .map((name) => {
+                    const path = join(folder, name);
+                    return statSync(path).isFile() ? `${name} ${readFileSync(path, "utf8").length}` : name;
+                });
+        };
+        const before = [listing(earlier.id), listing(later.id)];
+        const withRecords = store.withRecords.bind(store);
+        const failing = spyOn(store, "withRecords").mockImplementation(({ ids, fn }) =>
+            withRecords({
+                ids,
+                fn: (current) =>
+                    fn(current, async () => {
+                        throw new Error("the disk is full");
+                    }),
+            })
+        );
+
+        try {
+            await expect(
+                joinMeetings({
+                    store,
+                    ids: [earlier.id, later.id],
+                    backupRoot: mkdtempSync(join(tmpdir(), "join-rollback-")),
+                    encode,
+                    open,
+                    probe: async () => ({ durationSec: 70 }),
+                })
+            ).rejects.toThrow("the disk is full");
+        } finally {
+            failing.mockRestore();
+        }
+
+        expect([listing(earlier.id), listing(later.id)]).toEqual(before);
+        expect(store.read(later.id)?.id).toBe(later.id);
+    });
+
     test("join reads each recording once and keeps the joined transcript as the record's own copy", async () => {
         const store = new MeetingStore(new Storage(`meetings-join-copy-${process.pid}`));
         const recorded = async (meetingId: string, startSec: number, sha: string) => {
