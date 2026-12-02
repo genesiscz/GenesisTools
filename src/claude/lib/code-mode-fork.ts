@@ -121,6 +121,33 @@ export async function forkSessionIntoCodeMode(options: CodeModeForkOptions): Pro
         : withFileLock(`${found}.codemode.lock`, () => forkClosedSession(options, found));
 }
 
+/**
+ * The session a Code Mode copy was made from. Claude Code's own fork writes the same `derived-from` row, so the row
+ * alone does not make a copy ours: the source's saved plan (`<source>.jsonl.codemode-fork.json`) must name this copy.
+ */
+async function codeModeCopySourceOf(copyPath: string, copyId: string): Promise<string | null> {
+    const sourceId = await copySourceOf(copyPath, copyId);
+
+    if (!sourceId) {
+        return null;
+    }
+
+    const statePath = join(dirname(copyPath), `${sourceId}.jsonl.codemode-fork.json`);
+    let state: unknown;
+
+    try {
+        state = SafeJSON.parse(readFileSync(statePath, "utf8"), { strict: true });
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+            return null;
+        }
+
+        throw error;
+    }
+
+    return isJsonObject(state) && isJsonObject(state.plan) && state.plan.backupId === copyId ? sourceId : null;
+}
+
 async function forkClosedSession(options: CodeModeForkOptions, sessionPath: string): Promise<CodeModeForkOutcome> {
     const statePath = `${sessionPath}.codemode-fork.json`;
     const recovery: unknown = existsSync(statePath)
@@ -161,7 +188,7 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
     }
     const customTitle = lastClaudeTitleIn(sessionPath);
 
-    if (await copySourceOf(sessionPath, sessionId)) {
+    if (await codeModeCopySourceOf(sessionPath, sessionId)) {
         return {
             kind: "refused",
             reason: `Session ${sessionId} is titled "${customTitle}": it is the copy without Code Mode.`,
@@ -199,16 +226,24 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
 
     atomicWriteFileSync(statePath, SafeJSON.stringify({ plan, complete: false }), { mode: 0o600 });
     // The copy comes first: when a later step fails, the conversation without Code Mode already exists.
-    const backup =
-        existsSync(plan.backupPath) && (await copySourceOf(plan.backupPath, backupId)) === sessionId
-            ? { rows: 0, droppedPins: 0, droppedTitles: 0, unreadableRows: 0, cwd: null }
-            : await writeSessionCopy({
-                  sourcePath: sessionPath,
-                  sourceId: sessionId,
-                  copyId: backupId,
-                  copyPath: plan.backupPath,
-                  title: plan.backupTitle,
-              });
+    const reused = existsSync(plan.backupPath);
+
+    if (reused && (await copySourceOf(plan.backupPath, backupId)) !== sessionId) {
+        return {
+            kind: "refused",
+            reason: `${plan.backupPath} exists and is not a copy of session ${sessionId}; it was left as it is.`,
+        };
+    }
+
+    const backup = reused
+        ? { rows: 0, droppedPins: 0, droppedTitles: 0, unreadableRows: 0, cwd: null }
+        : await writeSessionCopy({
+              sourcePath: sessionPath,
+              sourceId: sessionId,
+              copyId: backupId,
+              copyPath: plan.backupPath,
+              title: plan.backupTitle,
+          });
     const pin = (await loadPins({ provider: "claude", readOnly: true })).get(sessionId);
     if (pin) {
         await recordPin({ ...pin, sessionId: backupId, launchId: undefined, at: Date.now(), source: "manual" });
@@ -359,7 +394,7 @@ async function findCopy(
     for (const hit of hits) {
         const path = await canonicalClaudeTranscript(hit.sessionId);
 
-        if (path && (await copySourceOf(path, hit.sessionId)) === sessionId) {
+        if (path && (await codeModeCopySourceOf(path, hit.sessionId)) === sessionId) {
             return { id: hit.sessionId, path };
         }
     }
@@ -384,7 +419,7 @@ export async function checkSessionIntoCodeMode(options: {
     }
     const id = basename(found, ".jsonl");
     const customTitle = lastClaudeTitleIn(found);
-    const sourceId = await copySourceOf(found, id);
+    const sourceId = await codeModeCopySourceOf(found, id);
 
     if (sourceId) {
         const sessionPath = sourceId ? await canonicalClaudeTranscript(sourceId) : undefined;
@@ -410,7 +445,7 @@ export async function checkSessionIntoCodeMode(options: {
         }
         const candidateId = name.slice(0, -6);
         const path = join(dirname(found), name);
-        if ((await copySourceOf(path, candidateId)) === id) {
+        if ((await codeModeCopySourceOf(path, candidateId)) === id) {
             copy = { id: candidateId, path };
             break;
         }

@@ -53,7 +53,12 @@ test("concurrent admissions create one backup and preserve the source account", 
         const pin = (await loadPins({ readOnly: true })).get(moved.plan.backupId);
         expect(pin).toMatchObject({ account: "work", auth: "token", model: "fixture-model" });
         expect(claudeCodeModePin(path)).toBe(true);
-        expect((await checkSessionIntoCodeMode({ session: id })).kind).toBe("checked");
+        const checked = await checkSessionIntoCodeMode({ session: id });
+        if (checked.kind !== "checked") {
+            throw new Error(`check refused: ${checked.reason}`);
+        }
+        expect(checked.copyId).toBe(moved.plan.backupId);
+        expect(checked.checks.filter((check) => check.status === "fail")).toEqual([]);
     });
 });
 

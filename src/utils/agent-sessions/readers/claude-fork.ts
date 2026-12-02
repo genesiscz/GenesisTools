@@ -11,7 +11,7 @@
  * stay with it.
  */
 import { once } from "node:events";
-import { createWriteStream, renameSync, unlinkSync } from "node:fs";
+import { createWriteStream, linkSync, unlinkSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { scanFileMatches } from "@genesiscz/utils/ai/transcripts/file-scan";
 import { readLines } from "@genesiscz/utils/fs/read-lines";
@@ -147,12 +147,26 @@ export async function writeSessionCopy(input: SessionCopyWrite): Promise<Session
     const output = createWriteStream(temporary, { flags: "wx", mode: 0o600 });
     const opened = once(output, "open");
     await opened;
-    output.on("error", (error) => log.debug({ error, temporary }, "session copy stream failed"));
+    // A write can fail between two writes (a full disk), when nothing waits for "drain" or "finish": this promise
+    // keeps that failure, and every wait races it, so the copy rejects instead of waiting for an event that never comes.
+    let failure: unknown = null;
+    const failed = new Promise<never>((_, reject) => {
+        output.once("error", (error) => {
+            log.debug({ error, temporary }, "session copy stream failed");
+            failure = error;
+            reject(error);
+        });
+    });
+    failed.catch(() => undefined);
     const lines = readLines(input.sourcePath);
 
     const write = async (text: string) => {
+        if (failure) {
+            throw failure;
+        }
+
         if (!output.write(`${text}\n`)) {
-            await once(output, "drain");
+            await Promise.race([once(output, "drain"), failed]);
         }
     };
 
@@ -170,8 +184,11 @@ export async function writeSessionCopy(input: SessionCopyWrite): Promise<Session
         }
 
         output.end();
-        await once(output, "finish");
-        renameSync(temporary, input.copyPath);
+        await Promise.race([once(output, "finish"), failed]);
+        // A hard link publishes without replacing: it fails with EEXIST when the copy path exists, also when a file
+        // appeared there during the copy, where a rename would have replaced it.
+        linkSync(temporary, input.copyPath);
+        unlinkSync(temporary);
     } catch (error) {
         output.destroy();
         try {
