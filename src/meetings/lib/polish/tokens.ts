@@ -13,6 +13,8 @@ export interface PartTimes {
 const TOKEN_RE = /\[\[([a-z]+):(\d+(?::\d{2}){1,2})\]\]/g;
 /** A code fence, kept whole by `split`: text inside it gets no link. */
 export const FENCE_RE = /(```[\s\S]*?```)/;
+/** An existing Markdown link, kept whole by `split`: a time in its label is not linked again. */
+const MARKDOWN_LINK = /(\[[^\]\n]*\]\([^)\n]*\))/;
 
 /** `13:49` with its play link in a superscript, the form polishing.md asks for; the bare time when there is no link. */
 export function playTime(label: string, link: string | null): string {
@@ -67,9 +69,17 @@ export function tokenizeBareTimes(text: string, fallback: string, markers: Reado
         .split("\n")
         .map((line) =>
             line.startsWith("- ")
-                ? line.replace(re, (_whole, before: string | undefined, time: string) =>
-                      before ? `${before}[[${tokenOf.get(before)}:${time}]]` : `[[${fallback}:${time}]]`
-                  )
+                ? // The odd pieces are existing links: a time in a link label stays text, so no link nests in another.
+                  line
+                      .split(MARKDOWN_LINK)
+                      .map((piece, index) =>
+                          index % 2 === 1
+                              ? piece
+                              : piece.replace(re, (_whole, before: string | undefined, time: string) =>
+                                    before ? `${before}[[${tokenOf.get(before)}:${time}]]` : `[[${fallback}:${time}]]`
+                                )
+                      )
+                      .join("")
                 : line
         )
         .join("\n");

@@ -11,6 +11,7 @@ import {
     previewSync,
     pullRemote,
     pushPairing,
+    pushRefusal,
     releaseHeld,
     resolveDrift,
     runSyncOnce,
@@ -53,7 +54,8 @@ import {
     setWorkNotifyConfig,
 } from "./rules/load";
 import type { Resolved } from "./rules/resolve";
-import { randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
+import type { RoleAsk } from "./rules/roles";
+import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
 import type { WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
@@ -223,6 +225,12 @@ function syncOf(session: WorkSession, verb: string): { deps: SyncDeps } | { refu
     }
 
     return { deps: port.syncDeps() };
+}
+
+/** The caller's roles question for a hand push: its own session, its leads and whether it is the owner. */
+async function callerAsk(session: WorkSession): Promise<RoleAsk> {
+    const env = await envOf(session.ctx);
+    return { lineage: env.lineage, ownerKind: env.actor.kind === "owner", sessionId: env.actor.sessionId };
 }
 
 function itemOf(session: WorkSession, verb: string, ref: string): { item: Item } | { refused: Reply<never> } {
@@ -774,10 +782,17 @@ export const workHandlers: WorkHandlers = {
                 }
 
                 const total: SyncReport = { pushed: 0, held: 0, failed: 0, drift: 0, cursor: -1 };
+                const ask = await callerAsk(session);
 
                 for (const pairing of drifted) {
                     const item = pairing.item;
                     try {
+                        const refused = await pushRefusal(sync.deps, { item, ask });
+
+                        if (refused !== null) {
+                            throw new Error(refused);
+                        }
+
                         const one = await resolveDrift(sync.deps, {
                             item,
                             connector: pairing.connector,
@@ -818,6 +833,12 @@ export const workHandlers: WorkHandlers = {
                 return preview(`Would keep ${p.take === "ours" ? "this side" : "the outside"} for ${found.item.id}.`);
             }
 
+            const refused = await pushRefusal(sync.deps, { item: found.item.id, ask: await callerAsk(session) });
+
+            if (refused !== null) {
+                return failReply("sync", [errorDiagnostic("PUSH_REFUSED", refused, "resolve")]);
+            }
+
             try {
                 const options = {
                     item: found.item.id,
@@ -843,6 +864,12 @@ export const workHandlers: WorkHandlers = {
 
         if ("refused" in found) {
             return found.refused;
+        }
+
+        const refused = await pushRefusal(sync.deps, { item: found.item.id, ask: await callerAsk(session) });
+
+        if (refused !== null) {
+            return failReply("sync", [errorDiagnostic("PUSH_REFUSED", refused, "release")]);
         }
 
         return session.call.dryRun === true

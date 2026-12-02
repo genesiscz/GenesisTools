@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -90,6 +91,12 @@ function entries(field: string, value: unknown, extras: Json, report: AdoptRepor
 function adoptParts(value: unknown, extras: Json, report: AdoptReport): Json[] {
     if (!Array.isArray(value)) {
         throw new Error("The draft has no parts list: a polished file needs at least one part with its record.");
+    }
+
+    const malformed = value.findIndex((part) => !isObject(part));
+
+    if (malformed >= 0) {
+        throw new Error(`The draft's parts[${malformed}] is not an object, so it cannot be a polished part.`);
     }
 
     const parts = value.filter(isObject);
@@ -320,7 +327,16 @@ export async function initPolished(options: {
         );
     }
 
-    await Bun.write(out, polishedModuleSource(config, out));
+    try {
+        // Exclusive: an init that started later and found no file at its check still never overwrites this one.
+        await writeFile(out, polishedModuleSource(config, out), { flag: "wx" });
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+            throw new Error(`${out} exists already; init never overwrites it. Edit it, or pass --out for a new file.`);
+        }
+
+        throw error;
+    }
 
     return { path: out, report, unlinkedDir: await unlinkedPolishedDir(out) };
 }

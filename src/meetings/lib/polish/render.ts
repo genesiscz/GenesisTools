@@ -98,7 +98,8 @@ export function renderPolished(input: RenderInput): RenderedPolished {
         ...config.phrases,
     };
     const text = (markdown: string) => renderTimes(markdown, times, unknownTokens);
-    const partOf = (record: string) => parts.find((part) => part.record.id === record);
+    // An authored reference is the value written in `parts[].record`; a join can give the loaded record another id.
+    const partOf = (record: string) => parts.find((part) => part.config.record === record || part.record.id === record);
     const timeOf = (record: string, at: string) => {
         const part = partOf(record);
         const atSec = parseClock(at);
@@ -301,7 +302,7 @@ function participantsSection(input: {
     }
 
     const recordClock = (record: string) => {
-        const part = parts.find((one) => one.record.id === record);
+        const part = parts.find((one) => one.config.record === record || one.record.id === record);
         return part ? clockOf(part.start) : record;
     };
     const labelRows =
@@ -372,7 +373,7 @@ function markTranscript(part: LoadedPart, config: MeetingsPolishedConfig, warnin
     let body = part.transcriptMd;
 
     for (const mark of config.transcriptMarks ?? []) {
-        if (mark.record !== part.record.id) {
+        if (mark.record !== part.config.record && mark.record !== part.record.id) {
             continue;
         }
 

@@ -325,21 +325,21 @@ function proposedSplit(
     const source = transcript?.find(
         (line) => line.startSec === (range?.fromSec ?? question.fromSec) && (!range || line.speaker === range.label)
     );
-    const fold = (text: string) =>
-        text
-            .toLowerCase()
-            .split(/\s+/u)
-            .map((word) => word.replace(/[^\p{L}\p{N}]+/gu, ""))
-            .filter(Boolean);
-    const words = source ? fold(source.text) : [];
-    const from = fold(question.proposed?.from ?? "");
+    // The index counts every whitespace-delimited token, as splitEntry and the segment checks do: a token of punctuation
+    // alone ("—") holds its place even though it has no word to compare.
+    const tokens = (text: string) =>
+        (text.toLowerCase().match(/\S+/gu) ?? [])
+            .map((token, index) => ({ word: token.replace(/[^\p{L}\p{N}]+/gu, ""), index }))
+            .filter(({ word }) => word !== "");
+    const words = source ? tokens(source.text) : [];
+    const from = tokens(question.proposed?.from ?? "").map(({ word }) => word);
 
     if (from.length === 0) {
         return undefined;
     }
 
-    const at = words.findIndex((_, index) => from.every((word, offset) => words[index + offset] === word));
-    return at > 0 ? at : undefined;
+    const at = words.findIndex((_, position) => from.every((word, offset) => words[position + offset]?.word === word));
+    return at > 0 ? words[at]!.index : undefined;
 }
 
 /**

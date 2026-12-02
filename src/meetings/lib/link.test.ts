@@ -274,6 +274,7 @@ describe("link: the call's start (MC2)", () => {
         // A source that names nobody at the microphone leaves the mark where it is.
         applySource({ record, sourceId: "wisprflow", block: { meetingId: "7e900336-bbbb" }, meeting });
         expect(record.participants.find((person) => person.self)?.name).toBe("Alice Example");
+        expect(record.recordedBy).toEqual({ owner: false, person: "Alice Example", from: "wisprflow" });
     });
 
     test("a record that started before the call keeps its own start", () => {

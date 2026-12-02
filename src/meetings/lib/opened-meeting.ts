@@ -664,7 +664,9 @@ export class OpenedMeeting {
         const pieces = (await this.soundInputs()).source?.pieces ?? [];
         const holder = pieces.find((piece, index) => {
             const next = pieces[index + 1]?.zeroSec ?? Number.POSITIVE_INFINITY;
-            return piece.zeroSec <= fromSec && toSec <= Math.min(piece.zeroSec + piece.durationSec, next);
+            const end = Math.min(piece.zeroSec + piece.durationSec, next);
+            // A point at a recording's end is the next recording's second 0; a span that merely ends there is not.
+            return piece.zeroSec <= fromSec && (toSec > fromSec ? toSec <= end : toSec < end);
         });
         return holder
             ? { path: holder.path, offsetMs: Math.round(holder.zeroSec * 1000) }
@@ -731,7 +733,7 @@ export class OpenedMeeting {
         };
         const opened = new OpenedMeeting(view.opened.store, record, undefined);
         opened.configOnce = this.config();
-        opened.linkedOnce = view.opened.linked();
+        opened.openLinked = () => view.opened.linked();
         return {
             opened,
             offsetMs,

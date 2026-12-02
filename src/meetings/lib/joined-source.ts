@@ -101,6 +101,33 @@ function byName<T extends { name: string }>(lists: readonly T[][]): T[] {
     return [...seen.values()];
 }
 
+/** One participant per name; a person present in several recordings keeps every stay, on the joined clock. */
+function mergedParticipants(lists: readonly MeetingParticipant[][]): MeetingParticipant[] {
+    const seen = new Map<string, MeetingParticipant>();
+
+    for (const one of lists.flat()) {
+        const known = seen.get(one.name);
+
+        if (!known) {
+            seen.set(one.name, { ...one, ...(one.stays ? { stays: [...one.stays] } : {}) });
+            continue;
+        }
+
+        known.from = [...new Set([...known.from, ...one.from])];
+        known.self ||= one.self;
+
+        if (one.aliases?.length) {
+            known.aliases = [...new Set([...(known.aliases ?? []), ...one.aliases])];
+        }
+
+        if (one.stays?.length) {
+            known.stays = [...(known.stays ?? []), ...one.stays];
+        }
+    }
+
+    return [...seen.values()];
+}
+
 /** The parts' meetings as one meeting on the joined clock. */
 export function joinedMeeting(
     record: MeetingRecord,
@@ -118,7 +145,9 @@ export function joinedMeeting(
         title: record.title,
         start: first.start,
         ...(meetings.at(-1)?.end ? { end: meetings.at(-1)?.end } : {}),
-        participants: byName(meetings.map((meeting, index) => movedParticipants(meeting.participants, parts[index]!))),
+        participants: mergedParticipants(
+            meetings.map((meeting, index) => movedParticipants(meeting.participants, parts[index]!))
+        ),
         ...(observations.length > 0 ? { observations } : {}),
         speakers: byName<Participant>(
             meetings.map((meeting, index) =>
@@ -165,7 +194,7 @@ export function joinedEvidence(
         segments: present.flatMap(({ one, part }) => movedSegments(one.segments, part)),
         speaking: present.flatMap(({ one, part }) => movedReadings(one.speaking, part)),
         ...(mutedCarrySec === undefined ? {} : { mutedCarrySec }),
-        ...(participants.length > 0 ? { participants: byName([participants]) } : {}),
+        ...(participants.length > 0 ? { participants: mergedParticipants([participants]) } : {}),
         ...(present.some(({ one }) => one.tokens) ? { tokens } : {}),
         ...(devices ? { devices } : {}),
         files: present.flatMap(({ one }) => one.files),

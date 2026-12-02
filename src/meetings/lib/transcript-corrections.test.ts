@@ -1720,7 +1720,7 @@ describe("one speaker per line in every view", () => {
         )!.choices;
 
         expect(choices.slice(0, 3).map((choice) => [choice.label, choice.role, choice.hint])).toEqual([
-            ['Ann Lee, then Bob Roe from "But we should"', "suggested", undefined],
+            ["Ann Lee, then Bob Roe", "suggested", 'from "But we should"'],
             ["Ann Lee", "candidate", "voice model"],
             ["Bob Roe", "candidate", undefined],
         ]);

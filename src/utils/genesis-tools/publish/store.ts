@@ -140,7 +140,15 @@ export const PublicationSchema: z.ZodType<Publication> = z.object({
     ),
 });
 
-const PublicationsSchema = z.object({ version: z.literal(1), publications: z.array(PublicationSchema) });
+/** A publication this computer removed: prune may delete only these, never a snapshot another computer published. */
+const RetiredSchema = z.object({ kind: z.string(), id: z.string(), at: z.string() });
+const PublicationsSchema = z.object({
+    version: z.literal(1),
+    publications: z.array(PublicationSchema),
+    retired: z.array(RetiredSchema).default([]),
+});
+/** How many retired ids the ledger keeps; the oldest go first. */
+const MAX_RETIRED = 2_000;
 type Publications = z.infer<typeof PublicationsSchema>;
 
 function emptyConfig(): ShareConfig {
@@ -249,7 +257,7 @@ export function resolveServer(config: ShareConfig, name?: string): ShareServerCo
 }
 
 function emptyPublications(): Publications {
-    return { version: 1, publications: [] };
+    return { version: 1, publications: [], retired: [] };
 }
 
 function publicationDocument(path: string, empty = emptyPublications, writes?: "always") {
@@ -314,7 +322,15 @@ export async function savePublication(entry: Publication): Promise<void> {
 export async function forgetPublication(input: { kind: string; id: string }): Promise<void> {
     await (await publicationsDocument()).mutate((doc) => {
         doc.publications = doc.publications.filter(({ kind, id }) => kind !== input.kind || id !== input.id);
+        const others = doc.retired.filter(({ kind, id }) => kind !== input.kind || id !== input.id);
+        doc.retired = [...others, { kind: input.kind, id: input.id, at: new Date().toISOString() }].slice(-MAX_RETIRED);
     });
+}
+
+/** The ids of a kind this computer retired (unpublished everywhere), newest last. */
+export async function listRetired(kind: string): Promise<string[]> {
+    const { retired } = await (await publicationsDocument()).readAsync();
+    return retired.filter((entry) => entry.kind === kind).map((entry) => entry.id);
 }
 
 /** Serializes a kind's network sends, removals and ledger updates across CLI and dashboard processes. */

@@ -15,7 +15,7 @@ import type { EditedPayload, ItemPatch } from "../model/payloads";
 import type { ItemType, Role } from "../model/vocab";
 import { type LoadProjectRules, loadRulesForItems } from "../rules/load";
 import { allows, defaultWrite, type RuleLayerInput } from "../rules/resolve";
-import { rolesOf } from "../rules/roles";
+import { type RoleAsk, rolesOf } from "../rules/roles";
 import { applyChange } from "../store/apply";
 import { journalHead, selectChangesAfter, selectItem, selectPairings, selectRefsFrom } from "../store/rows";
 import { sqlView } from "../store/view";
@@ -971,6 +971,35 @@ export async function releaseHeld(deps: SyncDeps, item: ItemId): Promise<SyncRep
 /** Pair pushes only to the connector the caller selected. */
 export async function pushPairing(input: { deps: SyncDeps; item: ItemId; connector: string }): Promise<SyncReport> {
     return pushExplicit(input.deps, input.item, { kind: "pair", connector: input.connector });
+}
+
+/**
+ * Why the caller may not push this item by hand (`sync --resolve`, `sync --release`), or null when it may. Each
+ * connector the item is paired with applies its push rule (the project's, else the type's default) to the caller's
+ * own roles, as a sync pass applies it to the actors of a change: a worker cannot publish what the project holds for
+ * a lead or the owner by resolving or releasing it.
+ */
+export async function pushRefusal(deps: SyncDeps, input: { item: ItemId; ask: RoleAsk }): Promise<string | null> {
+    const row = selectItem(deps.db, input.item);
+
+    if (row === null) {
+        return null;
+    }
+
+    const loaded = await deps.loadRules({ project: row.project });
+    const roles = rolesOf(sqlView(deps.db), row, input.ask);
+
+    for (const pairing of selectPairings(deps.db, { item: row.id })) {
+        const { config } = connectorConfigOf(loaded.rules.layers, pairing.connector);
+        const rule = config?.push(row.type) ?? defaultPush(row.type);
+
+        if (rule !== "anyone" && !allows(rule, roles)) {
+            const need = rule.join(" or ");
+            return `${row.id}: pushing it to ${pairing.connector} needs ${need}; this caller is ${roles.join(", ") || "none of them"}`;
+        }
+    }
+
+    return null;
 }
 
 export type ResolveSide = "ours" | "theirs";

@@ -12,6 +12,7 @@ import {
     findPublication,
     forgetPublication,
     listPublications,
+    listRetired,
     loadShareConfig,
     type Publication,
     savePublication,
@@ -228,6 +229,8 @@ async function unpublish(
 async function prune(kind: string, names: readonly string[]): Promise<Array<{ target: string; removed: string[] }>> {
     const config = await loadShareConfig();
     const entries = await listPublications(kind);
+    // The server lists every computer's snapshots: only an id this computer retired is its own to delete.
+    const retired = new Set(await listRetired(kind));
     const targets = resolveTargets({ targets: config.targets, names: names.length ? names : [ALL_TARGETS] });
     const result: Array<{ target: string; removed: string[] }> = [];
     for (const target of targets) {
@@ -244,7 +247,7 @@ async function prune(kind: string, names: readonly string[]): Promise<Array<{ ta
                 .filter((entry) => aliases.some((alias) => Object.hasOwn(entry.syncs, alias.name)))
                 .map((entry) => entry.id)
         );
-        const stale = held.filter((id) => !keep.has(id));
+        const stale = held.filter((id) => !keep.has(id) && retired.has(id));
         for (const id of stale) {
             await auditClientOperation({ action: "remove", target: target.name, kind, id }, () =>
                 transport.remove({ target, kind, id })

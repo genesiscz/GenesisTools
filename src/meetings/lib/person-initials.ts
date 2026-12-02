@@ -31,8 +31,16 @@ function initialForms(name: string): string[] {
  */
 export function personInitials(names: readonly string[]): Map<string, string> {
     const initials = new Map<string, string>();
+    const unique = [...new Set(names)];
+    // The resolver reads a code as a person's full name first (from-decisions.ts, case-insensitive), so a code that
+    // spells another person's full name is not free.
+    const fullNames = new Set(unique.map((name) => name.toLowerCase()));
     const taken = new Set<string>();
-    let waiting = [...new Set(names)];
+    const free = (form: string, name: string) => {
+        const key = form.toLowerCase();
+        return !taken.has(key) && (key === name.toLowerCase() || !fullNames.has(key));
+    };
+    let waiting = unique;
 
     for (let level = 0; level < 3 && waiting.length > 0; level++) {
         const forms = new Map(
@@ -50,20 +58,28 @@ export function personInitials(names: readonly string[]): Map<string, string> {
         waiting = waiting.filter((name) => {
             const form = forms.get(name)!;
 
-            if (counts.get(form) !== 1 || taken.has(form)) {
+            if (counts.get(form) !== 1 || !free(form, name)) {
                 return true;
             }
 
             initials.set(name, form);
-            taken.add(form);
+            taken.add(form.toLowerCase());
             return false;
         });
     }
 
-    waiting.forEach((name, index) => {
-        const form = `${initialForms(name).at(-1)}${index + 1}`;
+    for (const name of waiting) {
+        const base = initialForms(name).at(-1)!;
+        let place = 1;
+
+        while (!free(`${base}${place}`, name)) {
+            place += 1;
+        }
+
+        const form = `${base}${place}`;
         initials.set(name, form);
-        taken.add(form);
-    });
+        taken.add(form.toLowerCase());
+    }
+
     return initials;
 }

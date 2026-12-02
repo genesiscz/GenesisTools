@@ -198,8 +198,9 @@ export function voicesHandlers(
             return result;
         },
         "voices.remove": async (params, context) => {
-            const predictionScope = (await (deps.config?.() ?? new MeetingsConfigStore().read())).global.speakerLabels
-                .voice.sampleScope;
+            const predictionScope = (
+                await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read())
+            ).global.speakerLabels.voice.sampleScope;
             const request = { ...access, ...params, predictionScope };
             const result = params.preview ? planVoiceRemoval(request) : await removeVoice(request);
             if (!params.preview) {
@@ -222,7 +223,9 @@ export function voicesHandlers(
 
 /** The directory as the settings say now: a setting changed while the service runs counts from the next call. */
 export async function directoryOf(store: MeetingStore, deps: MeetingsHandlerDeps): Promise<PeopleDirectory> {
-    const config: MeetingsConfig = await (deps.config ?? (() => new MeetingsConfigStore().read()))();
+    const config: MeetingsConfig = await (
+        deps.config ?? (() => (deps.configStore?.() ?? new MeetingsConfigStore()).read())
+    )();
     return peopleDirectory({
         store,
         config,

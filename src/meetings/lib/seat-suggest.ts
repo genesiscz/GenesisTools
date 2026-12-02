@@ -407,10 +407,17 @@ export function suggestSeats(options: {
             continue;
         }
         // The stays are filed under whichever of the person's names the roster used.
-        const stays = [row.name, ...row.names]
+        const known = [row.name, ...row.names]
             .map((name) => baselineStays(record, name))
-            .find((found) => found !== undefined)
-            ?.map(({ stay }) => stay);
+            .filter((found): found is NonNullable<typeof found> => found !== undefined);
+        const stays =
+            known.length > 0
+                ? [
+                      ...new Map(
+                          known.flat().map(({ stay }) => [`${stay.fromSec}:${stay.toSec ?? ""}:${stay.source}`, stay])
+                      ).values(),
+                  ]
+                : undefined;
         const reads = observations.filter(
             ({ at }) =>
                 !stays || stays.some((stay) => at >= stay.fromSec && (stay.toSec === undefined || at < stay.toSec))
@@ -438,7 +445,7 @@ function isAddress(name: string): boolean {
  * name, as it did, so the seats still save.
  */
 function oneRowPerStretch(seats: MeetingSeats, personOf: (name: string) => Facts | undefined): MeetingSeats {
-    const held = new Map<string, Array<{ side: "room" | "remote"; fromSec: number; toSec: number }>>();
+    const held = new Map<string, Array<{ side: "room" | "remote"; fromSec: number; toSec: number; shown: string }>>();
     const place = (side: "room" | "remote", span: SeatSpan): string | undefined => {
         const row = personOf(span.name);
         if (!row) {
@@ -452,12 +459,19 @@ function oneRowPerStretch(seats: MeetingSeats, personOf: (name: string) => Facts
             return undefined;
         }
 
-        if (prior.some((other) => other.fromSec < toSec && other.toSec > fromSec)) {
-            return span.name;
+        const overlapping = prior.filter((other) => other.fromSec < toSec && other.toSec > fromSec);
+
+        if (overlapping.length > 0) {
+            // The row keeps its own name, unless an overlapping row of the person now shows it: then another of theirs.
+            const shown = new Set(overlapping.map((other) => nameKey(other.shown)));
+            return shown.has(nameKey(span.name))
+                ? ([row.name, ...row.names].find((name) => !shown.has(nameKey(name))) ?? span.name)
+                : span.name;
         }
 
-        held.set(row.key, [...prior, { side, fromSec, toSec }]);
-        return nameKey(span.name) === nameKey(row.name) ? span.name : row.name;
+        const showing = nameKey(span.name) === nameKey(row.name) ? span.name : row.name;
+        held.set(row.key, [...prior, { side, fromSec, toSec, shown: showing }]);
+        return showing;
     };
     return {
         ...seats,

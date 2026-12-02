@@ -582,6 +582,7 @@ async function adoptTicked(options: {
     const picked = new Set(options.picked ?? (request.rows ?? []).map((row) => row.id));
     const adopted: RelayedResult["adopted"] = [];
     const left: RelayedResult["left"] = [];
+    let withheld = false;
     const groups = new Map<string, RelayedRow[]>();
 
     for (const row of rows) {
@@ -607,7 +608,24 @@ async function adoptTicked(options: {
             });
 
             if (decided.entry) {
-                adopted.push({ meeting: meeting.id, items: group.map((row) => row.label), token: decided.entry.token });
+                // One entry can apply some items of the group and skip others (an item changed while the window was open).
+                const stayed = new Map(decided.skipped.map((skip) => [skip.id, skip.reason]));
+                const applied = group.filter((row) => !stayed.has(row.item));
+                withheld ||= applied.length < group.length;
+
+                if (applied.length > 0) {
+                    adopted.push({
+                        meeting: meeting.id,
+                        items: applied.map((row) => row.label),
+                        token: decided.entry.token,
+                    });
+                }
+
+                skipped.push(
+                    ...group
+                        .filter((row) => stayed.has(row.item))
+                        .map((row) => ({ meeting: meeting.id, item: row.label, reason: stayed.get(row.item)! }))
+                );
             } else {
                 skipped.push(
                     ...group.map((row) => ({
@@ -622,7 +640,7 @@ async function adoptTicked(options: {
         }
     }
 
-    const failed = skipped.length > 0 && adopted.length < groups.size;
+    const failed = skipped.length > 0 && (withheld || adopted.length < groups.size);
     const notes = [
         ...(left.length
             ? [
@@ -677,7 +695,6 @@ export async function confirmRelayed(options: {
             continue;
         }
 
-        records.set(record.id, record);
         const { entries } = await client.call("journal.read", { meeting: record.id });
 
         for (const ref of group.items) {
@@ -687,6 +704,7 @@ export async function confirmRelayed(options: {
                 skipped.push({ meeting: record.id, item: ref, reason: found.skip });
             } else if (!rows.some((row) => row.meeting.id === record.id && row.item === found.row.item)) {
                 rows.push(found.row);
+                records.set(record.id, record);
             }
         }
     }

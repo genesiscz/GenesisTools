@@ -174,7 +174,10 @@ function lineCache(): (file: string, text: string) => LineWords[] {
                 .map((line) => ({
                     text: line,
                     folded: foldText(line),
-                    words: (line.match(SCREEN_WORD) ?? []).map((word) => word.replace(/[._/'-]+$/, "")),
+                    // Only what the output shows is matched: a form past the cut would not be in the listed text.
+                    words: ([...line].slice(0, MAX_LINE_CHARS).join("").match(SCREEN_WORD) ?? []).map((word) =>
+                        word.replace(/[._/'-]+$/, "")
+                    ),
                 }));
             split.set(file, lines);
         }
