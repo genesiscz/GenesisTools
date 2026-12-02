@@ -216,6 +216,19 @@ export function readChangeLogFile(path: string): { rows: ChangeLogRow[]; skipped
     return { rows, skipped };
 }
 
+/**
+ * A cheap revision of one session's change log: its size, mtime and inode, or "missing". An append or a rewrite moves
+ * it, so a cache keyed by it never has to read and hash the rows to know the log is the same.
+ */
+export function changeLogRevision(sessionId: string): string {
+    try {
+        const stat = statSync(changeLogPath(sessionId));
+        return `${stat.size}:${stat.mtimeMs}:${stat.ino}`;
+    } catch {
+        return "missing";
+    }
+}
+
 /** Every row of one session's change log; none when it has no log. Throws on an id that is not one path segment. */
 export function readChangeLog(sessionId: string): ChangeLogRow[] {
     const path = changeLogPath(sessionId);
