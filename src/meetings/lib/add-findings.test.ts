@@ -704,4 +704,11 @@ describe("findings from per-line decisions", () => {
             ["Adam Smith", "AS"],
         ]);
     });
+
+    test("a numbered fallback never repeats a code or spells another person's name", () => {
+        const codes = [...personInitials(["Áda", "Ada", "Ada1"]).values()].map((code) => code.toLowerCase());
+
+        expect(new Set(codes).size).toBe(3);
+        expect(codes.filter((code) => code === "ada1")).toHaveLength(1);
+    });
 });

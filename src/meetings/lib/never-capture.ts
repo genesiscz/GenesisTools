@@ -93,16 +93,20 @@ export async function startNeverCapture(options: {
             const planned = neverCapturePlan({ blockers, action: "quit", quitApps: settings.quitApps }).quit;
 
             if (planned.length > 0) {
+                let confirmed: CaptureBlocker[] = [];
+
                 try {
-                    quit = (await recorder.quitApps(planned)).gone;
+                    confirmed = (await recorder.quitApps(planned)).gone;
+                    quit = confirmed;
                 } catch (error) {
-                    // Whether they went is unknown; starting a running app again does no harm.
+                    // Whether they went is unknown: starting a running app again does no harm, but each stays a blocker
+                    // until a read shows it gone.
                     log.warn({ error }, "quitting the never-capture apps failed");
                     quit = planned;
                 }
 
                 options.onQuit?.(quit);
-                const gone = new Set(quit.map((app) => app.pid));
+                const gone = new Set(confirmed.map((app) => app.pid));
 
                 try {
                     blockers = (await recorder.captureBlockers()) ?? blockers.filter((app) => !gone.has(app.pid));

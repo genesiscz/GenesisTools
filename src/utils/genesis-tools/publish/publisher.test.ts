@@ -111,12 +111,16 @@ test("unpublish preserves records whose target is missing and prune keeps destin
     };
     await savePublication(entry);
     const transport = PUBLISH_TRANSPORTS["ssh-rsync"];
-    const list = spyOn(transport, "list").mockResolvedValue(["FixtureId", "StaleId"]);
+    await savePublication({ ...entry, id: "RetiredId", syncs: { work: entry.syncs.work } });
+    // "OtherDeviceId" is another computer's snapshot: this ledger never held it, so prune must leave it.
+    const list = spyOn(transport, "list").mockResolvedValue(["FixtureId", "OtherDeviceId", "RetiredId"]);
     const remove = spyOn(transport, "remove").mockResolvedValue(undefined);
     try {
         const artifacts = publisher(artifactKind);
-        expect(await artifacts.prune(["backup"])).toEqual([{ target: "backup", removed: ["StaleId"] }]);
-        expect(remove.mock.calls.map(([value]) => value.id)).toEqual(["StaleId"]);
+        await artifacts.unpublish({ id: "RetiredId", targetNames: [] });
+        remove.mockClear();
+        expect(await artifacts.prune(["backup"])).toEqual([{ target: "backup", removed: ["RetiredId"] }]);
+        expect(remove.mock.calls.map(([value]) => value.id)).toEqual(["RetiredId"]);
         const outcomes = await artifacts.unpublish({ id: "FixtureId", targetNames: [] });
         expect(outcomes).toContainEqual({ target: "work" });
         expect(outcomes).toContainEqual({
@@ -186,10 +190,15 @@ test("a successful send writes one sync record and a failed target leaves its ou
                 },
             },
         ],
+        retired: [],
     });
     expect(await artifacts.find({ source })).toEqual(stored.publications[0]);
     expect(await artifacts.unpublish({ id: result.id, targetNames: [] })).toEqual([{ target: "live" }]);
-    expect(SafeJSON.parse(await readFile(publicationsPath(), "utf8"))).toEqual({ version: 1, publications: [] });
+    expect(SafeJSON.parse(await readFile(publicationsPath(), "utf8"))).toEqual({
+        version: 1,
+        publications: [],
+        retired: [{ kind: "artifact", id: result.id, at: expect.any(String) }],
+    });
     await expect(artifacts.prune([])).rejects.toThrow("no token in the vault");
     const audit = await readAudit(clientAuditDir());
     expect(audit.map(({ side, action, target, status }) => [side, action, target, status])).toEqual([

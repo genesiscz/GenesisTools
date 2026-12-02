@@ -195,7 +195,24 @@ test.each(["before library", "after library", "after journal"] as const)(
                 env: { ...process.env, GENESIS_TOOLS_HOME: env.tools.getHome() },
             }
         );
-        await child.exited;
+        // A regression that stalls publication before the crash point must not leave the child holding the fixture's
+        // locks: the deadline is below the 5 s test timeout, and the child is killed and reaped when it passes.
+        const deadlineMs = 4_000;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const reached = await Promise.race([
+            child.exited.then(() => true),
+            new Promise<boolean>((resolve) => {
+                timer = setTimeout(() => resolve(false), deadlineMs);
+            }),
+        ]);
+        clearTimeout(timer);
+
+        if (!reached) {
+            child.kill("SIGKILL");
+            await child.exited;
+            throw new Error(`the publishing process did not reach the crash point "${cut}" within ${deadlineMs} ms`);
+        }
+
         expect(child.signalCode).toBe("SIGKILL");
         expect(existsSync(join(store.folder(record.id), "voice-learning-pending.json"))).toBe(true);
         expect(existsSync(join(store.folder(record.id), "voice-backfill.ndjson"))).toBe(cut === "after journal");

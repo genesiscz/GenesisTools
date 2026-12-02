@@ -114,6 +114,7 @@ describe("dev-dashboard share migration", () => {
                 },
                 { kind: "md", id: "other", title: "Other", source: "Other.md", publishedAt: published, syncs: {} },
             ],
+            retired: [],
         });
         const saved = SafeJSON.parse(first[0]);
         expect(saved.share).toBeUndefined();

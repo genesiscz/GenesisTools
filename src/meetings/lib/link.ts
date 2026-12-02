@@ -138,7 +138,7 @@ export function applySource(options: {
 
     if (meeting.recordedBy) {
         record.recordedBy = { ...meeting.recordedBy, from: options.sourceId };
-    } else if (record.recordedBy?.from === options.sourceId) {
+    } else if (atMicrophone.size > 0 && record.recordedBy?.from === options.sourceId) {
         delete record.recordedBy;
     }
     if (meeting.observations) {

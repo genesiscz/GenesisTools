@@ -19,6 +19,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null;
 }
 
+/** How long `watch-project` and the first `clock` may take before the root counts as not opened. */
+const OPEN_TIMEOUT_MS = 10_000;
+/** What a fenced call may take past its own `sync_timeout` before this side gives up on the daemon. */
+const FENCE_GRACE_MS = 2_000;
+
+/** A Watchman command with no answer within its bound: the client is dropped, so the next call starts a new one. */
+class CommandTimeout extends Error {}
+
 /** A Watchman error that says its synchronization cookie did not come back in time. */
 function isSyncTimeout(error: Error): boolean {
     return /sync_timeout|timed out waiting for cookie|cookie/i.test(error.message);
@@ -32,56 +40,88 @@ function isSyncTimeout(error: Error): boolean {
  * `relative_root` and the fields `name` and `exists`. `close` never runs `watch-del`: another program may use the
  * same watch, and Watchman reaps an idle one itself.
  */
-export function watchmanDriver(): WatchDriver {
+export function watchmanDriver(bounds: { openMs?: number; graceMs?: number } = {}): WatchDriver {
+    const openMs = bounds.openMs ?? OPEN_TIMEOUT_MS;
+    const graceMs = bounds.graceMs ?? FENCE_GRACE_MS;
     let client: watchman.Client | null = null;
     let ended = false;
 
     const clientOf = (): watchman.Client => {
         if (!client) {
-            client = new watchman.Client();
+            const made = new watchman.Client();
+            client = made;
             ended = false;
-            client.on("end", () => {
-                ended = true;
-                client = null;
-            });
-            client.on("error", () => {
-                ended = true;
-                client = null;
-            });
+            // A client dropped after a timeout may still end later: only the current client's end closes the driver.
+            const gone = () => {
+                if (client === made) {
+                    ended = true;
+                    client = null;
+                }
+            };
+            made.on("end", gone);
+            made.on("error", gone);
         }
 
         return client;
     };
 
+    const dropClient = (stale: watchman.Client): void => {
+        if (client === stale) {
+            client = null;
+        }
+
+        stale.end();
+    };
+
     type Callback = (error: Error | null, response: unknown) => void;
 
-    /** One command with its own typed overload, as a promise that an abort rejects. */
+    /**
+     * One command with its own typed overload, as a promise that an abort or the deadline rejects. A stalled daemon
+     * never answers, so the deadline drops the client: its queued commands end with it and the next call reconnects.
+     */
     const send = (
         issue: (client: watchman.Client, callback: Callback) => void,
-        signal?: AbortSignal
+        options: { timeoutMs: number; signal?: AbortSignal }
     ): Promise<unknown> =>
         new Promise((resolve, reject) => {
+            const { signal, timeoutMs } = options;
+
             if (signal?.aborted) {
                 reject(new Error("aborted"));
                 return;
             }
 
-            const onAbort = () => reject(new Error("aborted"));
-            signal?.addEventListener("abort", onAbort, { once: true });
-            issue(clientOf(), (error, response) => {
-                signal?.removeEventListener("abort", onAbort);
-
-                if (error) {
-                    reject(error);
+            const current = clientOf();
+            let settled = false;
+            const finish = (settle: () => void): void => {
+                if (settled) {
                     return;
                 }
 
-                resolve(response);
+                settled = true;
+                clearTimeout(timer);
+                signal?.removeEventListener("abort", onAbort);
+                settle();
+            };
+            const onAbort = () => finish(() => reject(new Error("aborted")));
+            const timer = setTimeout(() => {
+                finish(() => {
+                    dropClient(current);
+                    reject(new CommandTimeout(`watchman gave no answer in ${timeoutMs} ms`));
+                });
+            }, timeoutMs);
+            signal?.addEventListener("abort", onAbort, { once: true });
+            issue(current, (error, response) => {
+                finish(() => (error ? reject(error) : resolve(response)));
             });
         });
 
     const lossOf = (error: unknown): WatchChanges => {
         const failure = error instanceof Error ? error : new Error(String(error));
+
+        if (failure instanceof CommandTimeout) {
+            return { kind: "lost", reason: "fence-timeout", detail: failure.message };
+        }
 
         if (ended) {
             return { kind: "lost", reason: "closed", detail: failure.message };
@@ -97,7 +137,9 @@ export function watchmanDriver(): WatchDriver {
         let instance: string;
 
         try {
-            const project = await send((c, done) => c.command(["watch-project", spec.root], done));
+            const project = await send((c, done) => c.command(["watch-project", spec.root], done), {
+                timeoutMs: openMs,
+            });
 
             if (!isRecord(project) || typeof project.watch !== "string") {
                 return { ok: false, reason: "open-failed", detail: "watch-project gave no watch root" };
@@ -105,7 +147,9 @@ export function watchmanDriver(): WatchDriver {
 
             watchRoot = project.watch;
             relativePath = typeof project.relative_path === "string" ? project.relative_path : undefined;
-            const clock = await send((c, done) => c.command(["clock", watchRoot], done));
+            const clock = await send((c, done) => c.command(["clock", watchRoot], done), {
+                timeoutMs: openMs,
+            });
             instance = isRecord(clock) && typeof clock.clock === "string" ? clockInstance(clock.clock) : "unknown";
         } catch (error) {
             const detail = error instanceof Error ? error.message : String(error);
@@ -144,7 +188,7 @@ export function watchmanDriver(): WatchDriver {
                     if (since === null) {
                         const answer = await send(
                             (c, done) => c.command(["clock", watchRoot, { sync_timeout: options.fenceMs }], done),
-                            options.signal
+                            { timeoutMs: options.fenceMs + graceMs, signal: options.signal }
                         );
 
                         if (!isRecord(answer) || typeof answer.clock !== "string") {
@@ -170,10 +214,10 @@ export function watchmanDriver(): WatchDriver {
                         query.relative_root = relativePath;
                     }
 
-                    const answer = await send(
-                        (c, done) => c.command(["query", watchRoot, query], done),
-                        options.signal
-                    );
+                    const answer = await send((c, done) => c.command(["query", watchRoot, query], done), {
+                        timeoutMs: options.fenceMs + graceMs,
+                        signal: options.signal,
+                    });
                     const fenceMs = performance.now() - started;
 
                     if (!isRecord(answer) || typeof answer.clock !== "string") {

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
+import { EventEmitter } from "node:events";
 import { fakeDriver } from "./fake";
 import { isWatchDriverId, WATCH_DRIVER_IDS, WATCH_DRIVERS } from "./registry";
 
@@ -85,5 +86,47 @@ describe("the driver contract on the fake", () => {
         expect((await pending).kind).toBe("changes");
         await opened.watched.close();
         expect(await opened.watched.changesSince(null, { fenceMs: 10 })).toEqual({ kind: "lost", reason: "closed" });
+    });
+});
+
+describe("the watchman driver's deadline", () => {
+    it("a daemon that never answers loses the fenced call as fence-timeout and the next call gets a new client", async () => {
+        const clients: FakeClient[] = [];
+
+        class FakeClient extends EventEmitter {
+            constructor() {
+                super();
+                clients.push(this);
+            }
+
+            command(args: unknown[], done: (error: Error | null, response?: unknown) => void): void {
+                if (args[0] === "watch-project") {
+                    done(null, { watch: "/repo" });
+                } else if (args[0] === "clock" && args.length === 2) {
+                    done(null, { clock: "c:1:2" });
+                }
+            }
+
+            end(): void {
+                this.emit("end");
+            }
+        }
+
+        mock.module("fb-watchman", () => ({ default: { Client: FakeClient }, Client: FakeClient }));
+        const { watchmanDriver } = await import("./watchman");
+        const driver = watchmanDriver({ openMs: 50, graceMs: 10 });
+        const opened = await driver.open({ root: "/repo", gitDir: "/repo/.git" });
+
+        if (!opened.ok) {
+            throw new Error(`open failed: ${opened.detail}`);
+        }
+
+        const started = performance.now();
+        const lost = await opened.watched.changesSince("c:1:2", { fenceMs: 10 });
+
+        expect(lost).toMatchObject({ kind: "lost", reason: "fence-timeout" });
+        expect(performance.now() - started).toBeLessThan(1_000);
+        await opened.watched.changesSince("c:1:2", { fenceMs: 10 });
+        expect(clients.length).toBe(2);
     });
 });

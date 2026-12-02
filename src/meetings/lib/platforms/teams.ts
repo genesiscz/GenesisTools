@@ -213,6 +213,10 @@ export const teamsPlatform: MeetingPlatform = {
             );
         }
 
+        if (!attendance && synced) {
+            throw new AttendanceUnavailableError(`Microsoft Teams: no call near ${target.start} (${synced}).`);
+        }
+
         return attendance && synced ? { ...attendance, note: `${attendance.note}, ${synced}` } : attendance;
     },
 

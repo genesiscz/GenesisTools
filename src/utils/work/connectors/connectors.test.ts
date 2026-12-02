@@ -19,6 +19,7 @@ import {
     noteStandingDrift,
     previewSync,
     pullRemote,
+    pushRefusal,
     releaseHeld,
     resolveDrift,
     runSyncOnce,
@@ -465,6 +466,24 @@ describe("the sync consumer", () => {
         expect(ours.pushed).toBe(1);
         expect(fake.pushed.at(-1)?.force).toEqual(["title"]);
         expect(selectPairings(db, { item: id })[0].state).toBe("in-sync");
+    });
+
+    test("a hand push (resolve, release) is refused to a caller the push rule does not allow", async () => {
+        const epic = await write(ctx("owner-s", "owner"), { verb: "add", title: "big", type: "epic" });
+        const id = epic.ok ? epic.data.items[0].id : asItemId("none");
+        await runSyncOnce(deps());
+
+        const stranger = await pushRefusal(deps(), {
+            item: id,
+            ask: { lineage: ["other"], ownerKind: false, sessionId: "other" },
+        });
+        const owner = await pushRefusal(deps(), {
+            item: id,
+            ask: { lineage: ["owner-s"], ownerKind: true, sessionId: "owner-s" },
+        });
+
+        expect(stranger).toContain("needs");
+        expect(owner).toBeNull();
     });
 
     test("a change by a role that may not push is held, and a release pushes it", async () => {

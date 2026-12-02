@@ -50,6 +50,10 @@ export function speakerRows(
             return { ...base, name: confirmedName, confidence: 1, why: reasonOf(confirmed) ?? phrases.confirmed };
         }
 
+        if (voices?.length) {
+            return { ...base, name: voices.join(" + "), confidence: 1, why: reasonOf(confirmed) ?? phrases.confirmed };
+        }
+
         if (suggested?.speaker) {
             return {
                 ...base,
@@ -57,10 +61,6 @@ export function speakerRows(
                 confidence: suggested.confidence ?? null,
                 why: reasonOf(suggested) ?? itemWhat(suggested),
             };
-        }
-
-        if (voices?.length) {
-            return { ...base, name: voices.join(" + "), confidence: 1, why: reasonOf(confirmed) ?? phrases.confirmed };
         }
 
         return { ...base, name: null, confidence: null, why: "" };

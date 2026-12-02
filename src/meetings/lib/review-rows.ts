@@ -480,8 +480,9 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
             ? [
                   {
                       value: asked.answer,
-                      label: asked.from ? `${asked.answer} from "${asked.from}"` : asked.answer,
+                      label: asked.answer,
                       role: "suggested",
+                      ...(asked.from ? { hint: `from "${asked.from}"` } : {}),
                       action: answer(asked.answer),
                   },
               ]

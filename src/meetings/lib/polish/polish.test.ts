@@ -50,6 +50,9 @@ describe("time tokens", () => {
         );
 
         expect(text).toBe("- read at [[t:12:34]] and first recording [[p:00:22]]\nplain 01:00\n- v1:2 stays");
+        expect(tokenizeBareTimes("- [12:34](notes.md) at 12:35", "t", markers)).toBe(
+            "- [12:34](notes.md) at [[t:12:35]]"
+        );
     });
 });
 
@@ -93,6 +96,10 @@ describe("defineMeetingsPolished", () => {
 });
 
 describe("adoptPolishedDraft", () => {
+    test("a part that is not an object is refused with its index, not dropped", () => {
+        expect(() => adoptPolishedDraft({ title: "Planning", parts: [{ record: "r1" }, "oops"] })).toThrow("parts[1]");
+    });
+
     test("maps every known field and keeps the rest under extras, with a report line each", () => {
         const { config, report } = adoptPolishedDraft({
             title: "Planning",

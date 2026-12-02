@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore, nextId } from "@genesiscz/utils/meetings/record";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -25,6 +25,7 @@ import { fail, hintIfSeatsUnset, locateMeeting, TOOL, unknownMeetingText } from 
 import { showText } from "../lib/show-text";
 import { listSoundTracks } from "../lib/sound";
 import { sourceAudioSummary } from "../lib/source-audio";
+import { linkedSource } from "../lib/sources";
 import { voiceReadiness } from "../lib/voice-readiness";
 import { windowJson } from "../lib/window-reads";
 
@@ -231,7 +232,13 @@ async function show(ref: string, opts: { json?: boolean }): Promise<void> {
             return;
         }
 
-        const tracks = await listSoundTracks(OpenedMeeting.of(new MeetingStore(), record));
+        // `show` reads only: the record's own source copy answers when the source cannot, and is never written here.
+        const store = new MeetingStore();
+        const linked = await linkedSource(record, store, { saveCopy: false }).catch((error: unknown) => {
+            logger.debug({ error, meeting: record.id }, "show: no source to list sound tracks from");
+            return undefined;
+        });
+        const tracks = await listSoundTracks(OpenedMeeting.of(store, record, linked));
         const lines = tracks.map(({ kind, holder, clock }) => {
             const origin = holder === "record" ? "this record" : `linked source app (${holder})`;
             return `- ${kind} (${clock}) from ${origin}`;
