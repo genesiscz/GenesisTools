@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
-import { isWatchDriverId, WATCH_DRIVER_IDS } from "@genesiscz/utils/fs/watch-driver/registry";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { WATCH_DRIVER_IDS } from "@genesiscz/utils/fs/watch-driver/registry";
 import { callWorktreeSnapshot, requestServiceStart } from "@genesiscz/utils/genesis-tools/worktree/thin-client";
 import { out } from "@genesiscz/utils/logger";
 import { formatTable } from "@genesiscz/utils/table";
@@ -15,18 +17,24 @@ export function registerWorktreeCommand(program: Command): void {
     worktree
         .command("snapshot <root>")
         .description("Ask the service for the Git status of one worktree (the first call opens the watch: opening)")
-        .option("--driver <id>", `the watch driver: ${WATCH_DRIVER_IDS.join(", ")}`, "watchman")
+        .option("--driver [id]", `the watch driver: ${WATCH_DRIVER_IDS.join(", ")}`, "watchman")
         .option("--since <mark>", "the mark of an earlier answer, to get the paths that changed since")
         .option("--json", "print the answer as JSON")
-        .action(async (root: string, options: { driver: string; since?: string; json?: boolean }) => {
-            if (!isWatchDriverId(options.driver)) {
-                out.println(`--driver takes ${WATCH_DRIVER_IDS.join(", ")}, not ${options.driver}`);
-                process.exitCode = 1;
+        .action(async (root: string, options: { driver: string | boolean; since?: string; json?: boolean }) => {
+            const driver = await pickEnumFlag({
+                tool: toolCommand("genesis-tools", "worktree", "snapshot"),
+                subcommand: ["worktree", "snapshot"],
+                flag: "--driver",
+                given: options.driver,
+                values: WATCH_DRIVER_IDS,
+                fallback: "watchman",
+            });
+            if (!driver) {
                 return;
             }
 
             const call = await callWorktreeSnapshot(
-                { root: resolve(root), driver: options.driver, ...(options.since ? { since: options.since } : {}) },
+                { root: resolve(root), driver, ...(options.since ? { since: options.since } : {}) },
                 { deadlineMs: DEADLINE_MS }
             );
 

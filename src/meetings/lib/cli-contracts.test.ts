@@ -2273,7 +2273,7 @@ describe("enum refusals print a command that runs", () => {
             given: "bogus",
         });
 
-        expect(hint.split("\n")[1]).toBe("tools meetings dictionary expansion --project work every");
+        expect(hint.split("\n")[1]).toBe("tools meetings dictionary expansion every --project work");
     });
 });
 

@@ -1,22 +1,13 @@
 import { registerTask } from "@app/daemon/lib/register";
 import type { MemoActionKind } from "@app/dev-dashboard/contract/memos";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable, renderCliHeader, truncateDisplay } from "@genesiscz/utils/table";
-import { type Command, InvalidArgumentError } from "commander";
+import type { Command } from "commander";
 import { actOnMemo, listMemoActions, scanMemos } from "../lib/memos/index";
 
 const ACTIONS: readonly MemoActionKind[] = ["reminders", "note", "agent"];
-
-function actionArg(value: string): MemoActionKind {
-    const action = ACTIONS.find((entry) => entry === value);
-
-    if (!action) {
-        throw new InvalidArgumentError(`one of ${ACTIONS.join(", ")}`);
-    }
-
-    return action;
-}
 
 /** The daemon task that scans for new memos. */
 export const MEMO_SCAN_TASK = "hub-memo-scan";
@@ -76,10 +67,22 @@ export function registerMemosCommand(program: Command): void {
         .command("act")
         .description("Run one action of a memo once: reminders, note, or agent (with --session)")
         .argument("<id>", `a memo id from ${toolCommand("hub memos")}`)
-        .argument("<action>", ACTIONS.join(", "), actionArg)
+        .argument("[action]", ACTIONS.join(", "))
         .option("--session <key>", "agent: the agents board key of the session")
         .option("--json", "machine-readable output")
-        .action(async (id: string, action: MemoActionKind, opts: { session?: string; json?: boolean }) => {
+        .action(async (id: string, given: string | undefined, opts: { session?: string; json?: boolean }) => {
+            const action = await pickEnumFlag({
+                tool: toolCommand("hub", "memos", "act"),
+                subcommand: ["memos", "act"],
+                flag: "<action>",
+                given: given ?? true,
+                values: ACTIONS,
+            });
+
+            if (!action) {
+                return;
+            }
+
             const receipt = await actOnMemo({ id, action, sessionKey: opts.session });
             process.exitCode = receipt.ok ? 0 : 1;
 

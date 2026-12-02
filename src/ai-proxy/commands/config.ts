@@ -124,6 +124,7 @@ export async function runConfigSet(options: {
     if (options.thinking) {
         if (!isValidThinkingMode(options.thinking)) {
             out.log.error(`Invalid thinking mode: ${options.thinking} (use raw, cursor, or folded)`);
+            process.exitCode = 1;
             return;
         }
 

@@ -300,6 +300,11 @@ export function suggestCommand(
          * Without this, process.argv would be appended verbatim and double the path.
          */
         subcommand?: string[];
+        /**
+         * Swap one argv word for another where it stands: a positional value. `remove` would also take the word after
+         * it as a flag value, and `add` would move it behind the other arguments. Appended when the word is not there.
+         */
+        replace?: [from: string, to: string];
     } = {}
 ): string {
     // process.argv = [bun, script, ...args]
@@ -322,6 +327,12 @@ export function suggestCommand(
         }
 
         args = [...leading, ...rest.slice(matchLen)];
+    }
+
+    if (modifications.replace) {
+        const [from, to] = modifications.replace;
+        const at = args.indexOf(from);
+        args = at < 0 ? [...args, to] : [...args.slice(0, at), to, ...args.slice(at + 1)];
     }
 
     // Replace subcommand: keep global options (flags before the command name),
@@ -441,8 +452,11 @@ export function suggestEnumFlag(
         values,
         given,
         suggestion: suggestCommand(toolName, {
-            remove: positional ? (given ? [given] : []) : [flag],
-            add: positional ? [example] : [flag, example],
+            ...(positional
+                ? given
+                    ? { replace: [given, example] as [string, string] }
+                    : { add: [example] }
+                : { remove: [flag], add: [flag, example] }),
             subcommand: modifications?.subcommand,
         }),
     });

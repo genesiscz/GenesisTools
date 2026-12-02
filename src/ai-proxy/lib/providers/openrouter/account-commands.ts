@@ -9,7 +9,7 @@ import type {
 } from "@app/ai-proxy/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import type { Command } from "commander";
+import { type Command, InvalidArgumentError } from "commander";
 
 /** Parsed, CLI-agnostic form of the `set-routing` flags — the thin door does the flag parsing. */
 export interface AccountsRoutingPatch {
@@ -237,7 +237,7 @@ export const OPENROUTER_ACCOUNT_COMMANDS: readonly ProviderAccountCommand[] = [
                 .option("--ignore <providers>", "Comma-separated provider names to never route to")
                 .option("--sort <mode>", "price|throughput|latency", (value: string) => {
                     if (value !== "price" && value !== "throughput" && value !== "latency") {
-                        throw new Error(`--sort must be price, throughput, or latency (got "${value}")`);
+                        throw new InvalidArgumentError("Possible: price, throughput, latency");
                     }
 
                     return value;
@@ -251,7 +251,7 @@ export const OPENROUTER_ACCOUNT_COMMANDS: readonly ProviderAccountCommand[] = [
                 .option("--no-require-parameters", "Allow providers that silently drop unsupported parameters")
                 .option("--data-collection <mode>", "allow|deny", (value: string) => {
                     if (value !== "allow" && value !== "deny") {
-                        throw new Error(`--data-collection must be allow or deny (got "${value}")`);
+                        throw new InvalidArgumentError("Possible: allow, deny");
                     }
 
                     return value;

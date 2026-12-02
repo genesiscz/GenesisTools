@@ -15,7 +15,7 @@ import {
 } from "@app/monitor/lib/types";
 import { parseEntityId, parseWatcherInput, parseWatcherPatch, WatcherValidationError } from "@app/monitor/lib/validate";
 import { concurrentMap } from "@genesiscz/utils/async";
-import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatRelativeTime } from "@genesiscz/utils/format";
@@ -35,7 +35,7 @@ interface AddOptions {
     name?: string;
     /** `true` when `--kind` was passed without a value (commander optional-value flag). */
     kind?: string | true;
-    preset?: string;
+    preset?: string | boolean;
     interval?: string;
     timeout?: string;
     expectStatus?: string;
@@ -163,7 +163,7 @@ function configFromFlags(opts: Partial<EditOptions>, base: Record<string, unknow
 }
 
 function buildInput(target: string, opts: AddOptions): WatcherInput {
-    const preset = opts.preset ? findPreset(opts.preset) : undefined;
+    const preset = typeof opts.preset === "string" ? findPreset(opts.preset) : undefined;
 
     if (opts.preset && !preset) {
         throw new WatcherValidationError(`unknown preset "${opts.preset}"; run: ${toolCommand("monitor presets")}`);
@@ -302,7 +302,7 @@ export function registerWatcherCommands(program: Command): void {
             .argument("[target]", "URL, status page, feed URL, host:port, hostname, shell command or acc_… account id")
             .option("-n, --name <name>", "Display name (default: host or preset name)")
             .option("-k, --kind [kind]", `One of ${WATCHER_KINDS.join(", ")} (default: guessed from the target)`)
-            .option("-p, --preset <id>", `Start from a preset (see: ${toolCommand("monitor presets")})`)
+            .option("-p, --preset [id]", `Start from a preset (see: ${toolCommand("monitor presets")})`)
             .option("--no-deliver", "rss: record new items without delivering them")
             .option("--no-notify", "Do not send notifications on state changes or new items")
             .option("--paused", "Create the watcher disabled")
@@ -325,14 +325,23 @@ export function registerWatcherCommands(program: Command): void {
             return;
         }
 
-        if (opts.kind === true || (opts.kind && !(WATCHER_KINDS as readonly string[]).includes(opts.kind))) {
-            out.println(suggestEnumFlag("tools monitor add", "--kind", [...WATCHER_KINDS]));
-            process.exitCode = 1;
+        const enumFlag = { tool: toolCommand("monitor", "add"), subcommand: ["add"] };
+        const kind = await pickEnumFlag({ ...enumFlag, flag: "--kind", given: opts.kind, values: WATCHER_KINDS });
+        const preset =
+            kind === null
+                ? null
+                : await pickEnumFlag({
+                      ...enumFlag,
+                      flag: "--preset",
+                      given: opts.preset,
+                      values: WATCHER_PRESETS.map((entry) => entry.id),
+                  });
 
+        if (kind === null || preset === null) {
             return;
         }
 
-        const input = buildInput(target, opts);
+        const input = buildInput(target, { ...opts, kind, preset });
         const outcome = await withMonitor(async (monitor) => {
             const watcher = await monitor.createWatcher(input);
             const run = await monitor.runWatcher(watcher);

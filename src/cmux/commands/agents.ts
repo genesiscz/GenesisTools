@@ -18,7 +18,6 @@ import { type AccountBudget, accountChoiceMessage, liveAccountBudgets } from "..
 import { liveJournalCoverage } from "../lib/journal-coverage-live";
 import {
     type AccountChoice,
-    isSessionAgentId,
     pickSessionAccount,
     SESSION_AGENT_IDS,
     type SessionAgentId,
@@ -483,16 +482,18 @@ export function registerAgentsCommand(program: Command): void {
             .command("new [agent]")
             .description(`Start ${SESSION_AGENT_IDS.join(", ")} in a background workspace of the focused window`)
     ).action(async (name: string | undefined, options: SessionNewFlags) => {
-        if (!name || !isSessionAgentId(name)) {
-            out.error(
-                `${name ? `"${name}" is not an agent. ` : ""}Choose one of: ${SESSION_AGENT_IDS.join(", ")}\n` +
-                    `  ${toolCommand("cmux agents new", SESSION_AGENT_IDS[0], "--repo", "<name>")}`
-            );
-            process.exitCode = 2;
+        const agent = await pickEnumFlag({
+            tool: toolCommand("cmux", "agents", "new"),
+            subcommand: ["agents", "new"],
+            flag: "<agent>",
+            given: name ?? true,
+            values: SESSION_AGENT_IDS,
+        });
+        if (!agent) {
             return;
         }
 
-        await guarded(() => runSessionNew(name, options));
+        await guarded(() => runSessionNew(agent, options));
     });
 
     agents

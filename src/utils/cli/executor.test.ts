@@ -312,6 +312,24 @@ describe("suggestEnumFlag", () => {
     });
 });
 
+describe("suggestEnumFlag positional", () => {
+    test("a positional value is swapped where it stands; the words around it stay", () => {
+        const saved = process.argv;
+        process.argv = ["bun", "script", "config", "default", "set", "bogus", "model-x", "--app", "a"];
+
+        try {
+            expect(
+                suggestEnumFlag("tools ai config default set", "<task>", ["chat", "embed"], {
+                    subcommand: ["config", "default", "set"],
+                    given: "bogus",
+                }).split("\n")[1]
+            ).toBe("tools ai config default set chat model-x --app a");
+        } finally {
+            process.argv = saved;
+        }
+    });
+});
+
 describe("pickEnumFlag", () => {
     /** Runs a pick with no terminal on stdin and the given argv; returns the result, stderr and exit code. */
     async function pickWithoutTerminal<T>(argv: string[], run: () => Promise<T>) {

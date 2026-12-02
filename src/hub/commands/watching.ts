@@ -1,20 +1,10 @@
-import type { WatchSourceId } from "@app/dev-dashboard/contract/watching";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatDuration } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable, renderCliHeader, truncateDisplay } from "@genesiscz/utils/table";
 import { type Command, InvalidArgumentError } from "commander";
 import { muteWatch, WATCH_SOURCE_IDS, watching } from "../lib/watching/index";
-
-function sourceArg(value: string): WatchSourceId {
-    const id = WATCH_SOURCE_IDS.find((source) => source === value);
-
-    if (!id) {
-        throw new InvalidArgumentError(`one of ${WATCH_SOURCE_IDS.join(", ")}`);
-    }
-
-    return id;
-}
 
 function minutesArg(value: string): number {
     const minutes = Number(value);
@@ -68,11 +58,23 @@ export function registerWatchingCommand(program: Command): void {
     command
         .command("mute")
         .description("Silence one watch for a while (Monitor watchers; the other sources have no mute)")
-        .argument("<source>", WATCH_SOURCE_IDS.join(", "), sourceArg)
+        .argument("<source>", WATCH_SOURCE_IDS.join(", "))
         .argument("<id>", `the row id from ${toolCommand("hub watching")}`)
         .option("--minutes <n>", "how long; 0 lifts the mute", minutesArg, 120)
         .option("--json", "machine-readable output")
-        .action(async (source: WatchSourceId, id: string, opts: { minutes: number; json?: boolean }) => {
+        .action(async (given: string, id: string, opts: { minutes: number; json?: boolean }) => {
+            const source = await pickEnumFlag({
+                tool: toolCommand("hub", "watching", "mute"),
+                subcommand: ["watching", "mute"],
+                flag: "<source>",
+                given,
+                values: WATCH_SOURCE_IDS,
+            });
+
+            if (!source) {
+                return;
+            }
+
             const receipt = await muteWatch({ source, id, minutes: opts.minutes });
 
             if (opts.json) {

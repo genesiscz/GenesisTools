@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { out } from "@genesiscz/utils/logger";
 import {
     allPresets,
@@ -75,10 +76,6 @@ function yesNo(value: string): boolean {
     throw new Error(`Not yes or no: ${value}`);
 }
 export type Setting = (typeof SETTINGS)[number];
-
-function isSetting(key: string): key is Setting {
-    return SETTINGS.some((setting) => setting === key);
-}
 
 /** The config after `config set <key> <value>`; throws on a value the setting does not take. */
 export function applyRmSetting(config: RmConfig, key: Setting, value: string): RmConfig {
@@ -261,14 +258,20 @@ export function registerSettingsCommands(program: Command): void {
         .description(`change a setting: ${SETTINGS.join(", ")}`)
         .argument("<key>", SETTINGS.join(" | "))
         .argument("<value>", "minutes (30m, 2h), a path, or a preset id")
-        .action(async (key: string, value: string) => {
-            const ctx = runContext();
+        .action(async (given: string, value: string) => {
+            const key = await pickEnumFlag({
+                tool: toolCommand("rm", "config", "set"),
+                subcommand: ["config", "set"],
+                flag: "<key>",
+                given,
+                values: SETTINGS,
+            });
 
-            if (!isSetting(key)) {
-                out.println(pc.red(`Unknown setting ${key}. Settings: ${SETTINGS.join(", ")}`));
-                process.exitCode = 1;
+            if (!key) {
                 return;
             }
+
+            const ctx = runContext();
 
             const drainCommand = `${toolCommand("rm")} drain --now`;
             // A value the setting does not take throws here, before anyone is asked.

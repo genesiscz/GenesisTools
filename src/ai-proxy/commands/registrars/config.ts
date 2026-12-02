@@ -1,5 +1,6 @@
 import { runConfigDetect, runConfigInit, runConfigSet, runConfigShow } from "@app/ai-proxy/commands/config";
 import { runConfigMenu, runSetupCloudflaredTunnel } from "@app/ai-proxy/commands/config-wizard";
+import { THINKING_MODES } from "@app/ai-proxy/lib/thinking-config";
 import type { CursorTranslationMode, PublicExposureMode } from "@app/ai-proxy/lib/types";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -52,7 +53,7 @@ export function register(program: Command): void {
         .option("--port <number>", "Listen port", (value) => Number.parseInt(value, 10))
         .option("--proxy-key <key>", "Proxy API key")
         .option("--translate [mode]", "Cursor translation mode: auto|on|off")
-        .option("--thinking <mode>", "Thinking presentation: raw|cursor|folded")
+        .option("--thinking [mode]", "Thinking presentation: raw|cursor|folded")
         .option("--public-hostname <host>", "Public hostname for Cursor, e.g. proxy.example.dev")
         .option("--public-base-path <path>", "URL prefix on hostname, e.g. /ai")
         .option("--exposure-mode [mode]", "none|cloudflared|tailscale|custom")
@@ -69,6 +70,16 @@ export function register(program: Command): void {
                 values: TRANSLATE_MODES,
             });
             if (translate === null) {
+                return;
+            }
+
+            const thinking = await pickEnumFlag({
+                ...enumFlag,
+                flag: "--thinking",
+                given: options.thinking,
+                values: THINKING_MODES,
+            });
+            if (thinking === null) {
                 return;
             }
 
@@ -96,7 +107,7 @@ export function register(program: Command): void {
                 port: options.port,
                 proxyKey: options.proxyKey,
                 translate,
-                thinking: options.thinking,
+                thinking,
                 publicHostname: options.publicHostname,
                 publicBasePath: options.publicBasePath,
                 exposureMode,

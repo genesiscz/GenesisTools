@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { formatBytes, parseDuration } from "@genesiscz/utils/format";
@@ -178,11 +179,18 @@ async function displayChange(method: "add" | "remove" | "switch", rawId: string)
     }
 }
 
-async function muteSource(raw: string, muted: boolean): Promise<void> {
-    const source = parseAudioSources(raw)?.[0];
+async function muteSource(raw: string | undefined, muted: boolean): Promise<void> {
+    const source =
+        (raw === undefined ? undefined : parseAudioSources(raw)?.[0]) ??
+        (await pickEnumFlag({
+            tool: TOOL,
+            subcommand: ["record", muted ? "mute" : "unmute"],
+            flag: "<source>",
+            given: raw ?? true,
+            values: AUDIO_SOURCES,
+        }));
 
     if (!source) {
-        fail(`"${raw}" is none of ${AUDIO_SOURCES.join(", ")}.`);
         return;
     }
 
@@ -772,14 +780,14 @@ export function registerRecordCommands(program: Command): void {
         .action(markMoment);
     record
         .command("mute")
-        .argument("<source>", "mic or system")
+        .argument("[source]", "mic or system")
         .description("Mute a recorded sound source; the file keeps silence for the time")
-        .action((source: string) => muteSource(source, true));
+        .action((source: string | undefined) => muteSource(source, true));
     record
         .command("unmute")
-        .argument("<source>", "mic or system")
+        .argument("[source]", "mic or system")
         .description("Record the sound source again")
-        .action((source: string) => muteSource(source, false));
+        .action((source: string | undefined) => muteSource(source, false));
     record
         .command("set")
         .description("Change the running recording's settings; applied at once (no option: print them)")

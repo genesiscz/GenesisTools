@@ -2,6 +2,8 @@ import { Database } from "bun:sqlite";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isInteractive } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatDuration } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -39,22 +41,20 @@ export function registerMigrateVecCommand(program: Command): void {
                     return;
                 }
 
-                if (isInteractive()) {
-                    const selected = await p.select({
-                        message: "Select index to migrate",
-                        options: names.map((n) => ({ value: n, label: n })),
-                        cancel: "back",
-                    });
+                // A picker in a terminal; elsewhere the index names and a filled command (exit 1).
+                const picked = await pickEnumFlag({
+                    tool: toolCommand("indexer", "migrate-vec"),
+                    subcommand: ["migrate-vec"],
+                    flag: "<name>",
+                    given: true,
+                    values: names,
+                });
 
-                    if (p.isCancel(selected)) {
-                        return;
-                    }
-
-                    targetName = selected;
-                } else {
-                    p.log.error("Index name required in non-interactive mode.");
-                    process.exit(1);
+                if (!picked) {
+                    return;
                 }
+
+                targetName = picked;
             }
 
             const indexDir = storage.getIndexDir(targetName);

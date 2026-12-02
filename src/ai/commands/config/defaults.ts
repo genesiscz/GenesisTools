@@ -1,6 +1,7 @@
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { accountRefIn, refToId } from "@genesiscz/utils/ai/config/refs";
 import { type AiConfigData, accountRefSchema, isTaskName, TASK_NAMES } from "@genesiscz/utils/ai/config/schema";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable, renderCliHeader, truncateDisplay } from "@genesiscz/utils/table";
@@ -149,7 +150,19 @@ export function registerDefaultCommands(config: Command): void {
         .argument("<modelRef>", 'Model id, "@account/<id>", or "@account/<id>:<model>"')
         .option("--app <app>", "Scope the default to one app instead of globally")
         .option("--provider <id>", "Also pin the provider for this task")
-        .action(async (task: string, modelRef: string, flags: { app?: string; provider?: string }) => {
+        .action(async (given: string, modelRef: string, flags: { app?: string; provider?: string }) => {
+            const task = await pickEnumFlag({
+                tool: toolCommand("ai", "config", "default", "set"),
+                subcommand: ["config", "default", "set"],
+                flag: "<task>",
+                given,
+                values: TASK_NAMES,
+            });
+
+            if (!task) {
+                return;
+            }
+
             await cmdDefaultSet(task, modelRef, flags);
         });
 

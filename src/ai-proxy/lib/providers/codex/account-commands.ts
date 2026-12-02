@@ -10,6 +10,7 @@ import {
     extractPlanType,
     readCodexAuthJson,
 } from "@genesiscz/utils/ai/openai/codex-auth";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
@@ -121,7 +122,7 @@ async function warnLegacyCodexAccount(proxyAccount: string): Promise<void> {
  * Point a codex proxy account at a managed `openai-sub` login (`openaiSub.accountName`), so its token comes
  * from `CodexAccountBinding` instead of the legacy read of the Codex CLI's `auth.json`.
  */
-export async function runAccountsBind(name: string, options: { codex?: string }): Promise<void> {
+export async function runAccountsBind(name: string, options: { codex?: string | boolean }): Promise<void> {
     const config = await loadConfig();
     const account = config.accounts.find((item) => item.name === name);
 
@@ -138,14 +139,22 @@ export async function runAccountsBind(name: string, options: { codex?: string })
         return;
     }
 
-    const login = options.codex?.trim();
     const store = await AiConfigStore.readOnly();
     const logins = store.accounts({ provider: "openai-sub", enabled: true }).map((entry) => entry.name);
+    // Required: an absent --codex asks like a bare one.
+    const login = await pickEnumFlag({
+        tool: toolCommand("ai-proxy", "accounts", "bind"),
+        subcommand: ["accounts", "bind"],
+        flag: "--codex",
+        given: typeof options.codex === "string" ? options.codex.trim() : (options.codex ?? true),
+        values: logins,
+    });
 
-    if (!login || !logins.includes(login)) {
-        out.log.warn(login ? `No enabled Codex login named "${login}".` : "--codex <login> is required.");
-        out.log.info(`Managed logins: ${logins.join(", ") || "none"} (${toolCommand("codex login")} <name> adds one)`);
-        process.exitCode = 1;
+    if (!login) {
+        if (logins.length === 0) {
+            out.log.info(`No managed login yet: ${toolCommand("codex login")} <name> adds one.`);
+        }
+
         return;
     }
 
@@ -176,10 +185,10 @@ export const CODEX_ACCOUNT_COMMANDS: readonly ProviderAccountCommand[] = [
                     `Point a codex account at a managed login (${toolCommand("codex login")}), instead of the Codex CLI's auth.json`
                 )
                 .option(
-                    "--codex <login>",
+                    "--codex [login]",
                     `The managed openai-sub login, e.g. one listed by \`${toolCommand("ai-proxy accounts status")}\``
                 )
-                .action(async (name: string, options: { codex?: string }) => {
+                .action(async (name: string, options: { codex?: string | boolean }) => {
                     await runAccountsBind(name, options);
                 });
         },
