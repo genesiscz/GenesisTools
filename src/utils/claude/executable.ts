@@ -22,10 +22,13 @@ export interface FindClaudeExecutableDeps {
     isExecutable: (path: string) => boolean;
     /** `command -v claude` in the user's interactive shell, so a PATH set only in an rc file counts. */
     shellLookup: () => Promise<string | null>;
+    /** True when the file runs as Claude Code (`--version` answers). An executable file alone proves nothing. */
+    answers: (path: string) => Promise<boolean>;
     home: string;
 }
 
 const SHELL_LOOKUP_TIMEOUT_MS = 3000;
+const VERSION_PROBE_TIMEOUT_MS = 5000;
 
 /**
  * Uses the user's rc files when Claude's PATH entry exists only in an interactive shell. Detached, so the shell leads
@@ -83,10 +86,59 @@ function isExecutable(path: string): boolean {
     }
 }
 
+/**
+ * Runs `<path> --version` and expects exit 0 (the banner varies: a patched build prints "Claude Mod"). cmux puts its own `claude` wrapper on PATH in every
+ * cmux terminal; without a real Claude Code that wrapper prints "Error: claude not found in PATH" and exits 127, so
+ * `tools update` ran every plugin step against it (2026-11-30, a Mac with no Claude Code). Detached, so the
+ * probe leads its own process group and a wrapper's child ends with it.
+ */
+export async function claudeAnswersVersion(path: string, opts: { timeoutMs?: number } = {}): Promise<boolean> {
+    let proc: ReturnType<typeof spawnVersionProbe> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let outputOpen = true;
+
+    try {
+        proc = spawnVersionProbe(path);
+        const output = new Response(proc.stdout).text().finally(() => {
+            outputOpen = false;
+        });
+        const [stdout] = await Promise.race([
+            Promise.all([output, proc.exited]),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error("timeout")), opts.timeoutMs ?? VERSION_PROBE_TIMEOUT_MS);
+            }),
+        ]);
+        const answers = proc.exitCode === 0;
+
+        if (!answers) {
+            logger.debug(
+                { path, exitCode: proc.exitCode, stdout: stdout.slice(0, 200) },
+                "[findClaudeExecutable] candidate does not answer as Claude Code"
+            );
+        }
+
+        return answers;
+    } catch (error) {
+        logger.debug({ error, path }, "[findClaudeExecutable] --version probe failed");
+        return false;
+    } finally {
+        clearTimeout(timer);
+        if (proc) {
+            endDetachedGroup(proc, { outputOpen, what: "claude --version probe" });
+            proc.kill();
+        }
+    }
+}
+
+function spawnVersionProbe(path: string) {
+    return Bun.spawn({ cmd: [path, "--version"], stdio: ["ignore", "pipe", "ignore"], detached: true });
+}
+
 const defaultDeps: FindClaudeExecutableDeps = {
     which: (name) => Bun.which(name),
     isExecutable,
     shellLookup: interactiveShellLookup,
+    answers: claudeAnswersVersion,
     home: homedir(),
 };
 
@@ -97,24 +149,34 @@ const defaultDeps: FindClaudeExecutableDeps = {
  */
 export async function findClaudeExecutable(deps: Partial<FindClaudeExecutableDeps> = {}): Promise<string | null> {
     const d = { ...defaultDeps, ...deps };
+    const tried = new Set<string>();
+    const runs = async (path: string): Promise<boolean> => {
+        if (tried.has(path)) {
+            return false;
+        }
+
+        tried.add(path);
+        return d.answers(path);
+    };
+
     const onPath = d.which("claude");
 
-    if (onPath) {
+    if (onPath && (await runs(onPath))) {
         return onPath;
     }
 
-    const installed = claudeInstallLocations(d.home).find((path) => d.isExecutable(path));
-
-    if (installed) {
-        logger.debug(
-            { path: installed },
-            "[findClaudeExecutable] claude is not on PATH, found it in an install folder"
-        );
-        return installed;
+    for (const path of claudeInstallLocations(d.home)) {
+        if (d.isExecutable(path) && (await runs(path))) {
+            logger.debug(
+                { path, onPath },
+                "[findClaudeExecutable] claude on PATH does not run, found it in an install folder"
+            );
+            return path;
+        }
     }
 
     const fromShell = await d.shellLookup();
     logger.debug({ path: fromShell }, "[findClaudeExecutable] interactive shell lookup");
 
-    return fromShell && d.isExecutable(fromShell) ? fromShell : null;
+    return fromShell && d.isExecutable(fromShell) && (await runs(fromShell)) ? fromShell : null;
 }
