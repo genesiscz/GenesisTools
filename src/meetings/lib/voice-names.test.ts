@@ -815,9 +815,10 @@ async function sampledMeeting(project: string) {
             speakers: [],
             folders: [],
             transcript: [
-                { speaker: "Speaker 1", startSec: 0, text: "First." },
-                { speaker: "Speaker 1", startSec: 5, text: "Second." },
-                { speaker: "Speaker 1", startSec: 10, text: "Third." },
+                // Each more than a filler (`STRANGER_FILLER_WORDS`), so a stranger veto is still asked here.
+                { speaker: "Speaker 1", startSec: 0, text: "The first line here." },
+                { speaker: "Speaker 1", startSec: 5, text: "The second line here." },
+                { speaker: "Speaker 1", startSec: 10, text: "The third line here." },
             ],
         }),
         spyOn(opened, "sound").mockResolvedValue({

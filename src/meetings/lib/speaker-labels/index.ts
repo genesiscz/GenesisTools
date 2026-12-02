@@ -36,15 +36,57 @@ export function speakerLabelRule(id: SpeakerLabelerId): MeetingRule {
     return LABELERS[id].rule;
 }
 
+/** A line this much on the microphone, owned by the only person at the room seat, is that person's (speakers.md). */
+export const STRANGER_SETTLED_MIC = 0.9;
+/** A line of this many words or fewer is a filler: too short for a voice to tell a stranger, not worth a question. */
+export const STRANGER_FILLER_WORDS = 3;
+
+/**
+ * The lines where the voice's "does not sound like the seat's person" is not asked (I2 of the 2026-11-24 pass): a
+ * line at least `STRANGER_SETTLED_MIC` on the microphone that the seat labeler gave to the only person in the room
+ * (an echo puts a remote voice on the call channel, not at 90 % on the microphone), and a filler of
+ * `STRANGER_FILLER_WORDS` words or fewer. On such a line the seat's own label stands.
+ */
+export function strangerSettled(options: {
+    lines: LabelContext["lines"];
+    seats: readonly LineLabel[];
+    textOf: (index: number) => string | undefined;
+}): (index: number) => boolean {
+    const owned = new Set(
+        options.seats
+            .filter(
+                (label) => label.reason === "seat-of-one" && label.person && !label.reviewOnly && label.seat === "mic"
+            )
+            .map((label) => label.index)
+    );
+    const onMic = new Set(
+        options.lines
+            .filter((line) => line.seat === "mic" && (line.energyMic ?? 0) >= STRANGER_SETTLED_MIC)
+            .map((line) => line.index)
+    );
+    return (index) => {
+        const words = options.textOf(index)?.trim().split(/\s+/u).filter(Boolean).length;
+        return (owned.has(index) && onMic.has(index)) || (words !== undefined && words <= STRANGER_FILLER_WORDS);
+    };
+}
+
 /**
  * Seat ownership wins; a stranger veto wins over ownership; otherwise a named proposal wins over a refusal. A seat
  * label keeps the voice's support for its own person, so the voice's agreement is not dropped with the voice label.
  */
-export function mergeLineLabels(byLabeler: ReadonlyMap<SpeakerLabelerId, LineLabel[]>): LineLabel[] {
+export function mergeLineLabels(
+    byLabeler: ReadonlyMap<SpeakerLabelerId, LineLabel[]>,
+    /** The lines where a stranger veto is not asked (`strangerSettled`). */
+    settled?: (index: number) => boolean
+): LineLabel[] {
     const byLine = new Map<number, LineLabel[]>();
 
     for (const labels of byLabeler.values()) {
         for (const label of labels) {
+            if (label.reason === "not-the-seat-person" && settled?.(label.index)) {
+                continue;
+            }
+
             const group = byLine.get(label.index) ?? [];
             group.push(label);
             byLine.set(label.index, group);
@@ -201,6 +243,8 @@ async function labelContext(
         neverShownSpeaking: speakers.neverShownSpeaking(attended.map((row) => row.person)),
         project: record.project,
     };
+    const settledFor = (seats: readonly LineLabel[]) =>
+        strangerSettled({ lines: context.lines, seats, textOf: (index) => meeting.transcript[index]?.text });
     async function forVoice(seats: LineLabel[], applyAbove: number): Promise<LabelContext> {
         if (!context.project || !context.attended.some((stay) => stay.seat)) {
             return context;
@@ -227,7 +271,7 @@ async function labelContext(
 
         return { ...context, ...seeds, seatOwners, applyAbove };
     }
-    return { context, forVoice };
+    return { context, forVoice, settledFor };
 }
 
 export async function proposeSpeakerLabels(
@@ -240,7 +284,7 @@ export async function proposeSpeakerLabels(
     if (!enabled.length) {
         return [];
     }
-    const { context, forVoice } = await labelContext(
+    const { context, forVoice, settledFor } = await labelContext(
         opened,
         settings.voice.enabled,
         storedPresence,
@@ -258,7 +302,13 @@ export async function proposeSpeakerLabels(
 
     options.warnings?.push(...fewSampleWarnings(byLabeler.get("voice") ?? [], settings.voice.minSamples));
 
-    return options.voiceOnly ? (byLabeler.get("voice") ?? []) : mergeLineLabels(byLabeler);
+    const settled = settledFor(byLabeler.get("seat") ?? []);
+
+    return options.voiceOnly
+        ? (byLabeler.get("voice") ?? []).filter(
+              (label) => !(label.reason === "not-the-seat-person" && settled(label.index))
+          )
+        : mergeLineLabels(byLabeler, settled);
 }
 
 /** One sentence per person the voice left out of a split for too few samples, with the count of lines that wait. */
@@ -331,7 +381,12 @@ export async function preparePreviewLabels(options: {
     if (!settings.seat.enabled && !settings.voice.enabled) {
         return (_voice: VoiceSettings, _applyAbove: number): LineLabel[] => [];
     }
-    const { context, forVoice } = await labelContext(opened, settings.voice.enabled, presence, measuredEnergy);
+    const { context, forVoice, settledFor } = await labelContext(
+        opened,
+        settings.voice.enabled,
+        presence,
+        measuredEnergy
+    );
     const seat = settings.seat.enabled ? await LABELERS.seat(opened, settings) : undefined;
     const seatsAt = (applyAbove: number) => seat?.propose({ ...context, applyAbove }) ?? [];
     if (!settings.voice.enabled || !context.project || !context.attended.some((stay) => stay.seat)) {
@@ -356,7 +411,8 @@ export async function preparePreviewLabels(options: {
             new Map([
                 ["seat", seats],
                 ["voice", voices],
-            ])
+            ]),
+            settledFor(seats)
         );
     };
 }

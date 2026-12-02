@@ -580,6 +580,9 @@ hidden people). One person is the same email, or, when either side has no email,
   of a meeting resolves a name through them (`meetingNamer`): the transcript in each format, the window's lines and
   chips, a guess mark, the parts of a split line, and the labels of a speaker choice in `rows` and `listen` show the
   merged name, one choice per person. A choice keeps the stored name as its value.
+- **No stranger question on a settled line.** The voice's "does not sound like the seat's person" is not asked for a
+  line at least 90 % on the microphone that the seat gives to the only person in the room, nor for a filler of three
+  words or fewer (`strangerSettled`): the seat's own label stands there.
 - **One speaker per line in every view.** The window's transcript and `transcript` read one result
   (`correctTranscript`). A line a person assigned carries no suggestion, so the window's chip, which draws a
   suggested name first, shows the assigned person too.

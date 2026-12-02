@@ -29,9 +29,9 @@ import { suggestItems } from "../suggest";
 import { previewSuggestionRuns, runSuggest } from "../suggest-run";
 import { correctTranscript } from "../transcript-corrections";
 import * as labelers from "./index";
-import { mergeLineLabels, proposeSpeakerLabels } from "./index";
+import { mergeLineLabels, proposeSpeakerLabels, strangerSettled } from "./index";
 import { seatLabeler } from "./seat";
-import type { LabelContext, LineLabel } from "./types";
+import type { LabelContext, LineLabel, SpeakerLabelerId } from "./types";
 import { voiceWorkerSettings, voiceWorkerStart } from "./voice";
 
 const START = "2026-11-01T10:00:00.000Z";
@@ -698,6 +698,76 @@ describe("seat labeler", () => {
         expect(mergeLineLabels(new Map([["seat", [named, owned]]]))).toEqual([owned]);
         const veto: LineLabel = { ...owned, person: undefined, reason: "not-the-seat-person", score: 0.2 };
         expect(mergeLineLabels(new Map([["seat", [owned, veto]]]))).toEqual([veto]);
+    });
+
+    test("no stranger question for a line 95 % on the microphone of the only room person, or for a filler", () => {
+        const seat = (index: number, fields: Partial<LineLabel> = {}): LineLabel => ({
+            labeler: "seat",
+            index,
+            seat: "mic",
+            person: "Alice Example",
+            reason: "seat-of-one",
+            ...fields,
+        });
+        const veto = (index: number): LineLabel => ({
+            labeler: "voice",
+            index,
+            seat: "mic",
+            reason: "not-the-seat-person",
+            score: 0.2,
+        });
+        const line = (index: number, energyMic: number, seatOf: "mic" | "call" = "mic") => ({
+            index,
+            fromSec: index * 10,
+            toSec: index * 10 + 5,
+            seat: seatOf,
+            energyMic,
+        });
+        const texts = [
+            "We should move the release to Thursday then.",
+            "We should move the release to Thursday then.",
+            "Hmm, hmm.",
+            "We should move the release to Thursday then.",
+            "We should move the release to Thursday then.",
+        ];
+        // 0: 95 % on the microphone, one room person. 1: 70 %, the veto stays. 2: a filler. 3: 95 %, but the seat is
+        // shared, so nobody owns the line. 4: 95 %, the seat label is review only.
+        const seats = [
+            seat(0),
+            seat(1),
+            seat(2),
+            seat(3, { person: undefined, reason: "seat-shared" }),
+            seat(4, { reviewOnly: true }),
+        ];
+        const settled = strangerSettled({
+            lines: [line(0, 0.95), line(1, 0.7), line(2, 0.5), line(3, 0.95), line(4, 0.95)],
+            seats,
+            textOf: (index) => texts[index],
+        });
+        const merged = mergeLineLabels(
+            new Map<SpeakerLabelerId, LineLabel[]>([
+                ["seat", seats],
+                ["voice", [0, 1, 2, 3, 4].map(veto)],
+            ]),
+            settled
+        );
+
+        expect(merged.map((label) => [label.index, label.reason])).toEqual([
+            [0, "seat-of-one"],
+            [1, "not-the-seat-person"],
+            [2, "seat-of-one"],
+            [3, "not-the-seat-person"],
+            [4, "not-the-seat-person"],
+        ]);
+        // Without the check every veto wins, as before.
+        expect(
+            mergeLineLabels(
+                new Map<SpeakerLabelerId, LineLabel[]>([
+                    ["seat", seats],
+                    ["voice", [0, 1, 2, 3, 4].map(veto)],
+                ])
+            ).every((label) => label.reason === "not-the-seat-person")
+        ).toBe(true);
     });
 });
 
@@ -1628,7 +1698,8 @@ describe("voice support on seat lines", () => {
         meeting.transcript = vectors.map((_, index) => ({
             speaker: "Speaker 1",
             startSec: index * 5,
-            text: "A line.",
+            // More than a filler (`STRANGER_FILLER_WORDS`): a stranger veto is asked about these lines.
+            text: "A line of the fixture.",
         }));
         spies.push(
             spyOn(opened, "evidence").mockResolvedValue({
