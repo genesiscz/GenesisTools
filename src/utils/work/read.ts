@@ -7,7 +7,7 @@ import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item
 import { asItemId, stampOf } from "./model/item";
 import type { ItemState, ItemType, Severity } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
-import { rowToItem, type ItemRow as StoredItemRow, selectItem } from "./store/rows";
+import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
 import { type ListFilter, type StoreView, selectItems, sqlView } from "./store/view";
 
 export interface ListQuery extends ListFilter {
@@ -230,11 +230,10 @@ export function workerOf(db: Database, id: ItemId): WorkerStamp | null {
         return null;
     }
 
-    const finished = [...view.changes(id)]
-        .reverse()
-        .find((c) => c.kind === "moved" && (c.payload as { to?: string }).to === "done" && c.actor.kind !== "legacy");
+    // Only the newest finish is read, not the item's journal: triage asks this for up to 2000 candidates.
+    const finished = selectLatestFinish(db, id);
 
-    if (finished !== undefined) {
+    if (finished !== null) {
         return stampOf(finished.actor);
     }
 
