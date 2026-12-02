@@ -1,5 +1,6 @@
+import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { adapterFor } from "./adapters";
+import { adapterFor, type TreeView } from "./adapters";
 import { type Analysis, TABLE_CLASSES } from "./analyze";
 import { must, shaOf } from "./git";
 import type { Doc } from "./report";
@@ -14,7 +15,10 @@ function sameTriple(r: DeviationRecord, a: Analysis, path: string): boolean {
 }
 
 /** `verify` stores a passed layer's deviation records: every path where R differs from M. */
-export function storeRecords(a: Analysis, causes: Array<{ path: string; because: string }>): void {
+export function storeRecords(
+    a: Analysis,
+    { causes, writeDoc }: { causes: Array<{ path: string; because: string }>; writeDoc: () => void }
+): void {
     const { M, R } = a.trees;
     const records: DeviationRecord[] = [];
 
@@ -40,6 +44,7 @@ export function storeRecords(a: Analysis, causes: Array<{ path: string; because:
     }
 
     updateStore(a.dir, (store) => {
+        writeDoc();
         store.records = [...store.records.filter((r) => r.layer !== a.quad.layer), ...records];
     });
 }
@@ -94,6 +99,23 @@ export interface TransferResult {
     copied: Array<{ path: string; from: string; why: string }>;
     unmatched: Array<{ path: string; from: string | null; why: string }>;
     tag: string;
+}
+
+/** M with every copied result laid over it: the tree the transfer builds, which is what a copied test imports against. */
+function copiedView(a: Analysis, copied: Map<string, { record: DeviationRecord; why: string }>): TreeView {
+    const files = new Map(a.trees.M);
+
+    for (const [path, { record }] of copied) {
+        if (record.result) {
+            files.set(path, record.result);
+        } else {
+            files.delete(path);
+        }
+    }
+
+    a.blobs.load([...copied.values()].map((c) => shaOf(c.record.result ?? undefined)));
+
+    return { name: "M+copied", files, read: (path) => a.blobs.text(shaOf(files.get(path))), memo: new Map() };
 }
 
 /** The state folder that holds the target layer and stored records of every source layer. */
@@ -152,6 +174,7 @@ export function transfer(a: Analysis, plan: Doc, from: string[]): TransferResult
 
     for (let changed = true; changed; ) {
         changed = false;
+        const withCopied = copiedView(a, copied);
 
         for (const r of sources) {
             if (copied.has(r.path)) {
@@ -168,7 +191,7 @@ export function transfer(a: Analysis, plan: Doc, from: string[]): TransferResult
                 const adapter = adapterFor(r.path);
                 const text = a.blobs.text(shaOf(r.result)) ?? "";
                 const hit = adapter?.refs(text).some((ref) => {
-                    const res = adapter.resolve(ref.spec, r.path, a.views.M);
+                    const res = adapter.resolve(ref.spec, r.path, withCopied);
 
                     return res.kind === "file" && copied.has(res.path);
                 });
@@ -218,20 +241,31 @@ export function transfer(a: Analysis, plan: Doc, from: string[]): TransferResult
         }
     }
 
-    const index = join(a.dir, "transfer.index");
+    const index = join(a.dir, `transfer.${process.pid}.${Date.now()}.index`);
     const env = { GIT_INDEX_FILE: index };
-    must(a.cwd, ["read-tree", a.quad.M], { env });
+    let tree: string;
 
-    for (const [path, { record }] of copied) {
-        if (record.result) {
-            const [mode, sha] = record.result.split(" ");
-            must(a.cwd, ["update-index", "--add", "--cacheinfo", `${mode},${sha},${path}`], { env });
-        } else {
-            must(a.cwd, ["update-index", "--force-remove", "--", path], { env });
+    try {
+        must(a.cwd, ["read-tree", a.quad.M], { env });
+
+        // A deletion first: a new file named like a directory the index still holds is refused without --replace.
+        for (const [path, { record }] of copied) {
+            if (!record.result) {
+                must(a.cwd, ["update-index", "--force-remove", "--", path], { env });
+            }
         }
-    }
 
-    const tree = must(a.cwd, ["write-tree"], { env }).trim();
+        for (const [path, { record }] of copied) {
+            if (record.result) {
+                const [mode, sha] = record.result.split(" ");
+                must(a.cwd, ["update-index", "--add", "--cacheinfo", `${mode},${sha},${path}`], { env });
+            }
+        }
+
+        tree = must(a.cwd, ["write-tree"], { env }).trim();
+    } finally {
+        rmSync(index, { force: true });
+    }
     const result: TransferResult = {
         to: a.quad.layer,
         from,

@@ -40,6 +40,10 @@ fact below, never as "the lookup found nothing".
 
 ## 3. Rebase
 
+First pick the route: `rebase-semantics.ts plan --base origin/<base> --branch <branch>`. When it prints the
+tree-first route (a net conflict on a branch with 2+ commits, or a `transfer` candidate), do not run the
+rebase below: go to `oracle-merge.md`. Otherwise:
+
 ```bash
 git rebase origin/<base> <branch>
 ```

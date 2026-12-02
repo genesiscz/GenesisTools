@@ -1,10 +1,11 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adapterFor, changeKind, matchUnit, type Unit } from "./adapters";
 import type { Finding } from "./analyze";
 import { Blobs, git, InputError, lsTree, shaOf } from "./git";
-import type { Doc, GroupView } from "./report";
-import { loadStore, now, readJson, stateDirs, updateLedger, writeAtomic } from "./state";
+import { type Doc, type GroupView, PATH_LINE } from "./report";
+import { loadStore, now, readJson, stateDirs, updateLedger } from "./state";
 
 export interface Located {
     dir: string;
@@ -65,8 +66,6 @@ function findById(cwd: string, id: string): { at: Located; finding: Finding | nu
     throw new InputError(`no plan or verify document holds the id ${id}`);
 }
 
-const PATH_LINE = /\S+:\d+/;
-
 /** `ack <id> --verdict`, `ack gate:<id>` and `ack <path> --because`. */
 export function ack(cwd: string, target: string, flags: Map<string, string[]>): string {
     const get = (name: string): string | undefined => flags.get(name)?.at(-1);
@@ -80,6 +79,18 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
             throw new InputError("ack gate:<id> needs --exit <n> --tree <oid> --log <file>");
         }
 
+        if (!/^\d+$/.test(exit)) {
+            throw new InputError(`--exit must be a whole exit status such as 0 or 1, got "${exit}"`);
+        }
+
+        if (!/^\d+$/.test(exit)) {
+            throw new InputError(`--exit must be a decimal exit code, got ${JSON.stringify(exit)}`);
+        }
+
+        if (!/^-?\d+$/.test(exit.trim())) {
+            throw new InputError(`--exit must be an integer exit status, got "${exit}"`);
+        }
+
         if (git(cwd, ["cat-file", "-t", tree]).stdout.trim() !== "tree") {
             throw new InputError(`${tree} is not a tree`);
         }
@@ -88,15 +99,24 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
             throw new InputError(`the log ${log} does not exist`);
         }
 
-        const at = documents(cwd).find((d) => d.doc.tree === tree);
+        // A gate result is a fact about the tree: every run folder with a document for it gets the record.
+        const dirs = [
+            ...new Set(
+                documents(cwd)
+                    .filter((d) => d.doc.tree === tree)
+                    .map((d) => d.dir)
+            ),
+        ];
 
-        if (!at) {
+        if (dirs.length === 0) {
             throw new InputError(`no plan or verify document is for tree ${tree}; run verify on that tree first`);
         }
 
-        updateLedger(at.dir, (ledger) => {
-            ledger.gates.push({ id: target.slice(5), exit: Number(exit), tree, log, at: now() });
-        });
+        for (const dir of dirs) {
+            updateLedger(dir, (ledger) => {
+                ledger.gates.push({ id: target.slice(5), exit: Number(exit), tree, log, at: now() });
+            });
+        }
 
         return `recorded gate ${target.slice(5)} exit ${exit} on tree ${tree}\n`;
     }
@@ -141,7 +161,14 @@ export function ack(cwd: string, target: string, flags: Map<string, string[]>): 
 
     if (finding && tier === 0 && verdict === "fixed") {
         const newest = readJson<Doc | null>(join(at.dir, `${at.doc.layer}.verify.json`), null);
-        const still = newest?.findings?.find((f) => f.id === finding.id);
+
+        if (!newest) {
+            throw new InputError(
+                `no verify document for ${at.doc.layer}; run verify on the fixed tree first, or ack --verdict intended`
+            );
+        }
+
+        const still = newest.findings?.find((f) => f.id === finding.id);
 
         if (still && still.prints.R === finding.prints.R) {
             throw new InputError(
@@ -256,13 +283,22 @@ function parseBlob(dir: string, blobs: Blobs, sha: string | null, path: string):
     }
 
     const ext = /\.([\w]+)$/.exec(path)?.[1] ?? "ts";
-    const file = join(dir, "blobs", `${sha}.${ext}`);
+    const cached = join(dir, "blobs", `${sha}.${ext}`);
 
-    if (!existsSync(file)) {
-        writeAtomic(file, blobs.text(sha) ?? "");
+    if (existsSync(cached)) {
+        return adapter.units([cached]).get(cached) ?? [];
     }
 
-    return adapter.units([file]).get(file) ?? [];
+    const scratch = mkdtempSync(join(tmpdir(), "gt-show-"));
+    const file = join(scratch, `${sha}.${ext}`);
+
+    try {
+        writeFileSync(file, blobs.text(sha) ?? "");
+
+        return adapter.units([file]).get(file) ?? [];
+    } finally {
+        rmSync(scratch, { recursive: true, force: true });
+    }
 }
 
 function baseCommits(cwd: string, doc: Doc, path: string, name?: string): string[] {

@@ -166,7 +166,14 @@ export class Analysis {
             this.parseUnits([[sha, path]], units);
         }
 
-        return this.unitCache.get(key) ?? null;
+        const list = this.unitCache.get(key) ?? null;
+
+        // The cache is shared by every path with these bytes: each path that reads a failed parse is unparsed.
+        if (!list && !this.blind.unparsed.includes(path)) {
+            this.blind.unparsed.push(path);
+        }
+
+        return list;
     }
 
     /** Writes each blob once as `<sha>.<ext>` and parses all of them in one batch. */
@@ -179,8 +186,21 @@ export class Analysis {
             const key = unitKey(sha, path);
             const file = join(this.dir, "blobs", key);
 
+            const text = this.blobs.text(sha);
+
+            if (text === null) {
+                // A missing object is not an empty file: nothing to write or parse, the path is unparsed.
+                this.unitCache.set(key, null);
+
+                if (!this.blind.unparsed.includes(path)) {
+                    this.blind.unparsed.push(path);
+                }
+
+                continue;
+            }
+
             if (!existsSync(file)) {
-                writeAtomic(file, this.blobs.text(sha) ?? "");
+                writeAtomic(file, text);
             }
 
             files.set(file, { key, path });
@@ -197,6 +217,12 @@ export class Analysis {
             this.unitCache.set(key, list);
 
             if (!list && !this.blind.unparsed.includes(path)) {
+                this.blind.unparsed.push(path);
+            }
+        }
+
+        for (const [sha, path] of todo) {
+            if (!this.unitCache.get(unitKey(sha, path)) && !this.blind.unparsed.includes(path)) {
                 this.blind.unparsed.push(path);
             }
         }
@@ -259,7 +285,7 @@ export const TABLE_CLASSES = new Set([
 ]);
 
 const HARD_FIX = "a fix, or `ack <id> --verdict intended --why`";
-const MARKER_RE = /^(<<<<<<<|>>>>>>>) /m;
+const MARKER_RE = /^(<{7,}|>{7,}) /m;
 
 /** Lines the base removed (O minus B) that R holds more often than M: old content came back. */
 export function reAddedLines(a: Analysis, path: string): string[] {
@@ -295,6 +321,7 @@ export function fileTable(a: Analysis): void {
         deviations
             .flatMap((p) => [O, B, M, R].map((t) => shaOf(t.get(p))))
             .concat([...a.quad.conflicts.keys()].map((p) => shaOf(R.get(p))))
+            .concat(verify ? [...a.own].map((p) => shaOf(R.get(p))) : [])
     );
 
     for (const p of [...scope].sort()) {
@@ -328,6 +355,27 @@ export function fileTable(a: Analysis): void {
         }
 
         if (!conflict && r === m) {
+            // A marker the branch already committed replays cleanly (R equals M) but still ships.
+            if (verify && r && a.own.has(p) && MARKER_RE.test(a.text("R", p) ?? "")) {
+                a.add({
+                    key: p,
+                    unit: null,
+                    path: p,
+                    sites: [{ path: p }],
+                    prints: a.prints(p),
+                    movedTo: [],
+                    successors: [],
+                    group: null,
+                    gateKind: null,
+                    importProved: false,
+                    uses: 0,
+                    tier: 0,
+                    class: "MARKER",
+                    kind: null,
+                    settledBy: HARD_FIX,
+                });
+            }
+
             continue;
         }
 
@@ -497,6 +545,9 @@ export function mergeAuditPath(): string {
 }
 const LOSS = new Set(["LOST ours", "LOST theirs", "LOST both", "DELETED", "MARKER"]);
 
+/** A stalled audit script must not hang verify: past this the rows read "unavailable". */
+const MERGE_AUDIT_TIMEOUT_MS = 120_000;
+
 /** Line audit of RESOLVED files: one unreachable merge commit of R over T and B, read by merge-audit.ts --json. */
 export function lineAudit(a: Analysis): void {
     const rows = a.findings.filter((f) => f.class === "COLLISION" || f.class === "ORPHANED");
@@ -533,6 +584,8 @@ export function lineAudit(a: Analysis): void {
         const r = spawnSync(process.execPath, [script, "--repo", a.cwd, "--json", commit], {
             encoding: "utf8",
             maxBuffer: 1 << 30,
+            timeout: MERGE_AUDIT_TIMEOUT_MS,
+            killSignal: "SIGKILL",
         });
 
         if (r.error || r.status !== 0) {

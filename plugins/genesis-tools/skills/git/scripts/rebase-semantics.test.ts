@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { TestRepo } from "@genesiscz/utils/git/test-repo";
+import { isolatedGitEnv, TestRepo } from "@genesiscz/utils/git/test-repo";
 import { matchUnit, resolveSpec, scanRefs, type TreeView, type Unit } from "./rebase-semantics/adapters";
 import { rootLockVersions } from "./rebase-semantics/ambient";
 import type { Finding } from "./rebase-semantics/analyze";
@@ -113,7 +113,7 @@ async function run(
     args: string[],
     extraEnv: Record<string, string> = {}
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-    const env = { ...process.env, ...extraEnv };
+    const env = { ...isolatedGitEnv(), ...extraEnv };
     delete env.GT_SEMANTICS_STATE_DIR;
     const proc = Bun.spawn([process.execPath, SCRIPT, ...args, "-C", repo.dir], {
         env,
@@ -372,7 +372,7 @@ describe("run file and the layer invariant", () => {
                 repo.dir,
             ],
             {
-                env: { ...process.env, GT_SEMANTICS_STATE_DIR: "" },
+                env: { ...isolatedGitEnv(), GT_SEMANTICS_STATE_DIR: "" },
                 cwd: import.meta.dir,
                 stdout: "pipe",
                 stderr: "pipe",
@@ -827,7 +827,10 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
         await run(fx.repo, ["ack", row.id, "--verdict", "ok", "--why", "m.ts:6 a comment"]);
         const kept = await doc(fx.repo, verifyArgs(fx));
 
-        expect(kept.findings.find((f) => f.id === row.id)?.verdict).not.toBeNull();
+        const retained = kept.findings.find((f) => f.id === row.id);
+
+        expect(retained).toBeDefined();
+        expect(retained?.verdict).toMatchObject({ verdict: "ok" });
         await fx.repo.git(["checkout", "-q", "result"]);
         await commitFiles(fx.repo, { "m.ts": `${b.replace("tail = 3", "tail = 30")}// other fix\n` }, "R2");
         await fx.repo.git(["checkout", "-q", "master"]);
@@ -895,8 +898,8 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
             t: { "lib.ts": SRC.replace("a = 1", "a = 5") },
         });
         const env: Record<string, string | undefined> = {
-            ...process.env,
-            PATH: `/usr/bin:/bin:${join(process.execPath, "..")}`,
+            ...isolatedGitEnv(),
+            GT_SEMANTICS_TOOLS: join(fx.repo.dir, "no-such-tools"),
         };
         delete env.GT_SEMANTICS_STATE_DIR;
         const proc = Bun.spawn(
@@ -1266,15 +1269,21 @@ describe("--result worktree", () => {
             b: { "a.ts": `${SRC}// base\n` },
             t: { "b.ts": `${SRC}// branch\n` },
         });
+        fx.repo.write({ file: "b.ts", content: `${SRC}// staged\n` });
+        await fx.repo.git(["add", "b.ts"]);
         fx.repo.write({ file: "b.ts", content: `${SRC}// branch\n` });
         fx.repo.write({ file: "x.ts", content: "export const invented = 1;\n" });
         const before = await fx.repo.git(["status", "--porcelain"]);
+        const staged = await fx.repo.git(["ls-files", "-s"]);
+        const bytes = ["b.ts", "x.ts"].map((file) => readFileSync(join(fx.repo.dir, file), "utf8"));
         const d = await doc(fx.repo, [...verifyArgs(fx).slice(0, -1), "worktree"]);
 
         expect(d.findings.filter((f) => f.kind !== "unit").map((f) => `${f.class}:${f.path}`)).toEqual([
             "INVENTED:x.ts",
         ]);
         expect(await fx.repo.git(["status", "--porcelain"])).toBe(before);
+        expect(await fx.repo.git(["ls-files", "-s"])).toBe(staged);
+        expect(["b.ts", "x.ts"].map((file) => readFileSync(join(fx.repo.dir, file), "utf8"))).toEqual(bytes);
         expect(
             readdirSync(join(commonDir(fx.repo.dir), "gt-semantics", fx.B)).filter((n) => n.includes("index"))
         ).toEqual([]);
@@ -1424,8 +1433,19 @@ describe("the state folder", () => {
         const dir = join(commonDir(fx.repo.dir), "gt-semantics", fx.B);
         const others: Array<Promise<{ exitCode: number; stderr: string }>> = [];
         updateLedger(dir, (ledger) => {
-            others.push(run(fx.repo, ["ack", row.id, "--verdict", "ok", "--why", "m.ts:4 the fix is intended"]));
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+            const trace = join(fx.repo.root, "lock-trace");
+            others.push(
+                run(fx.repo, ["ack", row.id, "--verdict", "ok", "--why", "m.ts:4 the fix is intended"], {
+                    GT_SEMANTICS_LOCK_TRACE: trace,
+                })
+            );
+            const pause = new Int32Array(new SharedArrayBuffer(4));
+
+            for (let waited = 0; !existsSync(trace) && waited < 10_000; waited += 10) {
+                Atomics.wait(pause, 0, 0, 10);
+            }
+
+            expect(existsSync(trace)).toBe(true);
             ledger.verdicts.mine = {
                 verdict: "ok",
                 why: "m.ts:1 held under the lock",

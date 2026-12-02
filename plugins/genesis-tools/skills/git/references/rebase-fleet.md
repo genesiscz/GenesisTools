@@ -44,7 +44,9 @@ config can half-fail and still exit 0; nothing looks wrong until tsc or tests bl
    `rebase-branch.md`, which resolves `<branch>@{push}` instead of assuming `origin`.
 2. **Is it still needed?** `tools git merged <branch> --base origin/<base>`: MERGED means the
    branch is done, not behind; report it and skip. UNMERGED with most files landed and mostly `+`
-   in `git cherry` means `oracle-merge.md`, not a replay.
+   in `git cherry` means `oracle-merge.md`, not a replay. Then run `rebase-semantics.ts plan --run <run.json>`
+   once before the first move (it records every old tip) and read each branch's route: a branch with 2+
+   commits and a net conflict goes tree-first (`oracle-merge.md`), not through steps 3-4.
 3. **Rebase:** `git -C <worktree-path> rebase origin/<base>`.
 4. **Resolve every conflict by hand.** Never `-X theirs`, `-X ours`, `--ours`, `--theirs`,
    "accept current", "accept incoming". Read both sides. An import-only hunk on a repo with a

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
     closeSync,
     existsSync,
@@ -6,9 +6,9 @@ import {
     openSync,
     readdirSync,
     readFileSync,
-    renameSync,
     statSync,
     unlinkSync,
+    writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeAtomicSync } from "../../../../lib/plugin-config.ts";
@@ -131,36 +131,76 @@ const LOCK_WAIT_MS = 90_000;
 const LOCK_STALE_MS = 30_000;
 const pause = new Int32Array(new SharedArrayBuffer(4));
 
+function unlinkIfThere(path: string): void {
+    try {
+        unlinkSync(path);
+    } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw err;
+        }
+    }
+}
+
+/**
+ * Removes `lock` only when it is still the file that was judged stale. Reclaimers take `<lock>.reclaim` one at a time,
+ * so a waiter that saw the old file cannot delete the fresh lock another waiter created after the first one cleared it.
+ */
+function reclaimStale(lock: string, ino: number): void {
+    const guard = `${lock}.reclaim`;
+
+    try {
+        closeSync(openSync(guard, "wx"));
+    } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
+            throw err;
+        }
+
+        const left = statSync(guard, { throwIfNoEntry: false });
+
+        if (left && Date.now() - left.mtimeMs > LOCK_STALE_MS) {
+            unlinkIfThere(guard);
+        }
+
+        return;
+    }
+
+    try {
+        const again = statSync(lock, { throwIfNoEntry: false });
+
+        if (again && again.ino === ino && Date.now() - again.mtimeMs > LOCK_STALE_MS) {
+            unlinkIfThere(lock);
+        }
+    } finally {
+        unlinkIfThere(guard);
+    }
+}
+
 /** Runs `fn` while this process holds `<path>.lock`, a file only one process can create at a time. */
 function withLock<T>(path: string, fn: () => T): T {
     const lock = `${path}.lock`;
+    // The lock holds this run's token: a lock reclaimed as stale belongs to its successor, and release leaves it.
+    const token = `${process.pid}:${randomUUID()}`;
     mkdirSync(dirname(path), { recursive: true });
     const deadline = Date.now() + LOCK_WAIT_MS;
 
     for (;;) {
         try {
-            closeSync(openSync(lock, "wx"));
+            writeFileSync(lock, token, { flag: "wx" });
             break;
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
                 throw err;
+            }
+
+            if (process.env.GT_SEMANTICS_LOCK_TRACE) {
+                closeSync(openSync(process.env.GT_SEMANTICS_LOCK_TRACE, "a"));
             }
         }
 
         const held = statSync(lock, { throwIfNoEntry: false });
 
         if (held && Date.now() - held.mtimeMs > LOCK_STALE_MS) {
-            const aside = `${lock}.${process.pid}.stale`;
-
-            try {
-                renameSync(lock, aside);
-                unlinkSync(aside);
-            } catch (err) {
-                if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-                    throw err;
-                }
-            }
-
+            reclaimStale(lock, held.ino);
             continue;
         }
 
@@ -174,7 +214,17 @@ function withLock<T>(path: string, fn: () => T): T {
     try {
         return fn();
     } finally {
-        unlinkSync(lock);
+        if (ownsLock(lock, token)) {
+            unlinkIfThere(lock);
+        }
+    }
+}
+
+function ownsLock(lock: string, token: string): boolean {
+    try {
+        return readFileSync(lock, "utf8") === token;
+    } catch {
+        return false;
     }
 }
 

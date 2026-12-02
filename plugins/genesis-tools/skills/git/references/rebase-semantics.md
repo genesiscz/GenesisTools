@@ -6,8 +6,9 @@ outside the conflicts, and name what settles each finding. Not for: "is this bra
 Read it when a move finished and you must say whether it is safe to push, when a conflict stop
 needs both sides' context, or when a stack of layers moves onto one new trunk.
 
-Run `verify` after every move. It costs seconds, and it prints PASS with zero findings when the
-branch and the base changed nothing in common. The script reads git objects only: no subcommand
+Run `verify` after every move. It costs seconds, and it prints zero findings when the
+branch and the base changed nothing in common. The verdict is PASS only once every mandatory gate (the
+typecheck always) is recorded green on R's tree; until then it is REVIEW. The script reads git objects only: no subcommand
 moves a ref, the index or the working tree, and it never runs a gate.
 
 ```bash
@@ -104,6 +105,7 @@ gate covers the file. `--json` prints one document (schema 1) for `plan` and `ve
 | 2 | FAIL | an open tier 0 row, or a gate recorded red on this tree |
 | 3 | bad input | unknown ref, no recorded old tip, several merge bases without `--fork` |
 | 4 | unparsed | a file in scope did not parse and has no verdict; never PASS |
+| 5 | incomplete | a git call timed out (`GT_SEMANTICS_GIT_TIMEOUT_MS`, 300 s by default); the analysis is not a verdict |
 
 A PASS belongs to a tree OID: a later tip with the same tree keeps it.
 
@@ -160,7 +162,7 @@ A red gate with no matching finding is a break of the move when it is green on T
   correct results on different layers. It writes objects only, and prints the `git tag` line and
   what it could not match.
 - **Replay a layer** with `rebase-with-oracle.ts oracle/<id> <B> --upstream <old parent tip>
-  [--empty=keep]`, then `verify --run <run.json> --layer <name>`.
+  [--empty=keep]`, then `verify --base <B> --run <run.json> --layer <name>`.
 - **A sync by merge:** after the resolution and before the commit, `verify --result index`.
 
 ## Limits
