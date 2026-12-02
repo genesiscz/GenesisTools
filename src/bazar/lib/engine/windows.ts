@@ -2,7 +2,7 @@ import type { SQLQueryBindings } from "bun:sqlite";
 import { getCursor } from "@app/bazar/lib/store/cursors";
 import type { Sql } from "@app/bazar/lib/store/db";
 import { fromJson } from "@app/bazar/lib/store/json";
-import type { EventRow, ReadRow } from "@app/bazar/lib/store/schema";
+import type { EventRow } from "@app/bazar/lib/store/schema";
 import { getSourceState } from "@app/bazar/lib/store/source-state";
 import type { EventKind } from "@app/bazar/lib/types";
 
@@ -166,6 +166,9 @@ const NET_PRIORITY: readonly NetKind[] = [
     "bumped",
 ];
 
+/** The events that move a listing between live and gone; the last one in the window decides its net state. */
+const LIFECYCLE: readonly string[] = ["removed", "delisted", "relisted"];
+
 export interface NetChange {
     key: string;
     listingId: number;
@@ -191,7 +194,10 @@ function asObj(value: unknown): Record<string, unknown> {
         : {};
 }
 
-/** One entry per listing: created then removed is came_and_went; three price changes are one entry with steps 3. */
+/**
+ * One entry per listing: created then removed is came_and_went; three price changes are one entry with steps 3. A
+ * listing that was removed and relisted inside the window is live at its end, so it is never reported as gone.
+ */
 export function netChanges(events: readonly WindowEvent[]): NetChange[] {
     const byListing = new Map<number, WindowEvent[]>();
 
@@ -219,7 +225,9 @@ export function netChanges(events: readonly WindowEvent[]): NetChange[] {
             classAtEvent: last.class_at_event,
         };
         const created = list.find((e) => e.kind === "created");
-        const gone = list.find((e) => e.kind === "removed" || e.kind === "delisted");
+        const lifecycle = list.filter((e) => LIFECYCLE.includes(e.kind));
+        const lastTransition = lifecycle[lifecycle.length - 1];
+        const gone = lastTransition && lastTransition.kind !== "relisted" ? lastTransition : undefined;
 
         if (created && gone) {
             out.push({ ...base, net: "came_and_went", lastPrice: asObj(fromJson(gone.old_json)).price });
@@ -275,54 +283,68 @@ export interface SourceCoverage {
     cooldownUntil: string | null;
 }
 
-/** Per source, from the reads of the window's runs (bounded in SQL by the same run range). */
+/**
+ * Per source, from the reads of the window's runs (bounded in SQL by the same run range, aggregated in SQL). A cursor
+ * window also covers the acknowledged run when the window still shows later events of that run.
+ */
 export function windowCoverage(
     sql: Sql,
     input: { window: ResolvedWindow; sources: readonly string[]; now: Date }
 ): Record<string, SourceCoverage> {
     const w = input.window;
-    const floor = w.baselineRunId;
-    const reads = sql
-        .query<ReadRow, Params>(
-            `SELECT * FROM reads WHERE run_id > ? AND run_id <= ?
-             AND run_id IN (SELECT id FROM runs WHERE finished_at IS NOT NULL) ORDER BY run_id`
+    const floor = coverageFloor(sql, w);
+    const finished = "run_id IN (SELECT id FROM runs WHERE finished_at IS NOT NULL)";
+    const totals = sql
+        .query<{ source: string; reads: number; complete_reads: number }, Params>(
+            `SELECT source, COUNT(*) AS reads, SUM(complete) AS complete_reads FROM reads
+             WHERE run_id > ? AND run_id <= ? AND ${finished} GROUP BY source`
         )
         .all(floor, w.headRunId);
+    const newest = sql
+        .query<{ source: string; status: string; complete: number }, Params>(
+            `SELECT source, status, complete FROM (
+                SELECT source, status, complete, run_id, query_id,
+                    ROW_NUMBER() OVER (PARTITION BY query_id ORDER BY run_id DESC) AS rn
+                FROM reads WHERE run_id > ? AND run_id <= ? AND ${finished})
+             WHERE rn = 1 ORDER BY run_id, query_id`
+        )
+        .all(floor, w.headRunId);
+    const lastComplete = new Map(
+        sql
+            .query<{ source: string; id: number }, Params>(
+                `SELECT source, MAX(run_id) AS id FROM reads WHERE complete = 1 AND run_id <= ? AND ${finished}
+                 GROUP BY source`
+            )
+            .all(w.headRunId)
+            .map((r) => [r.source, r.id])
+    );
+    const missing = new Map(
+        sql
+            .query<{ source: string; n: number }, Params>(
+                "SELECT source, COUNT(*) AS n FROM listings WHERE state = 'missing' GROUP BY source"
+            )
+            .all()
+            .map((r) => [r.source, r.n])
+    );
     const out: Record<string, SourceCoverage> = {};
-    const names = new Set([...input.sources, ...reads.map((r) => r.source)]);
+    const names = new Set([...input.sources, ...totals.map((r) => r.source)]);
 
     for (const source of names) {
-        const mine = reads.filter((r) => r.source === source);
-        const newestPerQuery = new Map<number, ReadRow>();
-
-        for (const read of mine) {
-            newestPerQuery.set(read.query_id, read);
-        }
-
-        const completeReads = mine.filter((r) => r.complete === 1).length;
-        const missingUnconfirmed =
-            sql
-                .query<{ n: number }, Params>(
-                    "SELECT COUNT(*) AS n FROM listings WHERE source = ? AND state = 'missing'"
-                )
-                .get(source)?.n ?? 0;
-        const allNewestComplete =
-            newestPerQuery.size > 0 && [...newestPerQuery.values()].every((r) => r.complete === 1);
+        const total = totals.find((r) => r.source === source);
+        const newestOfSource = newest.filter((r) => r.source === source);
+        const completeReads = total?.complete_reads ?? 0;
+        const missingUnconfirmed = missing.get(source) ?? 0;
+        const allNewestComplete = newestOfSource.length > 0 && newestOfSource.every((r) => r.complete === 1);
         const removalsKnown: RemovalsKnown =
             allNewestComplete && missingUnconfirmed === 0 ? "yes" : completeReads > 0 ? "partly" : "no";
         const state = getSourceState(sql, source);
         const cooldown = state?.cooldown_until ?? null;
-        const lastComplete = sql
-            .query<{ id: number | null }, Params>(
-                "SELECT MAX(run_id) AS id FROM reads WHERE source = ? AND complete = 1"
-            )
-            .get(source);
 
         out[source] = {
-            reads: mine.length,
+            reads: total?.reads ?? 0,
             completeReads,
-            lastStatus: mine.length > 0 ? mine[mine.length - 1].status : null,
-            lastCompleteRunId: lastComplete?.id ?? null,
+            lastStatus: newestOfSource.length > 0 ? newestOfSource[newestOfSource.length - 1].status : null,
+            lastCompleteRunId: lastComplete.get(source) ?? null,
             removalsKnown,
             missingUnconfirmed,
             cooldownUntil: cooldown !== null && Date.parse(cooldown) > input.now.getTime() ? cooldown : null,
@@ -330,4 +352,16 @@ export function windowCoverage(
     }
 
     return out;
+}
+
+/** Exclusive lower run bound of coverage: a cursor window that shows later events of its acknowledged run includes it. */
+function coverageFloor(sql: Sql, w: ResolvedWindow): number {
+    if (w.spec.mode !== "cursor" || w.baselineRunId === 0) {
+        return w.baselineRunId;
+    }
+
+    const pending = sql
+        .query<{ id: number }, Params>("SELECT id FROM events WHERE run_id = ? AND id > ? LIMIT 1")
+        .get(w.baselineRunId, w.afterEventId);
+    return pending ? w.baselineRunId - 1 : w.baselineRunId;
 }

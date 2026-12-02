@@ -1,7 +1,7 @@
 import type { SQLQueryBindings } from "bun:sqlite";
 import { loadBazarConfig } from "@app/bazar/lib/config/load";
 import type { BazarConfig, ProfileConfig, SourceConfig } from "@app/bazar/lib/config/types";
-import { applyRead } from "@app/bazar/lib/engine/apply-read";
+import { applyAbsence, applyRead } from "@app/bazar/lib/engine/apply-read";
 import { classifyListings, profileWithBands } from "@app/bazar/lib/engine/classify";
 import { fetchDetails } from "@app/bazar/lib/engine/detail";
 import { type ConfirmStats, confirmMissing } from "@app/bazar/lib/engine/gone";
@@ -56,7 +56,7 @@ export interface RunOnceInput {
     trigger: RunTrigger;
     /** Skip the whole run when a run finished less than this many minutes ago. */
     maxAgeMinutes?: number;
-    /** Default true. */
+    /** Default true for a live run and false for a replay: a replay sends only when the caller sets it explicitly. */
     notify?: boolean;
     db?: BazarDb;
     config?: BazarConfig;
@@ -244,6 +244,7 @@ async function runWithContexts(
         profile: input.profile,
     });
     contexts.runId = runId;
+    adoptCrashedRuns(sql, runId);
     log.debug(
         { runId, profile: input.profile, trigger: input.trigger, replay: Boolean(input.replay) },
         "bazar run started"
@@ -265,18 +266,17 @@ async function runWithContexts(
     }
 
     const skipped: Array<{ source: string; queryKey: string; reason: string }> = [];
-    const collected = (
-        input.replay
-            ? replayReads(sql, input.replay, deps)
-            : await fetchReads({ sql, input, deps, config, profileConfig, now, skipped, contexts })
-    ).map((c) => ({
-        ...c,
-        read: guardRowShare(sql, {
-            queryId: c.planned.queryRow.id,
-            read: c.read,
-            minRowsShare: config.global.run.minRowsShare,
-        }),
-    }));
+    // A snapshot read already carries the guard's verdict of its live run; replay applies it as recorded.
+    const collected = input.replay
+        ? replayReads(sql, input.replay, deps)
+        : (await fetchReads({ sql, input, deps, config, profileConfig, now, skipped, contexts })).map((c) => ({
+              ...c,
+              read: guardRowShare(sql, {
+                  queryId: c.planned.queryRow.id,
+                  read: c.read,
+                  minRowsShare: config.global.run.minRowsShare,
+              }),
+          }));
 
     let snapshotPath: string | null = null;
 
@@ -336,9 +336,24 @@ async function runWithContexts(
             rows: read.listings.length,
             seeding: applied.seeding,
             events: applied.events,
-            markedMissing: applied.markedMissing,
+            markedMissing: 0,
             error: "error" in read ? read.error : null,
         });
+    }
+
+    // Absence only after every read recorded what it saw: a SKU another query still lists is never delisted here.
+    for (const [i, { planned, read }] of collected.entries()) {
+        const absent = applyAbsence({
+            sql,
+            runId,
+            at: now().toISOString(),
+            source: planned.source,
+            query: planned.queryRow,
+            read,
+            seen,
+        });
+        reads[i].markedMissing = absent.markedMissing;
+        reads[i].events += absent.events;
     }
 
     const causeOf = (id: number): ReclassifyCause => (edited.has(id) ? "edited" : "ladder_version");
@@ -369,25 +384,48 @@ async function runWithContexts(
             contexts,
         });
 
+        // One budget for the whole probe phase, and only sources this run read: a skipped sweep probes nothing.
+        let probeBudget = config.global.run.confirmPerRun;
+        const readSources = new Set(reads.map((r) => r.source));
+
         for (const source of activeSources({ deps, config, profileConfig, only: input.sources })) {
+            if (probeBudget <= 0 || !readSources.has(source.id)) {
+                continue;
+            }
+
             const sourceConfig = sourceConfigOf(config, source);
             const ctx = contexts.of(source);
-            confirm.push(
-                await confirmMissing(
-                    {
-                        sql,
-                        source,
-                        runId,
-                        at: now().toISOString(),
-                        budget: config.global.run.confirmPerRun,
-                        profile: input.profile,
-                        targets,
-                        options: optionsOf(source, sourceConfig),
-                        controlId: controlIds.get(source.id) ?? null,
-                    },
-                    ctx
-                )
+            const stats = await confirmMissing(
+                {
+                    sql,
+                    source,
+                    runId,
+                    at: now().toISOString(),
+                    budget: probeBudget,
+                    profile: input.profile,
+                    targets,
+                    options: optionsOf(source, sourceConfig),
+                    controlId: controlIds.get(source.id) ?? null,
+                },
+                ctx
             );
+            probeBudget -= stats.asked;
+            confirm.push(stats);
+        }
+
+        const probed = confirm.flatMap((c) => c.refreshedIds);
+
+        if (probed.length > 0) {
+            classifyListings({
+                sql,
+                profileId: input.profile,
+                profile,
+                classify: deps.classify,
+                listingIds: probed,
+                causeOf: () => "edited",
+                runId,
+                at: now().toISOString(),
+            });
         }
     }
 
@@ -396,24 +434,21 @@ async function runWithContexts(
 
     let notifications: SendStats | null = null;
 
-    if (input.notify !== false) {
+    // A replay's reads are a recorded past, not the sources now: it sends nothing unless the caller opts in.
+    const deliver = input.notify ?? !input.replay;
+
+    if (deliver) {
         notifications = await notifyRun({ sql, deps, profileConfig, profileId: input.profile, runId, now });
-        await notifyHealth({ sql, deps, profileConfig, profileId: input.profile, runId, reads, now });
+    }
+
+    if (!input.replay) {
+        await trackHealth({ sql, deps, profileConfig, profileId: input.profile, runId, reads, now, deliver });
     }
 
     finishRun(sql, runId, now().toISOString());
 
     if (!input.replay) {
-        const prunedDays = pruneRequestLog({
-            root: input.requestLogRoot,
-            sql,
-            keepDays: config.global.requestLog.keepDays,
-            now: now(),
-        });
-
-        if (prunedDays > 0) {
-            log.debug({ prunedDays }, "old request log days removed");
-        }
+        pruneRequestLogSafely({ root: input.requestLogRoot, sql, keepDays: config.global.requestLog.keepDays, now });
     }
     const events = countEvents(sql, runId);
     log.debug({ runId, reads: reads.length, events }, "bazar run finished");
@@ -429,6 +464,41 @@ async function runWithContexts(
         notifications,
         snapshotPath,
     };
+}
+
+/** Retention runs after the run finished: a failure is logged and retried by the next run, never the run's failure. */
+function pruneRequestLogSafely(input: { root?: string; sql: Sql; keepDays: number; now: () => Date }): void {
+    try {
+        const prunedDays = pruneRequestLog({
+            root: input.root,
+            sql: input.sql,
+            keepDays: input.keepDays,
+            now: input.now(),
+        });
+
+        if (prunedDays > 0) {
+            log.debug({ prunedDays }, "old request log days removed");
+        }
+    } catch (err) {
+        log.warn({ err }, "request log retention failed; the next run tries again");
+    }
+}
+
+/**
+ * The run holds the lock, so a run without finished_at below it crashed. Its committed events (a new listing's
+ * created event above all) move to this run, so they reach windows and notifications once this run finishes, and
+ * the crashed run itself stays out of every window (G8). An event this run would duplicate stays where it was.
+ */
+function adoptCrashedRuns(sql: Sql, runId: number): void {
+    const adopted = sql
+        .query<never, SQLQueryBindings[]>(
+            "UPDATE OR IGNORE events SET run_id = ? WHERE run_id IN (SELECT id FROM runs WHERE finished_at IS NULL AND id < ?)"
+        )
+        .run(runId, runId).changes;
+
+    if (adopted > 0) {
+        log.warn({ runId, adopted }, "events of a crashed run moved to this run");
+    }
 }
 
 function activeSources(input: {
@@ -697,7 +767,7 @@ async function detailUnknowns(input: {
     contexts: RunContexts;
 }): Promise<number> {
     const { sql, deps, profile } = input;
-    let budget = input.config.global.run.detailPerRun;
+    const budget = Math.floor(input.config.global.run.detailPerRun);
 
     if (budget <= 0 || input.touched.length === 0) {
         return 0;
@@ -708,19 +778,15 @@ async function detailUnknowns(input: {
             `SELECT l.id, l.source, l.source_id, l.url FROM listings l
              JOIN listing_class lc ON lc.listing_id = l.id AND lc.profile = ?
              WHERE lc.class = ? AND l.description_complete = 0 AND l.state = 'active' AND l.last_seen_run = ?
-             ORDER BY l.id DESC`
+             ORDER BY l.id DESC
+             LIMIT ?`
         )
-        .all(input.profileId, profile.unknownClass, input.runId);
+        .all(input.profileId, profile.unknownClass, input.runId, budget);
     let fetched = 0;
     const bySource = new Map<string, Array<{ sourceId: string; url: string }>>();
 
     for (const row of rows) {
-        if (budget <= 0) {
-            break;
-        }
-
         bySource.set(row.source, [...(bySource.get(row.source) ?? []), { sourceId: row.source_id, url: row.url }]);
-        budget--;
     }
 
     for (const [sourceId, targets] of bySource) {
@@ -797,8 +863,12 @@ async function notifyRun(input: {
     });
 }
 
-/** After afterFailedRuns failed reads in a row: one message, and one more on recovery. */
-async function notifyHealth(input: {
+/**
+ * After afterFailedRuns failed reads in a row: one message, and one more on recovery. The failure streak is kept on
+ * every live run; deliver (notifications on) only decides whether a message goes out, so a --no-notify run that
+ * succeeds still ends a streak.
+ */
+async function trackHealth(input: {
     sql: Sql;
     deps: EngineDeps;
     profileConfig: ProfileConfig;
@@ -806,6 +876,7 @@ async function notifyHealth(input: {
     runId: number;
     reads: readonly RunReadSummary[];
     now: () => Date;
+    deliver: boolean;
 }): Promise<void> {
     const { sql } = input;
     const bySource = new Map<string, RunReadSummary[]>();
@@ -821,7 +892,7 @@ async function notifyHealth(input: {
         const stats: SendStats = { reserved: 0, sent: 0, delivered: 0, duplicates: 0, retried: 0 };
 
         if (ok) {
-            if (state?.health_notified_at && state.failing_since_run !== null) {
+            if (input.deliver && state?.health_notified_at && state.failing_since_run !== null) {
                 const text = renderHealth({ sourceLabel: label, status: "ok", failedRuns: 0, recovered: true });
                 await sendReserved({
                     sql,
@@ -853,7 +924,7 @@ async function notifyHealth(input: {
                 .get(sourceId, failingSince)?.n ?? 0;
         let notifiedAt = state?.health_notified_at ?? null;
 
-        if (failedRuns >= input.profileConfig.notify.health.afterFailedRuns && notifiedAt === null) {
+        if (input.deliver && failedRuns >= input.profileConfig.notify.health.afterFailedRuns && notifiedAt === null) {
             const text = renderHealth({ sourceLabel: label, status: reads[0].status, failedRuns, recovered: false });
             await sendReserved({
                 sql,

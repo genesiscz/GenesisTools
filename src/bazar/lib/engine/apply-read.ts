@@ -15,12 +15,12 @@ export interface ApplyReadResult {
     newIds: number[];
     editedIds: number[];
     events: number;
-    markedMissing: number;
 }
 
 /**
  * One BEGIN IMMEDIATE transaction per read. A seeding read (the query has no complete read yet) stores rows with
- * seeded = 1 and writes no created event. Only a CompleteRead reaches markMissing: the type is the guard.
+ * seeded = 1 and writes no created event. Absence is not applied here: the run calls applyAbsence for every read
+ * after all reads of the run have recorded what they saw, so a listing another query still returns is never missing.
  */
 export function applyRead(input: {
     sql: Sql;
@@ -29,7 +29,7 @@ export function applyRead(input: {
     source: Source;
     query: QueryRow;
     read: SourceRead;
-    /** Listing ids seen by any read of this run so far; this read adds to it. */
+    /** Listing ids seen by any read of this run; this read adds to it. */
     seen: Set<number>;
 }): ApplyReadResult {
     const { sql, runId, at, source, query, read } = input;
@@ -60,7 +60,6 @@ export function applyRead(input: {
             newIds: [],
             editedIds: [],
             events: 0,
-            markedMissing: 0,
         };
 
         for (const raw of read.listings) {
@@ -103,16 +102,37 @@ export function applyRead(input: {
             result.seenIds.push(listingId);
         }
 
-        if (read.complete) {
-            if (seeding) {
-                markQuerySeeded(sql, query.id, runId);
-            }
-
-            const missing = markMissing(tx, read, input.seen);
-            result.markedMissing = missing.marked;
-            result.events += missing.events;
+        if (read.complete && seeding) {
+            markQuerySeeded(sql, query.id, runId);
         }
 
         return result;
+    });
+}
+
+/**
+ * The second pass of a run: a complete read marks the listings of its query that no read of the run saw. Only a
+ * CompleteRead reaches markMissing: the type is the guard. One BEGIN IMMEDIATE transaction per read.
+ */
+export function applyAbsence(input: {
+    sql: Sql;
+    runId: number;
+    at: string;
+    source: Source;
+    query: QueryRow;
+    read: SourceRead;
+    /** Listing ids seen by every read of this run. */
+    seen: ReadonlySet<number>;
+}): { markedMissing: number; events: number } {
+    const { sql, read } = input;
+
+    if (!read.complete) {
+        return { markedMissing: 0, events: 0 };
+    }
+
+    const tx: ReadTx = { sql, runId: input.runId, at: input.at, source: input.source, queryId: input.query.id };
+    return immediate(sql, () => {
+        const missing = markMissing(tx, read, input.seen);
+        return { markedMissing: missing.marked, events: missing.events };
     });
 }

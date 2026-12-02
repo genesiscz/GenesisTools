@@ -43,8 +43,9 @@ function availabilityEvent(prev: Availability, next: Availability): EventDraft |
 }
 
 /**
- * The stored columns after an observation: unknown availability keeps the previous value, and a snippet never
- * replaces a complete description. The content hash is computed from the merged text.
+ * The stored columns after an observation: unknown availability keeps the previous value, and neither a snippet nor
+ * an empty description replaces a complete description (a detail answer without the field is not a cleared text).
+ * The content hash is computed from the merged text.
  */
 export function mergeObserved(prev: ListingRow, next: RawListing): ObservedColumns {
     const columns = observedColumns(next);
@@ -53,7 +54,7 @@ export function mergeObserved(prev: ListingRow, next: RawListing): ObservedColum
         columns.availability = prev.availability;
     }
 
-    if (!next.descriptionComplete && prev.description_complete === 1) {
+    if ((!next.descriptionComplete || !next.description?.trim()) && prev.description_complete === 1) {
         columns.description = prev.description;
         columns.description_complete = 1;
     }

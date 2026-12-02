@@ -9,7 +9,15 @@ export interface SnapshotQueryDiff {
 }
 
 export type SnapshotDiff =
-    | { ok: true; source: string; fromRun: number; toRun: number; queries: SnapshotQueryDiff[] }
+    | {
+          ok: true;
+          source: string;
+          fromRun: number;
+          toRun: number;
+          queries: SnapshotQueryDiff[];
+          /** Query keys read in only one of the two runs: their membership was not compared. */
+          unmatched: { from: string[]; to: string[] };
+      }
     | { ok: false; reason: string };
 
 function readsOf(snapshot: RunSnapshot, source: string): SnapshotRead[] {
@@ -22,7 +30,8 @@ function usable(read: SnapshotRead): boolean {
 
 /**
  * G6: membership of one source between two run snapshots, per query. Refused when a read of either run is not
- * complete and full, because absence from such a read proves nothing.
+ * complete and full, because absence from such a read proves nothing, and when the runs share no query, because
+ * then nothing was compared. Queries read in only one run are named in unmatched.
  */
 export function diffSnapshots(input: { from: RunSnapshot; to: RunSnapshot; source: string }): SnapshotDiff {
     const before = readsOf(input.from, input.source);
@@ -78,5 +87,16 @@ export function diffSnapshots(input: { from: RunSnapshot; to: RunSnapshot; sourc
         });
     }
 
-    return { ok: true, source: input.source, fromRun: input.from.run.id, toRun: input.to.run.id, queries };
+    if (queries.length === 0) {
+        return {
+            ok: false,
+            reason: `runs ${input.from.run.id} and ${input.to.run.id} read no query of ${input.source} in common`,
+        };
+    }
+
+    const unmatched = {
+        from: before.filter((b) => !after.some((a) => a.queryKey === b.queryKey)).map((b) => b.queryKey),
+        to: after.filter((a) => !before.some((b) => b.queryKey === a.queryKey)).map((a) => a.queryKey),
+    };
+    return { ok: true, source: input.source, fromRun: input.from.run.id, toRun: input.to.run.id, queries, unmatched };
 }

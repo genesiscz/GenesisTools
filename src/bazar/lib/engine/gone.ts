@@ -22,8 +22,15 @@ export function goneKind(source: Source): "removed" | "delisted" {
     return source.lifecycle === "stock" ? "delisted" : "removed";
 }
 
-/** Marks a listing gone and writes its removed or delisted event. */
+/**
+ * Marks a listing gone and writes its removed or delisted event. A listing that is already gone keeps its recorded
+ * removal (gone_at and reason): repost matching reads that time.
+ */
 export function markGone(tx: Omit<ReadTx, "queryId">, listing: ListingRow, reason: GoneReason): boolean {
+    if (listing.state === "gone") {
+        return false;
+    }
+
     setListingState(tx.sql, { id: listing.id, state: "gone", runId: tx.runId, at: tx.at, goneReason: reason });
     const id = insertEvent(tx.sql, {
         runId: tx.runId,
@@ -38,15 +45,15 @@ export function markGone(tx: Omit<ReadTx, "queryId">, listing: ListingRow, reaso
 
 /**
  * Takes the complete type: a PartialRead or FailedRead does not compile here. An active listing of this query that
- * this read did not return and no other read of the run saw becomes missing (no event). A source whose list is
- * authoritative (absenceMeansGone, or a shop SKU) turns two complete reads in a row without it into a removal.
+ * this read did not return and no other read of the run saw becomes missing (no event). A shop SKU absent from two
+ * complete reads in a row is delisted. A bazaar ad is never removed by absence: only a probe answer "gone" removes it.
  */
 export function markMissing(
     tx: ReadTx,
     read: CompleteRead,
     seen: ReadonlySet<number>
 ): { marked: number; events: number } {
-    const authoritative = tx.source.facts.absenceMeansGone || tx.source.lifecycle === "stock";
+    const authoritative = tx.source.lifecycle === "stock";
     const result = { marked: 0, events: 0 };
 
     if (read.source !== tx.source.id) {
@@ -78,11 +85,14 @@ export interface ConfirmStats {
     unknown: number;
     events: number;
     error: string | null;
+    /** Listing ids an alive answer refreshed: reclassify them before notifications read their class. */
+    refreshedIds: number[];
 }
 
 /**
  * Probes, within budget, the missing listings of one source (target classes first, then the longest missing). A
- * bulkProbe source also probes every active target-class listing, so a disappearing Pro is known within one run.
+ * bulkProbe source spends what is left of the budget on active target-class listings (the longest unprobed first), so a
+ * disappearing Pro is known within a few runs. The budget bounds every id asked.
  * gone writes removed or delisted; alive returns the listing to active and applies the observed fields; unknown
  * changes nothing. A probe that throws changes nothing.
  */
@@ -101,7 +111,17 @@ export async function confirmMissing(
     ctx: StepContext
 ): Promise<ConfirmStats> {
     const { sql, source } = input;
-    const stats: ConfirmStats = { source: source.id, asked: 0, gone: 0, alive: 0, unknown: 0, events: 0, error: null };
+    const stats: ConfirmStats = {
+        source: source.id,
+        asked: 0,
+        gone: 0,
+        alive: 0,
+        unknown: 0,
+        events: 0,
+        error: null,
+        refreshedIds: [],
+    };
+    const budget = Math.max(0, input.budget);
     const targetMarks = input.targets.map(() => "?").join(", ") || "''";
     const missing = sql
         .query<{ source_id: string }, SQLQueryBindings[]>(
@@ -111,18 +131,20 @@ export async function confirmMissing(
              ORDER BY (lc.class IN (${targetMarks})) DESC, l.missing_since_run ASC, l.id ASC
              LIMIT ?`
         )
-        .all(input.profile, source.id, ...input.targets, Math.max(0, input.budget))
+        .all(input.profile, source.id, ...input.targets, budget)
         .map((r) => r.source_id);
     const ids = new Set(missing);
 
-    if (source.facts.bulkProbe && input.targets.length > 0) {
+    if (source.facts.bulkProbe && input.targets.length > 0 && ids.size < budget) {
         const active = sql
             .query<{ source_id: string }, SQLQueryBindings[]>(
                 `SELECT l.source_id FROM listings l
                  JOIN listing_class lc ON lc.listing_id = l.id AND lc.profile = ?
-                 WHERE l.source = ? AND l.state = 'active' AND lc.class IN (${targetMarks})`
+                 WHERE l.source = ? AND l.state = 'active' AND lc.class IN (${targetMarks})
+                 ORDER BY l.last_probed_at IS NOT NULL, l.last_probed_at ASC, l.id ASC
+                 LIMIT ?`
             )
-            .all(input.profile, source.id, ...input.targets);
+            .all(input.profile, source.id, ...input.targets, budget - ids.size);
 
         for (const row of active) {
             ids.add(row.source_id);
@@ -172,6 +194,7 @@ export async function confirmMissing(
 
             if (answer.listing) {
                 stats.events += applyObservation(tx, listing, answer.listing).events;
+                stats.refreshedIds.push(listing.id);
             }
 
             setListingState(sql, { id: listing.id, state: "active", runId: input.runId, at: input.at });

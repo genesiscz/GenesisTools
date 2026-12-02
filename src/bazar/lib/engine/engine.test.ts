@@ -1,14 +1,23 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildBrief } from "@app/bazar/lib/brief";
 import { DEFAULT_CONFIG } from "@app/bazar/lib/config/defaults";
 import type { BazarConfig } from "@app/bazar/lib/config/types";
-import { diffListing } from "@app/bazar/lib/engine/diff";
+import { diffListing, mergeObserved } from "@app/bazar/lib/engine/diff";
+import { markGone } from "@app/bazar/lib/engine/gone";
 import { runOnce } from "@app/bazar/lib/engine/run";
+import { diffSnapshots } from "@app/bazar/lib/engine/snapshot-diff";
 import type { AnyProfile, Classifier, EngineDeps, RunReadInput } from "@app/bazar/lib/engine/types";
-import { readChanges, resolveWindow, type WindowSpec } from "@app/bazar/lib/engine/windows";
+import {
+    netChanges,
+    readChanges,
+    resolveWindow,
+    type WindowEvent,
+    type WindowSpec,
+    windowCoverage,
+} from "@app/bazar/lib/engine/windows";
 import type { BazarStepContext } from "@app/bazar/lib/pipeline/context";
 import { emptyCoverage } from "@app/bazar/lib/pipeline/define";
 import type { ReadStatus, SourceRead } from "@app/bazar/lib/pipeline/read";
@@ -18,6 +27,7 @@ import { type BazarDb, openBazarDb } from "@app/bazar/lib/store/db";
 import { getListingBySourceId, observedColumns } from "@app/bazar/lib/store/listings";
 import { planPrune } from "@app/bazar/lib/store/prune";
 import type { ListingRow } from "@app/bazar/lib/store/schema";
+import { type RunSnapshot, readSnapshot, type SnapshotRead } from "@app/bazar/lib/store/snapshots";
 import type { RawListing } from "@app/bazar/lib/types";
 import { ackCursor, applyVerdicts } from "@app/bazar/lib/verdict";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -29,6 +39,8 @@ afterAll(() => {
     for (const db of dbs) {
         db.close();
     }
+
+    rmSync(tmp, { recursive: true, force: true });
 });
 
 const PROFILE: AnyProfile = {
@@ -120,6 +132,7 @@ function fakeSource(input: {
     id: string;
     lifecycle?: SourceLifecycle;
     bulkProbe?: boolean;
+    absenceMeansGone?: boolean;
     probe?: (ids: readonly string[]) => ProbeAnswer[];
 }): Source {
     return {
@@ -131,7 +144,7 @@ function fakeSource(input: {
             descriptionInList: true,
             sellerInList: true,
             soldFlag: false,
-            absenceMeansGone: false,
+            absenceMeansGone: input.absenceMeansGone ?? false,
             postedAtReliable: true,
             botProtection: "none",
             paid: false,
@@ -162,7 +175,26 @@ interface Harness {
     script: ReadPlan[];
     sent: string[];
     clock: { ms: number };
-    run(extra?: { depth?: "head" | "full"; notify?: boolean }): Promise<number>;
+    /** notify defaults to false, except on a replay, where it stays unset as a library caller would leave it. */
+    run(extra?: { depth?: "head" | "full"; notify?: boolean; replay?: RunSnapshot }): Promise<number>;
+}
+
+function testConfig(
+    sources: Source[],
+    input: { run?: Partial<BazarConfig["global"]["run"]>; queries?: Record<string, unknown[]> } = {}
+): BazarConfig {
+    return {
+        ...DEFAULT_CONFIG,
+        global: { ...DEFAULT_CONFIG.global, run: { ...DEFAULT_CONFIG.global.run, detailPerRun: 0, ...input.run } },
+        sources: Object.fromEntries(sources.map((s) => [s.id, { enabled: true }])),
+        profiles: {
+            ps5: {
+                ...DEFAULT_CONFIG.profiles.ps5,
+                queries: input.queries ?? Object.fromEntries(sources.map((s) => [s.id, [{ q: "ps5" }]])),
+                notify: { ...DEFAULT_CONFIG.profiles.ps5.notify, rules: [] },
+            },
+        },
+    };
 }
 
 function harness(sources: Source[], config?: BazarConfig): Harness {
@@ -203,18 +235,7 @@ function harness(sources: Source[], config?: BazarConfig): Harness {
         },
         toolVersion: "test",
     };
-    const cfg: BazarConfig = config ?? {
-        ...DEFAULT_CONFIG,
-        global: { ...DEFAULT_CONFIG.global, run: { ...DEFAULT_CONFIG.global.run, detailPerRun: 0 } },
-        sources: Object.fromEntries(sources.map((s) => [s.id, { enabled: true }])),
-        profiles: {
-            ps5: {
-                ...DEFAULT_CONFIG.profiles.ps5,
-                queries: Object.fromEntries(sources.map((s) => [s.id, [{ q: "ps5" }]])),
-                notify: { ...DEFAULT_CONFIG.profiles.ps5.notify, rules: [] },
-            },
-        },
-    };
+    const cfg: BazarConfig = config ?? testConfig(sources);
     return {
         db,
         deps,
@@ -232,8 +253,9 @@ function harness(sources: Source[], config?: BazarConfig): Harness {
                     lockFile: join(tmp, `lock-${dbs.length}`),
                     snapshotRoot: join(tmp, "snapshots"),
                     requestLogRoot: join(tmp, "requests"),
-                    notify: extra.notify ?? false,
+                    notify: extra.replay ? extra.notify : (extra.notify ?? false),
                     depth: extra.depth,
+                    replay: extra.replay,
                 },
                 deps
             );
@@ -328,6 +350,76 @@ describe("diffListing", () => {
             diffListing(complete, raw("1", "PS5 Pro", 30000, { description: "Full", descriptionComplete: false }))
         ).toEqual([]);
     });
+
+    test("an empty complete description keeps the stored text and is not an edit", () => {
+        const complete = stored(raw("1", "PS5 Pro", 30000, { description: "Full text.", descriptionComplete: true }));
+        const empty = raw("1", "PS5 Pro", 30000, { description: null, descriptionComplete: true });
+        expect(diffListing(complete, empty)).toEqual([]);
+        expect(mergeObserved(complete, empty).description).toBe("Full text.");
+        expect(mergeObserved(complete, empty).content_hash).toBe(complete.content_hash);
+    });
+});
+
+describe("netChanges", () => {
+    const event = (id: number, kind: string): WindowEvent => ({
+        id,
+        run_id: 1,
+        at: `2026-12-01T08:00:0${id}.000Z`,
+        listing_id: 1,
+        kind,
+        profile: "",
+        old_json: null,
+        new_json: null,
+        class_at_event: null,
+        dedupe: "",
+        source: "bazos",
+        source_id: "1",
+        current_class: null,
+        decided_by: null,
+    });
+
+    test("the last lifecycle event decides: removed then relisted is relisted, not removed", () => {
+        expect(netChanges([event(1, "removed"), event(2, "relisted")])[0].net).toBe("relisted");
+        expect(netChanges([event(1, "created"), event(2, "removed"), event(3, "relisted")])[0].net).toBe("created");
+        expect(netChanges([event(1, "created"), event(2, "removed")])[0].net).toBe("came_and_went");
+        expect(netChanges([event(1, "relisted"), event(2, "removed")])[0].net).toBe("removed");
+        expect(netChanges([event(1, "removed"), event(2, "relisted"), event(3, "removed")])[0].kinds).toEqual([
+            "removed",
+            "relisted",
+            "removed",
+        ]);
+    });
+});
+
+describe("diffSnapshots", () => {
+    const snapshot = (id: number, queryKeys: string[]): RunSnapshot => ({
+        schemaVersion: 1,
+        run: { id, startedAt: "2026-12-01T08:00:00.000Z", trigger: "manual", profile: "ps5", toolVersion: "test" },
+        reads: queryKeys.map(
+            (queryKey): SnapshotRead => ({
+                source: "bazos",
+                queryKey,
+                query: {},
+                route: "list",
+                depth: "full",
+                status: "ok",
+                complete: true,
+                coverage: emptyCoverage(),
+                startedAt: "2026-12-01T08:00:00.000Z",
+                finishedAt: "2026-12-01T08:00:01.000Z",
+                error: null,
+                listings: [raw(`${id}`, "PS5 Pro", 30000)],
+            })
+        ),
+    });
+
+    test("refuses two runs that share no query, and names the queries only one run read", () => {
+        const none = diffSnapshots({ from: snapshot(1, ["a"]), to: snapshot(2, ["b"]), source: "bazos" });
+        expect(none.ok).toBe(false);
+
+        const some = diffSnapshots({ from: snapshot(1, ["a", "old"]), to: snapshot(2, ["a", "new"]), source: "bazos" });
+        expect(some).toMatchObject({ ok: true, unmatched: { from: ["old"], to: ["new"] } });
+    });
 });
 
 describe("runOnce", () => {
@@ -400,6 +492,73 @@ describe("runOnce", () => {
         await h.run();
         expect(listing(h.db, "bazos", "2").state).toBe("gone");
         expect(count(h.db, "kind = 'removed'")).toBe(1);
+
+        const gone = listing(h.db, "bazos", "2");
+        const tx = { sql: h.db.raw, runId: 1, at: "2026-12-31T00:00:00.000Z", source: fakeSource({ id: "bazos" }) };
+        expect(markGone(tx, gone, "http_404")).toBe(false);
+        expect(listing(h.db, "bazos", "2").gone_at).toBe(gone.gone_at);
+    });
+
+    test("an alive probe answer with new text reclassifies the listing in the same run", async () => {
+        let alive = false;
+        const h = harness([
+            fakeSource({
+                id: "bazos",
+                probe: (ids) =>
+                    ids.map((sourceId) =>
+                        alive
+                            ? { sourceId, state: "alive", listing: raw(sourceId, "PS5 Pro 2TB", 30000) }
+                            : { sourceId, state: "unknown", why: "test" }
+                    ),
+            }),
+        ]);
+        h.script.push(read("complete", [raw("1", "PS5 Slim", 9000), raw("2", "PS5 Slim", 9000)]));
+        await h.run();
+        alive = true;
+        h.script.push(read("complete", [raw("1", "PS5 Slim", 9000)]));
+        await h.run();
+        const row = listing(h.db, "bazos", "2");
+        expect(row.state).toBe("active");
+        expect(getEffectiveClass(h.db.raw, row.id, "ps5")?.class).toBe("ps5_pro");
+    });
+
+    test("the probe budget bounds bulk probes of active targets too", async () => {
+        const asked: string[][] = [];
+        const bulk = () =>
+            fakeSource({
+                id: "bazos",
+                bulkProbe: true,
+                probe: (ids) => {
+                    asked.push([...ids]);
+                    return ids.map((sourceId) => ({ sourceId, state: "unknown", why: "test" }));
+                },
+            });
+        const pros = [raw("1", "PS5 Pro", 30000), raw("2", "PS5 Pro", 30000), raw("3", "PS5 Pro", 30000)];
+
+        const one = bulk();
+        const h = harness([one], testConfig([one], { run: { confirmPerRun: 1 } }));
+        h.script.push(read("complete", pros));
+        await h.run();
+        expect(asked.map((ids) => ids.length)).toEqual([1]);
+
+        asked.length = 0;
+        const none = bulk();
+        const h0 = harness([none], testConfig([none], { run: { confirmPerRun: 0 } }));
+        h0.script.push(read("complete", pros));
+        await h0.run();
+        expect(asked).toEqual([]);
+    });
+
+    test("a bazaar ad absent from two complete reads stays missing even when the list is authoritative", async () => {
+        const h = harness([fakeSource({ id: "bazos", absenceMeansGone: true })]);
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000), raw("2", "PS5 Slim", 9000)]));
+        await h.run();
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
+        await h.run();
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
+        await h.run();
+        expect(count(h.db, "kind = 'removed'")).toBe(0);
+        expect(listing(h.db, "bazos", "2").state).toBe("missing");
     });
 
     test("a complete read far below the recent median counts as partial and marks nothing missing", async () => {
@@ -415,6 +574,81 @@ describe("runOnce", () => {
             h.db.raw.query<{ status: string }, []>("SELECT status FROM reads ORDER BY run_id DESC LIMIT 1").get()
                 ?.status
         ).toBe("partial");
+    });
+
+    test("an even history uses the mean of the two middle counts", async () => {
+        const h = harness([fakeSource({ id: "bazos" })]);
+        const all = Array.from({ length: 100 }, (_, i) => raw(`e${i}`, `PS5 Slim ${i}`, 9000));
+        h.script.push(read("complete", all.slice(0, 20)));
+        await h.run();
+        h.script.push(read("complete", all));
+        await h.run();
+        h.script.push(read("complete", all.slice(0, 40)));
+        await h.run();
+        expect(
+            h.db.raw.query<{ status: string }, []>("SELECT status FROM reads ORDER BY run_id DESC LIMIT 1").get()
+                ?.status
+        ).toBe("ok");
+    });
+
+    test("a drop that lasts three reads becomes the query's new baseline", async () => {
+        const h = harness([fakeSource({ id: "bazos" })]);
+        const ten = Array.from({ length: 10 }, (_, i) => raw(`m${i}`, `PS5 Slim ${i}`, 9000));
+        h.script.push(read("complete", ten));
+        await h.run();
+
+        for (let i = 0; i < 3; i++) {
+            h.script.push(read("complete", ten.slice(0, 3)));
+            await h.run();
+            expect(
+                h.db.raw.query<{ status: string }, []>("SELECT status FROM reads ORDER BY run_id DESC LIMIT 1").get()
+                    ?.status
+            ).toBe("partial");
+        }
+
+        h.script.push(read("complete", ten.slice(0, 3)));
+        await h.run();
+        expect(
+            h.db.raw.query<{ status: string }, []>("SELECT status FROM reads ORDER BY run_id DESC LIMIT 1").get()
+                ?.status
+        ).toBe("ok");
+        expect(listing(h.db, "bazos", "m9").state).toBe("missing");
+    });
+
+    test("a SKU another query still lists is neither delisted nor relisted in the same run", async () => {
+        const datart = fakeSource({ id: "datart", lifecycle: "stock" });
+        const h = harness([datart], testConfig([datart], { queries: { datart: [{ q: "a" }, { q: "b" }] } }));
+        const sku = (id: string) =>
+            raw(id, `PS5 Pro ${id}`, 21000, { availability: "in_stock", seller: { key: null, kind: "shop" } });
+        h.script.push(read("complete", [sku("A"), sku("B")]), read("complete", [sku("B"), sku("C")]));
+        await h.run();
+        h.script.push(read("complete", [sku("A")]), read("partial", [sku("C")]));
+        await h.run();
+        expect(listing(h.db, "datart", "B").absent_reads).toBe(1);
+        h.script.push(read("complete", [sku("A")]), read("complete", [sku("B"), sku("C")]));
+        await h.run();
+        expect(count(h.db, "kind IN ('delisted', 'relisted')")).toBe(0);
+        expect(listing(h.db, "datart", "B").state).toBe("active");
+    });
+
+    test("a repost links to its predecessor behind more than 50 newer removed ads of the seller", async () => {
+        const h = harness([fakeSource({ id: "bazos" })]);
+        const seller = { key: "seller-shared", kind: "private" as const };
+        const title = "PlayStation 5 Pro digital edition";
+        const others = Array.from({ length: 60 }, (_, i) =>
+            raw(`x${i}`, `Ovladac DualSense cislo ${i}`, 1500, { seller })
+        );
+        h.script.push(read("complete", [raw("orig", title, 30000, { seller }), ...others]));
+        await h.run();
+        h.db.raw.run(
+            "UPDATE listings SET state = 'gone', gone_at = '2026-11-01T00:00:00.000Z' WHERE source_id = 'orig'"
+        );
+        h.db.raw.run(
+            "UPDATE listings SET state = 'gone', gone_at = '2026-11-02T00:00:00.000Z' WHERE source_id != 'orig'"
+        );
+        h.script.push(read("complete", [raw("new", title, 29000, { seller })]));
+        await h.run();
+        expect(listing(h.db, "bazos", "new").repost_of).toBe(listing(h.db, "bazos", "orig").id);
     });
 
     test("a stock SKU absent from two complete reads is delisted with not_listed", async () => {
@@ -449,7 +683,7 @@ describe("windows", () => {
             runs.push(await h.run());
         }
 
-        return { h, runs };
+        return { h, runs, all };
     }
 
     function windowIds(h: Harness, spec: WindowSpec): number[] {
@@ -474,19 +708,66 @@ describe("windows", () => {
         expect(windowIds(h, { mode: "cursor", name: "agent" })).toEqual([r3]);
     });
 
-    test("a crashed run's events are never in a window (G8)", async () => {
-        const { h, runs } = await threeCreatedRuns(1);
+    function insertUnfinishedRun(h: Harness): number {
         h.db.raw.run(
             "INSERT INTO runs (started_at, trigger, tool_version) VALUES ('2026-12-01T09:00:00Z', 'manual', 'test')"
         );
-        const crashed = h.db.raw.query<{ id: number }, []>("SELECT MAX(id) AS id FROM runs").get()?.id ?? 0;
-        const listingId = listing(h.db, "bazos", "seed").id;
+        return h.db.raw.query<{ id: number }, []>("SELECT MAX(id) AS id FROM runs").get()?.id ?? 0;
+    }
+
+    test("a crashed run's events are never in a window (G8)", async () => {
+        const { h, runs, all } = await threeCreatedRuns(1);
+        const crashed = insertUnfinishedRun(h);
+        h.script.push(read("complete", [...all, raw("late", "PS5 Pro late", 31000)]));
+        const late = await h.run();
+        // Written after the later run finished, so the unfinished run sits inside the window and keeps its event.
         h.db.raw.run(
             "INSERT INTO events (run_id, at, listing_id, kind) VALUES (?, '2026-12-01T09:00:01Z', ?, 'edited')",
-            [crashed, listingId]
+            [crashed, listing(h.db, "bazos", "seed").id]
         );
-        expect(windowIds(h, { mode: "runs", n: 10 })).toEqual(runs.slice(1));
-        expect(windowIds(h, { mode: "cursor", name: "fresh" })).not.toContain(crashed);
+        expect(windowIds(h, { mode: "runs", n: 10 })).toEqual([...runs.slice(1), late]);
+        const cursor = windowIds(h, { mode: "cursor", name: "fresh" });
+        expect(cursor).toContain(late);
+        expect(cursor).not.toContain(crashed);
+    });
+
+    test("the next run adopts a crashed run's created event, so it reaches a window", async () => {
+        const { h, all } = await threeCreatedRuns(1);
+        const crashed = insertUnfinishedRun(h);
+        h.db.raw.run(
+            "INSERT INTO events (run_id, at, listing_id, kind) VALUES (?, '2026-12-01T09:00:01Z', ?, 'created')",
+            [crashed, listing(h.db, "bazos", "seed").id]
+        );
+        h.script.push(read("complete", [...all]));
+        const next = await h.run();
+        expect(count(h.db, `run_id = ${crashed}`)).toBe(0);
+        expect(count(h.db, `run_id = ${next} AND kind = 'created'`)).toBe(1);
+        expect(windowIds(h, { mode: "runs", n: 1 })).toEqual([next]);
+    });
+
+    test("a cursor window covers the acknowledged run while it shows later events of that run", async () => {
+        const { h, runs } = await threeCreatedRuns(2);
+        const r3 = runs[3];
+        const first = h.db.raw
+            .query<{ id: number }, [number]>("SELECT MIN(id) AS id FROM events WHERE run_id = ?")
+            .get(r3);
+        ackCursor(h.db.raw, { name: "half", eventId: first?.id ?? 0, now: new Date() });
+        const crashed = insertUnfinishedRun(h);
+        h.db.raw.run(
+            `INSERT INTO reads (run_id, query_id, source, route, depth, status, complete, rows_seen, requests, started_at, finished_at)
+             SELECT ?, query_id, source, route, depth, status, complete, rows_seen, requests, started_at, finished_at
+             FROM reads WHERE run_id = ?`,
+            [crashed, r3]
+        );
+        const window = resolveWindow(h.db.raw, { mode: "cursor", name: "half" });
+        expect(readChanges(h.db.raw, { window, profile: "ps5", limit: 1000 }).events.length).toBe(1);
+        const coverage = windowCoverage(h.db.raw, { window, sources: ["bazos"], now: new Date() });
+        expect(coverage.bazos).toMatchObject({
+            reads: 1,
+            completeReads: 1,
+            removalsKnown: "yes",
+            lastCompleteRunId: r3,
+        });
     });
 
     test("the bound is in the SQL: rows read match the window, not the table", async () => {
@@ -515,6 +796,7 @@ describe("verdicts", () => {
             sql: h.db.raw,
             profileId: "ps5",
             profile: PROFILE,
+            classify: fakeClassify,
             author: "user",
             rows: [{ key: "bazos:7", inputHash: "nope", class: "ps5_pro" }],
             now: new Date(),
@@ -525,6 +807,7 @@ describe("verdicts", () => {
             sql: h.db.raw,
             profileId: "ps5",
             profile: PROFILE,
+            classify: fakeClassify,
             author: "agent:test",
             rows: [
                 {
@@ -586,7 +869,7 @@ describe("brief", () => {
         expect(bytes).toBeLessThanOrEqual(12_000);
         expect(Buffer.byteLength(SafeJSON.stringify(brief, { strict: true }))).toBe(bytes);
         expect(brief.truncated.changes).toBeGreaterThan(0);
-        expect(full.changes.length).toBe(150);
+        expect(full).toBeNull();
 
         for (const key of [
             ...brief.changes.map((c) => c.key),
@@ -621,13 +904,48 @@ describe("source health", () => {
         for (let i = 0; i < 5; i++) {
             h.script.push(read("blocked", []));
             await h.run({ notify: true });
+            expect(h.sent.length - before).toBe(i >= 2 ? 1 : 0);
         }
-
-        expect(h.sent.length - before).toBe(1);
 
         h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
         await h.run({ notify: true });
         expect(h.sent.length - before).toBe(2);
+    });
+
+    test("a --no-notify run that succeeds still ends a failure streak", async () => {
+        const h = harness([fakeSource({ id: "bazos" })]);
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
+        await h.run({ notify: true });
+        const before = h.sent.length;
+        h.script.push(read("blocked", []));
+        await h.run({ notify: true });
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
+        await h.run({ notify: false });
+
+        for (let i = 0; i < 3; i++) {
+            h.script.push(read("blocked", []));
+            await h.run({ notify: true });
+            expect(h.sent.length - before).toBe(i >= 2 ? 1 : 0);
+        }
+    });
+
+    test("a replay sends nothing and keeps the outage when the caller leaves notify unset", async () => {
+        const h = harness([fakeSource({ id: "bazos" })]);
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
+        const first = await h.run({ notify: true });
+        const before = h.sent.length;
+
+        for (let i = 0; i < 3; i++) {
+            h.script.push(read("blocked", []));
+            await h.run({ notify: true });
+        }
+
+        expect(h.sent.length - before).toBe(1);
+        const path = h.db.raw
+            .query<{ snapshot_path: string | null }, [number]>("SELECT snapshot_path FROM runs WHERE id = ?")
+            .get(first)?.snapshot_path;
+        await h.run({ replay: readSnapshot(path ?? "") });
+        expect(h.sent.length - before).toBe(1);
     });
 });
 
