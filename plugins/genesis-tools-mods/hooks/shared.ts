@@ -209,6 +209,55 @@ export async function logMod(host: Host, feature: string, record: Record<string,
 const SLOW_PART_MS = 3_000;
 const STUCK_PART_MS = 10_000;
 
+/** A part being timed: when it began, whether its "running" record was written, and how to write it. */
+interface RunningPart {
+    startedAt: number;
+    logged: boolean;
+    log: (state: "running") => Promise<unknown>;
+}
+
+const runningParts = new Set<RunningPart>();
+let watchdogArmed = false;
+
+/**
+ * One engine sleep watches every running part (the engine's sleep cannot be cancelled, so a sleep per part left eight
+ * pending sleeps per band render). When it fires it logs each part past `STUCK_PART_MS` once, and sleeps again only
+ * while a part is still running.
+ */
+function armWatchdog(host: Host, delayMs: number): void {
+    if (watchdogArmed || !host.sleep) {
+        return;
+    }
+
+    watchdogArmed = true;
+    host.sleep(delayMs)
+        .catch(() => undefined)
+        .then(() => {
+            watchdogArmed = false;
+            const now = Date.now();
+            let next = Number.POSITIVE_INFINITY;
+
+            for (const part of runningParts) {
+                const age = now - part.startedAt;
+
+                if (part.logged) {
+                    continue;
+                }
+
+                if (age >= STUCK_PART_MS) {
+                    part.logged = true;
+                    void part.log("running");
+                } else {
+                    next = Math.min(next, STUCK_PART_MS - age);
+                }
+            }
+
+            if (next !== Number.POSITIVE_INFINITY) {
+                armWatchdog(host, next);
+            }
+        });
+}
+
 /**
  * Times one part of a render (a band row, a group's diffs) into `mods-log/slow.jsonl`: a part that ended after
  * `SLOW_PART_MS`, and a part still running at `STUCK_PART_MS`. The engine stops a render after 30 s and names only the
@@ -221,7 +270,6 @@ export async function timedPart<T>(
     detail: Record<string, unknown> = {}
 ): Promise<T> {
     const startedAt = Date.now();
-    let done = false;
     // The session and the part's own numbers (a group's call count): a burst of slow parts named neither.
     const log = async (state: "running" | "ended") =>
         logMod(host, "slow", {
@@ -232,16 +280,14 @@ export async function timedPart<T>(
             ms: Date.now() - startedAt,
             ...detail,
         }).catch(() => undefined);
-    void host.sleep?.(STUCK_PART_MS).then(() => {
-        if (!done) {
-            void log("running");
-        }
-    });
+    const running: RunningPart = { startedAt, logged: false, log };
+    runningParts.add(running);
+    armWatchdog(host, STUCK_PART_MS);
 
     try {
         return await work;
     } finally {
-        done = true;
+        runningParts.delete(running);
         const ms = Date.now() - startedAt;
 
         if (ms >= SLOW_PART_MS) {
