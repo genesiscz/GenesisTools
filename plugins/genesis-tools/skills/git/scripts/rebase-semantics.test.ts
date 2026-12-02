@@ -5,7 +5,7 @@ import { isolatedGitEnv, TestRepo } from "@genesiscz/utils/git/test-repo";
 import { matchUnit, resolveSpec, scanRefs, type TreeView, type Unit } from "./rebase-semantics/adapters";
 import { rootLockVersions } from "./rebase-semantics/ambient";
 import type { Finding } from "./rebase-semantics/analyze";
-import { factoryNames } from "./rebase-semantics/forward";
+import { factoryNames, keptInOrder } from "./rebase-semantics/forward";
 import { commonDir } from "./rebase-semantics/git";
 import { type Doc, type GateView, renderRows, renderText } from "./rebase-semantics/report";
 import { loadLedger, updateLedger, writeJson } from "./rebase-semantics/state";
@@ -1652,5 +1652,13 @@ describe("PR 821 review: two mock calls on one line", () => {
         expect(factoryNames(text, 1, "./b")).toEqual(new Set(["beta"]));
         expect(factoryNames(text, 1, "./a")).toEqual(new Set(["alpha"]));
         expect(factoryNames(text, 1, "./c")).toBeNull();
+    });
+
+    test("a resolution that moves a side's line into another function breaks that side's order", () => {
+        const side = "function f() {\n  added();\n}\nfunction g() {\n}\n";
+        const moved = "function f() {\n}\nfunction g() {\n  added();\n}\n";
+
+        expect(keptInOrder(side, side)).toBe(true);
+        expect(keptInOrder(side, moved)).toBe(false);
     });
 });

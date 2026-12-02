@@ -801,7 +801,42 @@ function lineCounts(text: string | null): Map<string, number> {
     return m;
 }
 
-/** R holds every line both sides kept or added, and none either side removed: B + T - O per line. */
+function trimmedLines(text: string | null): string[] {
+    return (text ?? "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+}
+
+/** The lines of one side that R still holds appear in R in the same order: a moved line breaks it, a kept one does not. */
+export function keptInOrder(side: string | null, result: string | null): boolean {
+    const r = trimmedLines(result);
+    const inR = new Set(r);
+    let at = 0;
+
+    for (const line of trimmedLines(side)) {
+        if (!inR.has(line)) {
+            continue;
+        }
+
+        while (at < r.length && r[at] !== line) {
+            at++;
+        }
+
+        if (at === r.length) {
+            return false;
+        }
+
+        at++;
+    }
+
+    return true;
+}
+
+/**
+ * R holds every line both sides kept or added, and none either side removed: B + T - O per line. The counts cannot see
+ * a line moved into another function, so each side's kept lines must also keep their order in R.
+ */
 function exactUnion(a: Analysis, path: string): boolean {
     const [o, b, t, r] = (["O", "B", "T", "R"] as TreeName[]).map((x) => lineCounts(a.text(x, path)));
     const sameCounts = (x: Map<string, number>, y: Map<string, number>): boolean =>
@@ -823,5 +858,5 @@ function exactUnion(a: Analysis, path: string): boolean {
         }
     }
 
-    return true;
+    return keptInOrder(a.text("B", path), a.text("R", path)) && keptInOrder(a.text("T", path), a.text("R", path));
 }
