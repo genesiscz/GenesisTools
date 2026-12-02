@@ -8,6 +8,7 @@ import {
     configureShareServer,
     lookupAccount,
     type SetupServerOptions,
+    ShareListenerNotReadyError,
     secureShareDirectory,
 } from "@app/dev-dashboard/commands/share-server-setup";
 import { pairingCodeInput, runTargetAdd } from "@app/dev-dashboard/commands/share-target";
@@ -955,6 +956,16 @@ async function setupClient(opts: ShareServerSetupOptions, interactive: boolean):
     await runTargetAdd(name, { driver: "paired", url, code, default: makeDefault, replace: true });
 }
 
+export function reportSetupFailure(err: unknown, opts: ShareServerSetupOptions): void {
+    if (err instanceof MissingSetupValueError) {
+        fail(err.message, setupSuggestion(opts, err.flag));
+    } else if (err instanceof ShareListenerNotReadyError) {
+        fail(err.message, err.suggestion);
+    } else {
+        fail(err instanceof Error ? err.message : String(err));
+    }
+}
+
 export async function runShareServerSetup(opts: ShareServerSetupOptions): Promise<void> {
     const interactive = isInteractive() && !opts.yes;
     try {
@@ -1033,11 +1044,7 @@ export async function runShareServerSetup(opts: ShareServerSetupOptions): Promis
             await setupClient(opts, interactive);
         }
     } catch (err) {
-        if (err instanceof MissingSetupValueError) {
-            fail(err.message, setupSuggestion(opts, err.flag));
-        } else {
-            fail(err instanceof Error ? err.message : String(err));
-        }
+        reportSetupFailure(err, opts);
     }
 
     await out.flush();
