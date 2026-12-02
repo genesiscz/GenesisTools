@@ -208,8 +208,9 @@ public struct RecordingBarView: View {
         return false
     }
     private var follows: Bool { setup.target == .followDisplay || (actions.followsDisplayInUse && setup.target == nil) }
-    /// The display a following take records now: the engine's report while live, else the host's guess.
-    private var followedNow: RecordingDisplay? { model.liveDisplay ?? actions.followedDisplay?.wrappedValue }
+    /// The display a following take records now: the engine's report while live (a host's guess could lock the take to
+    /// another display), else the host's guess.
+    private var followedNow: RecordingDisplay? { live ? model.liveDisplay : (model.liveDisplay ?? actions.followedDisplay?.wrappedValue) }
     /// While a take may be filmed, a menu would open a window of its own on the recorded screen. The bar's own
     /// drawer stays inside its excluded window, so the options open there instead.
     private var optionsInBar: Bool {
@@ -344,8 +345,8 @@ public struct RecordingBarView: View {
         } else {
             what = "Choose what to record"
         }
-        let mic = setup.microphone.enabled ? (setup.microphone.muted ? "microphone muted" : "microphone") : nil
-        let system = setup.systemAudio.enabled ? (setup.systemAudio.muted ? "system audio muted" : "system audio") : nil
+        let mic = shownMicrophone.enabled ? (shownMicrophone.muted ? "microphone muted" : "microphone") : nil
+        let system = shownSystemAudio.enabled ? (shownSystemAudio.muted ? "system audio muted" : "system audio") : nil
         let sound = [mic, system].compactMap { $0 }.joined(separator: " and ")
         return "\(scope) · \(what) · " + (sound.isEmpty ? "No sound" : sound.prefix(1).uppercased() + sound.dropFirst())
     }
@@ -497,9 +498,11 @@ public struct RecordingBarView: View {
     }
 
     private var microphoneItems: [MenuButtonItem] {
-        var items: [MenuButtonItem] = [.action("System default", checked: setup.microphone.deviceID == nil) { selectInput(nil) }]
+        let available = deviceReason == nil
+        var items: [MenuButtonItem] = deviceReason.map { [.note($0)] } ?? []
+        items.append(.action("System default", checked: setup.microphone.deviceID == nil, enabled: available) { selectInput(nil) })
         items += model.audioInputs.map { input in
-            .action(input.name, checked: input.id == setup.microphone.deviceID) { selectInput(input.id) }
+            .action(input.name, checked: input.id == setup.microphone.deviceID, enabled: available) { selectInput(input.id) }
         }
         if configuring {
             items.append(.divider)
@@ -806,7 +809,8 @@ public struct RecordingBarView: View {
         ]
         if configuring {
             items.append(.divider)
-            items.append(.action("Save as defaults", enabled: changedSources != nil || setup != saved) { saveDefaults() })
+            let thresholdChanged = actions.threshold.map { $0.opening != draftThreshold } ?? false
+            items.append(.action("Save as defaults", enabled: changedSources != nil || setup != saved || thresholdChanged) { saveDefaults() })
             if let changes = changedSources { items.append(.note(changes)) }
         }
         return items
@@ -896,6 +900,8 @@ public struct RecordingBarView: View {
     }
 
     private func reveal(_ change: Int) {
+        // The drawer may have closed between the geometry callback and this turn of the main queue.
+        guard change == drawerChange else { return }
         motion.reserve(headHeight + drawerHeight)
         let finish = {
             guard change == drawerChange else { return }
@@ -976,8 +982,9 @@ public struct RecordingBarView: View {
                 }
             }
             pair("Pointer") {
-                segmented("Pointer", "drawsCursor", values: [true, false], current: setup.drawsCursor,
-                          title: { $0 ? "Shown" : "Hidden" }, reason: nil) { model.apply(.drawsCursor($0)) }
+                segmented("Pointer", "drawsCursor", values: [true, false], current: recordsFrames || setup.drawsCursor,
+                          title: { $0 ? "Shown" : "Hidden" },
+                          reason: recordsFrames ? "Several displays always record the editable pointer." : nil) { model.apply(.drawsCursor($0)) }
             }
         }
         row {
@@ -1015,9 +1022,14 @@ public struct RecordingBarView: View {
         row {
             pair("Countdown") {
                 KitNumberField("Countdown", value: Binding(get: { setup.countdownSeconds ?? 0 },
-                                                           set: { model.setup.countdownSeconds = $0 == 0 ? nil : $0 }),
+                                                           set: {
+                                                               // A delayed commit after Record must not edit the draft.
+                                                               guard model.phase == .setup else { return }
+                                                               model.setup.countdownSeconds = $0 == 0 ? nil : $0
+                                                           }),
                                in: 0...10, suffix: .text("s"), size: .small, identifier: "recording.bar.countdownSeconds")
                     .fixedSize()
+                    .disabled(!configuring)
             }
         }
         row {

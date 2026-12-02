@@ -14,7 +14,7 @@ import SwiftUI
 /// The hover never grows the control. It used to lift it by 4 % (8 % for an icon): the fill and its outline then
 /// drew past the frame into the gap toward the next control, the text scaled with it, and a round icon's outline drew
 /// with corners (owner, 2026-11-19: "the GenesisKit buttons are just somewhat broken with the padding / spacing on the
-/// hover"). `GenHoverButtonStyle.lift` keeps that look for a caller who wants it (`.genHover(scale: .lift)`).
+/// hover"). `GenHoverButtonStyle.lift` keeps that look for a caller who wants it (`.genHover(scale: GenHoverButtonStyle.lift)`).
 /// Reduce Motion drops the pressed scale and keeps the colour change.
 ///
 /// In a window with a `KitLook` the fill and the border are the look's wash; an `accent` the caller names (a
@@ -104,7 +104,7 @@ public extension ButtonStyle where Self == GenHoverButtonStyle {
                             drawsBackground: false, scale: scale, brighten: brighten)
     }
 
-    /// A square icon button: circular feedback, no extra padding, for glyph-only controls. `scale: .iconLift` brings
+    /// A square icon button: circular feedback, no extra padding, for glyph-only controls. `scale: GenHoverButtonStyle.iconLift` brings
     /// back the old hover lift.
     static func genHoverIcon(accent: Color? = nil, diameter: CGFloat = 22, scale: CGFloat = 1) -> GenHoverButtonStyle {
         GenHoverButtonStyle(accent: accent, cornerRadius: diameter / 2,
