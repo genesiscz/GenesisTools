@@ -321,6 +321,14 @@ final class RequestPresentTests: XCTestCase {
         return try JSONDecoder().decode(RequestPresentParams.self, from: Data(json.utf8))
     }
 
+    func testChecksThatAnswerAtOnceRunInALoopAndNeverNestOneCallPerRow() {
+        let depth = CheckDepth()
+        let buttons = (0..<1_000).map { _ in InlineCheck(depth) }
+        _ = RequestActions.prepare(buttons)
+        XCTAssertEqual(buttons.filter(\.checked).count, 1_000, "every row is checked")
+        XCTAssertEqual(depth.deepest, 1, "no check starts inside another check's call")
+    }
+
     func testAWindowWithManyClipRowsChecksTwoClipsAtATimeAndDropsTheRestWhenItCloses() throws {
         let fake = FakeActions()
         let rows = (0..<6).map { i in
@@ -603,4 +611,37 @@ private final class PresenterHarness {
         params.deadlineSeconds = seconds
         presenter.enqueue(params) { [unowned self] in results.append($0) }
     }
+}
+
+/// How deep checks nest: `InlineCheck` counts the calls on the stack while its own check runs.
+@MainActor
+private final class CheckDepth {
+    var now = 0
+    var deepest = 0
+}
+
+/// A button whose check answers inside its own `prepare` call, as an open-link button does.
+@MainActor
+private final class InlineCheck: RequestActionButton {
+    let depth: CheckDepth
+    var checked = false
+    var changed: (() -> Void)?
+    var willPlay: (() -> Void)?
+    var link: ApprovalLink { ApprovalLink(title: "Open", symbol: "arrow.up.forward.square") {} }
+    var footnote: String { "" }
+    var problem: RequestActionProblem? { nil }
+
+    init(_ depth: CheckDepth) {
+        self.depth = depth
+    }
+
+    func prepare(_ done: @escaping @MainActor () -> Void) {
+        depth.now += 1
+        depth.deepest = max(depth.deepest, depth.now)
+        checked = true
+        done()
+        depth.now -= 1
+    }
+
+    func close() {}
 }
