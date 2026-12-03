@@ -93,6 +93,29 @@ describe("readTranscript", () => {
         expect(cacheBreaks(calls)[0].cause).toBe("other");
     });
 
+    test("an empty cache split next to the aggregate keeps the aggregate's write total", () => {
+        const file = join(scratch(), "agent-p.jsonl");
+        writeFileSync(
+            file,
+            JSON.stringify({
+                type: "assistant",
+                timestamp: "2026-12-01T10:00:00Z",
+                message: {
+                    id: "p1",
+                    usage: {
+                        input_tokens: 2,
+                        cache_read_input_tokens: 0,
+                        cache_creation_input_tokens: 500,
+                        cache_creation: {},
+                        output_tokens: 7,
+                    },
+                },
+            })
+        );
+
+        expect(readTranscript(file).calls[0]).toMatchObject({ cacheWrite: 500, context: 502 });
+    });
+
     test("a miss 10 minutes after a mixed write that kept most tokens for an hour is no expiry", () => {
         const call = (t: number, write: number, hour: number, read = 0) => ({
             t,
