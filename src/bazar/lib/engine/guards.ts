@@ -30,45 +30,25 @@ function median(values: readonly number[]): number {
 
 /**
  * The run of the newest complete read that followed SUSTAINED guard downgrades in a row: the baseline restarts there.
- * Only a restart at or after the oldest of the HISTORY newest complete reads can change their median, so the scan
- * starts there, however many partial reads lie between them, and reads SUSTAINED rows before it for the streak.
+ * Only a complete read can restart it, and only one of the HISTORY newest complete reads can change their median. So
+ * the lookup reads those reads and the SUSTAINED rows before each: at most HISTORY small queries, however many
+ * partial reads lie between them.
  */
 function baselineStartRun(sql: Sql, queryId: number): number {
-    type Row = { run_id: number; complete: number; error: string | null };
     const complete = sql
         .query<{ run_id: number }, SQLQueryBindings[]>(
             "SELECT run_id FROM reads WHERE query_id = ? AND complete = 1 ORDER BY run_id DESC LIMIT ?"
         )
         .all(queryId, HISTORY);
-    const oldest = complete.at(-1)?.run_id;
+    const before = sql.query<{ error: string | null }, SQLQueryBindings[]>(
+        "SELECT error FROM reads WHERE query_id = ? AND run_id < ? ORDER BY run_id DESC LIMIT ?"
+    );
 
-    if (oldest === undefined) {
-        return 0;
-    }
+    for (const { run_id } of complete) {
+        const streak = before.all(queryId, run_id, SUSTAINED);
 
-    const window = sql
-        .query<Row, SQLQueryBindings[]>(
-            "SELECT run_id, complete, error FROM reads WHERE query_id = ? AND run_id >= ? ORDER BY run_id DESC"
-        )
-        .all(queryId, oldest);
-    const reads = [
-        ...window,
-        ...sql
-            .query<Row, SQLQueryBindings[]>(
-                "SELECT run_id, complete, error FROM reads WHERE query_id = ? AND run_id < ? ORDER BY run_id DESC LIMIT ?"
-            )
-            .all(queryId, oldest, SUSTAINED),
-    ];
-
-    for (let i = 0; i < window.length; i++) {
-        const streak = reads.slice(i + 1, i + 1 + SUSTAINED);
-
-        if (
-            reads[i].complete === 1 &&
-            streak.length === SUSTAINED &&
-            streak.every((r) => r.error === ROW_SHARE_GUARD)
-        ) {
-            return reads[i].run_id;
+        if (streak.length === SUSTAINED && streak.every((r) => r.error === ROW_SHARE_GUARD)) {
+            return run_id;
         }
     }
 
