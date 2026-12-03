@@ -473,7 +473,8 @@ export function factoryNames(text: string, line: number, spec?: string): Set<str
         m = call.exec(code);
     }
 
-    if (!m || (spec !== undefined && m[2] !== spec)) {
+    // The call starts on `line`; only its argument list may run on to the lines below.
+    if (!m || (lineEnd !== -1 && m.index >= lineEnd) || (spec !== undefined && m[2] !== spec)) {
         return null;
     }
 

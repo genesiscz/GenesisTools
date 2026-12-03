@@ -1,14 +1,22 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolatedGitEnv, TestRepo } from "@genesiscz/utils/git/test-repo";
-import { matchUnit, resolveSpec, scanRefs, type TreeView, type Unit } from "./rebase-semantics/adapters";
+import {
+    matchUnit,
+    resolveSpec,
+    scanRefs,
+    type TreeView,
+    type Unit,
+    withoutTrailingCommas,
+} from "./rebase-semantics/adapters";
 import { rootLockVersions } from "./rebase-semantics/ambient";
 import type { Finding } from "./rebase-semantics/analyze";
 import { factoryNames, keptInOrder } from "./rebase-semantics/forward";
 import { commonDir } from "./rebase-semantics/git";
 import { type Doc, type GateView, renderRows, renderText } from "./rebase-semantics/report";
-import { loadLedger, updateLedger, writeJson } from "./rebase-semantics/state";
+import { loadLedger, releaseGuard, takeGuard, updateLedger, writeJson } from "./rebase-semantics/state";
 
 const SCRIPT = join(import.meta.dir, "rebase-semantics.ts");
 
@@ -1667,6 +1675,60 @@ describe("PR 821 review: two mock calls on one line", () => {
         expect(factoryNames(text, 1, "./b")).toEqual(new Set(["beta"]));
         expect(factoryNames(text, 1, "./a")).toEqual(new Set(["alpha"]));
         expect(factoryNames(text, 1, "./c")).toBeNull();
+    });
+
+    test("PR 890 review: a call for the module on the next line is not the asked line's factory", () => {
+        const text = 'jest.mock("./a", () => ({ alpha: 1 }));\njest.mock("./b", () => ({ beta: 2 }));\n';
+
+        expect(factoryNames(text, 1, "./b")).toBeNull();
+        expect(factoryNames(text, 2, "./b")).toEqual(new Set(["beta"]));
+    });
+});
+
+describe("PR 890 review: trailing commas, clean markers and the reclaim guard", () => {
+    test("a trailing comma goes only outside strings", () => {
+        const text = '{ "paths": { "@a/*": ["src/a,}/*",], }, "list": [1, 2,], "note": "x,]" , }';
+
+        expect(JSON.parse(withoutTrailingCommas(text))).toEqual({
+            paths: { "@a/*": ["src/a,}/*"] },
+            list: [1, 2],
+            note: "x,]",
+        });
+    });
+
+    test("a marker the branch committed that replays cleanly is a tier 1 MARKER, not a hard failure", async () => {
+        const fx = await build({
+            o: { "a.ts": SRC },
+            b: {},
+            t: { "a.ts": `${SRC}// <<<<<<< HEAD is how git marks a conflict\n<<<<<<< HEAD\n` },
+            r: {},
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const marker = d.findings.find((f) => f.class === "MARKER");
+
+        expect(marker?.path).toBe("a.ts");
+        expect(marker?.tier).toBe(1);
+    });
+
+    test("a held guard refuses a second taker, and one whose holder exited is free at once", () => {
+        const guard = join(mkdtempSync(join(tmpdir(), "rebase-guard-")), "x.lock.reclaim");
+        const held = takeGuard(guard);
+
+        expect(held).not.toBeNull();
+        expect(takeGuard(guard)).toBeNull();
+        releaseGuard(held!);
+
+        const state = join(import.meta.dir, "rebase-semantics", "state.ts");
+        const child = Bun.spawnSync([
+            process.execPath,
+            "-e",
+            `const { takeGuard } = await import(${JSON.stringify(state)}); process.exit(takeGuard(${JSON.stringify(guard)}) ? 0 : 3);`,
+        ]);
+
+        expect(child.exitCode).toBe(0);
+        const after = takeGuard(guard);
+        expect(after).not.toBeNull();
+        releaseGuard(after!);
     });
 
     test("a resolution that moves a side's line into another function breaks that side's order", () => {

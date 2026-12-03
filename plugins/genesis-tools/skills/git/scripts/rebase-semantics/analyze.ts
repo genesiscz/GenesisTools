@@ -361,7 +361,8 @@ export function fileTable(a: Analysis): void {
         }
 
         if (!conflict && r === m) {
-            // A marker the branch already committed replays cleanly (R equals M) but still ships.
+            // A marker the branch already committed replays cleanly (R equals M) but still ships. Git left no conflict
+            // here, so the line may be meant (a Markdown example, a fixture): a reviewed verdict, not a hard failure.
             if (verify && r && a.own.has(p) && MARKER_RE.test(a.text("R", p) ?? "")) {
                 a.add({
                     key: p,
@@ -375,10 +376,10 @@ export function fileTable(a: Analysis): void {
                     gateKind: null,
                     importProved: false,
                     uses: 0,
-                    tier: 0,
+                    tier: 1,
                     class: "MARKER",
                     kind: null,
-                    settledBy: HARD_FIX,
+                    settledBy: `show --file ${p}, then a fix, or \`ack <id> --verdict intended --why\` for an example`,
                 });
             }
 

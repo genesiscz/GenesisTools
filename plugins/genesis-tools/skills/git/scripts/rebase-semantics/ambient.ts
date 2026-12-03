@@ -1,6 +1,6 @@
 import { builtinModules } from "node:module";
 import { posix } from "node:path";
-import { adapterFor } from "./adapters";
+import { adapterFor, withoutTrailingCommas } from "./adapters";
 import type { Analysis, Site, TreeName } from "./analyze";
 import { shaOf } from "./git";
 
@@ -21,14 +21,11 @@ function parse(text: string | null): Record<string, unknown> | null {
         return null;
     }
 
-    // Strict first: the trailing-comma cleanup would also rewrite a string such as "a,}".
-    for (const candidate of [text, text.replace(/,(\s*[}\]])/g, "$1")]) {
-        try {
-            return JSON.parse(candidate) as Record<string, unknown>;
-        } catch {}
+    try {
+        return JSON.parse(withoutTrailingCommas(text)) as Record<string, unknown>;
+    } catch {
+        return null;
     }
-
-    return null;
 }
 
 function declaration(manifest: Record<string, unknown> | null, pkg: string): string {
