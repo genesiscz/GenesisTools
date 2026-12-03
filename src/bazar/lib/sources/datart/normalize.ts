@@ -31,7 +31,8 @@ export function datartUrl(value: string | null | undefined, base = `https://${DA
     }
 
     const url = new URL(value, base);
-    return url.protocol === "https:" && url.hostname === DATART_HOST ? url.href : null;
+    // The origin, not the host: the same host on another port is another service.
+    return url.origin === `https://${DATART_HOST}` ? url.href : null;
 }
 
 /** No stated condition is "new" (Datart sells new goods); a stated one this table does not know is "unknown". */

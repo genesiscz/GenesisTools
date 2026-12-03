@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { testContext } from "@app/bazar/lib/pipeline/test-context";
 import { datart } from "@app/bazar/lib/sources/datart";
-import { datartAvailability, datartCondition } from "@app/bazar/lib/sources/datart/normalize";
+import { datartAvailability, datartCondition, datartUrl } from "@app/bazar/lib/sources/datart/normalize";
 
 const FIXTURES = new URL("./__fixtures__/", import.meta.url);
 const fixture = (name: string) => Bun.file(new URL(name, FIXTURES)).text();
@@ -166,6 +166,14 @@ describe("datart gtm route", () => {
         expect(datartCondition("constructor")).toBe("unknown");
         expect(datartCondition("Rozbalené")).toBe("unknown");
         expect(datartCondition(null)).toBe("new");
+    });
+});
+
+describe("datart links", () => {
+    test("a storefront link must be on the shop's own https origin, its port included", () => {
+        expect(datartUrl("https://www.datart.cz/a.html")).toBe("https://www.datart.cz/a.html");
+        expect(datartUrl("https://www.datart.cz:8443/a.html")).toBeNull();
+        expect(datartUrl("http://www.datart.cz/a.html")).toBeNull();
     });
 });
 
