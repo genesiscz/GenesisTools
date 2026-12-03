@@ -406,10 +406,19 @@ export function visitOverlaps(manifest: ClipsManifest, visit: (overlap: ClipOver
                         nextWall < walls.length &&
                         (nextTimed >= withBoth.length || walls[nextWall].span.start <= withBoth[nextTimed].span.start);
                     const entry = takeWall ? walls[nextWall++] : withBoth[nextTimed++];
-                    openWalls = openWalls.filter((open) => open.span.end > entry.span.start);
-                    openTimed = openTimed.filter((open) => open.span.end > entry.span.start);
+                    // Only the other list is pruned and read: an ended span leaves it once, and each span that stays meets
+                    // this one, so the sweep costs the spans plus the overlaps it reports.
+                    const others = (takeWall ? openTimed : openWalls).filter(
+                        (open) => open.span.end > entry.span.start
+                    );
 
-                    for (const open of takeWall ? openTimed : openWalls) {
+                    if (takeWall) {
+                        openTimed = others;
+                    } else {
+                        openWalls = others;
+                    }
+
+                    for (const open of others) {
                         visit(overlapOf({ provider, streamId, first: open, second: entry }));
                     }
 
