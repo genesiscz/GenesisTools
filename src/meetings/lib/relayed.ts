@@ -582,7 +582,6 @@ async function adoptTicked(options: {
     const picked = new Set(options.picked ?? (request.rows ?? []).map((row) => row.id));
     const adopted: RelayedResult["adopted"] = [];
     const left: RelayedResult["left"] = [];
-    let withheld = false;
     const groups = new Map<string, RelayedRow[]>();
 
     for (const row of rows) {
@@ -611,7 +610,6 @@ async function adoptTicked(options: {
                 // One entry can apply some items of the group and skip others (an item changed while the window was open).
                 const stayed = new Map(decided.skipped.map((skip) => [skip.id, skip.reason]));
                 const applied = group.filter((row) => !stayed.has(row.item));
-                withheld ||= applied.length < group.length;
 
                 if (applied.length > 0) {
                     adopted.push({
@@ -640,7 +638,8 @@ async function adoptTicked(options: {
         }
     }
 
-    const failed = skipped.length > 0 && (withheld || adopted.length < groups.size);
+    // Any skipped item is reported, also one the check before the adoption set aside while every group was adopted.
+    const failed = skipped.length > 0;
     const notes = [
         ...(left.length
             ? [
