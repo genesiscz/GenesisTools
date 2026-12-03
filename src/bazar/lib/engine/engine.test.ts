@@ -693,6 +693,28 @@ describe("runOnce", () => {
         expect(listing(h.db, "bazos", "m9").state).toBe("missing");
     });
 
+    test("a restarted baseline holds however many partial reads of the source follow it", async () => {
+        const h = harness([fakeSource({ id: "bazos" })]);
+        const ten = Array.from({ length: 10 }, (_, i) => raw(`m${i}`, `PS5 Slim ${i}`, 9000));
+        h.script.push(read("complete", ten));
+        await h.run();
+
+        for (let i = 0; i < 4; i++) {
+            h.script.push(read("complete", ten.slice(0, 3)));
+            await h.run();
+        }
+
+        // More partial reads than any fixed window of newest reads: the restart above must still count.
+        for (let i = 0; i < 45; i++) {
+            h.script.push((input) => ({ ...read("partial", ten.slice(0, 3))(input), depth: "full" }));
+            await h.run();
+        }
+
+        h.script.push(read("complete", ten.slice(0, 3)));
+        await h.run();
+        expect(lastReadStatus(h)).toBe("ok");
+    });
+
     function lastReadStatus(h: Harness): string | undefined {
         return h.db.raw.query<{ status: string }, []>("SELECT status FROM reads ORDER BY run_id DESC LIMIT 1").get()
             ?.status;
