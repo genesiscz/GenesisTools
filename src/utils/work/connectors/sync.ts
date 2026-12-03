@@ -899,9 +899,9 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
     try {
         let cursor = (db.query("SELECT seq FROM cursors WHERE consumer = ?").get(CURSOR) as { seq: number }).seq;
         const retryBefore = new Date(Date.parse(now) - RETRY_AFTER_MS).toISOString();
-        // The retries first, in pages: every held item (and with --all every paired one) gets its turn, and no pass
-        // holds more than one page of items. An item pushed here carries its newest state, so the journal pages
-        // below skip it.
+        // The retries first, in pages: every held item (and with --all every paired one) gets its turn, and the pass
+        // loads one page of items at a time. An item pushed here carries its newest state, so the journal pages below
+        // skip it; for that the pass keeps the id of each item it pushed (an id, never the item).
         const retried = new Set<ItemId>();
         let after = "";
 
