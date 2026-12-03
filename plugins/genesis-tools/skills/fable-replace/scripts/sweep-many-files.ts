@@ -210,7 +210,7 @@ const diffStatOf = (hunks: Hunk[]): { added: number; removed: number } => ({
     removed: hunks.reduce((sum, h) => sum + h.removed.length, 0),
 });
 
-/** Cells of the LCS table a hunk may fill; a bigger hunk falls back to counting equal lines without their order. */
+/** Cells of the LCS table a hunk may fill; in a bigger hunk every added line counts as changed, so no moved line is missed. */
 const LCS_CELL_LIMIT = 4_000_000;
 
 /**
@@ -220,20 +220,8 @@ const LCS_CELL_LIMIT = 4_000_000;
  */
 const keptAddedLines = ({ removed, added }: Hunk): boolean[] => {
     if (removed.length * added.length > LCS_CELL_LIMIT) {
-        const unchanged = new Map<string, number>();
-        for (const line of removed) {
-            unchanged.set(line, (unchanged.get(line) ?? 0) + 1);
-        }
-
-        return added.map((line) => {
-            const left = unchanged.get(line) ?? 0;
-            if (left > 0) {
-                unchanged.set(line, left - 1);
-                return true;
-            }
-
-            return false;
-        });
+        // Equal-line counts cannot see a reorder, so no added line is proved kept here.
+        return added.map(() => false);
     }
 
     const width = added.length + 1;
