@@ -14,7 +14,7 @@
 import type { HookStream, PromptComposeSection, TurnStepChunk, TurnStepInput, TurnStepResult } from "claude-code";
 import { sessionCheckouts } from "./checkouts";
 import { COMMIT, checkHubLink, commitLink, type ForgeProject } from "./commit-links";
-import { decisionLink, encodePath, finderLink, type GenesisProbe, genesisProbe, mdLink } from "./genesis";
+import { decisionLink, encodePath, finderLink, type GenesisProbe, genesisProbe, mdLink, workItemLink } from "./genesis";
 import {
     addSessionRepos,
     checkoutOf,
@@ -84,6 +84,8 @@ const PATH =
 const DECISION = /❓\s*DECISION\s+(\d+)/g;
 /** A pull request named by number: `#507`, not inside a word or a URL anchor. */
 const PR = /(?<![\w/#&])#(\d{1,6})\b/g;
+/** A work item id: `w_` and eight letters or digits (`newItemId` in src/utils/work/store/decide.ts). */
+const WORK_ITEM = /(?<![\w/.-])w_[a-z0-9]{8}(?![\w-])/g;
 /** What stays as written: a markdown link, a bare URL, an inline code span (tried as a path on its own). */
 const PROTECTED =
     /(\[[^\]\n]*\]\([^)\s]*\))|((?:https?|cursor|genesis-tools|genesis-md|file):\/\/[^\s)]+)|(`[^`\n]+`)/g;
@@ -772,7 +774,7 @@ async function isCommit(ctx: LinkContext, sha: string): Promise<boolean> {
 async function linkPlain(ctx: LinkContext, text: string, offset: number): Promise<string> {
     let out = "";
     let at = 0;
-    const hits: { start: number; end: number; kind: "path" | "sha" | "decision" | "pr"; token: string }[] = [];
+    const hits: { start: number; end: number; kind: "path" | "sha" | "decision" | "pr" | "work"; token: string }[] = [];
 
     for (const match of text.matchAll(DECISION)) {
         hits.push({
@@ -794,6 +796,15 @@ async function linkPlain(ctx: LinkContext, text: string, offset: number): Promis
 
     for (const match of [...text.matchAll(PR), ...text.matchAll(QUALIFIED_PR)]) {
         hits.push({ start: match.index ?? 0, end: (match.index ?? 0) + match[0].length, kind: "pr", token: match[0] });
+    }
+
+    for (const match of text.matchAll(WORK_ITEM)) {
+        hits.push({
+            start: match.index ?? 0,
+            end: (match.index ?? 0) + match[0].length,
+            kind: "work",
+            token: match[0],
+        });
     }
 
     for (const match of text.matchAll(COMMIT)) {
@@ -837,6 +848,12 @@ async function linkPlain(ctx: LinkContext, text: string, offset: number): Promis
                     url: pr.url,
                     certain: target.certain === true,
                 });
+            }
+        } else if (hit.kind === "work") {
+            const link = workItemLink(ctx.probe, hit.token);
+
+            if (link) {
+                replacement = `[${hit.token}](${link})`;
             }
         } else if (hit.kind === "decision") {
             const n = Number(/\d+/.exec(hit.token)?.[0]);
