@@ -31,9 +31,15 @@ export interface Pairing {
     note?: string;
     /** What this side last wrote outside for each fact, the base of the check before the next push. */
     sent?: SentFacts;
-    /** The connector's keys of the links it made outside; a link the item drops is deleted only when it is here. */
-    madeLinks?: string[];
+    /** The links the connector made outside, each with the id the outside gave it; only such a link is ever deleted. */
+    madeLinks?: MadeLink[];
     updatedTs: string;
+}
+
+/** A link a connector made outside: its own key of the link and the id the outside answered for it. */
+export interface MadeLink {
+    key: string;
+    id: string;
 }
 
 /** A fact's value as the connector writes it outside (its own words: the outside type, the cut title). */
@@ -70,6 +76,8 @@ export interface PushIntent {
     parentKey?: string | null;
     /** The item's own links to items this connector already made outside. */
     links?: { kind: LinkKind; remoteKey: string }[];
+    /** False when a link target has no outside key yet, so `links` lacks it: a link missing from it is not dropped. */
+    linksComplete?: boolean;
     /** Facts to write even when they changed outside (`sync --resolve <id> --take ours`). */
     force?: readonly SyncedFact[];
 }
@@ -82,8 +90,8 @@ export type PushResult =
           sent?: SentFacts;
           /** Facts left as they are because they changed outside since the last push. */
           changedOutside?: FactChangedOutside[];
-          /** The keys of the links this connector made and still owns; replaces the pairing's list when present. */
-          madeLinks?: string[];
+          /** The links this connector made and still owns; replaces the pairing's list when present. */
+          madeLinks?: MadeLink[];
       }
     | {
           ok: false;
@@ -91,7 +99,7 @@ export type PushResult =
           remoteKey?: string;
           sent?: SentFacts;
           changedOutside?: FactChangedOutside[];
-          madeLinks?: string[];
+          madeLinks?: MadeLink[];
       };
 
 /** One outside item as a connector reads it. */
