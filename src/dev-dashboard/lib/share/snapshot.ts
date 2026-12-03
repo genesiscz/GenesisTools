@@ -282,6 +282,8 @@ function noteOf(manifest: ShareSnapshotManifest): PublishedNote {
  * when its manifest changes, so a new upload shows at the next request.
  */
 const LISTING_TTL_MS = 10_000;
+/** Manifests a listing loads at once: a folder of thousands of snapshots never opens them all together. */
+const LISTING_BATCH = 16;
 
 export function snapshotShareSource(options: { dataDir: string; publicOrigin: string }): ShareSource {
     const { dataDir, publicOrigin } = options;
@@ -356,7 +358,12 @@ export function snapshotShareSource(options: { dataDir: string; publicOrigin: st
             }
 
             const names = await readdir(dataDir).catch(() => [] as string[]);
-            const manifests = await Promise.all(names.map((name) => load(name)));
+            const manifests: (ShareSnapshotManifest | null)[] = [];
+
+            for (let i = 0; i < names.length; i += LISTING_BATCH) {
+                manifests.push(...(await Promise.all(names.slice(i, i + LISTING_BATCH).map((name) => load(name)))));
+            }
+
             const notes = manifests.flatMap((manifest) => (manifest ? [noteOf(manifest)] : []));
             listing = { dirMtimeMs, at: Date.now(), notes };
             return notes;
