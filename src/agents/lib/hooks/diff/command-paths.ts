@@ -591,7 +591,9 @@ function repositoryTop(dir: string): string | null {
     const spelled = walkToGit(dir);
 
     if (!top) {
-        return spelled;
+        // A real path outside every checkout belongs to none, also when the link to it sits in one. The spelling
+        // answers only when the real path is unknown.
+        return real ? null : spelled;
     }
 
     return spelled && realOf(spelled) === top ? spelled : top;
