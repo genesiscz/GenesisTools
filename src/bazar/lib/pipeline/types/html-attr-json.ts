@@ -95,7 +95,8 @@ function tileElement(input: { body: string; tagAt: number; tagEnd: number; limit
         return body.slice(tagEnd, limit);
     }
 
-    if (VOID_ELEMENTS.has(name.toLowerCase()) || body[tagEnd - 2] === "/") {
+    // HTML ignores a trailing slash on an ordinary element (it may also end an unquoted value): only a void one is empty.
+    if (VOID_ELEMENTS.has(name.toLowerCase())) {
         return "";
     }
 
