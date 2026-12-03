@@ -786,6 +786,11 @@ describe("a command that edits a sibling repository", () => {
         const link = join(parent, "link-to-a");
         symlinkSync(join(other, "packages", "a"), link);
         expect(programDirs(`bun x.ts ${link}`, repo)).toEqual([realpathSync(other)]);
+        // A link inside a checkout that points outside every checkout belongs to none, not to the link's checkout.
+        const outward = join(other, "link-out");
+        symlinkSync(parent, outward);
+        expect(programDirs(`bun x.ts ${outward}`, repo)).toEqual([]);
+        rmSync(outward);
         expect(programDirs(`cd ${parent} && bun x.ts ${leaf}/packages`, repo)).toEqual([other]);
         expect(programDirs(`cp -R ${other}/packages/a /opt/none/copy`, repo)).toEqual([]);
         // A folder inside the repository the command already works in (an output folder) costs no second root.
