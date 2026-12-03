@@ -106,7 +106,7 @@ import {
     staleRetirements,
     withRetirementsUndone,
 } from "./lib/join-retirements";
-import { joinedTranscript } from "./lib/joined-source";
+import { joinedTranscript, mergedParticipants } from "./lib/joined-source";
 import { chunkLineTable, type LineTableRow, lineTable, lineTableTsv } from "./lib/line-table";
 import { localSpeechDuring, localSpeechLines } from "./lib/local-speech";
 import { askProjectAtEnd } from "./lib/meeting-end";
@@ -114,6 +114,7 @@ import { OpenedMeeting } from "./lib/opened-meeting";
 import { personInitials } from "./lib/person-initials";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./lib/platforms";
 import { teamsAttendanceFromJson } from "./lib/platforms/teams";
+import { partNamed } from "./lib/polish/render";
 import { answerQuestion, propagateAnswer, skipQuestion, splitQuestion } from "./lib/question-answers";
 import { selectQuestions } from "./lib/question-select";
 import { heardContext, openQuestions, type QuestionContext, questionFor, questionRank } from "./lib/questions";
@@ -9297,5 +9298,29 @@ describe("meetings join: one clock for two recordings", () => {
             // A record joined before firstLine keeps the addresses as they are until `join --repair` moves them.
             expect(read(false)).toMatchObject({ fromSec: 10, evidence: { transcriptLine: 4 } });
         });
+    });
+});
+
+describe("PR 890 review: the joined source's participants", () => {
+    test("two parts that spell one person differently give one participant with the stays of both", () => {
+        const merged = mergedParticipants([
+            [{ name: "Bob Example", from: ["a"], stays: [{ fromSec: 0, toSec: 10, source: "attendance" }] }],
+            [{ name: "bob example", from: ["b"], stays: [{ fromSec: 20, toSec: 30, source: "attendance" }] }],
+        ]);
+
+        expect(merged).toHaveLength(1);
+        expect(merged[0]?.stays?.map((stay) => stay.fromSec)).toEqual([0, 20]);
+    });
+
+    test("an authored part reference wins over a joined record id, and a shared joined id names no part", () => {
+        const first = { config: { record: "rec-a" }, record: { id: "rec-b" } };
+        const second = { config: { record: "rec-b" }, record: { id: "rec-b" } };
+        const third = { config: { record: "rec-c" }, record: { id: "joined" } };
+        const fourth = { config: { record: "rec-d" }, record: { id: "joined" } };
+
+        expect(partNamed([first, second], "rec-b")).toBe(second);
+        expect(partNamed([first, second], "rec-a")).toBe(first);
+        expect(partNamed([third, fourth], "joined")).toBeUndefined();
+        expect(partNamed([first, third], "joined")).toBe(third);
     });
 });
