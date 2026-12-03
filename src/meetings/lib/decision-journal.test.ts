@@ -90,6 +90,7 @@ import {
     relayedQuote,
     relayedRequestId,
     relayedRowId,
+    relayedTitle,
 } from "./relayed";
 import { reviewRow } from "./review-rows";
 import { MEETINGS_PROTOCOL, meetingsMethod } from "./service/api";
@@ -5013,6 +5014,41 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         expect(ask({ request: { ...request, id: "custom:x" } })).toThrow("not a relay confirmation");
         expect(ask({ request: { ...request, rows: [{ id: row, title: "i7", quote: "something else" }] } })).toThrow(
             "did not show the relayed decision"
+        );
+    });
+
+    test("PR 890 review: a relayed answer counts as shown only when its row shows the whole answer", async () => {
+        const fx = await fixture([speakerRange("i7", 90, { toSec: 96 })]);
+        const { entry } = await fx.journal.apply({
+            meeting: fx.meeting.id,
+            action: { kind: "confirm", items: ["i7"], speaker: "Bob Example" },
+            actor: relayer,
+        });
+        const confirmed = fx.journal.read(fx.meeting.id)[0]!;
+        const row = relayedRowId(fx.meeting.id, "i7", entry!.token);
+        const ask = (answer: string, shown: { title: string; detail?: string }) => () => {
+            const earlier = { ...confirmed, action: { kind: "answer" as const, question: "i7", answer } };
+            const request = { id: "relayed:x", rows: [{ id: row, ...shown }], status: "done", picked: [row] };
+            return relayedActor({
+                request,
+                meeting: fx.meeting.id,
+                items: ["i7"],
+                earlier,
+                action: adoptionAction(earlier, ["i7"]),
+            });
+        };
+
+        // A title at the length limit that leaves the answer out does not show it.
+        expect(ask("Bob Example", { title: "x".repeat(200) })).toThrow("did not show the relayed decision");
+        // A long label is cut, so the answer stays whole at the end of the title.
+        const cut = relayedTitle("x".repeat(300), "Bob Example");
+        expect(cut.length).toBeLessThanOrEqual(200);
+        expect(ask("Bob Example", { title: cut })()).toMatchObject({ kind: "request" });
+        // An answer longer than a title shows whole first in the detail line.
+        const long = "Bob Example ".repeat(20).trim();
+        expect(ask(long, { title: relayedTitle("Q1", long) })).toThrow("did not show the relayed decision");
+        expect(ask(long, { title: relayedTitle("Q1", long), detail: `Answer: ${long} · Weekly sync` })()).toMatchObject(
+            { kind: "request" }
         );
     });
 });

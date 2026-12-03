@@ -305,6 +305,26 @@ export function relayedClip(
  * What one row shows: the item and its decision, the user's words, where it is, and Play for the lines it is about
  * (`relayedClip`). Every row with a time has Play; for a meeting with no sound the window dims it and says why.
  */
+const ROW_TITLE_MAX = 200;
+
+/** A relay row's title: the label, then the decision. A long label is cut so the decision stays whole at the end. */
+export function relayedTitle(label: string, decision: string): string {
+    const whole = `${label} · ${decision}`;
+
+    if (whole.length <= ROW_TITLE_MAX) {
+        return whole;
+    }
+
+    const room = ROW_TITLE_MAX - " · ".length - decision.length - 1;
+    return room > 0 ? `${label.slice(0, room)}… · ${decision}` : whole.slice(0, ROW_TITLE_MAX);
+}
+
+/** Whether a row shows `answer` whole: at the end of its title, or, when the title cannot hold it, first in its detail. */
+function showsAnswer(row: Pick<RequestRow, "title" | "detail">, answer: string): boolean {
+    const line = `Answer: ${answer}`;
+    return row.title.endsWith(` · ${answer}`) || row.detail === line || Boolean(row.detail?.startsWith(`${line} · `));
+}
+
 function requestRow(row: RelayedRow, record: MeetingRecord, play?: RelayedPlay): RequestRow {
     const item = record.items.find((each) => each.id === row.item);
     const action = row.entry.action;
@@ -316,14 +336,19 @@ function requestRow(row: RelayedRow, record: MeetingRecord, play?: RelayedPlay):
               : (shownValue(item) ?? "confirmed");
     const span = item ? spanOf(item) : undefined;
     const quote = relayedQuote(row.entry);
+    const title = relayedTitle(row.label, decision);
+    // An answer too long for the title is shown whole first in the line under it.
+    const answerLine =
+        action.kind === "answer" && !title.endsWith(` · ${action.answer}`) ? `Answer: ${action.answer}` : undefined;
     const where = [
+        answerLine,
         record.title || record.id,
         span ? formatClock(span.fromSec) : undefined,
         `relayed by ${relayerText(row.relayer)}`,
     ];
     return {
         id: relayedRowId(row.meeting.id, row.item, row.entry.token),
-        title: `${row.label} · ${decision}`.slice(0, 200),
+        title,
         ...(quote ? { quote: quote.slice(0, 2000) } : {}),
         detail: where.filter(Boolean).join(" · ").slice(0, 500),
         ...(play
@@ -907,7 +932,7 @@ export function relayedActor(options: {
     const stored = new Map((request.rows ?? []).map((row) => [row.id, row]));
     const picked = new Set(request.picked ?? stored.keys());
     const quote = relayedQuote(earlier)?.slice(0, 2000);
-    const decided = earlier.action.kind === "answer" ? ` · ${earlier.action.answer}` : null;
+    const answer = earlier.action.kind === "answer" ? earlier.action.answer : null;
 
     for (const item of items) {
         const id = relayedRowId(meeting, item, earlier.token);
@@ -917,10 +942,8 @@ export function relayedActor(options: {
             throw new Error(`The user did not confirm ${item} in request ${request.id}.`);
         }
 
-        // The row the user ticked must show the relayed words and answer, as `requestRow` renders them.
-        const shownAnswer = decided === null || row.title.length >= 200 || row.title.endsWith(decided);
-
-        if (row.quote !== quote || !shownAnswer) {
+        // The row the user ticked must show the relayed words and the whole answer, as `requestRow` renders them.
+        if (row.quote !== quote || (answer !== null && !showsAnswer(row, answer))) {
             throw new Error(`Request ${request.id} did not show the relayed decision of ${item} to the user.`);
         }
     }
