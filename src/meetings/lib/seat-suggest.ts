@@ -464,9 +464,12 @@ function oneRowPerStretch(seats: MeetingSeats, personOf: (name: string) => Facts
         if (overlapping.length > 0) {
             // The row keeps its own name, unless an overlapping row of the person now shows it: then another of theirs.
             const shown = new Set(overlapping.map((other) => nameKey(other.shown)));
-            return shown.has(nameKey(span.name))
+            const chosen = shown.has(nameKey(span.name))
                 ? ([row.name, ...row.names].find((name) => !shown.has(nameKey(name))) ?? span.name)
                 : span.name;
+            // Held too, so a third overlapping row sees this name taken.
+            held.set(row.key, [...prior, { side, fromSec, toSec, shown: chosen }]);
+            return chosen;
         }
 
         const showing = nameKey(span.name) === nameKey(row.name) ? span.name : row.name;
