@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { EventEmitter } from "node:events";
 import { fakeDriver } from "./fake";
 import { isWatchDriverId, WATCH_DRIVER_IDS, WATCH_DRIVERS } from "./registry";
@@ -99,22 +99,31 @@ describe("the watchman driver's deadline", () => {
                 clients.push(this);
             }
 
+            readonly queued: ((error: Error | null, response?: unknown) => void)[] = [];
+
             command(args: unknown[], done: (error: Error | null, response?: unknown) => void): void {
                 if (args[0] === "watch-project") {
                     done(null, { watch: "/repo" });
                 } else if (args[0] === "clock" && args.length === 2) {
                     done(null, { clock: "c:1:2" });
+                } else {
+                    this.queued.push(done);
                 }
             }
 
             end(): void {
+                // fb-watchman's own end() cancels the queued commands at once and answers each with an error.
+                for (const done of this.queued.splice(0)) {
+                    done(new Error("The client was ended"));
+                }
+
                 this.emit("end");
             }
         }
 
-        mock.module("fb-watchman", () => ({ default: { Client: FakeClient }, Client: FakeClient }));
+        // The fake goes in through the driver's own seam: a module mock would stay for every later test of the process.
         const { watchmanDriver } = await import("./watchman");
-        const driver = watchmanDriver({ openMs: 50, graceMs: 10 });
+        const driver = watchmanDriver({ openMs: 50, graceMs: 10, client: () => new FakeClient() });
         const opened = await driver.open({ root: "/repo", gitDir: "/repo/.git" });
 
         if (!opened.ok) {
