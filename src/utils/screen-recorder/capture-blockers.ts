@@ -1,5 +1,6 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { classifyPid } from "@genesiscz/utils/process-identity";
 import { z } from "zod";
 import { type CaptureBlocker, CaptureError, type FrameSource, type UsedFrameSource } from "./types";
 
@@ -177,11 +178,11 @@ export async function quitCaptureBlockers(options: {
     apps: readonly CaptureBlocker[];
     pollMs?: number;
     deadlineMs?: number;
-    /** Whether the process still runs; production asks the kernel (signal 0). */
+    /** Whether the process still runs; production asks classifyPid, which reads another user's process as running. */
     isRunning?: (pid: number) => boolean;
 }): Promise<QuitOutcome> {
     const { run, apps } = options;
-    const isRunning = options.isRunning ?? processRuns;
+    const isRunning = options.isRunning ?? ((pid: number) => classifyPid(pid).status !== "dead");
     const asked: CaptureBlocker[] = [];
     const unasked: CaptureBlocker[] = [];
 
@@ -240,16 +241,6 @@ export async function quitCaptureBlockers(options: {
         gone: asked.filter((app) => !left.has(app.pid)),
         stayed: [...asked.filter((app) => left.has(app.pid)), ...unasked],
     };
-}
-
-/** Whether a process with this pid runs: signal 0 checks without sending anything; EPERM means it runs as another user. */
-function processRuns(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        return error instanceof Error && "code" in error && error.code === "EPERM";
-    }
 }
 
 /** Starts each app again in the background (`ax-tool launch-app`), 10 s each; answers the ones that did not start. */
