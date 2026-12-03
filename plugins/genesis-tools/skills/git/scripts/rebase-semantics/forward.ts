@@ -811,10 +811,36 @@ function trimmedLines(text: string | null): string[] {
 /** The lines of one side that R still holds appear in R in the same order: a moved line breaks it, a kept one does not. */
 export function keptInOrder(side: string | null, result: string | null): boolean {
     const r = trimmedLines(result);
+    const s = trimmedLines(side);
+
+    // A duplicate line R holds fewer times than the side (one of two closing braces) is matched by count: the side's
+    // kept lines are the ones R can hold, and they keep their order when all of them align with R in order.
+    if (s.length * r.length <= ORDER_CELL_LIMIT) {
+        const inR = new Map<string, number>();
+        const inSide = new Map<string, number>();
+
+        for (const line of r) {
+            inR.set(line, (inR.get(line) ?? 0) + 1);
+        }
+
+        for (const line of s) {
+            inSide.set(line, (inSide.get(line) ?? 0) + 1);
+        }
+
+        let kept = 0;
+
+        for (const [line, n] of inSide) {
+            kept += Math.min(n, inR.get(line) ?? 0);
+        }
+
+        return commonInOrder(s, r) === kept;
+    }
+
+    // A file too large for the table: every occurrence of a kept value must align (it may refuse a valid union).
     const inR = new Set(r);
     let at = 0;
 
-    for (const line of trimmedLines(side)) {
+    for (const line of s) {
         if (!inR.has(line)) {
             continue;
         }
@@ -831,6 +857,25 @@ export function keptInOrder(side: string | null, result: string | null): boolean
     }
 
     return true;
+}
+
+/** Cells of the order table keptInOrder may fill; a larger file uses the stricter check. */
+const ORDER_CELL_LIMIT = 25_000_000;
+
+/** The length of the longest common subsequence of two line lists, in two rows of memory. */
+function commonInOrder(a: readonly string[], b: readonly string[]): number {
+    let row = new Uint32Array(b.length + 1);
+    let next = new Uint32Array(b.length + 1);
+
+    for (const line of a) {
+        for (let j = 0; j < b.length; j++) {
+            next[j + 1] = line === b[j] ? row[j] + 1 : Math.max(row[j + 1], next[j]);
+        }
+
+        [row, next] = [next, row];
+    }
+
+    return row[b.length];
 }
 
 /**
