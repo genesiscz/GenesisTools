@@ -92,6 +92,7 @@ export class Analysis {
     readonly own = new Set<string>();
     readonly findings: Finding[] = [];
     readonly blind = { unparsed: [] as string[], unresolvedOnBothTrees: 0, nameOnly: 0 };
+    private readonly unparsedSeen = new Set<string>();
     readonly watch: string[] = [];
     private baseTouchMap: Map<string, CommitRef> | null = null;
     /** Keyed by blob and parser mode (`<sha>.<ext>`): the same bytes can parse differently as .ts and .tsx. */
@@ -169,8 +170,8 @@ export class Analysis {
         const list = this.unitCache.get(key) ?? null;
 
         // The cache is shared by every path with these bytes: each path that reads a failed parse is unparsed.
-        if (!list && !this.blind.unparsed.includes(path)) {
-            this.blind.unparsed.push(path);
+        if (!list) {
+            this.markUnparsed(path);
         }
 
         return list;
@@ -192,10 +193,7 @@ export class Analysis {
                 // A missing object is not an empty file: nothing to write or parse, the path is unparsed.
                 this.unitCache.set(key, null);
 
-                if (!this.blind.unparsed.includes(path)) {
-                    this.blind.unparsed.push(path);
-                }
-
+                this.markUnparsed(path);
                 continue;
             }
 
@@ -216,15 +214,23 @@ export class Analysis {
             const list = parsed.get(file) ?? null;
             this.unitCache.set(key, list);
 
-            if (!list && !this.blind.unparsed.includes(path)) {
-                this.blind.unparsed.push(path);
+            if (!list) {
+                this.markUnparsed(path);
             }
         }
 
         for (const [sha, path] of todo) {
-            if (!this.unitCache.get(unitKey(sha, path)) && !this.blind.unparsed.includes(path)) {
-                this.blind.unparsed.push(path);
+            if (!this.unitCache.get(unitKey(sha, path))) {
+                this.markUnparsed(path);
             }
+        }
+    }
+
+    /** Lists a path as unparsed once: the set answers the check, the list keeps the report order. */
+    private markUnparsed(path: string): void {
+        if (!this.unparsedSeen.has(path)) {
+            this.unparsedSeen.add(path);
+            this.blind.unparsed.push(path);
         }
     }
 

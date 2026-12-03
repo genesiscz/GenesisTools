@@ -1676,4 +1676,11 @@ describe("PR 821 review: two mock calls on one line", () => {
         expect(keptInOrder(side, side)).toBe(true);
         expect(keptInOrder(side, moved)).toBe(false);
     });
+
+    test("a duplicate line R keeps fewer times than the side does not break the side's order", () => {
+        const side = "function f() {\n  a();\n}\nfunction g() {\n  b();\n}\n";
+        const withoutG = "function f() {\n  a();\n}\n";
+
+        expect(keptInOrder(side, withoutG)).toBe(true);
+    });
 });

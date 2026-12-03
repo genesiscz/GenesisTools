@@ -1,10 +1,10 @@
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { adapterFor, type TreeView } from "./adapters";
 import { type Analysis, TABLE_CLASSES } from "./analyze";
 import { must, shaOf } from "./git";
 import type { Doc } from "./report";
 import { type DeviationRecord, loadRun, loadStore, type Store, stateDirs, updateStore, writeJson } from "./state";
+import { withTempIndex } from "./temp-index";
 
 function sameTriple(r: DeviationRecord, a: Analysis, path: string): boolean {
     return (
@@ -241,11 +241,8 @@ export function transfer(a: Analysis, plan: Doc, from: string[]): TransferResult
         }
     }
 
-    const index = join(a.dir, `transfer.${process.pid}.${Date.now()}.index`);
-    const env = { GIT_INDEX_FILE: index };
-    let tree: string;
-
-    try {
+    const tree = withTempIndex(a.dir, (index) => {
+        const env = { GIT_INDEX_FILE: index };
         must(a.cwd, ["read-tree", a.quad.M], { env });
 
         // A deletion first: a new file named like a directory the index still holds is refused without --replace.
@@ -262,10 +259,8 @@ export function transfer(a: Analysis, plan: Doc, from: string[]): TransferResult
             }
         }
 
-        tree = must(a.cwd, ["write-tree"], { env }).trim();
-    } finally {
-        rmSync(index, { force: true });
-    }
+        return must(a.cwd, ["write-tree"], { env }).trim();
+    });
     const result: TransferResult = {
         to: a.quad.layer,
         from,
