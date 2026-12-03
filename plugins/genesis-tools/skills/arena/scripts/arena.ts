@@ -589,9 +589,11 @@ export function readTranscript(
         const input = u.input_tokens ?? 0;
         const cacheRead = u.cache_read_input_tokens ?? 0;
         const nested = u.cache_creation;
-        const cacheWrite = nested
-            ? (nested.ephemeral_5m_input_tokens ?? 0) + (nested.ephemeral_1h_input_tokens ?? 0)
-            : (u.cache_creation_input_tokens ?? 0);
+        // The larger of the aggregate and the split: an empty or partial split never hides the aggregate's writes.
+        const cacheWrite = Math.max(
+            u.cache_creation_input_tokens ?? 0,
+            nested ? (nested.ephemeral_5m_input_tokens ?? 0) + (nested.ephemeral_1h_input_tokens ?? 0) : 0
+        );
         const id = message.id ?? `${row.timestamp}-${byId.size}`;
         byId.set(id, {
             t: Math.min(byId.get(id)?.t ?? t, t),

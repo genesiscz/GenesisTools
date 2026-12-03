@@ -67,7 +67,8 @@ export function claudeCacheWrites(usage: {
     }
 
     const oneHour = num(nested.ephemeral_1h_input_tokens);
-    const total = num(nested.ephemeral_5m_input_tokens) + oneHour;
+    // The larger of the aggregate and the split: an empty or partial split never hides the aggregate's writes.
+    const total = Math.max(num(usage.cache_creation_input_tokens), num(nested.ephemeral_5m_input_tokens) + oneHour);
     return { total, oneHour: Math.min(oneHour, total) };
 }
 
