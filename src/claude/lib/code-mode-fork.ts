@@ -227,16 +227,25 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
         return { kind: "planned", plan };
     }
 
-    atomicWriteFileSync(statePath, SafeJSON.stringify({ plan, complete: false }), { mode: 0o600 });
     // The session as it was copied: a Claude Code that opens it again and writes a turn makes the copy older than it.
-    const sizeAtCopy = statSync(sessionPath).size;
+    // A copy an earlier run made keeps the mark of the session it was made from, so a retry checks that one.
+    const atCopy = fileMark(sessionPath);
     // The copy comes first: when a later step fails, the conversation without Code Mode already exists.
     const reused = existsSync(plan.backupPath);
+    const copiedFrom = (reused && saved ? markOf(saved.copiedFrom) : undefined) ?? atCopy;
+    atomicWriteFileSync(statePath, SafeJSON.stringify({ plan, complete: false, copiedFrom }), { mode: 0o600 });
 
     if (reused && (await copySourceOf(plan.backupPath, backupId)) !== sessionId) {
         return {
             kind: "refused",
             reason: `${plan.backupPath} exists and is not a copy of session ${sessionId}; it was left as it is.`,
+        };
+    }
+
+    if (reused && !sameMark(copiedFrom, atCopy)) {
+        return {
+            kind: "refused",
+            reason: `Session ${sessionId} changed after ${plan.backupPath} was copied, so that copy is older than it. Remove that copy, then run again.`,
         };
     }
 
@@ -267,7 +276,7 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
         };
     }
 
-    if (statSync(sessionPath).size !== sizeAtCopy) {
+    if (!sameMark(fileMark(sessionPath), atCopy)) {
         return {
             kind: "refused",
             reason: `Session ${sessionId} changed while it was copied, so ${plan.backupPath} is older than it. Remove that copy, then run again.`,
@@ -284,6 +293,31 @@ async function forkClosedSession(options: CodeModeForkOptions, sessionPath: stri
 
     atomicWriteFileSync(statePath, SafeJSON.stringify({ plan, complete: true }), { mode: 0o600 });
     return { kind: "forked", plan, backup };
+}
+
+/** What says a file is still the one that was copied: its identity, its size and its last write. */
+interface FileMark {
+    ino: number;
+    size: number;
+    mtimeMs: number;
+}
+
+function fileMark(path: string): FileMark {
+    const stat = statSync(path);
+    return { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs };
+}
+
+function markOf(value: unknown): FileMark | undefined {
+    return isJsonObject(value) &&
+        typeof value.ino === "number" &&
+        typeof value.size === "number" &&
+        typeof value.mtimeMs === "number"
+        ? { ino: value.ino, size: value.size, mtimeMs: value.mtimeMs }
+        : undefined;
+}
+
+function sameMark(a: FileMark, b: FileMark): boolean {
+    return a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
 }
 
 const STOP_POLL_MS = 250;
