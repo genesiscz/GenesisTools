@@ -31,6 +31,8 @@ export interface Pairing {
     note?: string;
     /** What this side last wrote outside for each fact, the base of the check before the next push. */
     sent?: SentFacts;
+    /** The connector's keys of the links it made outside; a link the item drops is deleted only when it is here. */
+    madeLinks?: string[];
     updatedTs: string;
 }
 
@@ -80,8 +82,17 @@ export type PushResult =
           sent?: SentFacts;
           /** Facts left as they are because they changed outside since the last push. */
           changedOutside?: FactChangedOutside[];
+          /** The keys of the links this connector made and still owns; replaces the pairing's list when present. */
+          madeLinks?: string[];
       }
-    | { ok: false; error: string; remoteKey?: string; sent?: SentFacts; changedOutside?: FactChangedOutside[] };
+    | {
+          ok: false;
+          error: string;
+          remoteKey?: string;
+          sent?: SentFacts;
+          changedOutside?: FactChangedOutside[];
+          madeLinks?: string[];
+      };
 
 /** One outside item as a connector reads it. */
 export interface RemoteItem {

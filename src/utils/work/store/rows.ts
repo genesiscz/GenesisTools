@@ -298,7 +298,12 @@ export function selectPairings(
         )
         .all(...params)
         .map((row) => {
-            const origin = parse<{ facts: Pairing["origin"]; note?: string; sent?: Pairing["sent"] }>(row.origin);
+            const origin = parse<{
+                facts: Pairing["origin"];
+                note?: string;
+                sent?: Pairing["sent"];
+                madeLinks?: Pairing["madeLinks"];
+            }>(row.origin);
             return {
                 item: asItemId(row.item),
                 connector: row.connector,
@@ -309,6 +314,8 @@ export function selectPairings(
                 updatedTs: row.updated_ts,
                 ...(origin.note !== undefined ? { note: origin.note } : {}),
                 ...(origin.sent !== undefined ? { sent: origin.sent } : {}),
+                // A row written before the field holds no links: none of them is deleted by a later push.
+                ...(origin.madeLinks !== undefined ? { madeLinks: origin.madeLinks } : {}),
             };
         });
 }

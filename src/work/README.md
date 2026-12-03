@@ -117,8 +117,8 @@ A project's `rules.connectors.<id>` section turns a connector on (`enabled`), gi
 outside (`createTypes`; empty makes nothing, and `sync` says so) and who may push each type (`push`). `scope` limits
 which new items it makes: the tasks of a handoff only with `scope.handoffTasks: true`, and, when `scope.under` or
 `scope.tags` is set, only items under one of the listed ids or carrying one of the listed tags. A paired item always
-syncs. The tracker connector sends an item's parent as the outside task's parent, its links as task links, and cuts a
-title over `settings.titleLimit` (500) with the full title at the top of the body.
+syncs. The tracker connector sends an item's parent as the outside task's parent, its links as task links (a link the item
+drops is deleted outside when the connector made it; a link made by hand there stays), and cuts a title over `settings.titleLimit` (500) with the full title at the top of the body.
 
 - **Types.** `settings.types` maps a local type to the tracker's type (defaults: feature story, incident bug, test
   qa, check qa, risk watch, epic, bug, task and todo as they are, the rest task). When the two differ, the task gets

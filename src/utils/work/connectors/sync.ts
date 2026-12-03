@@ -658,6 +658,7 @@ async function pushWave({
                     ...base,
                     remoteKey: result.remoteKey,
                     ...(sent !== undefined ? { sent } : {}),
+                    ...(result.madeLinks !== undefined ? { madeLinks: result.madeLinks } : {}),
                     state: local.length > 0 || outside.length > 0 ? "drift" : "in-sync",
                     note: noteOf({ remote: outside.map(({ fact }) => fact), local }),
                 });
@@ -677,6 +678,7 @@ async function pushWave({
                     ...base,
                     remoteKey: result.remoteKey ?? base.remoteKey,
                     ...(result.sent !== undefined ? { sent: { ...base.sent, ...result.sent } } : {}),
+                    ...(result.madeLinks !== undefined ? { madeLinks: result.madeLinks } : {}),
                     state: "failed",
                     note: noteOf({
                         reason: result.error,

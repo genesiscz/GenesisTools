@@ -26,6 +26,7 @@ import {
     factsOfPatch,
     hasLink,
     isUntouchedRender,
+    linkKeyOf,
     linksOf,
     localTypeOf,
     outsideFacts,
@@ -33,7 +34,9 @@ import {
     pacedCall,
     patchOf,
     rateLimitPause,
+    syncLinks,
     trackerFacts,
+    trackerSettings,
     typeLabels,
 } from "./connectors/tracker";
 
@@ -592,5 +595,30 @@ describe("the tracker connector", () => {
         expect(hasLink(links, { rel: "relates", target: "3540" })).toBe(true);
         expect(hasLink(links, { rel: "blocks", target: "3541" })).toBe(false);
         expect(hasLink(links, { rel: "relates", target: "3541" })).toBe(false);
+    });
+
+    test("the links follow the item: a missing one is made, a dropped one this side made is deleted, a hand-made one stays", async () => {
+        const calls: { tool: string; args?: Record<string, unknown> }[] = [];
+        const call = async (_server: string, tool: string, args?: Record<string, unknown>) => {
+            calls.push({ tool, args });
+            return { content: [{ type: "text", text: '{"id":90}' }] };
+        };
+        const made = new Set([linkKeyOf({ rel: "blocks", target: "41" })]);
+        await syncLinks(call, trackerSettings.parse({ server: "tracker", project: "demo" }), {
+            key: "40",
+            links: [{ kind: "related", remoteKey: "42" }],
+            made,
+            existing: linksOf({
+                links: [
+                    { direction: "out", id: 7, rel: "blocks", task: { id: 41 } },
+                    { direction: "out", id: 8, rel: "duplicates", task: { id: 43 } },
+                ],
+            }),
+        });
+        expect(calls.map(({ tool, args }) => [tool, args?.kind, args?.id])).toEqual([
+            ["create", "task_link", 40],
+            ["delete", "task_link", 7],
+        ]);
+        expect([...made]).toEqual([linkKeyOf({ rel: "relates", target: "42" })]);
     });
 });
