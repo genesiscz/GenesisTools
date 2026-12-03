@@ -102,6 +102,30 @@ describe("stopJenkinsBuild", () => {
         expect(result).toMatchObject({ state: "stopped", httpStatus: 302 });
     });
 
+    test("a redirect to a job named like a sign-in page is the stop acknowledgement", async () => {
+        const { client } = fakeClient({
+            reads: [{ data: RUNNING }, { data: ABORTED }],
+            post: { status: 302, location: "https://jenkins.example/job/login/" },
+        });
+
+        expect(await stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST)).toMatchObject({
+            state: "stopped",
+        });
+    });
+
+    test("a refused stop names no part of the sign-in redirect", async () => {
+        const { client } = fakeClient({
+            reads: [{ data: RUNNING }],
+            post: { status: 302, location: "https://jenkins.example/login?from=%2Fjob%2F41&state=s3cr3t" },
+        });
+        const error = await stopJenkinsBuild(client, { jobPath: JOB, buildNumber: "41" }, FAST).catch(
+            (caught: unknown) => caught
+        );
+
+        expect(String(error)).toContain("sign-in");
+        expect(String(error)).not.toContain("s3cr3t");
+    });
+
     test("an unknown build throws before any stop is sent", async () => {
         const { client, calls } = fakeClient({ reads: [{ status: 404 }] });
 

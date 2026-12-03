@@ -33,21 +33,8 @@ interface BuildInfo {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** A redirect to Jenkins' sign-in page (`/login?from=...` or the security realm's own login), not the page a stop sends you back to. */
-function isSignInRedirect(location: string): boolean {
-    try {
-        const url = new URL(location, "http://jenkins.invalid");
-
-        return (
-            /\/securityRealm\/commenceLogin\/?$/.test(url.pathname) ||
-            (/\/login\/?$/.test(url.pathname) && url.searchParams.has("from"))
-        );
-    } catch {
-        return false;
-    }
-}
-
-const SIGN_IN_PATH = /\/(login|securityRealm|oauth2?)(\/|$)/i;
+/** Jenkins' sign-in paths (`/login`, the security realm, an OAuth step). A job or a view of that name is not one. */
+const SIGN_IN_PATH = /(?<!\/(?:job|view))\/(login|securityRealm|oauth2?)(\/|$)/i;
 
 /** A stop answered with a redirect to a sign-in page was not accepted (the redirect is not followed). */
 function redirectsToSignIn(location: unknown): boolean {
@@ -58,7 +45,8 @@ function redirectsToSignIn(location: unknown): boolean {
     try {
         return SIGN_IN_PATH.test(new URL(location, "http://jenkins.invalid/").pathname);
     } catch (error) {
-        logger.debug({ error, location }, "jenkins: the Location of a stop answer is not a URL");
+        // The header is not logged: a sign-in redirect can carry a state or a return address.
+        logger.debug({ error }, "jenkins: the Location of a stop answer is not a URL");
         return false;
     }
 }
@@ -115,15 +103,7 @@ export async function stopJenkinsBuild(
         throw new Error(`Jenkins refused to stop the build (HTTP ${res.status}): ${jobPath}/${buildNumber}`);
     }
 
-    const location = typeof res.headers?.location === "string" ? res.headers.location : "";
-
-    if (res.status >= 300 && isSignInRedirect(location)) {
-        throw new Error(
-            `Jenkins redirected the stop to its sign-in page (HTTP ${res.status} -> ${location}): ${jobPath}/${buildNumber}`
-        );
-    }
-
-    if (res.status >= 300 && redirectsToSignIn(res.headers.location)) {
+    if (res.status >= 300 && redirectsToSignIn(res.headers?.location)) {
         throw new Error(`Jenkins sent the stop to a sign-in page (HTTP ${res.status}): ${jobPath}/${buildNumber}`);
     }
 
