@@ -178,6 +178,7 @@ function applyPaired(db: Database, change: NewChange): void {
                 facts: pairing.origin,
                 ...(pairing.note !== undefined ? { note: pairing.note } : {}),
                 ...(pairing.sent !== undefined ? { sent: pairing.sent } : {}),
+                ...(pairing.madeLinks !== undefined ? { madeLinks: pairing.madeLinks } : {}),
             }),
             pairing.state,
             change.ts,

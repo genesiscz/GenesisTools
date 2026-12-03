@@ -1,8 +1,8 @@
 /**
  * The tracker connector: an outside task per item, reached through the tracker's MCP server (the generic doors
- * `create`, `get`, `update` and `label_task`, for tasks and task links). The server name, the project and the
+ * `create`, `get`, `update`, `delete` and `label_task`, for tasks and task links). The server name, the project and the
  * workspace come from the connector's settings, so no tracker is named in code. A parent becomes the outside task's
- * parent; a link becomes a task link.
+ * parent; a link becomes a task link, and a link the item drops is deleted outside when this connector made it.
  */
 // lint-rules-ignore: the MCP kit lives in the scripts tool; a connector is tool code that calls an MCP server
 import { createHash } from "node:crypto";
@@ -419,6 +419,7 @@ const RELATION_OF: Record<LinkKind, { rel: string; label?: string }> = {
 };
 
 interface OutsideLink {
+    id?: number | string;
     rel: string;
     label?: string;
     direction?: string;
@@ -445,6 +446,7 @@ export function linksOf(reply: Record<string, unknown>): OutsideLink[] {
             {
                 rel: row.rel,
                 target: String(to),
+                ...(typeof row.id === "number" || typeof row.id === "string" ? { id: row.id } : {}),
                 ...(typeof row.label === "string" ? { label: row.label } : {}),
                 ...(typeof row.direction === "string" ? { direction: row.direction } : {}),
             },
@@ -464,6 +466,86 @@ export function hasLink(
             (wanted.rel === "relates" || link.direction === undefined || link.direction === "out") &&
             (wanted.label === undefined || link.label === wanted.label)
     );
+}
+
+/** The connector's own name of a link it made: the relation, its label and the target task. */
+export function linkKeyOf(link: { rel: string; label?: string; target: string }): string {
+    return `${link.rel}|${link.label ?? ""}|${link.target}`;
+}
+
+/**
+ * Makes the task's links follow the item's: it creates each link the item has and the task lacks, and deletes each
+ * link this connector made that the item no longer has. A link made by hand outside is never deleted. `made` holds
+ * the keys of the links this connector made; it changes in place, so a failure part way keeps what was done.
+ */
+export async function syncLinks(
+    call: Kit["call"],
+    settings: TrackerSettings,
+    input: {
+        key: string;
+        links: readonly { kind: LinkKind; remoteKey: string }[];
+        made: Set<string>;
+        existing: OutsideLink[];
+    }
+): Promise<void> {
+    const { key, made, existing } = input;
+    const wanted = new Map<string, { rel: string; label?: string; target: string }>();
+
+    for (const link of input.links) {
+        if (link.remoteKey !== key) {
+            const relation = { ...RELATION_OF[link.kind], target: link.remoteKey };
+            wanted.set(linkKeyOf(relation), relation);
+        }
+    }
+
+    for (const [linkKey, relation] of wanted) {
+        if (hasLink(existing, relation)) {
+            continue;
+        }
+
+        const reply = answer(
+            await call(
+                settings.server,
+                "create",
+                scoped(settings, {
+                    kind: "task_link",
+                    id: taskId(key),
+                    toTaskId: taskId(relation.target),
+                    rel: relation.rel,
+                    ...(relation.label !== undefined ? { label: relation.label } : {}),
+                })
+            ),
+            "create task_link"
+        );
+        const id = idOf(reply);
+        existing.push({ ...relation, direction: "out", ...(id !== null ? { id } : {}) });
+        made.add(linkKey);
+    }
+
+    for (const linkKey of [...made]) {
+        if (wanted.has(linkKey)) {
+            continue;
+        }
+
+        const outside = existing.find((link) => link.direction !== "in" && linkKeyOf(link) === linkKey);
+
+        if (outside !== undefined) {
+            if (outside.id === undefined) {
+                throw new Error(`delete task_link: the link ${linkKey} carries no link id`);
+            }
+
+            answer(
+                await call(
+                    settings.server,
+                    "delete",
+                    scoped(settings, { kind: "task_link", id: taskId(String(outside.id)) })
+                ),
+                "delete task_link"
+            );
+        }
+
+        made.delete(linkKey);
+    }
 }
 
 export const trackerConnector: Connector<unknown> = {
@@ -498,6 +580,10 @@ export const trackerConnector: Connector<unknown> = {
                     let sent: SentFacts = {};
                     let typeAccepted = false;
                     let changedOutside: FactChangedOutside[] = [];
+                    // The links this connector made on an item born here; the remote-born item's links stay outside.
+                    const ownsLinks =
+                        intent.links !== undefined && (intent.pairing === null || intent.pairing.born === "local");
+                    const made = new Set(intent.pairing?.madeLinks ?? []);
 
                     // A long wave renews the sync's lease as it goes; without it the pass would drop every answer.
                     if (ctx.keepAlive?.() === false) {
@@ -602,32 +688,13 @@ export const trackerConnector: Connector<unknown> = {
                             }
                         }
 
-                        if (bornHere && intent.links !== undefined && intent.links.length > 0) {
-                            const existing = linksOf(await outsideTask());
-
-                            for (const link of intent.links) {
-                                const wanted = { ...RELATION_OF[link.kind], target: link.remoteKey };
-
-                                if (link.remoteKey === key || hasLink(existing, wanted)) {
-                                    continue;
-                                }
-
-                                answer(
-                                    await call(
-                                        settings.server,
-                                        "create",
-                                        scoped(settings, {
-                                            kind: "task_link",
-                                            id: taskId(key),
-                                            toTaskId: taskId(link.remoteKey),
-                                            rel: wanted.rel,
-                                            ...(wanted.label !== undefined ? { label: wanted.label } : {}),
-                                        })
-                                    ),
-                                    "create task_link"
-                                );
-                                existing.push({ ...wanted, direction: "out" });
-                            }
+                        if (ownsLinks && intent.links !== undefined && (intent.links.length > 0 || made.size > 0)) {
+                            await syncLinks(call, settings, {
+                                key,
+                                links: intent.links,
+                                made,
+                                existing: linksOf(await outsideTask()),
+                            });
                         }
 
                         results.push({
@@ -635,6 +702,7 @@ export const trackerConnector: Connector<unknown> = {
                             remoteKey: key,
                             sent,
                             ...(changedOutside.length > 0 ? { changedOutside } : {}),
+                            ...(ownsLinks ? { madeLinks: [...made] } : {}),
                         });
                     } catch (error) {
                         results.push({
@@ -643,6 +711,7 @@ export const trackerConnector: Connector<unknown> = {
                             ...(key !== "" ? { remoteKey: key } : {}),
                             sent,
                             changedOutside,
+                            ...(ownsLinks ? { madeLinks: [...made] } : {}),
                         });
                     }
                 }
