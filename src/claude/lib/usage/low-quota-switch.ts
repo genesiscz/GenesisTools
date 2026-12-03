@@ -92,31 +92,44 @@ const CLAUDE_FLAGS_ONE_VALUE = new Set([
 
 /**
  * `args` without the prompt operand, so a relaunch that resumes the session does not send the first instruction again.
- * The operand is dropped only when it is surely one: the last argument, after `--` alone, after a flag that takes no
- * value or after one flag and its single value. After a flag this table does not know, it stays, as before.
+ * It walks the arguments with the flag arities this table knows, so the operand is found before options as well as
+ * after them. Only a word that is surely the operand goes: the first word that no flag takes, or the one word after
+ * `--`. A word after a flag this table does not know may be that flag's value, so it stays, as before.
  */
 export function withoutPromptOperand(args: readonly string[]): string[] {
-    const dash = args.indexOf("--");
+    const kept: string[] = [];
+    let dropped = false;
+    let unknownFlag = false;
 
-    if (dash >= 0) {
-        return dash === args.length - 2 ? args.slice(0, dash) : [...args];
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i]!;
+
+        if (arg === "--") {
+            return !dropped && i === args.length - 2 ? kept : [...kept, ...args.slice(i)];
+        }
+
+        if (arg.startsWith("-")) {
+            kept.push(arg);
+            unknownFlag = false;
+
+            if (CLAUDE_FLAGS_ONE_VALUE.has(arg) && i + 1 < args.length) {
+                kept.push(args[++i]!);
+            } else if (!arg.includes("=") && !CLAUDE_FLAGS_ALONE.has(arg) && !CLAUDE_FLAGS_ONE_VALUE.has(arg)) {
+                unknownFlag = true;
+            }
+
+            continue;
+        }
+
+        if (dropped || unknownFlag) {
+            kept.push(arg);
+            continue;
+        }
+
+        dropped = true;
     }
 
-    const last = args.at(-1);
-
-    if (last === undefined || last.startsWith("-")) {
-        return [...args];
-    }
-
-    const before = args.at(-2);
-    const beforeThat = args.at(-3);
-    const operand =
-        before === undefined ||
-        (before.startsWith("-") && before.includes("=")) ||
-        CLAUDE_FLAGS_ALONE.has(before) ||
-        (!before.startsWith("-") && beforeThat !== undefined && CLAUDE_FLAGS_ONE_VALUE.has(beforeThat));
-
-    return operand ? args.slice(0, -1) : [...args];
+    return kept;
 }
 
 /** `args` without the flags that name a session, so a relaunch can name the session itself. */
