@@ -891,9 +891,12 @@ export async function renameVoiceOwner(
     }
 
     // A retry of an applied re-key: its samples left `from`, so the receipt answers, not a new action from no ids.
-    const done = options.token
-        ? view.library.receipts.find((receipt) => receipt.kind === "correct" && receipt.token === options.token)
-        : undefined;
+    // While `from` still holds samples, the token's receipt is another request (a few samples moved): the rename runs
+    // with the token, and the correction refuses a token that names another request.
+    const done =
+        options.token && ids.length === 0
+            ? view.library.receipts.find((receipt) => receipt.kind === "correct" && receipt.token === options.token)
+            : undefined;
 
     if (done?.kind === "correct") {
         const same =
