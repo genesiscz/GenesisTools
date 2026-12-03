@@ -264,7 +264,10 @@ async function loadPart(
                         { error, meeting: record.id, path: pendingSound },
                         "join: the source's sound could not be probed before it is kept"
                     );
-                    return 0;
+                    // The real run refuses the same sound once it is kept, so the plan refuses before anything is kept.
+                    throw new Error(
+                        `${record.id}: the source's sound ${pendingSound} cannot be read, so where it ends is unknown and the join cannot tell whether the recordings overlap.`
+                    );
                 }
             )
           : 0;
