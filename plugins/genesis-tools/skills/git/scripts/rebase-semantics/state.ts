@@ -148,11 +148,31 @@ function unlinkIfThere(path: string): void {
  * Removes `lock` only when it is still the file that was judged stale. Reclaimers take `<lock>.reclaim` one at a time,
  * so a waiter that saw the old file cannot delete the fresh lock another waiter created after the first one cleared it.
  */
-function reclaimStale(lock: string, ino: number): void {
+function reclaimStale(lock: string, ino: number): boolean {
     const guard = `${lock}.reclaim`;
 
+    if (!takeGuard(guard)) {
+        return false;
+    }
+
+    try {
+        const again = statSync(lock, { throwIfNoEntry: false });
+
+        if (again && again.ino === ino && Date.now() - again.mtimeMs > LOCK_STALE_MS) {
+            unlinkIfThere(lock);
+        }
+    } finally {
+        unlinkIfThere(guard);
+    }
+
+    return true;
+}
+
+/** Takes `guard`, a file only one process can create; false while another holds it (a stale one goes for the next try). */
+function takeGuard(guard: string): boolean {
     try {
         closeSync(openSync(guard, "wx"));
+        return true;
     } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
             throw err;
@@ -164,13 +184,28 @@ function reclaimStale(lock: string, ino: number): void {
             unlinkIfThere(guard);
         }
 
-        return;
+        return false;
+    }
+}
+
+/**
+ * Removes `lock` when it still holds `token`. The check and the removal run under the reclaim guard, so no reclaimer
+ * can replace the file between them. A guard that stays taken past the wait leaves the lock to go stale.
+ */
+function releaseLock(lock: string, token: string): void {
+    const guard = `${lock}.reclaim`;
+    const deadline = Date.now() + LOCK_WAIT_MS;
+
+    while (!takeGuard(guard)) {
+        if (Date.now() > deadline) {
+            return;
+        }
+
+        Atomics.wait(pause, 0, 0, 5);
     }
 
     try {
-        const again = statSync(lock, { throwIfNoEntry: false });
-
-        if (again && again.ino === ino && Date.now() - again.mtimeMs > LOCK_STALE_MS) {
+        if (ownsLock(lock, token)) {
             unlinkIfThere(lock);
         }
     } finally {
@@ -202,8 +237,8 @@ function withLock<T>(path: string, fn: () => T): T {
 
         const held = statSync(lock, { throwIfNoEntry: false });
 
-        if (held && Date.now() - held.mtimeMs > LOCK_STALE_MS) {
-            reclaimStale(lock, held.ino);
+        // A reclaim another waiter holds goes through the pause and the deadline below, never a tight retry.
+        if (held && Date.now() - held.mtimeMs > LOCK_STALE_MS && reclaimStale(lock, held.ino)) {
             continue;
         }
 
@@ -217,9 +252,7 @@ function withLock<T>(path: string, fn: () => T): T {
     try {
         return fn();
     } finally {
-        if (ownsLock(lock, token)) {
-            unlinkIfThere(lock);
-        }
+        releaseLock(lock, token);
     }
 }
 
