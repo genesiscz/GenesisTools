@@ -99,19 +99,19 @@ export function watchmanDriver(bounds: { openMs?: number; graceMs?: number } = {
                 }
 
                 settled = true;
-                clearTimeout(timer);
                 signal?.removeEventListener("abort", onAbort);
                 settle();
             };
+            // An abort answers the caller at once. The deadline stays: the command is still with the daemon, and a
+            // daemon that never answers it must still lose the client.
             const onAbort = () => finish(() => reject(new Error("aborted")));
             const timer = setTimeout(() => {
-                finish(() => {
-                    dropClient(current);
-                    reject(new CommandTimeout(`watchman gave no answer in ${timeoutMs} ms`));
-                });
+                dropClient(current);
+                finish(() => reject(new CommandTimeout(`watchman gave no answer in ${timeoutMs} ms`)));
             }, timeoutMs);
             signal?.addEventListener("abort", onAbort, { once: true });
             issue(current, (error, response) => {
+                clearTimeout(timer);
                 finish(() => (error ? reject(error) : resolve(response)));
             });
         });
