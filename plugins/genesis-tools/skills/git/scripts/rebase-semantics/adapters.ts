@@ -325,17 +325,52 @@ export function quotedSpecs(line: string): string[] {
     return [...line.matchAll(/(['"`])([^'"`\s]+)\1/g)].map((m) => m[2]!);
 }
 
-function parseJsonc(text: string): unknown {
-    const plain = stripComments(text);
+/** `text` without each comma that only a closing `}` or `]` follows; a comma inside a string stays. */
+export function withoutTrailingCommas(text: string): string {
+    let out = "";
+    let inString = false;
 
-    // Strict first: the trailing-comma cleanup would also rewrite a string such as "a,}".
-    for (const candidate of [plain, plain.replace(/,(\s*[}\]])/g, "$1")]) {
-        try {
-            return JSON.parse(candidate);
-        } catch {}
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i]!;
+
+        if (inString) {
+            out += c;
+
+            if (c === "\\") {
+                out += text[i + 1] ?? "";
+                i++;
+            } else if (c === '"') {
+                inString = false;
+            }
+
+            continue;
+        }
+
+        if (c === ",") {
+            let next = i + 1;
+
+            while (next < text.length && /\s/.test(text[next]!)) {
+                next++;
+            }
+
+            if (text[next] === "}" || text[next] === "]") {
+                continue;
+            }
+        }
+
+        inString = c === '"';
+        out += c;
     }
 
-    return null;
+    return out;
+}
+
+function parseJsonc(text: string): unknown {
+    try {
+        return JSON.parse(withoutTrailingCommas(stripComments(text)));
+    } catch {
+        return null;
+    }
 }
 
 interface PathRule {

@@ -1,3 +1,4 @@
+import { dlopen, FFIType } from "bun:ffi";
 import { createHash, randomUUID } from "node:crypto";
 import {
     closeSync,
@@ -149,9 +150,9 @@ function unlinkIfThere(path: string): void {
  * so a waiter that saw the old file cannot delete the fresh lock another waiter created after the first one cleared it.
  */
 function reclaimStale(lock: string, ino: number): boolean {
-    const guard = `${lock}.reclaim`;
+    const held = takeGuard(`${lock}.reclaim`);
 
-    if (!takeGuard(guard)) {
+    if (!held) {
         return false;
     }
 
@@ -162,17 +163,57 @@ function reclaimStale(lock: string, ino: number): boolean {
             unlinkIfThere(lock);
         }
     } finally {
-        unlinkIfThere(guard);
+        releaseGuard(held);
     }
 
     return true;
 }
 
-/** Takes `guard`, a file only one process can create; false while another holds it (a stale one goes for the next try). */
-function takeGuard(guard: string): boolean {
+/**
+ * `flock(2)`, which holds the reclaim guard: the kernel drops the lock when its holder exits, so a guard is never
+ * reclaimed by its path. Reclaiming by path let a waiter that saw an old guard remove the fresh one of a third
+ * process. Null where libc cannot be opened (Windows); the guard is then a file only one process can create.
+ */
+const flock = (() => {
+    const libc =
+        process.platform === "darwin"
+            ? "/usr/lib/libSystem.B.dylib"
+            : process.platform === "linux"
+              ? "libc.so.6"
+              : null;
+
+    if (!libc) {
+        return null;
+    }
+
+    try {
+        return dlopen(libc, { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } }).symbols.flock;
+    } catch {
+        return null;
+    }
+})();
+const LOCK_EX = 2;
+const LOCK_NB = 4;
+
+/** A reclaim guard this process holds: the open file whose flock it holds, or the file it created without flock. */
+export type Guard = { fd: number } | { path: string };
+
+/** Takes `guard`; null while another process holds it. The file stays on disk: removing it would break the flock. */
+export function takeGuard(guard: string): Guard | null {
+    if (flock) {
+        const fd = openSync(guard, "a");
+
+        if (flock(fd, LOCK_EX | LOCK_NB) === 0) {
+            return { fd };
+        }
+
+        closeSync(fd);
+        return null;
+    }
+
     try {
         closeSync(openSync(guard, "wx"));
-        return true;
+        return { path: guard };
     } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
             throw err;
@@ -184,7 +225,16 @@ function takeGuard(guard: string): boolean {
             unlinkIfThere(guard);
         }
 
-        return false;
+        return null;
+    }
+}
+
+/** Gives `held` back: closing the file drops its flock; the file made without flock is removed. */
+export function releaseGuard(held: Guard): void {
+    if ("fd" in held) {
+        closeSync(held.fd);
+    } else {
+        unlinkIfThere(held.path);
     }
 }
 
@@ -195,13 +245,15 @@ function takeGuard(guard: string): boolean {
 function releaseLock(lock: string, token: string): void {
     const guard = `${lock}.reclaim`;
     const deadline = Date.now() + LOCK_WAIT_MS;
+    let held = takeGuard(guard);
 
-    while (!takeGuard(guard)) {
+    while (!held) {
         if (Date.now() > deadline) {
             return;
         }
 
         Atomics.wait(pause, 0, 0, 5);
+        held = takeGuard(guard);
     }
 
     try {
@@ -209,7 +261,7 @@ function releaseLock(lock: string, token: string): void {
             unlinkIfThere(lock);
         }
     } finally {
-        unlinkIfThere(guard);
+        releaseGuard(held);
     }
 }
 
