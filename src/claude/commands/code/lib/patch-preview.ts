@@ -10,8 +10,20 @@ const MAX_CONTEXT_BYTES = 24_000;
 /** A span larger than this is never formatted for a preview: a whole bundle would cost seconds and hundreds of MB twice. */
 export const MAX_FORMAT_BYTES = 512_000;
 
+/** The last bundle parsed: a preview renders every edit of one bundle, and each would parse the whole bundle again. */
+let lastParse: { source: string; parsed: ReturnType<typeof parseSync> } | undefined;
+
+/** `source` parsed once for all the edits a preview renders: the same text answers the parse it already has. */
+export function parsedBundle(source: string): ReturnType<typeof parseSync> {
+    if (lastParse?.source !== source) {
+        lastParse = { source, parsed: parseSync("bundle.mjs", source) };
+    }
+
+    return lastParse.parsed;
+}
+
 function enclosingCode(source: string, edit: Span): Span | undefined {
-    const parsed = parseSync("bundle.mjs", source);
+    const parsed = parsedBundle(source);
 
     if (parsed.errors.length) {
         return undefined;
