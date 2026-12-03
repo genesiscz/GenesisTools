@@ -4135,6 +4135,16 @@ describe("P3 voice library CLI", () => {
             expect(again).toMatchObject({ status: "applied", mechanism: "rekey", ids: first.ids });
             expect(stored().samples.filter((s) => s.owner.name === "Wren Retry")).toHaveLength(3);
             await correction("undo", "rename-retry");
+            // A token whose receipt moved only one sample is never replayed as the rename of every sample.
+            const moved = await voicesModule.editVoice({
+                ...retry,
+                action: { kind: "move", id: ids[0]!, to: { name: "Wren Retry" }, token: "subset-retry" },
+            });
+            expect(moved.status).toBe("applied");
+            const subset = await voicesModule.renameVoiceOwner({ ...retry, token: "subset-retry" });
+            expect(subset.status).toBe("refused");
+            expect(stored().samples.filter((s) => s.owner.name === person)).toHaveLength(2);
+            await correction("undo", "subset-retry");
             await expect(cli("rename", "Nobody Example", "--to", "Ghost Example")).rejects.toThrow(
                 "has no voice samples to rename"
             );
