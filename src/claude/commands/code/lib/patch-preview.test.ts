@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import * as childProcess from "node:child_process";
 import { definePatch } from "../../../lib/patches/define-patch";
-import { MAX_FORMAT_BYTES, renderPatchPreview, renderRecoveryPreview } from "./patch-preview";
+import { MAX_FORMAT_BYTES, parsedBundle, renderPatchPreview, renderRecoveryPreview } from "./patch-preview";
 
 const patch = definePatch({
     id: "preview-test",
@@ -77,4 +77,11 @@ test("recovery preview compares installed code with the rebuilt selection", () =
     expect(preview).toContain('-    if (!ready()) return "admin_unread";');
     expect(preview).toContain('+    if (!ready() || true) return "admin_unread";');
     expect(preview).toContain("return 0;");
+});
+
+test("PR 890 review: the edits of one bundle share one parse of it", () => {
+    const source = "function f(){return 1}".repeat(50);
+
+    expect(parsedBundle(source)).toBe(parsedBundle(source));
+    expect(parsedBundle(`${source};`)).not.toBe(parsedBundle(source));
 });
