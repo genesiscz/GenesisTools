@@ -8,6 +8,8 @@ export interface ParsedFeedItem {
 }
 
 const MAX_ITEMS = 50;
+/** The longest feed text read: the first MAX_ITEMS items of a real feed sit far inside it, and the masked copy stays bounded. */
+const MAX_FEED_CHARS = 4_000_000;
 const MAX_CODE_POINT = 0x10_ff_ff;
 /**
  * An element's content up to its closing tag, where a CDATA section is one unit: a literal "</item>" inside CDATA is
@@ -144,7 +146,8 @@ function toIso(value: string | null): string | null {
  * regex pass is enough here: feeds are small, we only read text, and it keeps
  * the daemon free of an XML dependency.
  */
-export function parseFeed(xml: string): { title: string | null; items: ParsedFeedItem[] } {
+export function parseFeed(input: string): { title: string | null; items: ParsedFeedItem[] } {
+    const xml = input.length > MAX_FEED_CHARS ? input.slice(0, MAX_FEED_CHARS) : input;
     const markup = markupOnly(xml);
     const isAtom = /<feed[\s>]/i.test(markup) && !/<rss[\s>]/i.test(markup);
     const itemTag = isAtom ? "entry" : "item";
@@ -159,7 +162,7 @@ export function parseFeed(xml: string): { title: string | null; items: ParsedFee
     const items: ParsedFeedItem[] = [];
     let read = 0;
 
-    // The matches are read lazily, so a long feed is scanned only up to its first MAX_ITEMS items.
+    // The matches are read lazily up to MAX_ITEMS; the masking above reads the whole text, at most MAX_FEED_CHARS.
     for (const match of blocks) {
         const span = match.indices?.[1];
 
