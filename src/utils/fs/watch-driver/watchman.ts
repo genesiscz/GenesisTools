@@ -3,6 +3,13 @@ import watchman from "fb-watchman";
 import type { WatchChange, WatchChanges, WatchDriver, WatchedRoot, WatchLoss } from "./types";
 
 const COOKIE_PREFIX = ".watchman-cookie-";
+
+/** The part of a Watchman client the driver uses; `watchmanDriver({ client })` passes another one (a test's fake). */
+export interface WatchmanClient {
+    command(args: unknown[], callback: (error: Error | null, response: unknown) => void): void;
+    end(): void;
+    on(event: "end" | "error", listener: () => void): unknown;
+}
 const VERSION_TIMEOUT_MS = 3_000;
 
 /** The instance part of a Watchman clock `c:<start>:<pid>:<root number>:<ticks>`: everything but the ticks. */
@@ -40,15 +47,18 @@ function isSyncTimeout(error: Error): boolean {
  * `relative_root` and the fields `name` and `exists`. `close` never runs `watch-del`: another program may use the
  * same watch, and Watchman reaps an idle one itself.
  */
-export function watchmanDriver(bounds: { openMs?: number; graceMs?: number } = {}): WatchDriver {
+export function watchmanDriver(
+    bounds: { openMs?: number; graceMs?: number; client?: () => WatchmanClient } = {}
+): WatchDriver {
     const openMs = bounds.openMs ?? OPEN_TIMEOUT_MS;
     const graceMs = bounds.graceMs ?? FENCE_GRACE_MS;
-    let client: watchman.Client | null = null;
+    const connect = bounds.client ?? (() => new watchman.Client());
+    let client: WatchmanClient | null = null;
     let ended = false;
 
-    const clientOf = (): watchman.Client => {
+    const clientOf = (): WatchmanClient => {
         if (!client) {
-            const made = new watchman.Client();
+            const made = connect();
             client = made;
             ended = false;
             // A client dropped after a timeout may still end later: only the current client's end closes the driver.
@@ -65,7 +75,7 @@ export function watchmanDriver(bounds: { openMs?: number; graceMs?: number } = {
         return client;
     };
 
-    const dropClient = (stale: watchman.Client): void => {
+    const dropClient = (stale: WatchmanClient): void => {
         if (client === stale) {
             client = null;
         }
@@ -80,7 +90,7 @@ export function watchmanDriver(bounds: { openMs?: number; graceMs?: number } = {
      * never answers, so the deadline drops the client: its queued commands end with it and the next call reconnects.
      */
     const send = (
-        issue: (client: watchman.Client, callback: Callback) => void,
+        issue: (client: WatchmanClient, callback: Callback) => void,
         options: { timeoutMs: number; signal?: AbortSignal }
     ): Promise<unknown> =>
         new Promise((resolve, reject) => {
@@ -105,9 +115,11 @@ export function watchmanDriver(bounds: { openMs?: number; graceMs?: number } = {
             // An abort answers the caller at once. The deadline stays: the command is still with the daemon, and a
             // daemon that never answers it must still lose the client.
             const onAbort = () => finish(() => reject(new Error("aborted")));
+            // The timeout settles first: dropping the client ends its queued commands at once, and their callback would
+            // answer with the client's end instead. After an abort the promise is settled, and the client still goes.
             const timer = setTimeout(() => {
-                dropClient(current);
                 finish(() => reject(new CommandTimeout(`watchman gave no answer in ${timeoutMs} ms`)));
+                dropClient(current);
             }, timeoutMs);
             signal?.addEventListener("abort", onAbort, { once: true });
             issue(current, (error, response) => {
