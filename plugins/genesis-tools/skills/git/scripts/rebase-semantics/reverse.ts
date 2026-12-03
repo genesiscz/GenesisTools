@@ -774,19 +774,33 @@ function names(a: Analysis, scope: string[]): void {
             const rUnits = a.unitsOf(shaOf(a.trees.R.get(c.file)), c.file, adapterFor(c.file)!.units);
             const restored = !!rUnits && !["gone", "renamed"].includes(changeKind(c.unit, rUnits) ?? "");
 
-            return importsName(importsAtR(f.path), c.file, c.unit.parent ?? c.unit.name) && !restored
-                ? linesWhere(text, (line) => usesUnit(codeOfLine(line), c, importAliases(text)))
-                : [];
+            if (!importsName(importsAtR(f.path), c.file, c.unit.parent ?? c.unit.name) || restored) {
+                return [];
+            }
+
+            // Read once per file, and only from the imports of the changed unit's own file.
+            const aliases = importAliases(text, (spec) => {
+                const target = adapterFor(f.path)?.resolve(spec, f.path, a.views.R);
+                return target?.kind === "file" && target.path === c.file;
+            });
+            return linesWhere(text, (line) => usesUnit(codeOfLine(line), c, aliases));
         });
     }
 }
 
 /** A code line names the unit; a member counts only as `<parent>.<name>`. */
-/** `import { X as Y }` in a file: X's local names, so `Y.member` is a use of `X.member`. */
-function importAliases(text: string): Map<string, string[]> {
+/**
+ * `import { X as Y } from "<spec>"` in a file: X's local names, so `Y.member` is a use of `X.member`. With `from`, only
+ * the imports whose specifier it accepts count, so an alias of another module's X is not taken for this one.
+ */
+function importAliases(text: string, from?: (spec: string) => boolean): Map<string, string[]> {
     const aliases = new Map<string, string[]>();
 
-    for (const clause of text.matchAll(/\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\b/g)) {
+    for (const clause of text.matchAll(/\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/g)) {
+        if (from && !from(clause[2]!)) {
+            continue;
+        }
+
         for (const part of clause[1]!.split(",")) {
             const m = /^\s*(?:type\s+)?([\w$]+)\s+as\s+([\w$]+)\s*$/.exec(part);
 
