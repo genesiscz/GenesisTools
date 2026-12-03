@@ -1,18 +1,28 @@
 import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
+import {
+    conditionText,
+    createPowerStore,
+    describeOrigin,
+    type PowerInputs,
+    type ResolvedRule,
+    resolveRule,
+} from "@genesiscz/utils/power";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
 import pc from "picocolors";
-import { runTaskEditor } from "../interactive/task-editor";
+import { runTaskEditor, saveEditedTask } from "../interactive/task-editor";
 import {
+    daemonGateId,
     getConfigPath,
     loadConfig,
+    migrateDaemonPower,
     removeTask,
     setTaskEnabled,
     type TaskPatch,
     updateTask,
-    upsertTask,
+    withLegacyMinimums,
 } from "../lib/config";
 import { formatInterval } from "../lib/interval";
 import { missedRunOf, priorityOf } from "../lib/missed-run";
@@ -40,6 +50,26 @@ export function effectiveTask(task: DaemonTask) {
     };
 }
 
+/** The power rule of a task's gate `daemon.<name>`, read only (an unmigrated battery minimum shows as its rule). */
+export function taskPowerRule(task: DaemonTask, inputs: PowerInputs): ResolvedRule | null {
+    return resolveRule({ policy: withLegacyMinimums(inputs.policy, [task]), gate: daemonGateId(task.name) });
+}
+
+/** "holds when below 50 (the rule for daemon.purge)", "off (the tooling default)"; null: no rule, runs on any power. */
+export function describeTaskPowerRule(rule: ResolvedRule | null): string | null {
+    if (rule === null) {
+        return null;
+    }
+
+    const origin = describeOrigin(rule.origin);
+    const preset = rule.preset === null ? "" : `preset "${rule.preset}", `;
+    if (rule.holdWhen.length === 0) {
+        return `power: off (${preset}${origin})`;
+    }
+
+    return `power: holds when ${rule.holdWhen.map(conditionText).join(" or ")} (${preset}${origin})`;
+}
+
 interface SetFlags {
     every?: string;
     timeoutMs?: string;
@@ -49,6 +79,7 @@ interface SetFlags {
     priority?: string | true;
     missedRun?: string | true;
     retryAt?: string;
+    minBattery?: string;
     description?: string;
     command?: string;
     json?: boolean;
@@ -120,6 +151,10 @@ function patchFromFlags(name: string, flags: SetFlags): TaskPatch | null {
         patch.missedRun = { mode: "retry-at", times };
     }
 
+    if (flags.minBattery !== undefined) {
+        patch.minBatteryPercent = flags.minBattery === "off" ? null : Number(flags.minBattery);
+    }
+
     if (flags.description !== undefined) {
         patch.description = flags.description;
     }
@@ -140,9 +175,18 @@ export function registerConfigCommand(program: Command): void {
         .option("--json", "the tasks with their effective settings, as JSON")
         .action(async (opts: { json?: boolean }) => {
             const cfg = await loadConfig();
+            // A read only: the listing never migrates a legacy minimum, it shows it as the rule it stands for.
+            const power = createPowerStore().read();
 
             if (opts.json) {
-                out.result({ configPath: getConfigPath(), tasks: cfg.tasks.map(effectiveTask) });
+                out.result({
+                    configPath: getConfigPath(),
+                    tasks: cfg.tasks.map((task) => ({
+                        ...effectiveTask(task),
+                        gate: daemonGateId(task.name),
+                        powerRule: taskPowerRule(task, power),
+                    })),
+                });
                 return;
             }
 
@@ -160,8 +204,9 @@ export function registerConfigCommand(program: Command): void {
                           ` missed:${task.missedRun.mode}${task.missedRun.times ? `@${task.missedRun.times.join(",")}` : ""}`
                       )
                     : "";
+                const rule = describeTaskPowerRule(taskPowerRule(task, power));
                 p.log.step(
-                    `${pc.bold(task.name)} [${state}] ${pc.dim(formatInterval(task.every))}${retries}${priority}${missed}\n  ${pc.cyan(task.command)}${task.description ? `\n  ${pc.dim(task.description)}` : ""}`
+                    `${pc.bold(task.name)} [${state}] ${pc.dim(formatInterval(task.every))}${retries}${priority}${missed}\n  ${pc.cyan(task.command)}${rule ? `\n  ${pc.dim(rule)}` : ""}${task.description ? `\n  ${pc.dim(task.description)}` : ""}`
                 );
             }
         });
@@ -180,6 +225,10 @@ export function registerConfigCommand(program: Command): void {
             "time-of-day tasks: what a run missed while the Mac slept does"
         )
         .option("--retry-at <times>", "retry-at times, comma-separated HH:MM (implies --missed-run retry-at)")
+        .option(
+            "--min-battery <percent>",
+            "power rule of gate daemon.<name>: hold scheduled runs while the battery is under this percent (on AC too); off runs on any power"
+        )
         .option("--description <text>", "a one-line description")
         .option("--command <cmd>", "the shell command the task runs (replaces the old one)")
         .option("--json", "print the updated task as JSON")
@@ -200,10 +249,16 @@ export function registerConfigCommand(program: Command): void {
             }
 
             try {
+                // A legacy battery minimum moves into the power rules first, so this change edits the rule it became.
+                await migrateDaemonPower();
                 const task = await updateTask(name, patch);
 
                 if (flags.json) {
-                    out.result(effectiveTask(task));
+                    out.result({
+                        ...effectiveTask(task),
+                        gate: daemonGateId(task.name),
+                        powerRule: taskPowerRule(task, createPowerStore().read()),
+                    });
                     return;
                 }
 
@@ -233,14 +288,14 @@ export function registerConfigCommand(program: Command): void {
                 return;
             }
 
-            const task = await runTaskEditor();
+            const edited = await runTaskEditor();
 
-            if (!task) {
+            if (!edited) {
                 return;
             }
 
-            await upsertTask(task);
-            p.log.success(`Task "${task.name}" created`);
+            await saveEditedTask(edited, "tools daemon config add");
+            p.log.success(`Task "${edited.task.name}" created`);
         });
 
     config
