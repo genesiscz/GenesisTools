@@ -571,6 +571,7 @@ async function pushProject({
                 }
                 if (connector.can.links) {
                     intent.links = refs.links;
+                    intent.linksComplete = refs.linksComplete;
                     const links = references.filter((ref) => ref.kind !== "parent" && entry.waitsFor.includes(ref.to));
                     if ((refs.links?.length ?? 0) < links.length) {
                         incompleteLinks.push(entry);
@@ -1014,9 +1015,12 @@ export async function pushPairing(input: { deps: SyncDeps; item: ItemId; connect
  * Why the caller may not push this item by hand (`sync --resolve`, `sync --release`), or null when it may. Each
  * connector the item is paired with applies its push rule (the project's, else the type's default) to the caller's
  * own roles, as a sync pass applies it to the actors of a change: a worker cannot publish what the project holds for
- * a lead or the owner by resolving or releasing it.
+ * a lead or the owner by resolving or releasing it. With `connector`, only that pairing's rule applies.
  */
-export async function pushRefusal(deps: SyncDeps, input: { item: ItemId; ask: RoleAsk }): Promise<string | null> {
+export async function pushRefusal(
+    deps: SyncDeps,
+    input: { item: ItemId; ask: RoleAsk; connector?: string }
+): Promise<string | null> {
     const row = selectItem(deps.db, input.item);
 
     if (row === null) {
@@ -1026,7 +1030,13 @@ export async function pushRefusal(deps: SyncDeps, input: { item: ItemId; ask: Ro
     const loaded = await deps.loadRules({ project: row.project });
     const roles = rolesOf(sqlView(deps.db), row, input.ask);
 
-    for (const pairing of selectPairings(deps.db, { item: row.id })) {
+    // A step that pushes to one connector (`--resolve all` resolves pairing by pairing) answers only to that rule.
+    const pairings = selectPairings(deps.db, {
+        item: row.id,
+        ...(input.connector !== undefined ? { connector: input.connector } : {}),
+    });
+
+    for (const pairing of pairings) {
         const { config } = connectorConfigOf(loaded.rules.layers, pairing.connector);
         const rule = config?.push(row.type) ?? defaultPush(row.type);
 

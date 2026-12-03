@@ -787,7 +787,7 @@ export const workHandlers: WorkHandlers = {
                 for (const pairing of drifted) {
                     const item = pairing.item;
                     try {
-                        const refused = await pushRefusal(sync.deps, { item, ask });
+                        const refused = await pushRefusal(sync.deps, { item, ask, connector: pairing.connector });
 
                         if (refused !== null) {
                             throw new Error(refused);

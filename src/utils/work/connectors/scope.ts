@@ -6,7 +6,7 @@
 import type { Database } from "bun:sqlite";
 import type { Item, ItemId } from "../model/item";
 import { LINK_KINDS, type LinkKind } from "../model/vocab";
-import { selectRefsFrom } from "../store/rows";
+import { selectRefsFrom, selectRefsTo } from "../store/rows";
 import type { StoreView } from "../store/view";
 import type { PushIntent } from "./types";
 
@@ -60,13 +60,21 @@ export function referencedItems(db: Database, item: ItemId): ItemId[] {
         .map((ref) => ref.to);
 }
 
-/** The parent's and the link targets' outside keys on one connector, read when the push is about to run. */
+/**
+ * The parent's and the link targets' outside keys on one connector, read when the push is about to run. A local
+ * "related" points one way, but outside it is one link for both items, so another item's "related" to this one counts
+ * as this item's too. `linksComplete` is false while a link target has no outside key yet.
+ */
 export function outsideRefs(
     db: Database,
     item: ItemId,
     connector: string,
-    references = selectRefsFrom(db, item)
-): Pick<PushIntent, "parentKey" | "links"> {
+    own = selectRefsFrom(db, item)
+): Pick<PushIntent, "parentKey" | "links" | "linksComplete"> {
+    const reverse = selectRefsTo(db, item)
+        .filter((ref) => ref.kind === "related")
+        .map((ref) => ({ ...ref, from: ref.to, to: ref.from }));
+    const references = [...own, ...reverse];
     const targets = references.filter((ref) => ref.kind === "parent" || isLinkKind(ref.kind)).map((ref) => ref.to);
     const keys = new Map(
         targets.length
@@ -80,11 +88,13 @@ export function outsideRefs(
     );
     let parentKey: string | undefined;
     const links: { kind: LinkKind; remoteKey: string }[] = [];
+    let linksComplete = true;
 
     for (const ref of references) {
         const key = keys.get(ref.to);
 
         if (key === undefined) {
+            linksComplete &&= !isLinkKind(ref.kind);
             continue;
         }
 
@@ -95,5 +105,5 @@ export function outsideRefs(
         }
     }
 
-    return { ...(parentKey !== undefined ? { parentKey } : {}), links };
+    return { ...(parentKey !== undefined ? { parentKey } : {}), links, linksComplete };
 }

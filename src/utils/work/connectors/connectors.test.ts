@@ -14,7 +14,7 @@ import { openWorkDb } from "../store/db";
 import { selectItem, selectPairings } from "../store/rows";
 import { sqlView } from "../store/view";
 import { connectorConfigOf } from "./config";
-import { outOfScope } from "./scope";
+import { outOfScope, outsideRefs } from "./scope";
 import {
     noteStandingDrift,
     previewSync,
@@ -217,6 +217,40 @@ describe("review regressions", () => {
         expect(selectPairings(db, { item: parent })[0].state).toBe("failed");
         await runSyncOnce({ ...deps(), now: () => new Date(Date.now() + 31_000).toISOString() });
         expect(fake.pushed.at(-1)?.links).toEqual([{ kind: "related", remoteKey: `R-${child}` }]);
+    });
+
+    test("PR 890 review: a related link counts from both ends; a target with no outside key leaves the links incomplete", async () => {
+        const a = await spot("s1", "bug", "a");
+        const b = await spot("s1", "bug", "b");
+        await write(ctx("s1"), { verb: "link", ref: b, kind: "related", to: a });
+
+        expect(outsideRefs(db, a, "fake")).toEqual({ links: [], linksComplete: false });
+        await runSyncOnce(deps());
+        expect(outsideRefs(db, a, "fake")).toEqual({
+            links: [{ kind: "related", remoteKey: `R-${b}` }],
+            linksComplete: true,
+        });
+    });
+
+    test("PR 890 review: a hand push to one connector answers only to that connector's push rule", async () => {
+        const id = await spot("s1", "bug", "two connectors");
+        const other = new FakeConnector();
+        await setWorkConfigValue({
+            configPath,
+            path: "global.rules.connectors.other",
+            value: { enabled: true, createTypes: ["bug"], push: { bug: ["owner"] } },
+        });
+        await runSyncOnce({ ...deps(), connectors: { fake, other } });
+        const worker = { lineage: ["s1"], ownerKind: false, sessionId: "s1" };
+
+        expect(
+            selectPairings(db, { item: id })
+                .map((pairing) => pairing.connector)
+                .sort()
+        ).toEqual(["fake", "other"]);
+        expect(await pushRefusal(deps(), { item: id, ask: worker })).toContain("other needs");
+        expect(await pushRefusal(deps(), { item: id, ask: worker, connector: "fake" })).toBeNull();
+        expect(await pushRefusal(deps(), { item: id, ask: worker, connector: "other" })).toContain("needs");
     });
 
     test("outside drift survives a failed push and taking theirs clears local drift", async () => {

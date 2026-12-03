@@ -426,10 +426,16 @@ interface OutsideLink {
     target: string;
 }
 
-export function linksOf(reply: Record<string, unknown>): OutsideLink[] {
+/** The task's links; undefined when the answer carries no link list, which proves nothing about the links. */
+export function linksOf(reply: Record<string, unknown>): OutsideLink[] | undefined {
     const task =
         reply.task !== null && typeof reply.task === "object" ? (reply.task as Record<string, unknown>) : reply;
-    const raw = Array.isArray(task.links) ? task.links : Array.isArray(reply.links) ? reply.links : [];
+    const raw = Array.isArray(task.links) ? task.links : Array.isArray(reply.links) ? reply.links : undefined;
+
+    if (raw === undefined) {
+        return undefined;
+    }
+
     return raw.flatMap((link: unknown) => {
         if (link === null || typeof link !== "object") {
             return [];
@@ -475,8 +481,10 @@ export function linkKeyOf(link: { rel: string; label?: string; target: string })
 
 /**
  * Makes the task's links follow the item's: it creates each link the item has and the task lacks, and deletes each
- * link this connector made that the item no longer has. A link made by hand outside is never deleted. `made` holds
- * the keys of the links this connector made; it changes in place, so a failure part way keeps what was done.
+ * link this connector made that the item no longer has. A link made by hand outside is never deleted. `made` maps
+ * the key of each link this connector made to the id the tracker answered; it changes in place, so a failure part way
+ * keeps what was done. A delete names that exact id: a link made again by hand under the same relation has another
+ * one and stays. While `complete` is false a link target has no outside key yet, so nothing is deleted.
  */
 export async function syncLinks(
     call: Kit["call"],
@@ -484,8 +492,9 @@ export async function syncLinks(
     input: {
         key: string;
         links: readonly { kind: LinkKind; remoteKey: string }[];
-        made: Set<string>;
+        made: Map<string, string>;
         existing: OutsideLink[];
+        complete: boolean;
     }
 ): Promise<void> {
     const { key, made, existing } = input;
@@ -519,27 +528,29 @@ export async function syncLinks(
         );
         const id = idOf(reply);
         existing.push({ ...relation, direction: "out", ...(id !== null ? { id } : {}) });
-        made.add(linkKey);
+
+        // A link with no answered id cannot be told from one made by hand later, so it is never this connector's.
+        if (id !== null) {
+            made.set(linkKey, id);
+        }
     }
 
-    for (const linkKey of [...made]) {
+    if (!input.complete) {
+        return;
+    }
+
+    for (const [linkKey, id] of [...made]) {
         if (wanted.has(linkKey)) {
             continue;
         }
 
-        const outside = existing.find((link) => link.direction !== "in" && linkKeyOf(link) === linkKey);
+        const outside = existing.find(
+            (link) => link.direction !== "in" && link.id !== undefined && String(link.id) === id
+        );
 
         if (outside !== undefined) {
-            if (outside.id === undefined) {
-                throw new Error(`delete task_link: the link ${linkKey} carries no link id`);
-            }
-
             answer(
-                await call(
-                    settings.server,
-                    "delete",
-                    scoped(settings, { kind: "task_link", id: taskId(String(outside.id)) })
-                ),
+                await call(settings.server, "delete", scoped(settings, { kind: "task_link", id: taskId(id) })),
                 "delete task_link"
             );
         }
@@ -583,7 +594,8 @@ export const trackerConnector: Connector<unknown> = {
                     // The links this connector made on an item born here; the remote-born item's links stay outside.
                     const ownsLinks =
                         intent.links !== undefined && (intent.pairing === null || intent.pairing.born === "local");
-                    const made = new Set(intent.pairing?.madeLinks ?? []);
+                    const made = new Map((intent.pairing?.madeLinks ?? []).map((link) => [link.key, link.id]));
+                    const madeLinks = () => [...made].map(([linkKey, id]) => ({ key: linkKey, id }));
 
                     // A long wave renews the sync's lease as it goes; without it the pass would drop every answer.
                     if (ctx.keepAlive?.() === false) {
@@ -689,11 +701,19 @@ export const trackerConnector: Connector<unknown> = {
                         }
 
                         if (ownsLinks && intent.links !== undefined && (intent.links.length > 0 || made.size > 0)) {
+                            const existing = linksOf(await outsideTask());
+
+                            // Without the task's link list nothing can be judged: a retry keeps every link and its owner.
+                            if (existing === undefined) {
+                                throw new Error(`the tracker answered task ${key} without its links`);
+                            }
+
                             await syncLinks(call, settings, {
                                 key,
                                 links: intent.links,
                                 made,
-                                existing: linksOf(await outsideTask()),
+                                existing,
+                                complete: intent.linksComplete !== false,
                             });
                         }
 
@@ -702,7 +722,7 @@ export const trackerConnector: Connector<unknown> = {
                             remoteKey: key,
                             sent,
                             ...(changedOutside.length > 0 ? { changedOutside } : {}),
-                            ...(ownsLinks ? { madeLinks: [...made] } : {}),
+                            ...(ownsLinks ? { madeLinks: madeLinks() } : {}),
                         });
                     } catch (error) {
                         results.push({
@@ -711,7 +731,7 @@ export const trackerConnector: Connector<unknown> = {
                             ...(key !== "" ? { remoteKey: key } : {}),
                             sent,
                             changedOutside,
-                            ...(ownsLinks ? { madeLinks: [...made] } : {}),
+                            ...(ownsLinks ? { madeLinks: madeLinks() } : {}),
                         });
                     }
                 }
