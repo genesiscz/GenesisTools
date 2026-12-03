@@ -278,27 +278,7 @@ export async function syncSourceAudio(options: {
     if (live?.sourceMeetingId === sourceMeetingId) {
         return { record, status: "missing" };
     }
-    const evidence = await source.evidence(sourceMeetingId);
-    const candidates = [
-        ...(evidence?.audioPath ? [evidence.audioPath] : []),
-        ...(await (await localSourceAudio(source.id)).legacyFiles(store.root))
-            .filter((file) => file.sourceMeetingId === sourceMeetingId)
-            .map((file) => file.path),
-    ];
-    let sourcePath: string | undefined;
-    for (const candidate of candidates) {
-        try {
-            const file = lstatSync(candidate);
-            if (file.isFile() && file.size > 0) {
-                sourcePath = candidate;
-                break;
-            }
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR"))) {
-                throw error;
-            }
-        }
-    }
+    const sourcePath = await sourceAudioCandidate({ store, source, sourceMeetingId });
     if (!sourcePath) {
         const saved = preservedSourceAudio(record, ref);
         if (saved) {
@@ -312,6 +292,35 @@ export async function syncSourceAudio(options: {
     }
     const result = await preserveSourceAudio({ store, meetingId: record.id, ref, sourcePath });
     return { record: result.record, status: result.status };
+}
+
+/** The file a source keeps of one meeting's sound (its evidence first, then a legacy copy), or undefined. */
+export async function sourceAudioCandidate(options: {
+    store: MeetingStore;
+    source: TranscriptSource;
+    sourceMeetingId: string;
+}): Promise<string | undefined> {
+    const { store, source, sourceMeetingId } = options;
+    const evidence = await source.evidence(sourceMeetingId);
+    const candidates = [
+        ...(evidence?.audioPath ? [evidence.audioPath] : []),
+        ...(await (await localSourceAudio(source.id)).legacyFiles(store.root))
+            .filter((file) => file.sourceMeetingId === sourceMeetingId)
+            .map((file) => file.path),
+    ];
+    for (const candidate of candidates) {
+        try {
+            const file = lstatSync(candidate);
+            if (file.isFile() && file.size > 0) {
+                return candidate;
+            }
+        } catch (error) {
+            if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR"))) {
+                throw error;
+            }
+        }
+    }
+    return undefined;
 }
 
 /** Cheap list marker: metadata plus file presence/size, never a provider lookup or hash. */

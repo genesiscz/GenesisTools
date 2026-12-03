@@ -81,7 +81,7 @@ import {
 import { OpenedMeeting } from "./opened-meeting";
 import { readRecorderState } from "./recorder-shared";
 import { localStamp } from "./shared";
-import { preservedSourceAudio, syncSourceAudio } from "./source-audio";
+import { preservedSourceAudio, sourceAudioCandidate, syncSourceAudio } from "./source-audio";
 import { hasSourceCopy } from "./source-copy";
 import { meetingSource, recordingSource, sourceRefOf } from "./sources";
 
@@ -217,7 +217,9 @@ interface LoadedPart {
 async function loadPart(
     record: MeetingRecord,
     open: RecordingOpener,
-    probe: (path: string) => Promise<{ durationSec: number }>
+    probe: (path: string) => Promise<{ durationSec: number }>,
+    /** The source's own sound file of a record whose sound is not kept yet: a dry run measures it in its place. */
+    pendingSound?: string
 ): Promise<LoadedPart> {
     const ref = sourceRefOf(record);
 
@@ -254,7 +256,18 @@ async function loadPart(
                   );
               }
           )
-        : 0;
+        : pendingSound
+          ? await probe(pendingSound).then(
+                (probe) => probe.durationSec,
+                (error: unknown) => {
+                    log.warn(
+                        { error, meeting: record.id, path: pendingSound },
+                        "join: the source's sound could not be probed before it is kept"
+                    );
+                    return 0;
+                }
+            )
+          : 0;
     return {
         record,
         sourceId: ref.sourceId,
@@ -484,9 +497,37 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
         return joinLocked({ request, records, update: store.update.bind(store) });
     }
 
-    // The refusals first, as a dry run: a join that is refused writes nothing, not even the kept source sound. The real
-    // run checks again with the sound's length, which can only refuse more.
-    await joinLocked({ request: { ...request, dryRun: true }, records, update: store.update.bind(store) });
+    // The refusals first, as a dry run on the sound each recording's source holds now: a join that is refused writes
+    // nothing, not even the kept source sound. The real run checks again with the kept sound.
+    const pendingSound = new Map<string, string>();
+
+    for (const record of records) {
+        const ref = sourceRefOf(record);
+
+        if (ref && !preservedSourceAudio(record)) {
+            try {
+                const source = await meetingSource(ref.sourceId);
+                const live = await source.liveRecording();
+                const path =
+                    live?.sourceMeetingId === ref.sourceMeetingId
+                        ? undefined
+                        : await sourceAudioCandidate({ store, source, sourceMeetingId: ref.sourceMeetingId });
+
+                if (path) {
+                    pendingSound.set(record.id, path);
+                }
+            } catch (error) {
+                log.warn({ error, meeting: record.id }, "join: the source's sound could not be found before the join");
+            }
+        }
+    }
+
+    await joinLocked({
+        request: { ...request, dryRun: true },
+        records,
+        update: store.update.bind(store),
+        pendingSound,
+    });
 
     // Each recording's source sound is kept in its folder first, so the join moves files it owns.
     for (const record of records) {
@@ -564,15 +605,19 @@ async function joinLocked({
     request,
     records,
     update,
+    pendingSound,
 }: {
     request: JoinRequest;
     records: MeetingRecord[];
     update: MeetingStore["update"];
+    pendingSound?: ReadonlyMap<string, string>;
 }): Promise<JoinResult> {
     const { store } = request;
     const open = request.open ?? ((recording: RecordingRef) => recordingSource(store, recording));
     const loaded = (
-        await Promise.all(records.map((record) => loadPart(record, open, request.probe ?? probeAudio)))
+        await Promise.all(
+            records.map((record) => loadPart(record, open, request.probe ?? probeAudio, pendingSound?.get(record.id)))
+        )
     ).sort((a, b) => a.zeroMs - b.zeroMs);
     const refused = joinRefusal(loaded, store);
 
