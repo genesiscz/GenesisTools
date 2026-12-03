@@ -154,7 +154,7 @@ function renderClipTable(clips: Clip[]): void {
     for (const [index, clip] of clips.entries()) {
         table.push([
             String(index + 1),
-            truncateDisplay(clip.id, 32),
+            truncateDisplay(escapeTerminalControls(clip.id), 32),
             truncateDisplay(escapeTerminalControls(clip.title), 40),
             formatDuration(clip.durationSec, "s"),
             String(clip.views),
