@@ -1,5 +1,6 @@
 import { existsSync, lstatSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
+import { readPowerState } from "@genesiscz/utils/macos/power";
 import { classifyPid } from "@genesiscz/utils/process-identity";
 import { recordCompression } from "./ledger";
 import {
@@ -37,22 +38,12 @@ export interface TransparentRunResult {
 
 /** A failed power-source probe never grants permission to rewrite files. */
 export async function batteryPower(): Promise<boolean> {
-    const child = Bun.spawn(["/usr/bin/pmset", "-g", "batt"], { stdout: "pipe", stderr: "pipe" });
-    const timer = setTimeout(() => child.kill(), 10_000);
-    try {
-        const [stdout, stderr, code] = await Promise.all([
-            new Response(child.stdout).text(),
-            new Response(child.stderr).text(),
-            child.exited,
-        ]);
-        if (code !== 0 || !/drawing from '(?:AC|Battery) Power'/.test(stdout)) {
-            throw new Error(`Could not establish power source: ${stderr || stdout}`);
-        }
-
-        return stdout.includes("'Battery Power'");
-    } finally {
-        clearTimeout(timer);
+    const state = await readPowerState();
+    if (state === null) {
+        throw new Error("Could not establish power source (pmset -g batt)");
     }
+
+    return state.source === "battery";
 }
 
 function alive(pid: number): boolean {

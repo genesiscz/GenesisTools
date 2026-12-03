@@ -25,6 +25,13 @@ export interface MissedRunPolicy {
     times?: string[];
 }
 
+/** What the Mac's power must allow before a scheduled run starts. `tools daemon run` by hand ignores it. */
+export interface TaskPowerPolicy {
+    /** Defer the run while the internal battery is under this percent, on AC power as on battery. A Mac without a
+     *  battery, or a failed power read, runs it. */
+    minBatteryPercent?: number;
+}
+
 /** Why a run happened, recorded in its run log. */
 /** Why a run started: its slot came, a missed slot is caught up, a retry-at retry, or `tools daemon run` by hand. */
 export type RunReason = "scheduled" | "catch-up" | "retry" | "manual";
@@ -46,6 +53,8 @@ export interface DaemonTask {
     priority?: TaskPriority;
     /** Time-of-day tasks only: what to do when a run was missed. Default: `{ mode: "asap" }`. */
     missedRun?: MissedRunPolicy;
+    /** Power conditions a scheduled run waits for (a battery minimum). Absent: runs on any power. */
+    power?: TaskPowerPolicy;
 }
 
 export interface DaemonConfig {

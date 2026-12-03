@@ -49,6 +49,7 @@ interface SetFlags {
     priority?: string | true;
     missedRun?: string | true;
     retryAt?: string;
+    minBattery?: string;
     description?: string;
     command?: string;
     json?: boolean;
@@ -120,6 +121,10 @@ function patchFromFlags(name: string, flags: SetFlags): TaskPatch | null {
         patch.missedRun = { mode: "retry-at", times };
     }
 
+    if (flags.minBattery !== undefined) {
+        patch.minBatteryPercent = flags.minBattery === "off" ? null : Number(flags.minBattery);
+    }
+
     if (flags.description !== undefined) {
         patch.description = flags.description;
     }
@@ -160,8 +165,12 @@ export function registerConfigCommand(program: Command): void {
                           ` missed:${task.missedRun.mode}${task.missedRun.times ? `@${task.missedRun.times.join(",")}` : ""}`
                       )
                     : "";
+                const battery =
+                    task.power?.minBatteryPercent !== undefined
+                        ? pc.dim(` battery>=${task.power.minBatteryPercent}%`)
+                        : "";
                 p.log.step(
-                    `${pc.bold(task.name)} [${state}] ${pc.dim(formatInterval(task.every))}${retries}${priority}${missed}\n  ${pc.cyan(task.command)}${task.description ? `\n  ${pc.dim(task.description)}` : ""}`
+                    `${pc.bold(task.name)} [${state}] ${pc.dim(formatInterval(task.every))}${retries}${priority}${missed}${battery}\n  ${pc.cyan(task.command)}${task.description ? `\n  ${pc.dim(task.description)}` : ""}`
                 );
             }
         });
@@ -180,6 +189,10 @@ export function registerConfigCommand(program: Command): void {
             "time-of-day tasks: what a run missed while the Mac slept does"
         )
         .option("--retry-at <times>", "retry-at times, comma-separated HH:MM (implies --missed-run retry-at)")
+        .option(
+            "--min-battery <percent>",
+            "defer scheduled runs while the battery is under this percent (on AC too); off removes it"
+        )
         .option("--description <text>", "a one-line description")
         .option("--command <cmd>", "the shell command the task runs (replaces the old one)")
         .option("--json", "print the updated task as JSON")

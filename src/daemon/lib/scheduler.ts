@@ -1,5 +1,6 @@
 import { withTimeout } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
+import { type PowerState, readPowerState } from "@genesiscz/utils/macos/power";
 import { dispatchNotification } from "@genesiscz/utils/notifications";
 import { wakefulSleep } from "@genesiscz/utils/wakeful";
 import { loadConfig } from "./config";
@@ -19,6 +20,9 @@ export const EXIT_WEDGED = 86;
 export const EXIT_OWNERSHIP_LOST = 87;
 /** How long after the first SIGTERM/SIGINT the daemon force-exits if the loop never unwound. */
 export const HARD_EXIT_GRACE_MS = 20_000;
+/** A run held back by its battery minimum is tried again after this long. */
+export const POWER_RECHECK_MS = 15 * 60_000;
+const POWER_CHECK_TIMEOUT_MS = 10_000;
 /** Watchdog sampling interval. */
 export const WATCHDOG_INTERVAL_MS = 60_000;
 /** Loop silence beyond this = wedged (the loop must tick at least every 60s by design). */
@@ -62,6 +66,8 @@ export type SchedulerResilienceOptions = {
     loadConfig?: LoadConfigFn;
     /** Test seam for the full-wake check an `on-wake` catch-up waits for. */
     fullWake?: () => Promise<boolean>;
+    /** Power-read seam: tests pass a fixed state instead of running `pmset`. */
+    powerState?: () => Promise<PowerState | null>;
 };
 
 /** Scheduler's scoped logger — exported for tests that spy on log calls. */
@@ -119,6 +125,7 @@ export async function runSchedulerLoop(
     const runTaskImpl = resilience.runTask ?? runTask;
     const loadConfigImpl = resilience.loadConfig ?? loadConfig;
     const fullWakeImpl = resilience.fullWake ?? isFullWake;
+    const powerStateImpl = resilience.powerState ?? readPowerState;
 
     // Jul 6 incident: the old `process.once` handler only flipped `running`,
     // so a loop wedged inside an await made the daemon unkillable by SIGTERM
@@ -232,6 +239,18 @@ export async function runSchedulerLoop(
                       )
                     : true;
 
+                // Read only while a task with a battery minimum is due, since the read costs a process spawn.
+                const power = waitsForPower(config.tasks, taskStates, now)
+                    ? await withTimeout(
+                          powerStateImpl(),
+                          POWER_CHECK_TIMEOUT_MS,
+                          new Error("the power check timed out")
+                      ).catch((err) => {
+                          log.warn({ err }, "[daemon] power read failed; tasks with a battery minimum run");
+                          return null;
+                      })
+                    : null;
+
                 dispatchDueTasks({
                     tasks: config.tasks,
                     taskStates,
@@ -241,6 +260,7 @@ export async function runSchedulerLoop(
                     notify,
                     runTask: runTaskImpl,
                     fullWake,
+                    power,
                 });
 
                 const sleepMs = getNextWakeupMs(taskStates, config.tasks);
@@ -291,6 +311,23 @@ export async function runSchedulerLoop(
     }
 }
 
+/** An enabled task with a battery minimum is due now, so this tick has to read the power state. */
+function waitsForPower(tasks: DaemonTask[], taskStates: Map<string, TaskState>, now: Date): boolean {
+    return tasks.some((task) => {
+        const state = taskStates.get(task.name);
+        return (
+            task.enabled && task.power?.minBatteryPercent !== undefined && state !== undefined && now >= state.nextRunAt
+        );
+    });
+}
+
+/** The task's battery minimum holds the run back: the Mac has a battery and its charge is under the minimum. */
+export function batteryHoldsBack(task: DaemonTask, power: PowerState | null): boolean {
+    const min = task.power?.minBatteryPercent;
+    const percent = power?.batteryPercent ?? null;
+    return min !== undefined && percent !== null && percent < min;
+}
+
 /** An enabled `on-wake` task is due now, so this tick has to know whether the Mac is fully awake. */
 function waitsForWake(tasks: DaemonTask[], taskStates: Map<string, TaskState>, now: Date): boolean {
     return tasks.some((task) => {
@@ -311,6 +348,8 @@ export function dispatchDueTasks(options: {
     runTask?: RunTaskFn;
     /** The Mac is fully awake, not in a DarkWake. Only an `on-wake` catch-up waits for it. Default: true. */
     fullWake?: boolean;
+    /** This tick's power state; null when it was not read or the read failed (no task is held back). */
+    power?: PowerState | null;
 }): void {
     const {
         tasks,
@@ -321,6 +360,7 @@ export function dispatchDueTasks(options: {
         notify = dispatchNotification,
         runTask: runTaskImpl = runTask,
         fullWake = true,
+        power = null,
     } = options;
 
     // Several tasks due in one tick start in priority order (stable within a priority).
@@ -358,6 +398,26 @@ export function dispatchDueTasks(options: {
             state.slotAt = plan.next;
             state.reason = undefined;
             state.retryQueue = undefined;
+            continue;
+        }
+
+        if (batteryHoldsBack(task, power)) {
+            // A daily task keeps its slot, so the run after it is planned from the regular time.
+            if (parseInterval(task.every).isTimeOfDay) {
+                state.slotAt = state.slotAt ?? state.nextRunAt;
+            }
+
+            state.nextRunAt = new Date(now.getTime() + POWER_RECHECK_MS);
+            log.info(
+                {
+                    task: task.name,
+                    batteryPercent: power?.batteryPercent,
+                    minBatteryPercent: task.power?.minBatteryPercent,
+                    source: power?.source,
+                    until: state.nextRunAt.toISOString(),
+                },
+                "[daemon] run deferred: the battery is under the task's minimum"
+            );
             continue;
         }
 

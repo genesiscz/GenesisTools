@@ -52,3 +52,15 @@ describe("loadConfig task-name validation", () => {
         }
     });
 });
+
+describe("validateTaskPatch battery minimum", () => {
+    test("accepts 1 to 100 and null, refuses anything else", async () => {
+        const { validateTaskPatch } = await import("./config");
+
+        expect(validateTaskPatch({ minBatteryPercent: 50 })).toEqual([]);
+        expect(validateTaskPatch({ minBatteryPercent: null })).toEqual([]);
+        expect(validateTaskPatch({ minBatteryPercent: 0 })).toHaveLength(1);
+        expect(validateTaskPatch({ minBatteryPercent: 101 })).toHaveLength(1);
+        expect(validateTaskPatch({ minBatteryPercent: 49.5 })).toHaveLength(1);
+    });
+});

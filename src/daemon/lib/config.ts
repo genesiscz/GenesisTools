@@ -153,6 +153,8 @@ export interface TaskPatch {
     notify?: boolean | "failure";
     priority?: TaskPriority | null;
     missedRun?: MissedRunPolicy | null;
+    /** Defer scheduled runs while the battery is under this percent; null removes the minimum. */
+    minBatteryPercent?: number | null;
     description?: string;
     /** The shell command the task runs; replaces the old one whole. */
     command?: string;
@@ -182,6 +184,13 @@ export function validateTaskPatch(patch: TaskPatch): string[] {
 
     if (patch.priority !== undefined && patch.priority !== null && !TASK_PRIORITIES.includes(patch.priority)) {
         errors.push(`priority must be one of ${TASK_PRIORITIES.join(", ")}; got ${patch.priority}`);
+    }
+
+    const minBattery = patch.minBatteryPercent;
+    if (minBattery !== undefined && minBattery !== null) {
+        if (!Number.isInteger(minBattery) || minBattery < 1 || minBattery > 100) {
+            errors.push(`minBatteryPercent must be a whole number from 1 to 100; got ${minBattery}`);
+        }
     }
 
     if (patch.command !== undefined && patch.command.trim() === "") {
@@ -253,6 +262,14 @@ function applyPatch(task: DaemonTask, patch: TaskPatch): void {
                 patch.missedRun.mode === "retry-at"
                     ? { mode: "retry-at", times: (patch.missedRun.times ?? []).map((t) => t.trim()) }
                     : { mode: patch.missedRun.mode };
+        }
+    }
+
+    if (patch.minBatteryPercent !== undefined) {
+        if (patch.minBatteryPercent === null) {
+            delete task.power;
+        } else {
+            task.power = { ...task.power, minBatteryPercent: patch.minBatteryPercent };
         }
     }
 
