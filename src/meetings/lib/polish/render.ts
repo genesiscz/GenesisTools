@@ -98,8 +98,7 @@ export function renderPolished(input: RenderInput): RenderedPolished {
         ...config.phrases,
     };
     const text = (markdown: string) => renderTimes(markdown, times, unknownTokens);
-    // An authored reference is the value written in `parts[].record`; a join can give the loaded record another id.
-    const partOf = (record: string) => parts.find((part) => part.config.record === record || part.record.id === record);
+    const partOf = (record: string) => partNamed(parts, record);
     const timeOf = (record: string, at: string) => {
         const part = partOf(record);
         const atSec = parseClock(at);
@@ -157,7 +156,7 @@ export function renderPolished(input: RenderInput): RenderedPolished {
             .map((part) =>
                 details(
                     `Part ${part.number}: ${clockOf(part.start)} to ${clockOf(part.end)} (record ${part.record.id})`,
-                    markTranscript(part, config, warnings)
+                    markTranscript(part, parts, config, warnings)
                 )
             )
             .join("\n\n")
@@ -302,7 +301,7 @@ function participantsSection(input: {
     }
 
     const recordClock = (record: string) => {
-        const part = parts.find((one) => one.config.record === record || one.record.id === record);
+        const part = partNamed(parts, record);
         return part ? clockOf(part.start) : record;
     };
     const labelRows =
@@ -369,11 +368,34 @@ function participantsSection(input: {
     return blocks.join("\n\n");
 }
 
-function markTranscript(part: LoadedPart, config: MeetingsPolishedConfig, warnings: string[]): string {
+/**
+ * The part a record reference names. An authored reference (the value written in `parts[].record`) wins; a join can
+ * give a loaded record another id, so that id names a part only when exactly one part has it.
+ */
+export function partNamed<P extends { config: { record: string }; record: { id: string } }>(
+    parts: readonly P[],
+    record: string
+): P | undefined {
+    const authored = parts.find((part) => part.config.record === record);
+
+    if (authored) {
+        return authored;
+    }
+
+    const loaded = parts.filter((part) => part.record.id === record);
+    return loaded.length === 1 ? loaded[0] : undefined;
+}
+
+function markTranscript(
+    part: LoadedPart,
+    parts: readonly LoadedPart[],
+    config: MeetingsPolishedConfig,
+    warnings: string[]
+): string {
     let body = part.transcriptMd;
 
     for (const mark of config.transcriptMarks ?? []) {
-        if (mark.record !== part.config.record && mark.record !== part.record.id) {
+        if (partNamed(parts, mark.record) !== part) {
             continue;
         }
 

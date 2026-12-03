@@ -1,4 +1,5 @@
 import { logger } from "@genesiscz/utils/logger";
+import { nameKey } from "@genesiscz/utils/meetings/people";
 import type { JoinPart, MeetingParticipant, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import type {
     MeetingEvidence,
@@ -101,15 +102,18 @@ function byName<T extends { name: string }>(lists: readonly T[][]): T[] {
     return [...seen.values()];
 }
 
-/** One participant per name; a person present in several recordings keeps every stay, on the joined clock. */
-function mergedParticipants(lists: readonly MeetingParticipant[][]): MeetingParticipant[] {
+/**
+ * One participant per name key, as `joinLocked` merges the stored record's participants: a person present in several
+ * recordings keeps every stay, on the joined clock, also when the parts spell the name differently.
+ */
+export function mergedParticipants(lists: readonly MeetingParticipant[][]): MeetingParticipant[] {
     const seen = new Map<string, MeetingParticipant>();
 
     for (const one of lists.flat()) {
-        const known = seen.get(one.name);
+        const known = seen.get(nameKey(one.name));
 
         if (!known) {
-            seen.set(one.name, { ...one, ...(one.stays ? { stays: [...one.stays] } : {}) });
+            seen.set(nameKey(one.name), { ...one, ...(one.stays ? { stays: [...one.stays] } : {}) });
             continue;
         }
 
