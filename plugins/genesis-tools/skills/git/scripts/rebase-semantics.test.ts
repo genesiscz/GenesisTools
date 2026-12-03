@@ -1719,11 +1719,14 @@ describe("PR 890 review: trailing commas, clean markers and the reclaim guard", 
         releaseGuard(held!);
 
         const state = join(import.meta.dir, "rebase-semantics", "state.ts");
-        const child = Bun.spawnSync([
-            process.execPath,
-            "-e",
-            `const { takeGuard } = await import(${JSON.stringify(state)}); process.exit(takeGuard(${JSON.stringify(guard)}) ? 0 : 3);`,
-        ]);
+        const child = Bun.spawnSync(
+            [
+                process.execPath,
+                "-e",
+                `const { takeGuard } = await import(${JSON.stringify(state)}); process.exit(takeGuard(${JSON.stringify(guard)}) ? 0 : 3);`,
+            ],
+            { env: process.env }
+        );
 
         expect(child.exitCode).toBe(0);
         const after = takeGuard(guard);
