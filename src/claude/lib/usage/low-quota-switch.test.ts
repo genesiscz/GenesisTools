@@ -99,6 +99,15 @@ describe("the relaunch after a yes", () => {
         // A value, or an operand after a flag the table does not know, stays.
         expect(relaunch(["--model", "opus"])).toEqual(["--resume", "s1", "--model", "opus"]);
         expect(relaunch(["--add-dir", "a", "b"])).toEqual(["--resume", "s1", "--add-dir", "a", "b"]);
+        // A prompt before known options goes too, and the options and their values stay.
+        expect(relaunch(["fix the login bug", "--model", "opus"])).toEqual(["--resume", "s1", "--model", "opus"]);
+        expect(relaunch(["fix it", "--verbose", "--effort", "high"])).toEqual([
+            "--resume",
+            "s1",
+            "--verbose",
+            "--effort",
+            "high",
+        ]);
     });
 
     test("a known session resumes through the account picker, and the other options stay", () => {
