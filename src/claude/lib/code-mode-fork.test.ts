@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPins, recordPin } from "@genesiscz/utils/agent-sessions/pins";
@@ -157,5 +157,25 @@ test("a session that changes while it is copied gets no Code Mode marker and the
         expect(outcome.kind).toBe("refused");
         expect(claudeCodeModePin(path)).not.toBe(true);
         expect(SafeJSON.parse(readFileSync(`${path}.codemode-fork.json`, "utf8"))).toMatchObject({ complete: false });
+    });
+});
+
+test("a same-size write during the copy is refused, and a retry does not reuse the copy made before it", async () => {
+    const { home, path } = fixture();
+    await env.testing.withOverrides({ CLAUDE_CONFIG_DIR: home, GENESIS_TOOLS_HOME: home }, async () => {
+        const first = await forkSessionIntoCodeMode({
+            session: id,
+            title: "Invoice totals",
+            beforeMarker: () => {
+                const later = new Date(Date.now() + 60_000);
+                utimesSync(path, later, later);
+            },
+        });
+        expect(first.kind).toBe("refused");
+
+        const retry = await forkSessionIntoCodeMode({ session: id, title: "Invoice totals" });
+        expect(retry.kind).toBe("refused");
+        expect(retry.kind === "refused" ? retry.reason : "").toContain("changed after");
+        expect(claudeCodeModePin(path)).not.toBe(true);
     });
 });
