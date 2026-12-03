@@ -113,6 +113,16 @@ describe("parseFeed", () => {
         expect(feed.items.map((entry) => entry.link)).toEqual(["https://x.example/?a=1&b=2", "https://x.example/b"]);
     });
 
+    test("a feed longer than the read limit gives the items before the limit", () => {
+        const item = (n: number) => `<item><title>T${n}</title><guid>g${n}</guid></item>`;
+        const filler = `<!--${"x".repeat(4_100_000)}-->`;
+        const feed = parseFeed(
+            `<rss><channel><title>Big</title>${item(1)}${item(2)}${filler}${item(3)}</channel></rss>`
+        );
+
+        expect(feed.items.map((one) => one.guid)).toEqual(["g1", "g2"]);
+    });
+
     test("a closing item tag inside CDATA is text, not the end of the item", () => {
         const feed = parseFeed(
             `<rss><channel><item><title>A</title><description><![CDATA[<p>see </item> here</p>]]></description><guid>g1</guid></item></channel></rss>`
