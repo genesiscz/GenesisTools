@@ -124,12 +124,23 @@ enum RequestActions {
     /// Prepares `buttons` in order, at most `slots` at a time, so a checklist of 40 clip rows starts two
     /// `tools meetings play --no-start` processes, not 40, before anyone plays a clip. The returned closure drops the
     /// buttons that still wait (the window closed); a check already running answers into its button as before.
+    /// A check that answers inside its own `prepare` call (an open-link button, a clip with no range) does not start the
+    /// next check from there: it frees a slot, and the loop already on the stack fills it, so a long run of such rows
+    /// never nests one call per row.
     static func prepare(_ buttons: [RequestActionButton], slots: Int = 2) -> () -> Void {
         var waiting = buttons[...]
         var cancelled = false
+        var looping = false
+        var free = 0
         func next() {
-            guard !cancelled, let button = waiting.popFirst() else { return }
-            button.prepare { next() }
+            free += 1
+            guard !looping else { return }
+            looping = true
+            while free > 0, !cancelled, let button = waiting.popFirst() {
+                free -= 1
+                button.prepare { next() }
+            }
+            looping = false
         }
         for _ in 0..<min(slots, buttons.count) {
             next()
