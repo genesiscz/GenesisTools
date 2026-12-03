@@ -25,6 +25,7 @@
 
 import { join } from "node:path";
 import { defaultReviewEffort } from "@app/codex/lib/review/prepare";
+import { resolveOpenAiSubModel } from "@genesiscz/utils/ai/openai/sub-models";
 import { createGit } from "@genesiscz/utils/git";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { shellWord } from "@genesiscz/utils/shell/quote";
@@ -51,8 +52,8 @@ export interface ReviewBriefInput {
     delegate?: { manifest: ReviewManifest; effort: ReviewEffort };
 }
 
-/** The reviewer is a Sol worker: gpt-6.1-sol, not the catalog's newest Sol (6.2 runs only under a strict plan-it spec). */
-const REVIEW_MODEL = "gpt-6.1-sol";
+/** The reviewer is a Sol worker on 6.1, not the catalog's newest Sol (6.2 runs only under a strict plan-it spec). */
+const REVIEW_MODEL = resolveOpenAiSubModel("sol61");
 
 export function reviewBrief({
     pr,
