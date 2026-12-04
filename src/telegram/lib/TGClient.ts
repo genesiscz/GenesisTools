@@ -1,7 +1,7 @@
 import { out } from "@genesiscz/utils/logger";
 import bigInt from "big-integer";
-import { Api, TelegramClient } from "telegram";
-import type { EntityLike } from "telegram/define";
+import { Api, TelegramClient, utils } from "telegram";
+import type { Entity, EntityLike } from "telegram/define";
 import { NewMessage, type NewMessageEvent } from "telegram/events";
 import { DeletedMessage, type DeletedMessageEvent } from "telegram/events/DeletedMessage";
 import { EditedMessage, type EditedMessageEvent } from "telegram/events/EditedMessage";
@@ -9,6 +9,7 @@ import { Logger, type LogLevel } from "telegram/extensions/Logger";
 import { StringSession } from "telegram/sessions";
 import type { Dialog } from "telegram/tl/custom/dialog";
 import type { TelegramToolConfig } from "./TelegramToolConfig";
+import type { TakeoutHandle } from "./takeout";
 import { DEFAULTS } from "./types";
 
 export interface AuthCallbacks {
@@ -19,6 +20,26 @@ export interface AuthCallbacks {
 
 interface StopHandle {
     stop: () => void;
+}
+
+const TAKEOUT_PAGE_SIZE = 100;
+
+type HistoryPage = Api.messages.Messages | Api.messages.MessagesSlice | Api.messages.ChannelMessages;
+
+/** InvokeWithTakeout is typed as returning unknown; a GetHistory answer is one of these three. */
+function isHistoryPage(value: unknown): value is HistoryPage {
+    return (
+        value instanceof Api.messages.Messages ||
+        value instanceof Api.messages.MessagesSlice ||
+        value instanceof Api.messages.ChannelMessages
+    );
+}
+
+interface HistoryPageOptions {
+    limit?: number;
+    offsetDate?: number;
+    minId?: number;
+    maxId?: number;
 }
 
 export interface TGClientOptions {
@@ -159,8 +180,13 @@ export class TGClient {
 
     async *getMessages(
         peer: EntityLike,
-        options: { limit?: number; offsetDate?: number; minId?: number; maxId?: number } = {}
+        options: HistoryPageOptions & { takeout?: TakeoutHandle } = {}
     ): AsyncGenerator<Api.Message> {
+        if (options.takeout) {
+            yield* this.getHistoryWithTakeout(peer, options.takeout, options);
+            return;
+        }
+
         for await (const message of this.client.iterMessages(peer, {
             limit: options.limit,
             offsetDate: options.offsetDate,
@@ -168,6 +194,68 @@ export class TGClient {
             maxId: options.maxId,
         })) {
             yield message;
+        }
+    }
+
+    /**
+     * messages.GetHistory in pages of 100, each wrapped in InvokeWithTakeout. Same order and filters as iterMessages:
+     * newest first, older than offsetDate, newer than minId, older than maxId, at most limit.
+     * Service and empty messages are skipped.
+     */
+    private async *getHistoryWithTakeout(
+        peer: EntityLike,
+        takeout: TakeoutHandle,
+        options: HistoryPageOptions
+    ): AsyncGenerator<Api.Message> {
+        const inputPeer = await this.client.getInputEntity(peer);
+        const limit = options.limit ?? Number.POSITIVE_INFINITY;
+        let offsetId = 0;
+        let offsetDate = options.offsetDate ?? 0;
+        let yielded = 0;
+
+        while (yielded < limit) {
+            const page = await this.client.invoke(
+                new Api.InvokeWithTakeout({
+                    takeoutId: takeout.id,
+                    query: new Api.messages.GetHistory({
+                        peer: inputPeer,
+                        offsetId,
+                        offsetDate,
+                        addOffset: 0,
+                        limit: Math.min(TAKEOUT_PAGE_SIZE, limit - yielded),
+                        maxId: options.maxId ?? 0,
+                        minId: options.minId ?? 0,
+                        hash: bigInt(0),
+                    }),
+                })
+            );
+
+            if (!isHistoryPage(page) || page.messages.length === 0) {
+                return;
+            }
+
+            const entities = new Map<string, Entity>();
+
+            for (const entity of [...page.users, ...page.chats]) {
+                entities.set(utils.getPeerId(entity), entity);
+            }
+
+            for (const message of page.messages) {
+                if (!(message instanceof Api.Message)) {
+                    continue;
+                }
+
+                message._finishInit(this.client, entities, inputPeer);
+                yield message;
+                yielded++;
+
+                if (yielded >= limit) {
+                    return;
+                }
+            }
+
+            offsetId = page.messages[page.messages.length - 1].id;
+            offsetDate = 0;
         }
     }
 

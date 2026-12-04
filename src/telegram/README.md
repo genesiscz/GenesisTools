@@ -139,7 +139,7 @@ All of these are `tools telegram history <command>`.
 | `attachments fetch` | Download one attachment |
 
 **`download [contact]`** with `--since <date>`, `--until <date>` (YYYY-MM-DD), `--limit <n>`, `--all` (every
-watched chat), `--embed` / `--no-embed`. With no contact and no `--all`, it asks which chat in a terminal; without
+watched chat), `--full`, `--takeout`, `--embed` / `--no-embed`. With no contact and no `--all`, it asks which chat in a terminal; without
 a terminal it prints the usage and exits 1. The first run of a chat fetches only the newest 100 messages (or
 `--limit`). Later runs fetch only the messages after the last one stored. To backfill older messages, give
 `--since`: the tool then fetches only the date ranges the database does not hold yet.
@@ -160,7 +160,26 @@ tools telegram history download \
 While it runs, it prints one stderr line per stored batch of 100, `<chat>: <n> stored, back to <local date>`, and
 one line per chat at the end, `<chat>: done, <new> new, <total> in range, <first>..<last> (local time), <s> s`.
 The start and the done line also go to the day log (`~/.genesis-tools/logs/<date>.log`). Telegram's own flood-wait
-lines ("Sleeping for 28s on flood wait") show between them.
+lines ("Sleeping for 28s on flood wait") show between them. A flood wait that GramJS does not sleep through itself
+prints one line, `Flood wait: Telegram asks for <n> s; waiting <m> s before retry <k> of 5`; the wait doubles on each
+retry, and each retry goes on below the messages the run already stored.
+
+`--full` downloads the whole history of each chat. It means a `--since` at the start of time, so it cannot go with
+`--since`. A range download records the range it holds after each stored batch, so a run that stops (Ctrl-C, a
+network error, a killed process) resumes on the next run and fetches only the part it does not hold yet. A second
+`--full` run of a finished chat reports 0 new.
+
+`--takeout` (opt-in) fetches the history through a Telegram takeout session, which Telegram meant for data exports.
+Telegram shows the account a data-export request, and it allows a takeout only from a login that is old enough:
+when it refuses, the command prints how many hours to wait and exits 1. The takeout ends with the run. A takeout run
+stores no service messages (joins, pins, calls).
+
+```bash
+tools telegram history download \
+    --chat @example_bot \
+    --full \
+    --no-embed
+```
 
 At the end, `--embed` makes the embeddings and `--no-embed` skips them. With neither flag it asks in a terminal;
 without a terminal it skips them and prints the `history embed` command to run.

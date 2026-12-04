@@ -1,4 +1,5 @@
-import type { Api } from "telegram";
+import { logger } from "@genesiscz/utils/logger";
+import { type Api, errors } from "telegram";
 import type { EntityLike } from "telegram/define";
 import { AttachmentIndexer } from "./AttachmentIndexer";
 import { SyncRangePlanner } from "./SyncRangePlanner";
@@ -6,6 +7,7 @@ import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { SerializedMessage } from "./TelegramMessage";
 import { TelegramMessage } from "./TelegramMessage";
 import type { TGClient } from "./TGClient";
+import type { TakeoutHandle } from "./takeout";
 
 const BATCH_SIZE = 100;
 const INITIAL_SYNC_LIMIT = 100;
@@ -26,6 +28,37 @@ interface SyncOptions {
     onBatch?: (event: SyncBatchEvent) => void;
     /** What GramJS gets; default: the chatId string, as today. */
     peer?: EntityLike;
+    /** Page the history through this takeout session instead of iterMessages. */
+    takeout?: TakeoutHandle;
+}
+
+/** Where one range fetch stands; it survives a flood-wait retry, so the retry resumes below what is stored. */
+interface RangeRun {
+    /** Fetch messages older than this (Unix seconds). */
+    top: number;
+    fetched: number;
+    synced: number;
+    attachmentsIndexed: number;
+    segments: number;
+    lowestMsgId: number;
+    highestMsgId: number;
+}
+
+/** Seconds Telegram asks to wait, for a flood wait GramJS did not sleep through itself; null for any other error. */
+function floodWaitSeconds(err: unknown): number | null {
+    if (err instanceof errors.FloodWaitError) {
+        return err.seconds;
+    }
+
+    if (err instanceof Error) {
+        const match = /FLOOD_WAIT_(\d+)/.exec(err.message);
+
+        if (match) {
+            return Number.parseInt(match[1], 10);
+        }
+    }
+
+    return null;
 }
 
 export interface SyncResult {
@@ -65,7 +98,10 @@ export class ConversationSyncService {
 
         const batch: SerializedMessage[] = [];
 
-        for await (const rawMsg of this.client.getMessages(options?.peer ?? chatId, iterOptions)) {
+        for await (const rawMsg of this.client.getMessages(options?.peer ?? chatId, {
+            ...iterOptions,
+            takeout: options?.takeout,
+        })) {
             const msg = new TelegramMessage(rawMsg);
             const serialized = msg.toJSON();
             batch.push(serialized);
@@ -144,82 +180,144 @@ export class ConversationSyncService {
         return { synced: totalSynced, attachmentsIndexed: totalAttachments, segments: totalSegments };
     }
 
+    /**
+     * Fetches one gap of a range sync, newest first. A flood wait that GramJS does not sleep through itself is
+     * retried with backoff, and the retry resumes below what is stored already.
+     */
     private async syncDateRange(
         chatId: string,
         fromUnix: number,
         toUnix: number,
-        options?: SyncOptions,
-        retryAttempt = 0
+        options?: SyncOptions
     ): Promise<SyncResult> {
-        let synced = 0;
-        let attachmentsIndexed = 0;
-        let highestId = 0;
-        let lowestMsgId = Infinity;
-
-        const batch: SerializedMessage[] = [];
-
-        const iterOptions: { offsetDate?: number; limit?: number } = {
-            offsetDate: toUnix,
+        const run: RangeRun = {
+            top: toUnix,
+            fetched: 0,
+            synced: 0,
+            attachmentsIndexed: 0,
+            segments: 0,
+            lowestMsgId: Number.POSITIVE_INFINITY,
+            highestMsgId: 0,
         };
 
-        if (options?.limit) {
-            iterOptions.limit = options.limit;
+        for (let attempt = 0; ; attempt++) {
+            try {
+                await this.fetchRangeDown({ chatId, fromUnix, toUnix, run, options });
+                return { synced: run.synced, attachmentsIndexed: run.attachmentsIndexed, segments: run.segments };
+            } catch (err: unknown) {
+                const waitSeconds = floodWaitSeconds(err);
+
+                if (waitSeconds === null || attempt >= MAX_RETRIES) {
+                    throw err;
+                }
+
+                const sleepSeconds = waitSeconds * 2 ** attempt;
+                logger.warn(
+                    `Flood wait: Telegram asks for ${waitSeconds} s; waiting ${sleepSeconds} s before retry ${attempt + 1} of ${MAX_RETRIES}`
+                );
+                await Bun.sleep(sleepSeconds * 1000);
+            }
         }
+    }
+
+    /**
+     * Fetches messages from run.top down to fromUnix and stores them in batches. After each stored batch it records
+     * the segment [oldest date + 1, toUnix] and moves run.top there, so a killed run or a retry resumes below it.
+     * The segment starts one second above the oldest message, because messages of that second may span two batches.
+     * When the fetch reaches fromUnix (or the first message of the chat) within the limit, [fromUnix, toUnix] is recorded.
+     */
+    private async fetchRangeDown({
+        chatId,
+        fromUnix,
+        toUnix,
+        run,
+        options,
+    }: {
+        chatId: string;
+        fromUnix: number;
+        toUnix: number;
+        run: RangeRun;
+        options?: SyncOptions;
+    }): Promise<void> {
+        const limit = options?.limit;
+        const remaining = limit === undefined ? undefined : limit - run.fetched;
+
+        if (remaining !== undefined && remaining <= 0) {
+            return;
+        }
+
+        const batch: SerializedMessage[] = [];
+        const iterOptions = { offsetDate: run.top, limit: remaining, takeout: options?.takeout };
 
         try {
             for await (const rawMsg of this.client.getMessages(options?.peer ?? chatId, iterOptions)) {
-                const msg = new TelegramMessage(rawMsg);
-                const dateUnix = Math.floor(msg.date.getTime() / 1000);
+                const serialized = new TelegramMessage(rawMsg).toJSON();
 
-                if (dateUnix < fromUnix) {
+                if (serialized.dateUnix < fromUnix) {
                     break;
                 }
 
-                const serialized = msg.toJSON();
                 batch.push(serialized);
-
-                attachmentsIndexed += this.indexAttachments(chatId, rawMsg);
-
-                if (rawMsg.id > highestId) {
-                    highestId = rawMsg.id;
-                }
-
-                if (rawMsg.id < lowestMsgId) {
-                    lowestMsgId = rawMsg.id;
-                }
+                run.fetched++;
+                run.attachmentsIndexed += this.indexAttachments(chatId, rawMsg);
+                run.lowestMsgId = Math.min(run.lowestMsgId, rawMsg.id);
+                run.highestMsgId = Math.max(run.highestMsgId, rawMsg.id);
 
                 if (batch.length >= BATCH_SIZE) {
-                    synced += this.storeBatch(chatId, batch, options);
+                    this.storeRangeBatch({ chatId, batch, toUnix, run, options });
                 }
             }
         } catch (err: unknown) {
-            if (err instanceof Error && err.message.includes("FLOOD_WAIT")) {
-                const match = err.message.match(/FLOOD_WAIT_(\d+)/);
-                const waitSeconds = match ? Number.parseInt(match[1], 10) : 30;
-
-                if (retryAttempt < MAX_RETRIES) {
-                    await Bun.sleep(waitSeconds * 1000 * 2 ** retryAttempt);
-                    return this.syncDateRange(chatId, fromUnix, toUnix, options, retryAttempt + 1);
-                }
-            }
-
+            this.storeRangeBatch({ chatId, batch, toUnix, run, options });
             throw err;
         }
 
-        synced += this.storeBatch(chatId, batch, options);
+        this.storeRangeBatch({ chatId, batch, toUnix, run, options });
 
-        const isLimitedRangeFetch = typeof iterOptions.limit === "number";
-
-        if (synced > 0 && !isLimitedRangeFetch) {
-            this.store.insertSyncSegment(chatId, {
-                fromDateUnix: fromUnix,
-                toDateUnix: toUnix,
-                fromMsgId: lowestMsgId,
-                toMsgId: highestId,
-            });
+        if (limit !== undefined && run.fetched >= limit) {
+            return;
         }
 
-        return { synced, attachmentsIndexed, segments: synced > 0 && !isLimitedRangeFetch ? 1 : 0 };
+        this.store.insertSyncSegment(chatId, {
+            fromDateUnix: fromUnix,
+            toDateUnix: toUnix,
+            fromMsgId: Number.isFinite(run.lowestMsgId) ? run.lowestMsgId : 0,
+            toMsgId: run.highestMsgId,
+        });
+        run.segments++;
+    }
+
+    private storeRangeBatch({
+        chatId,
+        batch,
+        toUnix,
+        run,
+        options,
+    }: {
+        chatId: string;
+        batch: SerializedMessage[];
+        toUnix: number;
+        run: RangeRun;
+        options?: SyncOptions;
+    }): void {
+        if (batch.length === 0) {
+            return;
+        }
+
+        const coveredFrom = Math.min(...batch.map((msg) => msg.dateUnix)) + 1;
+        run.synced += this.storeBatch(chatId, batch, options);
+
+        if (coveredFrom < toUnix) {
+            this.store.insertSyncSegment(chatId, {
+                fromDateUnix: coveredFrom,
+                toDateUnix: toUnix,
+                fromMsgId: run.lowestMsgId,
+                toMsgId: run.highestMsgId,
+            });
+            run.segments++;
+        }
+
+        run.top = Math.min(run.top, coveredFrom);
     }
 
     private storeBatch(chatId: string, batch: SerializedMessage[], options?: SyncOptions): number {

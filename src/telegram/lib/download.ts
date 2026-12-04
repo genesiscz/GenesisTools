@@ -11,6 +11,7 @@ import { ConversationSyncService, type SyncBatchEvent, type SyncResult } from ".
 import type { ChatTarget } from "./dialogs";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
+import type { TakeoutHandle } from "./takeout";
 import { EMBEDDING_LANGUAGES } from "./types";
 
 export interface ChatSyncRequest {
@@ -20,6 +21,7 @@ export interface ChatSyncRequest {
     title: string;
     /** What GramJS gets; default: the chatId string. */
     peer?: EntityLike;
+    takeout?: TakeoutHandle;
     since?: Date;
     until?: Date;
     limit?: number;
@@ -39,7 +41,7 @@ function secondsSince(startedAt: number): string {
  * With no since and no until it fetches the newest messages (after the last stored one).
  */
 export async function syncChatWithReport(request: ChatSyncRequest): Promise<SyncResult> {
-    const { client, store, chatId, title, limit, peer } = request;
+    const { client, store, chatId, title, limit, peer, takeout } = request;
     const isRange = request.since !== undefined || request.until !== undefined;
     const since = isRange ? (request.since ?? new Date(0)) : undefined;
     const until = isRange ? (request.until ?? new Date()) : undefined;
@@ -60,10 +62,10 @@ export async function syncChatWithReport(request: ChatSyncRequest): Promise<Sync
         logger.info(
             `${title}: sync start (chat ${chatId}), range ${localStamp(since)}..${localStamp(until)} (local time)`
         );
-        result = await syncService.syncRange(chatId, since, until, { limit, onBatch, peer });
+        result = await syncService.syncRange(chatId, since, until, { limit, onBatch, peer, takeout });
     } else {
         logger.info(`${title}: sync start (chat ${chatId}), newest messages`);
-        result = await syncService.syncLatest(chatId, { limit, onBatch, peer });
+        result = await syncService.syncLatest(chatId, { limit, onBatch, peer, takeout });
     }
 
     const total = store.countMessages(chatId, { since, until, includeDeleted: true });
@@ -88,7 +90,7 @@ export async function downloadChat(
     client: TGClient,
     store: TelegramHistoryStore,
     target: ChatTarget,
-    options: { since?: Date; until?: Date; limit?: number }
+    options: { since?: Date; until?: Date; limit?: number; takeout?: TakeoutHandle }
 ): Promise<boolean> {
     p.log.step(pc.bold(target.title));
     store.upsertChat({

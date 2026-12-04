@@ -3,7 +3,7 @@ import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseDate } from "@genesiscz/utils/date";
 import { formatNumber } from "@genesiscz/utils/format";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 import { detectLanguage, embedText } from "@genesiscz/utils/macos/nlp";
 import * as p from "@genesiscz/utils/prompts/p";
 import { formatTable } from "@genesiscz/utils/table";
@@ -26,6 +26,7 @@ import { displayResults } from "../lib/search";
 import { TelegramHistoryStore } from "../lib/TelegramHistoryStore";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
 import type { TGClient } from "../lib/TGClient";
+import { finishTakeout, startTakeout, TakeoutDelayError, type TakeoutHandle } from "../lib/takeout";
 import type { ContactConfig, SearchResult } from "../lib/types";
 import { EMBEDDING_LANGUAGES } from "../lib/types";
 import { registerChatsCommand } from "./history-chats";
@@ -117,6 +118,25 @@ async function resolveDialogTargets(
     return targets;
 }
 
+/** Starts a takeout for the kinds of these chats. On TAKEOUT_INIT_DELAY it prints the wait and returns null (exit 1). */
+async function startTakeoutOrFail(client: TGClient, targets: ChatTarget[]): Promise<TakeoutHandle | null> {
+    try {
+        return await startTakeout(client, new Set(targets.map((target) => target.kind)));
+    } catch (err) {
+        if (err instanceof TakeoutDelayError) {
+            const hours = (err.waitSeconds / 3600).toFixed(1);
+            fail(
+                `Telegram refused the takeout for now: wait about ${hours} h (${err.waitSeconds} s). ` +
+                    "Telegram allows a takeout only from a login that is old enough, and it may ask you to confirm " +
+                    "the data-export request in another Telegram app. Run without --takeout meanwhile."
+            );
+            return null;
+        }
+
+        throw err;
+    }
+}
+
 // ── Download Command ──────────────────────────────────────────────────
 
 function registerDownloadCommand(history: Command): void {
@@ -139,6 +159,8 @@ function registerDownloadCommand(history: Command): void {
         )
         .option("--embed", "Make semantic embeddings after the download, without asking")
         .option("--no-embed", "Skip the embeddings, without asking")
+        .option("--full", "The whole history, since the first message (not together with --since)")
+        .option("--takeout", "Use a Telegram takeout session (opt-in; Telegram shows a data-export request)")
         .action(
             async (
                 contactName: string | undefined,
@@ -150,6 +172,8 @@ function registerDownloadCommand(history: Command): void {
                     embed?: boolean;
                     chat: string[];
                     dialogs?: string;
+                    full?: boolean;
+                    takeout?: boolean;
                 },
                 command: Command
             ) => {
@@ -160,6 +184,11 @@ function registerDownloadCommand(history: Command): void {
 
                 if (!data) {
                     fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                    return;
+                }
+
+                if (opts.full && opts.since) {
+                    fail("--full and --since do not go together: --full already means since the first message.");
                     return;
                 }
 
@@ -234,7 +263,7 @@ function registerDownloadCommand(history: Command): void {
                     }
                 }
 
-                const since = opts.since ? parseDate(opts.since) : undefined;
+                const since = opts.full ? new Date(0) : opts.since ? parseDate(opts.since) : undefined;
                 const until = opts.until ? parseDate(opts.until) : undefined;
                 const spinner = p.spinner();
                 spinner.start("Connecting to Telegram...");
@@ -253,6 +282,8 @@ function registerDownloadCommand(history: Command): void {
 
                 const store = new TelegramHistoryStore();
                 store.open();
+                let takeout: TakeoutHandle | null = null;
+                let takeoutSucceeded = false;
 
                 try {
                     const targets = targetContacts.map(targetFromContact);
@@ -271,17 +302,31 @@ function registerDownloadCommand(history: Command): void {
                         }
                     }
 
+                    if (opts.takeout && targets.length > 0) {
+                        takeout = await startTakeoutOrFail(client, targets);
+
+                        if (!takeout) {
+                            return;
+                        }
+                    }
+
+                    let failed = false;
+
                     for (const target of targets) {
                         const ok = await downloadChat(client, store, target, {
                             since,
                             until,
                             limit: opts.limit,
+                            takeout: takeout ?? undefined,
                         });
 
                         if (!ok) {
+                            failed = true;
                             process.exitCode = 1;
                         }
                     }
+
+                    takeoutSucceeded = !failed;
 
                     if (await shouldEmbedNow({ flag: opts.embed, targets, watched: contacts })) {
                         for (const target of targets) {
@@ -303,6 +348,12 @@ function registerDownloadCommand(history: Command): void {
                         }
                     }
                 } finally {
+                    if (takeout) {
+                        await finishTakeout(client, takeout, takeoutSucceeded).catch((err: unknown) => {
+                            logger.warn(`Could not finish the takeout session: ${String(err)}`);
+                        });
+                    }
+
                     store.close();
                     await client.disconnect();
                 }
