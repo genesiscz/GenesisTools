@@ -5,6 +5,7 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import type { Api } from "telegram";
 import type { Dialog } from "telegram/tl/custom/dialog";
+import { buildFreshConfig, runAuthFlow, saveSignedInSession } from "../lib/session";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
 import { TGClient } from "../lib/TGClient";
 import type {
@@ -63,62 +64,6 @@ async function promptCredentials(
     }
 
     return { apiId: Number(apiId), apiHash: apiHash as string };
-}
-
-async function runAuthFlow(client: TGClient): Promise<boolean> {
-    p.note(
-        "You'll enter your phone number and a verification code.\nThis connects as YOUR user account (not a bot).",
-        "Telegram Authentication"
-    );
-
-    try {
-        await client.startWithAuth({
-            phoneNumber: async () => {
-                const phone = await p.text({
-                    message: "Phone number (with country code):",
-                    placeholder: "+420123456789",
-                    cancel: "back",
-                });
-
-                if (p.isCancel(phone)) {
-                    throw new Error("Cancelled");
-                }
-
-                return phone as string;
-            },
-            phoneCode: async () => {
-                const code = await p.text({
-                    message: "Verification code (check Telegram):",
-                    placeholder: "12345",
-                    cancel: "back",
-                });
-
-                if (p.isCancel(code)) {
-                    throw new Error("Cancelled");
-                }
-
-                return code as string;
-            },
-            password: async () => {
-                const pass = await p.password({
-                    message: "2FA password (if enabled):",
-                    cancel: "back",
-                });
-
-                if (p.isCancel(pass)) {
-                    throw new Error("Cancelled");
-                }
-
-                return pass as string;
-            },
-        });
-
-        p.log.success("Authenticated successfully!");
-        return true;
-    } catch (err) {
-        p.log.error(`Authentication failed: ${err}`);
-        return false;
-    }
 }
 
 interface DialogOption {
@@ -465,9 +410,19 @@ export function registerConfigureCommand(program: Command): void {
                 const ok = await runAuthFlow(client);
 
                 if (!ok) {
+                    await client.disconnect();
+                    process.exitCode = 1;
                     p.outro("Please try again.");
                     return;
                 }
+
+                await saveSignedInSession(toolConfig, {
+                    apiId: creds.apiId,
+                    apiHash: creds.apiHash,
+                    session: client.getSessionString(),
+                    me: await client.getMe(),
+                });
+                p.log.success("Session saved. A cancel from here on keeps the sign-in.");
             }
 
             const me = await client.getMe();
@@ -477,25 +432,9 @@ export function registerConfigureCommand(program: Command): void {
 
             if (dialogOptions.length === 0) {
                 p.log.warn("No chats found.");
-                const emptyConfig: TelegramConfigDataV2 = {
-                    version: 2,
-                    apiId: effectiveApiId,
-                    apiHash: effectiveApiHash,
-                    session,
-                    me: {
-                        firstName: me.firstName || "",
-                        username: me.username ?? undefined,
-                        phone: me.phone ?? undefined,
-                    },
-                    contacts: [],
-                    globalDefaults: {
-                        modes: { ...DEFAULT_MODE_CONFIG },
-                        watch: { ...DEFAULT_WATCH_CONFIG },
-                        styleProfile: { ...DEFAULT_STYLE_PROFILE },
-                    },
-                    configuredAt: new Date().toISOString(),
-                };
-                await toolConfig.save(emptyConfig);
+                await toolConfig.save(
+                    buildFreshConfig({ apiId: effectiveApiId, apiHash: effectiveApiHash, session, me })
+                );
                 await client.disconnect();
                 p.outro("Configuration saved (no contacts to watch).");
                 return;

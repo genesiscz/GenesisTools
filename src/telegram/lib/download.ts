@@ -1,21 +1,92 @@
+import { ui } from "@genesiscz/utils/cli/ui";
+import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { formatNumber } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { detectLanguage, embedText } from "@genesiscz/utils/macos/nlp";
 import type { EmbedResult } from "@genesiscz/utils/macos/types";
 import * as p from "@genesiscz/utils/prompts/p";
 import pc from "picocolors";
-import { ConversationSyncService, type SyncResult } from "./ConversationSyncService";
+import { ConversationSyncService, type SyncBatchEvent, type SyncResult } from "./ConversationSyncService";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
 import type { ContactConfig } from "./types";
 import { EMBEDDING_LANGUAGES } from "./types";
 
+export interface ChatSyncRequest {
+    client: TGClient;
+    store: TelegramHistoryStore;
+    chatId: string;
+    title: string;
+    since?: Date;
+    until?: Date;
+    limit?: number;
+}
+
+function localStamp(date: Date | number): string {
+    return formatLocalDateTimeStamp(date, { seconds: false });
+}
+
+function secondsSince(startedAt: number): string {
+    return ((Date.now() - startedAt) / 1000).toFixed(1);
+}
+
+/**
+ * Syncs one chat and reports while it runs: one stderr line per stored batch, then one done line.
+ * The start, the range and the finish also go to the day log at info level.
+ * With no since and no until it fetches the newest messages (after the last stored one).
+ */
+export async function syncChatWithReport(request: ChatSyncRequest): Promise<SyncResult> {
+    const { client, store, chatId, title, limit } = request;
+    const isRange = request.since !== undefined || request.until !== undefined;
+    const since = isRange ? (request.since ?? new Date(0)) : undefined;
+    const until = isRange ? (request.until ?? new Date()) : undefined;
+    const startedAt = Date.now();
+    let storedSoFar = 0;
+    let oldestSoFar = Number.POSITIVE_INFINITY;
+
+    const onBatch = (event: SyncBatchEvent): void => {
+        storedSoFar += event.stored;
+        oldestSoFar = Math.min(oldestSoFar, event.oldestDateUnix);
+        ui.dim(`${title}: ${formatNumber(storedSoFar)} stored, back to ${localStamp(oldestSoFar * 1000)}`);
+    };
+
+    const syncService = new ConversationSyncService(client, store);
+    let result: SyncResult;
+
+    if (since && until) {
+        logger.info(
+            `${title}: sync start (chat ${chatId}), range ${localStamp(since)}..${localStamp(until)} (local time)`
+        );
+        result = await syncService.syncRange(chatId, since, until, { limit, onBatch });
+    } else {
+        logger.info(`${title}: sync start (chat ${chatId}), newest messages`);
+        result = await syncService.syncLatest(chatId, { limit, onBatch });
+    }
+
+    const total = store.countMessages(chatId, { since, until, includeDeleted: true });
+    const first = store.getByDateRange(chatId, since, until, 1)[0];
+    const last = store.queryMessages(chatId, { since, until, limit: 1, includeDeleted: true })[0];
+    const span =
+        first && last
+            ? `${localStamp(first.date_unix * 1000)}..${localStamp(last.date_unix * 1000)} (local time)`
+            : "no messages in range";
+    const attachments =
+        result.attachmentsIndexed > 0 ? `, ${formatNumber(result.attachmentsIndexed)} attachments indexed` : "";
+
+    logger.info(
+        `${title}: done, ${formatNumber(result.synced)} new, ${formatNumber(total)} in range, ${span}, ${secondsSince(startedAt)} s${attachments}`
+    );
+
+    return result;
+}
+
+/** Downloads one watched chat. Returns false when the sync failed; the error is logged. */
 export async function downloadContact(
     client: TGClient,
     store: TelegramHistoryStore,
     contact: ContactConfig,
     options: { since?: Date; until?: Date; limit?: number }
-): Promise<void> {
+): Promise<boolean> {
     p.log.step(pc.bold(contact.displayName));
 
     const spinner = p.spinner();
@@ -25,7 +96,8 @@ export async function downloadContact(
 
     try {
         totalEstimate = await client.getMessageCount(contact.userId);
-    } catch {
+    } catch (err) {
+        logger.debug(`${contact.displayName}: message count failed: ${String(err)}`);
         spinner.stop("Could not count messages");
         totalEstimate = 0;
     }
@@ -39,41 +111,12 @@ export async function downloadContact(
         spinner.stop(`Found ${formatNumber(totalEstimate)} total messages`);
     }
 
-    const progressSpinner = p.spinner();
-    progressSpinner.start("Syncing messages...");
-
-    const syncService = new ConversationSyncService(client, store);
-
     try {
-        let result: SyncResult;
-
-        if (options.since || options.until) {
-            const since = options.since ?? new Date(0);
-            const until = options.until ?? new Date();
-            result = await syncService.syncRange(contact.userId, since, until, {
-                limit: options.limit,
-                onProgress: (synced) => {
-                    progressSpinner.message(`Synced ${formatNumber(synced)} messages`);
-                },
-            });
-        } else {
-            result = await syncService.syncLatest(contact.userId, {
-                limit: options.limit,
-                onProgress: (synced) => {
-                    progressSpinner.message(`Synced ${formatNumber(synced)} messages`);
-                },
-            });
-        }
-
-        progressSpinner.stop(
-            `${pc.green(formatNumber(result.synced))} new messages stored` +
-                (result.attachmentsIndexed > 0
-                    ? `, ${formatNumber(result.attachmentsIndexed)} attachments indexed`
-                    : "")
-        );
+        await syncChatWithReport({ client, store, chatId: contact.userId, title: contact.displayName, ...options });
+        return true;
     } catch (err) {
-        progressSpinner.stop("Error during sync");
-        p.log.error(`Sync error: ${String(err)}`);
+        logger.error(`${contact.displayName}: sync error: ${String(err)}`);
+        return false;
     }
 }
 

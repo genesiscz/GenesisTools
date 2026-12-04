@@ -10,9 +10,19 @@ const BATCH_SIZE = 100;
 const INITIAL_SYNC_LIMIT = 100;
 const MAX_RETRIES = 5;
 
+/** One stored batch: stored counts the rows this batch added (a message already stored is not counted); the dates span the batch. */
+export interface SyncBatchEvent {
+    chatId: string;
+    stored: number;
+    oldestDateUnix: number;
+    newestDateUnix: number;
+}
+
 interface SyncOptions {
     limit?: number;
     onProgress?: (synced: number, total: number | null) => void;
+    /** Called after each stored batch. */
+    onBatch?: (event: SyncBatchEvent) => void;
 }
 
 export interface SyncResult {
@@ -76,15 +86,12 @@ export class ConversationSyncService {
             }
 
             if (batch.length >= BATCH_SIZE) {
-                synced += this.store.insertMessages(chatId, batch);
-                batch.length = 0;
+                synced += this.storeBatch(chatId, batch, options);
                 options?.onProgress?.(synced, null);
             }
         }
 
-        if (batch.length > 0) {
-            synced += this.store.insertMessages(chatId, batch);
-        }
+        synced += this.storeBatch(chatId, batch, options);
 
         if (highestId > 0) {
             this.store.setLastSyncedId(chatId, highestId);
@@ -134,32 +141,6 @@ export class ConversationSyncService {
         return { synced: totalSynced, attachmentsIndexed: totalAttachments, segments: totalSegments };
     }
 
-    async queryWithAutoFetch(
-        chatId: string,
-        options: {
-            sender?: "me" | "them" | "any";
-            since?: Date;
-            until?: Date;
-            textPattern?: string;
-            limit?: number;
-            localOnly?: boolean;
-        }
-    ) {
-        if (!options.localOnly && (options.since || options.until)) {
-            const since = options.since ?? new Date(0);
-            const until = options.until ?? new Date();
-            await this.syncRange(chatId, since, until);
-        }
-
-        return this.store.queryMessages(chatId, {
-            sender: options.sender,
-            since: options.since,
-            until: options.until,
-            textPattern: options.textPattern,
-            limit: options.limit,
-        });
-    }
-
     private async syncDateRange(
         chatId: string,
         fromUnix: number,
@@ -205,8 +186,7 @@ export class ConversationSyncService {
                 }
 
                 if (batch.length >= BATCH_SIZE) {
-                    synced += this.store.insertMessages(chatId, batch);
-                    batch.length = 0;
+                    synced += this.storeBatch(chatId, batch, options);
                 }
             }
         } catch (err: unknown) {
@@ -223,9 +203,7 @@ export class ConversationSyncService {
             throw err;
         }
 
-        if (batch.length > 0) {
-            synced += this.store.insertMessages(chatId, batch);
-        }
+        synced += this.storeBatch(chatId, batch, options);
 
         const isLimitedRangeFetch = typeof iterOptions.limit === "number";
 
@@ -239,6 +217,25 @@ export class ConversationSyncService {
         }
 
         return { synced, attachmentsIndexed, segments: synced > 0 && !isLimitedRangeFetch ? 1 : 0 };
+    }
+
+    private storeBatch(chatId: string, batch: SerializedMessage[], options?: SyncOptions): number {
+        if (batch.length === 0) {
+            return 0;
+        }
+
+        const stored = this.store.insertMessages(chatId, batch);
+        let oldestDateUnix = Number.POSITIVE_INFINITY;
+        let newestDateUnix = 0;
+
+        for (const msg of batch) {
+            oldestDateUnix = Math.min(oldestDateUnix, msg.dateUnix);
+            newestDateUnix = Math.max(newestDateUnix, msg.dateUnix);
+        }
+
+        batch.length = 0;
+        options?.onBatch?.({ chatId, stored, oldestDateUnix, newestDateUnix });
+        return stored;
     }
 
     private indexAttachments(chatId: string, rawMsg: Api.Message): number {

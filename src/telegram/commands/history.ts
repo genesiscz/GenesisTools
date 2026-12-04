@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseDate } from "@genesiscz/utils/date";
 import { formatNumber } from "@genesiscz/utils/format";
@@ -9,34 +10,59 @@ import { formatTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { AttachmentDownloader } from "../lib/AttachmentDownloader";
-import { ConversationSyncService } from "../lib/ConversationSyncService";
 import { parseDate as parseDateNatural } from "../lib/DateParser";
-import { downloadContact, embedMessages } from "../lib/download";
+import { downloadContact, embedMessages, syncChatWithReport } from "../lib/download";
 import { type ExportFormat, formatMessages, VALID_EXPORT_FORMATS } from "../lib/export";
 import { displayResults } from "../lib/search";
+import { openClient, TelegramSessionError } from "../lib/session";
 import { TelegramHistoryStore } from "../lib/TelegramHistoryStore";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
-import { TGClient } from "../lib/TGClient";
+import type { TGClient } from "../lib/TGClient";
 import type { ContactConfig, SearchResult } from "../lib/types";
 import { EMBEDDING_LANGUAGES } from "../lib/types";
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
-async function ensureClient(config: TelegramToolConfig): Promise<TGClient | null> {
-    if (!config.hasValidSession()) {
-        p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
-        return null;
+/** Prints the error and makes the command exit 1, so an agent can tell a failure from an empty result. */
+function fail(message: string): void {
+    p.log.error(message);
+    process.exitCode = 1;
+}
+
+async function connectOrFail(config: TelegramToolConfig): Promise<TGClient | null> {
+    try {
+        return await openClient(config);
+    } catch (err) {
+        if (err instanceof TelegramSessionError) {
+            fail(err.message);
+            return null;
+        }
+
+        throw err;
+    }
+}
+
+/** --embed or --no-embed decide; with neither, ask in a terminal and skip without one. */
+async function shouldEmbedNow(flag: boolean | undefined, contacts: ContactConfig[]): Promise<boolean> {
+    if (flag !== undefined) {
+        return flag;
     }
 
-    const client = TGClient.fromConfig(config);
-    const authorized = await client.connect();
-
-    if (!authorized) {
-        p.log.error(`Session expired. Run: ${toolCommand("telegram configure")}`);
-        return null;
+    if (!isInteractive()) {
+        const target = contacts.length === 1 ? `"${contacts[0].displayName}"` : "--all";
+        p.log.info(
+            `Embeddings skipped: no terminal to ask in and no --embed. To make them: ${toolCommand(`telegram history embed ${target}`)}`
+        );
+        return false;
     }
 
-    return client;
+    const answer = await p.confirm({
+        message: "Generate semantic embeddings for new messages?",
+        initialValue: true,
+        cancel: "back",
+    });
+
+    return !p.isCancel(answer) && answer === true;
 }
 
 function resolveContact(contacts: ContactConfig[], nameOrId: string): ContactConfig | undefined {
@@ -61,6 +87,8 @@ function registerDownloadCommand(history: Command): void {
         .option("--until <date>", "End date (YYYY-MM-DD)")
         .option("--limit <n>", "Max messages to download", parseInt)
         .option("--all", "Download all configured contacts")
+        .option("--embed", "Make semantic embeddings after the download, without asking")
+        .option("--no-embed", "Skip the embeddings, without asking")
         .action(
             async (
                 contactName: string | undefined,
@@ -69,7 +97,9 @@ function registerDownloadCommand(history: Command): void {
                     until?: string;
                     limit?: number;
                     all?: boolean;
-                }
+                    embed?: boolean;
+                },
+                command: Command
             ) => {
                 p.intro(pc.bgMagenta(pc.white(" telegram history download ")));
 
@@ -77,14 +107,14 @@ function registerDownloadCommand(history: Command): void {
                 const data = await config.load();
 
                 if (!data) {
-                    p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                    fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
                     return;
                 }
 
                 const contacts = data.contacts;
 
                 if (contacts.length === 0) {
-                    p.log.warn(`No contacts configured. Run: ${toolCommand("telegram configure")}`);
+                    fail(`No contacts configured. Run: ${toolCommand("telegram configure")}`);
                     return;
                 }
 
@@ -96,13 +126,17 @@ function registerDownloadCommand(history: Command): void {
                     const found = resolveContact(contacts, contactName);
 
                     if (!found) {
-                        p.log.error(
+                        fail(
                             `Contact "${contactName}" not found. Available: ${contacts.map((c) => c.displayName).join(", ")}`
                         );
                         return;
                     }
 
                     targetContacts = [found];
+                } else if (!isInteractive()) {
+                    fail("Give a contact or --all: there is no terminal to ask in.");
+                    command.outputHelp({ error: true });
+                    return;
                 } else {
                     const selected = await p.select({
                         message: "Which contact to download?",
@@ -137,7 +171,10 @@ function registerDownloadCommand(history: Command): void {
                 const spinner = p.spinner();
                 spinner.start("Connecting to Telegram...");
 
-                const client = await ensureClient(config);
+                const client = await connectOrFail(config).catch((err: unknown) => {
+                    spinner.stop("Connection failed");
+                    throw err;
+                });
 
                 if (!client) {
                     spinner.stop("Connection failed");
@@ -154,20 +191,18 @@ function registerDownloadCommand(history: Command): void {
 
                 try {
                     for (const contact of targetContacts) {
-                        await downloadContact(client, store, contact, {
+                        const ok = await downloadContact(client, store, contact, {
                             since,
                             until,
                             limit: opts.limit,
                         });
+
+                        if (!ok) {
+                            process.exitCode = 1;
+                        }
                     }
 
-                    const shouldEmbed = await p.confirm({
-                        message: "Generate semantic embeddings for new messages?",
-                        initialValue: true,
-                        cancel: "back",
-                    });
-
-                    if (!p.isCancel(shouldEmbed) && shouldEmbed) {
+                    if (await shouldEmbedNow(opts.embed, targetContacts)) {
                         for (const contact of targetContacts) {
                             const embedSpinner = p.spinner();
                             embedSpinner.start(`Embedding ${contact.displayName}...`);
@@ -191,7 +226,7 @@ function registerDownloadCommand(history: Command): void {
                     await client.disconnect();
                 }
 
-                p.outro("Download complete.");
+                p.outro(process.exitCode === 1 ? "Download finished with errors." : "Download complete.");
             }
         );
 }
@@ -203,21 +238,21 @@ function registerEmbedCommand(history: Command): void {
         .command("embed [contact]")
         .description("Generate semantic embeddings for downloaded messages")
         .option("--all", "Embed all contacts")
-        .action(async (contactName: string | undefined, opts: { all?: boolean }) => {
+        .action(async (contactName: string | undefined, opts: { all?: boolean }, command: Command) => {
             p.intro(pc.bgMagenta(pc.white(" telegram history embed ")));
 
             const config = new TelegramToolConfig();
             const data = await config.load();
 
             if (!data) {
-                p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
                 return;
             }
 
             const contacts = data.contacts;
 
             if (contacts.length === 0) {
-                p.log.warn("No contacts configured.");
+                fail("No contacts configured.");
                 return;
             }
 
@@ -229,13 +264,17 @@ function registerEmbedCommand(history: Command): void {
                 const found = resolveContact(contacts, contactName);
 
                 if (!found) {
-                    p.log.error(
+                    fail(
                         `Contact "${contactName}" not found. Available: ${contacts.map((c) => c.displayName).join(", ")}`
                     );
                     return;
                 }
 
                 targetContacts = [found];
+            } else if (!isInteractive()) {
+                fail("Give a contact or --all: there is no terminal to ask in.");
+                command.outputHelp({ error: true });
+                return;
             } else {
                 const selected = await p.select({
                     message: "Which contact to embed?",
@@ -330,14 +369,14 @@ function registerSearchCommand(history: Command): void {
                 const data = await config.load();
 
                 if (!data) {
-                    p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                    fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
                     return;
                 }
 
                 const contact = resolveContact(data.contacts, contactName);
 
                 if (!contact) {
-                    p.log.error(
+                    fail(
                         `Contact "${contactName}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
                     );
                     return;
@@ -426,7 +465,7 @@ function registerExportCommand(history: Command): void {
                 }
             ) => {
                 if (!VALID_EXPORT_FORMATS.includes(opts.format as ExportFormat)) {
-                    p.log.error(`Invalid format "${opts.format}". Use: ${VALID_EXPORT_FORMATS.join(", ")}`);
+                    fail(`Invalid format "${opts.format}". Use: ${VALID_EXPORT_FORMATS.join(", ")}`);
                     return;
                 }
 
@@ -434,14 +473,14 @@ function registerExportCommand(history: Command): void {
                 const data = await config.load();
 
                 if (!data) {
-                    p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                    fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
                     return;
                 }
 
                 const contact = resolveContact(data.contacts, contactName);
 
                 if (!contact) {
-                    p.log.error(
+                    fail(
                         `Contact "${contactName}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
                     );
                     return;
@@ -487,7 +526,7 @@ function registerStatsCommand(history: Command): void {
             const data = await config.load();
 
             if (!data) {
-                p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
                 return;
             }
 
@@ -499,7 +538,7 @@ function registerStatsCommand(history: Command): void {
                     const contact = resolveContact(data.contacts, contactName);
 
                     if (!contact) {
-                        p.log.error(
+                        fail(
                             `Contact "${contactName}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
                         );
                         return;
@@ -599,14 +638,14 @@ function registerQueryCommand(history: Command): void {
                 const data = await config.load();
 
                 if (!data) {
-                    p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                    fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
                     return;
                 }
 
                 const contact = resolveContact(data.contacts, opts.from);
 
                 if (!contact) {
-                    p.log.error(
+                    fail(
                         `Contact "${opts.from}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
                     );
                     return;
@@ -616,12 +655,12 @@ function registerQueryCommand(history: Command): void {
                 const until = opts.until ? (parseDateNatural(opts.until) ?? undefined) : undefined;
 
                 if (opts.since && !since) {
-                    p.log.error(`Invalid --since date: "${opts.since}"`);
+                    fail(`Invalid --since date: "${opts.since}"`);
                     return;
                 }
 
                 if (opts.until && !until) {
-                    p.log.error(`Invalid --until date: "${opts.until}"`);
+                    fail(`Invalid --until date: "${opts.until}"`);
                     return;
                 }
 
@@ -631,48 +670,40 @@ function registerQueryCommand(history: Command): void {
 
                 try {
                     if (!opts.localOnly) {
-                        client = await ensureClient(config);
+                        client = await connectOrFail(config);
 
                         if (!client) {
                             return;
                         }
 
-                        const syncService = new ConversationSyncService(client, store);
-                        const results = await syncService.queryWithAutoFetch(contact.userId, {
-                            sender: opts.sender as "me" | "them" | "any",
-                            since,
-                            until,
-                            textPattern: opts.text,
-                            limit: opts.limit,
-                            localOnly: opts.localOnly,
-                        });
-
-                        for (const msg of results) {
-                            const direction = msg.is_outgoing ? "\u2192" : "\u2190";
-                            const date = new Date(msg.date_unix * 1000).toLocaleString();
-                            const text = msg.text ?? "[media]";
-                            out.println(`${date} ${direction} ${text}`);
+                        if (since || until) {
+                            await syncChatWithReport({
+                                client,
+                                store,
+                                chatId: contact.userId,
+                                title: contact.displayName,
+                                since: since ?? new Date(0),
+                                until: until ?? new Date(),
+                            });
                         }
-
-                        out.println(`\n${results.length} message(s) found`);
-                    } else {
-                        const results = store.queryMessages(contact.userId, {
-                            sender: opts.sender as "me" | "them" | "any",
-                            since,
-                            until,
-                            textPattern: opts.text,
-                            limit: opts.limit,
-                        });
-
-                        for (const msg of results) {
-                            const direction = msg.is_outgoing ? "\u2192" : "\u2190";
-                            const date = new Date(msg.date_unix * 1000).toLocaleString();
-                            const text = msg.text ?? "[media]";
-                            out.println(`${date} ${direction} ${text}`);
-                        }
-
-                        out.println(`\n${results.length} message(s) found`);
                     }
+
+                    const results = store.queryMessages(contact.userId, {
+                        sender: opts.sender as "me" | "them" | "any",
+                        since,
+                        until,
+                        textPattern: opts.text,
+                        limit: opts.limit,
+                    });
+
+                    for (const msg of results) {
+                        const direction = msg.is_outgoing ? "\u2192" : "\u2190";
+                        const date = new Date(msg.date_unix * 1000).toLocaleString();
+                        const text = msg.text ?? "[media]";
+                        out.println(`${date} ${direction} ${text}`);
+                    }
+
+                    out.println(`\n${results.length} message(s) found`);
                 } finally {
                     store.close();
 
@@ -701,14 +732,14 @@ function registerAttachmentsCommand(history: Command): void {
             const data = await config.load();
 
             if (!data) {
-                p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
                 return;
             }
 
             const contact = resolveContact(data.contacts, opts.from);
 
             if (!contact) {
-                p.log.error(
+                fail(
                     `Contact "${opts.from}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
                 );
                 return;
@@ -758,20 +789,20 @@ function registerAttachmentsCommand(history: Command): void {
             const data = await config.load();
 
             if (!data) {
-                p.log.error(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
                 return;
             }
 
             const contact = resolveContact(data.contacts, opts.from);
 
             if (!contact) {
-                p.log.error(
+                fail(
                     `Contact "${opts.from}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
                 );
                 return;
             }
 
-            const client = await ensureClient(config);
+            const client = await connectOrFail(config);
 
             if (!client) {
                 return;
