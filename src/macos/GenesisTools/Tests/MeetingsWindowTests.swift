@@ -38,6 +38,14 @@ final class MeetingsWindowTests: XCTestCase {
         XCTAssertTrue(removed.isDecidable)
     }
 
+    func testQuestionWithAnObjectProposedAnswerDecodes() throws {
+        let source = #"{"id":"i3","kind":"question","status":"suggested","about":"speaker","question":"Who speaks?","choices":["Ann","Bob"],"proposed":{"answer":"Ann, then Bob","from":"fixture words"},"fromSec":1,"toSec":2}"#
+        let item = try JSONDecoder().decode(MeetingItem.self, from: Data(source.utf8))
+        XCTAssertEqual(item.proposed, "Ann, then Bob")
+        let bare = #"{"id":"i4","kind":"question","status":"suggested","question":"Who speaks?"}"#
+        XCTAssertNil(try JSONDecoder().decode(MeetingItem.self, from: Data(bare.utf8)).proposed)
+    }
+
     func testNativeSpeakerEvidenceDecodesTheSharedCompactFacts() throws {
         let source = #"{"meeting":"m1","gapSec":120,"timed":true,"speakers":[],"hints":[],"evidence":{"summary":["Indicator gap 60s to 120s"],"lines":"0|00:05|p1|mic?|e?|s[]|m[]|Fixture"}}"#
         let result = try JSONDecoder().decode(MeetingsAPI.MeetingSpeakers.Result.self, from: Data(source.utf8))

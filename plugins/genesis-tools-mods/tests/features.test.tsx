@@ -5869,3 +5869,32 @@ test("the band above the prompt draws while every engine call of its rows is hel
     await clock.advance(100);
     await ui.unmount();
 });
+
+test("links: a work item id opens that item in the hub's Work mode, and stays text when the hub link opens nothing", async () => {
+    const reply = (probe: GenesisProbe) => ({
+        host: checkoutHost(),
+        home: "/home/test",
+        cwd: "/work/api",
+        root: undefined,
+        repo: undefined,
+        project: undefined,
+        linked: new Map(),
+        named: [],
+        worked: [],
+        above: [],
+        line: [],
+        sessionId: "s1",
+        askedBefore: new Set<number>(),
+        probe,
+        log: [],
+    });
+
+    expect(await linkLine(reply(ALL_LINKS), "work item w_8hrsi77f only records it.\n")).toBe(
+        "work item [w_8hrsi77f](https://links.example.test/hub?work=w_8hrsi77f) only records it.\n"
+    );
+    // A code span, a longer word and a handoff id stay as written.
+    expect(await linkLine(reply(ALL_LINKS), "`w_8hrsi77f`, xw_8hrsi77f, w_8hrsi77fz and h_8hrsi77f\n")).toBe(
+        "`w_8hrsi77f`, xw_8hrsi77f, w_8hrsi77fz and h_8hrsi77f\n"
+    );
+    expect(await linkLine(reply(NO_LINKS), "w_8hrsi77f\n")).toBe("w_8hrsi77f\n");
+});

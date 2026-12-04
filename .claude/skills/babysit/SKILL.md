@@ -501,6 +501,46 @@ Record each branch's old head and old base before restacking. After a conflict r
 for every restacked branch against the integration branch as in step 2, and restore dropped or unexplained changed
 files before pushing. Use `resolve-same.ts` as the only automatic resolver; never automatically keep an entire side.
 
+### A merge train: many PRs into master in one run
+
+Use it when the user asks to land several PRs at once (2026-12-02: 19 PRs in 100 minutes). Start from the table:
+
+```bash
+bun .claude/skills/babysit/scripts/merge-train.ts          # every open PR: base, mergeable, bot review at head, CI, open threads by severity
+```
+
+- **The gate is facts, not size.** A PR is ready when a bot approved its current head, CI is green on that head, and no
+  open thread is Critical, High or Security. Size only decides the order. A valid Security thread is fixed before the
+  merge in any round; a High gets one more round. Everything else that is open goes into ONE tracking handoff
+  (`handoff_post`, one task per PR with its thread count and severities), worked later as a batch.
+- **The order.** Ready PRs that merge clean first, smallest first; then the ready ones that conflict; then stacks
+  bottom-up. Every merge moves master, so a conflict resolved before master stops moving is resolved twice.
+- **Before the first merge**, prove that every review-round fix is on its PR branch and on unified:
+  `bun .claude/skills/babysit/scripts/unified-behind.ts --branch <unified> origin/<pr branch>` for each PR.
+- **Each merge** is `tools github merge --rebase <pr> --delete-branch`. When it answers "Resolve locally", rebase the
+  branch onto `origin/master` in a scratch worktree with `git -c rerere.enabled=false rebase`, push it with
+  `--force-with-lease`, and run the merge again.
+  - A conflict in only the plugin version files (`.claude-plugin/marketplace.json`, the plugin's `plugin.json`):
+    keep the base's lines and bump the version once after the train.
+  - 🛑 Never let rerere answer: it replayed an old answer for a test file in the #865 rebase and stopped the rebase with
+    nothing left to resolve. Abort and run the rebase again with `rerere.enabled=false`.
+  - Two sides that each added a block at one place: keep both, and count the blocks afterwards (`rg -c 'describe\("<name>"'`).
+    The merge of master into unified left two test blocks twice, with no conflict marker.
+  - A stacked child whose parent just merged is moved with only its own commits:
+    `git rebase --onto origin/master <old parent head> <child>`. A plain rebase replays the parent's commits again and
+    conflicts on each one.
+- **Checks run at checkpoints, not per PR**, when the user says so and CI is green on the heads: after the train, a
+  fresh worktree of master, `bun install`, `tsc-rs --noEmit -p tsconfig.json`, `bun scripts/ci/lint-rules.ts`, the
+  guards, then `bun run test`. To tell a new failure from an old one, run the failing files again on the master of
+  before the train in the same worktree. Fix a new failure with its own commit on master, pushed with the full hook.
+- **Then merge master into unified** (a merge commit, never a force-push). A file unified never changed after the PR
+  was cut takes master's copy: compare unified's blob with the blob at the PR's head of before its review rounds. For
+  the files both sides changed, the real merge base is that old PR head, not git's: a three-way merge from it is clean
+  where git's own base shows a conflict in every hunk (#871: 54 hunks). Finish with
+  `git diff --shortstat origin/master <unified>`: after a full train it lists only work that is in no PR.
+- **A GitHub PR can read "closed" after a rebase merge** although master holds its head (#887). Check with
+  `git merge-base --is-ancestor <head> origin/master`, not with the PR state.
+
 ## 7c. Disk: watch it, reclaim /tmp yourself
 
 A night of worktrees, Swift builds and test runs fills a disk. `df-watch.ts --below-gb 5` runs from the start of

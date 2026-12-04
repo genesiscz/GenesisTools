@@ -2369,6 +2369,29 @@ test("a peekaboo capture that exits 0 but says success false fails, instead of c
     }
 });
 
+test("native display output cut by its deadline, or empty, is a capture error the recording retries", async () => {
+    const commands = await import("@genesiscz/utils/process/bounded-command");
+    const late = Object.assign(new Error("Command deadline reached."), { code: "ETIMEDOUT" });
+    // The deadline fired, the late JSON was dropped, and the tool still exited 0 (2026-12-03 19:24).
+    const answers = [
+        { status: 0, stdout: "", stderr: "", signal: null, error: late },
+        { status: 0, stdout: "", stderr: "", signal: null },
+    ];
+    const recorder = new NativeFrameRecorder({ axTool: async () => ["/fixture/ax-tool"], launch: (argv) => argv });
+
+    for (const answer of answers) {
+        const run = spyOn(commands, "boundedCommand").mockImplementation(async ({ command }) =>
+            command.at(-1) === "screens" ? answer : { status: 0, stdout: "", stderr: "", signal: null }
+        );
+
+        try {
+            await expect(recorder.displays()).rejects.toBeInstanceOf(CaptureError);
+        } finally {
+            run.mockRestore();
+        }
+    }
+});
+
 test("peekaboo display output rejects incomplete JSON as a capture error", async () => {
     const commands = await import("@genesiscz/utils/process/bounded-command");
     const { PeekabooFrameRecorder } = await import("./peekaboo");

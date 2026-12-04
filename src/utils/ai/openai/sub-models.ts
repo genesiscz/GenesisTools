@@ -19,6 +19,7 @@ export const OPENAI_SUB_BUILTIN_ALIAS_NAMES = [
     "luna",
     "sol",
     "sol6",
+    "sol61",
 ] as const;
 
 const OPENAI_SUB_BUILTIN_ALIASES: Record<string, (catalog: WhamModelRecord[]) => string | undefined> = {
@@ -27,6 +28,8 @@ const OPENAI_SUB_BUILTIN_ALIASES: Record<string, (catalog: WhamModelRecord[]) =>
     luna: () => "gpt-6-luna",
     sol: () => "gpt-6.2-sol",
     sol6: () => "gpt-6-sol",
+    // The Sol for review and fix workers: 6.2 runs only under a strict plan-it spec.
+    sol61: () => "gpt-6.1-sol",
     latest: (catalog) => catalog.find((record) => record.visibility === "list")?.slug,
     codex: (catalog) =>
         catalog.find((record) => record.visibility === "list" && record.slug.includes("codex"))?.slug ??

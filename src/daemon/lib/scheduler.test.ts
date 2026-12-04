@@ -803,3 +803,79 @@ describe("dispatch with priorities and missed runs", () => {
         expect(state.nextRunAt.getTime()).toBeGreaterThan(Date.now());
     });
 });
+
+describe("battery minimum", () => {
+    const task: DaemonTask = {
+        name: "purge",
+        command: "true",
+        every: "every 2 hours",
+        retries: 0,
+        enabled: true,
+        power: { minBatteryPercent: 50 },
+    };
+
+    test("pmset output gives the source and the charge, and a Mac without a battery gives no charge", async () => {
+        const { parsePmsetBatt } = await import("@genesiscz/utils/macos/power");
+
+        expect(
+            parsePmsetBatt(
+                "Now drawing from 'AC Power'\n -InternalBattery-0 (id=23527523)\t18%; charging; (no estimate) present: true\n"
+            )
+        ).toEqual({ source: "ac", batteryPercent: 18 });
+        expect(
+            parsePmsetBatt(
+                "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t100%; discharging; 9:01 remaining"
+            )
+        ).toEqual({ source: "battery", batteryPercent: 100 });
+        expect(parsePmsetBatt("Now drawing from 'AC Power'\n")).toEqual({ source: "ac", batteryPercent: null });
+        expect(parsePmsetBatt("garbage")).toBeNull();
+    });
+
+    test("a due run under the minimum is deferred 15 minutes, on AC too, and runs once the charge reaches it", async () => {
+        const { POWER_RECHECK_MS } = await import("./scheduler");
+        const now = new Date("2026-12-04T00:30:00Z");
+        const taskStates = new Map<string, TaskState>([
+            ["purge", { nextRunAt: new Date(now.getTime() - 1_000), attemptCount: 0, running: false }],
+        ]);
+        const activeRuns = new Set<string>();
+        runTaskMock.mockClear();
+
+        dispatchDueTasks({
+            tasks: [task],
+            taskStates,
+            activeRuns,
+            logsBaseDir,
+            now,
+            notify: noopNotify,
+            runTask: runTaskMock,
+            power: { source: "ac", batteryPercent: 49 },
+        });
+
+        expect(runTaskMock).not.toHaveBeenCalled();
+        expect(taskStates.get("purge")?.nextRunAt.getTime()).toBe(now.getTime() + POWER_RECHECK_MS);
+
+        const later = new Date(now.getTime() + POWER_RECHECK_MS);
+        dispatchDueTasks({
+            tasks: [task],
+            taskStates,
+            activeRuns,
+            logsBaseDir,
+            now: later,
+            notify: noopNotify,
+            runTask: runTaskMock,
+            power: { source: "battery", batteryPercent: 50 },
+        });
+        await drainActiveRuns(activeRuns);
+
+        expect(runTaskMock).toHaveBeenCalledTimes(1);
+    });
+
+    test("an unknown charge (no battery, failed read) and a task without a minimum both run", async () => {
+        const { batteryHoldsBack } = await import("./scheduler");
+
+        expect(batteryHoldsBack(task, null)).toBe(false);
+        expect(batteryHoldsBack(task, { source: "ac", batteryPercent: null })).toBe(false);
+        expect(batteryHoldsBack({ ...task, power: undefined }, { source: "battery", batteryPercent: 5 })).toBe(false);
+        expect(batteryHoldsBack(task, { source: "battery", batteryPercent: 49 })).toBe(true);
+    });
+});

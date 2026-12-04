@@ -76,6 +76,7 @@ example between two launchd restarts in a crash loop), `--uninstall` does nothin
 | `--priority [high\|normal\|low]` | Child QoS and start order (see Priority below) |
 | `--missed-run [asap\|on-wake\|retry-at\|skip]` | Daily tasks: what a run missed while the Mac slept does |
 | `--retry-at <times>` | Comma-separated `HH:MM` times; implies `--missed-run retry-at` |
+| `--min-battery <percent>` | Defer a scheduled run 15 minutes at a time while the battery is under this percent, on AC power too (`off` removes it). A Mac without a battery, or a failed `pmset` read, runs it. `run` by hand ignores it |
 | `--description <text>` | A one-line description |
 | `--command <cmd>` | The shell command the task runs; replaces the old one whole |
 | `--json` | Print the updated task as JSON |

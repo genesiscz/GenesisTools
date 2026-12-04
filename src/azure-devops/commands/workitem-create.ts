@@ -12,6 +12,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { Api } from "@app/azure-devops/api";
 import { CACHE_TTL, storage } from "@app/azure-devops/cache";
+import { createWorkItemExplained } from "@app/azure-devops/lib/rule-errors";
 import type {
     AzureConfig,
     JsonPatchOperation,
@@ -451,7 +452,7 @@ async function runInteractiveCreate(api: Api, config: AzureConfig): Promise<void
                 out.println("\n⏳ Creating work item...");
                 logger.debug(`[create] Creating ${state.type} with ${operations.length} operations`);
                 logger.debug(`[create] Operations: ${SafeJSON.stringify(operations.map((o) => o.path))}`);
-                const created = await activeApi.createWorkItem(state.type!, operations);
+                const created = await createWorkItemExplained({ api: activeApi, type: state.type!, operations });
                 logger.debug(`[create] Created work item #${created.id}`);
 
                 out.println(`\n✅ Created work item #${created.id}: ${created.title}`);
@@ -664,7 +665,7 @@ async function createFromFile(api: Api, config: AzureConfig, filePath: string): 
 
     // Create the work item
     out.println("⏳ Creating work item...");
-    const created = await api.createWorkItem(template.type, operations);
+    const created = await createWorkItemExplained({ api, type: template.type, operations });
 
     out.println(`\n✅ Created work item #${created.id}: ${created.title}`);
     out.println(`   URL: ${created.url}`);
@@ -851,7 +852,7 @@ Examples:
         }
 
         out.println("⏳ Creating work item...");
-        const created = await api.createWorkItem(type, operations);
+        const created = await createWorkItemExplained({ api, type, operations });
 
         out.println(`\n✅ Created work item #${created.id}: ${created.title}`);
         out.println(`   URL: ${created.url}`);

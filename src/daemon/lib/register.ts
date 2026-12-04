@@ -1,7 +1,7 @@
 import { ensureStorage, getTask, removeTask, upsertTask } from "./config";
 import { parseInterval } from "./interval";
 import { isValidTaskName } from "./run-log-name";
-import type { DaemonTask, RunLogRetention, TaskPriority } from "./types";
+import type { DaemonTask, RunLogRetention, TaskPowerPolicy, TaskPriority } from "./types";
 
 export const DEFAULT_RETENTION: RunLogRetention = { maxAgeDays: 14, minRuns: 50 };
 
@@ -20,6 +20,8 @@ export interface RegisterTaskOptions {
     retention?: RunLogRetention;
     /** The task's default priority. A priority already stored (set by the user) wins on re-registration. */
     priority?: TaskPriority;
+    /** The task's default power conditions. A policy already stored (set by the user) wins on re-registration. */
+    power?: TaskPowerPolicy;
 }
 
 function validateTaskName(name: string): void {
@@ -61,6 +63,7 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
               ? { priority: opts.priority }
               : {}),
         ...(existing?.missedRun ? { missedRun: existing.missedRun } : {}),
+        ...(existing?.power ? { power: existing.power } : opts.power ? { power: opts.power } : {}),
     };
 
     await upsertTask(task);

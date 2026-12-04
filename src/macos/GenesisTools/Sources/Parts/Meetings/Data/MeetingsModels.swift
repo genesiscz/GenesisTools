@@ -89,7 +89,8 @@ struct MeetingItem: Decodable, Equatable, Hashable, Identifiable {
     let heard: String?
     var heardStem: String? = nil
     var proposedStem: String? = nil
-    let proposed: String?
+    /// A term's spelling, or a question's proposed answer (the CLI writes `{answer, from}` for a question).
+    @ProposedText var proposed: String?
     let meaning: String?
     /// A term read aloud from a document: its exact text replaces the heard words, with the source.
     let quote: Quote?
@@ -154,6 +155,35 @@ struct MeetingItem: Decodable, Equatable, Hashable, Identifiable {
     }
 
     var wordSuggestion: String? { about == "term" ? choices?.first : nil }
+}
+
+/// `proposed` on a meeting item: a string for a term, an object `{answer, from}` for a question (findings.ts). Both read
+/// as text, so one shape the window does not use never stops the whole record from decoding.
+@propertyWrapper
+struct ProposedText: Decodable, Equatable, Hashable {
+    var wrappedValue: String?
+
+    init(wrappedValue: String?) { self.wrappedValue = wrappedValue }
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() {
+            wrappedValue = nil
+        } else if let text = try? value.decode(String.self) {
+            wrappedValue = text
+        } else {
+            wrappedValue = try value.decode(Answer.self).answer
+        }
+    }
+
+    private struct Answer: Decodable { let answer: String }
+}
+
+extension KeyedDecodingContainer {
+    /// An absent `proposed` key is nil, as it was for the plain `String?` field.
+    func decode(_ type: ProposedText.Type, forKey key: Key) throws -> ProposedText {
+        try decodeIfPresent(type, forKey: key) ?? ProposedText(wrappedValue: nil)
+    }
 }
 
 struct MeetingContextRef: Decodable, Equatable, Hashable, Identifiable {

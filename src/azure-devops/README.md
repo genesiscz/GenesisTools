@@ -217,6 +217,10 @@ Four modes:
 - **Template from a work item**: writes a template pre-filled from that item, parent link included.
 - **From a template file** (`--from-file`): creates the item. This is the mode for scripts and agents.
 
+When a rule of the process refuses the new item (TF401320: a field the type requires has no value, or a value is not
+in its list), every mode stops with one line per refused field: its name, its reference name, why the rule refused
+it and its allowed values, then the template line that sets the first one.
+
 Generated templates go to `.claude/azure/tasks/created/<timestamp>-New<Type>.json`. They use the schema
 `azure-devops-workitem-v1`:
 
