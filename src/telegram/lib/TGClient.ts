@@ -24,6 +24,13 @@ interface StopHandle {
 
 const TAKEOUT_PAGE_SIZE = 100;
 
+/**
+ * GramJS turns on its per-chunk wait (waitTime 1) for an iterMessages call whose limit is above 3000, and the first
+ * wait computes a negative delay, which prints TimeoutNegativeWarning. waitTime: 0 does not help, because GramJS
+ * replaces a falsy waitTime with that default. So getMessages iterates in calls of at most 3000 messages.
+ */
+const ITER_CALL_LIMIT = 3000;
+
 type HistoryPage = Api.messages.Messages | Api.messages.MessagesSlice | Api.messages.ChannelMessages;
 
 /** InvokeWithTakeout is typed as returning unknown; a GetHistory answer is one of these three. */
@@ -187,13 +194,32 @@ export class TGClient {
             return;
         }
 
-        for await (const message of this.client.iterMessages(peer, {
-            limit: options.limit,
-            offsetDate: options.offsetDate,
-            minId: options.minId,
-            maxId: options.maxId,
-        })) {
-            yield message;
+        let left = options.limit ?? Number.POSITIVE_INFINITY;
+        let offsetId: number | undefined;
+
+        while (left > 0) {
+            const callLimit = Math.min(left, ITER_CALL_LIMIT);
+            let yielded = 0;
+            let lastId: number | undefined;
+
+            for await (const message of this.client.iterMessages(peer, {
+                limit: callLimit,
+                offsetDate: offsetId === undefined ? options.offsetDate : undefined,
+                offsetId,
+                minId: options.minId,
+                maxId: options.maxId,
+            })) {
+                yield message;
+                yielded++;
+                lastId = message.id;
+            }
+
+            if (yielded < callLimit || lastId === undefined) {
+                return;
+            }
+
+            left -= yielded;
+            offsetId = lastId;
         }
     }
 
