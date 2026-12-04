@@ -426,6 +426,8 @@ tools azure-devops workitem-create --type Task --title X --parent 12345  # Quick
 | `--assignee <email>` | Assignee email |
 | `--parent <id>` | Parent work item ID |
 
+A refused create (TF401320: a field the process requires has no value, or a value outside its list) names each field, its reference name and its allowed values. Put the value in the template's `fields` under that reference name and create again.
+
 ### Creation Modes
 
 #### 1. Interactive Mode (`-i`)
