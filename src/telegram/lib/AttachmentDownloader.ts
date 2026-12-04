@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import type { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
@@ -15,6 +16,8 @@ export interface DownloadOptions {
     outputDir?: string;
     /** The chat's peer for GramJS; default: the chat id. A chat outside the watched list needs its dialog entity. */
     peer?: EntityLike;
+    /** The message, when the caller looked it up already (fetchMessages); then download skips its own lookup. */
+    message?: Api.Message;
 }
 
 export class AttachmentDownloader {
@@ -22,6 +25,12 @@ export class AttachmentDownloader {
         private client: TGClient,
         private store: TelegramHistoryStore
     ) {}
+
+    /** The messages with these ids, keyed by id, in one Telegram lookup. A missing id is not in the map. */
+    async fetchMessages(peer: EntityLike, ids: number[]): Promise<Map<number, Api.Message>> {
+        const messages = await this.client.getMessagesByIds(peer, ids);
+        return new Map(messages.map((message) => [message.id, message]));
+    }
 
     async download(
         chatId: string,
@@ -44,16 +53,18 @@ export class AttachmentDownloader {
             };
         }
 
-        let targetMessage: import("telegram").Api.Message | null = null;
+        let targetMessage: Api.Message | null = options.message ?? null;
 
-        for await (const msg of this.client.getMessages(options.peer ?? chatId, {
-            minId: messageId - 1,
-            maxId: messageId + 1,
-            limit: 3,
-        })) {
-            if (msg.id === messageId) {
-                targetMessage = msg;
-                break;
+        if (!targetMessage) {
+            for await (const msg of this.client.getMessages(options.peer ?? chatId, {
+                minId: messageId - 1,
+                maxId: messageId + 1,
+                limit: 3,
+            })) {
+                if (msg.id === messageId) {
+                    targetMessage = msg;
+                    break;
+                }
             }
         }
 

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import bigInt from "big-integer";
+import { Api } from "telegram";
 import { ATTACHMENT_KINDS, fetchAttachments, parseAttachmentKinds, selectAttachments } from "../bulk-attachments";
 import { TelegramHistoryStore } from "../TelegramHistoryStore";
 import type { AttachmentRow, UpsertAttachmentInput } from "../types";
@@ -63,20 +65,56 @@ describe("selectAttachments", () => {
 });
 
 describe("fetchAttachments", () => {
-    it("goes on past a failed file and sums the bytes of the fetched ones", async () => {
-        const calls: number[] = [];
-        const failed: number[] = [];
-        const downloader = {
-            download: async (_chatId: string, messageId: number) => {
-                calls.push(messageId);
+    function inventedMessage(id: number): Api.Message {
+        return new Api.Message({
+            id,
+            peerId: new Api.PeerUser({ userId: bigInt(CHAT_ID) }),
+            date: 1_750_000_000,
+            message: "",
+        });
+    }
 
-                if (messageId === 2) {
+    function fakeDownloader(
+        options: { missing?: number[]; failOnce?: Map<number, string>; failAlways?: number[] } = {}
+    ) {
+        const lookups: number[][] = [];
+        const downloads: number[] = [];
+        const failOnce = new Map(options.failOnce);
+        const downloader = {
+            fetchMessages: async (_peer: unknown, ids: number[]) => {
+                lookups.push(ids);
+                return new Map(
+                    ids.filter((id) => !options.missing?.includes(id)).map((id) => [id, inventedMessage(id)] as const)
+                );
+            },
+            download: async (
+                _chatId: string,
+                messageId: number,
+                _index: number,
+                download?: { message?: Api.Message }
+            ) => {
+                downloads.push(messageId);
+                const once = failOnce.get(messageId);
+
+                if (once) {
+                    failOnce.delete(messageId);
+                    throw new Error(once);
+                }
+
+                if (options.failAlways?.includes(messageId) || download?.message?.id !== messageId) {
                     throw new Error("invented network failure");
                 }
 
                 return { path: `/invented/${messageId}.jpg`, size: 100 * messageId, sha256: "" };
             },
         };
+
+        return { downloader, lookups, downloads };
+    }
+
+    it("goes on past a failed file and sums the bytes of the fetched ones", async () => {
+        const { downloader, lookups, downloads } = fakeDownloader({ failAlways: [2] });
+        const failed: number[] = [];
 
         const summary = await fetchAttachments({
             downloader,
@@ -86,7 +124,38 @@ describe("fetchAttachments", () => {
         });
 
         expect(summary).toEqual({ fetched: 2, skipped: 1, failed: 1, bytes: 400 });
-        expect(calls).toEqual([1, 2, 3]);
+        expect(lookups).toEqual([[1, 2, 3]]);
+        expect(downloads).toEqual([1, 2, 3]);
         expect(failed).toEqual([2]);
+    });
+
+    it("looks up messages in batches of 100 and fails a row whose message is missing without a download", async () => {
+        const { downloader, lookups, downloads } = fakeDownloader({ missing: [150] });
+        const rows = Array.from({ length: 205 }, (_, index) => row(index + 1));
+
+        const summary = await fetchAttachments({ downloader, selection: { fetch: rows, skipped: [] }, peer: CHAT_ID });
+
+        expect(lookups.map((ids) => ids.length)).toEqual([100, 100, 5]);
+        expect(downloads.length).toBe(204);
+        expect(downloads.includes(150)).toBe(false);
+        expect([summary.fetched, summary.failed]).toEqual([204, 1]);
+    });
+
+    it("waits out a flood wait and retries the same file", async () => {
+        const { downloader, downloads } = fakeDownloader({ failOnce: new Map([[1, "FLOOD_WAIT_7"]]) });
+        const sleeps: number[] = [];
+
+        const summary = await fetchAttachments({
+            downloader,
+            selection: { fetch: [row(1), row(2)], skipped: [] },
+            peer: CHAT_ID,
+            sleep: async (ms) => {
+                sleeps.push(ms);
+            },
+        });
+
+        expect(sleeps).toEqual([7000]);
+        expect([...downloads].sort()).toEqual([1, 1, 2]);
+        expect(summary).toEqual({ fetched: 2, skipped: 0, failed: 0, bytes: 300 });
     });
 });

@@ -73,6 +73,29 @@ describe("TGClient.getMessages with a takeout", () => {
     });
 });
 
+describe("TGClient.disconnect", () => {
+    it("clears the GramJS release timers and closes the media connections before it destroys the client", async () => {
+        const client = new TGClient(1, "0".repeat(32));
+        const timers = new Map([[2, setTimeout(() => undefined, 60_000)]]);
+        const cleaned: number[] = [];
+        let destroyed = false;
+        Object.assign(client.raw, {
+            _exportedSenderReleaseTimeouts: timers,
+            _exportedSenderPromises: new Map([[2, Promise.resolve(undefined)]]),
+            _cleanupExportedSender: async (dcId: number) => {
+                cleaned.push(dcId);
+            },
+            destroy: async () => {
+                destroyed = true;
+            },
+        });
+
+        await client.disconnect();
+
+        expect([timers.size, cleaned, destroyed]).toEqual([0, [2], true]);
+    });
+});
+
 describe("TGClient.getMessages without a takeout", () => {
     it("iterates in calls of at most 3000 messages, going on below the last id", async () => {
         const client = new TGClient(1, "0".repeat(32));

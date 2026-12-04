@@ -972,13 +972,38 @@ async function resolveFromChat(client: TGClient, contacts: ContactConfig[], quer
     return targets?.[0] ?? null;
 }
 
+/** For a command that reads the database: a watched contact needs no connection, any other chat is found like fetch --all. */
+async function resolveChatForDatabase(
+    config: TelegramToolConfig,
+    contacts: ContactConfig[],
+    query: string
+): Promise<ChatTarget | null> {
+    const contact = resolveContact(contacts, query);
+
+    if (contact) {
+        return targetFromContact(contact);
+    }
+
+    const client = await connectOrFail(config);
+
+    if (!client) {
+        return null;
+    }
+
+    try {
+        return await resolveFromChat(client, contacts, query);
+    } finally {
+        await client.disconnect();
+    }
+}
+
 function registerAttachmentsCommand(history: Command): void {
     const attachments = history.command("attachments").description("Manage message attachments");
 
     attachments
         .command("list")
-        .description("List attachment metadata for a contact")
-        .requiredOption("--from <contact>", "Contact name or ID")
+        .description("List the indexed attachments of a chat")
+        .requiredOption("--from <chat>", "A watched contact, or any chat: its id, @username or title")
         .option("--since <date>", "Start date")
         .option("--until <date>", "End date")
         .option("--message-id <id>", "Specific message ID", parseInt)
@@ -991,12 +1016,9 @@ function registerAttachmentsCommand(history: Command): void {
                 return;
             }
 
-            const contact = resolveContact(data.contacts, opts.from);
+            const target = await resolveChatForDatabase(config, data.contacts, opts.from);
 
-            if (!contact) {
-                fail(
-                    `Contact "${opts.from}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
-                );
+            if (!target) {
                 return;
             }
 
@@ -1005,7 +1027,7 @@ function registerAttachmentsCommand(history: Command): void {
 
             try {
                 if (opts.messageId) {
-                    const atts = store.getAttachments(contact.userId, opts.messageId);
+                    const atts = store.getAttachments(target.chatId, opts.messageId);
 
                     for (const att of atts) {
                         const dl = att.is_downloaded ? "dl" : "--";
@@ -1016,7 +1038,7 @@ function registerAttachmentsCommand(history: Command): void {
                 } else {
                     const since = opts.since ? (parseDateNatural(opts.since) ?? undefined) : undefined;
                     const until = opts.until ? (parseDateNatural(opts.until) ?? undefined) : undefined;
-                    const atts = store.listAttachments(contact.userId, { since, until });
+                    const atts = store.listAttachments(target.chatId, { since, until });
 
                     for (const att of atts) {
                         const dl = att.is_downloaded ? "dl" : "--";

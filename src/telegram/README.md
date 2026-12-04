@@ -248,7 +248,8 @@ contact it prints one table row per chat and a summary.
   hold, with the same batch and done lines on stderr as `download`. Without a date it reads the database only,
   but it still connects to Telegram unless you pass `--local-only`.
 
-**`attachments list`** with `--from <contact>` (required), `--since <date>`, `--until <date>`,
+**`attachments list`** with `--from <chat>` (required: a watched contact, or any chat found the same way as
+`attachments fetch`; a chat that is not watched needs a connection to read the dialog list), `--since <date>`, `--until <date>`,
 `--message-id <id>`. It lists what the database knows: kind, file name, index and whether the file is downloaded
 (`dl`) or not (`--`). Attachments are indexed by `download`, by `query` with a date, and by the sync when
 `watch` starts. `listen` and the live messages in `watch` do not index them. Run `history download <contact>`
@@ -271,7 +272,10 @@ and downloads them one by one:
 - `--since <date>` and `--until <date>` (YYYY-MM-DD or an ISO date-time) limit the message dates.
 - `--output-dir <dir>` sets the folder (default: `chats/<chat id>/attachments/`).
 
-A failed file prints one warning line and the run goes on. The run ends with one line on stdout,
+The messages of the files are looked up in batches of 100, one Telegram call per batch, and 3 files download at a
+time. A flood wait that GramJS does
+not sleep through itself is waited out and retried up to 3 times per step, with the same `Flood wait:` line as
+`download`. A failed file prints one warning line and the run goes on. The run ends with one line on stdout,
 `<chat>: <n> fetched, <n> skipped, <n> failed, <size>`, and exits 1 when a file failed.
 
 ```bash

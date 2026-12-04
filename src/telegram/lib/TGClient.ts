@@ -89,8 +89,27 @@ export class TGClient {
         return this.client.checkAuthorization();
     }
 
+    /**
+     * Ends the client for good, with the connections that media downloads opened to other data centers. GramJS 2.26 keeps
+     * each of those for 30 s on a release timer, and its disconnect does not clear the timers (it reads the Maps with
+     * Object.values, which returns nothing for a Map), so a run that downloaded media waited 30 s more before it exited.
+     * destroy, not disconnect, also stops the update loop, which otherwise failed with TIMEOUT after the disconnect.
+     */
     async disconnect(): Promise<void> {
-        await this.client.disconnect();
+        const releaseTimers: unknown = Reflect.get(this.client, "_exportedSenderReleaseTimeouts");
+
+        if (releaseTimers instanceof Map) {
+            for (const timer of releaseTimers.values()) {
+                clearTimeout(timer);
+            }
+
+            releaseTimers.clear();
+        }
+
+        await Promise.all(
+            [...this.client._exportedSenderPromises.keys()].map((dcId) => this.client._cleanupExportedSender(dcId))
+        );
+        await this.client.destroy();
     }
 
     getSessionString(): string {
@@ -283,6 +302,12 @@ export class TGClient {
             offsetId = page.messages[page.messages.length - 1].id;
             offsetDate = 0;
         }
+    }
+
+    /** The messages with these ids in one GramJS call (it asks Telegram in chunks of 100). A missing id is left out. */
+    async getMessagesByIds(peer: EntityLike, ids: number[]): Promise<Api.Message[]> {
+        const messages = await this.client.getMessages(peer, { ids });
+        return messages.filter((message) => message instanceof Api.Message);
     }
 
     async getMessageCount(peer: EntityLike): Promise<number> {

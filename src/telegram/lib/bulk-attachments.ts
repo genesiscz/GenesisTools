@@ -1,7 +1,16 @@
 import { existsSync } from "node:fs";
+import { logger } from "@genesiscz/utils/logger";
+import type { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
 import type { AttachmentDownloader } from "./AttachmentDownloader";
+import { floodWaitSeconds } from "./flood-wait";
 import type { AttachmentRow } from "./types";
+
+/** Messages looked up per Telegram call. */
+const LOOKUP_BATCH = 100;
+const MAX_FLOOD_RETRIES = 3;
+/** Files downloaded at the same time. The files of one chat sit on several data centers, and each download waits on its own. */
+const DOWNLOAD_CONCURRENCY = 3;
 
 /** The kind words AttachmentIndexer writes: photo for a photo, the rest from the attributes of a document. */
 export const ATTACHMENT_KINDS = [
@@ -85,25 +94,67 @@ export interface BulkFetchSummary {
 }
 
 export interface BulkFetchRequest {
-    downloader: Pick<AttachmentDownloader, "download">;
+    downloader: Pick<AttachmentDownloader, "download" | "fetchMessages">;
     selection: AttachmentSelection;
     /** The chat's peer for GramJS: for a chat outside the watched list, the dialog's entity. */
     peer: EntityLike;
     outputDir?: string;
     onFetched?: (row: AttachmentRow, result: { path: string; size: number }) => void;
     onFailed?: (row: AttachmentRow, err: unknown) => void;
+    /** Waits out a flood wait; default Bun.sleep. */
+    sleep?: (ms: number) => Promise<void>;
 }
 
-/** Downloads the selected rows one by one. A failed file goes to onFailed and the run goes on. */
+/** Runs one Telegram step. A flood wait is waited out (the asked seconds, doubled per attempt) and retried, 3 times at most. */
+async function withFloodRetry<T>(
+    label: string,
+    run: () => Promise<T>,
+    sleep: (ms: number) => Promise<void>
+): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await run();
+        } catch (err) {
+            const waitSeconds = floodWaitSeconds(err);
+
+            if (waitSeconds === null || attempt >= MAX_FLOOD_RETRIES) {
+                throw err;
+            }
+
+            const sleepSeconds = waitSeconds * 2 ** attempt;
+            logger.warn(
+                `Flood wait: Telegram asks for ${waitSeconds} s; waiting ${sleepSeconds} s before retry ${attempt + 1} of ${MAX_FLOOD_RETRIES} (${label})`
+            );
+            await sleep(sleepSeconds * 1000);
+        }
+    }
+}
+
+/**
+ * Looks up the messages of the selected rows in batches of 100 (one Telegram call each), then downloads the files, 3 at
+ * a time. A flood wait is retried per step; any other failure goes to onFailed and the run goes on.
+ */
 export async function fetchAttachments(request: BulkFetchRequest): Promise<BulkFetchSummary> {
     const summary: BulkFetchSummary = { fetched: 0, skipped: request.selection.skipped.length, failed: 0, bytes: 0 };
+    const sleep = request.sleep ?? ((ms: number) => Bun.sleep(ms));
+    const rows = request.selection.fetch;
 
-    for (const row of request.selection.fetch) {
+    const fetchRow = async (row: AttachmentRow, message: Api.Message | undefined): Promise<void> => {
         try {
-            const result = await request.downloader.download(row.chat_id, row.message_id, row.attachment_index, {
-                outputDir: request.outputDir,
-                peer: request.peer,
-            });
+            if (!message) {
+                throw new Error(`Message ${row.message_id} not found`);
+            }
+
+            const result = await withFloodRetry(
+                `message ${row.message_id}`,
+                () =>
+                    request.downloader.download(row.chat_id, row.message_id, row.attachment_index, {
+                        outputDir: request.outputDir,
+                        peer: request.peer,
+                        message,
+                    }),
+                sleep
+            );
             summary.fetched++;
             summary.bytes += result.size;
             request.onFetched?.(row, result);
@@ -111,6 +162,36 @@ export async function fetchAttachments(request: BulkFetchRequest): Promise<BulkF
             summary.failed++;
             request.onFailed?.(row, err);
         }
+    };
+
+    for (let start = 0; start < rows.length; start += LOOKUP_BATCH) {
+        const batch = rows.slice(start, start + LOOKUP_BATCH);
+        const ids = [...new Set(batch.map((row) => row.message_id))];
+        let messages: Map<number, Api.Message>;
+
+        try {
+            messages = await withFloodRetry(
+                `messages ${ids[0]}..${ids[ids.length - 1]}`,
+                () => request.downloader.fetchMessages(request.peer, ids),
+                sleep
+            );
+        } catch (err) {
+            for (const row of batch) {
+                summary.failed++;
+                request.onFailed?.(row, err);
+            }
+
+            continue;
+        }
+
+        let next = 0;
+        const worker = async (): Promise<void> => {
+            while (next < batch.length) {
+                const row = batch[next++];
+                await fetchRow(row, messages.get(row.message_id));
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, batch.length) }, worker));
     }
 
     return summary;
