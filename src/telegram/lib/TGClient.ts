@@ -204,8 +204,8 @@ export class TGClient {
 
             for await (const message of this.client.iterMessages(peer, {
                 limit: callLimit,
-                offsetDate: offsetId === undefined ? options.offsetDate : undefined,
-                offsetId,
+                // No offsetId key on the first call: GramJS runs Math.max(offsetId, maxId), and undefined makes it NaN.
+                ...(offsetId === undefined ? { offsetDate: options.offsetDate } : { offsetId }),
                 minId: options.minId,
                 maxId: options.maxId,
             })) {

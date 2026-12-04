@@ -78,9 +78,11 @@ describe("TGClient.getMessages without a takeout", () => {
         const client = new TGClient(1, "0".repeat(32));
         const all = Array.from({ length: 7000 }, (_, index) => invented(7000 - index));
         const calls: Array<{ limit?: number; offsetId?: number; offsetDate?: number }> = [];
+        const offsetIdKeys: boolean[] = [];
         Object.assign(client.raw, {
             iterMessages: (_peer: unknown, params: { limit?: number; offsetId?: number; offsetDate?: number }) => {
                 calls.push({ limit: params.limit, offsetId: params.offsetId, offsetDate: params.offsetDate });
+                offsetIdKeys.push("offsetId" in params);
                 const below = params.offsetId ?? Number.POSITIVE_INFINITY;
                 const start = all.findIndex((message) => message.id < below);
                 const chunk = all.slice(start, start + (params.limit ?? all.length));
@@ -100,5 +102,6 @@ describe("TGClient.getMessages without a takeout", () => {
             { limit: 3000, offsetId: 4001, offsetDate: undefined },
             { limit: 3000, offsetId: 1001, offsetDate: undefined },
         ]);
+        expect(offsetIdKeys).toEqual([false, true, true]);
     });
 });
