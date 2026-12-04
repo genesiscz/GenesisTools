@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseDate } from "@genesiscz/utils/date";
@@ -10,6 +10,7 @@ import { formatTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { AttachmentDownloader } from "../lib/AttachmentDownloader";
+import { exportAllChats } from "../lib/bulk-export";
 import { parseDate as parseDateNatural } from "../lib/DateParser";
 import {
     ALL_DIALOG_KINDS,
@@ -580,17 +581,19 @@ function registerSearchCommand(history: Command): void {
 
 function registerExportCommand(history: Command): void {
     history
-        .command("export <contact>")
-        .description("Export conversation to file (JSON, CSV, or plain text)")
-        .requiredOption("--format <fmt>", "Output format: json, csv, or txt")
-        .option("--since <date>", "Start date (YYYY-MM-DD)")
-        .option("--until <date>", "End date (YYYY-MM-DD)")
-        .option("-o, --output <path>", "Output file path (default: stdout)")
+        .command("export [chat]")
+        .description("Export a chat, or every chat with --all, from the database (JSON, CSV, text or markdown)")
+        .requiredOption("--format <fmt>", "Output format: json, csv, txt or md")
+        .option("--all", "Every chat with messages in the range: one file each plus index.json (needs -o <dir>)")
+        .option("--since <date>", "Start: YYYY-MM-DD or an ISO date-time with an offset")
+        .option("--until <date>", "End: YYYY-MM-DD or an ISO date-time with an offset")
+        .option("-o, --output <path>", "Output file (default: stdout); with --all, the folder")
         .action(
             async (
-                contactName: string,
+                chatQuery: string | undefined,
                 opts: {
                     format: string;
+                    all?: boolean;
                     since?: string;
                     until?: string;
                     output?: string;
@@ -601,48 +604,109 @@ function registerExportCommand(history: Command): void {
                     return;
                 }
 
-                const config = new TelegramToolConfig();
-                const data = await config.load();
+                const format = opts.format as ExportFormat;
 
-                if (!data) {
-                    fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
+                if (opts.all && chatQuery) {
+                    fail("Give a chat or --all, not both.");
                     return;
                 }
 
-                const contact = resolveContact(data.contacts, contactName);
-
-                if (!contact) {
+                if (!opts.all && !chatQuery) {
                     fail(
-                        `Contact "${contactName}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
+                        `Give a chat, or --all with -o <dir>. Usage: ${toolCommand("telegram history export <chat> --format md")}`
                     );
+                    return;
+                }
+
+                let since: Date | undefined;
+                let until: Date | undefined;
+
+                try {
+                    since = opts.since ? parseDate(opts.since) : undefined;
+                    until = opts.until ? parseDate(opts.until) : undefined;
+                } catch (err) {
+                    fail(err instanceof Error ? err.message : String(err));
                     return;
                 }
 
                 const store = new TelegramHistoryStore();
                 store.open();
 
-                const since = opts.since ? parseDate(opts.since) : undefined;
-                const until = opts.until ? parseDate(opts.until) : undefined;
+                try {
+                    if (opts.all) {
+                        if (!opts.output) {
+                            fail("--all needs -o <dir>: it writes one file per chat and index.json there.");
+                            return;
+                        }
 
-                const messages = store.getByDateRange(contact.userId, since, until);
-                store.close();
+                        const dir = resolve(opts.output);
+                        const index = await exportAllChats(store, { dir, format, since, until });
+                        const total = index.chats.reduce((sum, chat) => sum + chat.messages, 0);
+                        p.log.success(
+                            `Exported ${formatNumber(index.chats.length)} chats (${formatNumber(total)} messages) to ${dir}; index: ${join(dir, "index.json")}`
+                        );
+                        return;
+                    }
 
-                if (messages.length === 0) {
-                    p.log.warn("No messages found in the specified range.");
-                    return;
-                }
+                    const chat = await resolveExportChat(store, chatQuery ?? "");
 
-                const output = formatMessages(messages, opts.format as ExportFormat, contact.displayName);
+                    if (!chat) {
+                        return;
+                    }
 
-                if (opts.output) {
-                    const outputPath = resolve(opts.output);
-                    await Bun.write(outputPath, output);
-                    p.log.success(`Exported ${formatNumber(messages.length)} messages to ${outputPath}`);
-                } else {
-                    out.println(output);
+                    const messages = store.getByDateRange(chat.chatId, since, until);
+
+                    if (messages.length === 0) {
+                        p.log.warn("No messages found in the specified range.");
+                        return;
+                    }
+
+                    const output = formatMessages(messages, format, chat.title);
+
+                    if (opts.output) {
+                        const outputPath = resolve(opts.output);
+                        await Bun.write(outputPath, output);
+                        p.log.success(`Exported ${formatNumber(messages.length)} messages to ${outputPath}`);
+                    } else {
+                        out.println(output);
+                    }
+                } finally {
+                    store.close();
                 }
             }
         );
+}
+
+/** The watched list first, then the chats table (id, @username, title). Prints the error and returns null otherwise. */
+async function resolveExportChat(
+    store: TelegramHistoryStore,
+    query: string
+): Promise<{ chatId: string; title: string } | null> {
+    const data = await new TelegramToolConfig().load();
+    const contact = data ? resolveContact(data.contacts, query) : undefined;
+
+    if (contact) {
+        return { chatId: contact.userId, title: contact.displayName };
+    }
+
+    const rows = store.listChats().map((row) => ({ chatId: row.chat_id, title: row.title, username: row.username }));
+    const matches = matchChatTarget(rows, query);
+
+    if (matches.length === 1) {
+        return matches[0];
+    }
+
+    if (matches.length === 0) {
+        fail(
+            `Chat "${query}" is neither watched nor in the chats table. Run ${toolCommand("telegram history chats")} to list every chat, then export it by id.`
+        );
+        return null;
+    }
+
+    fail(
+        `"${query}" matches ${matches.length} chats; give the id:\n${matches.map((match) => `  ${match.chatId}  ${match.title}`).join("\n")}`
+    );
+    return null;
 }
 
 // ── Stats Command ─────────────────────────────────────────────────────

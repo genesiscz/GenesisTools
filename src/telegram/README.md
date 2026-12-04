@@ -206,8 +206,28 @@ a terminal; without a terminal it prints the usage and exits 1.
 search), `--hybrid` (keyword and vector results merged), `--limit <n>` (default 20). Plain keyword search uses the
 SQLite full-text index. If the query cannot be embedded, it falls back to keyword search.
 
-**`export <contact>`** with `--format <fmt>` (required: `json`, `csv` or `txt`), `--since <date>`,
-`--until <date>`, `-o, --output <path>` (default: stdout). It reads the database only.
+**`export [chat]`** with `--format <fmt>` (required: `json`, `csv`, `txt` or `md`), `--all`, `--since <date>`,
+`--until <date>`, `-o, --output <path>` (default: stdout). It reads the database only. The chat is a watched contact
+(name, `@username` or id) or any chat in the `chats` table (its id, `@username` or title, any case); `history chats`
+fills that table. A query that matches several chats prints them with their ids and exits 1.
+
+`--all` writes one file per chat that has messages in the range into the folder `-o <dir>` (it creates the folder),
+named `<chatId>-<slug of title>.<ext>`, and an `index.json`:
+`{ version: 1, exportedAt, format, since, until, chats: [{ chatId, title, chatType, username, messages, first, last, file }] }`.
+A chat that the `chats` table does not know yet gets its id as title and file name, and `chatType: null`.
+
+The `md` format writes `# <title>`, one `## YYYY-MM-DD` heading per day in local time, then one line per message:
+`- HH:MM **You**: <text>` or `- HH:MM **<title>**: <text>`. Media shows as `_[<media>]_`, and a deleted message
+ends with `~~deleted~~`.
+
+`--since` and `--until` also take an ISO date-time with an offset, for an exact local time:
+
+```bash
+tools telegram history export --all \
+    --format md \
+    --since 2026-11-01T08:00:00+01:00 \
+    -o ~/telegram-export
+```
 
 ```bash
 tools telegram history export alice \

@@ -1,0 +1,64 @@
+import { describe, expect, it } from "bun:test";
+import { formatLocalDate, formatLocalDateTimeStamp } from "@genesiscz/utils/date";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { type ExportRow, formatMessages } from "../export";
+
+function row(id: number, iso: string, fields: Partial<ExportRow> = {}): ExportRow {
+    const date = new Date(iso);
+    return {
+        id,
+        chat_id: "777",
+        sender_id: null,
+        text: null,
+        media_desc: null,
+        is_outgoing: 0,
+        date_unix: date.getTime() / 1000,
+        date_iso: date.toISOString(),
+        ...fields,
+    };
+}
+
+const localDay = (iso: string) => formatLocalDate(new Date(iso));
+const localTime = (iso: string) => formatLocalDateTimeStamp(new Date(iso), { seconds: false }).slice(11);
+
+describe("formatMessages md", () => {
+    it("writes the title, one heading per local day and one item per message", () => {
+        const first = "2026-03-10T12:00:00Z";
+        const second = "2026-03-10T12:05:00Z";
+        const nextDay = "2026-03-11T12:00:00Z";
+        const md = formatMessages(
+            [
+                row(1, first, { text: "invented hello" }),
+                row(2, second, { text: "invented reply\nsecond line", is_outgoing: 1 }),
+                row(3, nextDay, { media_desc: "photo" }),
+                row(4, nextDay, { text: "invented gone", is_deleted: 1 }),
+            ],
+            "md",
+            "Invented Person"
+        );
+
+        expect(md).toBe(
+            [
+                "# Invented Person",
+                "",
+                `## ${localDay(first)}`,
+                "",
+                `- ${localTime(first)} **Invented Person**: invented hello`,
+                `- ${localTime(second)} **You**: invented reply`,
+                "  second line",
+                "",
+                `## ${localDay(nextDay)}`,
+                "",
+                `- ${localTime(nextDay)} **Invented Person**: _[photo]_`,
+                `- ${localTime(nextDay)} **Invented Person**: invented gone ~~deleted~~`,
+                "",
+            ].join("\n")
+        );
+    });
+
+    it("keeps the json output a plain array of the rows", () => {
+        const rows = [row(1, "2026-03-10T12:00:00Z", { text: "invented" })];
+
+        expect(SafeJSON.parse(formatMessages(rows, "json", "Invented Person"))).toEqual(rows);
+    });
+});

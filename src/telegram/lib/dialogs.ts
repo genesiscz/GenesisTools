@@ -140,7 +140,10 @@ export async function listChatTargets(client: TGClient, kinds: Set<DialogKind>):
 }
 
 /** Exact chatId, then @username or username, then title without case. Returns every match. */
-export function matchChatTarget(targets: ChatTarget[], query: string): ChatTarget[] {
+export function matchChatTarget<T extends Pick<ChatTarget, "chatId" | "title" | "username">>(
+    targets: T[],
+    query: string
+): T[] {
     const trimmed = query.trim();
     const byId = targets.filter((target) => target.chatId === trimmed);
 
