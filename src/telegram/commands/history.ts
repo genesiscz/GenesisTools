@@ -11,48 +11,53 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import { AttachmentDownloader } from "../lib/AttachmentDownloader";
 import { parseDate as parseDateNatural } from "../lib/DateParser";
-import { downloadContact, embedMessages, syncChatWithReport } from "../lib/download";
+import {
+    ALL_DIALOG_KINDS,
+    type ChatTarget,
+    type DialogKind,
+    listChatTargets,
+    matchChatTarget,
+    parseDialogKinds,
+    targetFromContact,
+} from "../lib/dialogs";
+import { downloadChat, embedMessages, syncChatWithReport } from "../lib/download";
 import { type ExportFormat, formatMessages, VALID_EXPORT_FORMATS } from "../lib/export";
 import { displayResults } from "../lib/search";
-import { openClient, TelegramSessionError } from "../lib/session";
 import { TelegramHistoryStore } from "../lib/TelegramHistoryStore";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
 import type { TGClient } from "../lib/TGClient";
 import type { ContactConfig, SearchResult } from "../lib/types";
 import { EMBEDDING_LANGUAGES } from "../lib/types";
+import { registerChatsCommand } from "./history-chats";
+import { connectOrFail, fail } from "./history-shared";
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
-/** Prints the error and makes the command exit 1, so an agent can tell a failure from an empty result. */
-function fail(message: string): void {
-    p.log.error(message);
-    process.exitCode = 1;
-}
-
-async function connectOrFail(config: TelegramToolConfig): Promise<TGClient | null> {
-    try {
-        return await openClient(config);
-    } catch (err) {
-        if (err instanceof TelegramSessionError) {
-            fail(err.message);
-            return null;
-        }
-
-        throw err;
-    }
+function collectValues(value: string, previous: string[]): string[] {
+    return [...previous, value];
 }
 
 /** --embed or --no-embed decide; with neither, ask in a terminal and skip without one. */
-async function shouldEmbedNow(flag: boolean | undefined, contacts: ContactConfig[]): Promise<boolean> {
+async function shouldEmbedNow({
+    flag,
+    targets,
+    watched,
+}: {
+    flag: boolean | undefined;
+    targets: ChatTarget[];
+    watched: ContactConfig[];
+}): Promise<boolean> {
     if (flag !== undefined) {
         return flag;
     }
 
     if (!isInteractive()) {
-        const target = contacts.length === 1 ? `"${contacts[0].displayName}"` : "--all";
-        p.log.info(
-            `Embeddings skipped: no terminal to ask in and no --embed. To make them: ${toolCommand(`telegram history embed ${target}`)}`
-        );
+        const watchedIds = new Set(watched.map((contact) => contact.userId));
+        const allWatched = targets.every((target) => watchedIds.has(target.chatId));
+        const next = !allWatched
+            ? "run the same download again with --embed"
+            : toolCommand(`telegram history embed ${targets.length === 1 ? `"${targets[0].title}"` : "--all"}`);
+        p.log.info(`Embeddings skipped: no terminal to ask in and no --embed. To make them: ${next}`);
         return false;
     }
 
@@ -77,6 +82,41 @@ function resolveContact(contacts: ContactConfig[], nameOrId: string): ContactCon
     );
 }
 
+/**
+ * Resolves --chat queries and --dialogs kinds against the full dialog list.
+ * Returns null after printing the error when a query matches no chat or more than one.
+ */
+async function resolveDialogTargets(
+    client: TGClient,
+    queries: string[],
+    kinds: Set<DialogKind> | undefined
+): Promise<ChatTarget[] | null> {
+    const listed = await listChatTargets(client, new Set(ALL_DIALOG_KINDS));
+    const targets = kinds ? listed.filter((target) => kinds.has(target.kind)) : [];
+
+    for (const query of queries) {
+        const matches = matchChatTarget(listed, query);
+
+        if (matches.length === 0) {
+            fail(`No chat matches "${query}". List them with: ${toolCommand("telegram history chats")}`);
+            return null;
+        }
+
+        if (matches.length > 1) {
+            const lines = matches.map(
+                (match) =>
+                    `  ${match.chatId}  ${match.kind}  ${match.title}${match.username ? ` @${match.username}` : ""}`
+            );
+            fail(`"${query}" matches ${matches.length} chats. Give its id with --chat:\n${lines.join("\n")}`);
+            return null;
+        }
+
+        targets.push(matches[0]);
+    }
+
+    return targets;
+}
+
 // ── Download Command ──────────────────────────────────────────────────
 
 function registerDownloadCommand(history: Command): void {
@@ -87,6 +127,16 @@ function registerDownloadCommand(history: Command): void {
         .option("--until <date>", "End date (YYYY-MM-DD)")
         .option("--limit <n>", "Max messages to download", parseInt)
         .option("--all", "Download all configured contacts")
+        .option(
+            "--chat <query>",
+            "Any chat from the full dialog list: id, @username or title (repeatable)",
+            collectValues,
+            []
+        )
+        .option(
+            "--dialogs <kinds>",
+            `Every chat of these kinds: all, or a comma list of ${ALL_DIALOG_KINDS.join(", ")}`
+        )
         .option("--embed", "Make semantic embeddings after the download, without asking")
         .option("--no-embed", "Skip the embeddings, without asking")
         .action(
@@ -98,6 +148,8 @@ function registerDownloadCommand(history: Command): void {
                     limit?: number;
                     all?: boolean;
                     embed?: boolean;
+                    chat: string[];
+                    dialogs?: string;
                 },
                 command: Command
             ) => {
@@ -111,10 +163,22 @@ function registerDownloadCommand(history: Command): void {
                     return;
                 }
 
+                let dialogKinds: Set<DialogKind> | undefined;
+
+                try {
+                    dialogKinds = opts.dialogs === undefined ? undefined : parseDialogKinds(opts.dialogs);
+                } catch (err) {
+                    fail(err instanceof Error ? err.message : String(err));
+                    return;
+                }
+
+                const wantsDialogList = opts.chat.length > 0 || dialogKinds !== undefined;
                 const contacts = data.contacts;
 
-                if (contacts.length === 0) {
-                    fail(`No contacts configured. Run: ${toolCommand("telegram configure")}`);
+                if (contacts.length === 0 && !wantsDialogList) {
+                    fail(
+                        `No contacts configured. Run: ${toolCommand("telegram configure")}, or pick chats with --chat or --dialogs.`
+                    );
                     return;
                 }
 
@@ -133,8 +197,10 @@ function registerDownloadCommand(history: Command): void {
                     }
 
                     targetContacts = [found];
+                } else if (wantsDialogList) {
+                    targetContacts = [];
                 } else if (!isInteractive()) {
-                    fail("Give a contact or --all: there is no terminal to ask in.");
+                    fail("Give a contact, --all, --chat or --dialogs: there is no terminal to ask in.");
                     command.outputHelp({ error: true });
                     return;
                 } else {
@@ -168,6 +234,8 @@ function registerDownloadCommand(history: Command): void {
                     }
                 }
 
+                const since = opts.since ? parseDate(opts.since) : undefined;
+                const until = opts.until ? parseDate(opts.until) : undefined;
                 const spinner = p.spinner();
                 spinner.start("Connecting to Telegram...");
 
@@ -186,12 +254,25 @@ function registerDownloadCommand(history: Command): void {
                 const store = new TelegramHistoryStore();
                 store.open();
 
-                const since = opts.since ? parseDate(opts.since) : undefined;
-                const until = opts.until ? parseDate(opts.until) : undefined;
-
                 try {
-                    for (const contact of targetContacts) {
-                        const ok = await downloadContact(client, store, contact, {
+                    const targets = targetContacts.map(targetFromContact);
+
+                    if (wantsDialogList) {
+                        const fromDialogs = await resolveDialogTargets(client, opts.chat, dialogKinds);
+
+                        if (!fromDialogs) {
+                            return;
+                        }
+
+                        for (const target of fromDialogs) {
+                            if (!targets.some((known) => known.chatId === target.chatId)) {
+                                targets.push(target);
+                            }
+                        }
+                    }
+
+                    for (const target of targets) {
+                        const ok = await downloadChat(client, store, target, {
                             since,
                             until,
                             limit: opts.limit,
@@ -202,12 +283,12 @@ function registerDownloadCommand(history: Command): void {
                         }
                     }
 
-                    if (await shouldEmbedNow(opts.embed, targetContacts)) {
-                        for (const contact of targetContacts) {
+                    if (await shouldEmbedNow({ flag: opts.embed, targets, watched: contacts })) {
+                        for (const target of targets) {
                             const embedSpinner = p.spinner();
-                            embedSpinner.start(`Embedding ${contact.displayName}...`);
+                            embedSpinner.start(`Embedding ${target.title}...`);
 
-                            const { embedded, skipped, unsupportedLangs } = await embedMessages(store, contact.userId);
+                            const { embedded, skipped, unsupportedLangs } = await embedMessages(store, target.chatId);
 
                             embedSpinner.stop(`${pc.green(String(embedded))} embeddings generated, ${skipped} skipped`);
 
@@ -835,6 +916,7 @@ function registerAttachmentsCommand(history: Command): void {
 export function registerHistoryCommand(program: Command): void {
     const history = program.command("history").description("Download, search, and export conversation history");
 
+    registerChatsCommand(history);
     registerDownloadCommand(history);
     registerEmbedCommand(history);
     registerSearchCommand(history);

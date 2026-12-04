@@ -70,7 +70,7 @@ export async function openClient(config: TelegramToolConfig): Promise<TGClient> 
         throw new TelegramSessionError("not-configured");
     }
 
-    const client = TGClient.fromConfig(config);
+    const client = TGClient.fromConfig(config, { gramLogsToStderr: true });
     let authorized: boolean;
 
     try {

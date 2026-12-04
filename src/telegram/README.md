@@ -128,6 +128,7 @@ All of these are `tools telegram history <command>`.
 
 | Command | What it does |
 |---------|--------------|
+| `chats` | List every chat of the account from Telegram, with its id and stored count |
 | `download [contact]` | Copy messages from Telegram into the database |
 | `embed [contact]` | Make semantic embeddings for stored messages |
 | `search <contact> <query>` | Keyword, semantic or hybrid search |
@@ -142,6 +143,19 @@ watched chat), `--embed` / `--no-embed`. With no contact and no `--all`, it asks
 a terminal it prints the usage and exits 1. The first run of a chat fetches only the newest 100 messages (or
 `--limit`). Later runs fetch only the messages after the last one stored. To backfill older messages, give
 `--since`: the tool then fetches only the date ranges the database does not hold yet.
+
+`--chat <query>` (repeatable) adds any chat of the account, also one you do not watch: its id, `@username` or
+title (any case). A query that matches several chats prints them with their ids and exits 1; give the id then.
+`--dialogs <kinds>` adds every chat of these kinds: `all`, or a comma list of `private`, `bot`, `saved` (Saved
+Messages), `group` and `channel`. Both read the full dialog list (no 200 cap) and work without watched chats.
+Every download records the chat's title, type and username in the `chats` table.
+
+```bash
+tools telegram history download \
+    --chat @example_bot \
+    --since 2026-11-01 \
+    --no-embed
+```
 
 While it runs, it prints one stderr line per stored batch of 100, `<chat>: <n> stored, back to <local date>`, and
 one line per chat at the end, `<chat>: done, <new> new, <total> in range, <first>..<last> (local time), <s> s`.
@@ -160,6 +174,10 @@ tools telegram history download alice \
     --since 2025-01-01 \
     --until 2025-07-01
 ```
+
+**`chats`** with `--dialogs <kinds>` (default `all`) and `--json`. It lists every chat from Telegram: kind, id,
+title, `@username` and how many of its messages the database holds, and records them in the `chats` table.
+`--json` prints an array of `{ chatId, kind, chatType, title, username, stored }` on stdout.
 
 **`embed [contact]`** with `--all`. It embeds every stored message that has no embedding yet. Messages shorter
 than 3 characters and messages in an unsupported language are skipped. With no contact and no `--all` it asks in
@@ -286,7 +304,7 @@ then under `$GENESIS_TOOLS_HOME/.genesis-tools/telegram/`.
 
 ## For agents
 
-- There is no `--json` flag. For machine-readable output use `history export <contact> --format json`: a JSON
+- `history chats --json` prints the chat list as JSON. For messages use `history export <contact> --format json`: a JSON
   array of `messages` rows (`id`, `chat_id`, `sender_id`, `text`, `media_desc`, `is_outgoing`, `date_unix`,
   `date_iso`, `edited_date_unix`, `is_deleted`, `deleted_at_iso`, `reply_to_msg_id`), on stdout or in `-o`.
   Export keeps messages marked deleted (`is_deleted` is 1); `query` leaves them out. A range with no messages

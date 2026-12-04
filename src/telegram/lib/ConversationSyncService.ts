@@ -1,4 +1,5 @@
 import type { Api } from "telegram";
+import type { EntityLike } from "telegram/define";
 import { AttachmentIndexer } from "./AttachmentIndexer";
 import { SyncRangePlanner } from "./SyncRangePlanner";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
@@ -23,6 +24,8 @@ interface SyncOptions {
     onProgress?: (synced: number, total: number | null) => void;
     /** Called after each stored batch. */
     onBatch?: (event: SyncBatchEvent) => void;
+    /** What GramJS gets; default: the chatId string, as today. */
+    peer?: EntityLike;
 }
 
 export interface SyncResult {
@@ -62,7 +65,7 @@ export class ConversationSyncService {
 
         const batch: SerializedMessage[] = [];
 
-        for await (const rawMsg of this.client.getMessages(chatId, iterOptions)) {
+        for await (const rawMsg of this.client.getMessages(options?.peer ?? chatId, iterOptions)) {
             const msg = new TelegramMessage(rawMsg);
             const serialized = msg.toJSON();
             batch.push(serialized);
@@ -164,7 +167,7 @@ export class ConversationSyncService {
         }
 
         try {
-            for await (const rawMsg of this.client.getMessages(chatId, iterOptions)) {
+            for await (const rawMsg of this.client.getMessages(options?.peer ?? chatId, iterOptions)) {
                 const msg = new TelegramMessage(rawMsg);
                 const dateUnix = Math.floor(msg.date.getTime() / 1000);
 

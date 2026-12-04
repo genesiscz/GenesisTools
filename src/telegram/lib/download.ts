@@ -6,10 +6,11 @@ import { detectLanguage, embedText } from "@genesiscz/utils/macos/nlp";
 import type { EmbedResult } from "@genesiscz/utils/macos/types";
 import * as p from "@genesiscz/utils/prompts/p";
 import pc from "picocolors";
+import type { EntityLike } from "telegram/define";
 import { ConversationSyncService, type SyncBatchEvent, type SyncResult } from "./ConversationSyncService";
+import type { ChatTarget } from "./dialogs";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
-import type { ContactConfig } from "./types";
 import { EMBEDDING_LANGUAGES } from "./types";
 
 export interface ChatSyncRequest {
@@ -17,6 +18,8 @@ export interface ChatSyncRequest {
     store: TelegramHistoryStore;
     chatId: string;
     title: string;
+    /** What GramJS gets; default: the chatId string. */
+    peer?: EntityLike;
     since?: Date;
     until?: Date;
     limit?: number;
@@ -36,7 +39,7 @@ function secondsSince(startedAt: number): string {
  * With no since and no until it fetches the newest messages (after the last stored one).
  */
 export async function syncChatWithReport(request: ChatSyncRequest): Promise<SyncResult> {
-    const { client, store, chatId, title, limit } = request;
+    const { client, store, chatId, title, limit, peer } = request;
     const isRange = request.since !== undefined || request.until !== undefined;
     const since = isRange ? (request.since ?? new Date(0)) : undefined;
     const until = isRange ? (request.until ?? new Date()) : undefined;
@@ -57,10 +60,10 @@ export async function syncChatWithReport(request: ChatSyncRequest): Promise<Sync
         logger.info(
             `${title}: sync start (chat ${chatId}), range ${localStamp(since)}..${localStamp(until)} (local time)`
         );
-        result = await syncService.syncRange(chatId, since, until, { limit, onBatch });
+        result = await syncService.syncRange(chatId, since, until, { limit, onBatch, peer });
     } else {
         logger.info(`${title}: sync start (chat ${chatId}), newest messages`);
-        result = await syncService.syncLatest(chatId, { limit, onBatch });
+        result = await syncService.syncLatest(chatId, { limit, onBatch, peer });
     }
 
     const total = store.countMessages(chatId, { since, until, includeDeleted: true });
@@ -80,14 +83,20 @@ export async function syncChatWithReport(request: ChatSyncRequest): Promise<Sync
     return result;
 }
 
-/** Downloads one watched chat. Returns false when the sync failed; the error is logged. */
-export async function downloadContact(
+/** Downloads one chat and records its chats row. Returns false when the sync failed; the error is logged. */
+export async function downloadChat(
     client: TGClient,
     store: TelegramHistoryStore,
-    contact: ContactConfig,
+    target: ChatTarget,
     options: { since?: Date; until?: Date; limit?: number }
 ): Promise<boolean> {
-    p.log.step(pc.bold(contact.displayName));
+    p.log.step(pc.bold(target.title));
+    store.upsertChat({
+        chat_id: target.chatId,
+        chat_type: target.chatType,
+        title: target.title,
+        username: target.username,
+    });
 
     const spinner = p.spinner();
     spinner.start("Counting messages...");
@@ -95,14 +104,14 @@ export async function downloadContact(
     let totalEstimate: number;
 
     try {
-        totalEstimate = await client.getMessageCount(contact.userId);
+        totalEstimate = await client.getMessageCount(target.peer);
     } catch (err) {
-        logger.debug(`${contact.displayName}: message count failed: ${String(err)}`);
+        logger.debug(`${target.title}: message count failed: ${String(err)}`);
         spinner.stop("Could not count messages");
         totalEstimate = 0;
     }
 
-    const lastSyncedId = store.getLastSyncedId(contact.userId);
+    const lastSyncedId = store.getLastSyncedId(target.chatId);
     const isIncremental = lastSyncedId !== null && !options.since;
 
     if (isIncremental) {
@@ -112,10 +121,17 @@ export async function downloadContact(
     }
 
     try {
-        await syncChatWithReport({ client, store, chatId: contact.userId, title: contact.displayName, ...options });
+        await syncChatWithReport({
+            client,
+            store,
+            chatId: target.chatId,
+            title: target.title,
+            peer: target.peer,
+            ...options,
+        });
         return true;
     } catch (err) {
-        logger.error(`${contact.displayName}: sync error: ${String(err)}`);
+        logger.error(`${target.title}: sync error: ${String(err)}`);
         return false;
     }
 }
