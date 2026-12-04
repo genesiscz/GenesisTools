@@ -1,8 +1,9 @@
 import { join, resolve } from "node:path";
 import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { ui } from "@genesiscz/utils/cli/ui";
 import { parseDate } from "@genesiscz/utils/date";
-import { formatNumber } from "@genesiscz/utils/format";
+import { formatBytes, formatNumber } from "@genesiscz/utils/format";
 import { logger, out } from "@genesiscz/utils/logger";
 import { detectLanguage, embedText } from "@genesiscz/utils/macos/nlp";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -10,6 +11,13 @@ import { formatTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { AttachmentDownloader } from "../lib/AttachmentDownloader";
+import {
+    ATTACHMENT_KINDS,
+    type AttachmentFilter,
+    fetchAttachments,
+    parseAttachmentKinds,
+    selectAttachments,
+} from "../lib/bulk-attachments";
 import { exportAllChats } from "../lib/bulk-export";
 import { parseDate as parseDateNatural } from "../lib/DateParser";
 import {
@@ -913,6 +921,57 @@ function registerQueryCommand(history: Command): void {
 
 // ── Attachments Commands ──────────────────────────────────────────────
 
+interface FetchOptions {
+    from: string;
+    messageId?: number;
+    attachmentIndex: number;
+    output?: string;
+    all?: boolean;
+    kinds?: string;
+    maxSize?: number;
+    since?: string;
+    until?: string;
+    outputDir?: string;
+}
+
+interface BulkFetchOptions {
+    filter: AttachmentFilter;
+    since?: Date;
+    until?: Date;
+}
+
+/** Reads the --all filters. Prints the error and returns null on a bad value. */
+function parseBulkFetchOptions(opts: FetchOptions): BulkFetchOptions | null {
+    try {
+        const kinds = opts.kinds ? parseAttachmentKinds(opts.kinds) : undefined;
+
+        if (opts.maxSize !== undefined && !(opts.maxSize > 0)) {
+            throw new Error("--max-size needs a number of MB above 0");
+        }
+
+        return {
+            filter: { kinds, maxSizeBytes: opts.maxSize !== undefined ? opts.maxSize * 1024 * 1024 : undefined },
+            since: opts.since ? parseDate(opts.since) : undefined,
+            until: opts.until ? parseDate(opts.until) : undefined,
+        };
+    } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+        return null;
+    }
+}
+
+/** A watched contact first; else the full dialog list, so the downloader gets the dialog's entity as its peer. */
+async function resolveFromChat(client: TGClient, contacts: ContactConfig[], query: string): Promise<ChatTarget | null> {
+    const contact = resolveContact(contacts, query);
+
+    if (contact) {
+        return targetFromContact(contact);
+    }
+
+    const targets = await resolveDialogTargets(client, [query], undefined);
+    return targets?.[0] ?? null;
+}
+
 function registerAttachmentsCommand(history: Command): void {
     const attachments = history.command("attachments").description("Manage message attachments");
 
@@ -975,26 +1034,39 @@ function registerAttachmentsCommand(history: Command): void {
 
     attachments
         .command("fetch")
-        .description("Download a specific attachment")
-        .requiredOption("--from <contact>", "Contact name or ID")
-        .requiredOption("--message-id <id>", "Message ID", parseInt)
+        .description("Download one attachment, or every attachment of a chat with --all")
+        .requiredOption("--from <chat>", "A watched contact, or any chat: its id, @username or title")
+        .option("--message-id <id>", "Message ID (one attachment)", parseInt)
         .option("--attachment-index <n>", "Attachment index (default 0)", parseInt, 0)
-        .option("--output <path>", "Output file path")
-        .action(async (opts: { from: string; messageId: number; attachmentIndex: number; output?: string }) => {
+        .option("--output <path>", "Output file path (one attachment)")
+        .option("--all", "Every indexed attachment of the chat that the filters keep")
+        .option("--kinds <list>", `With --all, a comma list of: ${ATTACHMENT_KINDS.join(", ")}`)
+        .option("--max-size <MB>", "With --all, skip files larger than this many MB", parseFloat)
+        .option("--since <date>", "With --all, messages from this date (YYYY-MM-DD or an ISO date-time)")
+        .option("--until <date>", "With --all, messages up to this date (YYYY-MM-DD or an ISO date-time)")
+        .option("--output-dir <dir>", "With --all, the folder for the files (default: the chat's attachments folder)")
+        .action(async (opts: FetchOptions) => {
+            if (opts.all === (opts.messageId !== undefined)) {
+                fail("Give --message-id for one attachment, or --all for every attachment of the chat.");
+                return;
+            }
+
+            const bulk = opts.all ? parseBulkFetchOptions(opts) : undefined;
+
+            if (bulk === null) {
+                return;
+            }
+
+            if (!opts.all && (opts.kinds || opts.maxSize !== undefined || opts.since || opts.until || opts.outputDir)) {
+                fail("--kinds, --max-size, --since, --until and --output-dir go with --all.");
+                return;
+            }
+
             const config = new TelegramToolConfig();
             const data = await config.load();
 
             if (!data) {
                 fail(`Not configured. Run: ${toolCommand("telegram configure")}`);
-                return;
-            }
-
-            const contact = resolveContact(data.contacts, opts.from);
-
-            if (!contact) {
-                fail(
-                    `Contact "${opts.from}" not found. Available: ${data.contacts.map((c) => c.displayName).join(", ")}`
-                );
                 return;
             }
 
@@ -1008,17 +1080,55 @@ function registerAttachmentsCommand(history: Command): void {
             store.open();
 
             try {
+                const target = await resolveFromChat(client, data.contacts, opts.from);
+
+                if (!target) {
+                    return;
+                }
+
                 const downloader = new AttachmentDownloader(client, store);
-                const result = await downloader.download(
-                    contact.userId,
-                    opts.messageId,
-                    opts.attachmentIndex,
-                    opts.output
+
+                if (opts.messageId !== undefined) {
+                    const result = await downloader.download(target.chatId, opts.messageId, opts.attachmentIndex, {
+                        outputPath: opts.output,
+                        peer: target.peer,
+                    });
+
+                    out.println(`Downloaded to: ${result.path}`);
+                    out.println(`Size: ${result.size} bytes`);
+                    out.println(`SHA-256: ${result.sha256}`);
+                    return;
+                }
+
+                if (!bulk) {
+                    return;
+                }
+
+                const rows = store.listAttachments(target.chatId, { since: bulk.since, until: bulk.until });
+                const selection = selectAttachments(rows, bulk.filter);
+                ui.dim(
+                    `${target.title}: ${rows.length} indexed, ${selection.fetch.length} to fetch, ${selection.skipped.length} skipped`
+                );
+                const summary = await fetchAttachments({
+                    downloader,
+                    selection,
+                    peer: target.peer,
+                    outputDir: opts.outputDir ? resolve(opts.outputDir) : undefined,
+                    onFetched: (_row, result) =>
+                        ui.dim(`${target.title}: ${result.path} (${formatBytes(result.size)})`),
+                    onFailed: (row, err) =>
+                        logger.warn(
+                            `${target.title}: message ${row.message_id} attachment ${row.attachment_index} failed: ${err instanceof Error ? err.message : String(err)}`
+                        ),
+                });
+
+                out.println(
+                    `${target.title}: ${summary.fetched} fetched, ${summary.skipped} skipped, ${summary.failed} failed, ${formatBytes(summary.bytes)}`
                 );
 
-                out.println(`Downloaded to: ${result.path}`);
-                out.println(`Size: ${result.size} bytes`);
-                out.println(`SHA-256: ${result.sha256}`);
+                if (summary.failed > 0) {
+                    fail(`${summary.failed} attachment(s) failed; the warning lines above name them.`);
+                }
             } finally {
                 store.close();
                 await client.disconnect();

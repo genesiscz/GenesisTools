@@ -136,7 +136,7 @@ All of these are `tools telegram history <command>`.
 | `stats [contact]` | Message counts and date ranges |
 | `query` | Filter by date, sender and text; fetches missing ranges |
 | `attachments list` | List the attachments of a chat |
-| `attachments fetch` | Download one attachment |
+| `attachments fetch` | Download one attachment, or every attachment of a chat with `--all` |
 
 **`download [contact]`** with `--since <date>`, `--until <date>` (YYYY-MM-DD), `--limit <n>`, `--all` (every
 watched chat), `--full`, `--takeout`, `--embed` / `--no-embed`. With no contact and no `--all`, it asks which chat in a terminal; without
@@ -254,15 +254,38 @@ contact it prints one table row per chat and a summary.
 `watch` starts. `listen` and the live messages in `watch` do not index them. Run `history download <contact>`
 before you fetch an attachment that came in during `listen`, or `fetch` fails with "Attachment not found".
 
-**`attachments fetch`** with `--from <contact>` (required), `--message-id <id>` (required),
-`--attachment-index <n>` (default 0), `--output <path>`. It prints the path, the size and the SHA-256. A file
+**`attachments fetch`** with `--from <chat>` (required) and either `--message-id <id>` (one attachment) or `--all`
+(every attachment of the chat). The chat is a watched contact or any chat of the account: its id, `@username` or
+title, from the full dialog list. A query that matches several chats prints them with their ids and exits 1. A file
 already downloaded is not fetched again.
+
+With `--message-id`: `--attachment-index <n>` (default 0) and `--output <path>`. It prints the path, the size and
+the SHA-256.
+
+With `--all`, it walks the attachments that the database has indexed for the chat (`history download` indexes them)
+and downloads them one by one:
+
+- `--kinds <list>` keeps only these kinds, a comma list of `photo`, `video`, `video_note` (a round video),
+  `animation` (a GIF), `voice`, `audio`, `sticker` and `document`.
+- `--max-size <MB>` skips larger files. A file whose size the index does not know (usually a photo) is fetched.
+- `--since <date>` and `--until <date>` (YYYY-MM-DD or an ISO date-time) limit the message dates.
+- `--output-dir <dir>` sets the folder (default: `chats/<chat id>/attachments/`).
+
+A failed file prints one warning line and the run goes on. The run ends with one line on stdout,
+`<chat>: <n> fetched, <n> skipped, <n> failed, <size>`, and exits 1 when a file failed.
 
 ```bash
 tools telegram history attachments fetch \
     --from alice \
     --message-id 4242 \
     --attachment-index 0
+
+tools telegram history attachments fetch \
+    --from @example_bot \
+    --all \
+    --kinds photo,video \
+    --max-size 5 \
+    --output-dir ~/telegram-media
 ```
 
 ## How it works
@@ -366,7 +389,8 @@ then under `$GENESIS_TOOLS_HOME/.genesis-tools/telegram/`.
     and the run exits 1.
   - They exit 1 with `ERROR: <message>` on stderr for a date that `download`, `search` or `export` cannot read,
     an attachment that is not indexed, or a Telegram error during `query` or `attachments fetch`.
-  - A missing required option (`--format`, `--from`, `--message-id`) is a usage error and exits 1.
+  - A missing required option (`--format`, `--from`) is a usage error and exits 1, and so is `attachments fetch`
+    with neither `--message-id` nor `--all`.
   - `attachments list` ignores a date it cannot read. A range with no messages is not an error (exit 0).
 - There is no MCP server, node-repl toolset or plugin skill for this tool.
 
