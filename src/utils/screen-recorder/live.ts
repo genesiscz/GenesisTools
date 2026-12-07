@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { JobInfo } from "@genesiscz/utils/jobs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -68,7 +69,10 @@ export const liveEntrySchema = z.object({
     lastFrameAt: z.string().optional(),
     /** A movie recording's wall time of its movie's time 0 (its first frame), once that frame is in. */
     firstFrameAt: z.string().optional(),
+    /** Every warning of the recording in one text, for a reader that shows one line (`joinWarnings` of `warnings`). */
     warning: z.string().optional(),
+    /** Each warning on its own, so a menu shows one row per problem; an entry from an older recorder has only `warning`. */
+    warnings: z.array(z.string()).optional(),
     folder: z.string().optional(),
     /** The RPC methods this recording serves (`RECORDER_METHODS`); the menu bar shows a button per control. */
     controls: z.array(z.string()).default([...LIVE_COMMANDS]),
@@ -180,11 +184,56 @@ export function readLiveRecording(id: string, dir = liveRecordingsDir()): LiveEn
 }
 
 export type LiveEntryChange = Partial<
-    Pick<LiveEntry, "title" | "state" | "displays" | "frames" | "lastFrameAt" | "firstFrameAt" | "warning">
+    Pick<LiveEntry, "title" | "state" | "displays" | "frames" | "lastFrameAt" | "firstFrameAt" | "warning" | "warnings">
 >;
 
+/**
+ * One warning as a sentence: trimmed, its first letter upper case, ending in a full stop. "kept 2 sound file(s) a
+ * capture left behind" reads "Kept 2 sound file(s) a capture left behind.".
+ */
+export function warningSentence(text: string): string {
+    const trimmed = text.trim().replace(/[\s;,]+$/u, "");
+
+    if (!trimmed) {
+        return "";
+    }
+
+    const capital = trimmed.charAt(0).toLocaleUpperCase() + trimmed.slice(1);
+    return /[.!?]$/u.test(capital) ? capital : `${capital}.`;
+}
+
+/**
+ * Warnings in one text, each its own sentence, for a reader that shows one string (record status, a notice, an older
+ * menu). Undefined when there is none. Joining the raw notes with "; " gave "…can be missing.; capture failed…".
+ */
+export function joinWarnings(warnings: readonly string[]): string | undefined {
+    const sentences = warnings.map(warningSentence).filter((sentence) => sentence.length > 0);
+    return sentences.length > 0 ? sentences.join(" ") : undefined;
+}
+
+/** The change with both warning fields: a `warnings` list sets the joined `warning`, a lone `warning` is a list of one. */
+function withWarningFields(change: LiveEntryChange): LiveEntryChange {
+    if ("warnings" in change) {
+        const warnings = (change.warnings ?? []).map((one) => one.trim()).filter((one) => one.length > 0);
+        return {
+            ...change,
+            warnings: warnings.length > 0 ? warnings : undefined,
+            warning: joinWarnings(warnings),
+        };
+    }
+
+    if ("warning" in change) {
+        return { ...change, warnings: change.warning ? [change.warning] : undefined };
+    }
+
+    return change;
+}
+
 /** What `notifyStatus` takes from a recorder's status: its state and warning, and a movie's recorded time. */
-export type LiveStatus = Pick<RecorderStatus, "state" | "warning" | "elapsedMs" | "elapsedRunning" | "limitMs">;
+export type LiveStatus = Pick<
+    RecorderStatus,
+    "state" | "warning" | "warnings" | "elapsedMs" | "elapsedRunning" | "limitMs"
+>;
 
 /** Methods that answer after the recording's post-processing (OCR, the summary, the collect): a discard waits for it too. */
 const FINISHING_METHODS = new Set(["stop", "discard"]);
@@ -326,7 +375,7 @@ export class LiveRecordingServer {
             this.emit("state", { state: change.state });
         }
 
-        this.notifyWarning(before, change);
+        this.notifyWarning(before);
     }
 
     /**
@@ -336,7 +385,8 @@ export class LiveRecordingServer {
      * socket is the live source.
      */
     notifyStatus(status: LiveStatus, change: LiveEntryChange = {}): void {
-        const before = this.apply({ ...change, state: status.state, warning: status.warning });
+        const warnings = status.warnings ? { warnings: status.warnings } : { warning: status.warning };
+        const before = this.apply({ ...change, state: status.state, ...warnings });
 
         if (!before) {
             return;
@@ -348,7 +398,7 @@ export class LiveRecordingServer {
             ...(status.elapsedRunning === undefined ? {} : { elapsedRunning: status.elapsedRunning }),
             ...(status.limitMs === undefined ? {} : { limitMs: status.limitMs }),
         });
-        this.notifyWarning(before, { warning: status.warning });
+        this.notifyWarning(before);
     }
 
     /** The entry before the change, or undefined once the recording closed. */
@@ -358,20 +408,28 @@ export class LiveRecordingServer {
         }
 
         const before = this.entry;
-        this.entry = { ...this.entry, ...change };
+        const normalized = withWarningFields(change);
+        this.entry = { ...this.entry, ...normalized };
 
-        if ("warning" in change && change.warning === undefined) {
+        if ("warning" in normalized && normalized.warning === undefined) {
             delete this.entry.warning;
         }
 
+        if ("warnings" in normalized && normalized.warnings === undefined) {
+            delete this.entry.warnings;
+        }
+
         this.write();
-        this.registration?.changed(change);
+        this.registration?.changed(normalized);
         return before;
     }
 
-    private notifyWarning(before: LiveEntry, change: LiveEntryChange): void {
-        if ("warning" in change && change.warning !== before.warning) {
-            this.emit("warning", { warning: change.warning ?? null });
+    /** A `warning` notification when the warnings changed: the joined text and the list (empty when none is left). */
+    private notifyWarning(before: LiveEntry): void {
+        const now = this.entry;
+
+        if (now.warning !== before.warning || !isDeepStrictEqual(now.warnings, before.warnings)) {
+            this.emit("warning", { warning: now.warning ?? null, warnings: now.warnings ?? [] });
         }
     }
 

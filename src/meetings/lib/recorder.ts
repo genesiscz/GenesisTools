@@ -24,6 +24,7 @@ import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { AudioLevelBlock } from "@genesiscz/utils/screen-recorder/audio-levels";
 import { RPC_ERRORS } from "@genesiscz/utils/screen-recorder/control";
 import { FrameOutput } from "@genesiscz/utils/screen-recorder/frame-output";
+import { joinWarnings } from "@genesiscz/utils/screen-recorder/live";
 import {
     captureErrorVerdict,
     defineRecorderConfig,
@@ -152,7 +153,9 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
                 onAudioSegment: (segment) => run.keptSound(segment),
                 onAudioWarning: (warning) => {
                     run.note(warning);
-                    state.warning = run.notes.join("; ");
+                    state.warning = joinWarnings(run.notes);
+                    // The recording's own update named only its sound notes; the menu shows every note of the run.
+                    recording.update({ warnings: [...run.notes] });
                     run.saveState();
                 },
                 onSoundPath: (sound) => {
@@ -210,7 +213,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
                         // The files stay in .piece/: the next start of this meeting recovers them (MeetingRun.begin).
                         log.warn({ meetingId, dir: run.pieceDir }, "sound recovery did not finish before the stop");
                         run.note(`${expired.message}; the unrecovered sound stays in .piece/ for the next start`);
-                        state.warning = run.notes.join("; ");
+                        state.warning = joinWarnings(run.notes);
                         run.saveState();
                         return;
                     }
@@ -240,8 +243,8 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
                     run.saveState();
                 },
                 afterPiece: () => {
-                    state.warning = run.notes.length > 0 ? run.notes.join("; ") : undefined;
-                    recording.update({ lastFrameAt: state.lastFrameAt, warning: state.warning });
+                    state.warning = joinWarnings(run.notes);
+                    recording.update({ lastFrameAt: state.lastFrameAt, warnings: [...run.notes] });
                     run.saveState();
                 },
                 captures: {
