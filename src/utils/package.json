@@ -674,6 +674,7 @@
         "@tailwindcss/vite": "^4.3.3",
         "@tanstack/react-query": "^5.102.8",
         "@tanstack/react-start": "^1.168.49",
+        "@tanstack/react-virtual": "^3.14.31",
         "@vitejs/plugin-react": "^6.1.1",
         "ai": "^7.0.105",
         "ast-types": "^0.16.3",
