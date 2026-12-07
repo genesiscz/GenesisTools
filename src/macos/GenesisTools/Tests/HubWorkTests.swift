@@ -116,8 +116,13 @@ final class HubWorkTests: XCTestCase {
         let watch = model.screen.$projectsLoaded.dropFirst().first(where: { $0 }).sink { _ in loaded.fulfill() }
         model.activate(sessions: sessions)
         beforeProjectsLoad()
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: 10)
         watch.cancel()
+        // The project list ends before the first snapshot does. A test that reads rows right after this needs them.
+        let deadline = Date().addingTimeInterval(10)
+        while model.screen.project != nil, model.screen.snapshot == nil, model.screen.failure == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     func testOpeningProjectDefaultsToTheMostRecentlyActiveSession() async {

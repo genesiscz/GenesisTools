@@ -230,10 +230,15 @@ private struct WorkFindControlsLayout: Layout {
     private let gap: CGFloat = 8
     private let rowHeight: CGFloat = 30
 
-    private func frames(width: CGFloat) -> [CGRect] {
-        if width >= 525 {
-            let facets: [CGFloat] = [60, 116, 76, 50]
-            let searchWidth = width - facets.reduce(0, +) - CGFloat(facets.count) * gap
+    /// The least width of the find field beside the facets; below it the facets go under the field.
+    private let leastSearchWidth: CGFloat = 200
+
+    private func frames(width: CGFloat, ideal: [CGFloat]) -> [CGRect] {
+        // A facet is as wide as its label, so a chosen value ("Type: Bug +2") is never cut to "Type:…".
+        let least: [CGFloat] = [60, 116, 76, 50]
+        let facets = least.indices.map { max(least[$0], min(ceil($0 < ideal.count ? ideal[$0] : 0), 190)) }
+        let searchWidth = width - facets.reduce(0, +) - CGFloat(facets.count) * gap
+        if width >= 525, searchWidth >= leastSearchWidth {
             var frames = [CGRect(x: 0, y: 0, width: searchWidth, height: rowHeight)]
             for facetWidth in facets {
                 let x = (frames.last?.maxX ?? 0) + gap
@@ -251,13 +256,17 @@ private struct WorkFindControlsLayout: Layout {
             }
     }
 
+    private func ideal(_ subviews: Subviews) -> [CGFloat] {
+        subviews.dropFirst().map { $0.sizeThatFits(.unspecified).width }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = max(0, proposal.width ?? 740)
-        return CGSize(width: width, height: frames(width: width).map(\.maxY).max() ?? rowHeight)
+        return CGSize(width: width, height: frames(width: width, ideal: ideal(subviews)).map(\.maxY).max() ?? rowHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let positions = frames(width: bounds.width)
+        let positions = frames(width: bounds.width, ideal: ideal(subviews))
         for (subview, frame) in zip(subviews, positions) {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           anchor: .topLeading, proposal: ProposedViewSize(frame.size))
