@@ -1,0 +1,35 @@
+/* Installed from the Arc registry (https://uiarc.dev, MIT, see LICENSE in src/utils/ui/arc) by scripts/ui/arc-add.ts. A reinstall overwrites local edits. */
+.field { display: grid; gap: 7px; min-width: 0; }
+.label { color: var(--arc-foreground); font-size: var(--arc-text-sm); font-weight: 500; line-height: var(--arc-leading-body); }
+.anchor { position: relative; min-width: 0; }
+/* The trigger anchors the calendar, so press feedback stays in color; it never scales. */
+.trigger { position: relative; display: flex; width: 100%; min-height: var(--arc-control-height-md); align-items: center; gap: 9px; border: 1px solid var(--arc-border); border-radius: var(--arc-radius-control); padding: 0 12px; background: var(--arc-surface); color: var(--arc-foreground); font: inherit; font-size: var(--arc-text-sm); text-align: left; cursor: pointer; transition: border-color var(--arc-duration-fast) var(--arc-ease-standard), background var(--arc-duration-fast) var(--arc-ease-standard), box-shadow var(--arc-duration-fast) var(--arc-ease-standard); }
+@media (hover: hover) and (pointer: fine) { .trigger:hover:not(:disabled) { border-color: var(--arc-border-strong); background: var(--arc-surface-muted); } }
+.trigger:active:not(:disabled), .trigger[aria-expanded="true"] { border-color: var(--arc-border-strong); background: var(--arc-surface-muted); }
+.trigger:disabled { cursor: not-allowed; opacity: .5; }
+.trigger > svg:first-child { flex: 0 0 auto; color: var(--arc-text-muted); }
+/* Old and new values cross in place; each part of a date is its own box so a wider day or month moves the rest along on a spring. */
+.valueText { position: relative; display: flex; flex: 1; min-width: 0; }
+.value, .part { position: relative; display: inline-flex; white-space: pre; }
+.value { font-variant-numeric: tabular-nums; }
+.partValue { display: inline-block; white-space: pre; }
+.placeholder { min-width: 0; overflow: hidden; color: var(--arc-text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.chevron { flex: 0 0 auto; color: var(--arc-text-muted); transition: transform var(--arc-duration-spring) var(--arc-ease-spring); }
+.trigger[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+/* Grows out of the trigger's calendar icon and returns there on close. */
+.popover { position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; width: min(320px, calc(100vw - 32px)); overflow: hidden; border: 1px solid var(--arc-border); border-radius: var(--arc-radius-panel); padding: 16px; background: var(--arc-surface-raised); box-shadow: var(--arc-shadow-floating); transform-origin: 22px -8px; will-change: transform, opacity; }
+/* On phone widths the calendar matches the field instead of running past the screen edge, and a tighter inset keeps the month and its controls on one row. */
+@media (max-width: 360px) { .popover { right: 0; width: auto; padding: 12px; } }
+.footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; border-top: 1px solid var(--arc-border-subtle); padding-top: 11px; color: var(--arc-text-muted); font-size: var(--arc-text-xs); }
+/* Old and new status lines share one cell, pinned to the trailing edge so a shorter line never shifts. */
+.status { display: grid; min-width: 0; justify-items: end; }
+.status > span { grid-area: 1 / 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.footer button { border: 0; border-radius: var(--arc-radius-control); padding: 4px 8px; background: transparent; color: var(--arc-text-secondary); font: inherit; cursor: pointer; transition: background-color var(--arc-duration-fast) var(--arc-ease-standard), color var(--arc-duration-fast) var(--arc-ease-standard), transform var(--arc-duration-spring) var(--arc-ease-spring); }
+@media (hover: hover) and (pointer: fine) { .footer button:hover:not(:disabled) { background: var(--arc-surface-muted); color: var(--arc-foreground); } }
+.footer button:active:not(:disabled) { transform: scale(.97); transition-duration: var(--arc-duration-fast), var(--arc-duration-fast), var(--arc-duration-instant); transition-timing-function: var(--arc-ease-standard); }
+.footer button:disabled { cursor: not-allowed; opacity: .4; }
+.description { color: var(--arc-text-muted); font-size: var(--arc-text-xs); line-height: var(--arc-leading-body); transition: opacity var(--arc-duration-fast) var(--arc-ease-standard); }
+/* The open calendar covers the hint; fading it keeps its first letters from peeking past the popover's rounded corner. */
+.anchor:has(.popover) + .description { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .trigger, .chevron, .footer button, .description { transition: none; } .footer button:active:not(:disabled) { transform: none; } }

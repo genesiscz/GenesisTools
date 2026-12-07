@@ -1,0 +1,136 @@
+{
+  "items": {
+    "animated-counter": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "arc-motion-tokens": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "avatar": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "avatar-group": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "badge": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "breadcrumb": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "button": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "calendar": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "checkbox": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "chip-group": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "combobox": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "comment-thread": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "confirm-popover": {
+      "tier": "pro",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "context-menu": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "date-picker": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "empty-state": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "filter-toolbar": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "gantt-timeline": {
+      "tier": "pro",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "input": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "multi-select": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "popover": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "progress": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "project-board": {
+      "tier": "pro",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "resizable-panels": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "rich-text-editor": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "search-field": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "segmented-control": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "select": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "tabs": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "textarea": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "timeline": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:54:49.400Z"
+    },
+    "tooltip": {
+      "tier": "free",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    },
+    "undo-toast": {
+      "tier": "pro",
+      "installedAt": "2026-12-07T12:55:27.499Z"
+    }
+  }
+}
