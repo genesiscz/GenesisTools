@@ -151,13 +151,20 @@ public struct WorkItemsView: View {
         .onGeometryChange(for: Bool.self) { $0.size.width < 510 } action: { compact = $0 }
     }
 
+    /// An epic with a place in the plan tree shows there, so the empty text names only what is missing.
+    static func noContainersText(_ snapshot: WorkSnapshotValue, hasOutline: Bool) -> String {
+        hasOutline && snapshot.containers.contains { $0.type != "handoff" }
+            ? "No open handoff in \(snapshot.project). Its epics are in the plan tree."
+            : "No open handoff or epic in \(snapshot.project)"
+    }
+
     @ViewBuilder
     private func sections(_ items: WorkItemsProjection) -> some View {
         let handoffs = HandoffChoices(snapshot.openHandoffs)
         if Self.showsOpenSections(filter) {
             if items.hasOutline || items.outlineFailure != nil { outline(items, handoffs: handoffs) }
             section(Self.containersTitle, count: items.containers.count,
-                    empty: "No open handoff or epic in \(snapshot.project)") {
+                    empty: Self.noContainersText(snapshot, hasOutline: items.hasOutline)) {
                 ForEach(items.containers) { container in
                     // A container redraws for its own rows only: its own ref, and its tasks while they are shown.
                     let shown = Set(container.isExpanded ? container.members.map(\.ref) : []).union([container.ref])
