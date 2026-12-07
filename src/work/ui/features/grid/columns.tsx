@@ -83,6 +83,14 @@ export const CELL_WIDTH: Partial<Record<GridColumn, string>> = {
     updated: "--row-col-stamp",
 };
 
+/**
+ * The cell widths of the grid, set on its root over the kit's. Measured on the 1,404 rows of GenesisTools: the widest
+ * state with its glyph is 97 px, a worker 148 px, a severity 70 px, a count, a day or an age 52 px. With the kit's
+ * widths the title kept about 240 px of a 1,160 px row; the title takes what these leave.
+ */
+export const CELL_FIT =
+    "[--row-col-state:6.25rem] [--row-col-pri:4.5rem] [--row-col-assignee:9.25rem] [--row-col-reporter:9.25rem] [--row-col-labels:8rem] [--row-col-progress:3.5rem] [--row-col-due:3.5rem] [--row-col-stamp:3.5rem]";
+
 export const COLUMN_LABEL: Record<GridColumn, string> = {
     type: "Type",
     ref: "Ref",
@@ -228,13 +236,17 @@ export const gridColumns = column.columns([
         sortFn: "text",
         sortUndefined: "last",
         enableGrouping: false,
-        cell: ({ row }) => (
-            <span className="flex min-w-0 items-center truncate">
-                {row.original.node.tags.map((tag) => (
-                    <TaskLabel key={tag}>{tag}</TaskLabel>
-                ))}
-            </span>
-        ),
+        // Inline words with a gap, in one line that ends in an ellipsis; the whole list is the title.
+        cell: ({ row }) => {
+            const { tags } = row.original.node;
+            return tags.length === 0 ? null : (
+                <span className="block min-w-0 truncate [&>*+*]:ms-2" title={tags.join(", ")}>
+                    {tags.map((tag) => (
+                        <TaskLabel key={tag}>{tag}</TaskLabel>
+                    ))}
+                </span>
+            );
+        },
     }),
     column.accessor(
         (item) => (item.node.rollup.total === 0 ? undefined : closedOf(item.node) / item.node.rollup.total),

@@ -5,6 +5,7 @@
  */
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import {
+    CELL_FIT,
     CELL_WIDTH,
     COLUMN_LABEL,
     gridColumns,
@@ -27,6 +28,7 @@ import {
     listItems,
     nextOverrides,
     nextSort,
+    refChars,
     sortingOf,
     stepMove,
     type Tick,
@@ -42,6 +44,7 @@ import { patchOutline } from "@app/work/ui/lib/outline";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { GRID_COLUMNS, useWorkSettings } from "@app/work/ui/lib/settings";
 import { DndContext, type DragEndEvent, type DragMoveEvent, DragOverlay } from "@dnd-kit/core";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ItemType } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { type ExpandedState, functionalUpdate, type Row, useTable } from "@tanstack/react-table";
@@ -69,6 +72,11 @@ type GridRowModel = Row<typeof gridFeatures, GridItem>;
 
 /** One painted line of the grid: a table row, or the quick add field placed among them. */
 type Entry = { kind: "row"; row: GridRowModel } | { kind: "add" };
+
+/** The kit's width of the ref slot, set to the longest ref the rows show. */
+const REF_WIDTH: string = "--row-col-key";
+/** One character of the ref font (the kit's --t-id, 12 px monospace: 0.6 em is 7.2 px, 7.4 px measured), with room. */
+const REF_CHAR_PX = 7.6;
 
 /** Where the quick add field stands and what it adds. */
 interface Adding {
@@ -284,9 +292,13 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
     );
 
     const columnsKey = columns.join(" ");
-    // The title keeps 16rem: a narrow window (the detail open beside it) scrolls the cells sideways instead, and the
+    const longestRef = useMemo(
+        () => refChars(mode === "tree" ? nodes : items.map((item) => item.node), mode),
+        [nodes, items, mode]
+    );
+    // The title keeps 15rem: a narrow window (the detail open beside it) scrolls the cells sideways instead, and the
     // kit's pin keeps type, ref and title in place while they pass under it.
-    const rowMinWidth = `calc(var(--row-col-type) + var(--row-col-key) + 16rem + ${columns
+    const rowMinWidth = `calc(var(--row-col-type) + var(--row-col-key) + 15rem + ${columns
         .flatMap((name) => (CELL_WIDTH[name] === undefined ? [] : [`var(${CELL_WIDTH[name]})`]))
         .join(" + ")} + ${(columns.length + 2) * 0.5 + 1.5}rem)`;
     const trailing = columns.filter((name) => KIT_CELL[name] !== undefined);
@@ -587,12 +599,10 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
         <GridContext.Provider value={context}>
             <div
                 ref={rootRef}
-                className={
-                    // Our refs are ten mono characters, wider than the kit's 64 px key slot.
-                    columns.includes("ref")
-                        ? "flex h-full min-h-0 flex-col [--row-col-key:5.5rem]"
-                        : "flex h-full min-h-0 flex-col [--row-col-key:0px]"
-                }
+                className={cn("flex h-full min-h-0 flex-col", CELL_FIT)}
+                style={{
+                    [REF_WIDTH]: columns.includes("ref") ? `${Math.ceil(longestRef * REF_CHAR_PX) + 4}px` : "0px",
+                }}
             >
                 <GridToolbar
                     mode={mode}
