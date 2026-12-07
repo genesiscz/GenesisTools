@@ -3,14 +3,14 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { Item } from "@genesiscz/utils/work/model/item";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
-import { createWorkFeed } from "@genesiscz/utils/work/store/feed";
+import { createWorkFeed, type WorkChange } from "@genesiscz/utils/work/store/feed";
 import { selectChanges } from "@genesiscz/utils/work/store/rows";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import { createWorkHttpHandler } from "./http";
 
 const ORIGIN = "http://127.0.0.1:3078";
 const PROJECT = "WebDoorTest";
-const feed = createWorkFeed({ watch: false, safetyMs: 3_600_000 });
+const feed = createWorkFeed({ pollMs: 3_600_000 });
 const handler = createWorkHttpHandler({ allowedOrigins: [ORIGIN, "http://localhost:3078"], feed });
 
 interface Ask {
@@ -111,5 +111,18 @@ describe("the web door", () => {
             requests: ["web-req-1"],
         });
         abort.abort();
+    });
+
+    test("the timer alone reports a write of another connection: the feed watches no folder", async () => {
+        const polled = createWorkFeed({ pollMs: 100 });
+        const heard = new Promise<WorkChange>((resolve) => {
+            const stop = polled.subscribe((change) => {
+                stop();
+                resolve(change);
+            });
+        });
+        const made = await data<{ items: Item[] }>(await post("add", { title: "heard by the timer", type: "task" }));
+        const change = await Promise.race([heard, Bun.sleep(3000).then(() => null)]);
+        expect(change?.items).toContain(made.items[0].id);
     });
 });

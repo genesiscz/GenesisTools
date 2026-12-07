@@ -16,9 +16,9 @@ The door is `createWorkHttpHandler` (`src/work/lib/server/http.ts`), mounted as 
 `atSurface: { project, surface: "web" }`: every call, a read too, acts as the owner at the web surface and never
 takes the identity of the session that started the server. A write needs the dashboard's own `Origin` and the header
 `x-work-surface: web`. No behaviour lives in a route: what the web can do, the CLI can do. `GET /api/work/events` is
-a server-sent stream from one feed per process (`subscribeWorkChanges`, `src/utils/work/store/feed.ts`): a watch on
-the store's folder with a 100 ms debounce, and a read of the journal head each second because the folder watch
-missed writes in a measurement. Each change names the request ids of its writes, so a tab drops the report of a
+a server-sent stream from one feed per process (`subscribeWorkChanges`, `src/utils/work/store/feed.ts`): a read of the journal head each second on one open connection. The feed does not watch the store's folder
+(changed 2026-12-07): the folder watch opens and closes `work.db-shm` inside the process, the close drops the SQLite
+locks of the process, and the next opener truncates the wal-index under it, so the dashboard died with a bus error. Each change names the request ids of its writes, so a tab drops the report of a
 write it made itself. The root route renders in the browser only: every view reads its data there and the settings
 live in localStorage, so a page the server drew from the default settings never matched the browser's first render.
 
