@@ -1,6 +1,6 @@
 /**
  * The tracker connector: an outside task per item, reached through the tracker's MCP server (the generic doors
- * `create`, `get`, `update`, `delete` and `label_task`, for tasks and task links). The server name, the project and the
+ * `create`, `get`, `list`, `update`, `delete` and `label_task`, for tasks and task links). The server name, the project and the
  * workspace come from the connector's settings, so no tracker is named in code. A parent becomes the outside task's
  * parent; a link becomes a task link, and a link the item drops is deleted outside when this connector made it.
  */
@@ -602,12 +602,50 @@ export function remoteOf(task: Record<string, unknown>, asked: string, settings:
     };
 }
 
-/** The keys of the children a read with `include: ["children"]` lists; the door lists at most 200 of one task. */
-function childKeysOf(task: Record<string, unknown>): string[] {
-    const rows: unknown[] = Array.isArray(task.children) ? task.children : [];
-    return rows.flatMap((row) =>
+/** The most children one read with `include: ["children"]` lists; the door cuts the rest without a flag. */
+const CHILDREN_PER_READ = 200;
+
+/** The keys of task rows (`children` of a read, `tasks` of a list page). */
+function rowKeysOf(rows: unknown): string[] {
+    return (Array.isArray(rows) ? rows : []).flatMap((row) =>
         typeof row === "object" && row !== null && "id" in row && typeof row.id === "number" ? [String(row.id)] : []
     );
+}
+
+/**
+ * The keys of a task's direct children. A read lists at most `CHILDREN_PER_READ`, so a full list may be cut: then the
+ * list door with a parent filter pages every child, cursor by cursor.
+ */
+async function childKeysOf(
+    call: Kit["call"],
+    settings: TrackerSettings,
+    task: Record<string, unknown>
+): Promise<string[]> {
+    const listed = rowKeysOf(task.children);
+
+    if (listed.length < CHILDREN_PER_READ || typeof task.id !== "number") {
+        return listed;
+    }
+
+    const keys = new Set(listed);
+    const project = typeof task.project === "string" && task.project !== "" ? task.project : settings.project;
+    let cursor: string | undefined;
+
+    do {
+        const args = { kind: "task", project, parent: task.id, lens: "all", limit: CHILDREN_PER_READ };
+        const page = answer(
+            await call(settings.server, "list", scoped(settings, cursor === undefined ? args : { ...args, cursor })),
+            `list children of ${task.id}`
+        );
+
+        for (const key of rowKeysOf(page.tasks)) {
+            keys.add(key);
+        }
+
+        cursor = typeof page.nextCursor === "string" && page.nextCursor !== "" ? page.nextCursor : undefined;
+    } while (cursor !== undefined);
+
+    return [...keys];
 }
 
 /**
@@ -648,7 +686,7 @@ export async function readTasks(
             remotes.push(remote);
 
             if (ask.tree) {
-                below.push(...childKeysOf(task).filter((child) => !seen.has(child)));
+                below.push(...(await childKeysOf(call, settings, task)).filter((child) => !seen.has(child)));
             }
         }
 
