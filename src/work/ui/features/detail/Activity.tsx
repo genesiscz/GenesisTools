@@ -10,7 +10,7 @@ import { Markdown } from "@ui/components/markdown";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { useEffect, useMemo, useState } from "react";
 import { changeLine } from "./model";
-import { Hint, InlineError } from "./parts";
+import { Hint, InlineError, MARKDOWN_CLASS } from "./parts";
 
 const MINUTE_MS = 60_000;
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -38,7 +38,7 @@ export function Activity({ data }: { data: ShowResult }) {
                 actor: line.actor,
                 title: line.title,
                 ...(line.text !== undefined
-                    ? { detail: <Markdown md={line.text} className="text-[0.8125rem]" /> }
+                    ? { detail: <Markdown md={line.text} className={MARKDOWN_CLASS} /> }
                     : line.meta !== undefined
                       ? { meta: line.meta }
                       : {}),

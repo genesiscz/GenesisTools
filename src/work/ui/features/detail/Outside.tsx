@@ -61,7 +61,11 @@ export function Pairings({ data }: { data: ShowResult }) {
     const pairings = data.pairings ?? [];
 
     if (pairings.length === 0) {
-        return <Hint>Not paired with an outside tracker. `tools work pair` pairs it.</Hint>;
+        return (
+            <Hint>
+                Not paired with an outside tracker. <code className="font-mono">tools work pair</code> pairs it.
+            </Hint>
+        );
     }
 
     return (

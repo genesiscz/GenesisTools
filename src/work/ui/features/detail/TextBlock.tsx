@@ -9,7 +9,7 @@ import { Textarea } from "@ui/arc/textarea/textarea";
 import { Markdown } from "@ui/components/markdown";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { useRef, useState } from "react";
-import { Hint, InlineError } from "./parts";
+import { Hint, InlineError, MARKDOWN_CLASS } from "./parts";
 
 function richHolds(markdown: string): boolean {
     if (markdown.trim().length === 0) {
@@ -72,11 +72,7 @@ export function TextBlock({
     if (mode === "view") {
         return (
             <div className="flex flex-col gap-1" data-field={field}>
-                {text.length > 0 ? (
-                    <Markdown md={text} className="work-markdown text-[0.8125rem]" />
-                ) : (
-                    <Hint>{empty}</Hint>
-                )}
+                {text.length > 0 ? <Markdown md={text} className={MARKDOWN_CLASS} /> : <Hint>{empty}</Hint>}
                 <div>
                     <Button size="sm" variant="ghost" onClick={open} aria-label={`Edit the ${label.toLowerCase()}`}>
                         Edit
