@@ -49,6 +49,51 @@ interface HistoryPageOptions {
     maxId?: number;
 }
 
+/** iterMessages parameters for one call of getMessages, with no key whose value is undefined. */
+interface IterCallParams {
+    limit: number;
+    offsetDate?: number;
+    offsetId?: number;
+    minId?: number;
+    maxId?: number;
+}
+
+/**
+ * GramJS copies every key of the options over its defaults (Object.assign), so a key set to undefined replaces the
+ * default 0, and its Math.max(offsetId, maxId) then gives NaN. So a key goes in only with a value. maxId goes only into
+ * the first call: a later call starts below the last id already, and Math.max with maxId would restart at maxId.
+ */
+function iterCallParams(options: HistoryPageOptions, limit: number, offsetId: number | undefined): IterCallParams {
+    const params: IterCallParams = { limit };
+
+    if (offsetId !== undefined) {
+        params.offsetId = offsetId;
+    } else {
+        if (options.offsetDate !== undefined) {
+            params.offsetDate = options.offsetDate;
+        }
+
+        if (options.maxId !== undefined) {
+            params.maxId = options.maxId;
+        }
+    }
+
+    if (options.minId !== undefined) {
+        params.minId = options.minId;
+    }
+
+    return params;
+}
+
+/** False when no message of the range can pass the minId and maxId filters, so the range needs no request. */
+function rangeCanHold(range: Api.MessageRange, options: HistoryPageOptions): boolean {
+    if (options.maxId !== undefined && options.maxId > 0 && range.minId >= options.maxId) {
+        return false;
+    }
+
+    return !(options.minId !== undefined && options.minId > 0 && range.maxId <= options.minId);
+}
+
 export interface TGClientOptions {
     /** Send GramJS's own log lines to stderr, so stdout carries only the command's result (history commands). */
     gramLogsToStderr?: boolean;
@@ -106,10 +151,15 @@ export class TGClient {
             releaseTimers.clear();
         }
 
-        await Promise.all(
+        const cleanups = await Promise.allSettled(
             [...this.client._exportedSenderPromises.keys()].map((dcId) => this.client._cleanupExportedSender(dcId))
         );
         await this.client.destroy();
+        const failed = cleanups.find((result) => result.status === "rejected");
+
+        if (failed) {
+            throw failed.reason;
+        }
     }
 
     getSessionString(): string {
@@ -221,13 +271,7 @@ export class TGClient {
             let yielded = 0;
             let lastId: number | undefined;
 
-            for await (const message of this.client.iterMessages(peer, {
-                limit: callLimit,
-                // No offsetId key on the first call: GramJS runs Math.max(offsetId, maxId), and undefined makes it NaN.
-                ...(offsetId === undefined ? { offsetDate: options.offsetDate } : { offsetId }),
-                minId: options.minId,
-                maxId: options.maxId,
-            })) {
+            for await (const message of this.client.iterMessages(peer, iterCallParams(options, callLimit, offsetId))) {
                 yield message;
                 yielded++;
                 lastId = message.id;
@@ -243,9 +287,11 @@ export class TGClient {
     }
 
     /**
-     * messages.GetHistory in pages of 100, each wrapped in InvokeWithTakeout. Same order and filters as iterMessages:
-     * newest first, older than offsetDate, newer than minId, older than maxId, at most limit.
-     * Service and empty messages are skipped.
+     * messages.GetHistory in pages of 100 through a takeout. Telegram asks a takeout to read history per message range
+     * (core.telegram.org/api/takeout): the ranges come from messages.getSplitRanges, and each page is wrapped in
+     * InvokeWithMessagesRange, then in InvokeWithTakeout. The ranges are read newest first, each until it returns an
+     * empty page, so the stream ends only after every range. Same order and filters as iterMessages: newest first, older
+     * than offsetDate, newer than minId, older than maxId, at most limit. Service and empty messages are skipped.
      */
     private async *getHistoryWithTakeout(
         peer: EntityLike,
@@ -253,55 +299,80 @@ export class TGClient {
         options: HistoryPageOptions
     ): AsyncGenerator<Api.Message> {
         const inputPeer = await this.client.getInputEntity(peer);
+        const ranges = await this.getTakeoutRanges(takeout);
         const limit = options.limit ?? Number.POSITIVE_INFINITY;
-        let offsetId = 0;
-        let offsetDate = options.offsetDate ?? 0;
         let yielded = 0;
 
-        while (yielded < limit) {
-            const page = await this.client.invoke(
-                new Api.InvokeWithTakeout({
-                    takeoutId: takeout.id,
-                    query: new Api.messages.GetHistory({
-                        peer: inputPeer,
-                        offsetId,
-                        offsetDate,
-                        addOffset: 0,
-                        limit: Math.min(TAKEOUT_PAGE_SIZE, limit - yielded),
-                        maxId: options.maxId ?? 0,
-                        minId: options.minId ?? 0,
-                        hash: bigInt(0),
-                    }),
-                })
-            );
-
-            if (!isHistoryPage(page) || page.messages.length === 0) {
-                return;
+        // Without ranges from Telegram the history is read unscoped, as one range.
+        for (const range of ranges.length > 0 ? ranges : [null]) {
+            if (range && !rangeCanHold(range, options)) {
+                continue;
             }
 
-            const entities = new Map<string, Entity>();
+            let offsetId = 0;
+            let offsetDate = options.offsetDate ?? 0;
 
-            for (const entity of [...page.users, ...page.chats]) {
-                entities.set(utils.getPeerId(entity), entity);
-            }
+            while (yielded < limit) {
+                const getHistory = new Api.messages.GetHistory({
+                    peer: inputPeer,
+                    offsetId,
+                    offsetDate,
+                    addOffset: 0,
+                    limit: Math.min(TAKEOUT_PAGE_SIZE, limit - yielded),
+                    maxId: options.maxId ?? 0,
+                    minId: options.minId ?? 0,
+                    hash: bigInt(0),
+                });
+                const page = await this.client.invoke(
+                    new Api.InvokeWithTakeout({
+                        takeoutId: takeout.id,
+                        query: range ? new Api.InvokeWithMessagesRange({ range, query: getHistory }) : getHistory,
+                    })
+                );
 
-            for (const message of page.messages) {
-                if (!(message instanceof Api.Message)) {
-                    continue;
+                if (!isHistoryPage(page) || page.messages.length === 0) {
+                    break;
                 }
 
-                message._finishInit(this.client, entities, inputPeer);
-                yield message;
-                yielded++;
+                const entities = new Map<string, Entity>();
 
-                if (yielded >= limit) {
-                    return;
+                for (const entity of [...page.users, ...page.chats]) {
+                    entities.set(utils.getPeerId(entity), entity);
                 }
-            }
 
-            offsetId = page.messages[page.messages.length - 1].id;
-            offsetDate = 0;
+                for (const message of page.messages) {
+                    if (!(message instanceof Api.Message)) {
+                        continue;
+                    }
+
+                    message._finishInit(this.client, entities, inputPeer);
+                    yield message;
+                    yielded++;
+
+                    if (yielded >= limit) {
+                        return;
+                    }
+                }
+
+                offsetId = page.messages[page.messages.length - 1].id;
+                offsetDate = 0;
+            }
         }
+    }
+
+    /** The message ranges of messages.getSplitRanges, newest range first. */
+    private async getTakeoutRanges(takeout: TakeoutHandle): Promise<Api.MessageRange[]> {
+        const answer: unknown = await this.client.invoke(
+            new Api.InvokeWithTakeout({ takeoutId: takeout.id, query: new Api.messages.GetSplitRanges() })
+        );
+
+        if (!Array.isArray(answer)) {
+            return [];
+        }
+
+        return answer
+            .filter((range): range is Api.MessageRange => range instanceof Api.MessageRange)
+            .sort((a, b) => b.maxId - a.maxId);
     }
 
     /** The messages with these ids in one GramJS call (it asks Telegram in chunks of 100). A missing id is left out. */
