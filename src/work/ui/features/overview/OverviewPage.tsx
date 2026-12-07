@@ -1,7 +1,6 @@
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
-import { callWork, unwrapWork } from "@app/work/ui/lib/api";
-import { workKeys, workQuery } from "@app/work/ui/lib/hooks";
+import { workQuery } from "@app/work/ui/lib/hooks";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { formatRelativeTime } from "@genesiscz/utils/format";
@@ -9,20 +8,21 @@ import { Progress } from "@genesiscz/utils/ui/arc/progress/progress";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { EmptyState } from "@genesiscz/utils/ui/vitrinka/layout/empty-state";
 import type { TriageGroup } from "@genesiscz/utils/work/read";
-import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { FolderKanban, Link2Off } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import {
-    activityByProject,
+    activeByProject,
     type EpicLine,
     epicLines,
     ITEM_LINE_FIELDS,
     type ItemLine,
     itemLines,
+    PAIRING_ISSUE_STATES,
     type PairingIssue,
-    type ProjectActivity,
     pairingIssues,
+    RECENT_KEPT,
     TRIAGE_GROUP_FACE,
     TRIAGE_GROUPS,
     triageCounts,
@@ -33,36 +33,22 @@ const EPICS_SHOWN = 4;
 const ACTIVE_SHOWN = 3;
 const RECENT_SHOWN = 3;
 const ISSUES_SHOWN = 3;
-const LIST_PAGE = 5000;
+const ACTIVE_LIMIT = 2000;
+const NO_LINES: ItemLine[] = [];
 
-/**
- * Every item, one short row each, page after page. `list` has no order by the last change, so the overview reads
- * the whole store once to find each project's active items and its last changes. The key starts with "work" and
- * the method, so the live link marks it stale with the rest.
- */
-function everyItemQuery() {
-    return queryOptions({
-        queryKey: [...workKeys.of("list"), { fields: ITEM_LINE_FIELDS, every: true }] as const,
-        queryFn: async (): Promise<ItemLine[]> => {
-            const lines: ItemLine[] = [];
-            let after: string | undefined;
+/** Every active item, one short row each: the overview shows them per project and counts them in its head. */
+function activeQuery() {
+    return workQuery("list", { state: ["active"], fields: ITEM_LINE_FIELDS, limit: ACTIVE_LIMIT });
+}
 
-            for (;;) {
-                const page = unwrapWork(
-                    "list",
-                    await callWork("list", { fields: ITEM_LINE_FIELDS, limit: LIST_PAGE, ...(after ? { after } : {}) })
-                );
-                const pageLines = itemLines(page);
-                lines.push(...pageLines);
+/** The failed and drifted pairings of every project, in one read. */
+function brokenPairingsQuery() {
+    return workQuery("list", { pairing: [...PAIRING_ISSUE_STATES], limit: ACTIVE_LIMIT });
+}
 
-                if (page.length < LIST_PAGE || pageLines.length === 0) {
-                    return lines;
-                }
-
-                after = pageLines[pageLines.length - 1].ref;
-            }
-        },
-    });
+/** The last changes of one project, newest first. */
+function lastChangesQuery(project: string) {
+    return workQuery("list", { project, order: "updated", limit: RECENT_KEPT, fields: ITEM_LINE_FIELDS }, { project });
 }
 
 function triageQuery(project: string) {
@@ -87,8 +73,10 @@ function age(iso: string | undefined): string {
 /** What needs the owner, per project: open epics, triage, active work, last changes and broken pairings. */
 export function OverviewPage() {
     const projects = useQuery(workQuery("projects", {}));
-    const items = useQuery(everyItemQuery());
-    const activity = useMemo(() => (items.data ? activityByProject(items.data) : undefined), [items.data]);
+    const items = useQuery(activeQuery());
+    const broken = useQuery(brokenPairingsQuery());
+    const active = useMemo(() => (items.data ? activeByProject(itemLines(items.data)) : undefined), [items.data]);
+    const issues = useMemo(() => pairingIssues(broken.data), [broken.data]);
 
     if (projects.isPending) {
         return <LoadingRows />;
@@ -117,21 +105,23 @@ export function OverviewPage() {
 
     return (
         <div className="flex flex-col" data-overview>
-            <OverviewHead projects={projects.data} activity={activity} />
+            <OverviewHead projects={projects.data} active={active} />
             {items.isError && <ErrorNote error={items.error} />}
+            {broken.isError && <ErrorNote error={broken.error} />}
             {projects.data.map((project) => (
                 <ProjectBlock
                     key={project}
                     project={project}
-                    activity={activity?.get(project)}
-                    activityPending={items.isPending}
+                    active={active?.get(project)}
+                    issues={issues.filter((issue) => issue.project === project)}
+                    pending={items.isPending || broken.isPending}
                 />
             ))}
         </div>
     );
 }
 
-function OverviewHead({ projects, activity }: { projects: string[]; activity?: Map<string, ProjectActivity> }) {
+function OverviewHead({ projects, active: byProject }: { projects: string[]; active?: Map<string, ItemLine[]> }) {
     const triage = useQueries({
         queries: projects.map(triageQuery),
         combine: (results) => ({
@@ -140,7 +130,8 @@ function OverviewHead({ projects, activity }: { projects: string[]; activity?: M
             projects: results.filter((result) => (result.data?.length ?? 0) > 0).length,
         }),
     });
-    const active = activity === undefined ? undefined : [...activity.values()].reduce((n, a) => n + a.active.length, 0);
+    const active =
+        byProject === undefined ? undefined : [...byProject.values()].reduce((n, list) => n + list.length, 0);
 
     return (
         <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
@@ -168,24 +159,27 @@ function OverviewHead({ projects, activity }: { projects: string[]; activity?: M
 
 interface ProjectBlockProps {
     project: string;
-    activity?: ProjectActivity;
-    activityPending: boolean;
+    /** The active items of the project, the last changed first. */
+    active?: ItemLine[];
+    issues: PairingIssue[];
+    /** True while the reads of every project are on their way. */
+    pending: boolean;
 }
 
-function ProjectBlock({ project, activity, activityPending }: ProjectBlockProps) {
+function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPending }: ProjectBlockProps) {
     const triage = useQuery(triageQuery(project));
     const epics = useQuery(workQuery("outline", { project, type: ["epic"] }, { project }));
-    const tree = useQuery(workQuery("tree", { project }, { project }));
+    const changes = useQuery(lastChangesQuery(project));
     const epicRows = useMemo(() => (epics.data ? epicLines(epics.data) : []), [epics.data]);
-    const issues = useMemo(() => pairingIssues(tree.data, triage.data), [tree.data, triage.data]);
+    const lastChanges = useMemo(() => (changes.data ? itemLines(changes.data) : NO_LINES), [changes.data]);
     const counts = triage.data ? triageCounts(triage.data) : undefined;
     const triageTotal = triage.data?.length ?? 0;
-    const active = activity?.active ?? [];
     const shownActive = new Set(active.slice(0, ACTIVE_SHOWN).map((line) => line.ref));
-    const recent = recentLines(activity?.recent ?? [], shownActive, Date.now());
-    const pending = triage.isPending || epics.isPending || tree.isPending || activityPending;
+    const recent = recentLines(lastChanges, shownActive, Date.now());
+    const lastChange = lastChanges[0]?.updated;
+    const pending = triage.isPending || epics.isPending || changes.isPending || sharedPending;
     const quiet = !pending && triageTotal === 0 && epicRows.length === 0 && active.length === 0 && issues.length === 0;
-    const errors = [triage.error, epics.error, tree.error].filter((error) => error !== null);
+    const errors = [triage.error, epics.error, changes.error].filter((error) => error !== null);
     const hasActivity = active.length > 0 || recent.length > 0;
 
     return (
@@ -211,8 +205,8 @@ function ProjectBlock({ project, activity, activityPending }: ProjectBlockProps)
                     </span>
                 )}
                 {quiet && <span className="text-muted-foreground">Nothing needs you</span>}
-                <span className="work-count ml-auto" title={activity?.lastChange}>
-                    {activity?.lastChange !== undefined ? `changed ${age(activity.lastChange)}` : ""}
+                <span className="work-count ml-auto" title={lastChange}>
+                    {lastChange !== undefined ? `changed ${age(lastChange)}` : ""}
                 </span>
             </div>
             {errors.map((error) => (
