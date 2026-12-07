@@ -37,7 +37,7 @@ export function registerTransparentCommands(program: Command): void {
     ] as const;
     for (const [mode, command] of modes) {
         command
-            .argument("[paths...]", "folders to scan; default agent preset")
+            .argument("[paths...]", "folders to scan or single files; default agent preset")
             .option(
                 "--root <dir>",
                 "additional root (repeatable)",
@@ -100,6 +100,18 @@ export function registerTransparentCommands(program: Command): void {
                         out.println(`${formatBytes(result.tooBigBytes)} too big: ${result.tooBigReason}`);
                     }
 
+                    if (result.budget.skippedLoad) {
+                        out.println(
+                            `Load average ${result.budget.load?.toFixed(2)} is above --max-load ${result.budget.maxLoad}: nothing was walked or changed.`
+                        );
+                    }
+
+                    if ("deferred" in result && result.deferred.files > 0) {
+                        out.println(
+                            `Stopped at --max-gb: ${result.deferred.files} files (${formatBytes(result.deferred.bytes)} allocated) wait for the next run.`
+                        );
+                    }
+
                     if (mode === "plan") {
                         const table = createBoxTable(["FILE", "ALLOCATED", "CLONE PARTNERS"]);
                         for (const candidate of result.candidates.slice(0, 100)) {
@@ -131,5 +143,13 @@ export function registerTransparentCommands(program: Command): void {
                     process.exitCode = 1;
                 }
             });
+        if (mode === "apply") {
+            command
+                .option("--max-load <n>", "do nothing while the 1-minute load average is above n")
+                .option(
+                    "--max-gb <n>",
+                    "stop after n GiB of allocated input in this run; the rest waits for the next run"
+                );
+        }
     }
 }
