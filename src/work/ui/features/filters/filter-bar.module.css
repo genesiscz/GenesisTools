@@ -1,24 +1,30 @@
-/* P13: the Arc filter toolbar sits in the workspace bar, which already draws the hairline under it, so the toolbar
-   drops its own frame: a framed panel inside the bar reads as a box in a box. These rules are unlayered like Arc's
+/* The Arc filter toolbar sits in the workspace bar, which already draws the hairline under it, so the toolbar has no
+   frame of its own: a framed panel inside the bar reads as a box in a box. These rules are unlayered like Arc's
    module and one step more specific, so they win without !important. */
-.filters {
-    min-width: 0;
-    flex: 1;
-}
-
+.filters,
 .filters > [role="group"] {
-    min-height: 0;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.25rem 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+    display: contents;
 }
 
-/* The actions (add filter, due range, views, clear all) sit closer than Arc's default, so the chips keep the room. */
+/* The bar has two rows: the controls, and under them the chips over the whole width, so three filters never stack
+   in a narrow column. The toolbar and its wrapper give up their boxes above, which makes the chip frame and the
+   actions items of the workspace bar itself. The frame springs to the height of its chips, so the room under it
+   is a margin, not a padding. */
+.filters > [role="group"] > div:first-of-type {
+    order: 10;
+    flex: 0 0 100%;
+    margin-bottom: 0.375rem;
+}
+
+/* No filter, no second row: Arc's "No filters applied" note is not worth a row of its own. */
+.filters > [role="group"]:not(:has([data-chip-remove])) > div:first-of-type {
+    display: none;
+}
+
+/* The actions (add filter, due range, views, clear all) sit at the end of the first row, closer than Arc's default. */
 .filters > [role="group"] > div:nth-of-type(2) {
     gap: 0.25rem;
+    margin-left: auto;
 }
 
 /* The search field keeps its label for screen readers only: the bar has no room for a visible one. */

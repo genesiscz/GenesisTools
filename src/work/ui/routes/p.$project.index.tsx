@@ -57,7 +57,7 @@ function Workspace() {
                     options={WORK_VIEWS.map((value) => ({ value, label: VIEW_LABEL[value] }))}
                 />
                 <FilterBar {...viewProps} />
-                <Link to="/p/$project/triage" params={{ project }} className="work-link ml-auto">
+                <Link to="/p/$project/triage" params={{ project }} className="work-link">
                     Triage
                 </Link>
             </div>

@@ -3,6 +3,7 @@
  * group, and where a dragged child lands. The panel draws these; nothing here reads the store.
  */
 import type { StateVerb } from "@app/work/ui/lib/hooks";
+import { typedTags } from "@app/work/ui/lib/tags";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import type { Actor, ItemFields, Pointer, Reference } from "@genesiscz/utils/work/model/item";
 import { isOneOf, LINK_KINDS, type LinkKind, REF_KINDS, type RefKind } from "@genesiscz/utils/work/model/vocab";
@@ -370,11 +371,7 @@ export function childMove(
 
 /** The tags after a person typed some, comma-separated, beside the ones the item has. */
 export function addTags(tags: readonly string[], typed: string): string[] {
-    const more = typed
-        .split(",")
-        .map((tag) => tag.trim())
-        .filter((tag) => tag.length > 0);
-    return [...new Set([...tags, ...more])];
+    return [...new Set([...tags, ...typedTags(typed)])];
 }
 
 const FIELD_LABEL: Record<string, string> = {
