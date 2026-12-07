@@ -1,7 +1,9 @@
-import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { formatLocalIso } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { slugify } from "@genesiscz/utils/string";
 import { createExportStream, type ExportFormat } from "./export";
 import { exportNamesSenders, senderNamesForExport } from "./peers";
@@ -23,7 +25,7 @@ export interface ExportIndexEntry {
     /** date_iso of the first and the last exported message (UTC, as stored). */
     first: string | null;
     last: string | null;
-    /** The file name inside the export folder. */
+    /** The path inside the export folder: <generation folder>/<chatId>-<slug>.<ext>. */
     file: string;
 }
 
@@ -43,29 +45,51 @@ export interface ExportAllOptions {
     until?: Date;
 }
 
+/** The generation folders an index names: the first path part of each entry's file. */
+function generationsOf(index: ExportIndex | null): Set<string> {
+    return new Set((index?.chats ?? []).flatMap((chat) => (chat.file.includes("/") ? [chat.file.split("/")[0]] : [])));
+}
+
+async function readIndex(dir: string): Promise<ExportIndex | null> {
+    try {
+        return SafeJSON.parse(await readFile(join(dir, "index.json"), "utf8")) as ExportIndex;
+    } catch {
+        return null;
+    }
+}
+
 /**
- * Writes <dir>/<chatId>-<slug of title>.<format> for every chat with messages in the range, then <dir>/index.json.
- * A chat with no message in the range gets no file and no index entry. It reads the database only. The chats come from
- * one indexed query over the range, and each chat is read and written in pages of EXPORT_PAGE_SIZE, so memory stays
- * bounded by a page, not by the largest chat.
+ * Writes <dir>/<generation>/<chatId>-<slug of title>.<format> for every chat with messages in the range, into a new
+ * generation folder (chats-<time>-<random>), then <dir>/index.json, which names the files with their folder. A chat with
+ * no message in the range gets no file and no index entry. It reads the database only. The chats come from one indexed
+ * query over the range, and each chat is read and written in pages of EXPORT_PAGE_SIZE, so the message buffer stays
+ * bounded by a page; the index entries grow with the number of chats.
+ *
+ * Publication is one rename: the index. Until it lands, the previous index and the generation folder it names are
+ * untouched, so a failure or a stop at any point leaves the previous export whole. A failure removes the new folder.
+ * After the index lands, the previous generation folders are removed (a failed removal is logged).
  */
 export async function exportAllChats(store: TelegramHistoryStore, options: ExportAllOptions): Promise<ExportIndex> {
     await mkdir(options.dir, { recursive: true });
+    const previous = await readIndex(options.dir);
+    const generation = `chats-${formatLocalIso(new Date())
+        .replace(/[^0-9]/g, "")
+        .slice(0, 14)}-${randomUUID().slice(0, 8)}`;
+    const generationDir = join(options.dir, generation);
     const chats: ExportIndexEntry[] = [];
-    // Every chat file and the index are staged first and published together at the end, index last: a failure before
-    // that leaves the previous export (files and index) as it was.
     const staged: Array<StagedResult<unknown>> = [];
+    let index: ExportIndex;
 
     try {
         for (const chatId of store.listChatIdsWithMessages(options.since, options.until)) {
-            const entry = await exportChat(store, chatId, options, staged);
+            const entry = await exportChat(store, chatId, { ...options, generation }, staged);
 
             if (entry) {
                 chats.push(entry);
             }
         }
 
-        const index: ExportIndex = {
+        index = {
             version: 1,
             exportedAt: formatLocalIso(new Date()),
             format: options.format,
@@ -73,34 +97,47 @@ export async function exportAllChats(store: TelegramHistoryStore, options: Expor
             until: options.until ? formatLocalIso(options.until) : null,
             chats,
         };
+
+        // The chat files go into the new generation folder, which nothing names yet.
+        for (const file of staged) {
+            await file.commit();
+        }
+
+        staged.length = 0;
         const stagedIndex = await stageFile(join(options.dir, "index.json"), (file) =>
             file.write(`${SafeJSON.stringify(index, null, 2)}\n`)
         );
         staged.push(stagedIndex);
-
-        for (const file of staged.slice(0, -1)) {
-            await file.commit();
-        }
-
         await stagedIndex.commit();
-        return index;
     } catch (err) {
         await Promise.all(staged.map((file) => file.discard()));
+        await rm(generationDir, { recursive: true, force: true });
         throw err;
     }
+
+    for (const old of generationsOf(previous)) {
+        if (old !== generation && /^chats-[0-9]+-[0-9a-f]+$/.test(old)) {
+            await rm(join(options.dir, old), { recursive: true, force: true }).catch((err) =>
+                logger.warn(`telegram export: could not remove the previous folder ${join(options.dir, old)}: ${err}`)
+            );
+        }
+    }
+
+    return index;
 }
 
 /** Streams one chat into a staging file and adds it to staged unpublished. null, and no file, when the range is empty. */
 async function exportChat(
     store: TelegramHistoryStore,
     chatId: string,
-    options: ExportAllOptions,
+    options: ExportAllOptions & { generation: string },
     staged: Array<StagedResult<unknown>>
 ): Promise<ExportIndexEntry | null> {
     const chat = store.getChat(chatId);
     const title = chat?.title || chatId;
     const slug = chat?.title ? slugify(chat.title) : "";
-    const file = `${chatId}${slug ? `-${slug}` : ""}.${options.format}`;
+    const file = `${options.generation}/${chatId}${slug ? `-${slug}` : ""}.${options.format}`;
+    await mkdir(join(options.dir, options.generation), { recursive: true });
     const stagedChat = await stageFile(join(options.dir, file), (part) =>
         streamChatExport(store, {
             chatId,

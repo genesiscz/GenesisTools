@@ -240,11 +240,14 @@ SQLite full-text index. If the query cannot be embedded, it falls back to keywor
 (name, `@username` or id) or any chat in the `chats` table (its id, `@username` or title, any case); `history chats`
 fills that table. A query that matches several chats prints them with their ids and exits 1.
 
-`--all` writes one file per chat that has messages in the range into the folder `-o <dir>` (it creates the folder),
-named `<chatId>-<slug of title>.<ext>`, and an `index.json`:
+`--all` writes one file per chat that has messages in the range into a new folder `chats-<time>-<random>` inside
+`-o <dir>` (it creates both), named `<chatId>-<slug of title>.<ext>`, and then `<dir>/index.json`, whose `file` is
+the path with that folder:
 `{ version: 1, exportedAt, format, since, until, chats: [{ chatId, title, chatType, username, messages, first, last, file }] }`.
 A chat that the `chats` table does not know yet gets its id as title and file name, and `chatType: null`. Each chat is
-read and written 2000 messages at a time into `<file>.part`, renamed when the chat is complete.
+read and written 2000 messages at a time. The rename of `index.json` publishes the export: until then the previous
+`index.json` and its folder are untouched, and a failed run removes its new folder. After it, the previous
+`chats-…` folder is removed.
 
 The `md` format writes `# <title>`, one `## YYYY-MM-DD` heading per day in local time, then one line per message:
 `- HH:MM **You**: <text>` or `- HH:MM **<title>**: <text>`. Media shows as `_[<media>]_`, and a deleted message
@@ -252,7 +255,8 @@ ends with `~~deleted~~`. In a group or a channel, an incoming message names its 
 `- HH:MM **<sender name>**: <text>`, or `**user <sender id>**` when the `peers` table has no name for the sender (a
 `download` of the chat fills it). The name is the one the sender has today, not the one at the time of the message.
 Text from Telegram (the title, names, message texts, media descriptions) is Markdown-escaped, so `<token>` or `*`
-in a message renders as written. The `json`, `csv` and `txt` formats do not change.
+in a message renders as written. The `json` and `txt` formats do not change. In `csv`, a text or media cell that starts
+with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet shows it as text.
 
 `--since` and `--until` also take an ISO date-time with an offset, for an exact local time:
 

@@ -19,6 +19,24 @@ function invented(id: number, iso: string): SerializedMessage {
     };
 }
 
+/** The one generation folder in an export folder. */
+function generationOf(dir: string): string {
+    const folders = readdirSync(dir).filter((name) => name.startsWith("chats-"));
+    expect(folders).toHaveLength(1);
+    return folders[0];
+}
+
+/** Every file under dir (one folder deep) with its text. */
+function snapshot(dir: string): Array<[string, string]> {
+    return readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry): [string, string] => {
+            const path = join(entry.parentPath, entry.name);
+            return [path.slice(dir.length + 1), readFileSync(path, "utf8")];
+        })
+        .sort(([a], [b]) => a.localeCompare(b));
+}
+
 describe("exportAllChats", () => {
     let store: TelegramHistoryStore;
     let root: string;
@@ -51,7 +69,9 @@ describe("exportAllChats", () => {
 
         const index = await exportAllChats(store, { dir, format: "md", since, until });
 
-        expect(readdirSync(dir).sort()).toEqual(["101-Zlutoucky-Kun.md", "303.md", "index.json"]);
+        const generation = generationOf(dir);
+        expect(readdirSync(dir).sort()).toEqual([generation, "index.json"]);
+        expect(readdirSync(join(dir, generation)).sort()).toEqual(["101-Zlutoucky-Kun.md", "303.md"]);
         expect((await Bun.file(join(dir, "index.json")).json()) as ExportIndex).toEqual(index);
         expect(index).toMatchObject({ version: 1, format: "md" });
         expect(Date.parse(index.since ?? "")).toBe(since.getTime());
@@ -65,7 +85,7 @@ describe("exportAllChats", () => {
                 messages: 2,
                 first: "2026-03-01T10:00:00.000Z",
                 last: "2026-03-02T10:00:00.000Z",
-                file: "101-Zlutoucky-Kun.md",
+                file: `${generation}/101-Zlutoucky-Kun.md`,
             },
             {
                 chatId: "303",
@@ -75,11 +95,11 @@ describe("exportAllChats", () => {
                 messages: 1,
                 first: "2026-03-05T10:00:00.000Z",
                 last: "2026-03-05T10:00:00.000Z",
-                file: "303.md",
+                file: `${generation}/303.md`,
             },
         ]);
 
-        const md = await Bun.file(join(dir, "101-Zlutoucky-Kun.md")).text();
+        const md = await Bun.file(join(dir, generation, "101-Zlutoucky-Kun.md")).text();
         expect(md.startsWith("# Žluťoučký Kůň\n")).toBe(true);
         expect(md.match(/^- /gm)?.length).toBe(2);
     });
@@ -91,12 +111,12 @@ describe("exportAllChats", () => {
         store.insertMessages("404", messages);
 
         const index = await exportAllChats(store, { dir, format: "txt" });
-        const lines = (await Bun.file(join(dir, "404.txt")).text()).split("\n");
+        const lines = (await Bun.file(join(dir, index.chats[0].file)).text()).split("\n");
 
         expect(index.chats.map((chat) => chat.messages)).toEqual([2500]);
         expect(lines.length).toBe(2500);
         expect(new Set(lines.map((line) => line.replace(/^.*: /, ""))).size).toBe(2500);
-        expect(readdirSync(dir).sort()).toEqual(["404.txt", "index.json"]);
+        expect(index.chats[0].file).toBe(`${generationOf(dir)}/404.txt`);
     });
 
     it("writes an index with no chats when no chat has messages in the range", async () => {
@@ -135,9 +155,7 @@ describe("exportAllChats", () => {
         store.insertMessages("101", [invented(1, "2026-03-01T10:00:00Z")]);
         store.insertMessages("202", [invented(1, "2026-03-02T10:00:00Z")]);
         await exportAllChats(store, { dir, format: "txt" });
-        const before = readdirSync(dir)
-            .sort()
-            .map((name) => [name, readFileSync(join(dir, name), "utf8")]);
+        const before = snapshot(dir);
 
         store.insertMessages("101", [invented(2, "2026-03-03T10:00:00Z")]);
         const page = store.getMessagesPage.bind(store);
@@ -150,9 +168,20 @@ describe("exportAllChats", () => {
         };
 
         await expect(exportAllChats(store, { dir, format: "txt" })).rejects.toThrow("invented read failure");
-        const after = readdirSync(dir)
-            .sort()
-            .map((name) => [name, readFileSync(join(dir, name), "utf8")]);
-        expect(after).toEqual(before);
+        expect(snapshot(dir)).toEqual(before);
+    });
+
+    it("publishes the next export by its index alone and then removes the previous generation folder", async () => {
+        store.insertMessages("101", [invented(1, "2026-03-01T10:00:00Z")]);
+        const first = await exportAllChats(store, { dir, format: "txt" });
+        const firstGeneration = first.chats[0].file.split("/")[0];
+
+        store.insertMessages("101", [invented(2, "2026-03-03T10:00:00Z")]);
+        const second = await exportAllChats(store, { dir, format: "txt" });
+        const secondGeneration = second.chats[0].file.split("/")[0];
+
+        expect(secondGeneration).not.toBe(firstGeneration);
+        expect(readdirSync(dir).sort()).toEqual([secondGeneration, "index.json"].sort());
+        expect(readFileSync(join(dir, second.chats[0].file), "utf8").split("\n")).toHaveLength(2);
     });
 });
