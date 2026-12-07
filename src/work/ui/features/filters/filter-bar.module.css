@@ -1,0 +1,37 @@
+/* P13: the Arc filter toolbar sits in the workspace bar, which already draws the hairline under it, so the toolbar
+   drops its own frame: a framed panel inside the bar reads as a box in a box. These rules are unlayered like Arc's
+   module and one step more specific, so they win without !important. */
+.filters {
+    min-width: 0;
+    flex: 1;
+}
+
+.filters > [role="group"] {
+    min-height: 0;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+/* The actions (add filter, due range, views, clear all) sit closer than Arc's default, so the chips keep the room. */
+.filters > [role="group"] > div:nth-of-type(2) {
+    gap: 0.25rem;
+}
+
+/* The search field keeps its label for screen readers only: the bar has no room for a visible one. */
+.query {
+    width: 12rem;
+    flex: none;
+}
+
+.query > div > label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
