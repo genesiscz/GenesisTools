@@ -433,6 +433,30 @@ describe("native capture over --control-stdin (a fake ax-tool)", () => {
         }
     });
 
+    test("a capture the deadline cut after it kept frames recorded: it ends as stopped, not as a failed stream", async () => {
+        const processes = await import("./process");
+        const run = spyOn(processes, "runCaptureProcess").mockResolvedValue({
+            exitCode: 0,
+            stdout: SafeJSON.stringify({
+                ok: true,
+                data: {
+                    frames: [{ path: "/tmp/piece/keep-0001.png", timestampMs: 0 }],
+                    firstFrameEpochMs: 1_794_000_034_000,
+                },
+            }),
+            stderr: "",
+            timedOut: true,
+            aborted: false,
+        });
+        try {
+            const result = await recorder.capture(request({ outDir: mkdtempSync(join(tmpdir(), "late-capture-")) }));
+            expect(result.frames).toHaveLength(1);
+            expect(result.endedEarly).toBe("stopped");
+        } finally {
+            run.mockRestore();
+        }
+    });
+
     test("an ax-tool whose help names no capture-blockers answers undefined, not an empty list", async () => {
         expect(await recorder.captureBlockers()).toBeUndefined();
         expect(recorder.supports.captureBlockers).toBe(false);
@@ -3028,6 +3052,19 @@ describe("never-capture windows (capture-blockers)", () => {
         expect(neverCapturePlan({ blockers: [], action: "fallback", quitApps })).toEqual({
             quit: [],
             frameSource: "auto",
+            preferTap: false,
+        });
+        // A read that failed: such a window may be there, so screenshots where one is found and the sound by the tap.
+        for (const action of ["fallback", "quit"] as const) {
+            expect(neverCapturePlan({ blockers: undefined, action, quitApps })).toEqual({
+                quit: [],
+                frameSource: "auto",
+                preferTap: true,
+            });
+        }
+        expect(neverCapturePlan({ blockers: undefined, action: "ignore", quitApps })).toEqual({
+            quit: [],
+            frameSource: "stream",
             preferTap: false,
         });
         // Only an allow-listed app with a launch time is quit; the rest gets the fallback.

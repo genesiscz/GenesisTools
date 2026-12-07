@@ -907,8 +907,10 @@ export class NativeFrameRecorder extends FrameRecorder {
                     : {}),
                 ...(frame.motionBoxes ? { motionBoxes: frame.motionBoxes } : {}),
             }));
+            // The deadline cut a capture that kept frames: it recorded, late (2026-12-07: ScreenCaptureKit gave the
+            // first frame 34 s after the spawn), so it ends as stopped, never as a failed stream.
             const ending = run.timedOut
-                ? "stream-error"
+                ? (endedEarly ?? "stopped")
                 : (endedEarly ?? (cancelled || run.aborted ? "stopped" : undefined));
             return {
                 startedAtMs:

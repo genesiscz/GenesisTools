@@ -4217,7 +4217,7 @@ describe("the meetings recorder loop", () => {
 
         constructor(
             private readonly script: {
-                displays: DisplayInfo[][];
+                displays: Array<DisplayInfo[] | Error>;
                 steps: Step[];
                 liveControl?: boolean;
                 parallel?: boolean;
@@ -4239,7 +4239,7 @@ describe("the meetings recorder loop", () => {
                 onFail?: () => void;
                 /** Never-capture windows: each read takes the next list (the last one repeats); captures report the source. */
                 blockers?: {
-                    reads: CaptureBlocker[][];
+                    reads: Array<CaptureBlocker[] | Error>;
                     frameSource?: UsedFrameSource;
                     pace?: ScreenshotPaceEvent;
                     /** The apps a capture saw at its start (none by default). */
@@ -4271,7 +4271,13 @@ describe("the meetings recorder loop", () => {
 
         override async captureBlockers(): Promise<CaptureBlocker[] | undefined> {
             const reads = this.script.blockers?.reads;
-            return reads ? (reads.length > 1 ? reads.shift() : reads[0]) : undefined;
+            const read = reads ? (reads.length > 1 ? reads.shift() : reads[0]) : undefined;
+
+            if (read instanceof Error) {
+                throw read;
+            }
+
+            return read;
         }
 
         override async quitApps(apps: CaptureBlocker[]): Promise<QuitOutcome> {
@@ -4302,7 +4308,13 @@ describe("the meetings recorder loop", () => {
             this.displayReads += 1;
             const index = Math.min(this.piece, this.script.displays.length - 1);
             this.piece += 1;
-            return this.script.displays[index] ?? [];
+            const read = this.script.displays[index] ?? [];
+
+            if (read instanceof Error) {
+                throw read;
+            }
+
+            return read;
         }
 
         async capture(request: CaptureRequest, signal?: AbortSignal): Promise<CaptureResult> {
@@ -4492,7 +4504,7 @@ describe("the meetings recorder loop", () => {
     }
 
     async function recordWith(options: {
-        displays: DisplayInfo[][];
+        displays: Array<DisplayInfo[] | Error>;
         steps: Step[];
         failOnJpeg?: boolean;
         prepare?: (store: MeetingStore, id: string) => Promise<void>;
@@ -4513,7 +4525,7 @@ describe("the meetings recorder loop", () => {
         /** The wait after a failed piece (0 by default). */
         failurePauseMs?: number;
         blockers?: {
-            reads: CaptureBlocker[][];
+            reads: Array<CaptureBlocker[] | Error>;
             frameSource?: UsedFrameSource;
             pace?: ScreenshotPaceEvent;
             seen?: CaptureBlocker[];
@@ -4797,6 +4809,24 @@ describe("the meetings recorder loop", () => {
             expect(silent.state.warning).not.toContain("screen pieces");
         });
 
+        test("a read of the blockers that failed plans screenshots where a capture finds one; ignore keeps the stream", async () => {
+            const failed = new Error("ax-tool capture-blockers exited null: no output");
+            const fallback = await recordWith({
+                displays: [[builtIn]],
+                steps: ["frames"],
+                blockers: { reads: [failed] },
+            });
+            expect(fallback.recorder.requests[0]?.frameSource).toBe("auto");
+
+            const ignore = await recordWith({
+                displays: [[builtIn]],
+                steps: ["frames"],
+                blockers: { reads: [failed] },
+                neverCapture: { action: "ignore" },
+            });
+            expect(ignore.recorder.requests[0]?.frameSource).toBeUndefined();
+        });
+
         test("a recorder that cannot list blockers keeps the stream and says nothing", async () => {
             const run = await recordWith({ displays: [[builtIn]], steps: ["frames"] });
             expect(run.recorder.requests[0]?.frameSource).toBeUndefined();
@@ -4864,6 +4894,20 @@ describe("the meetings recorder loop", () => {
             );
         });
     }
+
+    test("a display list that does not answer reuses the last one, so its pieces record instead of failing", async () => {
+        const slow = new CaptureError("unavailable", "ax-tool screens did not finish: Command deadline reached.");
+        const run = await recordWith({
+            displays: [[builtIn], slow, slow, slow, [builtIn]],
+            steps: ["frames", "frames", "frames", "frames", "frames"],
+        });
+
+        expect(run.recorder.requests.slice(0, 5).map((request) => request.target)).toEqual(
+            Array.from({ length: 5 }, () => ({ kind: "display", displayId: 1 }))
+        );
+        expect(run.state.warning ?? "").not.toContain("capture failed");
+        expect(run.state.stopReason).toBe("requested");
+    });
 
     test("every display at once, named by id; a display that leaves between pieces leaves without an error", async () => {
         const run = await recordWith({
