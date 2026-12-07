@@ -47,6 +47,7 @@ import { readRecordingManifest, renameRecording } from "./library";
 import {
     callTimeoutFor,
     isLiveEntryAlive,
+    joinWarnings,
     type LiveNotification,
     LiveRecordingServer,
     listLiveRecordings,
@@ -749,6 +750,22 @@ test("mutations from two clients share one recorder queue", async () => {
 });
 
 describe("live recordings", () => {
+    test("warnings join as sentences, never with a dangling '.;', and nothing is cut", () => {
+        expect(
+            joinWarnings([
+                "The continuous sound did not start at 12:50 (audio-record did not become ready). The sound is recorded inside the screen pieces; sound between two pieces can be missing.",
+                "capture failed 3 times in a row: the capture stream failed; it keeps trying",
+                "kept 2 sound file(s) a capture left behind",
+                "  ",
+                "is it slow?",
+            ])
+        ).toBe(
+            "The continuous sound did not start at 12:50 (audio-record did not become ready). The sound is recorded inside the screen pieces; sound between two pieces can be missing. Capture failed 3 times in a row: the capture stream failed; it keeps trying. Kept 2 sound file(s) a capture left behind. Is it slow?"
+        );
+        expect(joinWarnings([])).toBeUndefined();
+        expect(joinWarnings(["", " ; "])).toBeUndefined();
+    });
+
     test("a discard waits as long as a stop for the post-processing; other calls keep the short deadline", () => {
         const short = callTimeoutFor("pause", undefined);
         expect(callTimeoutFor("discard", undefined)).toBe(callTimeoutFor("stop", {}));
@@ -818,19 +835,34 @@ describe("live recordings", () => {
         expect(await client.listJobs()).toEqual([]);
 
         server.update({ frames: 3, warning: "a note" });
+        server.update({
+            warnings: ["the sound did not start at 12:50 (x). It is in the pieces.", "capture failed; it keeps trying"],
+        });
+        expect(readLiveRecording("meeting-m1", dir)).toMatchObject({
+            warning: "The sound did not start at 12:50 (x). It is in the pieces. Capture failed; it keeps trying.",
+            warnings: ["the sound did not start at 12:50 (x). It is in the pieces.", "capture failed; it keeps trying"],
+        });
         server.update({ warning: undefined });
         const saved = SafeJSON.parse(readFileSync(join(dir, "meeting-m1.json"), "utf8"), { strict: true });
 
         expect(saved).toMatchObject({ version: 1, state: "paused", frames: 3, controls: [...control.methods] });
         expect(saved).not.toHaveProperty("warning");
+        expect(saved).not.toHaveProperty("warnings");
 
         server.close("requested");
         await withTimeout(ended.promise, 2_000, new Error("ended event timed out"));
 
-        expect(events.map((event) => event.event)).toEqual(["state", "warning", "warning", "ended"]);
+        expect(events.map((event) => event.event)).toEqual(["state", "warning", "warning", "warning", "ended"]);
         expect(events.filter((event) => event.event === "warning").map((event) => event.params)).toEqual([
-            { warning: "a note" },
-            { warning: null },
+            { warning: "a note", warnings: ["a note"] },
+            {
+                warning: "The sound did not start at 12:50 (x). It is in the pieces. Capture failed; it keeps trying.",
+                warnings: [
+                    "the sound did not start at 12:50 (x). It is in the pieces.",
+                    "capture failed; it keeps trying",
+                ],
+            },
+            { warning: null, warnings: [] },
         ]);
         expect(existsSync(join(dir, "meeting-m1.json"))).toBe(false);
         expect(existsSync(join(dir, "meeting-m1.sock"))).toBe(false);

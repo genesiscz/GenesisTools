@@ -271,6 +271,12 @@
           "warning": {
             "type": "string"
           },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "folder": {
             "type": "string"
           },
@@ -4347,6 +4353,12 @@
                 "warning": {
                   "type": "string"
                 },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "folder": {
                   "type": "string"
                 },
@@ -6972,6 +6984,12 @@
               },
               "warning": {
                 "type": "string"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "folder": {
                 "type": "string"

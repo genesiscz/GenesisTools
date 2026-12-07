@@ -5268,7 +5268,7 @@ describe("the meetings recorder loop", () => {
         const last = SafeJSON.parse(readFileSync(join(run.folder, "recorder-last.json"), "utf8"), { strict: true });
 
         expect(run.saved?.recording).toMatchObject({ status: "stopped", stopReason: "failed" });
-        expect(run.saved?.recording?.warning).toContain("capture failed 3 times in a row");
+        expect(run.saved?.recording?.warning).toContain("Capture failed 3 times in a row");
         expect(run.saved?.recording?.warning).toContain("No frame was recorded");
         expect(run.saved?.recording?.failureNotifiedAt).toEqual(expect.any(String));
         expect(last).toMatchObject({
@@ -5299,7 +5299,7 @@ describe("the meetings recorder loop", () => {
         const run = await recordWith({ displays: [[builtIn]], steps: ["denied", "denied", "denied"] });
 
         expect(run.rejected).toBeInstanceOf(RecorderFailedError);
-        expect(run.rejected?.message).toContain("capture failed 3 times in a row");
+        expect(run.rejected?.message).toContain("Capture failed 3 times in a row");
         expect(run.recorder.requests).toHaveLength(3);
         expect(run.saved?.recording).toMatchObject({ status: "stopped", stopReason: "failed", frames: 0 });
         expect(existsSync(recorderFiles(run.store).pid)).toBe(false);
@@ -6127,7 +6127,7 @@ describe("the meetings recorder loop", () => {
 
         expect((serial.answers[0] as unknown[])[0]).toMatchObject({ code: RPC_ERRORS.invalidParams });
         expect(serial.recorder.requests.map((request) => request.target)).toEqual([{ kind: "display", displayId: 1 }]);
-        expect(serial.saved?.recording?.warning).toContain("this recorder records one display at a time");
+        expect(serial.saved?.recording?.warning).toContain("This recorder records one display at a time");
     });
 
     test("characterization (pause): a pause without a live channel ends the piece, no capture starts while paused, and resume starts the next", async () => {
