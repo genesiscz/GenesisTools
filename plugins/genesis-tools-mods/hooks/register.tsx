@@ -19,6 +19,18 @@ import { agentsBand, agentsRow, noteTranscript, recordSpawn } from "./agents-ban
 import { askOnRow } from "./ask-row";
 import { bandTree } from "./band";
 import { cacheBand, cacheRow, markEnded } from "./cache-band";
+import {
+    drawScriptRow,
+    loopOf,
+    noteContext,
+    noteScriptCall,
+    noteScriptCallEnd,
+    planRow,
+    repeatChip,
+    SCRIPT_ERROR,
+    scriptStep,
+    thrownScriptRow,
+} from "./codemode";
 import { decisions, decisionsChip } from "./decisions";
 import { primeGenesisProbe } from "./genesis";
 import { gitBand, gitRows, recordCheckout } from "./git-band";
@@ -1078,10 +1090,14 @@ export const register: Register = (on) => {
         }
 
         rememberToolPaths(e);
+        const settings = await settingsOf(host);
+        // A code-mode script's call joins its script (in memory now; its state is written behind the call).
+        const scriptCtx = noteContext($, host, settings);
+        const scriptCall = noteScriptCall(scriptCtx, e);
 
         // The start time the toolTime mod draws on the row: a read and a write of session state, so only while the
         // mod is on (it is off by default) and not on every call.
-        if ((await settingsOf(host)).toolTime.enabled) {
+        if (settings.toolTime.enabled) {
             await noteCallTime($, e.tool_use_id).catch((error: unknown) =>
                 logMod(host, "toolTime", { error: String(error) })
             );
@@ -1091,6 +1107,10 @@ export const register: Register = (on) => {
 
         try {
             const result = await next(e);
+
+            if (scriptCall) {
+                noteScriptCallEnd(scriptCtx, e, scriptCall, result.deny !== undefined || result.isError === true);
+            }
 
             await recordCheckout(host, e);
             afterTools({ host, event: e, features: liveFeatures() });
@@ -1158,6 +1178,11 @@ export const register: Register = (on) => {
 
         if (settings.agentModel.enabled) {
             stream = streamOf(agentModelStep(stream, settings.agentModel.format));
+        }
+
+        // Notes each REPL script the loop sends, so the calls that follow are tied to it (`codemode.tsx`).
+        if (settings.codemode.enabled) {
+            stream = streamOf(scriptStep(stream, loopOf(e.agentId)));
         }
 
         if (settings.links.enabled && e.agentId === undefined) {
@@ -1296,6 +1321,7 @@ export const register: Register = (on) => {
                     hooks: row("hooks", () => hooksChip(reader, ui)),
                     decisions: chip("decisions", () => decisionsChip(reader, ui)),
                     inbox: chip("inbox", () => inboxChip(reader, ui)),
+                    codemode: chip("codemode", async () => repeatChip(ui, (await settingsOf(reader)).codemode)),
                     stall: row("stall", () => stallRow(reader, ui)),
                     cache: row("cache", () => cacheRow(reader, ui)),
                     agents: row(`agents ${columns}`, () => agentsRow(reader, ui, columns)),
@@ -1316,6 +1342,7 @@ export const register: Register = (on) => {
                 const chips = [
                     shownChip(parts.decisions, "decisions"),
                     shownChip(parts.inbox, "inbox"),
+                    shownChip(parts.codemode, "codemode"),
                     hooks ? { element: hooks, width: hooksChipWidth() } : null,
                 ].filter((held) => held !== null);
                 // The first row gives the chips their text and a column before each. `bodyColumns` already leaves out the
@@ -1459,6 +1486,44 @@ export const register: Register = (on) => {
                 const ui = $.ui.resolve(e);
                 const { tool, input, output, tool_use_id, isRunning } = e.props;
                 void announceScriptRows($, [tool_use_id]);
+                const settings = await settingsOf(hostOf($));
+
+                // `mods.codemode`: a script's rows (one line, folded, marked) and a thrown script as one red line.
+                if (settings.codemode.enabled) {
+                    if (
+                        tool_use_id.startsWith(SCRIPT_ERROR) &&
+                        settings.codemode.errors === "line" &&
+                        !e.props.isExpanded
+                    ) {
+                        return thrownScriptRow(ui, tool_use_id, output);
+                    }
+
+                    const plan = tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
+                        ? await planRow($, e.props, settings.codemode, { claim: true })
+                        : undefined;
+
+                    if (plan) {
+                        return drawScriptRow($, {
+                            host: hostOf($),
+                            ui,
+                            props: e.props,
+                            plan,
+                            settings,
+                            engine: async (shown) =>
+                                timedPart(
+                                    hostOf($),
+                                    "call.diffs",
+                                    withCallDiffs(
+                                        $,
+                                        e.props,
+                                        ui,
+                                        await next({ ...e, props: { ...e.props, input: shown } })
+                                    )
+                                ),
+                        });
+                    }
+                }
+
                 const drawn = await timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, await next(e)));
 
                 const time = await callTimeOf($, hostOf($), [tool_use_id]);
@@ -1476,71 +1541,90 @@ export const register: Register = (on) => {
 
     // The line fold (`line-fold.tsx`): a Write over an existing file or an Edit whose diff is past
     // `mods.diff.foldAfterLines` draws its first lines and `show all`, also when a REPL script made the call (its
-    // calls are rows of their own). With `mods.diff.scriptWrites` `line`, a script's Write is one line instead. The ctrl+o transcript and `--verbose` draw it whole, as the engine does.
-    on(
-        "ui.render",
-        { component: "ToolResult", surface: "terminal", props: { tool: ["Write", "Edit"] } },
-        ($, e, next) =>
-            stoppable(
-                next.signal,
-                async () => {
-                    // The setting and a count from the stored hunks come first: a redraw with the fold off, or a diff under the
-                    // limit, never builds the whole patch only to drop it.
-                    if (e.props.isErrored || e.props.isExpanded) {
-                        return next(e);
+    // calls are rows of their own). With `mods.codemode.writes` `line`, a script's Write is one line instead. The ctrl+o transcript and `--verbose` draw it whole, as the engine does.
+    on("ui.render", { component: "ToolResult", surface: "terminal" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            async () => {
+                const all = await settingsOf(hostOf($));
+
+                // `mods.codemode`: the result of a row the script's summary hides, or of a probe whose row says
+                // `exists?`, draws nothing.
+                if (all.codemode.enabled && !e.props.isExpanded && e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)) {
+                    const plan = await planRow($, { ...e.props, input: undefined, isRunning: false }, all.codemode);
+
+                    if (
+                        plan?.kind === "hidden" ||
+                        plan?.kind === "summary" ||
+                        (plan?.kind === "row" && plan.call?.probe && all.codemode.probes === "line")
+                    ) {
+                        const { Box } = $.ui.resolve(e);
+
+                        return <Box key={`${e.props.tool_use_id}:result-hidden`} />;
                     }
+                }
 
-                    const settings = (await settingsOf(hostOf($))).diff;
+                if (e.props.tool !== "Write" && e.props.tool !== "Edit") {
+                    return next(e);
+                }
 
-                    // `mods.diff.scriptWrites` `line`: a code-mode script's Write draws as one line, whatever its diff.
-                    const written =
-                        e.props.tool === "Write" && e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
-                            ? writtenFile(e.props.output)
-                            : undefined;
+                // The setting and a count from the stored hunks come first: a redraw with the fold off, or a diff under the
+                // limit, never builds the whole patch only to drop it.
+                if (e.props.isErrored || e.props.isExpanded) {
+                    return next(e);
+                }
 
-                    if (written && settings.scriptWrites === "line") {
-                        const cwd = await $.session.cwd().catch(() => undefined);
+                const settings = all.diff;
 
-                        return scriptWriteLine($.ui.resolve(e), {
-                            lines: written.lines,
-                            path: shownPath(written.path, cwd),
-                        });
-                    }
+                // `mods.codemode.writes` `line`: a code-mode script's Write draws as one line, whatever its diff.
+                const written =
+                    e.props.tool === "Write" && e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
+                        ? writtenFile(e.props.output)
+                        : undefined;
 
-                    const limit = settings.foldAfterLines;
-                    const count = limit === 0 ? undefined : editDiffLineCount(e.props.tool, e.props.output);
+                if (written && all.codemode.writes === "line") {
+                    const cwd = await $.session.cwd().catch(() => undefined);
 
-                    if (count === undefined || count <= limit) {
-                        return next(e);
-                    }
+                    return scriptWriteLine($.ui.resolve(e), {
+                        lines: written.lines,
+                        path: shownPath(written.path, cwd),
+                    });
+                }
 
-                    const diff = editDiffOf(e.props.tool, e.props.output);
+                const limit = settings.foldAfterLines;
+                const count = limit === 0 ? undefined : editDiffLineCount(e.props.tool, e.props.output);
 
-                    if (!diff || diff.lines <= limit || (await isInScratchpad($, diff.path))) {
-                        return next(e);
-                    }
+                if (count === undefined || count <= limit) {
+                    return next(e);
+                }
 
-                    const ui = $.ui.resolve(e);
-                    const id = e.props.tool_use_id;
+                const diff = editDiffOf(e.props.tool, e.props.output);
 
-                    if ((await openedDiffs($)).has(id)) {
-                        return openEdit(ui, {
-                            id,
-                            limit,
-                            drawn: await next(e),
-                            fold: () =>
-                                fromTop(
-                                    (target) => hostOf($).scroll(target),
-                                    id,
-                                    () => setWhole($, id, false)
-                                ),
-                        });
-                    }
+                if (!diff || diff.lines <= limit || (await isInScratchpad($, diff.path))) {
+                    return next(e);
+                }
 
-                    return foldedEdit(ui, { id, diff, limit, open: () => setWhole($, id, true) });
-                },
-                () => abandoned($, e)
-            )
+                const ui = $.ui.resolve(e);
+                const id = e.props.tool_use_id;
+
+                if ((await openedDiffs($)).has(id)) {
+                    return openEdit(ui, {
+                        id,
+                        limit,
+                        drawn: await next(e),
+                        fold: () =>
+                            fromTop(
+                                (target) => hostOf($).scroll(target),
+                                id,
+                                () => setWhole($, id, false)
+                            ),
+                    });
+                }
+
+                return foldedEdit(ui, { id, diff, limit, open: () => setWhole($, id, true) });
+            },
+            () => abandoned($, e)
+        )
     );
 };
 /**

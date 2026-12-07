@@ -224,7 +224,7 @@ export function shownPath(path: string, cwd: string | undefined): string {
 }
 
 /**
- * `mods.diff.scriptWrites` `line`: the result of a Write a code-mode script made, as one line under its row (`Wrote
+ * `mods.codemode.writes` `line` (`mods.diff.scriptWrites` until 2026-12-07): the result of a Write a code-mode script made, as one line under its row (`Wrote
  * 12 lines to src/a.ts`) with no preview of the content. A script that loops `write()` over 20 files draws a row per
  * file (2026-12-02: 1,008 such calls in one session), and the engine's preview made each row several lines high.
  */

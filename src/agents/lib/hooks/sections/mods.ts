@@ -20,7 +20,6 @@ const DEFAULT_MODS: ModsConfig = {
         bottomRow: true,
         filesOnly: false,
         foldAfterLines: 20,
-        scriptWrites: "full",
     },
     idleCompact: { enabled: true, minutes: 56, minTokens: 200_000 },
     agentModel: { enabled: false, format: "label" },
@@ -40,6 +39,19 @@ const DEFAULT_MODS: ModsConfig = {
     askRow: { enabled: false },
     toolTime: { enabled: false, ago: true },
     spinner: { enabled: false },
+    codemode: {
+        enabled: false,
+        side: "first",
+        probes: "line",
+        paths: "relative",
+        fold: "auto",
+        foldAt: 5,
+        repeatAt: 4,
+        spinner: true,
+        hint: "once",
+        errors: "line",
+        writes: "full",
+    },
     cacheBand: { enabled: false, warnMinutes: 10, cautionMinutes: 20, others: true },
     tmpUsage: { enabled: false, minutes: 5 },
     agentsBand: { enabled: false, warnMinutes: 60 },
@@ -75,6 +87,7 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
     const git = partOf(held.git);
     const decisions = partOf(held.decisions);
     const inbox = partOf(held.inbox);
+    const code = partOf(held.codemode);
     const minutes = countOr(problems, {
         field: "mods.idleCompact.minutes",
         value: idle.minutes ?? held.idleCompactMinutes,
@@ -88,7 +101,6 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             bottomRow: boolOr(diff.bottomRow, base.diff.bottomRow),
             filesOnly: boolOr(diff.filesOnly, base.diff.filesOnly),
             foldAfterLines: limitedOr(problems, "diff.foldAfterLines", diff.foldAfterLines, base.diff.foldAfterLines),
-            scriptWrites: oneOf(diff.scriptWrites, ["full", "line"], base.diff.scriptWrites),
         },
         idleCompact: {
             enabled: boolOr(idle.enabled, legacyIdle ?? base.idleCompact.enabled),
@@ -139,6 +151,20 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             ago: boolOr(partOf(held.toolTime).ago, base.toolTime.ago),
         },
         spinner: { enabled: enabled("spinner", base.spinner.enabled) },
+        codemode: {
+            enabled: boolOr(code.enabled, base.codemode.enabled),
+            side: oneOf(code.side, ["first", "all", "none"], base.codemode.side),
+            probes: oneOf(code.probes, ["line", "full"], base.codemode.probes),
+            paths: oneOf(code.paths, ["relative", "absolute"], base.codemode.paths),
+            fold: oneOf(code.fold, ["auto", "always", "never"], base.codemode.fold),
+            foldAt: limitedOr(problems, "codemode.foldAt", code.foldAt, base.codemode.foldAt),
+            repeatAt: limitedOr(problems, "codemode.repeatAt", code.repeatAt, base.codemode.repeatAt),
+            spinner: boolOr(code.spinner, base.codemode.spinner),
+            hint: oneOf(code.hint, ["once", "off"], base.codemode.hint),
+            errors: oneOf(code.errors, ["line", "full"], base.codemode.errors),
+            // `mods.diff.scriptWrites` until 2026-12-07: a file that still holds it keeps its value until the next write.
+            writes: oneOf(code.writes ?? diff.scriptWrites, ["full", "line"], base.codemode.writes),
+        },
         cacheBand: {
             enabled: boolOr(cache.enabled, base.cacheBand.enabled),
             warnMinutes: minutesOr(
@@ -228,6 +254,7 @@ const MOD_ALIASES: Record<string, string> = {
     "mods.collapseGitSync": "mods.diff.collapseGitSync",
     "mods.idleCompactMinutes": "mods.idleCompact.minutes",
     "mods.idleCompactMinTokens": "mods.idleCompact.minTokens",
+    "mods.diff.scriptWrites": "mods.codemode.writes",
 };
 
 /** The highest whole number each numeric mods field takes, and the lowest when it is not 1. */
@@ -239,6 +266,8 @@ const MOD_NUMBER_LIMITS: Record<string, { max: number; min?: number; why: string
     "cacheBand.cautionMinutes": { max: 59, why: "the cache lives 60 minutes" },
     "tmpUsage.minutes": { max: 120, why: "a reading older than 2 hours says little" },
     "git.checkouts": { max: 6, why: "each checkout takes a row above the prompt" },
+    "codemode.foldAt": { min: 2, max: 1000, why: "a script of one call has nothing to fold" },
+    "codemode.repeatAt": { min: 0, max: 1000, why: "0 turns the repeat mark off" },
     "agentsBand.warnMinutes": { max: 24 * 60, why: "a day" },
     "stall.minutes": { max: 120, why: "a reply left two hours is no longer a stall to resume" },
     "resumeGuard.idleSeconds": {
@@ -306,7 +335,13 @@ const MOD_PRESETS: Record<string, readonly ConfigPreset[]> = {
 
 /** The values each text mods field takes, as `--help` and an error list them. */
 const MOD_CHOICES: Record<string, readonly string[]> = {
-    "diff.scriptWrites": ["full", "line"],
+    "codemode.side": ["first", "all", "none"],
+    "codemode.probes": ["line", "full"],
+    "codemode.paths": ["relative", "absolute"],
+    "codemode.fold": ["auto", "always", "never"],
+    "codemode.hint": ["once", "off"],
+    "codemode.errors": ["line", "full"],
+    "codemode.writes": ["full", "line"],
     "agentModel.format": ["label", "short", "version"],
     "agentRow.format": ["label", "short", "version"],
     "decisions.chip": ["any", "waiting", "off"],
@@ -375,11 +410,12 @@ export const MODS_HOOK_SECTION: HookConfigSection<ModsConfig> = {
     defaults: () => structuredClone(DEFAULT_MODS),
     merge: mergeMods,
     settable: [
-        "mods.diff.<fullDiff|collapseGitSync|bottomRow|filesOnly|foldAfterLines|scriptWrites>",
+        "mods.diff.<fullDiff|collapseGitSync|bottomRow|filesOnly|foldAfterLines>",
         "mods.idleCompact.<enabled|minutes|minTokens>",
         "mods.agentModel.<enabled|format>",
         "mods.agentRow.<enabled|format|effort>",
         "mods.toolTime.<enabled|ago>",
+        "mods.codemode.<enabled|side|probes|paths|fold|foldAt|repeatAt|spinner|hint|errors|writes>",
         "mods.<decisions|inbox|links|git|askRow|spinner>.enabled",
         "mods.decisions.<chip|expand|history|enter>",
         "mods.inbox.<chip|expand>",

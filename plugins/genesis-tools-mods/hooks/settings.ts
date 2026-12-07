@@ -16,17 +16,13 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
  * repository and cannot import it, so `scripts/gen-harness-plugin.ts` writes the CLI's defaults into `mods-defaults.ts`.
  */
 export interface ModsSettings {
-    /**
-     * `foldAfterLines`: a diff past this many lines draws its first lines and `show all`; 0 never folds.
-     * `scriptWrites`: a code-mode script's Write result draws as the engine draws it (`full`) or as one line (`line`).
-     */
+    /** `foldAfterLines`: a diff past this many lines draws its first lines and `show all`; 0 never folds. */
     diff: {
         fullDiff: boolean;
         collapseGitSync: boolean;
         bottomRow: boolean;
         filesOnly: boolean;
         foldAfterLines: number;
-        scriptWrites: "full" | "line";
     };
     idleCompact: { enabled: boolean; minutes: number; minTokens: number };
     agentModel: { enabled: boolean; format: "label" | "short" | "version" };
@@ -54,6 +50,26 @@ export interface ModsSettings {
     /** The local start time of each tool call under `[ask]` (or in its place); `ago` adds `(5m ago)`. */
     toolTime: { enabled: boolean; ago: boolean };
     spinner: { enabled: boolean };
+    /**
+     * Code-mode (REPL) scripts (`codemode.tsx`): `side` where `[ask]` and the time go, `probes` how a one-line Read
+     * draws, `paths` relative or absolute, `fold` and `foldAt` when a script folds to one summary row, `repeatAt`
+     * the n-th identical call that gets `×n` (0 off), `spinner` the script on the spinner line, `hint` one note to
+     * a loop whose probes keep missing, `errors` a thrown script as one red line, `writes` a script's Write as one
+     * line (`mods.diff.scriptWrites` until 2026-12-07; works with `enabled` off).
+     */
+    codemode: {
+        enabled: boolean;
+        side: "first" | "all" | "none";
+        probes: "line" | "full";
+        paths: "relative" | "absolute";
+        fold: "auto" | "always" | "never";
+        foldAt: number;
+        repeatAt: number;
+        spinner: boolean;
+        hint: "once" | "off";
+        errors: "line" | "full";
+        writes: "full" | "line";
+    };
     cacheBand: { enabled: boolean; warnMinutes: number; cautionMinutes: number; others: boolean };
     tmpUsage: { enabled: boolean; minutes: number };
     agentsBand: { enabled: boolean; warnMinutes: number };
@@ -154,6 +170,9 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
     const git = part("git");
     const decisions = part("decisions");
     const inbox = part("inbox");
+    const code = part("codemode");
+    const pick = <T extends string>(value: unknown, choices: readonly T[], fallback: T): T =>
+        choices.find((choice) => choice === value) ?? fallback;
 
     return {
         diff: {
@@ -162,8 +181,6 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             bottomRow: bool(diff.bottomRow, d.diff.bottomRow),
             filesOnly: bool(diff.filesOnly, d.diff.filesOnly),
             foldAfterLines: whole(diff.foldAfterLines, 0, 10_000, d.diff.foldAfterLines),
-            scriptWrites:
-                diff.scriptWrites === "full" || diff.scriptWrites === "line" ? diff.scriptWrites : d.diff.scriptWrites,
         },
         idleCompact: {
             enabled: bool(idle.enabled, legacyIdle ?? d.idleCompact.enabled),
@@ -233,6 +250,20 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             ago: bool(part("toolTime").ago, d.toolTime.ago),
         },
         spinner: { enabled: enabled("spinner", d.spinner.enabled) },
+        codemode: {
+            enabled: bool(code.enabled, d.codemode.enabled),
+            side: pick(code.side, ["first", "all", "none"], d.codemode.side),
+            probes: pick(code.probes, ["line", "full"], d.codemode.probes),
+            paths: pick(code.paths, ["relative", "absolute"], d.codemode.paths),
+            fold: pick(code.fold, ["auto", "always", "never"], d.codemode.fold),
+            foldAt: whole(code.foldAt, 2, 1000, d.codemode.foldAt),
+            repeatAt: whole(code.repeatAt, 0, 1000, d.codemode.repeatAt),
+            spinner: bool(code.spinner, d.codemode.spinner),
+            hint: pick(code.hint, ["once", "off"], d.codemode.hint),
+            errors: pick(code.errors, ["line", "full"], d.codemode.errors),
+            // `mods.diff.scriptWrites` until 2026-12-07, as the CLI reads it (`mergeMods`).
+            writes: pick(code.writes ?? diff.scriptWrites, ["full", "line"], d.codemode.writes),
+        },
         cacheBand: {
             enabled: bool(cache.enabled, d.cacheBand.enabled),
             warnMinutes: whole(cache.warnMinutes, 1, 59, d.cacheBand.warnMinutes),

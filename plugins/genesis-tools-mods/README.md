@@ -40,8 +40,19 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
 
 - `diff` (on): the whole diff of a Bash call whose diff-hook message was cut, under the call's row. A diff past
   `mods.diff.foldAfterLines` lines (20), Claude Code's own Write and Edit diffs included, draws its first lines and `show all`.
-  `mods.diff.scriptWrites line` draws a Write that a code-mode (REPL) script made as one line, `Wrote 12 lines to <path>`,
-  with no preview (`full`, the default, draws it as Claude Code does).
+- `codemode`: rows of a code-mode (REPL) script's calls. A script of 5 calls or more (`foldAt`) draws one summary row,
+  `⏺ script <description> · 12 calls: Read 9, Bash 3 · 2 failed · 9 probes (2 missing: a.ts, b.ts) [show]`, and hides its
+  other rows until `show`; a failed call stays visible. A one-line Read that a script uses to check a file draws as
+  `Read(src/a.ts) exists? ✓` with no result, paths are relative to the session folder, and the 4th identical call of a
+  script (`repeatAt`) is marked `×4` on its own row (an earlier row never changes). `[ask]` goes on a script's first
+  row only and quotes the whole script. A script that threw draws one red line. The spinner names the running script.
+  After 3 missing probes a loop gets one note that suggests one Glob instead (`hint once`). `writes line` draws a
+  script's Write as one line, `Wrote 12 lines to <path>`, with no preview. Each step is a `tools metrics` event,
+  `agent-context / codemode.intervention` (dims `kind` hint, probe, fold or repeat, `tool`, `detail`, `hinted`; a
+  hint's value is its length in characters): `tools metrics query agent-context codemode.intervention --group-by kind`.
+  Off by default. Settings and defaults: `enabled` false, `side` first (all, none), `probes` line (full), `paths`
+  relative (absolute), `fold` auto (always, never), `foldAt` 5, `repeatAt` 4 (0 off), `spinner` true, `hint` once (off),
+  `errors` line (full), `writes` full (line). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
 - `idleCompact` (on): compacts an idle session 56 minutes after its last turn, before the 1-hour prompt cache expires.
 - `agentModel`: a subagent's model in front of its description on its rows.
 - `agentRow`: the agents panel under the prompt names each subagent's model and effort beside its type.

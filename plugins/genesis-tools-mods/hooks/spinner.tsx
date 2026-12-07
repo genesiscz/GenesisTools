@@ -1,9 +1,11 @@
 // Live progress on the spinner line: while the main loop waits on a tool, the line names the tool, what it runs and
-// for how long, and how many subagents are working (`Sauteing… · Bash bun run test 2m 10s · 2 agents`). A timer
+// for how long, and how many subagents are working (`Sauteing… · Bash bun run test 2m 10s · 2 agents`); a code-mode
+// script's call names its script first (`script "Read env" · 5 calls · Read src/a.ts 3s`). A timer
 // draws the line again every 2 s while anything runs. `mods.spinner.enabled` switches it.
+import { spinnerScriptLabel } from "./codemode";
 import { type Feature, type Host, isRecord, settingsOf, shortDuration } from "./shared";
 
-const running = new Map<string, { label: string; at: number }>();
+const running = new Map<string, { label: string; at: number; id: string }>();
 let agents = 0;
 const BUSY = new Set(["pending", "running", "waiting"]);
 
@@ -24,7 +26,9 @@ export function progressSuffix(base: string, now: number): string {
 
     if (oldest) {
         const more = running.size > 1 ? ` +${running.size - 1}` : "";
-        parts.push(`${oldest.label} ${shortDuration(now - oldest.at)}${more}`);
+        // A code-mode script's call names its script first (`mods.codemode.spinner`), with its calls so far.
+        const script = spinnerScriptLabel(oldest.id);
+        parts.push(`${script ? `${script} · ` : ""}${oldest.label} ${shortDuration(now - oldest.at)}${more}`);
     }
 
     if (agents > 0) {
@@ -59,7 +63,7 @@ export const spinner: Feature = {
         }
 
         const id = e.tool_use_id;
-        running.set(id, { label: toolLabel(e.tool, e), at: Date.now() });
+        running.set(id, { label: toolLabel(e.tool, e), at: Date.now(), id });
 
         return () => {
             running.delete(id);

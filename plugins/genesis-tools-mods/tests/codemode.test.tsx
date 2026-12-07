@@ -1,0 +1,428 @@
+import type { On, ToolCallInput } from "claude-code";
+import { type Engine, expect, mock, test } from "claude-code/testing";
+import {
+    errorLine,
+    forgetScripts,
+    HINT_AFTER,
+    hintText,
+    type NoteContext,
+    noteScriptCall,
+    noteScriptCallEnd,
+    noteScriptSent,
+    scriptFacts,
+    settledScripts,
+    shownInput,
+    spinnerScriptLabel,
+    summaryText,
+} from "../hooks/codemode";
+import { MODS_DEFAULTS, type ModsSettings, modsSettings } from "../hooks/settings";
+import { forgetSettings, type Host } from "../hooks/shared";
+
+// Run with `claude plugin test plugins/genesis-tools-mods`; the repo's bun runner skips this folder.
+
+const HOOKS = "/home/test/.genesis-tools/agents/hooks.json";
+const CODE_ON = { codemode: { enabled: true } };
+
+function settingsWith(mods: Record<string, unknown>): ModsSettings {
+    return modsSettings(JSON.stringify({ mods }));
+}
+
+/** The engine below the plugin: the hooks file, the session folder, an appended note, and a plain row per call. */
+function engine(on: On, mods: Record<string, unknown>, _appended: string[]): void {
+    forgetSettings();
+    forgetScripts();
+    mock.env(on, { HOME: "/home/test" });
+    on("fs.read", async (_$, e) => {
+        if (e.path === HOOKS) {
+            return { value: JSON.stringify({ mods }) };
+        }
+
+        throw new Error(`no file ${e.path}`);
+    });
+    on("session.cwd", async () => ({ value: "/work/app" }));
+    on("ui.render", { component: "ToolUse" }, async ($, e) => {
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>{`${e.props.tool}(${JSON.stringify(e.props.input)})`}</Text>;
+    });
+    on("ui.render", { component: "ToolResult" }, async ($, e) => {
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>engine result</Text>;
+    });
+}
+
+function fakeHost(lines: Record<string, unknown>[]): Host {
+    const done = { exitCode: 1, stdout: "", stderr: "", isStdoutTruncated: false, isStderrTruncated: false };
+
+    return {
+        run: async () => done,
+        read: async () => {
+            throw new Error("no file");
+        },
+        async write() {},
+        async append(_path, text) {
+            for (const line of text.split("\n").filter(Boolean)) {
+                lines.push(JSON.parse(line));
+            }
+        },
+        list: async () => [],
+        exists: async () => false,
+        stat: async () => {
+            throw new Error("no file");
+        },
+        env: async (name) => (name === "HOME" ? "/home/test" : undefined),
+        cwd: async () => "/work/app",
+        sessionId: async () => "sess-1",
+        model: async () => "claude-test-model",
+        messages: async () => [],
+        agents: async () => [],
+        every() {},
+        storeGet: async () => undefined,
+        async storeSet() {},
+        status() {},
+        fill: async () => ({}),
+        submit: async () => ({}),
+        openPane: async () => ({}),
+        togglePane: async () => ({}),
+        closePane: async () => ({}),
+        copy: async () => ({ isCopied: true }),
+        scroll: async () => ({}),
+        openUrl: async () => ({}),
+        toast() {},
+        redraw() {},
+    };
+}
+
+function context(host: Host, settings: ModsSettings, appended: string[]): NoteContext {
+    return {
+        host,
+        settings,
+        append: async (text) => {
+            appended.push(text);
+
+            return undefined;
+        },
+    };
+}
+
+function call(fields: Record<string, unknown>): ToolCallInput {
+    return fields as unknown as ToolCallInput;
+}
+
+const ROW = { isRunning: false, isErrored: false, isInterrupted: false };
+
+/**
+ * One script of seven calls: three one-line probes of missing files, then `date` four times. It folds (5 or more),
+ * the fourth `date` is marked ×4, and the third missing probe hands the loop its one note.
+ */
+async function runScript(lines: Record<string, unknown>[], appended: string[]) {
+    const ctx = context(fakeHost(lines), settingsWith(CODE_ON), appended);
+    noteScriptSent("main", "toolu_s1", { description: "Read env", code: "await Read(...)" });
+    const calls = [
+        call({ tool: "Read", tool_use_id: "repl_1", file_path: "/work/app/src/env.tsx", limit: 1 }),
+        call({ tool: "Read", tool_use_id: "repl_2", file_path: "/work/app/src/cli.tsx", limit: 1 }),
+        call({ tool: "Read", tool_use_id: "repl_3", file_path: "/work/app/src/env.tsx", limit: 1 }),
+        ...[4, 5, 6, 7].map((n) => call({ tool: "Bash", tool_use_id: `repl_${n}`, command: "date +%H:%M" })),
+    ];
+
+    for (const [index, e] of calls.entries()) {
+        const noted = noteScriptCall(ctx, e);
+        expect(noted).toBeDefined();
+
+        if (noted) {
+            noteScriptCallEnd(ctx, e, noted, index < 3);
+        }
+    }
+
+    await settledScripts();
+}
+
+test("a script's calls join the script the loop sent last, with counts, probes, repeats and one hint", async (_$, on) => {
+    const appended: string[] = [];
+    const lines: Record<string, unknown>[] = [];
+    engine(on, CODE_ON, appended);
+    await runScript(lines, appended);
+
+    const facts = scriptFacts("toolu_s1");
+    expect(facts).toMatchObject({
+        description: "Read env",
+        total: 7,
+        failed: 3,
+        probes: 3,
+        missing: 3,
+        missingNames: ["env.tsx", "cli.tsx"],
+        byTool: { Read: 3, Bash: 4 },
+        topRepeat: { label: "date +%H:%M", count: 4 },
+    });
+    expect(facts?.calls.map((item) => item.nth)).toEqual([1, 1, 2, 1, 2, 3, 4]);
+
+    // The note goes to the loop once, after the third missing probe, and says what to do instead.
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toBe(hintText(HINT_AFTER, ["env.tsx", "cli.tsx"]));
+    expect(appended[0]).toContain("one Glob");
+
+    // Each step is a metrics event: three probes, the fold at 5 calls, the repeat mark at 4, the hint.
+
+    const kinds = lines.flatMap((line) => {
+        const dims = line.dims as Record<string, unknown> | undefined;
+
+        return dims && line.metric === "codemode.intervention" ? [`${String(dims.kind)}:${String(dims.detail)}`] : [];
+    });
+    expect(kinds.filter((kind) => kind.startsWith("probe:"))).toEqual([
+        "probe:missing",
+        "probe:missing",
+        "probe:missing",
+    ]);
+    expect(kinds).toContain("fold:null");
+    expect(kinds).toContain("repeat:date +%H:%M");
+    expect(kinds).toContain("hint:probes");
+    expect(spinnerScriptLabel("repl_5")).toBe('script "Read env" · 7 calls, 3 failed');
+
+    // A call of another tool or a loop that sent no script joins nothing.
+    const ctx = context(fakeHost(lines), settingsWith(CODE_ON), appended);
+    expect(noteScriptCall(ctx, call({ tool: "Read", tool_use_id: "toolu_own", file_path: "/x" }))).toBeUndefined();
+    expect(
+        noteScriptCall(ctx, call({ tool: "Read", tool_use_id: "repl_9", file_path: "/x", agentId: "scout" }))
+    ).toBeUndefined();
+    // Off, nothing is noted.
+    expect(
+        noteScriptCall(
+            { ...ctx, settings: MODS_DEFAULTS },
+            call({ tool: "Read", tool_use_id: "repl_8", file_path: "/x" })
+        )
+    ).toBeUndefined();
+});
+
+/** The model's response beneath the plugin: one REPL call, the script the next inner calls belong to. */
+function sendScript(on: On, description: string): void {
+    on("turn.step", async function* () {
+        yield { kind: "tool", index: 0, id: "toolu_s1", name: "REPL" };
+        yield { kind: "input", index: 0, json: JSON.stringify({ description, code: "await Read(...)" }) };
+        // A second, short script in the same step: the calls still count under the first one.
+        yield { kind: "tool", index: 1, id: "toolu_s2", name: "REPL" };
+        yield { kind: "input", index: 1, json: JSON.stringify({ code: "throw new Error('x')" }) };
+        yield { kind: "stop", stopReason: "tool_use", usage: null };
+
+        return {
+            turnId: "t1",
+            index: 0,
+            answer: "",
+            toolUses: [{ name: "REPL", input: { description, code: "await Read(...)" } }],
+            stopReason: "tool_use",
+            usage: null,
+        };
+    });
+}
+
+/** Sends the script through the engine, then its calls: three missing one-line probes and `date` four times. */
+async function runThroughEngine($: Engine, on: On, missing = new Set(["repl_1", "repl_2", "repl_3"])): Promise<void> {
+    on("tool.call", async (_$, e) =>
+        missing.has(String(e.tool_use_id))
+            ? { isError: true, result: "File does not exist." }
+            : { result: { stdout: "12:00", stderr: "", interrupted: false, isImage: false } }
+    );
+
+    for await (const _chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-test-model", messageCount: 1 })) {
+        // The stage notes the REPL call as the stream passes.
+    }
+
+    const calls = [
+        { tool: "Read", tool_use_id: "repl_1", file_path: "/work/app/src/env.tsx", limit: 1 },
+        { tool: "Read", tool_use_id: "repl_2", file_path: "/work/app/src/cli.tsx", limit: 1 },
+        { tool: "Read", tool_use_id: "repl_3", file_path: "/work/app/src/env.tsx", limit: 1 },
+        ...[4, 5, 6, 7].map((n) => ({ tool: "Bash", tool_use_id: `repl_${n}`, command: "date +%H:%M" })),
+    ];
+
+    for (const e of calls) {
+        await $.tool.call(e as unknown as Parameters<Engine["tool"]["call"]>[0]);
+    }
+}
+
+function mountRow(
+    $: Engine,
+    id: string,
+    tool: string,
+    input: Record<string, unknown>,
+    extra: Record<string, unknown> = {}
+) {
+    return $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolUse",
+        props: { tool_use_id: id, tool, input, ...ROW, ...extra },
+        requestId: id,
+        viewport: { columns: 160, rows: 10 },
+    });
+}
+
+async function textOf(ui: Awaited<ReturnType<typeof mountRow>>): Promise<string> {
+    return (await ui.findAll({ type: "Text" })).map((text) => text.text ?? "").join("");
+}
+
+test("a folded script draws one summary row; show opens its rows, one line each, with exists? and ×n", async ($, on) => {
+    engine(on, CODE_ON, []);
+    const session = mock.session(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on);
+
+    // The loop gets its one note after the third missing probe.
+    const notes = session.appended().map((row) => JSON.stringify(row.message.content));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("one Glob");
+
+    const first = await mountRow(
+        $,
+        "repl_1",
+        "Read",
+        { file_path: "/work/app/src/env.tsx", limit: 1 },
+        { isErrored: true }
+    );
+    const summary = await textOf(first);
+    expect(summary).toContain("script Read env · 7 calls: Bash 4, Read 3");
+    expect(summary).toContain("3 probes (3 missing: env.tsx, cli.tsx)");
+    expect(summary).toContain("date +%H:%M ×4");
+    expect(await first.find({ key: "toolu_s1:show" })).toBeDefined();
+
+    // A call that worked draws nothing while folded; a failed one stays.
+    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe("");
+    const failed = await mountRow(
+        $,
+        "repl_2",
+        "Read",
+        { file_path: "/work/app/src/cli.tsx", limit: 1 },
+        { isErrored: true }
+    );
+    expect(await textOf(failed)).toBe('Read({"file_path":"src/cli.tsx"}) exists? ✗');
+
+    await first.press({ key: "toolu_s1:show" });
+    const head = await textOf(first);
+    expect(await first.find({ key: "toolu_s1:hide" })).toBeDefined();
+    expect(head).toContain("script Read env · 7 calls");
+    expect(head).toContain('Read({"file_path":"src/env.tsx"}) exists? ✗');
+    expect(await textOf(await mountRow($, "repl_7", "Bash", { command: "date +%H:%M" }))).toBe(
+        'Bash({"command":"date +%H:%M"}) ×4'
+    );
+    const sixth = await mountRow($, "repl_6", "Bash", { command: "date +%H:%M" });
+    expect(await textOf(sixth)).toBe('Bash({"command":"date +%H:%M"})');
+
+    // The result of a probe draws nothing (its row says exists?); another call's result is the engine's.
+    const mountResult = (id: string, tool: string) =>
+        $.ui.mount({
+            plugin: "genesis-tools-mods",
+            surface: "terminal",
+            component: "ToolResult",
+            props: { tool_use_id: id, tool, output: "", isErrored: false, isExpanded: false },
+            requestId: id,
+        });
+    expect(await (await mountResult("repl_1", "Read")).find({ text: "engine result" })).toBeUndefined();
+    expect(await (await mountResult("repl_7", "Bash")).find({ text: "engine result" })).toBeDefined();
+
+    // Hidden again, a call's row and its result draw nothing.
+    await first.press({ key: "toolu_s1:hide" });
+    expect(await first.find({ key: "toolu_s1:show" })).toBeDefined();
+    expect(await textOf(sixth)).toBe("");
+    expect(await (await mountResult("repl_6", "Bash")).find({ text: "engine result" })).toBeUndefined();
+});
+
+test("the summary goes on the earliest row Claude Code draws on its own, not on a call inside a group line", async ($, on) => {
+    engine(on, CODE_ON, []);
+    const clock = mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+
+    // Claude Code drew repl_1 to repl_4 in a group line, so repl_5 is the first row: it carries the summary.
+    const fifth = await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" });
+    expect(await textOf(fifth)).toContain("script Read env · 7 calls");
+    const seventh = await mountRow($, "repl_7", "Bash", { command: "date +%H:%M" });
+    expect({ seventh: await textOf(seventh) }).toEqual({ seventh: "" });
+    expect(await textOf(fifth)).toContain("script Read env · 7 calls");
+
+    // An earlier row drawn later takes the summary over, and the row that had it hides.
+    const fourth = await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" });
+    expect(await textOf(fourth)).toContain("script Read env · 7 calls");
+    await clock.advance(1000);
+    expect({ fifthAfter: await textOf(fifth) }).toEqual({ fifthAfter: "" });
+
+    // The ctrl+o transcript draws every row whole and moves nothing.
+    const expanded = await mountRow(
+        $,
+        "repl_1",
+        "Read",
+        { file_path: "/work/app/src/env.tsx", limit: 1 },
+        { isExpanded: true }
+    );
+    expect(await textOf(expanded)).toContain('Read({"file_path":"src/env.tsx"}) exists? ✓');
+    expect(await textOf(fourth)).toContain("script Read env · 7 calls");
+});
+
+test("fold never draws every row; a script that threw is one red line", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never" } }, []);
+    sendScript(on, "many");
+    await runThroughEngine($, on, new Set());
+
+    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe(
+        'Bash({"command":"date +%H:%M"})'
+    );
+
+    const thrown = await mountRow(
+        $,
+        "repl-error-1",
+        "REPL",
+        {},
+        { isErrored: true, output: "Error: planned failure for a UI test\n    at <anonymous>" }
+    );
+    expect(await textOf(thrown)).toBe("⏺ script failed: Error: planned failure for a UI test");
+});
+
+test("off, a script's rows draw as the engine does", async ($, on) => {
+    engine(on, {}, []);
+    sendScript(on, "off");
+    await runThroughEngine($, on);
+
+    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe(
+        'Bash({"command":"date +%H:%M"})'
+    );
+});
+
+test("the texts: summary, hint, error line and the shown input", () => {
+    const code = settingsWith(CODE_ON).codemode;
+    expect(
+        shownInput({ file_path: "/work/app/src/a.ts", limit: 1, offset: 0 }, "Read", { cwd: "/work/app", code })
+    ).toEqual({
+        file_path: "src/a.ts",
+    });
+    expect(shownInput({ file_path: "/elsewhere/a.ts", limit: 40 }, "Read", { cwd: "/work/app", code })).toEqual({
+        file_path: "/elsewhere/a.ts",
+        limit: 40,
+    });
+    expect(
+        shownInput({ file_path: "/work/app/a.ts", limit: 1 }, "Read", {
+            cwd: "/work/app",
+            code: { ...code, paths: "absolute", probes: "full" },
+        })
+    ).toEqual({ file_path: "/work/app/a.ts", limit: 1 });
+    expect(errorLine("<error>Error: boom</error>")).toBe("Error: boom");
+    expect(errorLine([{ type: "text", text: "TypeError: x is not a function\nstack" }])).toBe(
+        "TypeError: x is not a function"
+    );
+    expect(hintText(3, [])).toContain("3 one-line Read probes");
+    expect(
+        summaryText(
+            {
+                id: "s",
+                loop: "main",
+                at: 0,
+                description: "",
+                total: 2,
+                failed: 1,
+                probes: 0,
+                missing: 0,
+                missingNames: [],
+                byTool: { Bash: 2 },
+                calls: [],
+            },
+            4
+        )
+    ).toBe("2 calls: Bash 2 · 1 failed");
+});

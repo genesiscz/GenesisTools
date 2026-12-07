@@ -1015,12 +1015,35 @@ show it whole, and a file in the session's scratchpad folder keeps Claude Code's
 fewer looks as before. `config set mods.diff.foldAfterLines 40 --write` sets another limit (0 to 10,000), and `0`
 never folds.
 
+#### The code-mode mod (`mods.codemode`, off)
+
 A code-mode (REPL) script's calls are rows of their own, so a script that loops `write()` over 20 files draws 20
 Write rows, each with Claude Code's summary and a preview of the content (2026-12-02: 1,008 such calls in one
-session). `config set mods.diff.scriptWrites line --write` draws the result of such a Write as one line,
-`Wrote 12 lines to src/a.ts`, with no preview; a Write over an existing file gets the same line instead of its diff.
-The session's own Write calls, an errored write and the ctrl+o transcript are drawn as before. `full`, the default,
-draws every Write as Claude Code does. The mod knows a script's call by its id, which starts with `repl_`.
+session). The mod knows a script's call by its id, which starts with `repl_`, and the script it belongs to by the
+REPL call its loop sent last (a detached script that runs beside a later one is counted with the later one).
+
+- A script of `foldAt` calls or more (5) draws one summary row with `show`: the description, the calls by tool, the
+  failed calls, the one-line Read probes with the missing names, and the most repeated call. Its other rows draw
+  nothing until `show`; `hide` folds them again. A failed call stays visible. `fold always` folds every script,
+  `never` none.
+- A Read of 1 or 2 lines is a probe: it draws as `Read(src/a.ts) exists? ✓` (`✗` when it failed) with no result
+  (`probes full` draws it as Claude Code does). Paths in a script's rows are relative to the session folder
+  (`paths absolute`).
+- The `repeatAt`th identical call of a script (4) and every later one carry `×n` on their own row, so an earlier row
+  never changes; the band shows the main loop's newest repeat (`⟳ date +%H:%M ×6`). `0` turns the mark off.
+- `[ask]` goes on a script's first row only (`side first`) and quotes the whole script; `all` and `none` too.
+- A script that threw draws one red line with its first error line (`errors full` draws Claude Code's row).
+- The spinner line names the running script and its counts (`spinner false` turns that off).
+- After 3 missing probes a loop gets one note, as a user message, that asks for one Glob instead (`hint off` turns it
+  off).
+- `writes line` draws a script's Write as one line, `Wrote 12 lines to src/a.ts`, with no preview; a Write over an
+  existing file gets the same line instead of its diff. `full`, the default, draws it as Claude Code does.
+  `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`, and `config set` takes the old
+  name too.
+
+Each fold, repeat mark, probe and note is a `tools metrics` event, `agent-context / codemode.intervention`, written
+in a batch after the call, so no tool call waits for it. A note's value is its length in characters, with an
+estimate of its tokens in the context: `tools metrics query agent-context codemode.intervention --group-by kind`.
 
 #### The idle-compaction mod (`mods.idleCompact`, on)
 

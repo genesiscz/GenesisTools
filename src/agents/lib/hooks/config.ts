@@ -335,12 +335,6 @@ export interface ModsConfig {
          * mod's own diff blocks under a shell call. 0 never folds. Claude Code already folds a new file by itself.
          */
         foldAfterLines: number;
-        /**
-         * How the result of a Write that a code-mode (REPL) script made is drawn: `full` as Claude Code draws it (its
-         * summary and a preview of the content), `line` as one line with the file's line count and path. A script
-         * that loops `write()` over many files draws one row per file, each with its preview, in `full`.
-         */
-        scriptWrites: "full" | "line";
     };
     /**
      * Compact an idle Claude session `minutes` after its last turn, before the 1-hour prompt cache expires, when
@@ -410,6 +404,38 @@ export interface ModsConfig {
     toolTime: { enabled: boolean; ago: boolean };
     /** The running tool, its time and the working subagents on the spinner line. */
     spinner: { enabled: boolean };
+    /**
+     * Code-mode (REPL) scripts. Claude Code draws every tool call a script makes as a row of its own, so one script
+     * with 13 reads drew 26 lines (each row two high under `[ask]` and its time). The mod ties each call to its
+     * script (the script the loop sent last) and draws:
+     * - `side`: `first` puts `[ask]` (it quotes the whole script) and the time on the script's first row only,
+     *   `all` on every row as before, `none` on no row. A row without them is one line.
+     * - `probes`: `line` draws a Read of 1 or 2 lines (a script's "does this file exist" check) as
+     *   `Read(<path>) exists? ✗`, `full` as Claude Code draws it.
+     * - `paths`: `relative` draws a path inside the session's folder relative to it, `absolute` as given.
+     * - `fold`: `auto` folds a script of `foldAt` or more calls into one summary row with `show`, `always`
+     *   folds every script, `never` folds none. A failed call stays visible under the summary.
+     * - `repeatAt`: the n-th identical call of a script and every later one carries `×n` on its own row, and the
+     *   band shows a chip for it (a poll loop); 0 turns it off. An earlier row is never changed.
+     * - `spinner`: the spinner line names the running script with its calls and failures (needs `mods.spinner`).
+     * - `hint`: `once` hands a loop one note after 3 failed one-line Read probes (use one Glob), `off` never.
+     * - `errors`: `line` draws a script that threw as one red line with its error, `full` as Claude Code draws it.
+     * - `writes`: a script's Write result as Claude Code draws it (`full`) or as one line (`line`). It works with
+     *   `enabled` off too. Before 2026-12-07 it was `mods.diff.scriptWrites`, still read and set by that name.
+     */
+    codemode: {
+        enabled: boolean;
+        side: "first" | "all" | "none";
+        probes: "line" | "full";
+        paths: "relative" | "absolute";
+        fold: "auto" | "always" | "never";
+        foldAt: number;
+        repeatAt: number;
+        spinner: boolean;
+        hint: "once" | "off";
+        errors: "line" | "full";
+        writes: "full" | "line";
+    };
     /**
      * The prompt cache countdown in the band: yellow under `cautionMinutes`, red under `warnMinutes`; `others` adds
      * the other sessions inside the yellow window.

@@ -165,6 +165,42 @@ export interface HookLedger {
 /** When each tool call started (epoch ms), by its `tool_use_id`: one member per drawn row. */
 export type CallStartedAt = number;
 
+/** One tool call a code-mode script made, as the code-mode mod keeps it (`codemode.tsx`). */
+export interface ScriptCall {
+    id: string;
+    tool: string;
+    /** The n-th call of the script with this tool and input: 1 for the first, 4 for the fourth `date`. */
+    nth: number;
+    /** A Read of 1 or 2 lines: a "does this file exist" check. */
+    probe: boolean;
+    failed: boolean;
+    done: boolean;
+}
+
+/** What the mod knows of one code-mode script: the script the loop sent last, and the calls made since. */
+export interface ScriptFacts {
+    id: string;
+    /** `main` or the subagent's id. */
+    loop: string;
+    /** When its first call started (epoch ms). */
+    at: number;
+    description: string;
+    total: number;
+    failed: number;
+    probes: number;
+    missing: number;
+    /** File names of failed probes, the first three. */
+    missingNames: string[];
+    byTool: Record<string, number>;
+    /** The calls in start order, the first 400. */
+    calls: ScriptCall[];
+    /** The call repeated most, with its count, once it ran twice. */
+    topRepeat?: { label: string; count: number };
+}
+
+/** The script ids whose folded rows the person opened with `show`; the newest 200. */
+export type OpenScripts = string[];
+
 declare module "claude-code" {
     interface PluginState {
         "genesis-tools-mods": {
@@ -173,6 +209,11 @@ declare module "claude-code" {
             shown: ShownCalls;
             whole: WholeDiffs;
             callAt: import("claude-code").StateFamily<CallStartedAt>;
+            codeScript: import("claude-code").StateFamily<ScriptFacts>;
+            codeCall: import("claude-code").StateFamily<string>;
+            openScripts: OpenScripts;
+            /** Each script's lead row: the call id that carries its summary (the first row Claude Code drew on its own). */
+            leadRows: Record<string, string>;
         };
     }
 }

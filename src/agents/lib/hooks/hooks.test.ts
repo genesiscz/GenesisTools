@@ -866,15 +866,58 @@ describe("applySetting", () => {
         expect(problems).toHaveLength(1);
     });
 
-    it("mods.diff.scriptWrites: full by default, line draws a script's Write as one line, anything else is refused", () => {
-        const set = (value: string) => applySetting(DEFAULT_HOOKS_CONFIG, "mods.diff.scriptWrites", value).mods.diff;
+    it("mods.codemode.writes: full by default, set by its key or the old mods.diff.scriptWrites, anything else refused", () => {
+        const set = (key: string, value: string) => applySetting(DEFAULT_HOOKS_CONFIG, key, value).mods;
         const problems: string[] = [];
 
-        expect(DEFAULT_HOOKS_CONFIG.mods.diff.scriptWrites).toBe("full");
-        expect(set("line").scriptWrites).toBe("line");
-        expect(set("full").scriptWrites).toBe("full");
-        expect(() => set("short")).toThrow("full or line");
-        expect(HOOK_CONFIG_SECTIONS.mods.merge({ diff: { scriptWrites: 3 } }, problems).diff.scriptWrites).toBe("full");
+        expect(DEFAULT_HOOKS_CONFIG.mods.codemode.writes).toBe("full");
+        expect(set("mods.codemode.writes", "line").codemode.writes).toBe("line");
+        expect(set("mods.codemode.writes", "full").codemode.writes).toBe("full");
+        // The key of before 2026-12-07 still sets it, and the next write stores the new key only.
+        const old = set("mods.diff.scriptWrites", "line");
+        expect(old.codemode.writes).toBe("line");
+        expect("scriptWrites" in old.diff).toBe(false);
+        expect(() => set("mods.codemode.writes", "short")).toThrow("full or line");
+        expect(HOOK_CONFIG_SECTIONS.mods.merge({ codemode: { writes: 3 } }, problems).codemode.writes).toBe("full");
+        // A file written before the move keeps its value until the next write.
+        expect(HOOK_CONFIG_SECTIONS.mods.merge({ diff: { scriptWrites: "line" } }, problems).codemode.writes).toBe(
+            "line"
+        );
+        expect(
+            HOOK_CONFIG_SECTIONS.mods.merge({ diff: { scriptWrites: "line" }, codemode: { writes: "full" } }, problems)
+                .codemode.writes
+        ).toBe("full");
+    });
+
+    it("mods.codemode: off by default, its choices and numbers checked", () => {
+        const set = (key: string, value: string) => applySetting(DEFAULT_HOOKS_CONFIG, key, value).mods.codemode;
+        const problems: string[] = [];
+
+        expect(DEFAULT_HOOKS_CONFIG.mods.codemode).toEqual({
+            enabled: false,
+            side: "first",
+            probes: "line",
+            paths: "relative",
+            fold: "auto",
+            foldAt: 5,
+            repeatAt: 4,
+            spinner: true,
+            hint: "once",
+            errors: "line",
+            writes: "full",
+        });
+        expect(set("mods.codemode.enabled", "true").enabled).toBe(true);
+        expect(set("mods.codemode.side", "none").side).toBe("none");
+        expect(set("mods.codemode.fold", "never").fold).toBe("never");
+        expect(set("mods.codemode.repeatAt", "0").repeatAt).toBe(0);
+        expect(() => set("mods.codemode.side", "left")).toThrow("first, all or none");
+        expect(() => set("mods.codemode.foldAt", "1")).toThrow("at least 2");
+        expect(
+            HOOK_CONFIG_SECTIONS.mods.merge({ codemode: { fold: "sometimes", foldAt: 5000 } }, problems).codemode
+        ).toMatchObject({
+            fold: "auto",
+            foldAt: 5,
+        });
     });
 
     it("mods.resumeGuard: off by default, bounded, and set by a named value or any number in range", () => {

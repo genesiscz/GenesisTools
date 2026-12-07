@@ -293,9 +293,13 @@ describe("the mods section", () => {
                     agentModel: { format: "short" },
                     cacheBand: { warnMinutes: 99 },
                     hooks: { dedupe: false },
+                    codemode: { enabled: true, side: "all", foldAt: 1 },
                 },
             })
         );
+        // Out of range keeps the default; the old `mods.diff.scriptWrites` key is read too.
+        expect(read.codemode).toMatchObject({ enabled: true, side: "all", foldAt: 5, writes: "full" });
+        expect(modsSettings('{"mods":{"diff":{"scriptWrites":"line"}}}').codemode.writes).toBe("line");
 
         expect(read.diff).toEqual({
             fullDiff: false,
@@ -303,7 +307,6 @@ describe("the mods section", () => {
             bottomRow: true,
             filesOnly: false,
             foldAfterLines: 20,
-            scriptWrites: "full",
         });
         expect(read.idleCompact).toEqual({ enabled: false, minutes: 40, minTokens: 200_000 });
         expect(read.agentModel).toEqual({ enabled: false, format: "short" });
