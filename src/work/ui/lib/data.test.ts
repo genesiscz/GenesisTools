@@ -3,6 +3,7 @@ import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
 import { workKeys, writeWork } from "@app/work/ui/lib/hooks";
 import { applyWorkChange } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
+import { retag, typedTags } from "@app/work/ui/lib/tags";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
@@ -231,5 +232,15 @@ describe("a write through the web door", () => {
         expect(client.getQueryState(key)?.isInvalidated).toBe(true);
         expect(client.getQueryState(shown)?.isInvalidated).toBe(true);
         expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+    });
+});
+
+describe("bulk tags", () => {
+    test("reads typed tags once each and names a change only when the list changes", () => {
+        expect(typedTags(" ui, release ,ui,, ")).toEqual(["ui", "release"]);
+        expect(retag(["ui"], ["ui", "release"], "add")).toEqual(["ui", "release"]);
+        expect(retag(["ui", "release"], ["ui"], "add")).toBeUndefined();
+        expect(retag(["ui", "release"], ["ui", "docs"], "remove")).toEqual(["release"]);
+        expect(retag(["release"], ["ui"], "remove")).toBeUndefined();
     });
 });

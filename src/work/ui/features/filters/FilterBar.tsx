@@ -35,7 +35,7 @@ export function FilterBar({ project, search, onSearchChange }: FilterBarProps) {
     });
 
     return (
-        <div className="flex min-w-0 flex-1 items-center gap-2" data-e2e="work-filter-bar">
+        <div className="contents" data-e2e="work-filter-bar">
             <QueryField
                 inputRef={queryInput}
                 value={search.q ?? ""}
