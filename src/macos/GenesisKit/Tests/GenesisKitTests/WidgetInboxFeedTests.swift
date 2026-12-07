@@ -414,6 +414,47 @@ final class WidgetInboxFeedTests: XCTestCase {
         XCTAssertTrue(none.inboxFeeds.read.isEmpty, "None lists no read items")
     }
 
+    /// Opening an unread answer in the Items list marks it read; the next snapshot lists it only below every unread
+    /// entry (or nowhere, once older than the read window). It stays in its place, drawn read, until the reader leaves
+    /// the list (Martin, 2026-12-07: "as soon as i open some answer / note it disappears from this view").
+    func testAnOpenedItemKeepsItsPlaceUntilTheReaderLeavesTheItemsList() throws {
+        let note = items[1]
+        let older = WidgetInboxItem(reply: .init(question: "Which crate?", text: "The red one."), id: "answer:o",
+                                    sourceId: "o", kind: "answer", key: gamma.key, at: 2500, needsAnswer: false,
+                                    title: "Which crate?")
+        var prefs = WidgetPreferences.hubDefaults
+        prefs.previewView = "items"
+        let unread = [items[0], note, older]
+        let model = try WidgetInboxRender.model(sessions: [alpha, beta, gamma], items: unread, preferences: prefs)
+        defer { model.stop() }
+        model.actionRunner = { _ in ["ok": true] }
+        let before = model.inboxFeeds.all.flatMap(\.items).map(\.id)
+        XCTAssertEqual(before, ["decision:d1", "answer:m", "answer:o"])
+
+        model.togglePreviewEntry(note)
+        var readNote = note
+        readNote.read = true
+        try WidgetInboxRender.receive(model, sessions: [alpha, beta, gamma], items: [items[0], older], read: [readNote],
+                                      preferences: prefs)
+        XCTAssertEqual(model.inboxFeeds.all.flatMap(\.items).map(\.id), before, "the opened entry keeps its place")
+        XCTAssertEqual(model.inboxFeeds.all.flatMap(\.items).first { $0.id == note.id }?.isRead, true,
+                       "it is drawn read")
+        XCTAssertTrue(model.inboxFeeds.read.isEmpty, "and is not listed a second time among the read entries")
+        XCTAssertEqual(model.previewItem(id: note.id)?.id, note.id, "its open entry stays open")
+
+        // Older than the read window, the hub lists it nowhere; it still stays until the reader leaves.
+        try WidgetInboxRender.receive(model, sessions: [alpha, beta, gamma], items: [items[0], older],
+                                      preferences: prefs)
+        XCTAssertEqual(model.inboxFeeds.all.flatMap(\.items).map(\.id), before)
+
+        try WidgetInboxRender.receive(model, sessions: [alpha, beta, gamma], items: [items[0], older], read: [readNote],
+                                      preferences: prefs)
+        model.setPreview(view: "sessions")
+        XCTAssertEqual(model.inboxFeeds.all.flatMap(\.items).map(\.id), ["decision:d1", "answer:o"],
+                       "leaving the list puts it among the read entries")
+        XCTAssertEqual(model.inboxFeeds.read.flatMap(\.items).map(\.id), ["answer:m"])
+    }
+
     func testTheReadWindowNamesItsHoursAndOffersAStoredValue() {
         XCTAssertEqual(WidgetReadItemsHeader.window(24), "24 hours")
         XCTAssertEqual(WidgetReadItemsHeader.window(1), "1 hour")
