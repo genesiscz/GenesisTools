@@ -180,6 +180,26 @@ export function buildRows(nodes: readonly OutlineNode[], collapsed: ReadonlySet<
     return rows;
 }
 
+/** The nodes that have a day, with the nodes above each, so a dated item keeps its place in the tree. */
+export function datedNodes(nodes: readonly OutlineNode[]): OutlineNode[] {
+    const keep = new Set<string>();
+
+    for (const node of nodes) {
+        if (markOf(node).kind === "none") {
+            continue;
+        }
+
+        // A key is the refs from the root, joined with ">": each prefix is the key of a node above.
+        const refs = node.key.split(">");
+
+        for (let end = 1; end <= refs.length; end += 1) {
+            keep.add(refs.slice(0, end).join(">"));
+        }
+    }
+
+    return nodes.filter((node) => keep.has(node.key));
+}
+
 export interface TimelineRange {
     /** The day at the left edge, a Monday. */
     origin: number;

@@ -175,6 +175,12 @@
     background: var(--work-wash);
 }
 
+/* A link that is a switch (the timeline's "Dated only") shows when it is on. */
+.work-link[aria-pressed="true"] {
+    color: var(--foreground);
+    background: var(--work-wash-strong);
+}
+
 .work-note {
     display: flex;
     flex-direction: column;
@@ -194,7 +200,9 @@
 
 /* P8: the tree of epics in the sidebar. It hides with the labels when the sidebar is an icon rail. */
 .work-side-tree {
-    padding: 0.25rem 0.5rem 0.75rem;
+    max-height: 40vh;
+    overflow-y: auto;
+    padding: 0 0 0.25rem;
 }
 
 [data-collapsible="icon"] .work-side-tree {
