@@ -1,0 +1,154 @@
+import { describe, expect, it } from "bun:test";
+import type { LinkGate } from "@genesiscz/utils/browser-router/link-gate";
+import { shownRefs } from "./ref-links";
+
+const ON_DISK = new Set([
+    "/fixture/work/src/layout.ts",
+    "/fixture/work/.claude/plans/2026-12-07-Plan.md",
+    "/fixture/notes/Wrapup.md",
+]);
+const exists = (path: string) => ON_DISK.has(path);
+const context = { repoRoot: "/fixture/work", cwd: "/fixture/work/sub" };
+
+function gate(routed: boolean): LinkGate {
+    return {
+        version: 2,
+        at: 0,
+        configMtimeMs: 0,
+        installed: true,
+        defaultHandler: routed,
+        httpsHandler: null,
+        configured: true,
+        linkHost: "links.example",
+        presets: { "genesis-hub": { available: true, enabled: true, routed: true, missing: [] } },
+    };
+}
+
+const routed = { exists, gate: () => gate(true) };
+
+describe("shownRefs", () => {
+    it("opens a commit named with its project in the hub, by the router link", () => {
+        expect(shownRefs([{ type: "commit", value: "GenesisClaude 8ff577fc61" }], context, routed)).toEqual([
+            {
+                type: "commit",
+                value: "GenesisClaude 8ff577fc61",
+                link: "https://links.example/hub?repo=GenesisClaude&commit=8ff577fc61",
+            },
+        ]);
+    });
+
+    it("opens a bare commit in the checkout the entry was recorded in, and a range as one link", () => {
+        const [bare, range, joined] = shownRefs(
+            [
+                { type: "commit", value: "643559B11C" },
+                { type: "commit", value: "643559b11c..ad44a3d694" },
+                { type: "commit", value: "app@ad44a3d694" },
+            ],
+            context,
+            routed
+        );
+        expect(bare.link).toBe("https://links.example/hub?repo=%2Ffixture%2Fwork&commit=643559b11c");
+        expect(range.link).toBe("https://links.example/hub?repo=%2Ffixture%2Fwork&commit=643559b11c..ad44a3d694");
+        expect(joined.link).toBe("https://links.example/hub?repo=app&commit=ad44a3d694");
+    });
+
+    it("falls back to the app's own hub link where the router does not serve it", () => {
+        const [ref] = shownRefs([{ type: "commit", value: "8ff577fc61" }], context, {
+            exists,
+            gate: () => gate(false),
+        });
+        expect(ref.link).toBe("genesis-tools://hub?repo=%2Ffixture%2Fwork&commit=8ff577fc61");
+    });
+
+    it("keeps a commit without a sha, or without any checkout to open it in, as text", () => {
+        expect(shownRefs([{ type: "commit", value: "the merge commit" }], context, routed)).toEqual([
+            { type: "commit", value: "the merge commit" },
+        ]);
+        expect(shownRefs([{ type: "commit", value: "8ff577fc61" }], {}, routed)).toEqual([
+            { type: "commit", value: "8ff577fc61" },
+        ]);
+    });
+
+    it("links an http(s) URL as written and keeps anything else under url as text", () => {
+        expect(
+            shownRefs(
+                [
+                    { type: "url", value: "https://github.com/owner/repo/pull/12" },
+                    { type: "url", value: "tools task --readme" },
+                    { type: "url", value: "javascript:alert(1)" },
+                ],
+                context,
+                routed
+            )
+        ).toEqual([
+            {
+                type: "url",
+                value: "https://github.com/owner/repo/pull/12",
+                link: "https://github.com/owner/repo/pull/12",
+            },
+            { type: "url", value: "tools task --readme" },
+            { type: "url", value: "javascript:alert(1)" },
+        ]);
+    });
+
+    it("finds a file absolute, with its line, or relative to the checkout, and keeps a missing one as text", () => {
+        expect(
+            shownRefs(
+                [
+                    { type: "file", value: "/fixture/work/src/layout.ts" },
+                    { type: "file", value: "src/layout.ts:12" },
+                    { type: "file", value: "/fixture/work/src/layout.ts#L4-L9" },
+                    { type: "file", value: "src/gone.ts" },
+                ],
+                context,
+                routed
+            )
+        ).toEqual([
+            { type: "file", value: "/fixture/work/src/layout.ts", path: "/fixture/work/src/layout.ts" },
+            { type: "file", value: "src/layout.ts:12", path: "/fixture/work/src/layout.ts", line: 12 },
+            { type: "file", value: "/fixture/work/src/layout.ts#L4-L9", path: "/fixture/work/src/layout.ts", line: 4 },
+            { type: "file", value: "src/gone.ts" },
+        ]);
+    });
+
+    it("opens a plan like a file, relative to the checkout or absolute", () => {
+        expect(
+            shownRefs(
+                [
+                    { type: "plan", value: ".claude/plans/2026-12-07-Plan.md" },
+                    { type: "plan", value: "/fixture/notes/Wrapup.md" },
+                ],
+                context,
+                routed
+            ).map((ref) => ref.path)
+        ).toEqual(["/fixture/work/.claude/plans/2026-12-07-Plan.md", "/fixture/notes/Wrapup.md"]);
+    });
+
+    it("keeps an unknown kind as text and leaves out a ref with no value, reading the gate only for a commit", () => {
+        let reads = 0;
+        const counted = {
+            exists,
+            gate: () => {
+                reads++;
+                return gate(true);
+            },
+        };
+        expect(
+            shownRefs(
+                [{ type: "pr", value: "owner/repo#12" }, { type: "file" }, { value: 3 }, { type: "file", value: "  " }],
+                context,
+                counted
+            )
+        ).toEqual([{ type: "pr", value: "owner/repo#12" }]);
+        expect(reads).toBe(0);
+        shownRefs(
+            [
+                { type: "commit", value: "8ff577fc61" },
+                { type: "commit", value: "ad44a3d694" },
+            ],
+            context,
+            counted
+        );
+        expect(reads).toBe(1);
+    });
+});
