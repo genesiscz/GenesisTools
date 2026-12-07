@@ -20,6 +20,8 @@ export interface WorkChange {
     items: string[];
     /** The request ids of the writes, so a tab can drop the echo of its own write. */
     requests: string[];
+    /** How many of the changes came from a write that named no request id. */
+    unnamed: number;
 }
 
 export interface WorkFeed {
@@ -30,7 +32,10 @@ export interface WorkFeed {
     check(): void;
 }
 
-const SAFETY_MS = 5000;
+// The folder watch does not fire for every write, so this read is the upper bound of the delay a tab sees. Measured
+// on 2026-12-07 with a CLI write beside an open tab: at 5 s, three of four changes reached the tab 0.9 to 2.3 s after
+// the CLI had ended; at 1 s, all of eight were there before it ended. The read is one indexed query.
+const SAFETY_MS = 1000;
 
 export function createWorkFeed(options: { path?: string; safetyMs?: number; watch?: boolean } = {}): WorkFeed {
     const path = options.path ?? workDbPath();
@@ -66,6 +71,7 @@ export function createWorkFeed(options: { path?: string; safetyMs?: number; watc
             seq: head,
             items: [...new Set(rows.map((row) => row.item))],
             requests: [...new Set(rows.flatMap((row) => (row.request !== null ? [row.request] : [])))],
+            unnamed: rows.filter((row) => row.request === null).length,
         };
 
         for (const listener of [...listeners]) {
