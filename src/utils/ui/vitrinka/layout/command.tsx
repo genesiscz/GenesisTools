@@ -23,7 +23,7 @@ export function Command({ className, ...props }: ComponentProps<typeof Primitive
 
 /** Mono kicker group headings — the palette and every grouped picker share it. */
 export const commandGroupHeadings =
-  "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:[font:var(--t-kicker)] [&_[cmdk-group-heading]]:tracking-[.14em] [&_[cmdk-group-heading]]:text-faint";
+  "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:[font:var(--t-kicker)] [&_[cmdk-group-heading]]:tracking-[var(--t-kicker-track)] [&_[cmdk-group-heading]]:text-faint";
 
 export function CommandDialog({ open, onOpenChange, title, children, shouldFilter, filter, value, onValueChange, onOpenAutoFocus, onCloseAutoFocus }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; children: React.ReactNode; /** false when the server already ranked the rows */ shouldFilter?: boolean; /** cmdk's row scorer (default: cmdk's defaultFilter) — additive, vt-5758 */ filter?: ComponentProps<typeof Primitive>["filter"]; /** the selected item, controlled — a server-ranked list must reselect when its rows change */ value?: string; onValueChange?: (value: string) => void; /** where focus goes on open: Radix focuses the first field (the search), which on a phone raises the keyboard over the list — a caller whose likely pick needs no typing prevents it; additive, vt-10101 */ onOpenAutoFocus?: (event: Event) => void; /** where focus goes on close: Radix returns it only to a Dialog.Trigger, and a dialog opened from a key has none */ onCloseAutoFocus?: (event: Event) => void }) {
   // The Modal's panel, scrim and 18vh hang on the content frame (MODAL_*),

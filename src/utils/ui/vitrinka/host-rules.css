@@ -1,0 +1,35 @@
+/*
+ * Rules that a host of the kit needs on top of vitrinka's own. app-rules.css is a verbatim copy and stays one, so a
+ * correction lives here, and each rule names what it corrects. Load this file after app-rules.css.
+ */
+
+/* The band name of a swimlane pins under the lane head. Vitrinka writes that head's height as a fixed 40px; here the
+   head follows the density (the control height plus 4px), so a fixed 40px pinned the name into the first card. */
+.kit-lanes.is-swim {
+    --kit-lane-head-h: calc(var(--ctl-h) + 4px);
+}
+
+.kit-lanes.is-swim > .kit-lane > .kit-lane-head {
+    box-sizing: border-box;
+    min-height: var(--kit-lane-head-h);
+}
+
+.kit-lanes.is-swim .kit-swim-cell > .kit-swim-head {
+    top: var(--kit-lane-head-h);
+    margin-bottom: 8px;
+}
+
+/* A lane of a swimlane board is a subgrid for its rows only. Its one column took the width of its longest band name,
+   so the cards of that lane grew past the lane's track and lay over the next lane. */
+.kit-lanes.is-swim > .kit-lane {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.kit-lanes.is-swim .kit-swim-cell {
+    min-width: 0;
+}
+
+/* The tracking of the kicker is a look token, as its face is: the native look sets none. */
+.kit-swim-head {
+    letter-spacing: var(--t-kicker-track);
+}
