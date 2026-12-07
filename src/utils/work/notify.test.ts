@@ -245,3 +245,18 @@ describe("the notifier (P8 decision 3)", () => {
         expect(lines.map((line) => line.text.split("\n")[0])).toEqual(["retry", "later"]);
     });
 });
+
+describe("the notifier and the owner's confirm (P18)", () => {
+    test("an agent's finish that waits for the owner is one inbox line by default", async () => {
+        expect(defaultNotify({ type: "idea", action: "fixed" })).toBe("inbox");
+        const lines: NotifyLine[] = [];
+        const deps = { db, loadRules, inbox: async (line: NotifyLine) => void lines.push(line) };
+        await runNotifyOnce(deps);
+        const spotted = await write(ctx("s1"), { verb: "spot", title: "an idea", type: "idea", fields: {} });
+        const id = spotted.ok ? spotted.data.items[0].id : "";
+        await write(ctx("s1"), { verb: "finish", ref: id, proof: "done here" });
+        expect((await runNotifyOnce(deps)).sent).toBe(1);
+        expect(lines.map((line) => [line.action, line.level, line.item])).toEqual([["fixed", "inbox", id]]);
+        expect(lines[0].title).toContain("is fixed and waits for the owner's confirm");
+    });
+});

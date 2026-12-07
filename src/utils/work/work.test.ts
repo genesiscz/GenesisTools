@@ -1,18 +1,20 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
+import { workFormatters } from "./formatters";
 import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
 import { asItemId } from "./model/item";
 import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
-import { listItems, showItem, triage } from "./read";
+import { listItems, showItem, triage, workerOf } from "./read";
 import { reopen } from "./reopen";
 import { type WorkContext, write } from "./service";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
+import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
@@ -490,5 +492,133 @@ describe("triage", () => {
         expect(byRef.get(a)?.where).toBe("a.ts:3");
         expect(byRef.get(a)?.next.map((n) => n.call?.method)).toEqual(["accept", "drop", "addMember", "handoff"]);
         expect(byRef.get(b)?.group).toBe("reopened-no-worker");
+    });
+});
+
+describe("fixed, waits for the owner (P18)", () => {
+    const owner = (delivery: SessionDelivery = fakeDelivery("delivered")) =>
+        ctx("owner-1", delivery, { kind: "owner" });
+
+    async function fixedIdea(agent: WorkContext, title: string): Promise<string> {
+        const id = await spotted(agent, title, { type: "idea" });
+        const reply = await write(agent, { verb: "finish", ref: id, proof: `proof of ${title}` });
+
+        if (!reply.ok || reply.data.items[0].state !== "fixed") {
+            throw new Error(`${id} did not wait for the owner`);
+        }
+
+        return id;
+    }
+
+    function refsOf(result: ReturnType<typeof listItems>): string[] {
+        return result.ok ? result.rows.map((row) => row.ref).sort() : [];
+    }
+
+    test("the owner confirms two fixed items at once: both are done, keep the agent's proof and worker, and lose the tag", async () => {
+        const agent = ctx("finder");
+        const first = await fixedIdea(agent, "first");
+        const second = await fixedIdea(agent, "second");
+        const waiting = await spotted(agent, "still spotted", { type: "idea" });
+        expect(refsOf(listItems(db, { states: ["fixed"] }))).toEqual([first, second].sort());
+        expect(refsOf(listItems(db, { tag: "awaits-owner" }))).toEqual([first, second].sort());
+
+        const refused = await write(ctx("finder"), { verb: "confirm", refs: [first] });
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics[0].code).toBe("ROLE_REFUSED");
+        expect(refused.diagnostics[0].message).toContain(`confirm of ${first} (type idea) needs lead or owner`);
+
+        const confirmed = await write(owner(), { verb: "confirm", refs: [first, second, waiting] });
+        expect(confirmed.ok && confirmed.data.items.map((item) => `${item.id} ${item.state}`)).toEqual([
+            `${first} done`,
+            `${second} done`,
+            `${waiting} spotted`,
+        ]);
+        expect(confirmed.diagnostics.map((d) => d.code)).toEqual(["NOOP"]);
+        expect(refsOf(listItems(db, { tag: "awaits-owner" }))).toEqual([]);
+        expect(selectItem(db, first)?.tags).toEqual([]);
+        expect(workerOf(db, asItemId(first))?.sessionId).toBe("finder");
+        expect(
+            showItem(db, first)
+                ?.log.filter((change) => change.kind === "moved")
+                .map((change) => change.payload)
+        ).toEqual([
+            { from: "spotted", to: "fixed", proof: { text: "proof of first" } },
+            { from: "fixed", to: "done" },
+        ]);
+    });
+
+    test("a rejection reopens a fixed item with the reason and sends it to the agent", async () => {
+        const delivery = fakeDelivery("delivered");
+        const id = await fixedIdea(ctx("finder", delivery), "half done");
+        const reply = await reopen(owner(delivery), { ref: id, why: "the second case still fails" });
+        expect(reply.ok).toBe(true);
+
+        if (!reply.ok) {
+            return;
+        }
+
+        expect(reply.data.item.state).toBe("reopened");
+        expect(reply.data.item.tags).toEqual([]);
+        expect(reply.data.worker?.sessionId).toBe("finder");
+        expect(delivery.sent[0].text).toContain("Why: the second case still fails");
+    });
+
+    test("triage shows a fixed item under awaits-owner with confirm and reopen as its next actions", async () => {
+        const id = await fixedIdea(ctx("finder"), "waits");
+        const rows = await triage(db, "Proj", async () => true);
+        const row = rows.find((r) => r.ref === id);
+        expect(row).toMatchObject({ group: "awaits-owner", state: "fixed" });
+        expect(row?.worker).toBeDefined();
+        expect(row?.next.map((n) => n.call?.method)).toEqual(["confirm", "reopen"]);
+        const text = workFormatters().triage.text(rows, { tty: false, width: 120 }).join("\n");
+        expect(text).toContain("awaits-owner:");
+        expect(text).toContain("fixed by:");
+    });
+
+    test("a typed awaits-owner tag is left out, and a fixed item keeps the one its state gives", async () => {
+        const made = await write(ctx("s1"), { verb: "add", type: "task", title: "tagged" });
+        const id = made.ok ? made.data.items[0].id : "";
+        const typed = await write(ctx("s1"), { verb: "edit", ref: id, tags: ["x", "awaits-owner"] });
+        expect(typed.ok && typed.data.items[0].tags).toEqual(["x"]);
+        expect(typed.diagnostics.map((d) => d.code)).toEqual(["TAG_DERIVED"]);
+
+        const fixed = await fixedIdea(ctx("finder"), "tags stay");
+        const kept = await write(ctx("finder"), { verb: "edit", ref: fixed, tags: ["y"] });
+        expect(kept.ok && kept.data.items[0].tags).toEqual(["y", "awaits-owner"]);
+    });
+
+    test("the migration keeps every item and drops a typed awaits-owner tag; a replay of the journal gives the same items", async () => {
+        const agent = ctx("finder");
+        const confirmed = await fixedIdea(agent, "confirmed");
+        const waiting = await fixedIdea(agent, "waiting");
+        const rejected = await fixedIdea(agent, "rejected");
+        await write(owner(), { verb: "confirm", refs: [confirmed] });
+        await reopen(owner(), { ref: rejected, why: "not yet" });
+        await write(agent, { verb: "edit", ref: waiting, tags: ["ui"] });
+        const plain = await spotted(agent, "plain");
+
+        const items = (target: Database) => target.query("SELECT * FROM items ORDER BY id").all();
+        const replayed = openWorkDb(":memory:");
+
+        try {
+            for (const change of selectChangesAfter(db, 0, 10_000)) {
+                applyChange(replayed, change);
+            }
+
+            expect(items(replayed)).toEqual(items(db));
+        } finally {
+            replayed.close();
+        }
+
+        // A row from an older build with a typed copy of the tag keeps only what its state gives.
+        db.run("UPDATE items SET tags = ? WHERE id = ?", ['["ui","awaits-owner"]', plain]);
+        const before = items(db).length;
+        const migration = WORK_MIGRATIONS.find((m) => m.id === "2026-12-work-v4-awaits-owner");
+        expect(migration).toBeDefined();
+        migration?.apply(db, { tableName: "items" });
+        expect(items(db)).toHaveLength(before);
+        expect(selectItem(db, plain)?.tags).toEqual(["ui"]);
+        expect(selectItem(db, waiting)?.tags).toEqual(["ui", "awaits-owner"]);
+        expect(selectItem(db, confirmed)?.state).toBe("done");
     });
 });

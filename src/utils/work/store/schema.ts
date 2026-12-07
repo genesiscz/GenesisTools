@@ -1,5 +1,7 @@
 import type { Migration } from "@genesiscz/utils/database/migrations";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { ranksFor } from "../model/rank";
+import { ITEM_STATES, isOneOf, tagsForState } from "../model/vocab";
 
 /** The scope of the work store's migrations in `_migrations`. */
 export const WORK_SCHEMA_SCOPE = "work";
@@ -148,6 +150,34 @@ export const WORK_MIGRATIONS: Migration[] = [
             }
 
             db.run("CREATE INDEX items_rank ON items(rank)");
+        },
+    },
+    {
+        id: "2026-12-work-v4-awaits-owner",
+        description:
+            "a state may give a tag (fixed gives awaits-owner): every row carries the tags of its state and no typed copy",
+        apply(db) {
+            // The state column has no constraint, so the new state needs no DDL. A row from an older build may hold
+            // a typed awaits-owner tag; the store owns that tag now, so the row keeps only what its state gives.
+            const rows = db
+                .query<{ id: string; state: string; tags: string }, []>("SELECT id, state, tags FROM items")
+                .all();
+            const update = db.prepare("UPDATE items SET tags = ? WHERE id = ?");
+
+            for (const row of rows) {
+                const parsed: unknown = SafeJSON.parse(row.tags, { strict: true });
+
+                if (!Array.isArray(parsed) || !isOneOf(ITEM_STATES, row.state)) {
+                    continue;
+                }
+
+                const tags = parsed.filter((tag): tag is string => typeof tag === "string");
+                const next = tagsForState(tags, row.state);
+
+                if (next.length !== parsed.length || next.some((tag, index) => tag !== parsed[index])) {
+                    update.run(SafeJSON.stringify(next, { strict: true }), row.id);
+                }
+            }
         },
     },
 ];

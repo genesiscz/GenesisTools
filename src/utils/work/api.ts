@@ -306,7 +306,15 @@ export const workMethods = {
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Finish an item with its proof; a task of a handoff is ticked there too.",
+        doc: "Finish an item with its proof; a task of a handoff is ticked there too. When the role rule refuses the finish and no override is given, the item waits for the owner as fixed.",
+    }),
+    confirm: defineMethod({
+        name: "confirm",
+        params: z.object({ refs }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Confirm items that wait for the owner (state fixed): each becomes done and keeps the agent's proof. Reject one with reopen and the reason.",
     }),
     drop: defineMethod({
         name: "drop",
@@ -348,7 +356,7 @@ export const workMethods = {
         resultName: `${reply}, data: { item, worker, place, receipt: { outcome: delivered|queued|nobody-alive|unknown }, key }`,
         effect: "reversible",
         reaches: ["user"],
-        doc: "Reopen a done or dropped item and tell its worker, with a delivery receipt.",
+        doc: "Reopen a done, dropped or fixed item and tell its worker, with a delivery receipt.",
     }),
     pair: defineMethod({
         name: "pair",
@@ -476,6 +484,7 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     claim: ["ref"],
     release: ["ref"],
     finish: ["ref"],
+    confirm: ["refs"],
     drop: ["refs"],
     comment: ["ref", "text"],
     log: ["ref"],
