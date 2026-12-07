@@ -1,12 +1,22 @@
+import { EpicTree } from "@app/work/ui/components/EpicTree";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
+import { parseWorkSearch } from "@app/work/ui/lib/search";
 import { WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
 import appCss from "@app/work/ui/styles.css?url";
 import { AppShell, AppSidebar, type SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
 import { useQuery } from "@tanstack/react-query";
-import { createRootRoute, HeadContent, Link, Outlet, Scripts, useRouterState } from "@tanstack/react-router";
+import {
+    createRootRoute,
+    HeadContent,
+    Link,
+    Outlet,
+    Scripts,
+    useNavigate,
+    useRouterState,
+} from "@tanstack/react-router";
 import { FolderKanban, LayoutDashboard, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -101,6 +111,9 @@ function WorkShell({ children }: { children: ReactNode }) {
     const project = projectOf(pathname);
     const projects = useQuery(workQuery("projects", {}));
     const live = useLiveWork();
+    const navigate = useNavigate();
+    const rawSearch = useRouterState({ select: (state) => state.location.search });
+    const search = parseWorkSearch(rawSearch);
     const navGroups: SidebarNavGroup[] = [
         { label: "", theme: "neutral", items: [{ title: "Overview", url: "/", icon: LayoutDashboard }] },
         {
@@ -130,7 +143,17 @@ function WorkShell({ children }: { children: ReactNode }) {
                             <span className="work-row-title">Settings</span>
                         </Link>
                     )}
-                />
+                >
+                    {project !== undefined && (
+                        <EpicTree
+                            project={project}
+                            current={search.under}
+                            onPick={(under) => {
+                                void navigate({ to: "/p/$project", params: { project }, search: { ...search, under } });
+                            }}
+                        />
+                    )}
+                </AppSidebar>
             }
         >
             {children}
