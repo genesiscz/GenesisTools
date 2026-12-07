@@ -27,6 +27,10 @@ interface AppShellProps {
     themeKey?: DashboardKey;
     gridBackground?: boolean;
     scanLinesEffect?: boolean;
+    /** A 44 px top bar for a dense app. Default: the 64 px bar. */
+    compact?: boolean;
+    /** Classes of the content area. Default `p-6`; a full-bleed app passes `p-0`. */
+    mainClassName?: string;
     children: React.ReactNode;
 }
 
@@ -41,6 +45,8 @@ export function AppShell({
     themeKey,
     gridBackground,
     scanLinesEffect,
+    compact,
+    mainClassName,
     children,
 }: AppShellProps) {
     return (
@@ -58,8 +64,13 @@ export function AppShell({
                 )}
 
                 {sidebar}
-                <SidebarInset className="bg-transparent">
-                    <header className="sticky top-0 z-10 flex min-h-16 items-center gap-3 border-b border-primary/20 bg-background/70 backdrop-blur-xl px-4 py-2.5">
+                <SidebarInset className="min-w-0 bg-transparent">
+                    <header
+                        className={cn(
+                            "sticky top-0 z-10 flex items-center gap-3 border-b border-primary/20 bg-background/70 backdrop-blur-xl px-4",
+                            compact ? "min-h-11 py-1" : "min-h-16 py-2.5"
+                        )}
+                    >
                         <SidebarTrigger className="size-9 p-2 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 transition-colors rounded-lg shrink-0" />
                         <Separator orientation="vertical" className="h-6 bg-amber-500/20 shrink-0" />
                         {title && (
@@ -79,7 +90,7 @@ export function AppShell({
                         </div>
                     </header>
 
-                    <main className="flex-1 p-6">{children}</main>
+                    <main className={cn("flex-1", mainClassName ?? "p-6")}>{children}</main>
                 </SidebarInset>
             </SidebarProvider>
         </ThemeProvider>

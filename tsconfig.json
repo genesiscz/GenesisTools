@@ -13,6 +13,7 @@
         // youtube's in a repo-wide pass and both would lose. Typechecked on its own via
         // `bun run typecheck:all` (src/spotify/ui/tsconfig.json).
         "src/spotify/ui",
+        "src/work/ui",
         "src/monitor/ui",
         "src/Internal/commands/reas/ui",
         // Build output (a 764 KB minified bundle under src/youtube/ui cost 0.6 s and 23k types).

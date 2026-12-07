@@ -66,6 +66,11 @@ export function monitorUiCommand(): string {
     return toolCommand("monitor ui");
 }
 
+/** Starts the work items dashboard. */
+export function workDashboardCommand(): string {
+    return toolCommand("work dashboard");
+}
+
 /** Serves the live log dashboard of debugging-master and task sessions. */
 export function debuggingMasterDashboardServeCommand(): string {
     return toolCommand("debugging-master dashboard serve");
