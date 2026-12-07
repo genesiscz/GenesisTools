@@ -51,6 +51,7 @@ const DEFAULT_MODS: ModsConfig = {
         hint: "once",
         errors: "line",
         writes: "full",
+        breaks: "shown",
     },
     cacheBand: { enabled: false, warnMinutes: 10, cautionMinutes: 20, others: true },
     tmpUsage: { enabled: false, minutes: 5 },
@@ -164,6 +165,7 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             errors: oneOf(code.errors, ["line", "full"], base.codemode.errors),
             // `mods.diff.scriptWrites` until 2026-12-07: a file that still holds it keeps its value until the next write.
             writes: oneOf(code.writes ?? diff.scriptWrites, ["full", "line"], base.codemode.writes),
+            breaks: oneOf(code.breaks, ["shown", "writes", "none"], base.codemode.breaks),
         },
         cacheBand: {
             enabled: boolOr(cache.enabled, base.cacheBand.enabled),
@@ -342,6 +344,7 @@ const MOD_CHOICES: Record<string, readonly string[]> = {
     "codemode.hint": ["once", "off"],
     "codemode.errors": ["line", "full"],
     "codemode.writes": ["full", "line"],
+    "codemode.breaks": ["shown", "writes", "none"],
     "agentModel.format": ["label", "short", "version"],
     "agentRow.format": ["label", "short", "version"],
     "decisions.chip": ["any", "waiting", "off"],
@@ -415,7 +418,7 @@ export const MODS_HOOK_SECTION: HookConfigSection<ModsConfig> = {
         "mods.agentModel.<enabled|format>",
         "mods.agentRow.<enabled|format|effort>",
         "mods.toolTime.<enabled|ago>",
-        "mods.codemode.<enabled|side|probes|paths|fold|foldAt|repeatAt|spinner|hint|errors|writes>",
+        "mods.codemode.<enabled|side|probes|paths|fold|foldAt|repeatAt|spinner|hint|errors|writes|breaks>",
         "mods.<decisions|inbox|links|git|askRow|spinner>.enabled",
         "mods.decisions.<chip|expand|history|enter>",
         "mods.inbox.<chip|expand>",

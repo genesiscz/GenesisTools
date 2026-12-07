@@ -422,6 +422,9 @@ export interface ModsConfig {
      * - `errors`: `line` draws a script that threw as one red line with its error, `full` as Claude Code draws it.
      * - `writes`: a script's Write result as Claude Code draws it (`full`) or as one line (`line`). It works with
      *   `enabled` off too. Before 2026-12-07 it was `mods.diff.scriptWrites`, still read and set by that name.
+     * - `breaks`: which calls always draw as a row of their own and split the fold in two, so the summary above
+     *   such a row counts the calls before it: `shown` a Write, an Edit, an Agent or a question, `writes` only a
+     *   Write or an Edit, `none` folds them too.
      */
     codemode: {
         enabled: boolean;
@@ -435,6 +438,7 @@ export interface ModsConfig {
         hint: "once" | "off";
         errors: "line" | "full";
         writes: "full" | "line";
+        breaks: "shown" | "writes" | "none";
     };
     /**
      * The prompt cache countdown in the band: yellow under `cautionMinutes`, red under `warnMinutes`; `others` adds

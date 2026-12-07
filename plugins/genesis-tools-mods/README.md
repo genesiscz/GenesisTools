@@ -41,8 +41,12 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
 - `diff` (on): the whole diff of a Bash call whose diff-hook message was cut, under the call's row. A diff past
   `mods.diff.foldAfterLines` lines (20), Claude Code's own Write and Edit diffs included, draws its first lines and `show all`.
 - `codemode`: rows of a code-mode (REPL) script's calls. A script of 5 calls or more (`foldAt`) draws one summary row,
-  `⏺ script <description> · 12 calls: Read 9, Bash 3 · 2 failed · 9 probes (2 missing: a.ts, b.ts) [show]`, and hides its
-  other rows until `show`; a failed call stays visible. A one-line Read that a script uses to check a file draws as
+  `⏺ script <description> · 12 calls: Read 9, Bash 3 · 2 failed · 9 probes (2 missing: src/a.ts, src/b.ts) [show]`, and
+  hides its other rows; a failed call stays visible. `show` lists every call under the same summary, one line each
+  with its whole path (`⎿ Read(src/a.ts) exists? ✗`, a run of one call as `×n`), and `hide` folds it again. A Write, an
+  Edit, an Agent or a question always draws as its own row and splits the fold (`breaks`): the summary above it counts
+  the calls before it, and the calls after it fold apart. Paths are never cut. A `file().text()` (a one-line Read, then
+  the Read) counts as one read. A one-line Read that a script uses to check a file draws as
   `Read(src/a.ts) exists? ✓` with no result, paths are relative to the session folder, and the 4th identical call of a
   script (`repeatAt`) is marked `×4` on its own row (an earlier row never changes). `[ask]` goes on a script's first
   row only and quotes the whole script. A script that threw draws one red line. The spinner names the running script.
@@ -52,7 +56,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   hint's value is its length in characters): `tools metrics query agent-context codemode.intervention --group-by kind`.
   Off by default. Settings and defaults: `enabled` false, `side` first (all, none), `probes` line (full), `paths`
   relative (absolute), `fold` auto (always, never), `foldAt` 5, `repeatAt` 4 (0 off), `spinner` true, `hint` once (off),
-  `errors` line (full), `writes` full (line). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
+  `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
 - `idleCompact` (on): compacts an idle session 56 minutes after its last turn, before the 1-hour prompt cache expires.
 - `agentModel`: a subagent's model in front of its description on its rows.
 - `agentRow`: the agents panel under the prompt names each subagent's model and effort beside its type.

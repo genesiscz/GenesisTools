@@ -1023,9 +1023,15 @@ session). The mod knows a script's call by its id, which starts with `repl_`, an
 REPL call its loop sent last (a detached script that runs beside a later one is counted with the later one).
 
 - A script of `foldAt` calls or more (5) draws one summary row with `show`: the description, the calls by tool, the
-  failed calls, the one-line Read probes with the missing names, and the most repeated call. Its other rows draw
-  nothing until `show`; `hide` folds them again. A failed call stays visible. `fold always` folds every script,
-  `never` none.
+  failed calls, the one-line Read probes with the missing paths, and the most repeated call. Its other rows draw
+  nothing. `show` lists every call under the same summary, one line each with its whole path, since Claude Code draws
+  most of them in a group line no row hook sees; `hide` folds them again. A failed call stays visible. `fold always`
+  folds every script, `never` none. Paths are never cut.
+- A Write, an Edit, an Agent or a question always draws as its own row and splits the fold (`breaks shown`): the
+  summary above it counts the calls before it, and the calls after it fold apart under their own summary. `breaks
+  writes` splits only at a Write or an Edit, `none` folds them too (2026-12-07, after a folded summary hid the only
+  Write of a script).
+- `file().text()` sends a one-line Read and then the Read of the file; the mod counts them as one read, not a probe.
 - A Read of 1 or 2 lines is a probe: it draws as `Read(src/a.ts) exists? ✓` (`✗` when it failed) with no result
   (`probes full` draws it as Claude Code does). Paths in a script's rows are relative to the session folder
   (`paths absolute`).

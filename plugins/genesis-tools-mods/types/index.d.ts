@@ -175,6 +175,26 @@ export interface ScriptCall {
     probe: boolean;
     failed: boolean;
     done: boolean;
+    /** The part of the script it belongs to; a call that breaks the fold ends its part. Missing before 2026-12-07: 0. */
+    segment?: number;
+    /** What it did, whole: the command, the path, the pattern. */
+    label?: string;
+    /** The file it read or wrote, whole. */
+    path?: string;
+    /** It always draws as a row of its own and ends a part of the fold (`mods.codemode.breaks`). */
+    breaks?: boolean;
+}
+
+/** The counts of one part of a script: the calls between two calls that break the fold, those calls not counted. */
+export interface ScriptPart {
+    total: number;
+    failed: number;
+    probes: number;
+    missing: number;
+    /** Paths of failed probes, the first three. */
+    missingNames: string[];
+    byTool: Record<string, number>;
+    topRepeat?: { label: string; count: number };
 }
 
 /** What the mod knows of one code-mode script: the script the loop sent last, and the calls made since. */
@@ -189,13 +209,17 @@ export interface ScriptFacts {
     failed: number;
     probes: number;
     missing: number;
-    /** File names of failed probes, the first three. */
+    /** Paths of failed probes, the first three. */
     missingNames: string[];
     byTool: Record<string, number>;
     /** The calls in start order, the first 400. */
     calls: ScriptCall[];
     /** The call repeated most, with its count, once it ran twice. */
     topRepeat?: { label: string; count: number };
+    /** How many calls broke the fold so far: the part the next call belongs to. */
+    breaks?: number;
+    /** The counts of each part, in order. Missing before 2026-12-07: the whole script is one part. */
+    segments?: ScriptPart[];
 }
 
 /** The script ids whose folded rows the person opened with `show`; the newest 200. */

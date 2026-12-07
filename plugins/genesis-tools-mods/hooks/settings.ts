@@ -55,7 +55,8 @@ export interface ModsSettings {
      * draws, `paths` relative or absolute, `fold` and `foldAt` when a script folds to one summary row, `repeatAt`
      * the n-th identical call that gets `×n` (0 off), `spinner` the script on the spinner line, `hint` one note to
      * a loop whose probes keep missing, `errors` a thrown script as one red line, `writes` a script's Write as one
-     * line (`mods.diff.scriptWrites` until 2026-12-07; works with `enabled` off).
+     * line (`mods.diff.scriptWrites` until 2026-12-07; works with `enabled` off), `breaks` which calls always draw
+     * as a row and split the fold in two (`shown`: writes, edits, agents and questions; `writes`; `none`).
      */
     codemode: {
         enabled: boolean;
@@ -69,6 +70,7 @@ export interface ModsSettings {
         hint: "once" | "off";
         errors: "line" | "full";
         writes: "full" | "line";
+        breaks: "shown" | "writes" | "none";
     };
     cacheBand: { enabled: boolean; warnMinutes: number; cautionMinutes: number; others: boolean };
     tmpUsage: { enabled: boolean; minutes: number };
@@ -263,6 +265,7 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             errors: pick(code.errors, ["line", "full"], d.codemode.errors),
             // `mods.diff.scriptWrites` until 2026-12-07, as the CLI reads it (`mergeMods`).
             writes: pick(code.writes ?? diff.scriptWrites, ["full", "line"], d.codemode.writes),
+            breaks: pick(code.breaks, ["shown", "writes", "none"], d.codemode.breaks),
         },
         cacheBand: {
             enabled: bool(cache.enabled, d.cacheBand.enabled),

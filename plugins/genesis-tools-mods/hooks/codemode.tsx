@@ -11,7 +11,8 @@
 // What it draws, each a setting (`ModsSettings.codemode`): one line per row (`side`, `paths`, `probes`), a script of
 // `foldAt` or more calls folded to one summary row with `show` (`fold`), `×n` on the n-th identical call
 // (`repeatAt`, never on an earlier row) and a band chip for it, the script on the spinner line, and a script that
-// threw as one red line (`errors`). It also hands a loop one note when its one-line Read probes keep missing
+// threw as one red line (`errors`). A Write, an Edit, an Agent or a question always draws as its own row and splits
+// the fold in two (`breaks`): the summary above it counts the calls before it, and `show` lists them. It also hands a loop one note when its one-line Read probes keep missing
 // (`hint`). Each of these is a `tools metrics` event (`agent-context / codemode.intervention`), written in
 // batches off the tool call's path.
 import type {
@@ -24,7 +25,7 @@ import type {
     TurnStepResult,
 } from "claude-code";
 import { atom, read, update } from "claude-code";
-import type { OpenScripts, ScriptCall, ScriptFacts } from "../types";
+import type { OpenScripts, ScriptCall, ScriptFacts, ScriptPart } from "../types";
 import { askOnRow } from "./ask-row";
 import { grouped, shownPath } from "./line-fold";
 import { CODEMODE_DEFINITION, METRICS_SPOOL_VERSION, type SpoolEvent, spoolEvents } from "./metrics";
@@ -96,6 +97,7 @@ export function forgetScripts(): void {
     probes.clear();
     writes.clear();
     leads.clear();
+    callPart.clear();
 }
 
 /** A loop sent a script (`turn.step`); its calls from now on belong to it. */
@@ -182,8 +184,57 @@ export function callLabel(tool: string, args: Record<string, unknown>): string {
         (value): value is string => typeof value === "string" && value.trim() !== ""
     );
     const text = (main ?? JSON.stringify(args)).replace(/\s+/g, " ").trim();
+    const isPath = main !== undefined && (main === args.file_path || main === args.path);
 
-    return text.length > 60 ? `${text.slice(0, 60)}…` : text || tool;
+    // A path is never cut (Martin, 2026-12-07); a long command is.
+    return !isPath && text.length > 160 ? `${text.slice(0, 160)}…` : text || tool;
+}
+
+/** The tools that always draw as a row of their own and split a script's fold (`breaks`). */
+const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+const SHOWN_TOOLS = new Set([...WRITE_TOOLS, "Agent", "AskUserQuestion"]);
+
+/** Whether a call of this tool breaks the fold: it draws as its own row, and the calls after it fold apart. */
+export function breaksFold(tool: string, breaks: CodeSettings["breaks"]): boolean {
+    if (breaks === "none") {
+        return false;
+    }
+
+    return breaks === "writes" ? WRITE_TOOLS.has(tool) : SHOWN_TOOLS.has(tool);
+}
+
+function newPart(): ScriptPart {
+    return { total: 0, failed: 0, probes: 0, missing: 0, missingNames: [], byTool: {} };
+}
+
+/** The counts of a part of a script; a script noted before parts existed is one part. */
+function partOf(facts: ScriptFacts, index: number): ScriptPart {
+    facts.segments ??= [];
+
+    while (facts.segments.length <= index) {
+        facts.segments.push(newPart());
+    }
+
+    return facts.segments[index] as ScriptPart;
+}
+
+/** Takes a call back out of its script's counts. */
+function unnote(facts: ScriptFacts, call: ScriptCall): void {
+    facts.calls = facts.calls.filter((item) => item !== call);
+    facts.total -= 1;
+    facts.byTool[call.tool] = Math.max(0, (facts.byTool[call.tool] ?? 1) - 1);
+    facts.probes -= call.probe ? 1 : 0;
+    callIndex.delete(call.id);
+    callPart.delete(call.id);
+
+    if (call.breaks) {
+        return;
+    }
+
+    const part = partOf(facts, call.segment ?? 0);
+    part.total -= 1;
+    part.byTool[call.tool] = Math.max(0, (part.byTool[call.tool] ?? 1) - 1);
+    part.probes -= call.probe ? 1 : 0;
 }
 
 /** A Read of 1 or 2 lines: the way a script checks that a file exists. */
@@ -248,6 +299,27 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
     const args = argsOf(e);
     const facts = scripts.get(script.id) ?? newFacts(script.id, loop, script.description);
     facts.description ||= script.description;
+    const path = typeof args.file_path === "string" ? args.file_path : undefined;
+    const probe = isProbe(e.tool, args);
+    const segment = facts.breaks ?? 0;
+    const previous = facts.calls.at(-1);
+
+    // `file().text()` sends a one-line Read and the Read of the file: the model asked for one read, so it counts once.
+    if (
+        e.tool === "Read" &&
+        previous?.tool === "Read" &&
+        previous.path === path &&
+        previous.probe !== probe &&
+        (previous.segment ?? 0) === segment
+    ) {
+        if (probe) {
+            return undefined;
+        }
+
+        unnote(facts, previous);
+    }
+
+    const breaks = breaksFold(e.tool, ctx.settings.codemode.breaks);
     const counts = seen.get(script.id) ?? new Map<string, { count: number; label: string }>();
     seen.set(script.id, counts);
     const key = `${e.tool} ${JSON.stringify(args)}`;
@@ -259,9 +331,13 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
         id,
         tool: e.tool,
         nth: held.count,
-        probe: isProbe(e.tool, args),
+        probe,
         failed: false,
         done: false,
+        segment,
+        label,
+        breaks,
+        ...(path ? { path } : {}),
     };
 
     facts.total += 1;
@@ -279,6 +355,20 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
         facts.topRepeat = { label: held.label, count: held.count };
     }
 
+    const part = breaks ? undefined : partOf(facts, segment);
+
+    if (breaks) {
+        facts.breaks = segment + 1;
+    } else if (part) {
+        part.total += 1;
+        part.byTool[e.tool] = (part.byTool[e.tool] ?? 0) + 1;
+        part.probes += probe ? 1 : 0;
+
+        if (held.count >= 2 && held.count > (part.topRepeat?.count ?? 0)) {
+            part.topRepeat = { label: held.label, count: held.count };
+        }
+    }
+
     const code = ctx.settings.codemode;
     const events: SpoolEvent[] = [];
 
@@ -286,13 +376,14 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
         events.push(eventOf(loop, { kind: "repeat", tool: e.tool, detail: label, value: held.count }));
     }
 
-    if (code.fold === "auto" && facts.total === code.foldAt) {
+    if (code.fold === "auto" && part?.total === code.foldAt) {
         events.push(eventOf(loop, { kind: "fold", tool: null, detail: null, value: facts.total }));
     }
 
     remember(facts);
     callIndex.set(id, script.id);
-    persist(ctx, facts, { call: id });
+    callPart.set(id, segment);
+    persist(ctx, facts, { call: id, segment });
     track(spool(ctx.host, events));
 
     return call;
@@ -310,9 +401,14 @@ export function noteScriptCallEnd(ctx: NoteContext, e: ToolCallInput, call: Scri
 
     const loop = facts.loop;
     const events: SpoolEvent[] = [];
+    const part = call.breaks ? undefined : partOf(facts, call.segment ?? 0);
 
     if (failed) {
         facts.failed += 1;
+
+        if (part) {
+            part.failed += 1;
+        }
     }
 
     if (call.probe) {
@@ -332,9 +428,14 @@ export function noteScriptCallEnd(ctx: NoteContext, e: ToolCallInput, call: Scri
         if (failed) {
             facts.missing += 1;
             const name = baseName(args.file_path);
+            const whole = typeof args.file_path === "string" ? args.file_path : "";
 
-            if (facts.missingNames.length < 3 && name && !facts.missingNames.includes(name)) {
-                facts.missingNames.push(name);
+            for (const held of part ? [facts, part] : [facts]) {
+                held.missing += held === part ? 1 : 0;
+
+                if (held.missingNames.length < 3 && whole && !held.missingNames.includes(whole)) {
+                    held.missingNames.push(whole);
+                }
             }
 
             state.missing += 1;
@@ -469,11 +570,15 @@ function newFacts(id: string, loop: string, description: string): ScriptFacts {
         missingNames: [],
         byTool: {},
         calls: [],
+        breaks: 0,
+        segments: [],
     };
 }
 
 /** Which script each call belongs to, for the rows and the spinner without a scan. */
 const callIndex = new Map<string, string>();
+/** The part of its script each call belongs to. */
+const callPart = new Map<string, number>();
 
 function remember(facts: ScriptFacts): void {
     if (!scripts.has(facts.id)) {
@@ -496,11 +601,12 @@ function remember(facts: ScriptFacts): void {
  * Mirrors a script's facts into session state, which redraws its rows and survives a reload of the mod. One write
  * runs at a time per script; changes while it runs are written once after it.
  */
-function persist(ctx: NoteContext, facts: ScriptFacts, change: { call?: string }): void {
+function persist(ctx: NoteContext, facts: ScriptFacts, change: { call?: string; segment?: number }): void {
     const { setCall, setScript } = ctx;
 
     if (change.call && setCall) {
-        void setCall(change.call, facts.id).catch((error: unknown) =>
+        // `<script id>#<part>`: a row drawn after a reload of the mod still finds its part.
+        void setCall(change.call, `${facts.id}#${change.segment ?? 0}`).catch((error: unknown) =>
             logMod(ctx.host, "codemode", { event: "state-failed", error: String(error) })
         );
     }
@@ -579,12 +685,16 @@ function toolsText(byTool: Record<string, number>): string {
         .join(", ");
 }
 
-/** The summary of a folded script: what it called, what failed, its top repeat. */
-export function summaryText(facts: ScriptFacts, repeatAt: number): string {
+/** The summary of a folded part of a script: what it called, what failed, its top repeat. Paths are whole. */
+export function summaryText(
+    facts: ScriptPart,
+    repeatAt: number,
+    showPath: (path: string) => string = (path) => path
+): string {
     const parts = [`${grouped(facts.total)} ${facts.total === 1 ? "call" : "calls"}: ${toolsText(facts.byTool)}`];
 
     if (facts.probes > 0) {
-        const names = facts.missingNames.length > 0 ? `: ${facts.missingNames.join(", ")}` : "";
+        const names = facts.missingNames.length > 0 ? `: ${facts.missingNames.map(showPath).join(", ")}` : "";
         parts.push(`${facts.probes} probes${facts.missing > 0 ? ` (${facts.missing} missing${names})` : ""}`);
     }
 
@@ -612,8 +722,17 @@ export interface RowProps {
 /** How a row of a script draws: hidden, the summary, or the engine's row (one line) with its marks. */
 export type RowPlan =
     | { kind: "hidden" }
-    | { kind: "summary"; facts: ScriptFacts; open: boolean }
-    | { kind: "row"; facts: ScriptFacts; call: ScriptCall | undefined; first: boolean; open: boolean; folded: boolean };
+    | { kind: "summary"; facts: ScriptFacts; part: ScriptPart; segment: number; open: boolean }
+    | {
+          kind: "row";
+          facts: ScriptFacts;
+          part: ScriptPart;
+          segment: number;
+          call: ScriptCall | undefined;
+          first: boolean;
+          open: boolean;
+          folded: boolean;
+      };
 
 /** The script's lead row by id, the first row a drawn row claimed; for tests and a reload. */
 const leads = new Map<string, string>();
@@ -628,11 +747,14 @@ const leads = new Map<string, string>();
 async function leadRow(
     $: EngineInterface,
     facts: ScriptFacts,
+    segment: number,
     props: RowProps,
     claim: boolean
 ): Promise<string | undefined> {
-    const held = (await read($, leadRows))[facts.id];
-    const current = leads.get(facts.id) ?? held;
+    // Each part of a script has its own lead: `<script id>#<part>`.
+    const key = `${facts.id}#${segment}`;
+    const held = (await read($, leadRows))[key];
+    const current = leads.get(key) ?? held;
 
     if (!claim || props.isExpanded) {
         return current;
@@ -648,11 +770,9 @@ async function leadRow(
         return current;
     }
 
-    leads.set(facts.id, props.tool_use_id);
+    leads.set(key, props.tool_use_id);
     await update($, leadRows, (all) =>
-        Object.fromEntries(
-            [...Object.entries(all).filter(([id]) => id !== facts.id), [facts.id, props.tool_use_id]].slice(-200)
-        )
+        Object.fromEntries([...Object.entries(all).filter(([id]) => id !== key), [key, props.tool_use_id]].slice(-200))
     ).catch(() => undefined);
 
     // A row that held the lead must draw again, hidden. A write from inside a draw does not redraw the rows that
@@ -676,7 +796,8 @@ export async function planRow(
     const link = await $.state
         .get({ plugin: "genesis-tools-mods", key: "codeCall", id: props.tool_use_id })
         .catch(() => undefined);
-    const scriptId = callIndex.get(props.tool_use_id) ?? (typeof link?.value === "string" ? link.value : undefined);
+    const [linkedScript, linkedPart] = typeof link?.value === "string" ? link.value.split("#") : [];
+    const scriptId = callIndex.get(props.tool_use_id) ?? linkedScript;
 
     if (!scriptId) {
         return undefined;
@@ -692,22 +813,28 @@ export async function planRow(
     }
 
     const call = facts.calls.find((item) => item.id === props.tool_use_id);
-    const lead = await leadRow($, facts, props, options.claim === true);
+    const segment = call?.segment ?? callPart.get(props.tool_use_id) ?? (linkedPart ? Number(linkedPart) : 0);
+    const part: ScriptPart = facts.segments?.[segment] ?? facts;
+    const lead = await leadRow($, facts, segment, props, options.claim === true);
     const first = lead === props.tool_use_id;
     const open = (await read($, openScripts)).includes(scriptId);
     const folded =
-        !props.isExpanded && (code.fold === "always" || (code.fold === "auto" && facts.total >= code.foldAt));
+        !props.isExpanded &&
+        part.total > 0 &&
+        (code.fold === "always" || (code.fold === "auto" && part.total >= code.foldAt));
+    const row = { kind: "row", facts, part, segment, call, first, open, folded } as const;
 
-    if (folded && !open) {
-        if (first) {
-            return { kind: "summary", facts, open };
-        }
-
-        // A failed call stays visible under the summary.
-        return call?.failed || props.isErrored ? { kind: "row", facts, call, first, open, folded } : { kind: "hidden" };
+    // A call that breaks the fold (a Write) always draws; as its part's first row it carries the summary above it.
+    if (!folded || call?.breaks) {
+        return row;
     }
 
-    return { kind: "row", facts, call, first, open, folded };
+    if (first) {
+        return { kind: "summary", facts, part, segment, open };
+    }
+
+    // A failed call stays visible under the summary; `show` lists the others in the summary.
+    return call?.failed || props.isErrored ? row : { kind: "hidden" };
 }
 
 /** Opens or folds a script's rows (`show` / `hide`). */
@@ -803,23 +930,38 @@ export async function drawScriptRow(
             ? drawn
             : askOnRow(host, ui, drawn, { id: props.tool_use_id, isRunning: props.isRunning, calls: quote, time });
 
-    if (plan.kind === "summary") {
-        const name = facts.description ? `${cut(facts.description, 50)} · ` : "";
-        const line = (
-            <Box key={`${facts.id}:summary`} flexDirection="row">
-                <Text color={facts.failed > 0 ? "red" : "green"}>{"⏺ "}</Text>
-                <Text bold>{"script "}</Text>
-                <Text>{`${name + summaryText(facts, code.repeatAt)} `}</Text>
-                <Button key={`${facts.id}:show`} dimColor onPress={() => void setScriptOpen($, facts.id, true)}>
-                    show
-                </Button>
+    const cwd = code.paths === "relative" ? await $.session.cwd().catch(() => undefined) : undefined;
+    const showPath = (path: string) => (code.paths === "relative" ? shownPath(path, cwd) : path);
+    const name = facts.description ? `${cut(facts.description, 80)} · ` : "";
+    // One look for the summary, folded or open: only the button changes (Martin, 2026-12-07).
+    const head = (open: boolean) => (
+        <Box key={`${facts.id}:${plan.segment}:head`} flexDirection="row">
+            <Text color={plan.part.failed > 0 ? "red" : "green"}>{"⏺ "}</Text>
+            <Text bold>{"script "}</Text>
+            <Text>{`${name + summaryText(plan.part, code.repeatAt, showPath)} `}</Text>
+            <Button
+                key={`${facts.id}:${open ? "hide" : "show"}`}
+                dimColor
+                onPress={() => void setScriptOpen($, facts.id, !open)}
+            >
+                {open ? "hide" : "show"}
+            </Button>
+        </Box>
+    );
+    const block = (open: boolean) =>
+        open ? (
+            <Box key={`${facts.id}:${plan.segment}:open`} flexDirection="column">
+                {head(true)}
+                {callLines(ui, plan.facts, plan.segment, plan.part, showPath)}
             </Box>
+        ) : (
+            head(false)
         );
 
-        return side(line, true);
+    if (plan.kind === "summary") {
+        return side(block(plan.open), true);
     }
 
-    const cwd = code.paths === "relative" ? await $.session.cwd().catch(() => undefined) : undefined;
     const drawn = await args.engine(shownInput(props.input, props.tool, { cwd, code }));
     const marks = rowMarks(ui, plan, props, code);
     const row =
@@ -834,25 +976,99 @@ export async function drawScriptRow(
             </Box>
         );
 
-    if (plan.first && plan.folded && plan.open) {
+    // A Write that comes first in its part: the summary of the calls before it, then the Write as Claude Code draws it.
+    if (plan.first && plan.folded) {
         const sided = await side(row, true);
 
         return (
-            <Box key={`${facts.id}:open`} flexDirection="column">
-                <Box flexDirection="row">
-                    <Text
-                        dimColor
-                    >{`script ${facts.description ? `${cut(facts.description, 50)} · ` : ""}${summaryText(facts, code.repeatAt)} `}</Text>
-                    <Button key={`${facts.id}:hide`} dimColor onPress={() => void setScriptOpen($, facts.id, false)}>
-                        hide
-                    </Button>
-                </Box>
+            <Box key={`${facts.id}:${plan.segment}:above`} flexDirection="column">
+                {block(plan.open)}
                 {sided}
             </Box>
         );
     }
 
     return side(row, plan.first);
+}
+
+/**
+ * The calls of an open part, one line each in start order, with whole paths: Claude Code draws most of them in a
+ * group line no row hook sees, so `show` lists them here. A run of the same call is one line with `×n`.
+ */
+function callLines(
+    ui: ElementTable,
+    facts: ScriptFacts,
+    segment: number,
+    part: ScriptPart,
+    showPath: (path: string) => string
+): RenderElement[] {
+    const { Box, Text } = ui;
+    const calls = facts.calls.filter((item) => (item.segment ?? 0) === segment && !item.breaks);
+    const lines: RenderElement[] = [];
+    let at = 0;
+
+    while (at < calls.length) {
+        const call = calls[at] as ScriptCall;
+        let end = at + 1;
+
+        while (end < calls.length && sameLine(calls[end] as ScriptCall, call)) {
+            end += 1;
+        }
+
+        const count = end - at;
+        const what = call.path ? showPath(call.path) : (call.label ?? "");
+        const parts: RenderElement[] = [
+            <Text key="tree" dimColor>
+                {"  ⎿ "}
+            </Text>,
+            <Text key="call">{`${call.tool}(${what})`}</Text>,
+        ];
+
+        if (call.probe && call.done) {
+            parts.push(
+                <Text key="probe" color={call.failed ? "red" : "green"}>
+                    {call.failed ? " exists? ✗" : " exists? ✓"}
+                </Text>
+            );
+        } else if (call.failed) {
+            parts.push(
+                <Text key="failed" color="red">
+                    {" failed"}
+                </Text>
+            );
+        }
+
+        if (count > 1) {
+            parts.push(
+                <Text key="count" color="yellow">
+                    {` ×${count}`}
+                </Text>
+            );
+        }
+
+        lines.push(
+            <Box key={`${call.id}:line`} flexDirection="row">
+                {parts}
+            </Box>
+        );
+        at = end;
+    }
+
+    const more = part.total - calls.length;
+
+    if (more > 0) {
+        lines.push(
+            <Text key={`${facts.id}:${segment}:more`} dimColor>
+                {`  … ${grouped(more)} more ${more === 1 ? "call" : "calls"} (the mod keeps the first ${MAX_CALLS})`}
+            </Text>
+        );
+    }
+
+    return lines;
+}
+
+function sameLine(a: ScriptCall, b: ScriptCall): boolean {
+    return a.tool === b.tool && a.label === b.label && a.failed === b.failed && a.probe === b.probe;
 }
 
 function sentScript(id: string): { description: string; code: string } | undefined {

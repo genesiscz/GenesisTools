@@ -151,7 +151,7 @@ test("a script's calls join the script the loop sent last, with counts, probes, 
         failed: 3,
         probes: 3,
         missing: 3,
-        missingNames: ["env.tsx", "cli.tsx"],
+        missingNames: ["/work/app/src/env.tsx", "/work/app/src/cli.tsx"],
         byTool: { Read: 3, Bash: 4 },
         topRepeat: { label: "date +%H:%M", count: 4 },
     });
@@ -260,7 +260,7 @@ async function textOf(ui: Awaited<ReturnType<typeof mountRow>>): Promise<string>
     return (await ui.findAll({ type: "Text" })).map((text) => text.text ?? "").join("");
 }
 
-test("a folded script draws one summary row; show opens its rows, one line each, with exists? and ×n", async ($, on) => {
+test("a folded script draws one summary row; show lists its calls under the same summary", async ($, on) => {
     engine(on, CODE_ON, []);
     const session = mock.session(on);
     sendScript(on, "Read env");
@@ -280,7 +280,8 @@ test("a folded script draws one summary row; show opens its rows, one line each,
     );
     const summary = await textOf(first);
     expect(summary).toContain("script Read env · 7 calls: Bash 4, Read 3");
-    expect(summary).toContain("3 probes (3 missing: env.tsx, cli.tsx)");
+    expect(summary).toContain("3 probes (3 missing: src/env.tsx, src/cli.tsx)");
+    expect(summary).toContain("⏺ script Read env");
     expect(summary).toContain("date +%H:%M ×4");
     expect(await first.find({ key: "toolu_s1:show" })).toBeDefined();
 
@@ -295,16 +296,17 @@ test("a folded script draws one summary row; show opens its rows, one line each,
     );
     expect(await textOf(failed)).toBe('Read({"file_path":"src/cli.tsx"}) exists? ✗');
 
+    // Open, the summary keeps its look and lists every call, whole paths, a run of one call as ×n; Claude Code draws
+    // most of them in a group line no row hook sees.
     await first.press({ key: "toolu_s1:show" });
     const head = await textOf(first);
     expect(await first.find({ key: "toolu_s1:hide" })).toBeDefined();
-    expect(head).toContain("script Read env · 7 calls");
-    expect(head).toContain('Read({"file_path":"src/env.tsx"}) exists? ✗');
-    expect(await textOf(await mountRow($, "repl_7", "Bash", { command: "date +%H:%M" }))).toBe(
-        'Bash({"command":"date +%H:%M"}) ×4'
-    );
+    expect(head).toContain("⏺ script Read env · 7 calls");
+    expect(head).toContain("⎿ Read(src/env.tsx) exists? ✗");
+    expect(head).toContain("⎿ Read(src/cli.tsx) exists? ✗");
+    expect(head).toContain("⎿ Bash(date +%H:%M) ×4");
     const sixth = await mountRow($, "repl_6", "Bash", { command: "date +%H:%M" });
-    expect(await textOf(sixth)).toBe('Bash({"command":"date +%H:%M"})');
+    expect(await textOf(sixth)).toBe("");
 
     // The result of a probe draws nothing (its row says exists?); another call's result is the engine's.
     const mountResult = (id: string, tool: string) =>
@@ -316,7 +318,6 @@ test("a folded script draws one summary row; show opens its rows, one line each,
             requestId: id,
         });
     expect(await (await mountResult("repl_1", "Read")).find({ text: "engine result" })).toBeUndefined();
-    expect(await (await mountResult("repl_7", "Bash")).find({ text: "engine result" })).toBeDefined();
 
     // Hidden again, a call's row and its result draw nothing.
     await first.press({ key: "toolu_s1:hide" });
@@ -354,6 +355,68 @@ test("the summary goes on the earliest row Claude Code draws on its own, not on 
     );
     expect(await textOf(expanded)).toContain('Read({"file_path":"src/env.tsx"}) exists? ✓');
     expect(await textOf(fourth)).toContain("script Read env · 7 calls");
+});
+
+test("a Write always draws and splits the fold: the summary above it counts the calls before it", async ($, on) => {
+    engine(on, CODE_ON, []);
+    mock.clock(on);
+    sendScript(on, "Write two files");
+    on("tool.call", async () => ({ result: { stdout: "ok", stderr: "", interrupted: false, isImage: false } }));
+
+    for await (const _chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-test-model", messageCount: 1 })) {
+        // The stage notes the REPL call as the stream passes.
+    }
+
+    const longPath = "/elsewhere/a/folder/with/a/long/name/that/goes/on/and/on/notes.md";
+    const calls = [
+        ...[1, 2, 3, 4, 5].map((n) => ({ tool: "Read", tool_use_id: `repl_r${n}`, file_path: longPath })),
+        { tool: "Write", tool_use_id: "repl_w1", file_path: "/work/app/out.md", content: "x" },
+        ...[1, 2, 3, 4, 5].map((n) => ({ tool: "Bash", tool_use_id: `repl_b${n}`, command: `echo ${n}` })),
+        { tool: "Write", tool_use_id: "repl_w2", file_path: "/work/app/out2.md", content: "y" },
+    ];
+
+    for (const e of calls) {
+        await $.tool.call(e as unknown as Parameters<Engine["tool"]["call"]>[0]);
+    }
+
+    // The Reads sit in a group line, so the first Write is the first row of its part: the summary, then the Write.
+    const write1 = await mountRow($, "repl_w1", "Write", { file_path: "/work/app/out.md", content: "x" });
+    const text1 = await textOf(write1);
+    expect(text1).toContain("⏺ script Write two files · 5 calls: Read 5");
+    // The repeated Read keeps its whole path.
+    expect(text1).toContain(`${longPath} ×5`);
+    expect(text1).toContain('Write({"file_path":"out.md","content":"x"})');
+
+    // The second part has its own summary on its first row; the Write after it draws plain.
+    const bash = await mountRow($, "repl_b1", "Bash", { command: "echo 1" });
+    expect(await textOf(bash)).toContain("5 calls: Bash 5");
+    expect(await textOf(await mountRow($, "repl_b2", "Bash", { command: "echo 2" }))).toBe("");
+    const write2 = await mountRow($, "repl_w2", "Write", { file_path: "/work/app/out2.md", content: "y" });
+    expect(await textOf(write2)).toBe('Write({"file_path":"out2.md","content":"y"})');
+
+    // show lists the Reads under the summary above the first Write, whole paths.
+    await write1.press({ key: "toolu_s1:show" });
+    const open = await textOf(write1);
+    expect(open).toContain(`⎿ Read(${longPath}) ×5`);
+    expect(open).toContain('Write({"file_path":"out.md","content":"x"})');
+});
+
+test("file().text() sends a one-line Read before the Read; the script counts one read", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
+    noteScriptSent("main", "toolu_s1", { description: "read", code: "await file(p).text()" });
+    const probe = call({ tool: "Read", tool_use_id: "repl_p", file_path: "/work/app/a.ts", limit: 1 });
+    const noted = noteScriptCall(ctx, probe);
+
+    if (noted) {
+        noteScriptCallEnd(ctx, probe, noted, false);
+    }
+
+    noteScriptCall(ctx, call({ tool: "Read", tool_use_id: "repl_f", file_path: "/work/app/a.ts" }));
+    await settledScripts();
+
+    expect(scriptFacts("toolu_s1")).toMatchObject({ total: 1, probes: 0, byTool: { Read: 1 } });
+    expect(scriptFacts("toolu_s1")?.calls.map((item) => item.id)).toEqual(["repl_f"]);
 });
 
 test("fold never draws every row; a script that threw is one red line", async ($, on) => {
@@ -407,22 +470,21 @@ test("the texts: summary, hint, error line and the shown input", () => {
         "TypeError: x is not a function"
     );
     expect(hintText(3, [])).toContain("3 one-line Read probes");
+    expect(summaryText({ total: 2, failed: 1, probes: 0, missing: 0, missingNames: [], byTool: { Bash: 2 } }, 4)).toBe(
+        "2 calls: Bash 2 · 1 failed"
+    );
     expect(
         summaryText(
             {
-                id: "s",
-                loop: "main",
-                at: 0,
-                description: "",
-                total: 2,
+                total: 1,
                 failed: 1,
-                probes: 0,
-                missing: 0,
-                missingNames: [],
-                byTool: { Bash: 2 },
-                calls: [],
+                probes: 1,
+                missing: 1,
+                missingNames: ["/work/app/a/very/long/path/file.ts"],
+                byTool: { Read: 1 },
             },
-            4
+            4,
+            (path) => path.replace("/work/app/", "")
         )
-    ).toBe("2 calls: Bash 2 · 1 failed");
+    ).toBe("1 call: Read 1 · 1 probes (1 missing: a/very/long/path/file.ts)");
 });
