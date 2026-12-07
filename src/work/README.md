@@ -96,17 +96,19 @@ has no store of its own: every read and write goes through the method table abov
   you choose, inline edits, quick add and a drag that re-parents or ranks. The board groups by state, type,
   severity or worker, with swimlanes by top-level parent; a drop into another state column runs the store's verb
   (accept, claim, release, finish with its proof and commits, drop with its reason and an undo, reopen), and a move
-  the store refuses shows the store's own words. The timeline draws an item with a start and a due day as a bar and
+  the store refuses shows the store's own words. An item an agent fixed, of a type only the owner closes, shows in
+  a Fixed column; a drop into Done confirms it and keeps the agent's proof. The timeline draws an item with a start and a due day as a bar and
   one with only a due day as a marker; a drag writes the days and can be undone from its note.
 - **Filters**: the filter is the address (state, type, severity, tag, worker, for, parent, text, closed, due range),
   so a filtered address opened in another tab shows the same rows. Named views are kept in the browser. The epics of
   the open project are a tree in the sidebar; a pick scopes the workspace to that epic.
-- **Selection**: the bar at the foot accepts, claims, tags and drops the selected items. `.` or Cmd K opens the
+- **Selection**: the bar at the foot accepts, claims, confirms, tags and drops the selected items. `.` or Cmd K opens the
   command menu, `?` lists the keys.
 - **Item detail** (a side panel, a dialog or a page of its own, by setting): the path, the state with the verbs it
   allows, every property with an edit in place, the text and the acceptance, the children, the references, the
   commits, the outside copies and one timeline of comments, work log and changes.
-- **Triage** (`/p/<project>/triage`): the four groups of `tools work triage` with a bulk accept and a bulk drop.
+- **Triage** (`/p/<project>/triage`): the groups of `tools work triage`, first what waits for the owner's confirm,
+  with a bulk accept, a bulk confirm and a bulk drop.
 - **Settings** (`/settings`): theme, component colours, density, the default view, where the detail opens, how many
   tree levels are open, closed items, the board card fields, the grid columns and the note for a change made
   elsewhere. They are kept in the browser.
