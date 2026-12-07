@@ -75,6 +75,21 @@ export interface WatcherSubscription {
 
 export type WatcherCallback = (events: WatcherEvent[]) => void | Promise<void>;
 
+/**
+ * Globs for the SQLite files that carry the POSIX locks of an open connection: the main file and its `-shm` file.
+ * A process that watches the folder of a database it has open must pass them (beside `DEFAULT_IGNORE_PATTERNS`).
+ * On macOS the FSEvents backend opens and closes a path to tell a create from a rename (`pathExists` in its
+ * `FSEventsCallback`), and a close of `x.db` or `x.db-shm` drops every lock this process holds on that file. The
+ * backend checks the ignore list before that call, so an ignored path is never opened. Watch the `-wal` file
+ * instead: every write in WAL mode appends to it, and it carries no lock.
+ */
+export const SQLITE_LOCK_FILE_IGNORE_GLOBS: readonly string[] = [
+    "**/*.db",
+    "**/*.db-shm",
+    "**/*.sqlite",
+    "**/*.sqlite-shm",
+];
+
 export const DEFAULT_IGNORE_PATTERNS: string[] = [
     "node_modules",
     ".git",
