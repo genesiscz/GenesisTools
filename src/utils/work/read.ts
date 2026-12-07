@@ -386,11 +386,15 @@ export function itemIds(values: string[]): ItemId[] {
     return values.map(asItemId);
 }
 
-/** What the widget counts per project (P8 decision 2): items to triage, items reopened, outside changes held. */
+/**
+ * What the widget counts per project (P8 decision 2): items to triage, items reopened, items an agent fixed that wait for
+ * the owner's confirm (P18), outside changes held.
+ */
 export interface ProjectCounts {
     project: string;
     spotted: number;
     reopened: number;
+    fixed: number;
     held: number;
 }
 
@@ -401,7 +405,7 @@ export function projectCounts(db: Database): ProjectCounts[] {
         let counts = byProject.get(project);
 
         if (counts === undefined) {
-            counts = { project, spotted: 0, reopened: 0, held: 0 };
+            counts = { project, spotted: 0, reopened: 0, fixed: 0, held: 0 };
             byProject.set(project, counts);
         }
 
@@ -409,11 +413,11 @@ export function projectCounts(db: Database): ProjectCounts[] {
     };
 
     for (const r of db
-        .query<{ project: string; spotted: number; reopened: number }, []>(
-            "SELECT project, SUM(state = 'spotted') AS spotted, SUM(state = 'reopened') AS reopened FROM items WHERE state IN ('spotted', 'reopened') GROUP BY project"
+        .query<{ project: string; spotted: number; reopened: number; fixed: number }, []>(
+            "SELECT project, SUM(state = 'spotted') AS spotted, SUM(state = 'reopened') AS reopened, SUM(state = 'fixed') AS fixed FROM items WHERE state IN ('spotted', 'reopened', 'fixed') GROUP BY project"
         )
         .all()) {
-        Object.assign(row(r.project), { spotted: r.spotted, reopened: r.reopened });
+        Object.assign(row(r.project), { spotted: r.spotted, reopened: r.reopened, fixed: r.fixed });
     }
 
     for (const r of db

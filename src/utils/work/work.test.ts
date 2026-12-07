@@ -8,7 +8,7 @@ import { asItemId } from "./model/item";
 import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
-import { listItems, showItem, triage, workerOf } from "./read";
+import { listItems, projectCounts, showItem, triage, workerOf } from "./read";
 import { reopen } from "./reopen";
 import { type WorkContext, write } from "./service";
 import { applyChange } from "./store/apply";
@@ -620,5 +620,15 @@ describe("fixed, waits for the owner (P18)", () => {
         expect(selectItem(db, plain)?.tags).toEqual(["ui"]);
         expect(selectItem(db, waiting)?.tags).toEqual(["ui", "awaits-owner"]);
         expect(selectItem(db, confirmed)?.state).toBe("done");
+    });
+
+    test("the widget counts carry the items that wait for the owner, and a confirm takes them off", async () => {
+        const agent = ctx("finder");
+        const waiting = await fixedIdea(agent, "waiting");
+        await spotted(agent, "still spotted");
+        expect(projectCounts(db)).toEqual([{ project: "Proj", spotted: 1, reopened: 0, fixed: 1, held: 0 }]);
+
+        await write(owner(), { verb: "confirm", refs: [waiting] });
+        expect(projectCounts(db)).toEqual([{ project: "Proj", spotted: 1, reopened: 0, fixed: 0, held: 0 }]);
     });
 });

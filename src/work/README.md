@@ -157,7 +157,8 @@ store adds and removes it with the state, and leaves out a typed copy), shows in
   agent's proof, and the agent stays its worker.
 - The owner rejects it with `tools work reopen <ref> --why "<text>"`: it becomes reopened and the reason goes to the
   agent. Drop and the owner's own finish also leave the state.
-- `tools work list --state fixed` and `tools work list --tag awaits-owner` list them.
+- `tools work list --state fixed` and `tools work list --tag awaits-owner` list them, and the widget counts per
+  project carry `fixed`.
 - The poster may close its own find at once while nobody accepted it (spotted), when the finish names a commit
   (`--commits <sha>`). A project rule for finish turns this off.
 - An agent that spots an idea, a risk or a limit gets the warning `OWNER_CLOSES`: use bug, task or cleanup for work
