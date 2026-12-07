@@ -425,6 +425,9 @@ export interface ModsConfig {
      * - `breaks`: which calls always draw as a row of their own and split the fold in two, so the summary above
      *   such a row counts the calls before it: `shown` a Write, an Edit, an Agent or a question, `writes` only a
      *   Write or an Edit, `none` folds them too.
+     * - `results`: a shown row of a script that did not fail is one line (`line`: the result under it, such as
+     *   "Read 1 line", draws nothing), or the row and its result as Claude Code draws them (`full`). A Write's or an
+     *   Edit's diff and a failed call's error always draw.
      */
     codemode: {
         enabled: boolean;
@@ -439,6 +442,7 @@ export interface ModsConfig {
         errors: "line" | "full";
         writes: "full" | "line";
         breaks: "shown" | "writes" | "none";
+        results: "line" | "full";
     };
     /**
      * The prompt cache countdown in the band: yellow under `cautionMinutes`, red under `warnMinutes`; `others` adds

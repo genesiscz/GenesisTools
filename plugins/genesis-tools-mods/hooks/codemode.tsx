@@ -124,6 +124,42 @@ export function runOutput(callId: string, output: unknown): unknown {
 }
 
 /** Whether every call of a group line is a call of a code-mode script the mod knows: such a group unfolds to rows. */
+/**
+ * The calls of a group line the mod unfolded itself (`isScriptGroup`). Claude Code passes the group's `isExpanded` on
+ * to each row and result, so without this the rows read the mod's unfold as the person's ctrl+o and stop folding.
+ */
+const unfoldedByMod = new Set<string>();
+
+/** Notes a group line's calls: unfolded by the mod (`true`) or by Claude Code itself (`false`, ctrl+o). */
+export function noteUnfolded(ids: ReadonlyArray<string | undefined>, byMod: boolean): void {
+    for (const id of ids) {
+        if (!id) {
+            continue;
+        }
+
+        if (byMod) {
+            unfoldedByMod.add(id);
+        } else {
+            unfoldedByMod.delete(id);
+        }
+    }
+
+    while (unfoldedByMod.size > MAX_CALLS * 4) {
+        const oldest = unfoldedByMod.values().next().value;
+
+        if (oldest === undefined) {
+            break;
+        }
+
+        unfoldedByMod.delete(oldest);
+    }
+}
+
+/** True when the person opened the row (ctrl+o, `--verbose`), not when the mod unfolded its group line. */
+export function openedByPerson(props: { tool_use_id: string; isExpanded?: boolean }): boolean {
+    return props.isExpanded === true && !unfoldedByMod.has(props.tool_use_id);
+}
+
 export function isScriptGroup(calls: ReadonlyArray<{ tool_use_id?: string }>): boolean {
     return calls.length > 0 && calls.every((item) => item.tool_use_id !== undefined && callIndex.has(item.tool_use_id));
 }
@@ -817,7 +853,7 @@ async function leadRow(
     const held = (await read($, leadRows))[key];
     const current = leads.get(key) ?? held;
 
-    if (!claim || props.isExpanded) {
+    if (!claim || openedByPerson(props)) {
         return current;
     }
 
@@ -876,7 +912,7 @@ export async function planRow(
     const call = facts.calls.find((item) => item.id === props.tool_use_id);
 
     // An edit that joined a run draws nothing: the run's first row draws the whole run.
-    if (call?.runOf && !call.failed && !props.isErrored && !props.isExpanded) {
+    if (call?.runOf && !call.failed && !props.isErrored && !openedByPerson(props)) {
         return { kind: "hidden" };
     }
 
@@ -886,7 +922,7 @@ export async function planRow(
     const first = lead === props.tool_use_id;
     const open = (await read($, openScripts)).includes(scriptId);
     const folded =
-        !props.isExpanded &&
+        !openedByPerson(props) &&
         part.total > 0 &&
         (code.fold === "always" || (code.fold === "auto" && part.total >= code.foldAt));
     const row = { kind: "row", facts, part, segment, call, first, open, folded } as const;

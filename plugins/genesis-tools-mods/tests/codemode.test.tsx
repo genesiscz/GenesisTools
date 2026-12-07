@@ -595,3 +595,62 @@ test("the texts: summary, hint, error line and the shown input", () => {
         )
     ).toBe("1 call: Read 1 · 1 probes (1 missing: a/very/long/path/file.ts)");
 });
+
+test("rows of a group line the mod unfolded still fold; a row the person opened does not", async ($, on) => {
+    engine(on, CODE_ON, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolGroup",
+        props: {
+            calls: ["repl_5", "repl_6"].map((id) => ({
+                tool_use_id: id,
+                tool: "Bash",
+                input: { command: "date +%H:%M" },
+                isRunning: false,
+                isErrored: false,
+                isInterrupted: false,
+            })),
+            isActive: false,
+            isExpanded: false,
+        },
+        requestId: "group-unfolded",
+    });
+    const input = { command: "date +%H:%M" };
+    // The first row claims the summary.
+    expect(await textOf(await mountRow($, "repl_4", "Bash", input))).toContain("script Read env");
+
+    // Claude Code hands the group's isExpanded to its rows; the mod's own unfold must not open them.
+    expect(await textOf(await mountRow($, "repl_6", "Bash", input, { isExpanded: true }))).toBe("");
+    // A row whose group the mod did not unfold was opened by the person (ctrl+o) and draws.
+    expect(await textOf(await mountRow($, "repl_7", "Bash", input, { isExpanded: true }))).toContain("Bash(");
+});
+
+function mountBashResult($: Engine, id: string) {
+    return $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolResult",
+        props: { tool_use_id: id, tool: "Bash", output: { stdout: "12:00" }, isErrored: false, isExpanded: false },
+        requestId: `result-${id}`,
+    });
+}
+
+test("a shown row of a call that did not fail is one line: its result draws nothing", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never" } }, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    expect(await textOf(await mountBashResult($, "repl_4"))).toBe("");
+});
+
+test("results full draws a shown row's result under it", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never", results: "full" } }, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    expect(await textOf(await mountBashResult($, "repl_4"))).toBe("engine result");
+});

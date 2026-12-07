@@ -26,6 +26,8 @@ import {
     noteContext,
     noteScriptCall,
     noteScriptCallEnd,
+    noteUnfolded,
+    openedByPerson,
     planRow,
     repeatChip,
     runOutput,
@@ -1457,12 +1459,14 @@ export const register: Register = (on) => {
 
                 // `mods.codemode`: a group line of a script's calls ("Read 1 file") unfolds into the calls' rows, so
                 // each draws as `Read(<path>)` or folds under its script's summary (Martin, 2026-12-07).
-                if (
-                    !e.props.isExpanded &&
-                    isScriptGroup(e.props.calls) &&
-                    (await settingsOf(hostOf($))).codemode.enabled
-                ) {
-                    e = { ...e, props: { ...e.props, isExpanded: true } };
+                // Claude Code passes `isExpanded` on to the rows, so the rows are told the unfold was the mod's.
+                if (isScriptGroup(e.props.calls) && (await settingsOf(hostOf($))).codemode.enabled) {
+                    const ids = e.props.calls.map((call) => call.tool_use_id);
+                    noteUnfolded(ids, !e.props.isExpanded);
+
+                    if (!e.props.isExpanded) {
+                        e = { ...e, props: { ...e.props, isExpanded: true } };
+                    }
                 }
 
                 // The mark is for the diff hook of later calls; this drawing does not wait for it.
@@ -1512,7 +1516,7 @@ export const register: Register = (on) => {
                     if (
                         tool_use_id.startsWith(SCRIPT_ERROR) &&
                         settings.codemode.errors === "line" &&
-                        !e.props.isExpanded
+                        !openedByPerson(e.props)
                     ) {
                         return thrownScriptRow(ui, tool_use_id, output);
                     }
@@ -1569,13 +1573,22 @@ export const register: Register = (on) => {
 
                 // `mods.codemode`: the result of a row the script's summary hides, or of a probe whose row says
                 // `exists?`, draws nothing.
-                if (all.codemode.enabled && !e.props.isExpanded && e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)) {
+                if (
+                    all.codemode.enabled &&
+                    !openedByPerson(e.props) &&
+                    e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
+                ) {
                     const plan = await planRow($, { ...e.props, input: undefined, isRunning: false }, all.codemode);
 
                     if (
                         plan?.kind === "hidden" ||
                         plan?.kind === "summary" ||
-                        (plan?.kind === "row" && plan.call?.probe && all.codemode.probes === "line")
+                        (plan?.kind === "row" && plan.call?.probe && all.codemode.probes === "line") ||
+                        (plan?.kind === "row" &&
+                            all.codemode.results === "line" &&
+                            !plan.call?.breaks &&
+                            !plan.call?.failed &&
+                            !e.props.isErrored)
                     ) {
                         const { Box } = $.ui.resolve(e);
 
@@ -1597,7 +1610,7 @@ export const register: Register = (on) => {
 
                 // The setting and a count from the stored hunks come first: a redraw with the fold off, or a diff under the
                 // limit, never builds the whole patch only to drop it.
-                if (e.props.isErrored || e.props.isExpanded) {
+                if (e.props.isErrored || openedByPerson(e.props)) {
                     return next(e);
                 }
 

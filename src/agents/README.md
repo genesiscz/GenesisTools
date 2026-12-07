@@ -1031,6 +1031,8 @@ REPL call its loop sent last (a detached script that runs beside a later one is 
   summary above it counts the calls before it, and the calls after it fold apart under their own summary. `breaks
   writes` splits only at a Write or an Edit, `none` folds them too (2026-12-07, after a folded summary hid the only
   Write of a script).
+- A shown row of a call that did not fail is one line, `Read(<path>)`, with no result under it (`results line`;
+  `full` draws the result too). A Write's or an Edit's diff and a failed call's error always draw (2026-12-07).
 - Edits of one file one after another (`edit(path, [...])` sends one Edit per change) are one row: the first edit
   draws the hunks of the whole run and `· 7 edits`, and the others draw nothing.
 - A `ToolGroup` line made only of a script's calls ("Read 1 file") unfolds into the calls' rows, so each draws as
