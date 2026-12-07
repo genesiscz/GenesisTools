@@ -67,6 +67,23 @@ const BROWSER_ASYNC_HOOKS_POLYFILL = resolve(__dirname, "browser-async-hooks.ts"
 const UTILS_PACKAGE_ROOT = resolve(__dirname, "..");
 
 /**
+ * Builds with `NODE_ENV=production` whenever Vite builds in production mode. Vite keeps a `NODE_ENV` the shell
+ * already exports, so a shell with `NODE_ENV=development` made `vite build` ship React's development build (jsxDEV
+ * and its checks, about three times slower per frame). `vite build --mode development` still builds for development.
+ * The config hook runs before Vite reads `NODE_ENV` to decide `isProduction`.
+ */
+export function productionNodeEnvForBuild(): Plugin {
+    return {
+        name: "gt-production-node-env-for-build",
+        config(_config, { command, mode }) {
+            if (command === "build" && mode === "production" && !env.node.isProduction()) {
+                process.env.NODE_ENV = "production";
+            }
+        },
+    };
+}
+
+/**
  * Dependency-scan plugin that stops at server-only code.
  *
  * Vite's client dependency scan reads raw source. It does not run the TanStack Start compiler, which
@@ -282,7 +299,12 @@ export function createDashboardViteConfig({
         .map(([find, replacement]) => ({ find, replacement }));
     const externalWatchDirs = appDir ? deriveWatchDirs(root, appDir, extraWatchDirs) : [];
 
-    const corePlugins: PluginOption[] = [pinNodeModules(root), tailwindcss(), capDashboardLog()];
+    const corePlugins: PluginOption[] = [
+        productionNodeEnvForBuild(),
+        pinNodeModules(root),
+        tailwindcss(),
+        capDashboardLog(),
+    ];
 
     if (externalWatchDirs.length > 0) {
         corePlugins.push(watchExternalDirs(externalWatchDirs));
