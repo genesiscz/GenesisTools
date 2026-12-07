@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
+import { open, rename, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import type { Api } from "telegram";
@@ -12,7 +13,7 @@ const ATTACHMENTS_BASE = toolDataDir("telegram", "chats");
 export interface DownloadOptions {
     /** The file to write; wins over outputDir. */
     outputPath?: string;
-    /** The folder for <messageId>-<index><ext>; default: chats/<chatId>/attachments. */
+    /** The folder for <chatId>-<messageId>-<index><ext>; default: chats/<chatId>/attachments with <messageId>-<index><ext>. */
     outputDir?: string;
     /** The chat's peer for GramJS; default: the chat id. A chat outside the watched list needs its dialog entity. */
     peer?: EntityLike;
@@ -81,23 +82,60 @@ export class AttachmentDownloader {
         }
 
         const ext = this.guessExtension(attachment.mime_type, attachment.file_name);
-        const fileName = options.outputPath
-            ? resolve(options.outputPath)
-            : resolve(dir, `${messageId}-${attachmentIndex}${ext}`);
+        // A shared --output-dir holds files of several chats, and message ids repeat across chats.
+        const baseName = options.outputDir
+            ? `${chatId}-${messageId}-${attachmentIndex}${ext}`
+            : `${messageId}-${attachmentIndex}${ext}`;
+        const fileName = options.outputPath ? resolve(options.outputPath) : resolve(dir, baseName);
+        const { size, sha256 } = await this.streamMediaToFile(targetMessage.media, fileName);
 
-        const buffer = (await this.client.raw.downloadMedia(targetMessage.media, {})) as Buffer;
+        this.store.markAttachmentDownloaded(chatId, messageId, attachmentIndex, fileName, sha256);
 
-        if (!buffer) {
-            throw new Error("Download returned empty buffer");
+        return { path: fileName, size, sha256 };
+    }
+
+    /**
+     * Streams the media into <fileName>.part chunk by chunk, hashing as it goes, and renames it to fileName only after
+     * the whole file arrived. So a large file never sits in memory whole, and a failed download leaves no partial file
+     * under the final name (the .part file is removed).
+     */
+    private async streamMediaToFile(
+        media: Api.TypeMessageMedia,
+        fileName: string
+    ): Promise<{ size: number; sha256: string }> {
+        const partName = `${fileName}.part`;
+        const handle = await open(partName, "w");
+        const hash = createHash("sha256");
+        let size = 0;
+        const append = async (chunk: Buffer): Promise<void> => {
+            hash.update(chunk);
+            size += chunk.length;
+            await handle.write(chunk);
+        };
+
+        try {
+            // GramJS writes each chunk through write() and awaits it; close() is ours to call below.
+            const returned = await this.client.raw.downloadMedia(media, {
+                outputFile: { write: append, close: () => undefined },
+            });
+
+            // A media kind that GramJS does not download in chunks (a contact card) comes back as one Buffer.
+            if (size === 0 && Buffer.isBuffer(returned)) {
+                await append(returned);
+            }
+
+            if (size === 0) {
+                throw new Error("Download returned an empty file");
+            }
+        } catch (err) {
+            await handle.close();
+            await rm(partName, { force: true });
+            throw err;
         }
 
-        await Bun.write(fileName, buffer);
-
-        const hash = createHash("sha256").update(buffer).digest("hex");
-
-        this.store.markAttachmentDownloaded(chatId, messageId, attachmentIndex, fileName, hash);
-
-        return { path: fileName, size: buffer.length, sha256: hash };
+        await handle.close();
+        await rename(partName, fileName);
+        return { size, sha256: hash.digest("hex") };
     }
 
     private guessExtension(mimeType: string | null, fileName: string | null): string {

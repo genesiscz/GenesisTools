@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import bigInt from "big-integer";
 import { Api } from "telegram";
+import { AttachmentDownloader } from "../AttachmentDownloader";
 import { ATTACHMENT_KINDS, fetchAttachments, parseAttachmentKinds, selectAttachments } from "../bulk-attachments";
 import { TelegramHistoryStore } from "../TelegramHistoryStore";
+import { TGClient } from "../TGClient";
 import type { AttachmentRow, UpsertAttachmentInput } from "../types";
 
 const CHAT_ID = "5151";
@@ -157,5 +164,73 @@ describe("fetchAttachments", () => {
         expect(sleeps).toEqual([7000]);
         expect([...downloads].sort()).toEqual([1, 1, 2]);
         expect(summary).toEqual({ fetched: 2, skipped: 0, failed: 0, bytes: 300 });
+    });
+});
+
+describe("AttachmentDownloader.download", () => {
+    let store: TelegramHistoryStore;
+    let dir: string;
+
+    beforeEach(() => {
+        store = new TelegramHistoryStore();
+        store.open(":memory:");
+        dir = mkdtempSync(join(tmpdir(), "telegram-attachment-test-"));
+        store.upsertAttachment({ ...attachment(10, "document", 6), mime_type: "application/pdf" });
+    });
+
+    afterEach(async () => {
+        store.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    /** A client whose downloadMedia writes the chunks through the given writer, and throws after them when asked. */
+    function chunkClient(chunks: string[], failAfter = false): TGClient {
+        const client = new TGClient(1, "0".repeat(32));
+        Object.assign(client.raw, {
+            downloadMedia: async (
+                _media: unknown,
+                params: { outputFile: { write: (chunk: Buffer) => Promise<void> } }
+            ) => {
+                for (const chunk of chunks) {
+                    await params.outputFile.write(Buffer.from(chunk));
+                }
+
+                if (failAfter) {
+                    throw new Error("invented connection reset");
+                }
+
+                return undefined;
+            },
+        });
+        return client;
+    }
+
+    const message = new Api.Message({
+        id: 10,
+        peerId: new Api.PeerUser({ userId: bigInt(CHAT_ID) }),
+        date: 1_750_000_000,
+        message: "",
+        media: new Api.MessageMediaEmpty(),
+    });
+
+    it("streams the chunks into a file named with the chat id inside --output-dir, with the hash of all chunks", async () => {
+        const downloader = new AttachmentDownloader(chunkClient(["abc", "def"]), store);
+
+        const result = await downloader.download(CHAT_ID, 10, 0, { outputDir: dir, message });
+
+        expect(result.path).toBe(join(dir, `${CHAT_ID}-10-0.pdf`));
+        expect([result.size, readFileSync(result.path, "utf8")]).toEqual([6, "abcdef"]);
+        expect(result.sha256).toBe(createHash("sha256").update("abcdef").digest("hex"));
+        expect(readdirSync(dir)).toEqual([`${CHAT_ID}-10-0.pdf`]);
+    });
+
+    it("leaves no file behind when the download fails partway", async () => {
+        const downloader = new AttachmentDownloader(chunkClient(["abc"], true), store);
+
+        await expect(downloader.download(CHAT_ID, 10, 0, { outputDir: dir, message })).rejects.toThrow(
+            "invented connection reset"
+        );
+        expect(readdirSync(dir)).toEqual([]);
+        expect(existsSync(join(dir, `${CHAT_ID}-10-0.pdf`))).toBe(false);
     });
 });
