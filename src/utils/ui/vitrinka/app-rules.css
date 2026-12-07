@@ -1,0 +1,1143 @@
+/* Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/app.css at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab */
+/* Not a whole-file copy: only the rule blocks of that file that style the kit-* classes the copied components use, in source order.
+   Each block names its source line range; a block inside an at-rule repeats that at-rule's line around it.
+   Reconcile block by block against those ranges, not as one file. */
+
+/* app.css:723-724 */
+@keyframes t-icon-out { to { opacity: 0; filter: blur(var(--icon-swap-blur)); transform: scale(var(--icon-swap-start-scale)); } }
+@keyframes t-icon-in { from { opacity: 0; filter: blur(var(--icon-swap-blur)); transform: scale(var(--icon-swap-start-scale)); } }
+
+/* app.css:756-756 */
+@keyframes t-shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0% 0; } }
+
+/* app.css:778-784 */
+@keyframes t-shake {
+  0% { translate: 0 0; animation-timing-function: var(--shake-ease); }
+  28.57% { translate: var(--shake-distance) 0; animation-timing-function: var(--shake-ease); }
+  57.14% { translate: calc(var(--shake-distance) * -1) 0; animation-timing-function: var(--shake-ease); }
+  78.57% { translate: var(--shake-overshoot) 0; animation-timing-function: var(--shake-ease); }
+  100% { translate: 0 0; }
+}
+
+/* app.css:799-799 */
+@keyframes t-arrive-open { from { grid-template-rows: 0fr; } }
+
+/* app.css:2426-2472 */
+/* RecordHost (kit layout/record-host.tsx; DESIGN.md § Interaction, § Measures
+   (record), § Motion; unify Phase 1): the ONE record frame in its three
+   hosts and the stack, on tokens; the PM task panel stands in it in every
+   mode (RightPanel), its room rules keyed on the card's data-mode and
+   data-push, never a class of its own. The card is L1 with its bar
+   (CardBar, 44) over ONE body scroller (its top fades once scrolled,
+   .kit-fade-top); the body's column (data-region
+   column) starts --content-top under the bar, 24 in (a drawer + 1 + 24). */
+/* The strip and the step are read by the card (its drop under the strips)
+   AND by the stack, its sibling: both get them. */
+.kit-record, .kit-record-stack {
+  --kit-record-strip: var(--sp-8);
+  --kit-record-step: var(--sp-4);
+}
+.kit-record {
+  container: kit-record / inline-size;
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--bg); line-height: var(--lh-20); outline: none;
+}
+.kit-record:focus, .kit-record:focus-visible { outline: none; }
+.kit-record[data-leaving] { pointer-events: none; }
+.kit-record-body { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior-y: contain; }
+.kit-record-main { min-width: 0; padding: var(--content-top) var(--sp-6) var(--sp-6); }
+/* The record's rhythm (RG7, DESIGN.md § Vertical rhythm): RecordFlow is its
+   column's one flow, so no card spaces its own parts — 32 apart, the part
+   under a RecordTitle (its lede or strip) 24 under it (the title gives back
+   8 of the gap, so the part keeps its own optical margin), and a Section in
+   it drops its block-flow 32 (the gap spaces it, never 64): it is a gapped
+   host of the section rhythm's ONE value set (below, by .kit-section). */
+.kit-record-flow { display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.kit-record-flow > .kit-record-title { margin-bottom: calc(var(--sp-6) - var(--sp-8)); }
+/* A card that fills the record to its edges (`bleed`: a ref card, a whole
+   board) takes no column inset, and the column is the body's full height. */
+.kit-record[data-bleed] > .kit-record-body > .kit-record-main { height: 100%; padding: 0; }
+.kit-record-rail { position: relative; min-width: 0; }
+.kit-record-rail-body { min-width: 0; }
+/* The drawer: the person's width (the caller's clamped preference, the
+   --w-peek 600 default), a --hairline edge; overlaid it casts the one
+   shadow over the content, pushed (a queue's detail) it is the row's own
+   flex item and casts nothing. Its facts flow after the body. Mid-drag the
+   width follows the hand; otherwise it tweens (01 card resize). */
+.kit-record[data-mode="drawer"] {
+  width: min(var(--kit-record-w, var(--w-peek)), 100%);
+  border-left: 1px solid var(--hairline);
+  transition: width var(--resize-dur) var(--resize-ease);
+}
+.kit-record[data-mode="drawer"]:not([data-push]) { position: absolute; top: 0; bottom: var(--kit-record-bottom, 0px); right: 0; z-index: var(--z-rail); box-shadow: var(--shadow-card); }
+
+/* app.css:2476-2517 */
+.kit-record[data-mode="drawer"][data-push] { flex: none; align-self: stretch; }
+.kit-record[data-mode="drawer"] .kit-record-rail { padding: 0 var(--sp-6) var(--sp-6); }
+.kit-record[data-resizing] { transition: none; user-select: none; }
+/* The grip (the drawer's edge, the modal rail's): a hit zone straddling the
+   edge, its line the object hairline while hovered, focused or dragged —
+   never the accent (pm real world loop 10). ← widens, → narrows by 16. */
+.kit-record-grip { position: absolute; inset-block: 0; left: calc(-1 * var(--sp-1)); z-index: 2; width: var(--sp-2); cursor: col-resize; touch-action: none; outline: none; }
+.kit-record-grip::after {
+  content: ""; position: absolute; inset-block: 0; left: 50%; translate: -50%;
+  border-left: 2px solid var(--hairline-2); opacity: 0;
+  transition: opacity var(--duration-quick) var(--ease-smooth-out);
+}
+.kit-record-grip:is(:hover, :focus-visible)::after, .kit-record[data-resizing] .kit-record-grip::after { opacity: 1; }
+/* The modal: a fixed layer over the whole shell, the scrim, a 1120 card 28
+   from the top and the bottom (90vw while a whole board is on top), one
+   strip lower per under-card; its rail at the caller's width (284) on L0,
+   sticky in the body with its own scroll and its grip. Under 1100 of card
+   the rail flows after the body. */
+.kit-record-layer {
+  --kit-record-y: calc(var(--sp-6) + var(--sp-1));
+  --kit-record-x: max(var(--sp-6), calc((100% - 1120px) / 2));
+  position: fixed; inset: 0; z-index: var(--z-dialog);
+}
+.kit-record-layer.is-wide { --kit-record-x: max(var(--sp-6), 5vw); }
+.kit-record-scrim { position: absolute; inset: 0; background: var(--scrim); }
+.kit-record[data-mode="modal"] {
+  position: absolute;
+  top: calc(var(--kit-record-y) + var(--kit-record-depth, 0) * var(--kit-record-strip));
+  bottom: var(--kit-record-y); left: var(--kit-record-x); right: var(--kit-record-x);
+  overflow: hidden;
+  border: 1px solid var(--hairline-2); border-radius: var(--r-panel); box-shadow: var(--shadow-card);
+  transition: top var(--stack-open) var(--stack-ease), left var(--resize-dur) var(--resize-ease), right var(--resize-dur) var(--resize-ease);
+}
+.kit-record[data-mode="modal"] > .kit-record-body { container-type: size; }
+.kit-record[data-mode="modal"][data-rail] > .kit-record-body { display: grid; grid-template-columns: minmax(0, 1fr) var(--kit-record-w, var(--w-props)); align-items: start; }
+.kit-record[data-mode="modal"] .kit-record-rail {
+  --kit-ground: var(--bg-sb);
+  /* L0 from the bar's foot to the card's foot, whatever its facts' height */
+  position: sticky; top: 0; display: flex; flex-direction: column; min-height: 100cqh; max-height: 100cqh;
+  border-left: 1px solid var(--hairline); background: var(--bg-sb);
+}
+.kit-record[data-mode="modal"] .kit-record-rail-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: var(--content-top) var(--sp-4) var(--sp-4); }
+
+/* app.css:2519-2522, inside the at-rule at app.css:2518 */
+@container kit-record (max-width: 1099px) {
+  .kit-record[data-mode="modal"][data-rail] > .kit-record-body { display: block; }
+  .kit-record[data-mode="modal"] .kit-record-rail { --kit-ground: inherit; position: static; min-height: 0; max-height: none; border-left: 0; background: none; }
+  .kit-record[data-mode="modal"] .kit-record-rail-body { overflow: visible; padding: 0 var(--sp-6) var(--sp-6); }
+  .kit-record[data-mode="modal"] .kit-record-grip { display: none; }
+}
+
+/* app.css:2524-2567 */
+/* The stack (Esc pops): the cards under the live one, a 32 strip each
+   peeking above the card in front, a 16 step narrower and dimmer the
+   further back; only the cards take a press (a pop to that card). */
+.kit-record-stack { position: absolute; inset: 0; pointer-events: none; }
+.kit-record-under {
+  position: absolute;
+  top: calc(var(--kit-record-y, 0px) + (var(--kit-record-depth) - var(--kit-record-level)) * var(--kit-record-strip));
+  bottom: var(--kit-record-y, 0px);
+  left: calc(var(--kit-record-x, 0px) + var(--kit-record-level) * var(--kit-record-step));
+  right: calc(var(--kit-record-x, 0px) + var(--kit-record-level) * var(--kit-record-step));
+  display: flex; flex-direction: column; justify-content: flex-start;
+  overflow: hidden; padding: 0 var(--sp-4);
+  border: 1px solid var(--hairline-2); border-radius: var(--r-panel); background: var(--bg); box-shadow: var(--shadow-card);
+  font: var(--t-meta); color: var(--text-2); text-align: left; cursor: pointer; pointer-events: auto;
+  transition: top var(--stack-open) var(--stack-ease), left var(--stack-open) var(--stack-ease), right var(--stack-open) var(--stack-ease);
+}
+/* dimmer the further back: the scrim's own ink over the card */
+.kit-record-under::after {
+  content: ""; position: absolute; inset: 0; background: var(--scrim); opacity: .35; pointer-events: none;
+  transition: opacity var(--duration-quick) var(--ease-smooth-out);
+}
+.kit-record-under[data-level="2"]::after { opacity: .6; }
+.kit-record-under:hover::after { opacity: .12; }
+.kit-record-under:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.kit-record-strip { position: relative; display: flex; align-items: center; gap: var(--sp-2); min-width: 0; height: var(--kit-record-strip); overflow: hidden; white-space: nowrap; }
+/* The page: in place, ONE centred container on the plane — the column
+   (--w-read) · 48 · the rail (its hairline, its content 16 in and capped at
+   --w-rail, sticky) — its edges the card bar's: the key over the column's
+   start, ✕ over the rail's facts' end. Under gutter + --w-read + 48 +
+   --w-props + gutter of frame the rail folds under the column, which stays
+   centred; a stack's strips peek above the page. */
+.kit-record-page { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+.kit-record[data-mode="page"] {
+  --kit-record-page-w: var(--w-read);
+  --kit-prose-font: var(--t-read);
+  /* Over its stack: the under-cards are absolute boxes running to the
+     page's foot (their strips peek above the card), and an unpositioned
+     card painted under them, so a ref card opened on the page showed the
+     under-card's ground and nothing of itself (2026-11-18). */
+  position: relative; z-index: 1;
+  flex: 1 1 auto;
+  margin-top: calc(var(--kit-record-depth, 0) * var(--kit-record-strip));
+}
+.kit-record[data-mode="page"][data-rail] { --kit-record-page-w: calc(var(--w-read) + var(--sp-12) + var(--w-rail) + 2 * var(--sp-4)); }
+
+/* app.css:2576-2580 */
+.kit-record[data-mode="page"] > .kit-record-body { display: grid; align-content: start; justify-content: center; grid-template-columns: minmax(0, var(--w-read)); padding-inline: var(--page-gutter); }
+.kit-record[data-mode="page"][data-rail] > .kit-record-body { grid-template-columns: minmax(0, var(--w-read)) var(--sp-12) minmax(var(--w-props), calc(var(--w-rail) + 2 * var(--sp-4))); align-content: stretch; }
+.kit-record[data-mode="page"] .kit-record-main { padding: var(--content-top) 0 var(--sp-12); }
+.kit-record[data-mode="page"] .kit-record-rail { grid-column: 3; grid-row: 1; align-self: stretch; border-left: 1px solid var(--hairline); }
+.kit-record[data-mode="page"] .kit-record-rail-body { position: sticky; top: 0; padding: var(--content-top) var(--sp-4) var(--sp-4); }
+
+/* app.css:2583-2591, inside the at-rule at app.css:2581 */
+@container kit-record (max-width: 1167px) {
+  .kit-record[data-mode="page"][data-rail] > .kit-record-body { grid-template-columns: minmax(0, var(--w-read)); align-content: start; }
+  /* The folded rail is the column's next part, ONE --sp-8 under its last
+     words (the rail's margin): the column's own foot and its last block's
+     tail (--kit-record-tail, the Activity tab's room under its composer)
+     stand down, or the three stacked to a 112 band of nothing between the
+     composer and the first fact (vt-2642). */
+  .kit-record[data-mode="page"][data-rail] > .kit-record-body > .kit-record-main { --kit-record-tail: 0px; padding-bottom: 0; }
+  .kit-record[data-mode="page"] .kit-record-rail { grid-column: 1; grid-row: 2; margin-top: var(--sp-8); border-left: 0; }
+  .kit-record[data-mode="page"] .kit-record-rail-body { position: static; padding: 0 0 var(--sp-12); }
+}
+
+/* app.css:2596-2601, inside the at-rule at app.css:2595 */
+@media (max-width: 760px) {
+  .kit-record[data-mode="drawer"]:not([data-push]), .kit-record[data-mode="drawer"][data-push], .kit-record[data-mode="modal"] {
+    position: fixed; inset: 0; z-index: var(--z-dialog); width: 100%;
+    padding-top: var(--sa-t, 0px); padding-bottom: var(--sa-b, 0px);
+    border: 0; border-radius: 0; box-shadow: none;
+  }
+  .kit-record-stack, .kit-record-grip { display: none; }
+}
+
+/* app.css:2603-2640 */
+/* Motion (only a change moves). 07 panel reveal: a drawer a hand opened
+   slides in from its edge cross-blurred, its content trailing by
+   --duration-stagger along the same axis, and closes in reverse, quicker.
+   06 modal: the card scales in from --modal-scale on the `scale` property
+   (so a hop or a pop keeps the transform channel) with its scrim (and the
+   strips) on the same clock, and closes to --modal-scale-close. 32 banner
+   stacking: a hop rises the live card in from --distance-base at
+   --stack-scale while the cards behind step back (their geometry tweens),
+   the new under-card leaving the live card's place; a pop brings the card
+   forward from where its strip stood, quicker (--stack-close). 04 in
+   place: a walk or a settle cross-fades the body (the CardBar swaps its
+   words); a change that hopped or popped moves once. */
+.kit-record[data-mode="drawer"][data-entering] { animation: kit-record-reveal var(--panel-open-dur) var(--panel-ease) both; }
+.kit-record[data-mode="drawer"][data-entering] > .kit-record-body { animation: kit-record-content var(--panel-open-dur) var(--panel-ease) var(--duration-stagger) both; }
+.kit-record[data-mode="drawer"][data-leaving] { animation: kit-record-conceal var(--panel-close-dur) var(--panel-ease) both; }
+.kit-record[data-mode="modal"][data-entering] { animation: kit-record-modal-in var(--modal-open-dur) var(--modal-ease) both; }
+.kit-record[data-mode="modal"][data-leaving] { animation: kit-record-modal-out var(--modal-close-dur) var(--modal-ease) both; }
+:is(.kit-record-scrim, .kit-record-stack)[data-entering] { animation: kit-record-fade-in var(--modal-open-dur) var(--modal-ease) both; }
+:is(.kit-record-scrim, .kit-record-stack)[data-leaving] { animation: kit-record-fade-out var(--modal-close-dur) var(--modal-ease) both; }
+.kit-record.is-hop { animation: kit-record-hop var(--stack-open) var(--stack-ease); }
+.kit-record.is-pop { animation: kit-record-pop var(--stack-close) var(--stack-ease); }
+/* While a pop plays its geometry rides the same quicker clock (RM10): the
+   card's top and the strips' top, left and right tween on --stack-close
+   (RecordHost stamps data-popping on the card and the stack from the
+   commit that pops to the pop keyframe's end), so the card's translate and
+   its top tween cancel on one clock. */
+.kit-record[data-mode="modal"][data-popping], .kit-record-stack[data-popping] > .kit-record-under { transition-duration: var(--stack-close); }
+.kit-record-under.is-arriving { animation: kit-record-arrive var(--stack-open) var(--stack-ease); }
+@keyframes kit-record-reveal { from { opacity: 0; transform: translateX(var(--panel-translate-x)); filter: blur(var(--panel-blur)); } }
+@keyframes kit-record-conceal { to { opacity: 0; transform: translateX(var(--panel-translate-x)); filter: blur(var(--panel-blur)); } }
+@keyframes kit-record-content { from { opacity: 0; transform: translateX(var(--distance-base)); } }
+@keyframes kit-record-modal-in { from { opacity: 0; scale: var(--modal-scale); } }
+@keyframes kit-record-modal-out { to { opacity: 0; scale: var(--modal-scale-close); } }
+@keyframes kit-record-fade-in { from { opacity: 0; } }
+@keyframes kit-record-fade-out { to { opacity: 0; } }
+@keyframes kit-record-hop { from { opacity: 0; transform: translateY(var(--distance-base)) scale(var(--stack-scale)); filter: blur(var(--blur-small)); } }
+@keyframes kit-record-pop { from { opacity: .6; transform: translateY(calc(-1 * var(--kit-record-strip))) scale(var(--stack-scale)); } }
+@keyframes kit-record-arrive { from { opacity: 0; transform: translateY(var(--kit-record-strip)); } }
+
+/* app.css:2647-2647, inside the at-rule at app.css:2646 */
+@media (prefers-reduced-motion: reduce) {
+  :is(.kit-record, .kit-record-body, .kit-record-under, .kit-record-scrim, .kit-record-stack), .kit-record-grip::after, .kit-record-under::after { animation: none; transition: none; }
+}
+
+/* app.css:2977-2977 */
+:is(.sd-rule-in, .sd-in, .kit-line)[aria-invalid="true"]:not(.kit-field *), :is(.sd-rule-in, .sd-in, .kit-line)[aria-invalid="true"]:not(.kit-field *):is(:focus, :hover) { border-color: var(--danger); box-shadow: inset 0 -1px 0 var(--danger); }
+
+/* app.css:3103-3137 */
+/* ------------------------------------------------------------------- board */
+/* ONE rule set for the kit Kanban, the ONE lane engine (record design K3;
+   Work › Board its adopter, VIT-2447 A2.1): every drawn lane stands in its
+   place on ONE grid (kit/collection/kanban.tsx laneTracks sets it): an
+   open lane on an equal track, a
+   folded lane on a --ctl-h rail, and an explicit gap track between each
+   pair (--lane-gap between two lanes, --sp-4 beside a rail) — so the
+   grid's own column-gap is 0. No per-lane padding, no full-height rules —
+   the lanes' geometry. Positioned, so a lane that leaves (row motion)
+   fades where it stood. A lane a card is dragged over takes the ink wash
+   on --r-panel; never the accent (DESIGN.md § Colour
+   roles). */
+.kit-lanes {
+  position: relative;
+  display: grid;
+  column-gap: 0;
+  height: 100%;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  padding: 0 var(--page-gutter);
+  transition: padding-right var(--resize-dur) var(--resize-ease);
+}
+.kit-lane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-panel);
+  transition: background-color var(--duration-quick) var(--ease-smooth-out);
+}
+.kit-lane.is-over {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+/* app.css:3139-3139, inside the at-rule at app.css:3138 */
+@media (prefers-reduced-motion: reduce) {
+  .kit-lane { transition: none; }
+}
+
+/* app.css:3141-3200 */
+/* An open lane's head: sticky on --bg over its scrolling cards, the phone's
+   snap target (a rail is never one: a swipe passes it). The theme gate
+   reads this element's background. */
+.kit-lane-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
+  scroll-snap-align: start;
+  background: var(--bg);
+}
+/* A folded lane is a RAIL in its own place (record design D3, A6): --ctl-h
+   wide, the board's full height, the same group head set vertically — the
+   chevron (folded: right), the state dot, the name in the kicker and its
+   " · N" read top down — and the whole rail is the fold's button (its hit
+   area stretched over the rail) and a drop target. Its face is a slot sunk
+   one step under the ground (L0 --bg-sb, a --hairline seam, --r-ctl), the
+   board's full height, so two rails side by side read as folded lanes,
+   never as loose words. Hover and a drag over it lay the 4% wash over that
+   whole slot, the name stepping to --text. */
+.kit-lane.is-rail {
+  position: relative;
+  border-radius: var(--r-ctl);
+  background: var(--bg-sb);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.kit-lane.is-rail:is(:hover, .is-over) {
+  background: color-mix(in srgb, var(--text) 4%, var(--bg-sb));
+}
+.kit-rail-head {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding-block: var(--sp-2);
+}
+.kit-rail-head .kit-section-head {
+  height: auto;
+  writing-mode: vertical-rl;
+}
+/* The button keeps its words' box (the touch floor is the rail itself). */
+.kit-rail-head .kit-section-fold {
+  margin: 0;
+  min-width: 0;
+}
+.kit-rail-head .kit-section-fold::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-ctl);
+}
+.kit-lane.is-rail:hover .kit-section-fold {
+  color: var(--text);
+}
+.kit-lane-list {
+  flex: 1 1 auto;
+  min-height: 40px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-bottom: 24px;
+}
+
+/* app.css:3343-3347, inside the at-rule at app.css:3342 */
+@media (prefers-reduced-motion: reduce) {
+  .kit-lanes,
+  [data-state] {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* app.css:3378-3401, inside the at-rule at app.css:3351 */
+@media (max-width: 760px) {
+  /* the snap lands a lane on the content edge, not the scroller's: with no
+     scroll padding a phone opened the board scrolled 16px, the first lane
+     under the start fade ('RGENT', 'UKAS'). The head is the snap target
+     (LANE_HEAD's snap-start). The last open lane (Done, opened from its
+     rail) needs the room to get there: the board's end pad is what the
+     viewport leaves beside one lane, never less than 16px. A board that
+     scrolls has every open track at its floor (laneTracks' minmax on
+     --w-lane-min, on a phone too), so the pad is measured from that
+     floor. */
+  .kit-lanes {
+    padding: 0 16px;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: 16px;
+  }
+  .kit-lanes { padding-right: max(16px, round(up, 100% - var(--w-lane-min) + 4px, 4px)); }
+  /* The scroller's 16px edge cannot hold a chevron hung 24 into the gutter
+     (it would clip in half under the start fade): on a phone the lane
+     head's fold chevron stands inline before the dot. */
+  .kit-lanes .kit-section-fold { margin-inline-start: 0; }
+  /* the edge fades cover the 16px gutters only, so a snapped lane's head
+     and cards (at 16px past the edge) never read faded */
+  .pm-view .kit-lanes[data-edge="start"] { mask-image: linear-gradient(90deg, transparent, #000 16px); }
+  .pm-view .kit-lanes[data-edge="end"] { mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); }
+  .pm-view .kit-lanes[data-edge="both"] { mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+}
+
+/* app.css:4258-4323 */
+/* Swimlanes (vt-1730): the lanes are ONE grid and the one vertical scroller,
+   its tracks set by kit/collection/kanban.tsx (swimGrid) — a column per open lane, a
+   row for the lane heads, one per swimlane, one for the lanes' tails. Every
+   lane rides those rows as a subgrid, so a swimlane starts at the same y in
+   every lane (one band across the board) and no lane scrolls on its own.
+   The lane heads stay pinned, and each band's name pins under them until its
+   band ends, so the swimlane on screen is always named. */
+.kit-lanes.is-swim {
+  display: grid;
+  grid-auto-flow: column;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.kit-lanes.is-swim > .kit-lane {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+}
+/* A rail's vertical head would size the shared head row (row 1) to its
+   name's length, pushing every open lane's cards and band names down. It
+   spans every row instead: an item crossing the 1fr tail row gives its
+   height only to that flexible row, so the head row stays the open heads'
+   height. Pinned to the top; the fold's hit area is still the whole rail. */
+.kit-lanes.is-swim > .kit-lane.is-rail > .kit-rail-head {
+  grid-row: 1 / -1;
+  align-self: start;
+}
+/* The band's name rides the kicker face (its group head inherits it). */
+.kit-swim-head {
+  font: var(--t-kicker);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.kit-lanes.is-swim .kit-swim-cell > .kit-swim-head {
+  position: sticky;
+  top: 40px;
+  z-index: 1;
+  background: var(--bg);
+  /* pinned, the band ends in a hairline: its ground runs on over the 4px
+     gap (mb-1) and the line under it is where scrolled cards are cut, never
+     a card title sliced right under the name. At rest the line lies on the
+     first card's own top border. A shadow, so no layout moves. */
+  box-shadow: 0 4px 0 var(--bg), 0 5px 0 var(--hairline);
+  container-type: scroll-state;
+}
+/* ...and once it is pinned, a 12px fade of the ground runs under that line,
+   so a card scrolled beneath it dissolves instead of showing glyph tops
+   sliced at the hairline. Only while stuck (a scroll-state query): at rest
+   the line lies on the first card, which must not wear the fade. The layer
+   starts on the line's own pixel (4px under the name) and redraws it, so
+   the fade begins right below it with no gap. The ground holds solid for
+   8px under the line before it fades over a card line's 24px: with the
+   fade starting at the line, the cut edge of a title scrolled under it
+   still read as glyph tops sliced at the hairline, only fainter. */
+.kit-lanes.is-swim .kit-swim-cell > .kit-swim-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  height: 24px;
+  background: linear-gradient(var(--hairline) 0 1px, var(--bg) 1px 8px, transparent);
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* app.css:4325-4325, inside the at-rule at app.css:4324 */
+@container scroll-state(stuck: top) {
+  .kit-lanes.is-swim .kit-swim-cell > .kit-swim-head::after { opacity: 1; }
+}
+
+/* app.css:4727-4735 */
+/* ONE shimmer (polish loop 3 K3-20): the kit's `.kit-shimmer` (Skeleton,
+   SkeletonRows) and the PM's `.pm-shimmer` blocks share one sheen on the
+   motion tokens (--shimmer-dur, --shimmer-ease) — the 1.6s pulse and the
+   1.8s literal sweep are gone; reduced motion holds it still. */
+.pm-shimmer, .kit-shimmer {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+/* app.css:4737-4747 */
+.pm-shimmer::after, .kit-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent 20%, color-mix(in srgb, var(--text) 7%, transparent) 50%, transparent 80%);
+  animation: kit-shimmer var(--shimmer-dur) var(--shimmer-ease) infinite;
+}
+@keyframes kit-shimmer {
+  to { transform: translateX(100%); }
+}
+
+/* app.css:4766-4766, inside the at-rule at app.css:4765 */
+@media (prefers-reduced-motion: reduce) {
+  .pm-shimmer::after, .kit-shimmer::after { animation: none; }
+}
+
+/* app.css:5654-5678 */
+/* Kit motion helpers (src/kit; Vitrinka for Teams D12): texts reveal
+   (transitions.dev 18, --stagger-*) for an empty state a change brought
+   (never its first paint; `backwards`, so a landed line holds no filter or
+   transform); it snaps under reduced motion. */
+@keyframes kit-reveal {
+  from { opacity: 0; transform: translateY(var(--stagger-distance)); filter: blur(var(--stagger-blur)); }
+}
+.kit-reveal { animation: kit-reveal var(--stagger-dur) var(--stagger-ease) backwards; }
+/* The BulkBar (kit collection/bulk-bar.tsx; transitions.dev 22 toast): it
+   rises from the foot on the open clock and sinks back on the quicker close
+   clock while it leaves (`data-leaving`, unmounted after --toast-close);
+   transform rides beside the bar's -50% `translate`. */
+@keyframes kit-bulk-in {
+  from { opacity: 0; transform: translateY(var(--toast-distance)) scale(var(--toast-scale)); filter: blur(var(--toast-blur)); }
+}
+@keyframes kit-bulk-out {
+  to { opacity: 0; transform: translateY(var(--toast-distance)) scale(var(--toast-scale)); filter: blur(var(--toast-blur)); }
+}
+.kit-bulk-bar { animation: kit-bulk-in var(--toast-open) var(--toast-ease) both; }
+.kit-bulk-bar[data-leaving] { animation: kit-bulk-out var(--toast-close) var(--toast-ease) both; pointer-events: none; }
+/* On the touch shell (every coarse pointer, phone and iPad alike, so never a
+   width query) the bar stands --sp-3 above the fixed tab bar, or above the
+   home indicator where the bar is off: at bottom-6 it covered Inbox,
+   Projects and Boards while a selection stood (vt-2541). */
+html[data-mshell] .kit-bulk-bar { bottom: calc(max(var(--m-bar-h), var(--sa-b, 0px)) + var(--sp-3)); }
+
+/* app.css:5687-5687, inside the at-rule at app.css:5686 */
+@media (prefers-reduced-motion: reduce) {
+  .kit-reveal, .kit-bulk-bar, .kit-bulk-bar[data-leaving] { animation: none; }
+}
+
+/* app.css:5696-5706 */
+/* MetaLine: " ·" never breaks from the part before it; the plain space
+   after it is where a long line wraps, so no line starts with a dot. An
+   inline mark inside a line (a state, a priority, a type) sits on the
+   line's baseline, never a glyph's height above it (polish loop 2, P86). */
+.kit-meta-sep { white-space: nowrap; }
+/* A mark-led part (MetaPartObject `mark`; polish loop 4, K4-9, P122): the
+   separator before a state's dot keeps its text and its full width as
+   plain space and draws no dot — "ACM-44 ● Fixed", never glued (loop 3's
+   collapse read "ACM-44● Fixed"). A person part (an xs avatar and the
+   first name) sits on the line like a mark. */
+.kit-meta-sep.is-mark { color: transparent; }
+
+/* app.css:5711-5711 */
+.kit-meta:is([data-size="meta"], [data-size="caption"]) .kit-meta-muted { color: var(--text-3); }
+
+/* app.css:5724-5724 */
+.kit-meta :is(.kit-pri-mark > .kit-pri-glyph:not(:last-child), .kit-meta-person > .actor-avatar) { margin-inline-end: var(--sp-1); }
+
+/* app.css:5750-5754 */
+/* The one box (kit Panel, StatusStrip, Notice; DESIGN.md § Surfaces): L2, the
+   hairline an inset ring, never a border, so the content keeps its 16 inset
+   exactly; anything inside hovers and rings on the box's own ground. The
+   elevated summary card is retired. */
+.kit-panel { --kit-ground: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline-2); }
+
+/* app.css:5756-5775 */
+/* The rhythm (DESIGN.md § Vertical rhythm): sections stand 32 apart, groups
+   24 apart, and a group stands 24 under its section's head. The first
+   group's margin collapses with the body's own 8 (a block with no edge of
+   its own), so it is the whole 24, never 8 + 16. */
+.kit-section + .kit-section { margin-top: var(--sp-8); }
+.kit-section[data-level="group"] + .kit-section[data-level="group"] { margin-top: var(--sp-6); }
+.kit-section-body > .kit-section[data-level="group"]:first-child { margin-top: var(--sp-6); }
+/* The deeper round's ONE value set (B2.1, B3.4, A3.4): a gapped flex or grid
+   host spaces its own sections, so the block-flow margins step aside there
+   (a gap-8 column stood two sections 64 apart; a two-column grid pushed its
+   second group 24 down); a group after a list in a section body still
+   stands 24 below it; and a page's ONE column head (TaskListHead) owns the
+   gap after it (RF2, RG1): the first Section of any level, whatever heads it
+   (a kicker, a GroupHead, a Summary), or a bare GroupHead or Summary, stands
+   24 under it, never on its hairline. A windowed host that pads its own
+   group heads (the List) pads the first one 24 too. */
+/* (a record's RecordFlow is one of those hosts, RG7: its gap is the rhythm
+   for sections and groups alike) */
+:is(:is(.flex, .grid, .inline-flex, .inline-grid)[class*="gap-"], .kit-record-flow) > .kit-section + .kit-section,
+:is(:is(.flex, .grid)[class*="gap-"], .kit-record-flow) > .contents > .kit-section + .kit-section { margin-top: 0; }
+
+/* app.css:5779-5783 */
+/* A section's action lives inside its 16px kicker line: a SeeAll there
+   drops its own row-table floor, and a quiet verb takes the line's 16 (D1.4,
+   D2.7: a 20-line verb poked 2 above it), so neither raises the line (03/020). */
+.kit-section-action .kit-see-all { min-height: 0; }
+.kit-section-action > :is(button, a) { line-height: var(--lh-16); }
+
+/* app.css:5791-5791, inside the at-rule at app.css:5790 */
+@media (pointer: coarse) {
+  .kit-section-action > :is(button, a):last-child:not(.justify-center) { justify-content: flex-end; }
+}
+
+/* app.css:5794-5815 */
+/* Rows (kit TaskRow, ItemRow): ONE state rule, harvested from .pm-list-row
+   and the .pm-row / .pm-row-actions reveal. Hover and the keyboard cursor
+   lay the board's 4% ink wash; the task open beside the list is L3 (never
+   the accent); on any tinted row the faint ink steps up to the muted one
+   (the key and meta measured under 4.5:1 on the wash). --kit-row-bg is the
+   row's opaque ground, which the overlaid actions and avatar rings paint. */
+.kit-row {
+  --kit-row-hover: color-mix(in srgb, var(--text) 4%, var(--kit-ground, var(--bg)));
+  --kit-row-bg: var(--kit-ground, var(--bg));
+  /* hover, the keyboard cursor and the selection ground fade in place on
+     the frequent path (DESIGN.md § Motion: hover, cursor, selection ground) */
+  transition: background-color var(--duration-quick) var(--ease-smooth-out);
+}
+.kit-row:hover,
+.kit-row[data-focused] {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  --kit-row-bg: var(--kit-row-hover);
+}
+.kit-row[data-selected] { background: var(--surface-2); --kit-row-bg: var(--surface-2); }
+/* The lit row of a nav column (ItemRow `current`): the open row's L3. */
+.kit-row[data-current] { background: var(--surface-2); --kit-row-bg: var(--surface-2); }
+.kit-row:is(:hover, :focus-within, [data-focused], [data-selected], [data-current], [data-checked]) { --text-3: var(--text-2); }
+
+/* app.css:5829-5843 */
+/* A row's verbs carry nothing at rest: they overlay the row's end on hover
+   and on keyboard focus inside it (never a reserved column), always on for
+   a finger. The reveal paints the row's CURRENT ground behind itself (the
+   hover wash, the selected L3, a card's --kit-ground) with a short fade on
+   its leading side, so no word peeks out beside it ("In r" beside Pass /
+   Fail, 06/069 — polish loop 2, P95). */
+.kit-row-actions {
+  position: absolute; inset-block: 0; inset-inline-end: 8px; z-index: 1;
+  display: flex; align-items: center; gap: 4px; padding-inline-start: 24px;
+  background: linear-gradient(to right, transparent, var(--kit-row-bg) 8px);
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--duration-quick) var(--ease-smooth-out);
+}
+.kit-row:is(:hover, :focus-within) > .kit-row-actions,
+.kit-row-actions:focus-within { opacity: 1; pointer-events: auto; }
+
+/* app.css:5845-5845, inside the at-rule at app.css:5844 */
+@media (hover: none) {
+  .kit-row-actions { opacity: 1; pointer-events: auto; }
+}
+
+/* app.css:5848-5848, inside the at-rule at app.css:5847 */
+@media (prefers-reduced-motion: reduce) {
+  .kit-row-actions { transition: none; }
+}
+
+/* app.css:5850-5867 */
+/* The pick TAKES the lead box (unify, DESIGN.md § Rows · Selection): the
+   16px check face at the box's 0 shows on hover, focus, while ticked and
+   while the list is selecting, and the type glyph steps aside for it. A
+   lead box that holds the outline's expand control keeps it on hover: the
+   pick takes it only while ticked or selecting — the pointer too: the pick
+   covers the whole box, so a hidden one would tick its row under a press
+   meant for the caret. */
+.kit-task-type > .kit-lead-pick,
+.kit-item-lead > .kit-item-pick { position: absolute; inset: 0; display: grid; place-items: center start; opacity: 0; }
+.kit-row:is(:hover, :focus-within, [data-checked]) .kit-lead-pick,
+.kit-tasks[data-selecting] .kit-lead-pick { opacity: 1; }
+.kit-row:is(:hover, :focus-within, [data-checked]) .kit-task-type:has(> .kit-lead-pick) > :not(.kit-lead-pick),
+.kit-tasks[data-selecting] .kit-task-type:has(> .kit-lead-pick) > :not(.kit-lead-pick) { opacity: 0; }
+.kit-row:not([data-checked]) .kit-task-type:has(> button[aria-expanded]) > .kit-lead-pick { pointer-events: none; }
+.kit-row:is(:hover, :focus-within):not([data-checked]) .kit-task-type:has(> button[aria-expanded]) > .kit-lead-pick { opacity: 0; }
+.kit-row:is(:hover, :focus-within):not([data-checked]) .kit-task-type:has(> button[aria-expanded]) > button[aria-expanded] { opacity: 1; }
+.kit-tasks[data-selecting] .kit-row .kit-task-type:has(> button[aria-expanded]) > .kit-lead-pick { opacity: 1; pointer-events: auto; }
+.kit-tasks[data-selecting] .kit-row .kit-task-type:has(> button[aria-expanded]) > button[aria-expanded] { opacity: 0; }
+
+/* app.css:5869-5931 */
+/* The task row's ONE column template (grammar § 5; unify, DESIGN.md §
+   Rows): the 20px lead box · the 64px key · the title · the cells as one
+   group of fixed widths, 8px apart — the key on --x-lead (28), the title on
+   --x-value (100). A row with no state cell hangs its state dot in the
+   gutter, 24px before the lead box (the row's hover bleed grows over it,
+   its rule stays on the edge); inside a card nothing paints in the padding.
+   The list (and the head) is an inline-size container; the drops below are
+   UNNAMED queries, so any sized ancestor list drops a kit row's cells too. */
+.kit-tasks, .kit-tasks-head { container-type: inline-size; }
+.kit-task { grid-template-columns: var(--row-col-type) var(--row-col-key) minmax(0, 1fr) auto; }
+.kit-task > :is(.kit-task-lead, .kit-task-type) { grid-column: 1; grid-row: 1; }
+.kit-task > .kit-task-lead { justify-self: start; margin-inline-start: calc(-1 * (var(--sp-4) + var(--sp-2))); }
+.kit-panel .kit-task > .kit-task-lead { display: none; }
+/* A cell the section implies (K8-6b): blank in its kept slot; one that
+   LEADS the group gives its track to the title — the group is the grid's
+   last, right-anchored track, so every cell after it keeps its x. */
+.kit-cell[data-implied="lead"] { display: none; }
+/* A 24px gutter between the title zone and the first cell (polish loop 3,
+   P127): the 8px slot gap and 16px more, the tags clipping whole-or-gone
+   before it. */
+.kit-task-cells:not(:empty) { margin-inline-start: var(--sp-4); }
+/* a child re-origins one --x-lead under its parent's words (grammar line 4,
+   the Roadmap's tree step; P24-G11) */
+.kit-task-title { padding-inline-start: calc(var(--depth, 0) * var(--x-lead)); }
+/* Work › Table's lead pins (TaskList `pin`, D363): while the table
+   scrolls sideways its glyph, key and title hold at the scroller's start on
+   the row's own opaque ground (--kit-row-bg: rest, the hover wash, the
+   selection; the head its page ground), each slot filling the 8 before it
+   so no cell shows through a gap; the cells pass under them and the row's
+   rule rides above. Each inset is the slot's own x from the row's content
+   edge, which is the scroller's content edge (both bleed 8 by -mx-2 px-2;
+   a sticky inset counts from the scroller's padding-deflated box), so at
+   rest nothing moves. Once the scroller has left its start the title's end
+   wears the hairline. A phone caps the title track at --w-table-title. */
+.kit-tasks[data-pin] .kit-task > :is(.kit-task-type, .kit-task-key, .kit-task-title) {
+  --pin-ground: var(--kit-row-bg, var(--kit-ground, var(--bg)));
+  position: sticky;
+  z-index: 1;
+  align-self: stretch;
+  height: auto;
+  background: var(--pin-ground);
+  box-shadow: calc(-1 * var(--sp-2)) 0 0 0 var(--pin-ground);
+}
+.kit-tasks[data-pin] .kit-task > .kit-task-type { inset-inline-start: 0; }
+.kit-tasks[data-pin] .kit-task > .kit-task-key { display: flex; align-items: center; inset-inline-start: calc(var(--sp-2) + var(--row-col-type)); }
+.kit-tasks[data-pin] .kit-task > .kit-task-title { inset-inline-start: calc(2 * var(--sp-2) + var(--row-col-type) + var(--row-col-key)); }
+[data-scrolled] .kit-tasks[data-pin] .kit-task > .kit-task-title { box-shadow: calc(-1 * var(--sp-2)) 0 0 0 var(--pin-ground), inset -1px 0 0 0 var(--hairline); }
+.kit-tasks[data-pin] :is(.kit-task.kit-row, .kit-rule)::after { z-index: 2; }
+html[data-mshell] .kit-tasks[data-pin] .kit-task { grid-template-columns: var(--row-col-type) var(--row-col-key) minmax(0, var(--w-table-title)) auto; }
+/* The tags after a title: one clipped line where each tag shows whole or
+   not at all (what does not fit wraps onto the hidden second line); the
+   zero-width strut holds line one, and the line yields before the title
+   gives up a character. */
+.kit-task-tags, .kit-card-tags {
+  flex: 1 1 0; min-width: 0; height: 16px; overflow: clip;
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px;
+  font: var(--t-caption); color: var(--text-3);
+}
+.kit-task-tags::before, .kit-card-tags::before { content: ""; height: 16px; margin-right: -8px; }
+.kit-task-tags > *, .kit-card-tags > * { flex: none; white-space: nowrap; }
+/* A task's label is a word (record design D4, A9): the caption's sans in
+   --text-3, the bare name (never a "#"). */
+.kit-label { font: var(--t-caption); color: var(--text-3); }
+
+/* app.css:5938-5979 */
+.kit-cell {
+  display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap;
+  font: var(--t-meta); color: var(--text-2);
+}
+.kit-cell > * { min-width: 0; }
+.kit-cell[data-cell="epic"] { width: var(--row-col-epic); font: var(--t-caption); }
+.kit-cell[data-cell="state"] { width: var(--row-col-state); }
+.kit-cell[data-cell="pts"] { width: var(--row-col-pts); font: var(--t-id); color: var(--text-3); }
+.kit-cell[data-cell="pri"] { width: var(--row-col-pri); }
+.kit-cell[data-cell="due"] { width: var(--row-col-due); font: var(--t-id); color: var(--text-3); }
+.kit-cell[data-cell="who"] { width: var(--row-col-who); justify-content: flex-end; }
+.kit-cell[data-cell="reporter"] { width: var(--row-col-reporter); }
+.kit-cell[data-cell="assignee"] { width: var(--row-col-assignee); }
+.kit-cell[data-cell="last"] { width: var(--row-col-last); justify-content: flex-end; font: var(--t-caption); color: var(--text-3); }
+/* The Table's columns (A1.1): the sprint's glyph in the 20 lead box, its
+   name at +28; the type's word; a day in the key voice, faint. */
+.kit-cell[data-cell="sprint"] { width: var(--row-col-sprint); gap: var(--sp-3); }
+.kit-cell[data-cell="sprint"] > svg { flex: none; }
+.kit-cell[data-cell="type"] { width: var(--row-col-kind); }
+.kit-cell:is([data-cell="updated"], [data-cell="created"]) { width: var(--row-col-stamp); font: var(--t-id); color: var(--text-3); }
+/* A display document's columns (prompt views): labels by name, progress and
+   age in the key voice, the environment and a custom field as words. */
+.kit-cell[data-cell="labels"] { width: var(--row-col-labels); }
+.kit-cell:is([data-cell="progress"], [data-cell="age"]) { width: var(--row-col-progress); font: var(--t-id); color: var(--text-3); }
+.kit-cell[data-cell="age"] { width: var(--row-col-age); }
+.kit-cell[data-cell="env"] { width: var(--row-col-env); }
+.kit-cell[data-cell^="field:"] { width: var(--row-col-field); }
+/* A row's end after its cells (C2.1): the age, then the unseen ring. The
+   age holds the --row-col-age column, end-aligned (RG8), so the cells
+   before it stand on one set of x's whatever the age says ("now", "3m");
+   a reserved ring adds its 8 + 8. */
+.kit-task-at { margin-inline-start: var(--sp-2); min-width: var(--row-col-age); justify-content: flex-end; }
+.kit-task-at.has-ring { min-width: calc(var(--row-col-age) + var(--sp-4)); }
+/* A quote under the title (C2.1): the row's second grid row, from the
+   title's x to the end; the first line keeps its 40. */
+.kit-task:has(> .kit-task-quote) { grid-template-rows: var(--row-list) auto; }
+.kit-task > .kit-task-quote { grid-column: 3 / -1; grid-row: 2; min-width: 0; padding-block-end: var(--sp-2); }
+/* The head's names keep the column-head voice over every cell's own face,
+   and a name a little wider than its cell runs into the 8px gap (toward
+   the start where the cell reads from the end), never an ellipsis. */
+.kit-task-head .kit-cell[data-cell] { font: inherit; color: inherit; overflow: visible; }
+.kit-task-head .kit-head-label { overflow: visible; text-overflow: clip; }
+
+/* app.css:5981-5989, inside the at-rule at app.css:5980 */
+@container (max-width: 760px) {
+  /* polish loop 6 (K6-1c): the epic column drops with due and last;
+     polish loop 8 (K8-6f, P343): the reporter drops before the assignee,
+     so two unnamed avatars never read as a stack */
+  .kit-cell:is([data-cell="last"], [data-cell="due"], [data-cell="epic"], [data-cell="reporter"], [data-cell="sprint"], [data-cell="updated"], [data-cell="created"]) { display: none; }
+  .kit-cell[data-cell="assignee"] { width: var(--row-col-who); justify-content: flex-end; }
+  .kit-cell[data-cell="assignee"] .kit-person { gap: 0; }
+  /* the name stays readable, at no width */
+  .kit-cell[data-cell="assignee"] .kit-cell-name { font-size: 0; }
+  .kit-task-head .kit-cell[data-cell="assignee"] > * { display: none; }
+}
+
+/* app.css:5992-5995, inside the at-rule at app.css:5991 */
+@container (max-width: 620px) {
+  /* polish loop 3 (P94): the points drop, in every section at once; the
+     state keeps a 16px slot (polish loop 8, below the state cell's rule);
+     the type's word with them (A1.1) */
+  .kit-cell:is([data-cell="pts"], [data-cell="type"]) { display: none; }
+}
+
+/* app.css:6005-6012 */
+/* A cell is its own region (DESIGN.md § The x-set: 0 · 28 after a lead
+   box): a mark leading a cell's words stands in the 20px lead box — the
+   state's 8px dot centred in its 16, the priority's 16px glyph — so the
+   word lands on +28, the person's 20px avatar likewise. */
+.kit-cell[data-cell="state"] > .kit-cell-dot,
+.kit-cell[data-cell="state"] .kit-state-mark > .kit-dot:first-child:not(:last-child) { margin-inline: var(--sp-1) var(--sp-2); }
+.kit-cell[data-cell="pri"] .kit-pri-mark { gap: var(--sp-2); }
+.kit-cell[data-cell="pri"] .kit-pri-mark > .kit-pri-glyph:not(:last-child) { width: var(--row-col-type); justify-content: flex-start; }
+
+/* app.css:6014-6018, inside the at-rule at app.css:6013 */
+@container (max-width: 520px) {
+  .kit-task-tags { display: none; }
+  .kit-cell[data-cell="pri"] { width: var(--row-col-type); }
+  .kit-cell[data-cell="pri"] .kit-pri-mark { gap: 0; }
+  .kit-cell[data-cell="pri"] .kit-pri-word { font-size: 0; }
+  .kit-task-head .kit-cell[data-cell="pri"] > * { display: none; }
+}
+
+/* app.css:6021-6022, inside the at-rule at app.css:6020 */
+@container (max-width: 420px) {
+  .kit-task { grid-template-columns: var(--row-col-type) minmax(0, 1fr) auto; }
+  .kit-task-key { display: none; }
+}
+
+/* app.css:6025-6043 */
+/* The board card face (kit TaskCard, grammar § 13b; polish loop 2, P47):
+   an object on the ground — L2 with a --hairline-2 inset ring, no shadow at
+   rest; the hover wash; the keyboard cursor rings in --text-3; the task
+   open beside the board is L3; the lifted card (the drag overlay) takes the
+   one soft shadow; the ghost is the slot it leaves. Faint ink steps up on
+   any tinted face, as a row's does. */
+/* Polish loop 6 (K6-15, P245; amends "no shadow at rest"): the canvas
+   card's face — --r-card and the one soft shadow at rest, as the board's
+   cards float on their canvas; the lifted card keeps its raise (a deeper
+   shadow), the keyboard ring keeps the shadow under it. */
+.kit-card {
+  --kit-ground: var(--surface);
+  background: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline-2), var(--shadow-card);
+  transition: background-color var(--duration-quick) var(--ease-smooth-out), box-shadow var(--duration-quick) var(--ease-smooth-out);
+}
+/* Hover and the keyboard cursor are one mark (record design, Work › Board):
+   the 4% ink wash and the ring's one step, --hairline-2 → --text-3, faded
+   on --duration-quick with the wash — never a lift (K15). */
+.kit-card[data-focused] { background: color-mix(in srgb, var(--text) 4%, var(--surface)); box-shadow: inset 0 0 0 1px var(--text-3), var(--shadow-card); }
+
+/* app.css:6047-6047, inside the at-rule at app.css:6046 */
+@media (hover: hover) {
+  .kit-card:hover { background: color-mix(in srgb, var(--text) 4%, var(--surface)); box-shadow: inset 0 0 0 1px var(--text-3), var(--shadow-card); }
+}
+
+/* app.css:6049-6049 */
+.kit-card[data-selected] { --kit-ground: var(--surface-2); background: var(--surface-2); }
+
+/* app.css:6053-6060 */
+.kit-card[data-lifted] { box-shadow: inset 0 0 0 1px var(--hairline-2), var(--shadow-card), var(--shadow-card); }
+.kit-card[data-ghost] { box-shadow: inset 0 0 0 1px var(--hairline-2); }
+.kit-card[data-ghost] { opacity: .4; }
+/* polish loop 3 (P124): the card never re-points --text-3 — the keyboard
+   ring above reads the real faint ink, never the --text-2 ring that was
+   the brightest line on the board; the key and the foot step up on their
+   own selectors. */
+.kit-card:is([data-focused], [data-selected]) :is(.kit-card-key, .kit-card-foot > :first-child, .kit-label) { color: var(--text-2); }
+
+/* app.css:6062-6062, inside the at-rule at app.css:6061 */
+@media (hover: hover) {
+  .kit-card:hover :is(.kit-card-key, .kit-card-foot > :first-child, .kit-label) { color: var(--text-2); }
+}
+
+/* app.css:6065-6065, inside the at-rule at app.css:6064 */
+@media (prefers-reduced-motion: reduce) {
+  .kit-card { transition: none; }
+}
+
+/* app.css:6086-6089 */
+@container (max-width: 760px) { .kit-tasks-head[data-hide-at="760"] > .kit-task-head { display: none; } }
+@container (max-width: 620px) { .kit-tasks-head[data-hide-at="620"] > .kit-task-head { display: none; } }
+@container (max-width: 520px) { .kit-tasks-head[data-hide-at="520"] > .kit-task-head { display: none; } }
+@container (max-width: 420px) { .kit-tasks-head[data-hide-at="420"] > .kit-task-head { display: none; } }
+
+/* app.css:6094-6094 */
+.kit-unseen { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* app.css:6122-6127 */
+/* The avatar stack: each disc opaque on its ground and ringed in it, so the
+   overlap reads as a stack on the page, a card, the rail or a hovered row. */
+.kit-avatar-stack > .actor-avatar {
+  background: color-mix(in srgb, var(--actor-hue, var(--text-2)) 14%, var(--kit-row-bg, var(--kit-ground, var(--bg))));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--actor-hue, var(--text-2)) 26%, transparent), 0 0 0 2px var(--kit-row-bg, var(--kit-ground, var(--bg)));
+}
+
+/* app.css:6186-6216 */
+/* The check face (kit/core/check.ts CHECK, kit Checkbox): a 16px box on its
+   ground ringed in --hairline-2, --r-check corners; checked, body ink with
+   a --bg tick (indeterminate a --bg dash); the ring steps to the faint ink
+   on hover. A native input draws its tick with a mask; the radix box holds
+   the tick's own path. Never the accent.
+   The check draws (transitions.dev checkbox check 25): the box fills on
+   --duration-quick, then the tick draws on --duration-medium from its short
+   leg; unchecking undraws it on --duration-quick, all on --ease-smooth-out.
+   The radix tick is a pathLength-1 stroke (dashoffset 1 → 0, so no length
+   to calibrate); the native tick is a mask, so
+   it wipes in the same direction (clip-path). Both marks stay mounted, so a
+   box that paints checked stays still. */
+.kit-check {
+  appearance: none; position: relative; display: inline-grid; place-content: center; flex: none;
+  width: 16px; height: 16px; margin: 0; border: 0; border-radius: var(--r-check); cursor: pointer;
+  background: var(--kit-row-bg, var(--kit-ground, var(--bg))); box-shadow: inset 0 0 0 1px var(--hairline-2);
+  transition: background-color var(--duration-quick) var(--ease-smooth-out), box-shadow var(--duration-quick) var(--ease-smooth-out);
+}
+.kit-check:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
+.kit-check:is(:checked, :indeterminate) { background: var(--text); box-shadow: none; }
+.kit-check::before {
+  content: ""; width: 12px; height: 12px; background: var(--bg);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--duration-quick) var(--ease-smooth-out);
+}
+.kit-check:checked::before { clip-path: inset(0); transition: clip-path var(--duration-medium) var(--ease-smooth-out); }
+.kit-check:indeterminate::before, .kit-check-dash { content: ""; display: block; width: 8px; height: 0; border-top: 2px solid var(--bg); border-radius: var(--r-pill); }
+.kit-check:indeterminate::before { background: none; -webkit-mask: none; mask: none; clip-path: none; }
+.kit-check:disabled { cursor: default; opacity: .4; }
+
+/* app.css:6232-6232 */
+@media (prefers-reduced-motion: reduce) { .kit-check, .kit-check::before, .kit-check-box, .kit-check-tick > path { transition: none; } }
+
+/* app.css:6252-6252, inside the at-rule at app.css:6251 */
+@media (pointer: coarse) {
+  .kit-field .vt-seg[role="radiogroup"]:not(.vt-seg-quiet) { --vt-seg-h: 44px; --vt-seg-ink: 0px; padding-block: 0; }
+}
+
+/* app.css:6255-6267 */
+/* The prose field (Textarea variant="prose"): the prose role on its own
+   line (body 14/20 in a drawer, read 15/24 on a page host — the words keep
+   their shape on submit: the deeper round, G18), growing to its cap and
+   then scrolling, the kit edge fade on the side that is cut (the
+   description in a form, typed in the face it is read in). */
+.kit-ta-prose { --kit-prose-face: var(--kit-prose-font, var(--t-ui)); font: var(--kit-prose-face); min-height: 96px; max-height: min(50vh, 480px); }
+/* The kit edge fade (F26-6): ONE way a cut block says there is more, a 16px
+   fade on the side that still has content (data-more / data-more-up, set
+   by kit/core/scroll-edges useScrollEdges): the prose field, the create
+   dialog's split list. */
+.kit-edge-fade[data-more] { -webkit-mask-image: linear-gradient(to top, transparent, #000 16px); mask-image: linear-gradient(to top, transparent, #000 16px); }
+.kit-edge-fade[data-more-up] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px); mask-image: linear-gradient(to bottom, transparent, #000 16px); }
+.kit-edge-fade[data-more][data-more-up] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+
+/* app.css:6369-6381 */
+/* The dialog's motion (kit Modal, Confirm, Dialog; transitions.dev 06, tokens
+   in :root): the panel scales up from --modal-scale as it opens and dips to
+   --modal-scale-close as it leaves, the scrim fading on the same clock.
+   `scale` and `opacity` only, so the panel's `translate` hang stays put;
+   radix keeps a closing panel mounted until its animation ends. */
+.kit-modal[data-state="open"] { animation: kit-modal-in var(--modal-open-dur) var(--modal-ease) backwards; }
+.kit-modal[data-state="closed"] { animation: kit-modal-out var(--modal-close-dur) var(--modal-ease) forwards; pointer-events: none; }
+.kit-scrim[data-state="open"] { animation: kit-scrim-in var(--modal-open-dur) var(--modal-ease) backwards; }
+.kit-scrim[data-state="closed"] { animation: kit-scrim-out var(--modal-close-dur) var(--modal-ease) forwards; }
+@keyframes kit-modal-in { from { opacity: 0; scale: var(--modal-scale); } }
+@keyframes kit-modal-out { to { opacity: 0; scale: var(--modal-scale-close); } }
+@keyframes kit-scrim-in { from { opacity: 0; } }
+@keyframes kit-scrim-out { to { opacity: 0; } }
+
+/* app.css:7090-7094 */
+/* ONE state mark per row (§ 5, K5-16, P130): the row's dot stands in the
+   state cell beside its word (8px, StateMark both's rhythm); a blank cell
+   — the section implies the state — shows neither, and a caller's own
+   StateMark both keeps its one dot, inside a picker that sets it too. */
+.kit-cell[data-cell="state"] { gap: var(--sp-2); }
+
+/* app.css:7105-7105, inside the at-rule at app.css:7104 */
+@container (max-width: 520px) {
+  .kit-cell[data-cell="state"] { width: var(--row-col-type); gap: 0; }
+}
+
+/* app.css:7107-7107, inside the at-rule at app.css:7104 */
+@container (max-width: 520px) {
+  .kit-task-head .kit-cell[data-cell="state"] > * { display: none; }
+}
+
+/* app.css:7109-7121 */
+/* No title relayouts on hover or selection: a TaskRow's verbs overlay the
+   row's end — the last cells, as wide as the verbs or --row-actions-w — on
+   the row's current ground, so a cell before them (the Backlog's points,
+   set in place) stays in reach; a selected row shows none (the drawer's
+   bar is their home). */
+.kit-task > .kit-task-cells { position: relative; align-self: stretch; }
+.kit-task-cells > .kit-row-actions {
+  inset-block: 0; inset-inline: auto 0; min-width: var(--row-actions-w, 0px);
+  justify-content: flex-end; padding-inline-start: var(--sp-2);
+  background: linear-gradient(to right, transparent, var(--kit-row-bg) var(--sp-2));
+}
+.kit-task.kit-row:is(:hover, :focus-within) > .kit-task-cells > .kit-row-actions { opacity: 1; pointer-events: auto; }
+.kit-task.kit-row[data-selected] > .kit-task-cells > .kit-row-actions { opacity: 0; visibility: hidden; pointer-events: none; }
+
+/* app.css:7187-7192, inside the at-rule at app.css:7186 */
+@media (hover: none) {
+  .kit-task-cells > .kit-row-actions { position: static; min-width: max(var(--row-actions-w, 0px), var(--kit-row-verbs, 44px)); padding-inline-start: 0; background: none; }
+  .kit-tasks:has(.kit-task-cells > .kit-row-actions) .kit-task-cells:not(:has(> .kit-row-actions))::after,
+  :is(.kit-tasks-head, .contents:has(> .kit-tasks-head)):has(~ * .kit-task-cells > .kit-row-actions) .kit-task-cells::after,
+  :is(.kit-tasks-head, .contents:has(> .kit-tasks-head)):has(~ * .kit-task-cells > .kit-row-actions) ~ * .kit-task-cells:not(:has(> .kit-row-actions))::after {
+    content: ""; flex: none; width: var(--kit-row-verbs, 44px);
+  }
+}
+
+/* app.css:7223-7234 */
+/* Not started is hollow (§ 9, K5-15, P204): the to-do and backlog dots are
+   a 1.5px ring, transparent inside (to do in the predicate ink, backlog in
+   the faint ink). Filled dots mean the work moved. */
+.kit-dot.is-ring { background: transparent; box-shadow: inset 0 0 0 1.5px var(--kit-dot-ring, var(--text-2)); }
+/* The dot's own swap (transitions.dev icon swap 09, kit StateDot): while a
+   new state's paint comes in, the dot holds two layers in its own box — the
+   old cross-fades out through the blur and the start scale as the new one
+   grows in — then it is one span again, identical to the new layer's end. */
+.kit-dot-layer { position: absolute; inset: 0; border-radius: inherit; }
+.kit-dot-layer.is-ring { box-shadow: inset 0 0 0 1.5px var(--kit-dot-ring, var(--text-2)); }
+.kit-dot-layer.is-out { animation: t-icon-out var(--icon-swap-dur) var(--icon-swap-ease) forwards; }
+.kit-dot-layer.is-in { animation: t-icon-in var(--icon-swap-dur) var(--icon-swap-ease) both; }
+
+/* app.css:7236-7237, inside the at-rule at app.css:7235 */
+@media (prefers-reduced-motion: reduce) {
+  .kit-dot-layer { animation: none !important; }
+  .kit-dot-layer.is-out { display: none; }
+}
+
+/* app.css:7255-7257 */
+/* A menu row (§ 13, K5-10, P212, P213): its hint spans the row under the
+   label and the keys; a reference stands on the label's line. */
+.kit-menu-hinted { row-gap: 0; }
+
+/* app.css:7259-7267 */
+/* A key inside a button (polish loop 8, K8-9, P332 — retires K5-17's cap in
+   a button): its glyphs alone in the button's own ink at 60%, no ring, no
+   box, --sp-1 after the label; a `flush` key pulls the button's own gap
+   back to --sp-1. The boxed cap stays for keys on the ground (Kbd). */
+.kit-kbd.is-in-button {
+  border: 0; padding: 0; background: none; margin-inline-start: var(--sp-1);
+  color: color-mix(in srgb, currentColor 60%, transparent);
+}
+.kit-kbd.is-in-button.is-flush { margin-inline-start: calc(var(--sp-1) - var(--sp-2)); }
+
+/* app.css:7305-7308 */
+/* The quick-add row (§ 5, K6-1e, P270): a row of the list on its grid, a
+   quiet field in the title column; a pending title waits in the faint ink. */
+.kit-task-add, .kit-task-pending { cursor: default; }
+.kit-task-add .kit-task-title > input { height: var(--ctl-h-sm); }
+
+/* app.css:7326-7356 */
+/* A fold in a stream is ONE event on the pitch — no margin from its host
+   (§ 6, K6-9, P227). */
+.kit-fold-row.is-inset { margin-block: 0; }
+/* The unfolding body (kit FoldBody; transitions.dev 21-accordion, tokens in
+   :root): the track grows 0fr → 1fr on --acc-expand and closes on
+   --acc-collapse, each state's rule carrying its own clock; the inner layer
+   cross-fades through --blur-small. Settled open it drops the clip (a row's
+   hover bleed, a focus ring) and holds no filter. */
+.kit-fold-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--acc-collapse) var(--acc-ease); }
+.kit-fold-body[data-open] { grid-template-rows: 1fr; transition: grid-template-rows var(--acc-expand) var(--acc-ease); }
+.kit-fold-inner {
+  min-width: 0; min-height: 0; overflow: clip; opacity: 0; filter: blur(var(--blur-small));
+  transition: opacity var(--acc-collapse) var(--acc-ease), filter var(--acc-collapse) var(--acc-ease);
+}
+.kit-fold-body[data-open] > .kit-fold-inner {
+  opacity: 1; filter: none;
+  transition: opacity var(--acc-expand) var(--acc-ease), filter var(--acc-expand) var(--acc-ease);
+}
+.kit-fold-body[data-settled] > .kit-fold-inner { overflow: visible; }
+/* A FoldSwap content that paints nothing (a reader's lead with nothing to
+   say) takes no room, so its host's gap is never paid twice. */
+.kit-fold-swap:empty { display: none; }
+/* FoldSwap's ONE cell (P25-M5): the arriving content stands in flow and
+   cross-fades in through --blur-small on --acc-expand; the leaving one lies
+   over it at the cell's top, out of flow, and fades out on --acc-collapse,
+   while the cell's own height tweens (script, --acc-ease). */
+.kit-fold-swap-cell { position: relative; display: grid; min-width: 0; }
+.kit-fold-swap[data-appear] { animation: kit-fold-swap-in var(--acc-expand) var(--acc-ease); }
+.kit-fold-swap[data-leaving] { position: absolute; inset-inline: 0; top: 0; pointer-events: none; animation: kit-fold-swap-out var(--acc-collapse) var(--acc-ease) forwards; }
+@keyframes kit-fold-swap-in { from { opacity: 0; filter: blur(var(--blur-small)); } }
+@keyframes kit-fold-swap-out { to { opacity: 0; filter: blur(var(--blur-small)); } }
+
+/* app.css:7358-7360, inside the at-rule at app.css:7357 */
+@media (prefers-reduced-motion: reduce) {
+  .kit-fold-body, .kit-fold-inner { transition: none !important; }
+  .kit-fold-swap { animation: none !important; }
+  .kit-fold-swap[data-leaving] { visibility: hidden; }
+}
+
+/* app.css:7375-7380 */
+/* The one pressed face (§ 13, K6-6b, P266; polish loop 7, K7-14): a pressed
+   verb presses WITH GROUND — the fill steps up (10% of the body ink into
+   L3), the ring stays --hairline-2, the words body ink. A --text-3 outline
+   was the brightest line on the card (06/071, 06/078). */
+.kit-btn-pressed { background: color-mix(in srgb, var(--text) 10%, var(--surface-2)); color: var(--text); box-shadow: inset 0 0 0 1px var(--hairline-2); }
+.kit-btn-pressed.border, .kit-btn-pressed.border:hover { border-color: var(--hairline-2); box-shadow: none; }
+
+/* app.css:7382-7388 */
+/* Nothing is sliced under a bar (§ 13, K6-6d, P253): a scroller under a
+   card bar or pinned tabs fades its top 12px once scrolled; the pinned
+   TabsList paints its ground and a 12px fade band under its rule. */
+.kit-fade-top[data-scrolled] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--sp-3));
+  mask-image: linear-gradient(to bottom, transparent, black var(--sp-3));
+}
+
+/* app.css:7407-7414 */
+/* ONE underline grammar for the quiet fields (§ 18, K6-12, P199): the
+   row's hairline (or none) at rest, the faint ink on hover, the accent on
+   focus — the line field, the quiet value, the prose body and a flat
+   composer's field in a modal alike. */
+.kit-line { border-bottom-color: var(--hairline); }
+:is(.kit-quiet-field, .kit-ta-prose) { border-bottom-color: transparent; }
+:is(.kit-line, .kit-quiet-field, .kit-ta-prose):hover { border-bottom-color: var(--text-3); }
+:is(.kit-line, .kit-quiet-field, .kit-ta-prose):focus { border-bottom-color: var(--accent); }
+
+/* app.css:7473-7478 */
+/* A combobox in a cell (K6-18, P134): Select quiet's face — the chevron on
+   the cell's end only on hover and focus. */
+.kit-combo-quiet .kit-combo-chevron { opacity: 0; transition: opacity var(--duration-quick) var(--ease-smooth-out); }
+.kit-combo-quiet:is(:hover, :focus-visible, [data-state="open"]) .kit-combo-chevron { opacity: 1; }
+@media (hover: none) { .kit-combo-quiet .kit-combo-chevron { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .kit-combo-quiet .kit-combo-chevron { transition: none; } }
+
+/* app.css:7510-7510, inside the at-rule at app.css:7509 */
+@container (width < 560px) {
+  .kit-meta-drop[data-drop="narrow"] { display: none; }
+}
+
+/* app.css:7554-7565 */
+/* The summary (unify, DESIGN.md § Sections and groups): its facts stand on
+   the region's edge in ONE label column (88 + 12), so its values land on
+   +100 — the task rows' title x — wherever it heads rows; `align`, the
+   indent and the 64/84/120 label columns are gone. */
+/* Empty-state points are explanation, not rows (DESIGN.md § Empty): unruled
+   tiles three across the column, never less than --w-point-min wide, or on
+   the host's lane tracks when it sets --lane-track (and its gap in
+   --kit-empty-gap), each point on the lane it explains. */
+.kit-empty-points {
+  grid-template-columns: var(--lane-track, repeat(auto-fit, minmax(min(100%, var(--w-point-min)), 1fr)));
+  column-gap: var(--kit-empty-gap, var(--sp-6));
+}
+
+/* app.css:7567-7570 */
+/* The reporter column (§ 5, K7-22b, P295): headed by the word "Reporter",
+   sortable like any column, its cell keeps --sp-4 of air before a following
+   person column, so two avatars never read as a stack (TB DK, 03/031). */
+.kit-cell[data-cell="reporter"] + .kit-cell:is([data-cell="assignee"], [data-cell="who"]) { margin-inline-start: var(--sp-2); }
+
+/* app.css:7717-7722 */
+/* (K8-19, P362) A PriorityMark that inherits its host's font flows in the
+   sentence like MetaLine's marks: its word on the line's baseline, its
+   glyph centred on the x-height with its block margins pulled in. */
+.kit-pri-mark.is-inherit { display: inline; vertical-align: baseline; }
+.kit-pri-mark.is-inherit > .kit-pri-glyph { display: inline-flex; vertical-align: middle; margin-block: calc(-1 * var(--sp-1)); }
+.kit-pri-mark.is-inherit > .kit-pri-glyph:not(:last-child) { margin-inline-end: var(--sp-1); }
+
+/* app.css:7724-7726 */
+/* (K8-15, P337) An empty Board's points on its lanes: the caller's lane
+   template (`pointTracks`) with its own gap token, each point on its lane. */
+.kit-empty-points.is-tracked { column-gap: var(--kit-empty-gap, var(--lane-gap)); }
