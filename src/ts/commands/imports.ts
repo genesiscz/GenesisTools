@@ -246,7 +246,7 @@ export function registerImportsCommands(parent: Command): void {
         out.println("");
         out.println(
             pc.dim(
-                `  Next: ${suggestCommand("tools ts imports lazy", { subcommand: ["imports", "analyze"], remove: ["--depth", "--top"] })}`
+                `  Next: ${suggestCommand(toolCommand("ts imports"), { subcommand: ["imports"], replace: ["analyze", "lazy"], remove: ["--depth", "--top"] })}`
             )
         );
     });
