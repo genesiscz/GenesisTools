@@ -22,6 +22,11 @@ export interface TransparentRunOptions {
     onBattery?: boolean;
     caller?: string;
     batchBytes?: number;
+    /**
+     * Allocated bytes of input per run. A file starts only while the bytes already started are below this, so the
+     * last file can pass it; the files after it wait for the next run and are counted in `deferred`.
+     */
+    maxInputBytes?: number;
 }
 
 export interface TransparentRunResult {
@@ -34,6 +39,8 @@ export interface TransparentRunResult {
     savedBytes: number;
     outcomes: Outcome[];
     recovery: { path: string; status: string }[];
+    /** Planned files that did not start because `maxInputBytes` was spent. */
+    deferred: { files: number; bytes: number };
 }
 
 /** A failed power-source probe never grants permission to rewrite files. */
@@ -72,6 +79,7 @@ export async function applyTransparent(options: TransparentRunOptions): Promise<
         savedBytes: 0,
         outcomes: [],
         recovery: [],
+        deferred: { files: 0, bytes: 0 },
     };
     if (!options.onBattery && (await batteryPower())) {
         result.skippedBattery = true;
@@ -89,12 +97,16 @@ export async function applyTransparent(options: TransparentRunOptions): Promise<
     const candidates = options.candidates.filter((candidate) => !heldPaths.has(candidate.path));
     const seen = new Set<string>();
     const journalTimes = new Map<string, string>();
-    for (let at = 0; at < candidates.length; ) {
+    let startedBytes = 0;
+    const budgetSpent = () => options.maxInputBytes !== undefined && startedBytes >= options.maxInputBytes;
+    let at = 0;
+    while (at < candidates.length && !budgetSpent()) {
         const batch: { candidate: Candidate; swaps: Outcome[]; complete: boolean }[] = [];
         let bytes = 0;
         while (
             at < candidates.length &&
-            (bytes === 0 || bytes + candidates[at].alloc <= (options.batchBytes ?? 256 * 1024 ** 2))
+            (bytes === 0 || bytes + candidates[at].alloc <= (options.batchBytes ?? 256 * 1024 ** 2)) &&
+            !budgetSpent()
         ) {
             const candidate = candidates[at++];
             if (seen.has(candidate.path) || !existsSync(candidate.path)) {
@@ -103,6 +115,7 @@ export async function applyTransparent(options: TransparentRunOptions): Promise<
 
             seen.add(candidate.path);
             bytes += candidate.alloc;
+            startedBytes += candidate.alloc;
             const startedAt = new Date().toISOString();
             let original: Outcome;
             try {
@@ -201,5 +214,7 @@ export async function applyTransparent(options: TransparentRunOptions): Promise<
         }
     }
 
+    const waiting = candidates.slice(at).filter((candidate) => !seen.has(candidate.path));
+    result.deferred = { files: waiting.length, bytes: waiting.reduce((sum, candidate) => sum + candidate.alloc, 0) };
     return result;
 }
