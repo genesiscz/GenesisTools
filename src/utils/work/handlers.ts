@@ -808,29 +808,30 @@ export const workHandlers: WorkHandlers = {
         }
 
         const project = p.project ?? session.ctx.project;
-        if (session.call.dryRun === true) {
-            return okReply(
-                "pull",
-                { made: [], updated: [], drift: [] },
-                {
-                    dryRun: true,
-                    diagnostics: [
-                        infoDiagnostic(
-                            "PREVIEW",
-                            `Would pull ${p.keys.length} item(s) from ${p.connector} into ${project}.`
-                        ),
-                    ],
-                }
-            );
-        }
-
+        // A dry run reads the outside as a pull does, then throws its writes away.
+        const dryRun = session.call.dryRun === true;
         const random = session.ctx.random ?? randomItemSuffix;
         try {
             const report = await pullRemote(
                 { ...sync.deps, project, newId: () => newItemId(random) },
-                { connector: p.connector, remoteKeys: p.keys }
+                { connector: p.connector, remoteKeys: p.keys, tree: p.tree === true, preview: dryRun }
             );
-            return okReply("pull", report);
+
+            if (!dryRun) {
+                return okReply("pull", report);
+            }
+
+            const make = report.preview?.make.length ?? 0;
+            const update = report.preview?.update.length ?? 0;
+            return okReply("pull", report, {
+                dryRun: true,
+                diagnostics: [
+                    infoDiagnostic(
+                        "PREVIEW",
+                        `Would make ${make} and change ${update} item(s) from ${p.connector} in ${project}; nothing was written.`
+                    ),
+                ],
+            });
         } catch (error) {
             return failReply("pull", [errorDiagnostic("CONNECTOR_PULL_FAILED", String(error), "connector")]);
         }
