@@ -187,3 +187,19 @@
 .work-tone-success { color: var(--work-tone-success); }
 .work-tone-warn { color: var(--work-tone-warn); }
 .work-tone-danger { color: var(--work-tone-danger); }
+
+/* P8: the tree of epics in the sidebar. It hides with the labels when the sidebar is an icon rail. */
+.work-side-tree {
+    padding: 0.25rem 0.5rem 0.75rem;
+}
+
+[data-collapsible="icon"] .work-side-tree {
+    display: none;
+}
+
+.work-side-label {
+    padding: 0.5rem 0.5rem 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: color-mix(in oklch, var(--sidebar-foreground) 50%, transparent);
+}
