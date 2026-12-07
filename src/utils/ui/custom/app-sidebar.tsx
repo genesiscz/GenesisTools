@@ -34,6 +34,8 @@ export interface SidebarNavGroup {
     label: string;
     theme: SidebarGroupTheme;
     items: SidebarNavItem[];
+    /** What the group shows under its items: a tree or a picker that belongs to this place in the sidebar. */
+    content?: ReactNode;
 }
 
 interface AppSidebarProps {
@@ -57,8 +59,6 @@ interface AppSidebarProps {
         LinkComponent: SidebarLinkComponent;
     }>;
     LinkComponent: SidebarLinkComponent;
-    /** Extra content of the scroll area, after the nav groups (a tree of the open project, a list of pins). */
-    children?: ReactNode;
 }
 
 const groupLabel: Record<SidebarGroupTheme, string> = {
@@ -88,7 +88,6 @@ export function AppSidebar({
     renderFooter,
     MenuItemComponent,
     LinkComponent,
-    children,
 }: AppSidebarProps) {
     const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
@@ -118,8 +117,8 @@ export function AppSidebar({
             </SidebarHeader>
 
             <SidebarContent className="px-2">
-                {navGroups.map((group) => (
-                    <SidebarGroup key={group.label}>
+                {navGroups.map((group, index) => (
+                    <SidebarGroup key={group.label || `group-${index}`}>
                         {group.label && (
                             <SidebarGroupLabel className={`${groupLabel[group.theme]} text-[10px] font-semibold`}>
                                 <span className="first-letter:uppercase">{group.label}</span>
@@ -165,10 +164,10 @@ export function AppSidebar({
                                     );
                                 })}
                             </SidebarMenu>
+                            {group.content}
                         </SidebarGroupContent>
                     </SidebarGroup>
                 ))}
-                {children}
             </SidebarContent>
 
             {renderFooter ? (
