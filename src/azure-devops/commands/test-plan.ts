@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolveWorkItemId } from "@app/azure-devops/lib/comments";
+import { scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
 import { type SnapshotName, saveSnapshot } from "@app/azure-devops/lib/test-plans/files";
 import { parseIdList, parsePlanRef, parseSuiteRef, type SuiteRef } from "@app/azure-devops/lib/test-plans/refs";
 import {
@@ -152,8 +153,9 @@ function report<T>(
     );
 }
 
-function service(): { plans: TestPlans; org: string } {
-    const config = requireConfig();
+/** The plans of the configured project, or of the project a pasted plan URL names. */
+function service(planInput?: string): { plans: TestPlans; org: string } {
+    const config = scopeConfigToProject(requireConfig(), { input: planInput });
     return { plans: testPlans(config), org: config.org };
 }
 
@@ -277,7 +279,7 @@ export function registerTestPlanCommand(program: Command, caseService: typeof se
             .description("A plan with its suite tree and the test case count of each suite")
             .argument("<plan>", "Plan id or Test Plans URL")
     ).action(async (input: string, options: FormatOptions) => {
-        const { plans, org } = service();
+        const { plans, org } = service(input);
         const ref = parsePlanRef(input, org);
         const plan = await plans.planDetails(ref);
         await show({
@@ -358,7 +360,7 @@ export function registerTestPlanCommand(program: Command, caseService: typeof se
             return;
         }
 
-        const { plans, org } = service();
+        const { plans, org } = service(planArg);
         const outcome = await plans.updatePlan(parsePlanRef(planArg, org), input, options.confirm === true);
         report(options, ["testplan", "update"], outcome, (plan) => `updated plan ${plan.id} "${plan.name}"`);
     });
@@ -369,7 +371,7 @@ export function registerTestPlanCommand(program: Command, caseService: typeof se
             .description("Delete a test plan and its suites (test cases stay)")
             .argument("<plan>", "Plan id or URL")
     ).action(async (planArg: string, options: PlanFlags) => {
-        const { plans, org } = service();
+        const { plans, org } = service(planArg);
         const outcome = await plans.deletePlan(parsePlanRef(planArg, org), options.confirm === true);
         report(
             options,
@@ -396,7 +398,7 @@ function registerSuiteCommands(testplan: Command): void {
             .argument("<plan>", "Plan id, or a URL with planId and suiteId")
             .argument("[suite]", "Suite id (when <plan> is an id)")
     ).action(async (planArg: string, suiteArg: string | undefined, options: FormatOptions) => {
-        const { plans, org } = service();
+        const { plans, org } = service(planArg);
         const ref = suiteRefOf(planArg, suiteArg, org);
         const details = await plans.suiteDetails(ref);
         await show({
@@ -440,7 +442,7 @@ function registerSuiteCommands(testplan: Command): void {
                 return;
             }
 
-            const { plans, org } = service();
+            const { plans, org } = service(planArg);
             const { planId } = parsePlanRef(planArg, org);
             const outcome = await plans.createSuite(
                 {
@@ -477,7 +479,7 @@ function registerSuiteCommands(testplan: Command): void {
             suiteArg: string | undefined,
             options: FormatOptions & { name?: string; parent?: string; query?: string; confirm?: boolean }
         ) => {
-            const { plans, org } = service();
+            const { plans, org } = service(planArg);
             const outcome = await plans.updateSuite(
                 suiteRefOf(planArg, suiteArg, org),
                 { name: options.name, parentId: positiveInt(options.parent, "--parent"), query: options.query },
@@ -499,7 +501,7 @@ function registerSuiteCommands(testplan: Command): void {
             .argument("<plan>", "Plan id, or a URL with planId and suiteId")
             .argument("[suite]", "Suite id (when <plan> is an id)")
     ).action(async (planArg: string, suiteArg: string | undefined, options: FormatOptions & { confirm?: boolean }) => {
-        const { plans, org } = service();
+        const { plans, org } = service(planArg);
         const outcome = await plans.deleteSuite(suiteRefOf(planArg, suiteArg, org), options.confirm === true);
         report(
             options,
@@ -526,7 +528,7 @@ function registerSuiteCommands(testplan: Command): void {
                 suiteArg: string | undefined,
                 options: FormatOptions & { cases: string[]; confirm?: boolean }
             ) => {
-                const { plans, org } = service();
+                const { plans, org } = service(planArg);
                 const ref = suiteRefOf(planArg, suiteArg, org);
                 const ids = parseIdList(options.cases, "test case");
 
@@ -562,7 +564,7 @@ function registerPointCommands(testplan: Command): void {
             .argument("[suite]", "Suite id (when <plan> is an id)")
             .option("--case <id>", "Only the points of this test case")
     ).action(async (planArg: string, suiteArg: string | undefined, options: FormatOptions & { case?: string }) => {
-        const { plans, org } = service();
+        const { plans, org } = service(planArg);
         const points = await plans.points(suiteRefOf(planArg, suiteArg, org), {
             testCaseId: positiveInt(options.case, "--case"),
         });
@@ -599,7 +601,7 @@ function registerPointCommands(testplan: Command): void {
                 return;
             }
 
-            const { plans, org } = service();
+            const { plans, org } = service(planArg);
             const result = await plans.setOutcome(
                 {
                     ...suiteRefOf(planArg, suiteArg, org),
