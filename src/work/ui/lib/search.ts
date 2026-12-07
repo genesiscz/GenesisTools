@@ -8,6 +8,10 @@ import { z } from "zod";
 export const WORK_VIEWS = ["tree", "list", "board", "timeline"] as const;
 export type WorkView = (typeof WORK_VIEWS)[number];
 
+/** How wide a day is on the timeline. */
+export const WORK_ZOOMS = ["day", "week", "month"] as const;
+export type WorkZoom = (typeof WORK_ZOOMS)[number];
+
 export const WORK_GROUPS = ["state", "type", "severity", "worker", "parent"] as const;
 export type WorkGroup = (typeof WORK_GROUPS)[number];
 
@@ -38,6 +42,8 @@ export const workSearchSchema = z.object({
     group: z.enum(WORK_GROUPS).optional().catch(undefined),
     /** Board: one lane per top-level parent. */
     lanes: z.enum(["none", "parent"]).optional().catch(undefined),
+    /** Timeline: the scale. */
+    zoom: z.enum(WORK_ZOOMS).optional().catch(undefined),
     /** A column name; a leading "-" sorts down. */
     sort: text,
     /** The item whose detail is open. */
