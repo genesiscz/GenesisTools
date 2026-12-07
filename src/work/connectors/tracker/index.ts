@@ -559,6 +559,103 @@ export async function syncLinks(
     }
 }
 
+/** The labels of a task as the door answers them: plain names, or objects with a name. */
+function labelsOf(task: Record<string, unknown>): string[] | undefined {
+    if (!Array.isArray(task.labels)) {
+        return undefined;
+    }
+
+    return task.labels.flatMap((label: unknown) => {
+        if (typeof label === "string") {
+            return [label];
+        }
+
+        if (typeof label === "object" && label !== null && "name" in label && typeof label.name === "string") {
+            return [label.name];
+        }
+
+        return [];
+    });
+}
+
+/**
+ * One outside task as a pull reads it. A numeric id is its key: the spelling a child's `parentId` and a push use. The
+ * door leaves `parentId` out for a task with no parent.
+ */
+export function remoteOf(task: Record<string, unknown>, asked: string, settings: TrackerSettings): RemoteItem {
+    const status = typeof task.status === "string" ? task.status : undefined;
+    const labels = labelsOf(task);
+    const type = localTypeOf(task.type, labels ?? [], settings);
+    const parent = task.parentId;
+    return {
+        remoteKey: typeof task.id === "number" ? String(task.id) : asked,
+        ...(typeof task.title === "string" ? { title: task.title } : {}),
+        // An untouched render of the fields is the item's own body as this side sent it, not a change.
+        ...(typeof task.body === "string" && !isUntouchedRender(task.body) ? { body: task.body } : {}),
+        ...(type !== undefined ? { type } : {}),
+        ...(status !== undefined && Object.hasOwn(STATE_OF, status) ? { state: STATE_OF[status] } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(labels !== undefined ? { labels } : {}),
+        parentKey: typeof parent === "number" && parent > 0 ? String(parent) : null,
+    };
+}
+
+/** The keys of the children a read with `include: ["children"]` lists; the door lists at most 200 of one task. */
+function childKeysOf(task: Record<string, unknown>): string[] {
+    const rows: unknown[] = Array.isArray(task.children) ? task.children : [];
+    return rows.flatMap((row) =>
+        typeof row === "object" && row !== null && "id" in row && typeof row.id === "number" ? [String(row.id)] : []
+    );
+}
+
+/**
+ * Reads outside tasks by key, one `get` each. With `tree` each read also lists the task's children (every one,
+ * whatever a content lens would fold), and the walk goes on with them level by level, so a parent always comes before
+ * its children and each task is read once. One read per task, because a tree row carries no body.
+ */
+export async function readTasks(
+    call: Kit["call"],
+    settings: TrackerSettings,
+    ask: { remoteKeys: readonly string[]; tree?: boolean }
+): Promise<RemoteItem[]> {
+    const remotes: RemoteItem[] = [];
+    // The keys asked for or read so far, in both spellings: as asked and as the task's id.
+    const seen = new Set<string>();
+    let level: string[] = [...ask.remoteKeys];
+
+    while (level.length > 0) {
+        const below: string[] = [];
+
+        for (const key of level) {
+            if (seen.has(key)) {
+                continue;
+            }
+
+            seen.add(key);
+            const args = ask.tree
+                ? { kind: "task", id: key, include: ["children"], lens: "all" }
+                : { kind: "task", id: key };
+            const task = taskOf(answer(await call(settings.server, "get", scoped(settings, args)), `get ${key}`));
+            const remote = remoteOf(task, key, settings);
+
+            if (remote.remoteKey !== key && seen.has(remote.remoteKey)) {
+                continue;
+            }
+
+            seen.add(remote.remoteKey);
+            remotes.push(remote);
+
+            if (ask.tree) {
+                below.push(...childKeysOf(task).filter((child) => !seen.has(child)));
+            }
+        }
+
+        level = below;
+    }
+
+    return remotes;
+}
+
 export const trackerConnector: Connector<unknown> = {
     id: "tracker",
     settings: trackerSettings,
@@ -744,52 +841,9 @@ export const trackerConnector: Connector<unknown> = {
 
     async pull(ask, ctx): Promise<RemoteItem[]> {
         const settings = trackerSettings.parse(ctx.settings);
-        return withKit(
-            async (kit) => {
-                const call = pacedCall(kit.call.bind(kit));
-                const remotes: RemoteItem[] = [];
-
-                for (const key of ask.remoteKeys) {
-                    const reply = answer(
-                        await call(settings.server, "get", scoped(settings, { kind: "task", id: key })),
-                        `get ${key}`
-                    );
-                    const task = taskOf(reply);
-                    const status = typeof task.status === "string" ? task.status : undefined;
-                    const labels = Array.isArray(task.labels)
-                        ? task.labels.flatMap((label: unknown) => {
-                              if (typeof label === "string") {
-                                  return [label];
-                              }
-
-                              if (
-                                  typeof label === "object" &&
-                                  label !== null &&
-                                  "name" in label &&
-                                  typeof label.name === "string"
-                              ) {
-                                  return [label.name];
-                              }
-
-                              return [];
-                          })
-                        : undefined;
-                    const type = localTypeOf(task.type, labels ?? [], settings);
-                    remotes.push({
-                        remoteKey: key,
-                        ...(typeof task.title === "string" ? { title: task.title } : {}),
-                        // An untouched render of the fields is the item's own body as this side sent it, not a change.
-                        ...(typeof task.body === "string" && !isUntouchedRender(task.body) ? { body: task.body } : {}),
-                        ...(type !== undefined ? { type } : {}),
-                        ...(status !== undefined && Object.hasOwn(STATE_OF, status) ? { state: STATE_OF[status] } : {}),
-                        ...(status !== undefined ? { status } : {}),
-                        ...(labels !== undefined ? { labels } : {}),
-                    });
-                }
-
-                return remotes;
-            },
-            { servers: [settings.server], timeoutMs: 60_000 }
-        );
+        return withKit((kit) => readTasks(pacedCall(kit.call.bind(kit)), settings, ask), {
+            servers: [settings.server],
+            timeoutMs: 60_000,
+        });
     },
 };

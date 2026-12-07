@@ -36,6 +36,7 @@ import {
     pacedCall,
     patchOf,
     rateLimitPause,
+    readTasks,
     syncLinks,
     trackerFacts,
     trackerSettings,
@@ -676,6 +677,56 @@ describe("the tracker connector", () => {
         expect(hasLink(links, { rel: "relates", target: "3540" })).toBe(true);
         expect(hasLink(links, { rel: "blocks", target: "3541" })).toBe(false);
         expect(hasLink(links, { rel: "relates", target: "3541" })).toBe(false);
+    });
+
+    test("a pull with the tree reads each task once with its children, level by level, and names each parent by its id", async () => {
+        // The door's answer to get {kind: "task", include: ["children"]}: the task's own row, its parentId left out
+        // at the top, and its children as compact rows.
+        const tasks: Record<string, Record<string, unknown>> = {
+            "10": {
+                id: 10,
+                title: "epic",
+                type: "epic",
+                status: "todo",
+                body: "the plan",
+                children: [{ id: 11 }, { id: 12 }],
+            },
+            "11": {
+                id: 11,
+                title: "feature",
+                type: "story",
+                status: "in_progress",
+                parentId: 10,
+                children: [{ id: 13 }],
+            },
+            "12": { id: 12, title: "bug", type: "bug", status: "done", parentId: 10, children: [] },
+            "13": { id: 13, title: "task", type: "task", status: "todo", parentId: 11, children: [] },
+        };
+        const calls: Record<string, unknown>[] = [];
+        const call = async (_server: string, _tool: string, args?: Record<string, unknown>) => {
+            calls.push(args ?? {});
+            const task = tasks[String(args?.id)];
+            return { content: [{ type: "text", text: SafeJSON.stringify(task) }] };
+        };
+        const settings = trackerSettings.parse({ server: "tracker", project: "demo" });
+
+        const read = await readTasks(call, settings, { remoteKeys: ["10"], tree: true });
+        expect(read.map(({ remoteKey, parentKey }) => [remoteKey, parentKey])).toEqual([
+            ["10", null],
+            ["11", "10"],
+            ["12", "10"],
+            ["13", "11"],
+        ]);
+        expect(read[0]).toMatchObject({ title: "epic", body: "the plan", state: "open" });
+        expect(calls).toEqual(
+            ["10", "11", "12", "13"].map((id) => ({ kind: "task", id, include: ["children"], lens: "all" }))
+        );
+
+        calls.length = 0;
+        expect((await readTasks(call, settings, { remoteKeys: ["13"] })).map(({ remoteKey }) => remoteKey)).toEqual([
+            "13",
+        ]);
+        expect(calls).toEqual([{ kind: "task", id: "13" }]);
     });
 
     test("the links follow the item: a missing one is made, a dropped one this side made is deleted, a hand-made one stays", async () => {

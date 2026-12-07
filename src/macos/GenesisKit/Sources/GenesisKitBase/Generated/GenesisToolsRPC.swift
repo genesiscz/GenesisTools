@@ -19194,19 +19194,22 @@ public struct WorkPullParams: Codable, Sendable {
     public var `connector`: String
     public var `keys`: [String]
     public var `project`: String?
+    public var `tree`: Bool?
     public var `call`: WorkPullParamsCall?
-    public init(`connector`: String, `keys`: [String], `project`: String? = nil, `call`: WorkPullParamsCall? = nil) {
+    public init(`connector`: String, `keys`: [String], `project`: String? = nil, `tree`: Bool? = nil, `call`: WorkPullParamsCall? = nil) {
         self.`connector` = `connector`
         self.`keys` = `keys`
         self.`project` = `project`
+        self.`tree` = `tree`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `connector`; case `keys`; case `project`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `connector`; case `keys`; case `project`; case `tree`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`connector` = try box.decode(String.self, forKey: .`connector`)
         self.`keys` = try box.decode([String].self, forKey: .`keys`)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
+        self.`tree` = try box.decodeIfPresent(Bool.self, forKey: .`tree`)
         self.`call` = try box.decodeIfPresent(WorkPullParamsCall.self, forKey: .`call`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -19214,6 +19217,7 @@ public struct WorkPullParams: Codable, Sendable {
         try box.encode(`connector`, forKey: .`connector`)
         try box.encode(`keys`, forKey: .`keys`)
         try box.encodeIfPresent(`project`, forKey: .`project`)
+        try box.encodeIfPresent(`tree`, forKey: .`tree`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
 }
