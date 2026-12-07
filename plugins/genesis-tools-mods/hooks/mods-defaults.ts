@@ -35,6 +35,7 @@ export const MODS_DEFAULTS: ModsSettings = {
         hint: "once",
         errors: "line",
         writes: "full",
+        breaks: "shown",
     },
     cacheBand: { enabled: false, warnMinutes: 10, cautionMinutes: 20, others: true },
     tmpUsage: { enabled: false, minutes: 5 },
