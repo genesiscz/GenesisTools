@@ -33,6 +33,10 @@ export const Route = createRootRoute({
     }),
     shellComponent: RootDocument,
     component: RootComponent,
+    // The server sends the document shell only, and every route below inherits that. Each view reads its data in
+    // the browser and the settings live in localStorage, so a page the server drew from the default settings never
+    // matched the browser's first render (a hydration error for each stored setting that changes the layout).
+    ssr: false,
 });
 
 function RootDocument({ children }: { children: ReactNode }) {
