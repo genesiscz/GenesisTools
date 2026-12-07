@@ -295,6 +295,8 @@ export class TelegramHistoryStore {
                     updated_at_unix INTEGER NOT NULL
                 )`);
                 db.run("CREATE INDEX idx_peers_peer_id ON peers(peer_id)");
+                // export --all finds the chats with messages in a date range from this index alone.
+                db.run("CREATE INDEX IF NOT EXISTS idx_messages_date_chat ON messages(date_unix, chat_id)");
             })();
         }
 
@@ -524,6 +526,49 @@ export class TelegramHistoryStore {
 			ORDER BY date_unix ASC
 			${limitClause}
 		`)
+            .all(...params) as MessageRow[];
+    }
+
+    /** The chats with at least one message in the range, by chat id. Chats without a chats row are included. */
+    listChatIdsWithMessages(since?: Date, until?: Date): string[] {
+        const db = this.getDb();
+        const rows = db
+            .query(`SELECT DISTINCT chat_id FROM messages WHERE date_unix >= ? AND date_unix <= ? ORDER BY chat_id`)
+            .all(
+                since ? Math.floor(since.getTime() / 1000) : Number.MIN_SAFE_INTEGER,
+                until ? Math.floor(until.getTime() / 1000) : Number.MAX_SAFE_INTEGER
+            ) as Array<Pick<MessageRow, "chat_id">>;
+
+        return rows.map((row) => row.chat_id);
+    }
+
+    /**
+     * One page of a chat's messages in the range, oldest first (date, then id). after is the last row of the previous
+     * page; the next page starts right after it, so pages neither skip nor repeat a row.
+     */
+    getMessagesPage(
+        chatId: string,
+        options: { since?: Date; until?: Date; after?: Pick<MessageRow, "date_unix" | "id">; limit: number }
+    ): MessageRow[] {
+        const db = this.getDb();
+        const params: (string | number)[] = [
+            chatId,
+            options.since ? Math.floor(options.since.getTime() / 1000) : Number.MIN_SAFE_INTEGER,
+            options.until ? Math.floor(options.until.getTime() / 1000) : Number.MAX_SAFE_INTEGER,
+        ];
+        let afterFilter = "";
+
+        if (options.after) {
+            afterFilter = " AND (date_unix > ? OR (date_unix = ? AND id > ?))";
+            params.push(options.after.date_unix, options.after.date_unix, options.after.id);
+        }
+
+        params.push(options.limit);
+        return db
+            .query(
+                `SELECT * FROM messages WHERE chat_id = ? AND date_unix >= ? AND date_unix <= ?${afterFilter}
+                 ORDER BY date_unix ASC, id ASC LIMIT ?`
+            )
             .all(...params) as MessageRow[];
     }
 

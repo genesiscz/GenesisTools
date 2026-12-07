@@ -234,6 +234,12 @@ export async function backfillSenders(
     return learned;
 }
 
+/** True for a group or a channel, whose md export names each sender; a private chat keeps the one-title form. */
+export function exportNamesSenders(store: TelegramHistoryStore, chatId: string): boolean {
+    const chatType = store.getChat(chatId)?.chat_type;
+    return chatType === "group" || chatType === "channel";
+}
+
 /**
  * For the md export of a group or a channel: messages.sender_id to the display name, for each sender with a named peers
  * row. undefined for a private chat or a chat without a chats row, so its export keeps the one-title form.
@@ -243,9 +249,7 @@ export function senderNamesForExport(
     chatId: string,
     rows: Pick<MessageRow, "sender_id">[]
 ): Map<string, string> | undefined {
-    const chatType = store.getChat(chatId)?.chat_type;
-
-    if (chatType !== "group" && chatType !== "channel") {
+    if (!exportNamesSenders(store, chatId)) {
         return undefined;
     }
 

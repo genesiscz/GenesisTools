@@ -84,6 +84,21 @@ describe("exportAllChats", () => {
         expect(md.match(/^- /gm)?.length).toBe(2);
     });
 
+    it("streams a chat in pages without skipping or repeating the messages of one second across a page edge", async () => {
+        const messages = Array.from({ length: 2500 }, (_, index) =>
+            invented(index + 1, new Date(Date.UTC(2026, 2, 1, 0, 0, Math.floor(index / 3))).toISOString())
+        );
+        store.insertMessages("404", messages);
+
+        const index = await exportAllChats(store, { dir, format: "txt" });
+        const lines = (await Bun.file(join(dir, "404.txt")).text()).split("\n");
+
+        expect(index.chats.map((chat) => chat.messages)).toEqual([2500]);
+        expect(lines.length).toBe(2500);
+        expect(new Set(lines.map((line) => line.replace(/^.*: /, ""))).size).toBe(2500);
+        expect(readdirSync(dir).sort()).toEqual(["404.txt", "index.json"]);
+    });
+
     it("writes an index with no chats when no chat has messages in the range", async () => {
         store.insertMessages("101", [invented(1, "2026-03-01T10:00:00Z")]);
 
