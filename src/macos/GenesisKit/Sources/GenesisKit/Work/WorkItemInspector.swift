@@ -43,6 +43,8 @@ public struct WorkItemInspector: View {
     private let openCommit: (String) -> Void
     private let openPullRequest: (String) -> Void
     @FocusState private var commentFocused: Bool
+    @State private var choosingParent = false
+    @State private var childType = "task"
     private let externalLink: (String, URL) -> AnyView
 
     public init(model: WorkScreenModel, drafts: WorkItemInspectorDrafts, projectRoot: String?,
@@ -103,6 +105,7 @@ public struct WorkItemInspector: View {
                 .accessibilityIdentifier("work.detail.container-back")
                 .frameProbe("work.detail.container-back")
             }
+            if !detail.ancestors.isEmpty { path(detail.ancestors) }
             itemHeading(detail.item, ref: ref)
             if let previous = model.movedFrom {
                 VStack(alignment: .leading, spacing: 6) {
@@ -139,6 +142,7 @@ public struct WorkItemInspector: View {
                     }
                 }
             }
+            children(detail, ref: ref)
             if !detail.refs.isEmpty {
                 section("References") { references(detail.refs) }
             }
@@ -243,6 +247,13 @@ public struct WorkItemInspector: View {
                             .accessibilityIdentifier("work.detail.action.add-member")
                             .disabled(pending)
                     }
+                    moveButton(detail, ref: ref, pending: pending)
+                    if !detail.ancestors.isEmpty {
+                        action("Remove parent", symbol: "arrow.turn.left.up", id: "remove-parent", pending: pending) {
+                            await model.write(.move(ref: ref, parent: .noParent))
+                        }
+                        .instantTooltip("Put this item at the top of the plan tree")
+                    }
                     reason(.drop, ref: ref, title: detail.item.title, pending: pending)
                 }
             }
@@ -277,6 +288,104 @@ public struct WorkItemInspector: View {
             await model.write(kind.action(ref: ref, text: value))
         }
         .id(key)
+    }
+
+    /// The items above this one, root first. Each step opens its item, and Back returns here.
+    private func path(_ ancestors: [WorkRowValue]) -> some View {
+        WrapLayout(spacing: 4, lineSpacing: 4) {
+            ForEach(Array(ancestors.enumerated()), id: \.element.ref) { position, step in
+                HStack(spacing: 4) {
+                    if position > 0 {
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary).accessibilityHidden(true)
+                    }
+                    Button { model.selectMember(step.ref) } label: {
+                        Text(verbatim: step.title).lineLimit(1).truncationMode(.middle)
+                    }
+                    .buttonStyle(.genHoverPlain())
+                    .instantTooltip("Open the \(WorkWords.type(step.type).lowercased()) “\(step.title)”")
+                    .accessibilityLabel("Open \(step.title)")
+                    .accessibilityIdentifier("work.detail.path.\(step.ref)")
+                }
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Path")
+        .accessibilityIdentifier("work.detail.path")
+    }
+
+    /// The plan below this item: open a child, or add one.
+    private func children(_ detail: WorkItemDetail, ref: String) -> some View {
+        let key = WorkItemInspectorDrafts.Key(ref: ref, purpose: "child")
+        let text = drafts.binding(key)
+        let pending = model.pending.contains(ref) || drafts.sending.contains(key)
+        let open = !["done", "dropped"].contains(detail.item.state)
+        return section("Children") {
+            if let rollup = detail.rollup {
+                Text("Open on every level below: \(rollup.open) of \(rollup.total)")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("work.detail.rollup")
+            }
+            ForEach(detail.children) { child in
+                WorkInspectorMember(row: child) { model.selectMember(child.ref) }.equatable()
+            }
+            if detail.children.isEmpty {
+                Text("No item is planned below this one.").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            if open {
+                HStack(spacing: 6) {
+                    TextField("Title of a new child", text: text)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { addChild(key) }
+                        .accessibilityLabel("Title of a new child")
+                        .accessibilityIdentifier("work.detail.child.title")
+                    MenuButton(items: {
+                        WorkWords.types.map { type in
+                            .action(WorkWords.type(type), checked: type == childType) { childType = type }
+                        }
+                    }) {
+                        HStack(spacing: 3) {
+                            Text(WorkWords.type(childType))
+                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9))
+                        }
+                    }
+                    .instantTooltip("The type of the new child")
+                    .accessibilityLabel("Type of the new child")
+                    .accessibilityValue(WorkWords.type(childType))
+                    .accessibilityIdentifier("work.detail.child.type")
+                    Button { addChild(key) } label: { Label("Add", systemImage: "plus") }
+                        .buttonStyle(.genHoverPlain())
+                        .disabled(pending || text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .instantTooltip("Add the child below this item")
+                        .accessibilityIdentifier("work.detail.child.add")
+                }
+            }
+        }
+    }
+
+    private func addChild(_ key: WorkItemInspectorDrafts.Key) {
+        guard !model.pending.contains(key.ref) else { return }
+        let type = childType
+        drafts.submit(key) { title in await model.write(.addChild(parent: key.ref, title: title, type: type)) }
+    }
+
+    /// "Move to": a chooser of the open items, built when it opens. It never offers the item or an item below it.
+    private func moveButton(_ detail: WorkItemDetail, ref: String, pending: Bool) -> some View {
+        Button { choosingParent = true } label: { Label("Move to…", systemImage: "arrow.turn.down.right") }
+            .buttonStyle(.genHoverPlain())
+            .disabled(pending)
+            .instantTooltip("Put this item below another item")
+            .accessibilityIdentifier("work.detail.action.move")
+            .popover(isPresented: $choosingParent, arrowEdge: .bottom) {
+                WorkMovePicker(targets: model.moveTargets(for: ref), current: detail.ancestors.last?.ref) { target in
+                    choosingParent = false
+                    Task { await model.write(.move(ref: ref, parent: .under(target))) }
+                } cancel: {
+                    choosingParent = false
+                }
+            }
     }
 
     @ViewBuilder private func fields(_ item: WorkItemDetail.Item) -> some View {
@@ -398,6 +507,107 @@ public struct WorkItemInspector: View {
 
     private func nonempty(_ value: String?) -> String? {
         value.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+    }
+}
+
+/// The chooser of "Move to": a search over the open items. Up and Down move the highlight, Return picks it, Esc closes.
+private struct WorkMovePicker: View {
+    let targets: [WorkMoveTarget]
+    let current: String?
+    let pick: (String) -> Void
+    let cancel: () -> Void
+    @State private var query = ""
+    @State private var highlighted: String?
+    @FocusState private var focused: Bool
+
+    private var shown: [WorkMoveTarget] {
+        let filter = WorkFilter(text: query, states: [])
+        return targets.filter {
+            filter.matches(.init(ref: $0.ref, title: $0.title, type: $0.type, state: $0.state, text: $0.path))
+        }
+    }
+
+    var body: some View {
+        let rows = shown
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Move below").font(.system(size: 12, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            TextField("Find an item", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit { choose(highlighted ?? rows.first?.ref) }
+                .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in step(-1, in: rows) }
+                .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in step(1, in: rows) }
+                .onKeyPress(.escape) {
+                    cancel()
+                    return .handled
+                }
+                .accessibilityLabel("Find an item to move below")
+                .accessibilityIdentifier("work.move.find")
+            if rows.isEmpty {
+                Text(targets.isEmpty ? "No other open item is read yet." : "No item matches.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            } else {
+                ScrollViewReader { proxy in
+                    FittedScroll(maxHeight: 320) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(rows) { row($0) }
+                        }
+                    }
+                    .onChange(of: highlighted) { _, ref in
+                        if let ref { proxy.scrollTo(ref) }
+                    }
+                }
+            }
+            Text("The item and the items below it are not in the list.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .frame(width: 340)
+        .onAppear { focused = true }
+        .onChange(of: query) { highlighted = nil }
+        .accessibilityIdentifier("work.move.picker")
+    }
+
+    private func row(_ target: WorkMoveTarget) -> some View {
+        let isCurrent = target.ref == current
+        let type = WorkWords.type(target.type)
+        let path = target.path.joined(separator: " › ")
+        return HStack(spacing: 8) {
+            Image(systemName: WorkStateLook.symbol(target.state)).foregroundStyle(WorkStateLook.color(target.state))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: target.title).lineLimit(1)
+                Text(verbatim: path.isEmpty ? type : "\(type) · in \(path)")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            if isCurrent {
+                Text("Parent now").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 3).padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(highlighted == target.ref ? Color.accentColor.opacity(0.15) : Color.clear))
+        .contentShape(Rectangle())
+        .rowButton(cornerRadius: 5) { choose(target.ref) }
+        .accessibilityLabel(target.title)
+        .accessibilityValue(isCurrent ? "Parent now" : type)
+        .accessibilityIdentifier("work.move.target.\(target.ref)")
+        .id(target.ref)
+    }
+
+    private func choose(_ ref: String?) {
+        guard let ref else { return }
+        if ref == current { cancel() } else { pick(ref) }
+    }
+
+    private func step(_ delta: Int, in rows: [WorkMoveTarget]) -> KeyPress.Result {
+        guard !rows.isEmpty else { return .ignored }
+        let index = highlighted.flatMap { ref in rows.firstIndex { $0.ref == ref } }
+        let next = index.map { min(max(0, $0 + delta), rows.count - 1) } ?? (delta > 0 ? 0 : rows.count - 1)
+        highlighted = rows[next].ref
+        return .handled
     }
 }
 

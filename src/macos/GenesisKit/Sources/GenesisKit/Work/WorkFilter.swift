@@ -74,6 +74,11 @@ public struct WorkFilter: Equatable, Sendable {
         public init(_ row: WorkContainerValue) {
             self.init(ref: row.ref, title: row.title, type: row.type, state: row.state)
         }
+
+        public init(_ node: WorkOutlineNodeValue) {
+            self.init(ref: node.ref, title: node.title, type: node.type, state: node.state, severity: node.severity,
+                      worker: node.worker, text: [node.slot].compactMap { $0 } + node.tags)
+        }
     }
 
     public func matches(_ row: Row) -> Bool {
@@ -127,6 +132,26 @@ public struct WorkItemsProjection: Equatable, Sendable {
         public var id: String { type }
     }
 
+    /// One plan-tree row as the list shows it.
+    public struct OutlineRow: Equatable, Sendable, Identifiable {
+        public var node: WorkOutlineNodeValue
+        /// The rows below it are on screen.
+        public var isExpanded: Bool
+        /// It has rows below it under the current filter.
+        public var isExpandable: Bool
+        public var ref: String { node.ref }
+        /// The node key: an item in two places has a row in each.
+        public var id: String { node.key }
+    }
+
+    /// The trees under the roots that hold a plan, in pre-order, without the rows inside a folded one.
+    public var outline: [OutlineRow]
+    /// The plan-tree items that match, the folded ones too.
+    public var outlineCount: Int
+    public var outlineTruncated: Bool
+    public var outlineFailure: String?
+    /// The project has a plan tree, matched or not.
+    public var hasOutline: Bool
     public var containers: [Container]
     public var spottedGroups: [TriageGroup]
     public var reopened: [WorkTriageValue]
@@ -141,7 +166,10 @@ public struct WorkItemsProjection: Equatable, Sendable {
     public var spotted: [WorkTriageValue] { spottedGroups.flatMap(\.rows) }
 
     public init(snapshot: WorkSnapshotValue, filter: WorkFilter = .default, index: [WorkRowValue] = [],
-                archiveLimit: Int = 200, expanded: Set<String> = [], collapsed: Set<String> = []) {
+                archiveLimit: Int = 200, expanded: Set<String> = [], collapsed: Set<String> = [],
+                outline: WorkOutlineValue? = nil, outlineFolds: WorkOutlineFolds = .init(),
+                openDepth: Int = WorkOutlineFolds.defaultOpenLevels, outlineFailure: String? = nil) {
+        let planNodes = Self.planNodes(outline?.nodes ?? [])
         let words = WorkFilter.words(filter.text)
         let exactRef = WorkFilter.fold(filter.text.trimmingCharacters(in: .whitespacesAndNewlines))
         let containerFacts = filter.mine || !filter.severities.isEmpty
@@ -155,7 +183,8 @@ public struct WorkItemsProjection: Equatable, Sendable {
                 (WorkFilter.fold(container.ref) == exactRef && (!filter.mine || containerFacts[container.ref] != nil)
                     && filter.matches(containerFacts[container.ref].map(WorkFilter.Row.init) ?? .init(container)))
                     || container.members.contains { WorkFilter.fold($0.ref) == exactRef && filter.matches(.init($0)) }
-            })
+            }
+            || planNodes.contains { WorkFilter.fold($0.ref) == exactRef && filter.matches(.init($0)) })
         func matches(_ row: WorkFilter.Row) -> Bool {
             (!hasExact || WorkFilter.fold(row.ref) == exactRef) && filter.matches(row, words: words, exactRef: exactRef)
         }
@@ -163,10 +192,57 @@ public struct WorkItemsProjection: Equatable, Sendable {
         var all = Set<String>()
         var represented = Set<String>()
         var projected: [Container] = []
+        var outlineMatched = Set<String>()
+        var outlineRows: [OutlineRow] = []
+        // A row stays when it matches or holds a match below it; a match opens the rows above it.
+        var keep = [Bool](repeating: false, count: planNodes.count)
+        var matchBelow = [Bool](repeating: false, count: planNodes.count)
+        var above: [Int] = []
+        for (position, node) in planNodes.enumerated() {
+            all.insert(node.ref)
+            represented.insert(node.ref)
+            while let last = above.last, planNodes[last].depth >= node.depth { above.removeLast() }
+            if matches(.init(node)) {
+                keep[position] = true
+                outlineMatched.insert(node.ref)
+                // The nearest marked row has the rows above it marked already.
+                for index in above.reversed() {
+                    if matchBelow[index] { break }
+                    matchBelow[index] = true
+                    keep[index] = true
+                }
+            }
+            above.append(position)
+        }
+        var foldedDepth: Int?
+        for (position, node) in planNodes.enumerated() where keep[position] {
+            if let depth = foldedDepth {
+                if node.depth > depth { continue }
+                foldedDepth = nil
+            }
+            let expandable = filter.isActive ? matchBelow[position]
+                : position + 1 < planNodes.count && planNodes[position + 1].depth > node.depth
+            // A find opens the rows above its matches, the way it opens a container with matching tasks.
+            let open = filter.isActive
+                ? expandable && !outlineFolds.closedWhileFinding.contains(node.key)
+                : expandable && !outlineFolds.closed.contains(node.key)
+                    && (outlineFolds.opened.contains(node.key) || node.depth < openDepth)
+            outlineRows.append(OutlineRow(node: node, isExpanded: open, isExpandable: expandable))
+            if expandable && !open { foldedDepth = node.depth }
+        }
+        self.outline = outlineRows
+        outlineCount = outlineMatched.count
+        outlineTruncated = outline?.truncated ?? false
+        hasOutline = !planNodes.isEmpty
+        self.outlineFailure = outlineFailure
+        matched.formUnion(outlineMatched)
+        // An epic of the plan tree shows there. A handoff keeps its own section with its tasks.
+        let planned = Set(planNodes.map(\.ref))
         for container in snapshot.containers {
             all.insert(container.ref)
             represented.insert(container.ref)
             for member in container.members { all.insert(member.ref); represented.insert(member.ref) }
+            if container.type != "handoff" && planned.contains(container.ref) { continue }
             let members = container.members.filter {
                 !filter.isActive || (!["done", "dropped"].contains($0.state) && matches(.init($0)))
             }
@@ -214,7 +290,7 @@ public struct WorkItemsProjection: Equatable, Sendable {
         matched.formUnion(others.map(\.ref)); matched.formUnion(archived.map(\.ref))
         matchedCount = matched.count
         totalCount = all.count
-        var visible: [String] = []
+        var visible: [String] = outlineRows.map(\.ref)
         for container in containers {
             visible.append(container.ref)
             if container.isExpanded { visible.append(contentsOf: container.members.map(\.ref)) }
@@ -225,6 +301,81 @@ public struct WorkItemsProjection: Equatable, Sendable {
         visible.append(contentsOf: archive.map(\.ref))
         var seen = Set<String>()
         visibleRefs = visible.filter { seen.insert($0).inserted }
+    }
+}
+
+extension WorkItemsProjection {
+    /// The trees under the roots that hold a plan: an epic, or a root with items below it. A handoff at the top keeps
+    /// its own section, and a loose item stays in the section of its state.
+    static func planNodes(_ nodes: [WorkOutlineNodeValue]) -> [WorkOutlineNodeValue] {
+        var plan: [WorkOutlineNodeValue] = []
+        var inPlan = false
+        for (position, node) in nodes.enumerated() {
+            if node.depth == 0 {
+                let hasBelow = position + 1 < nodes.count && nodes[position + 1].depth > 0
+                inPlan = node.type != "handoff" && (node.type == "epic" || hasBelow)
+            }
+            if inPlan { plan.append(node) }
+        }
+        return plan
+    }
+}
+
+/// The plan-tree rows the reader opened or closed, by node key. Every other row follows the open-levels setting.
+public struct WorkOutlineFolds: Equatable, Sendable {
+    /// Rows on the levels above this one start open: the roots and the level below them.
+    public static let defaultOpenLevels = 2
+    public var opened: Set<String>
+    public var closed: Set<String>
+    /// Rows the reader closed while a find shows the rows above its matches open. A new find opens them again.
+    public var closedWhileFinding: Set<String>
+
+    public init(opened: Set<String> = [], closed: Set<String> = [], closedWhileFinding: Set<String> = []) {
+        self.opened = opened; self.closed = closed; self.closedWhileFinding = closedWhileFinding
+    }
+}
+
+/// An item that a "Move to" choice can put another one below.
+public struct WorkMoveTarget: Identifiable, Equatable, Sendable {
+    public var ref: String
+    public var title: String
+    public var type: String
+    public var state: String
+    /// The titles above it, root first, so two items with one title can be told apart.
+    public var path: [String]
+    public var id: String { ref }
+
+    public init(ref: String, title: String, type: String, state: String, path: [String] = []) {
+        self.ref = ref; self.title = title; self.type = type; self.state = state; self.path = path
+    }
+
+    /// The open items `ref` can move below: never itself and never an item below it. The plan tree gives the order
+    /// and the paths, `rows` add the items the tree does not hold, and `excluding` names more items below it.
+    public static func candidates(for ref: String, outline: [WorkOutlineNodeValue], rows: [WorkRowValue],
+                                  excluding: Set<String> = []) -> [WorkMoveTarget] {
+        var below = excluding
+        var titles: [String: String] = [:]
+        for node in outline {
+            titles[node.ref] = node.title
+            if node.path.contains(ref) { below.insert(node.ref) }
+        }
+        var seen: Set<String> = [ref]
+        var targets: [WorkMoveTarget] = []
+        for node in outline where !below.contains(node.ref) {
+            guard seen.insert(node.ref).inserted else { continue }
+            targets.append(.init(ref: node.ref, title: node.title, type: node.type, state: node.state,
+                                 path: node.path.map { titles[$0] ?? $0 }))
+        }
+        for row in rows where row.isOpen && !below.contains(row.ref) {
+            guard seen.insert(row.ref).inserted else { continue }
+            targets.append(.init(ref: row.ref, title: row.title, type: row.type, state: row.state))
+        }
+        return targets
+    }
+
+    /// Whether `ref` may go below `node`: not onto itself and not into its own subtree.
+    public static func allows(_ ref: String, under node: WorkOutlineNodeValue) -> Bool {
+        node.ref != ref && !node.path.contains(ref)
     }
 }
 

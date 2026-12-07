@@ -1,5 +1,34 @@
+import Combine
 import Foundation
 import SwiftUI
+
+/// The view options of the plan tree, kept in the app's defaults so they outlast the window.
+@MainActor
+public final class WorkOutlinePreferences: ObservableObject {
+    public static let shared = WorkOutlinePreferences()
+    static let openLevelsKey = "genesiskit.work.outline.openLevels"
+    static let dragKey = "genesiskit.work.outline.dragToMove"
+    private let store: UserDefaults
+
+    /// Rows on this many levels start open; 0 opens every level.
+    @Published public var openLevels: Int {
+        didSet { store.set(openLevels, forKey: Self.openLevelsKey) }
+    }
+    /// A plan-tree row can be dragged onto another row to move it below that one.
+    @Published public var dragToMove: Bool {
+        didSet { store.set(dragToMove, forKey: Self.dragKey) }
+    }
+
+    public init(store: UserDefaults = .standard) {
+        self.store = store
+        openLevels = store.object(forKey: Self.openLevelsKey) as? Int ?? WorkOutlineFolds.defaultOpenLevels
+        dragToMove = store.object(forKey: Self.dragKey) as? Bool ?? true
+    }
+
+    /// The depth above which rows start open.
+    public var openDepth: Int { Self.depth(openLevels) }
+    static func depth(_ levels: Int) -> Int { levels <= 0 ? .max : levels }
+}
 
 public enum WorkLiveState: Equatable, Sendable {
     case live, catchingUp, stopped(reason: String)
@@ -120,12 +149,24 @@ public final class WorkScreenModel: ObservableObject {
     private(set) var changeReloads = 0
 
     public init(source: WorkSource, reloadInterval: TimeInterval = 3, settle: TimeInterval = 0.5,
-                retryDelays: [TimeInterval] = [5, 15, 60], catchUpDelay: TimeInterval = 1) {
+                retryDelays: [TimeInterval] = [5, 15, 60], catchUpDelay: TimeInterval = 1,
+                outlinePreferences: WorkOutlinePreferences? = nil) {
         self.source = source
         self.reloadInterval = reloadInterval
         self.settle = settle
         self.retryDelays = retryDelays
         self.catchUpDelay = catchUpDelay
+        let preferences = outlinePreferences ?? .shared
+        self.outlinePreferences = preferences
+        openDepth = preferences.openDepth
+        // `@Published` sends before it stores, so the new value comes from the publisher.
+        preferenceWatch = preferences.$openLevels.dropFirst().sink { [weak self] levels in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.openDepth = WorkOutlinePreferences.depth(levels)
+                self.updateResults()
+            }
+        }
     }
 
     // MARK: - Live
@@ -279,6 +320,7 @@ public final class WorkScreenModel: ObservableObject {
         didSet {
             guard oldValue != filter else { return }
             collapsedMatches.removeAll()
+            for project in outlineFolds.keys { outlineFolds[project]?.closedWhileFinding.removeAll() }
             archiveLimit = 200
             filterNotice = nil
             updateResults()
@@ -300,6 +342,14 @@ public final class WorkScreenModel: ObservableObject {
     private var indexDirtyDuringRead = false
     private var expanded: Set<String> = []
     private var collapsedMatches: Set<String> = []
+    /// The plan tree of the project on screen.
+    @Published public private(set) var outline: WorkOutlineValue?
+    @Published public private(set) var outlineFailure: String?
+    public let outlinePreferences: WorkOutlinePreferences
+    /// The plan-tree rows the reader opened or closed, per project, while the window lives.
+    private var outlineFolds: [String: WorkOutlineFolds] = [:]
+    private var openDepth = WorkOutlineFolds.defaultOpenLevels
+    private var preferenceWatch: AnyCancellable?
     private var archiveLimit = 200
     private var cachedDetails: [String: WorkItemDetail] = [:]
     private var recentRefs: [String] = []
@@ -317,6 +367,8 @@ public final class WorkScreenModel: ObservableObject {
         index = []
         expanded.removeAll()
         collapsedMatches.removeAll()
+        outline = nil
+        outlineFailure = nil
         filter = .default
         filterNotice = nil
         movedFrom = nil
@@ -325,11 +377,17 @@ public final class WorkScreenModel: ObservableObject {
     private func updateResults() {
         results = snapshot.map { WorkItemsProjection(snapshot: $0, filter: filter, index: index,
                                                      archiveLimit: archiveLimit, expanded: expanded,
-                                                     collapsed: collapsedMatches) }
+                                                     collapsed: collapsedMatches, outline: outline,
+                                                     outlineFolds: outlineFolds[$0.project] ?? .init(),
+                                                     openDepth: openDepth, outlineFailure: outlineFailure) }
     }
 
     public func toggleContainer(_ ref: String) {
-        guard let container = results?.containers.first(where: { $0.value.ref == ref }) else { return }
+        guard let container = results?.containers.first(where: { $0.value.ref == ref }) else {
+            // A plan-tree row comes by its node key, which no container shares.
+            if let row = results?.outline.first(where: { $0.id == ref }) { setOutline(row.id, open: !row.isExpanded) }
+            return
+        }
         if container.isExpanded {
             expanded.remove(ref)
             collapsedMatches.insert(ref)
@@ -338,6 +396,55 @@ public final class WorkScreenModel: ObservableObject {
             collapsedMatches.remove(ref)
         }
         updateResults()
+    }
+
+    /// Opens or closes one plan-tree row by its node key. The choice lasts while the window lives.
+    public func setOutline(_ key: String, open: Bool) {
+        guard let project = snapshot?.project else { return }
+        var folds = outlineFolds[project] ?? .init()
+        if filter.isActive {
+            if open { folds.closedWhileFinding.remove(key) } else { folds.closedWhileFinding.insert(key) }
+        } else if open {
+            folds.opened.insert(key)
+            folds.closed.remove(key)
+        } else {
+            folds.closed.insert(key)
+            folds.opened.remove(key)
+        }
+        outlineFolds[project] = folds
+        updateResults()
+    }
+
+    /// Right and Left on the selected plan-tree row: open or close it, and Left on a closed row selects the row above
+    /// it. False when the selection is no plan-tree row, so the key can do its other work.
+    @discardableResult
+    public func foldSelection(open: Bool) -> Bool {
+        guard let ref = itemRef, let row = results?.outline.first(where: { $0.ref == ref }) else { return false }
+        if row.isExpandable && row.isExpanded != open {
+            setOutline(row.id, open: open)
+        } else if !open, let above = row.node.above {
+            select(above)
+        }
+        return true
+    }
+
+    /// The plan tree, read beside the list. A failure keeps the list as it was, with its epics in their own section.
+    private func fetchOutline(project: String) async -> Result<WorkOutlineValue, Error> {
+        do { return .success(try await source.outline(project: project, root: nil)) } catch { return .failure(error) }
+    }
+
+    /// True when the tree on screen changed.
+    private func applyOutline(_ read: Result<WorkOutlineValue, Error>) -> Bool {
+        switch read {
+        case let .success(value):
+            guard outline != value || outlineFailure != nil else { return false }
+            outline = value
+            outlineFailure = nil
+        case let .failure(error):
+            guard outlineFailure != error.localizedDescription else { return false }
+            outlineFailure = error.localizedDescription
+        }
+        return true
     }
 
     public func showMore() {
@@ -434,7 +541,27 @@ public final class WorkScreenModel: ObservableObject {
             }
             if let row = snapshot.triage.first(where: { $0.ref == ref }) { return row.title }
         }
+        if let node = outline?.nodes.first(where: { $0.ref == ref }) { return node.title }
         return index.first { $0.ref == ref }?.title
+    }
+
+    /// The items `ref` can move below, for the "Move to" chooser: the open items read so far, never the item itself
+    /// and never an item below it.
+    public func moveTargets(for ref: String) -> [WorkMoveTarget] {
+        var rows: [WorkRowValue] = []
+        if let snapshot {
+            for container in snapshot.containers {
+                rows.append(WorkRowValue(ref: container.ref, state: container.state, type: container.type,
+                                         title: container.title))
+                rows.append(contentsOf: container.members)
+            }
+            rows.append(contentsOf: snapshot.triage.map {
+                WorkRowValue(ref: $0.ref, state: $0.state, type: $0.type, title: $0.title)
+            })
+        }
+        rows.append(contentsOf: index)
+        let children = itemRef == ref ? Set(itemDetail?.children.map(\.ref) ?? []) : []
+        return WorkMoveTarget.candidates(for: ref, outline: outline?.nodes ?? [], rows: rows, excluding: children)
     }
 
     public func select(_ ref: String?) {
@@ -599,9 +726,13 @@ public final class WorkScreenModel: ObservableObject {
                     self.adoptingItemProject = false
                     if self.itemDetail != detail { self.itemDetail = detail }
                 } else if let project, pane == .items {
+                    async let plan = self.fetchOutline(project: project)
                     let confirmed = try await self.source.snapshot(project: project)
+                    let tree = await plan
                     guard !Task.isCancelled, self.project == project else { return }
+                    let treeChanged = self.applyOutline(tree)
                     self.adopt(confirmed)
+                    if treeChanged { self.updateResults() }
                 } else if let project {
                     let rows = try await self.source.notify(project: project)
                     guard !Task.isCancelled, self.project == project else { return }
@@ -620,9 +751,13 @@ public final class WorkScreenModel: ObservableObject {
                 self.companionReadNeeded = false
                 if self.listFailure != nil { self.listFailure = nil }
                 do {
+                    async let plan = self.fetchOutline(project: project)
                     let confirmed = try await self.source.snapshot(project: project)
+                    let tree = await plan
                     guard !Task.isCancelled, self.project == project else { return }
+                    let treeChanged = self.applyOutline(tree)
                     self.adopt(confirmed)
+                    if treeChanged { self.updateResults() }
                 } catch {
                     guard !Task.isCancelled, self.project == project else { return }
                     self.listFailure = error.localizedDescription
@@ -728,6 +863,14 @@ public final class WorkScreenModel: ObservableObject {
                 shown.message = "“\(itemTitle)” · \(result.message)"
             case .accept, .drop, .finish, .claim, .release, .comment:
                 shown.message = "\(action.done): \(itemTitle)"
+            case let .move(_, parent):
+                if case let .under(target) = parent {
+                    shown.message = "Moved “\(itemTitle)” below “\(title(for: target) ?? target)”"
+                } else {
+                    shown.message = "“\(itemTitle)” has no parent now"
+                }
+            case let .addChild(_, childTitle, _):
+                shown.message = "Added “\(childTitle)” below “\(itemTitle)”"
             }
         } else if result.partial {
             shown.message = "“\(itemTitle)” · \(result.message)"
@@ -774,6 +917,7 @@ public final class WorkScreenModel: ObservableObject {
         }
         // A done or dropped row of the find results is only in the index.
         if let row = index.first(where: { $0.ref == ref }) { return (row.title, row.pairings) }
+        if let node = outline?.nodes.first(where: { $0.ref == ref }) { return (node.title, nil) }
         return nil
     }
 

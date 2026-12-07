@@ -43,6 +43,12 @@ private final class FakeWorkSource: WorkSource {
         return confirmed
     }
     func notify(project: String) async throws -> [WorkNotifyRow] { notifyRows }
+    var outlineValue = WorkOutlineValue(nodes: [])
+    var outlineError: String?
+    func outline(project: String, root: String?) async throws -> WorkOutlineValue {
+        if let outlineError { throw WorkSourceError(outlineError) }
+        return outlineValue
+    }
     func setNotify(project: String?, scope: WorkNotifyScope, type: String, action: String, level: String?) async throws -> WorkActionOutcome {
         notifyCall = [project, scope.rawValue, type, action, level]
         return WorkActionOutcome(ok: true, message: "Updated")
@@ -464,6 +470,221 @@ final class WorkScreenTests: XCTestCase {
         let text = try render(WorkItemsView(snapshot: empty, pending: []) { _ in false }.frame(width: 600), name: "work-items-empty")
         XCTAssertTrue(text.contains("No open handoff or epic in Quiet"), text)
         XCTAssertTrue(text.contains("Nothing spotted waits for a look"), text)
+    }
+
+    // MARK: - Plan tree
+
+    /// An epic with a feature, a handoff below the feature and a task of that handoff (four levels), a second
+    /// feature, a handoff at the top with its task, and a loose task.
+    private func planFixture() -> (WorkSnapshotValue, WorkOutlineValue) {
+        var snapshot = fixture()
+        snapshot.containers.append(WorkContainerValue(ref: "w_epic0001", type: "epic", state: "open",
+                                                      title: "Plan the outline", open: 2, total: 2, members: []))
+        let epic = "w_epic0001", feature = "w_epic0001>w_feat0001", handoff = "w_epic0001>w_feat0001>h_plan0001"
+        let outline = WorkOutlineValue(project: "App", nodes: [
+            .init(ref: "w_epic0001", type: "epic", title: "Plan the outline", project: "App", children: 2,
+                  rollup: .init(total: 4, open: 3, states: ["open": 2, "active": 1, "done": 1])),
+            .init(ref: "w_feat0001", state: "active", type: "feature", title: "Show the outline", project: "App",
+                  parent: "w_epic0001", key: feature, above: "w_epic0001", via: "parent", depth: 1, children: 1,
+                  rollup: .init(total: 2, open: 2)),
+            .init(ref: "h_plan0001", type: "handoff", title: "Build the rows", project: "App", parent: "w_feat0001",
+                  key: handoff, above: "w_feat0001", via: "parent", depth: 2, rollup: .init(total: 1, open: 1)),
+            .init(ref: "w_task0001", title: "Draw the outline rows", project: "App", key: handoff + ">w_task0001",
+                  above: "h_plan0001", via: "member", depth: 3),
+            .init(ref: "w_feat0002", type: "feature", title: "Keyboard folding", project: "App", parent: "w_epic0001",
+                  key: epic + ">w_feat0002", above: "w_epic0001", via: "parent", depth: 1),
+            .init(ref: "h_build001", state: "active", type: "handoff", title: "Build the work items", project: "App"),
+            .init(ref: "w_tracker01", title: "Pull from the tracker", project: "App", key: "h_build001>w_tracker01",
+                  above: "h_build001", via: "member", depth: 1),
+            .init(ref: "w_loose001", title: "A loose task", project: "App"),
+        ])
+        return (snapshot, outline)
+    }
+
+    func testThePlanTreeAndTheItemPathDecodeFromTheServiceShape() throws {
+        let bytes = Data("""
+        {"ref":"w_feat0001","state":"active","type":"feature","title":"Show the outline","project":"App",
+         "parent":"w_epic0001","children":1,"key":"w_epic0001>w_feat0001","above":"w_epic0001","via":"parent","depth":1,
+         "rollup":{"total":2,"open":1,"states":{"open":1,"done":1}},"match":false,"tags":["ux"],"estimate":1.5,
+         "updatedTs":"2026-12-07T10:00:00Z"}
+        """.utf8)
+        let generated = try JSONDecoder().decode(WorkOutlineResultOption0ValueDataNodesItem.self, from: bytes)
+        let node = try JSONDecoder().decode(WorkOutlineNodeValue.self, from: JSONEncoder().encode(generated))
+        XCTAssertEqual(node.key, "w_epic0001>w_feat0001")
+        XCTAssertEqual(node.path, ["w_epic0001"])
+        XCTAssertEqual(node.rollup, WorkRollupValue(total: 2, open: 1, states: ["open": 1, "done": 1]))
+        XCTAssertEqual(node.estimate, 1.5)
+        XCTAssertFalse(node.match)
+        let root = try JSONDecoder().decode(WorkOutlineValue.self, from: Data("""
+        {"truncated":true,"nodes":[{"ref":"w_epic0001","state":"open","type":"epic","title":"Plan the outline",
+         "project":"App","children":0,"key":"w_epic0001","above":null,"via":"root","depth":0,
+         "rollup":{"total":0,"open":0,"states":{}},"match":true,"tags":[],"updatedTs":"2026-12-07T10:00:00Z"}]}
+        """.utf8))
+        XCTAssertNil(root.nodes[0].above)
+        XCTAssertEqual(root.nodes[0].path, [])
+        XCTAssertTrue(root.truncated)
+
+        let detail = try JSONDecoder().decode(WorkItemDetail.self, from: Data("""
+        {"item":{"id":"w_feat0001","title":"Show the outline","type":"feature","state":"active","project":"App"},
+         "ancestors":[{"ref":"w_epic0001","state":"open","type":"epic","title":"Plan the outline","project":"App"}],
+         "children":[{"ref":"h_plan0001","state":"open","type":"handoff","title":"Build the rows","project":"App",
+                      "children":0}],
+         "rollup":{"total":2,"open":2,"states":{"open":2}}}
+        """.utf8))
+        XCTAssertEqual(detail.ancestors.map(\.ref), ["w_epic0001"])
+        XCTAssertEqual(detail.children.map(\.ref), ["h_plan0001"])
+        XCTAssertEqual(detail.rollup?.open, 2)
+    }
+
+    func testMoveSendsAnExplicitNullToRemoveTheParentAndLeavesTheKeyOutToKeepIt() throws {
+        func encoded(_ parent: WorkParentChoice?) throws -> [String: Any] {
+            let params = LiveWorkSource.moveParams(ref: "w_feat0002", parent: parent, before: nil, after: nil,
+                                                   project: "App")
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any])
+        }
+        XCTAssertTrue(try encoded(.noParent)["parent"] is NSNull)
+        XCTAssertEqual(try encoded(.under("w_feat0001"))["parent"] as? String, "w_feat0001")
+        XCTAssertNil(try encoded(nil)["parent"])
+        XCTAssertEqual(WorkScreenAction.move(ref: "w_feat0002", parent: .noParent).done, "Parent removed")
+        XCTAssertEqual(WorkScreenAction.addChild(parent: "w_feat0001", title: "Fold", type: "task").ref, "w_feat0001")
+    }
+
+    func testThePlanTreeShowsEveryLevelWithCountsAndKeepsHandoffsInTheirSection() {
+        let (snapshot, outline) = planFixture()
+        let items = WorkItemsProjection(snapshot: snapshot, outline: outline, openDepth: 2)
+        XCTAssertEqual(items.outline.map(\.ref), ["w_epic0001", "w_feat0001", "h_plan0001", "w_feat0002"],
+                       "two levels start open; a handoff at the top and a loose task stay out of the plan tree")
+        XCTAssertEqual(items.outline.map(\.isExpanded), [true, true, false, false])
+        XCTAssertEqual(items.outline.map(\.isExpandable), [true, true, true, false])
+        XCTAssertEqual(items.containers.map(\.ref), ["h_build001"], "the epic moves to the plan tree")
+        XCTAssertEqual(Array(items.visibleRefs.prefix(5)), ["w_epic0001", "w_feat0001", "h_plan0001", "w_feat0002", "h_build001"])
+        XCTAssertEqual(items.outlineCount, 5)
+        XCTAssertTrue(items.hasOutline)
+        XCTAssertEqual(WorkItemsView.sectionTitle(of: "w_feat0002", in: items), WorkItemsView.outlineTitle)
+
+        let opened = WorkItemsProjection(snapshot: snapshot, outline: outline,
+                                         outlineFolds: .init(opened: ["w_epic0001>w_feat0001>h_plan0001"]), openDepth: 2)
+        XCTAssertEqual(opened.outline.map(\.ref), ["w_epic0001", "w_feat0001", "h_plan0001", "w_task0001", "w_feat0002"],
+                       "the fourth level shows when its row opens")
+        let closedRoot = WorkItemsProjection(snapshot: snapshot, outline: outline, outlineFolds: .init(closed: ["w_epic0001"]))
+        XCTAssertEqual(closedRoot.outline.map(\.ref), ["w_epic0001"])
+        XCTAssertEqual(WorkItemsProjection(snapshot: snapshot, outline: outline, openDepth: .max).outline.count, 5)
+        XCTAssertEqual(WorkItemsProjection(snapshot: snapshot).containers.map(\.ref), ["h_build001", "w_epic0001"],
+                       "without a plan tree the epic keeps its place in the containers")
+    }
+
+    func testAFindKeepsAMatchWithTheRowsAboveItOpenAndASecondFindOpensThemAgain() {
+        let (snapshot, outline) = planFixture()
+        let find = WorkFilter(text: "outline rows")
+        let items = WorkItemsProjection(snapshot: snapshot, filter: find, outline: outline,
+                                        outlineFolds: .init(closed: ["w_epic0001"]))
+        XCTAssertEqual(items.outline.map(\.ref), ["w_epic0001", "w_feat0001", "h_plan0001", "w_task0001"])
+        XCTAssertEqual(items.outline.map(\.isExpanded), [true, true, true, false])
+        XCTAssertEqual(items.outlineCount, 1)
+        let folded = WorkItemsProjection(snapshot: snapshot, filter: find, outline: outline,
+                                         outlineFolds: .init(closedWhileFinding: ["w_epic0001>w_feat0001"]))
+        XCTAssertEqual(folded.outline.map(\.ref), ["w_epic0001", "w_feat0001"])
+        let none = WorkItemsProjection(snapshot: snapshot, filter: WorkFilter(text: "nothing like this"), outline: outline)
+        XCTAssertTrue(none.outline.isEmpty)
+        XCTAssertTrue(none.hasOutline, "the section stays and says that nothing matches")
+    }
+
+    func testMoveToOffersNeitherTheItemNorAnyItemBelowIt() {
+        let (snapshot, outline) = planFixture()
+        let rows = snapshot.containers.flatMap(\.members)
+            + [WorkRowValue(ref: "w_done0001", state: "done", type: "task", title: "A closed task")]
+        let targets = WorkMoveTarget.candidates(for: "w_feat0001", outline: outline.nodes, rows: rows)
+        let refs = targets.map(\.ref)
+        for refused in ["w_feat0001", "h_plan0001", "w_task0001", "w_done0001", "h_build001:t1"] {
+            XCTAssertFalse(refs.contains(refused), refused)
+        }
+        for offered in ["w_epic0001", "w_feat0002", "h_build001", "w_tracker01", "h_build001:t2"] {
+            XCTAssertTrue(refs.contains(offered), offered)
+        }
+        XCTAssertEqual(targets.first { $0.ref == "w_feat0002" }?.path, ["Plan the outline"])
+        XCTAssertFalse(WorkMoveTarget.allows("w_epic0001", under: outline.nodes[3]), "never into its own subtree")
+        XCTAssertFalse(WorkMoveTarget.allows("w_feat0001", under: outline.nodes[1]), "never onto itself")
+        XCTAssertTrue(WorkMoveTarget.allows("w_feat0002", under: outline.nodes[1]))
+        let fromDetail = WorkMoveTarget.candidates(for: "w_epic0001", outline: [], rows: rows, excluding: ["h_build001:t2"])
+        XCTAssertFalse(fromDetail.map(\.ref).contains("h_build001:t2"), "the children the item's details name stay out")
+        XCTAssertTrue(fromDetail.map(\.ref).contains("w_tracker01"))
+    }
+
+    func testTheModelReadsThePlanTreeFoldsItByKeyAndSettingAndWritesMoves() async throws {
+        let (snapshot, outline) = planFixture()
+        let source = FakeWorkSource(snapshot)
+        source.outlineValue = outline
+        let suite = "work-outline-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        XCTAssertEqual(preferences.openLevels, WorkOutlineFolds.defaultOpenLevels)
+        XCTAssertTrue(preferences.dragToMove)
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05, outlinePreferences: preferences)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        XCTAssertEqual(model.results?.outline.map(\.ref), ["w_epic0001", "w_feat0001", "h_plan0001", "w_feat0002"])
+
+        model.toggleContainer("w_epic0001>w_feat0001>h_plan0001")
+        XCTAssertEqual(model.results?.outline.map(\.ref).contains("w_task0001"), true, "a row opens by its node key")
+        preferences.openLevels = 1
+        XCTAssertEqual(model.results?.outline.map(\.ref), ["w_epic0001", "w_feat0001", "w_feat0002"])
+        XCTAssertEqual(defaults.integer(forKey: WorkOutlinePreferences.openLevelsKey), 1)
+
+        model.select("w_feat0001")
+        XCTAssertTrue(model.foldSelection(open: true))
+        XCTAssertEqual(model.results?.outline.first { $0.ref == "w_feat0001" }?.isExpanded, true)
+        XCTAssertTrue(model.foldSelection(open: false))
+        XCTAssertEqual(model.results?.outline.first { $0.ref == "w_feat0001" }?.isExpanded, false)
+        XCTAssertTrue(model.foldSelection(open: false))
+        XCTAssertEqual(model.itemRef, "w_epic0001", "Left on a closed row selects the row above it")
+        XCTAssertFalse(model.moveTargets(for: "w_feat0001").map(\.ref).contains("w_task0001"))
+
+        await model.perform(.move(ref: "w_feat0002", parent: .under("w_feat0001")))
+        XCTAssertEqual(source.performed.last, .move(ref: "w_feat0002", parent: .under("w_feat0001")))
+        XCTAssertEqual(model.notice?.message, "Moved “Keyboard folding” below “Show the outline”")
+        await model.perform(.move(ref: "w_feat0002", parent: .noParent))
+        XCTAssertEqual(model.notice?.message, "“Keyboard folding” has no parent now")
+        await model.perform(.addChild(parent: "w_feat0001", title: "Fold with the arrow keys", type: "task"))
+        XCTAssertEqual(source.performed.last, .addChild(parent: "w_feat0001", title: "Fold with the arrow keys", type: "task"))
+        XCTAssertEqual(model.notice?.message, "Added “Fold with the arrow keys” below “Show the outline”")
+    }
+
+    func testAPlanTreeReadFailureKeepsTheEpicsInTheirSectionAndSaysSo() async {
+        let (snapshot, _) = planFixture()
+        let source = FakeWorkSource(snapshot)
+        source.outlineError = "The service has no plan tree"
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        XCTAssertEqual(model.outlineFailure, "The service has no plan tree")
+        XCTAssertEqual(model.results?.outlineFailure, "The service has no plan tree")
+        XCTAssertEqual(model.results?.containers.map(\.ref), ["h_build001", "w_epic0001"])
+    }
+
+    func testThePlanTreeRendersItsLevelsAndCounts() throws {
+        let (snapshot, outline) = planFixture()
+        let items = WorkItemsProjection(snapshot: snapshot, outline: outline, openDepth: .max)
+        let suite = "work-outline-render-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        // The drag source and drop target are platform views, which an ImageRenderer draws as placeholders.
+        preferences.dragToMove = false
+        let view = WorkItemsView(snapshot: snapshot, projection: items, filter: .default, selection: "w_feat0001",
+                                 pending: [], outlinePreferences: preferences, select: { _ in },
+                                 toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {}, retryIndex: {},
+                                 perform: { _ in false })
+            .frame(width: 760)
+        let text = try render(view, name: "work-plan-tree")
+        for expected in ["Plan tree", "Plan the outline", "3 of 4 open", "Show the outline", "2 of 2 open",
+                         "Build the rows", "Draw the outline rows", "Keyboard folding", "Handoffs and epics",
+                         "Build the work items"] {
+            XCTAssertTrue(text.contains(expected), "missing \(expected) in:\n\(text)")
+        }
+        XCTAssertFalse(text.contains("A loose task"), text)
+        XCTAssertEqual(text.components(separatedBy: "Finish").count - 1, 3,
+                       "only the leaves of the plan tree and the reopened task carry actions: \(text)")
     }
 
     private func render<V: View>(_ view: V, name: String) throws -> String {
