@@ -787,4 +787,36 @@ extension WorkFindTests {
         XCTAssertEqual(model.selection, "w_finished1")
         XCTAssertEqual(model.filter.states, [.done])
     }
+
+    func testAFullRefOfAnotherProjectSaysWhereTheItemIs() async {
+        let source = WorkFindSource()
+        let model = WorkScreenModel(source: source)
+        model.activate()
+        defer { model.deactivate() }
+        await settle { model.snapshot != nil }
+        source.itemProject = "Meadow"
+        model.filter = WorkFilter(text: "W_FARAWAY1", states: [])
+        await settle { model.foundElsewhere != nil }
+        XCTAssertEqual(model.foundElsewhere?.item.id, "w_faraway1")
+        XCTAssertEqual(model.foundElsewhere?.item.project, "Meadow")
+        XCTAssertEqual(model.results?.matchedCount, 0)
+        model.filter.text = "faraway words"
+        XCTAssertNil(model.foundElsewhere)
+        source.itemProject = WorkFindFixture.project
+        model.filter.text = WorkFindFixture.basketRef
+        await settle { source.detailRefs.contains(WorkFindFixture.basketRef) }
+        await Task.yield()
+        XCTAssertNil(model.foundElsewhere)
+    }
+
+    func testAnOpenItemWithNoParentAndNoChildrenIsInThePlanTree() {
+        func node(_ ref: String, _ type: String, _ state: String) -> WorkOutlineNodeValue {
+            WorkOutlineNodeValue(ref: ref, state: state, type: type, title: ref, project: WorkFindFixture.project)
+        }
+        let plan = WorkItemsProjection.planNodes([
+            node("w_looseopn", "task", "open"), node("w_loosespt", "bug", "spotted"),
+            node("w_loosefix", "task", "fixed"), node("h_handoff1", "handoff", "open"), node("w_anepic01", "epic", "open"),
+        ])
+        XCTAssertEqual(plan.map(\.ref), ["w_looseopn", "w_anepic01"])
+    }
 }

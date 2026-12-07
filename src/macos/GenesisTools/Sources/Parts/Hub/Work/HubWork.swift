@@ -316,6 +316,8 @@ struct WorkMain: View {
                     } else { itemList }
                 }
                 .focusable()
+                // The selected row shows where the keys go; a ring around the list and the inspector together says nothing.
+                .focusEffectDisabled()
                 .focused($workFocus)
                 .workUndo(screen)
                 .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return, .escape]) { press in
@@ -367,6 +369,7 @@ struct WorkMain: View {
                                       indexLoading: screen.indexLoading, indexFailure: screen.indexFailure,
                                       foldedSections: $foldedSections, drafts: drafts,
                                       outlinePreferences: screen.outlinePreferences,
+                                      foundElsewhere: screen.foundElsewhere, openElsewhere: screen.openItem,
                                       select: { workFocus = true; screen.select($0) }, toggleExpansion: { ref, _ in screen.toggleContainer(ref) },
                                       showMore: screen.showMore, clearFilters: {
                                           findClearRequest += 1
