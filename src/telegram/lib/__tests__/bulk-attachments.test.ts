@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import bigInt from "big-integer";
 import { Api } from "telegram";
 import { AttachmentDownloader } from "../AttachmentDownloader";
 import { ATTACHMENT_KINDS, fetchAttachments, parseAttachmentKinds, selectAttachments } from "../bulk-attachments";
+import { writeFully, writeStaged } from "../staged-file";
 import { TelegramHistoryStore } from "../TelegramHistoryStore";
 import { TGClient } from "../TGClient";
 import type { AttachmentRow, UpsertAttachmentInput } from "../types";
@@ -232,5 +233,77 @@ describe("AttachmentDownloader.download", () => {
         );
         expect(readdirSync(dir)).toEqual([]);
         expect(existsSync(join(dir, `${CHAT_ID}-10-0.pdf`))).toBe(false);
+    });
+});
+
+describe("writeStaged", () => {
+    let dir: string;
+
+    beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), "tg-staged-"));
+    });
+
+    afterEach(async () => {
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it("gives two writers of one file their own staging files", async () => {
+        const target = join(dir, "same.txt");
+        const parts: string[] = [];
+
+        await Promise.all(
+            ["first", "second"].map((text) =>
+                writeStaged(target, async (file) => {
+                    parts.push(file.partPath);
+                    await file.write(text);
+                })
+            )
+        );
+
+        expect(new Set(parts).size).toBe(2);
+        expect(["first", "second"]).toContain(readFileSync(target, "utf8"));
+        expect(readdirSync(dir)).toEqual(["same.txt"]);
+    });
+
+    it("removes the staging file when the rename fails and keeps the existing destination", async () => {
+        const target = join(dir, "taken");
+        mkdirSync(join(target, "inside"), { recursive: true });
+
+        await expect(writeStaged(target, (file) => file.write("data"))).rejects.toThrow();
+        expect(readdirSync(dir)).toEqual(["taken"]);
+        expect(readdirSync(target)).toEqual(["inside"]);
+    });
+
+    it("drops the staging file when keep says no", async () => {
+        const target = join(dir, "empty.txt");
+
+        await writeStaged(
+            target,
+            async () => 0,
+            (count) => count > 0
+        );
+        expect(readdirSync(dir)).toEqual([]);
+    });
+});
+
+describe("writeFully", () => {
+    it("writes the rest of a chunk after a short write", async () => {
+        const written: number[] = [];
+        const handle = {
+            write: async (buffer: Uint8Array, offset: number, length: number) => {
+                const bytesWritten = Math.min(2, length);
+                written.push(...buffer.subarray(offset, offset + bytesWritten));
+                return { bytesWritten };
+            },
+        };
+
+        await writeFully(handle, Uint8Array.from([1, 2, 3, 4, 5]));
+        expect(written).toEqual([1, 2, 3, 4, 5]);
+    });
+
+    it("throws when a write takes no bytes", async () => {
+        const handle = { write: async () => ({ bytesWritten: 0 }) };
+
+        await expect(writeFully(handle, Uint8Array.from([1]))).rejects.toThrow("after 0 of 1 bytes");
     });
 });

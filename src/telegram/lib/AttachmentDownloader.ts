@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
-import { open, rename, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import type { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
+import { writeStaged } from "./staged-file";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
 
@@ -95,26 +95,25 @@ export class AttachmentDownloader {
     }
 
     /**
-     * Streams the media into <fileName>.part chunk by chunk, hashing as it goes, and renames it to fileName only after
-     * the whole file arrived. So a large file never sits in memory whole, and a failed download leaves no partial file
-     * under the final name (the .part file is removed).
+     * Streams the media into a staging file of its own (writeStaged) chunk by chunk, hashing each chunk once it is fully
+     * written, and renames it to fileName only after the whole file arrived. So a large file never sits in memory
+     * whole, and a failed download, close or rename leaves no file behind.
      */
     private async streamMediaToFile(
         media: Api.TypeMessageMedia,
         fileName: string
     ): Promise<{ size: number; sha256: string }> {
-        const partName = `${fileName}.part`;
-        const handle = await open(partName, "w");
         const hash = createHash("sha256");
         let size = 0;
-        const append = async (chunk: Buffer): Promise<void> => {
-            hash.update(chunk);
-            size += chunk.length;
-            await handle.write(chunk);
-        };
 
-        try {
-            // GramJS writes each chunk through write() and awaits it; close() is ours to call below.
+        await writeStaged(fileName, async (file) => {
+            const append = async (chunk: Buffer): Promise<void> => {
+                await file.write(chunk);
+                hash.update(chunk);
+                size += chunk.length;
+            };
+
+            // GramJS writes each chunk through write() and awaits it; writeStaged closes the file.
             const returned = await this.client.raw.downloadMedia(media, {
                 outputFile: { write: append, close: () => undefined },
             });
@@ -127,14 +126,8 @@ export class AttachmentDownloader {
             if (size === 0) {
                 throw new Error("Download returned an empty file");
             }
-        } catch (err) {
-            await handle.close();
-            await rm(partName, { force: true });
-            throw err;
-        }
+        });
 
-        await handle.close();
-        await rename(partName, fileName);
         return { size, sha256: hash.digest("hex") };
     }
 
