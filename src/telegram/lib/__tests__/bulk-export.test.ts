@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExportIndex, exportAllChats } from "../bulk-export";
@@ -129,5 +129,30 @@ describe("exportAllChats", () => {
 
         await expect(exportAllChats(store, { dir, format: "txt" })).rejects.toThrow("invented read failure");
         expect(readdirSync(dir)).toEqual([]);
+    });
+
+    it("keeps the previous export's files and index when a later chat of the next export fails", async () => {
+        store.insertMessages("101", [invented(1, "2026-03-01T10:00:00Z")]);
+        store.insertMessages("202", [invented(1, "2026-03-02T10:00:00Z")]);
+        await exportAllChats(store, { dir, format: "txt" });
+        const before = readdirSync(dir)
+            .sort()
+            .map((name) => [name, readFileSync(join(dir, name), "utf8")]);
+
+        store.insertMessages("101", [invented(2, "2026-03-03T10:00:00Z")]);
+        const page = store.getMessagesPage.bind(store);
+        store.getMessagesPage = (chatId, options) => {
+            if (chatId === "202") {
+                throw new Error("invented read failure");
+            }
+
+            return page(chatId, options);
+        };
+
+        await expect(exportAllChats(store, { dir, format: "txt" })).rejects.toThrow("invented read failure");
+        const after = readdirSync(dir)
+            .sort()
+            .map((name) => [name, readFileSync(join(dir, name), "utf8")]);
+        expect(after).toEqual(before);
     });
 });

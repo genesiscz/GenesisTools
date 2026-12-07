@@ -5,7 +5,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { slugify } from "@genesiscz/utils/string";
 import { createExportStream, type ExportFormat } from "./export";
 import { exportNamesSenders, senderNamesForExport } from "./peers";
-import { writeStaged } from "./staged-file";
+import { type StagedResult, stageFile } from "./staged-file";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { ChatType, MessageRow } from "./types";
 
@@ -52,56 +52,73 @@ export interface ExportAllOptions {
 export async function exportAllChats(store: TelegramHistoryStore, options: ExportAllOptions): Promise<ExportIndex> {
     await mkdir(options.dir, { recursive: true });
     const chats: ExportIndexEntry[] = [];
+    // Every chat file and the index are staged first and published together at the end, index last: a failure before
+    // that leaves the previous export (files and index) as it was.
+    const staged: Array<StagedResult<unknown>> = [];
 
-    for (const chatId of store.listChatIdsWithMessages(options.since, options.until)) {
-        const entry = await exportChat(store, chatId, options);
+    try {
+        for (const chatId of store.listChatIdsWithMessages(options.since, options.until)) {
+            const entry = await exportChat(store, chatId, options, staged);
 
-        if (entry) {
-            chats.push(entry);
+            if (entry) {
+                chats.push(entry);
+            }
         }
-    }
 
-    const index: ExportIndex = {
-        version: 1,
-        exportedAt: formatLocalIso(new Date()),
-        format: options.format,
-        since: options.since ? formatLocalIso(options.since) : null,
-        until: options.until ? formatLocalIso(options.until) : null,
-        chats,
-    };
-    // Staged like the chat files, so a failed write never leaves a truncated index.json in place of the last one.
-    await writeStaged(join(options.dir, "index.json"), (file) => file.write(`${SafeJSON.stringify(index, null, 2)}\n`));
-    return index;
+        const index: ExportIndex = {
+            version: 1,
+            exportedAt: formatLocalIso(new Date()),
+            format: options.format,
+            since: options.since ? formatLocalIso(options.since) : null,
+            until: options.until ? formatLocalIso(options.until) : null,
+            chats,
+        };
+        const stagedIndex = await stageFile(join(options.dir, "index.json"), (file) =>
+            file.write(`${SafeJSON.stringify(index, null, 2)}\n`)
+        );
+        staged.push(stagedIndex);
+
+        for (const file of staged.slice(0, -1)) {
+            await file.commit();
+        }
+
+        await stagedIndex.commit();
+        return index;
+    } catch (err) {
+        await Promise.all(staged.map((file) => file.discard()));
+        throw err;
+    }
 }
 
-/** Streams one chat into its file through a staging file (writeStaged). null, and no file, when the range is empty. */
+/** Streams one chat into a staging file and adds it to staged unpublished. null, and no file, when the range is empty. */
 async function exportChat(
     store: TelegramHistoryStore,
     chatId: string,
-    options: ExportAllOptions
+    options: ExportAllOptions,
+    staged: Array<StagedResult<unknown>>
 ): Promise<ExportIndexEntry | null> {
     const chat = store.getChat(chatId);
     const title = chat?.title || chatId;
     const slug = chat?.title ? slugify(chat.title) : "";
     const file = `${chatId}${slug ? `-${slug}` : ""}.${options.format}`;
-    const written = await writeStaged(
-        join(options.dir, file),
-        (staged) =>
-            streamChatExport(store, {
-                chatId,
-                title,
-                format: options.format,
-                since: options.since,
-                until: options.until,
-                write: (chunk) => staged.write(chunk),
-            }),
-        (result) => result !== null
+    const stagedChat = await stageFile(join(options.dir, file), (part) =>
+        streamChatExport(store, {
+            chatId,
+            title,
+            format: options.format,
+            since: options.since,
+            until: options.until,
+            write: (chunk) => part.write(chunk),
+        })
     );
+    const written = stagedChat.result;
 
     if (!written) {
+        await stagedChat.discard();
         return null;
     }
 
+    staged.push(stagedChat);
     return {
         chatId,
         title,

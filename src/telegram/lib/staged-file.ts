@@ -29,20 +29,30 @@ export interface StagedFile {
     write(chunk: string | Uint8Array): Promise<void>;
 }
 
+/** A filled staging file that is not published yet: commit renames it to its final path, discard removes it. */
+export interface StagedResult<T> {
+    readonly result: T;
+    commit(): Promise<void>;
+    discard(): Promise<void>;
+}
+
 /**
- * Fills a staging file next to finalPath and renames it to finalPath when fill resolves and keep(result) is true.
- * The staging name is unique per call and opened with O_EXCL, so two runs never share it and an existing file or
- * symlink under that name is never followed or truncated. When fill, the close or the rename throws, or keep says no,
- * the staging file is removed; an existing finalPath is replaced only by the rename.
+ * Fills a staging file next to finalPath and closes it, without publishing it. The staging name is unique per call and
+ * opened with O_EXCL, so two runs never share it and an existing file or symlink under that name is never followed or
+ * truncated. When fill or the close throws, the staging file is removed and the error is rethrown. The caller then
+ * commits it (one rename, which replaces an existing finalPath) or discards it.
  */
-export async function writeStaged<T>(
+export async function stageFile<T>(
     finalPath: string,
-    fill: (file: StagedFile) => Promise<T>,
-    keep: (result: T) => boolean = () => true
-): Promise<T> {
+    fill: (file: StagedFile) => Promise<T>
+): Promise<StagedResult<T>> {
     const partPath = join(dirname(finalPath), `.${randomUUID()}.part`);
     const handle: FileHandle = await open(partPath, "wx");
     let open_ = true;
+    const discard = (): Promise<void> =>
+        rm(partPath, { force: true }).catch((rmErr: unknown) => {
+            logger.warn(`staged file: ${partPath} stays behind, removing it failed: ${String(rmErr)}`);
+        });
 
     try {
         const result = await fill({
@@ -51,14 +61,18 @@ export async function writeStaged<T>(
         });
         open_ = false;
         await handle.close();
-
-        if (keep(result)) {
-            await rename(partPath, finalPath);
-        } else {
-            await rm(partPath, { force: true });
-        }
-
-        return result;
+        return {
+            result,
+            commit: async () => {
+                try {
+                    await rename(partPath, finalPath);
+                } catch (err) {
+                    await discard();
+                    throw err;
+                }
+            },
+            discard,
+        };
     } catch (err) {
         if (open_) {
             await handle.close().catch((closeErr: unknown) => {
@@ -66,9 +80,27 @@ export async function writeStaged<T>(
             });
         }
 
-        await rm(partPath, { force: true }).catch((rmErr: unknown) => {
-            logger.warn(`staged file: ${partPath} stays behind, removing it failed: ${String(rmErr)}`);
-        });
+        await discard();
         throw err;
     }
+}
+
+/**
+ * stageFile, then publishes the file when keep(result) is true and removes it otherwise. A failed rename removes the
+ * staging file too; an existing finalPath is replaced only by the rename.
+ */
+export async function writeStaged<T>(
+    finalPath: string,
+    fill: (file: StagedFile) => Promise<T>,
+    keep: (result: T) => boolean = () => true
+): Promise<T> {
+    const staged = await stageFile(finalPath, fill);
+
+    if (keep(staged.result)) {
+        await staged.commit();
+    } else {
+        await staged.discard();
+    }
+
+    return staged.result;
 }
