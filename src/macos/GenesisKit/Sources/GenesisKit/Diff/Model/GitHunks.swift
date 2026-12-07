@@ -55,8 +55,25 @@ public struct GitHunk: Equatable, Sendable, Identifiable {
 }
 
 public enum GitHunks {
+    /// What `compare` found: the hunks, and how many lines of the new text stand in a hunk that was too large to
+    /// compare line by line (`TextMerge.pieceEditLimit`). Such a hunk covers its whole piece as one change.
+    public struct Comparison: Equatable, Sendable {
+        public var hunks: [GitHunk]
+        public var coarseLines: Int
+
+        public init(hunks: [GitHunk], coarseLines: Int = 0) {
+            self.hunks = hunks
+            self.coarseLines = coarseLines
+        }
+    }
+
     /// The hunks that turn `old` into `new`, in order.
     public static func between(old: String, new: String) -> [GitHunk] {
+        compare(old: old, new: new).hunks
+    }
+
+    /// `between`, with the count of the lines it could not compare line by line.
+    public static func compare(old: String, new: String) -> Comparison {
         var hunks: [GitHunk] = []
         var oldLine = 0, newLine = 0
         var removed: [String] = []
@@ -71,7 +88,8 @@ public enum GitHunks {
             inserted = 0
         }
 
-        for line in TextMerge.diff(old: old, new: new) {
+        let compared = TextMerge.compare(old: old, new: new)
+        for line in compared.lines {
             switch line {
             case .equal:
                 flush()
@@ -108,7 +126,7 @@ public enum GitHunks {
             eof.isTrailingNewlineOnly = true
             hunks.append(eof)
         }
-        return hunks
+        return Comparison(hunks: hunks, coarseLines: compared.coarseLines)
     }
 
     /// `text` with `hunk` put back as it was: its new lines replaced by its old ones.
