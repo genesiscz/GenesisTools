@@ -26,6 +26,8 @@
 import { dedent, type MdSection, md2json } from "@genesiscz/utils/json/md2json";
 import { repairJson } from "@genesiscz/utils/json/repair";
 
+const leadingBlankLines = (text: string): number => (text.match(/^(?:[ \t]*\n)*/)?.[0] ?? "").split("\n").length - 1;
+
 export const ITEM_KINDS = ["T", "Y", "D", "N"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
@@ -62,6 +64,8 @@ export interface JudgementItem {
     bullets: Map<string, string[]>;
     /** The text of a `- Proposed …:` field: its fenced block, else the plain lines under it, dedented. */
     fences: Map<string, string>;
+    /** 1-based line where each text of `fences` starts in a markdown file; a JSON item has none. */
+    fenceLines?: Map<string, number>;
     /** 1-based line of the heading in a markdown file; the item's position in a JSON file. */
     line: number;
 }
@@ -180,6 +184,7 @@ function itemFromSection(section: MdSection, warnings: JudgementWarning[]): Judg
     const kind = heading[1].toUpperCase() as ItemKind;
     const id = `${kind}${heading[2].padStart(2, "0")}`;
     const { title, pair } = parseTitle(heading[3]);
+    const fenceLines = new Map<string, number>();
     const item: JudgementItem = {
         id,
         kind,
@@ -188,6 +193,7 @@ function itemFromSection(section: MdSection, warnings: JudgementWarning[]): Judg
         fields: new Map(),
         bullets: new Map(),
         fences: new Map(),
+        fenceLines,
         line: section.line,
     };
     const warn = (line: number, message: string, severity: "error" | "warning" = "warning"): void => {
@@ -230,11 +236,13 @@ function itemFromSection(section: MdSection, warnings: JudgementWarning[]): Judg
             }
 
             item.fences.set(name, dedent(field.fence.body).trim());
+            fenceLines.set(name, field.fence.line + 1 + leadingBlankLines(field.fence.body));
         } else if (field.paragraphs.length > 0) {
             warn(field.line, `the text under "${name}" is not in a fence; it is read as written`);
             item.fences.set(name, dedent(field.paragraphs.join("\n")).trim());
         } else if (field.value.trim()) {
             item.fences.set(name, field.value.trim());
+            fenceLines.set(name, field.line);
         }
     }
 
