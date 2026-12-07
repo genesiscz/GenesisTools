@@ -3,6 +3,7 @@
 @import '@ui/arc/tokens.css';
 @import '@ui/vitrinka/tokens.css';
 @import '@ui/vitrinka/app-rules.css';
+@import '@ui/vitrinka/host-rules.css';
 @source "../../utils/ui";
 
 @custom-variant dark (&:is(.dark *));
