@@ -6,6 +6,8 @@ import type { AttachmentDownloader } from "./AttachmentDownloader";
 import { floodWaitSeconds } from "./flood-wait";
 import type { AttachmentRow } from "./types";
 
+/** Indexed attachment rows read from history.db at a time by a bulk fetch. */
+export const ATTACHMENT_PAGE = 1000;
 /** Messages looked up per Telegram call. */
 const LOOKUP_BATCH = 100;
 const MAX_FLOOD_RETRIES = 3;
@@ -195,4 +197,33 @@ export async function fetchAttachments(request: BulkFetchRequest): Promise<BulkF
     }
 
     return summary;
+}
+
+export interface PagedFetchRequest extends Omit<BulkFetchRequest, "selection"> {
+    filter: AttachmentFilter;
+    /** The next page of indexed rows after this row (the first page without one), in listAttachments order. */
+    readPage: (after: AttachmentRow | undefined) => AttachmentRow[];
+}
+
+/**
+ * Pages through the indexed attachments with readPage and fetches each page's selection before reading the next, so
+ * memory holds one page of rows, not the whole chat. Returns the summed summary and the number of indexed rows read.
+ */
+export async function fetchAttachmentPages(
+    request: PagedFetchRequest
+): Promise<BulkFetchSummary & { indexed: number }> {
+    const total = { fetched: 0, skipped: 0, failed: 0, bytes: 0, indexed: 0 };
+    let page = request.readPage(undefined);
+
+    while (page.length > 0) {
+        const summary = await fetchAttachments({ ...request, selection: selectAttachments(page, request.filter) });
+        total.fetched += summary.fetched;
+        total.skipped += summary.skipped;
+        total.failed += summary.failed;
+        total.bytes += summary.bytes;
+        total.indexed += page.length;
+        page = request.readPage(page[page.length - 1]);
+    }
+
+    return total;
 }

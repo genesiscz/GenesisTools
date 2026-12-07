@@ -14,10 +14,10 @@ import pc from "picocolors";
 import { AttachmentDownloader } from "../lib/AttachmentDownloader";
 import {
     ATTACHMENT_KINDS,
+    ATTACHMENT_PAGE,
     type AttachmentFilter,
-    fetchAttachments,
+    fetchAttachmentPages,
     parseAttachmentKinds,
-    selectAttachments,
 } from "../lib/bulk-attachments";
 import { exportAllChats, streamChatExport } from "../lib/bulk-export";
 import { parseDate as parseDateNatural } from "../lib/DateParser";
@@ -1359,14 +1359,20 @@ function registerAttachmentsCommand(history: Command): void {
                     return;
                 }
 
-                const rows = store.listAttachments(target.chatId, { since: bulk.since, until: bulk.until });
-                const selection = selectAttachments(rows, bulk.filter);
-                ui.dim(
-                    `${target.title}: ${rows.length} indexed, ${selection.fetch.length} to fetch, ${selection.skipped.length} skipped`
-                );
-                const summary = await fetchAttachments({
+                const kinds = bulk.filter.kinds ? [...bulk.filter.kinds] : undefined;
+                // The kinds filter runs in SQL, and the rows come ATTACHMENT_PAGE at a time: a large chat is never
+                // loaded whole.
+                const summary = await fetchAttachmentPages({
                     downloader,
-                    selection,
+                    filter: bulk.filter,
+                    readPage: (after) =>
+                        store.listAttachments(target.chatId, {
+                            since: bulk.since,
+                            until: bulk.until,
+                            kinds,
+                            after: after && { messageId: after.message_id, attachmentIndex: after.attachment_index },
+                            limit: ATTACHMENT_PAGE,
+                        }),
                     peer: target.peer,
                     outputDir: opts.outputDir ? resolve(opts.outputDir) : undefined,
                     onFetched: (_row, result) =>
@@ -1378,7 +1384,7 @@ function registerAttachmentsCommand(history: Command): void {
                 });
 
                 out.println(
-                    `${target.title}: ${summary.fetched} fetched, ${summary.skipped} skipped, ${summary.failed} failed, ${formatBytes(summary.bytes)}`
+                    `${target.title}: ${summary.indexed} indexed, ${summary.fetched} fetched, ${summary.skipped} skipped, ${summary.failed} failed, ${formatBytes(summary.bytes)}`
                 );
 
                 if (summary.failed > 0) {

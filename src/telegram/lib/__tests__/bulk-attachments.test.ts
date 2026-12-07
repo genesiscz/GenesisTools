@@ -7,7 +7,13 @@ import { join } from "node:path";
 import bigInt from "big-integer";
 import { Api } from "telegram";
 import { AttachmentDownloader } from "../AttachmentDownloader";
-import { ATTACHMENT_KINDS, fetchAttachments, parseAttachmentKinds, selectAttachments } from "../bulk-attachments";
+import {
+    ATTACHMENT_KINDS,
+    fetchAttachmentPages,
+    fetchAttachments,
+    parseAttachmentKinds,
+    selectAttachments,
+} from "../bulk-attachments";
 import { writeFully, writeStaged } from "../staged-file";
 import { TelegramHistoryStore } from "../TelegramHistoryStore";
 import { TGClient } from "../TGClient";
@@ -119,6 +125,42 @@ describe("fetchAttachments", () => {
 
         return { downloader, lookups, downloads };
     }
+
+    it("fetches page by page through the store's keyset pages, with the kinds filtered in SQL", async () => {
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+        for (const [id, kind] of [
+            [1, "photo"],
+            [2, "video"],
+            [3, "photo"],
+            [4, "photo"],
+            [5, "photo"],
+        ] as const) {
+            store.upsertAttachment(attachment(id, kind, 100));
+        }
+        const { downloader, downloads } = fakeDownloader();
+        const pages: number[][] = [];
+
+        const summary = await fetchAttachmentPages({
+            downloader,
+            filter: {},
+            peer: CHAT_ID,
+            readPage: (after) => {
+                const page = store.listAttachments(CHAT_ID, {
+                    kinds: ["photo"],
+                    after: after && { messageId: after.message_id, attachmentIndex: after.attachment_index },
+                    limit: 2,
+                });
+                pages.push(page.map((each) => each.message_id));
+                return page;
+            },
+        });
+
+        expect(pages).toEqual([[1, 3], [4, 5], []]);
+        expect(downloads).toEqual([1, 3, 4, 5]);
+        expect(summary).toEqual({ fetched: 4, skipped: 0, failed: 0, bytes: 1300, indexed: 4 });
+        store.close();
+    });
 
     it("goes on past a failed file and sums the bytes of the fetched ones", async () => {
         const { downloader, lookups, downloads } = fakeDownloader({ failAlways: [2] });

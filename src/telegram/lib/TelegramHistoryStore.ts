@@ -989,7 +989,21 @@ export class TelegramHistoryStore {
             .all(chatId, messageId) as AttachmentRow[];
     }
 
-    listAttachments(chatId: string, options?: { since?: Date; until?: Date; kind?: string }): AttachmentRow[] {
+    /**
+     * The attachments of a chat in (message_id, attachment_index) order. kinds filters in SQL; after and limit page
+     * through them by keyset, so a caller never has to hold every row of a large chat.
+     */
+    listAttachments(
+        chatId: string,
+        options?: {
+            since?: Date;
+            until?: Date;
+            kind?: string;
+            kinds?: string[];
+            after?: { messageId: number; attachmentIndex: number };
+            limit?: number;
+        }
+    ): AttachmentRow[] {
         const db = this.getDb();
         const conditions = ["a.chat_id = ?"];
         const params: (string | number)[] = [chatId];
@@ -997,6 +1011,16 @@ export class TelegramHistoryStore {
         if (options?.kind) {
             conditions.push("a.kind = ?");
             params.push(options.kind);
+        }
+
+        if (options?.kinds) {
+            conditions.push(`a.kind IN (${options.kinds.map(() => "?").join(", ") || "NULL"})`);
+            params.push(...options.kinds);
+        }
+
+        if (options?.after) {
+            conditions.push("(a.message_id > ? OR (a.message_id = ? AND a.attachment_index > ?))");
+            params.push(options.after.messageId, options.after.messageId, options.after.attachmentIndex);
         }
 
         let sql = "SELECT a.* FROM attachments a";
@@ -1016,6 +1040,11 @@ export class TelegramHistoryStore {
         }
 
         sql += ` WHERE ${conditions.join(" AND ")} ORDER BY a.message_id ASC, a.attachment_index ASC`;
+
+        if (options?.limit !== undefined) {
+            sql += " LIMIT ?";
+            params.push(options.limit);
+        }
 
         return db.query(sql).all(...params) as AttachmentRow[];
     }
