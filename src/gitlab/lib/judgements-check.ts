@@ -6,6 +6,7 @@
  */
 
 import type { DraftRules } from "@app/gitlab/lib/config";
+import { wrongFixLinkForms } from "@app/gitlab/lib/fix-links";
 import { HypothesesSkeleton, hypothesesWarnings } from "@app/gitlab/lib/hypotheses";
 import {
     ACTIONS,
@@ -319,6 +320,10 @@ function lintText(item: JudgementItem, field: string, text: string, rules: Draft
                 message: `${where}: "${banned.word}" is banned; write ${banned.instead}`,
             });
         }
+    }
+
+    for (const message of wrongFixLinkForms(text)) {
+        problems.push({ id: item.id, line: item.line, message: `${where}: ${message}` });
     }
 
     // A root-relative GitLab link (`/uploads/…` attachments, `/group/project/-/merge_requests/…`) is not a
