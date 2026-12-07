@@ -491,7 +491,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     }
 
     return (
-        <div className="flex h-full min-h-0 flex-col" data-board-group={group}>
+        <div className="flex h-full min-h-0 flex-col overflow-hidden" data-board-group={group}>
             {refusal !== null ? (
                 <div
                     role="alert"
