@@ -45,6 +45,7 @@ import type { ItemType } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { type ExpandedState, functionalUpdate, type Row, useTable } from "@tanstack/react-table";
 import { EmptyState } from "@ui/arc/empty-state/empty-state";
+import { ArrowDown, ArrowUp } from "@ui/vitrinka/atoms/icons";
 import { dropAnimation, useDragSensors } from "@ui/vitrinka/core/drag";
 import { useVirtualRows } from "@ui/vitrinka/core/virtual-rows";
 import { type TaskColumn, TaskList, type TaskListColumn, TaskListHead } from "@ui/vitrinka/domain/task-row";
@@ -250,6 +251,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
     const kitColumns = trailing.map((name) => KIT_CELL[name]).filter((cell): cell is TaskColumn => cell !== undefined);
     const showState = columns.includes("state");
     const sortedBy = sortingOf(search.sort)[0]?.id;
+    const sortDirection = sortingOf(search.sort)[0]?.desc === true ? "descending" : "ascending";
 
     const focusedRow = (): GridRowModel | undefined => {
         const entry = entries[cursor];
@@ -587,6 +589,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
                                         <TaskListHead<GridColumn>
                                             columns={headColumns}
                                             sort={sortedBy}
+                                            direction={sortDirection}
                                             onSort={
                                                 mode === "list"
                                                     ? (name) => onSearchChange({ sort: nextSort(search.sort, name) })
@@ -597,12 +600,26 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
                                                     <button
                                                         type="button"
                                                         aria-pressed={sortedBy === "title"}
-                                                        className="cursor-pointer hover:text-vk-foreground"
+                                                        className="inline-flex cursor-pointer items-center gap-1 hover:text-vk-foreground"
                                                         onClick={() =>
                                                             onSearchChange({ sort: nextSort(search.sort, "title") })
                                                         }
                                                     >
                                                         Title
+                                                        {sortedBy === "title" &&
+                                                            (sortDirection === "ascending" ? (
+                                                                <ArrowUp
+                                                                    size={12}
+                                                                    aria-hidden="true"
+                                                                    className="shrink-0"
+                                                                />
+                                                            ) : (
+                                                                <ArrowDown
+                                                                    size={12}
+                                                                    aria-hidden="true"
+                                                                    className="shrink-0"
+                                                                />
+                                                            ))}
                                                     </button>
                                                 ) : (
                                                     "Title"
