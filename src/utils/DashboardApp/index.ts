@@ -24,7 +24,8 @@
  *
  * See the DashboardApp design notes in the repo docs for the full design.
  */
-import { DASHBOARDS } from "@genesiscz/utils/ui/dashboards";
+import { env } from "@genesiscz/utils/env";
+import { DASHBOARDS, type DashboardEntry, resolveDashboardPort } from "@genesiscz/utils/ui/dashboards";
 import { buildCommanderCommand } from "./commander";
 import {
     attach as attachLifecycle,
@@ -113,9 +114,12 @@ function resolvePort(config: DashboardAppConfig): number {
         return config.port;
     }
     if (config.type === "ui") {
-        const entry = (DASHBOARDS as Record<string, { port: number } | undefined>)[config.key];
+        const entry = (DASHBOARDS as Record<string, DashboardEntry | undefined>)[config.key];
         if (entry) {
-            return entry.port;
+            // The override variable moves the server (its vite config reads it), so the port check, status and
+            // down must look at the same port, or a second dashboard reads the live one as a conflict.
+            const variable = entry.portOverride?.env;
+            return variable ? resolveDashboardPort(env.getProcessEnv()[variable], entry.port) : entry.port;
         }
     }
     throw new Error(
