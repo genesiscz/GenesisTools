@@ -66,6 +66,8 @@ public struct WorkItemsView: View {
     @State private var localDrafts: WorkItemInspectorDrafts
     private let drafts: WorkItemInspectorDrafts?
     @ObservedObject private var outlinePreferences: WorkOutlinePreferences
+    private let foundElsewhere: WorkItemDetail?
+    private let openElsewhere: (String) -> Void
 
     /// Reason actions clear their draft only when `perform` acknowledges the write.
     public init(snapshot: WorkSnapshotValue, pending: Set<String>, expandAll: Bool = false,
@@ -76,6 +78,7 @@ public struct WorkItemsView: View {
         _outlinePreferences = ObservedObject(wrappedValue: outlinePreferences ?? .shared)
         self.perform = { action in Task { await perform(action) } }
         projection = nil; filter = .default; selection = nil
+        foundElsewhere = nil; openElsewhere = { _ in }
         indexLoading = false; indexFailure = nil
         select = { _ in }; toggleExpansion = nil; showMore = {}; clearFilters = {}; retryIndex = {}
         self.foldedSections = foldedSections
@@ -88,10 +91,12 @@ public struct WorkItemsView: View {
                 selection: String?, pending: Set<String>, indexLoading: Bool = false, indexFailure: String? = nil,
                 foldedSections: Binding<Set<String>>? = nil, drafts: WorkItemInspectorDrafts? = nil,
                 outlinePreferences: WorkOutlinePreferences? = nil,
+                foundElsewhere: WorkItemDetail? = nil, openElsewhere: @escaping (String) -> Void = { _ in },
                 select: @escaping (String) -> Void, toggleExpansion: @escaping (String, Bool) -> Void,
                 showMore: @escaping () -> Void, clearFilters: @escaping () -> Void,
                 retryIndex: @escaping () -> Void, perform: @escaping @MainActor (WorkScreenAction) async -> Bool) {
         self.snapshot = snapshot; self.projection = projection; self.filter = filter
+        self.foundElsewhere = foundElsewhere; self.openElsewhere = openElsewhere
         _outlinePreferences = ObservedObject(wrappedValue: outlinePreferences ?? .shared)
         self.selection = selection; self.pending = pending
         self.indexLoading = indexLoading; self.indexFailure = indexFailure
@@ -140,10 +145,17 @@ public struct WorkItemsView: View {
         let items = items
         VStack(alignment: .leading, spacing: 22) {
             if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil {
-                EmptyState(symbol: "magnifyingglass", text: "No item matches", detail: filter.text)
-                Button("Clear filters", action: clearFilters)
-                    .buttonStyle(.genHoverPlain())
-                    .accessibilityIdentifier("work-clear-empty-filters")
+                // A ref names one item in the whole store, so the empty list of this project says where it is.
+                if let found = foundElsewhere, let home = found.item.project {
+                    EmptyState(symbol: "arrow.turn.up.right", text: "\(found.item.id) is in \(home)", detail: found.item.title,
+                               actionTitle: "Open it in \(home)", action: { openElsewhere(found.item.id) },
+                               secondary: .init("Clear filters", symbol: "xmark", perform: clearFilters))
+                        .accessibilityIdentifier("work-found-elsewhere")
+                } else {
+                    EmptyState(symbol: "magnifyingglass", text: "No item matches", detail: filter.text,
+                               actionTitle: "Clear filters", action: clearFilters)
+                        .accessibilityIdentifier("work-clear-empty-filters")
+                }
             } else { sections(items) }
         }
         .accessibilityIdentifier("work-items")

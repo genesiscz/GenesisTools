@@ -510,7 +510,8 @@ final class WorkScreenTests: XCTestCase {
             .init(ref: "h_build001", state: "active", type: "handoff", title: "Build the work items", project: "App"),
             .init(ref: "w_tracker01", title: "Pull from the tracker", project: "App", key: "h_build001>w_tracker01",
                   above: "h_build001", via: "member", depth: 1),
-            .init(ref: "w_loose001", title: "A loose task", project: "App"),
+            // A loose item that a section of its state shows stays out of the plan tree.
+            .init(ref: "w_loose001", state: "spotted", title: "A loose task", project: "App"),
         ])
         return (snapshot, outline)
     }

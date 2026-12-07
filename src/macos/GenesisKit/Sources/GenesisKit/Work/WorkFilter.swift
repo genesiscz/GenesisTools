@@ -319,7 +319,10 @@ extension WorkItemsProjection {
         for (position, node) in nodes.enumerated() {
             if node.depth == 0 {
                 let hasBelow = position + 1 < nodes.count && nodes[position + 1].depth > 0
-                inPlan = node.type != "handoff" && (node.type == "epic" || hasBelow)
+                // An item with no parent and no children is in the tree too, unless a section of its state shows it:
+                // else an open item would leave the screen when its parent is removed.
+                inPlan = node.type != "handoff"
+                    && (node.type == "epic" || hasBelow || !["spotted", "reopened", "fixed"].contains(node.state))
             }
             if inPlan { plan.append(node) }
         }

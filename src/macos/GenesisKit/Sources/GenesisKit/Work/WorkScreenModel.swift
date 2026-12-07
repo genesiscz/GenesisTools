@@ -364,6 +364,23 @@ public final class WorkScreenModel: ObservableObject {
             filterNotice = nil
             updateResults()
             loadIndexIfNeeded()
+            lookUpElsewhere()
+        }
+    }
+    /// The item that a full ref in the find field names, when it is in another project: the list of this project
+    /// cannot show it, so the empty list says where it is.
+    @Published public private(set) var foundElsewhere: WorkItemDetail?
+    private var elsewhereLookup: Task<Void, Never>?
+
+    private func lookUpElsewhere() {
+        elsewhereLookup?.cancel()
+        if foundElsewhere != nil { foundElsewhere = nil }
+        guard let ref = filter.fullRef else { return }
+        elsewhereLookup = Task { [weak self] in
+            // A ref of no item is the usual case while the reader types, so a failed read shows nothing.
+            guard let detail = try? await self?.source.detail(ref: ref), !Task.isCancelled, let self,
+                  self.filter.fullRef == ref, let home = detail.item.project, home != self.project else { return }
+            self.foundElsewhere = detail
         }
     }
     @Published public private(set) var index: [WorkRowValue] = []
