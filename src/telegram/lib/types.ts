@@ -147,6 +147,12 @@ export interface MessageRevisionRow {
     revised_at_iso: string;
 }
 
+/** A sender of a chat and one of its stored messages (messages.sender_id, messages.id). */
+export interface SenderMessageRef {
+    senderId: string;
+    messageId: number;
+}
+
 export interface SyncSegmentRow {
     id: number;
     chat_id: string;

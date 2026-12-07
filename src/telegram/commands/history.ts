@@ -23,6 +23,7 @@ import { exportAllChats } from "../lib/bulk-export";
 import { parseDate as parseDateNatural } from "../lib/DateParser";
 import {
     ALL_DIALOG_KINDS,
+    addDistinctTargets,
     type ChatTarget,
     type DialogKind,
     matchChatTarget,
@@ -116,7 +117,8 @@ async function resolveDialogTargets(
     }
 
     const lines = failure.matches.map(
-        (match) => `  ${match.chatId}  ${match.kind}  ${match.title}${match.username ? ` @${match.username}` : ""}`
+        (match) =>
+            `  ${match.peerKey ?? match.chatId}  ${match.kind}  ${match.title}${match.username ? ` @${match.username}` : ""}`
     );
     fail(`"${failure.query}" matches ${failure.matches.length} chats. Give its id with --chat:\n${lines.join("\n")}`);
     return null;
@@ -299,11 +301,7 @@ function registerDownloadCommand(history: Command): void {
                             return;
                         }
 
-                        for (const target of fromDialogs) {
-                            if (!targets.some((known) => known.chatId === target.chatId)) {
-                                targets.push(target);
-                            }
-                        }
+                        addDistinctTargets(targets, fromDialogs);
                     }
 
                     if (opts.takeout && targets.length > 0) {

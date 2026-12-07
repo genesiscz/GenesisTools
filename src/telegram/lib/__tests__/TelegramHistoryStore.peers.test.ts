@@ -21,7 +21,28 @@ function message(id: number, senderId: string | undefined): SerializedMessage {
 }
 
 function user(peerId: string, displayName: string, fields: Partial<PeerInput> = {}): PeerInput {
-    return { peer_id: peerId, kind: "user", display_name: displayName, username: null, access_hash: null, ...fields };
+    return {
+        peer_key: peerId,
+        peer_id: peerId,
+        peer_type: "user",
+        kind: "user",
+        display_name: displayName,
+        username: null,
+        access_hash: null,
+        ...fields,
+    };
+}
+
+function channel(peerId: string, displayName: string, accessHash: string | null): PeerInput {
+    return {
+        peer_key: `-100${peerId}`,
+        peer_id: peerId,
+        peer_type: "channel",
+        kind: "channel",
+        display_name: displayName,
+        username: null,
+        access_hash: accessHash,
+    };
 }
 
 describe("TelegramHistoryStore peers", () => {
@@ -46,7 +67,7 @@ describe("TelegramHistoryStore peers", () => {
         store.upsertPeers([user("5001", "Invented Ada", { username: "invented_ada", access_hash: "123" })]);
         store.upsertPeers([user("5001", "")]);
 
-        expect(store.getPeer("5001")).toMatchObject({
+        expect(store.getPeerByKey("5001")).toMatchObject({
             kind: "user",
             display_name: "Invented Ada",
             username: "invented_ada",
@@ -55,11 +76,34 @@ describe("TelegramHistoryStore peers", () => {
 
         store.upsertPeers([user("5001", "Invented Ada Two", { access_hash: "456" })]);
 
-        expect(store.getPeer("5001")).toMatchObject({ display_name: "Invented Ada Two", access_hash: "456" });
-        expect(store.getPeer("5999")).toBeNull();
+        expect(store.getPeerByKey("5001")).toMatchObject({ display_name: "Invented Ada Two", access_hash: "456" });
+        expect(store.getPeerByKey("5999")).toBeNull();
     });
 
-    it("lists one newest message per sender without a peers row", () => {
+    it("keeps a user and a channel with the same bare id as two rows", () => {
+        store.upsertPeers([user("5001", "Invented Ada", { access_hash: "1" }), channel("5001", "Invented News", "2")]);
+
+        expect(store.getPeersById("5001").map((row) => [row.peer_key, row.peer_type, row.display_name])).toEqual([
+            ["-1005001", "channel", "Invented News"],
+            ["5001", "user", "Invented Ada"],
+        ]);
+        expect(store.getPeerNames(["5001", "-1005001"])).toEqual(
+            new Map([
+                ["5001", "Invented Ada"],
+                ["-1005001", "Invented News"],
+            ])
+        );
+    });
+
+    it("claims a chats row only for the chat type stored under that id", () => {
+        const row = { chat_id: "5001", title: "Invented", username: null };
+
+        expect(store.claimChat({ ...row, chat_type: "user" })).toBe(true);
+        expect(store.claimChat({ ...row, chat_type: "channel", title: "Invented News" })).toBe(false);
+        expect(store.getChat("5001")).toMatchObject({ chat_type: "user", title: "Invented" });
+    });
+
+    it("lists one newest message per sender without a named peers row", () => {
         store.insertMessages(CHAT_ID, [
             message(1, "5001"),
             message(2, "5002"),
@@ -73,19 +117,21 @@ describe("TelegramHistoryStore peers", () => {
         store.insertMessages("9002", [message(8, "5004")]);
         store.upsertPeers([
             user("5002", "Invented Bob"),
-            {
-                peer_id: "7000000001",
-                kind: "channel",
-                display_name: "Invented Channel",
-                username: null,
-                access_hash: "9",
-            },
+            channel("7000000001", "Invented Channel", "9"),
+            user("5001", ""),
         ]);
 
         expect(store.getUnknownSenders(CHAT_ID)).toEqual([
             { senderId: "-4242", messageId: 7 },
             { senderId: "5001", messageId: 3 },
         ]);
+        expect(
+            store.getOlderSenderMessages(CHAT_ID, [
+                { senderId: "5001", messageId: 3 },
+                { senderId: "5002", messageId: 2 },
+                { senderId: "-4242", messageId: 7 },
+            ])
+        ).toEqual([{ senderId: "5001", messageId: 1 }]);
     });
 
     it("returns the names of the ids that have a named peers row", () => {

@@ -94,12 +94,19 @@ export async function downloadChat(
     options: { since?: Date; until?: Date; limit?: number; takeout?: TakeoutHandle }
 ): Promise<boolean> {
     p.log.step(pc.bold(target.title));
-    store.upsertChat({
+    const claimed = store.claimChat({
         chat_id: target.chatId,
         chat_type: target.chatType,
         title: target.title,
         username: target.username,
     });
+
+    if (!claimed) {
+        logger.error(
+            `${target.title}: not downloaded. Chat id ${target.chatId} is stored already for a chat of another type (${store.getChat(target.chatId)?.chat_type}); history.db keys chats by the bare id, so both would share one history.`
+        );
+        return false;
+    }
 
     const spinner = p.spinner();
     spinner.start("Counting messages...");

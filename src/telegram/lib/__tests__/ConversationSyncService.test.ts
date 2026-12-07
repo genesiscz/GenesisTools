@@ -131,7 +131,7 @@ describe("ConversationSyncService batches", () => {
 
         await service.syncLatest(CHAT_ID, { limit: 3 });
 
-        expect(store.getPeer("5001")).toMatchObject({ kind: "user", display_name: "Invented", access_hash: "77" });
+        expect(store.getPeerByKey("5001")).toMatchObject({ kind: "user", display_name: "Invented", access_hash: "77" });
     });
 
     it("counts only new rows in a batch when the messages are stored already", async () => {

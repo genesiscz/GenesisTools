@@ -57,7 +57,8 @@ export function registerChatsCommand(history: Command): void {
                 const rows: ChatListRow[] = [];
 
                 for (const target of targets) {
-                    store.upsertChat({
+                    // A chat whose bare id is stored for another type keeps that row; its id here is the marked one.
+                    store.claimChat({
                         chat_id: target.chatId,
                         chat_type: target.chatType,
                         title: target.title,

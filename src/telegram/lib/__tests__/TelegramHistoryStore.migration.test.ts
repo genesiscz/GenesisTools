@@ -45,10 +45,10 @@ describe("TelegramHistoryStore migrations", () => {
         expect(segments).toBeTruthy();
 
         const version = db.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(3);
+        expect(version.user_version).toBe(4);
     });
 
-    it("migrates V0 (fresh) to V2 with new message columns", () => {
+    it("adds the current message columns when opening a fresh database", () => {
         store.open(dbPath);
         const db = (store as unknown as { db: Database }).db;
 
@@ -87,7 +87,7 @@ describe("TelegramHistoryStore migrations", () => {
         const storeDb = (store as unknown as { db: Database }).db;
 
         const version = storeDb.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(3);
+        expect(version.user_version).toBe(4);
 
         const cols = storeDb.query("PRAGMA table_info(messages)").all() as Array<{ name: string }>;
         const colNames = cols.map((c) => c.name);
@@ -103,10 +103,10 @@ describe("TelegramHistoryStore migrations", () => {
 
         const db = (store as unknown as { db: Database }).db;
         const version = db.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(3);
+        expect(version.user_version).toBe(4);
     });
 
-    it("migrates a V2 database to V3: adds an empty peers table and keeps the messages", () => {
+    it("migrates a V2 database to V4: adds an empty peers table and keeps the messages", () => {
         store.open(dbPath);
         store.insertMessages("9001", [
             {
@@ -119,18 +119,45 @@ describe("TelegramHistoryStore migrations", () => {
                 dateUnix: 1_767_225_600,
             },
         ]);
-        const v3 = (store as unknown as { db: Database }).db;
-        v3.run("DROP TABLE peers");
-        v3.run("PRAGMA user_version = 2");
+        const current = (store as unknown as { db: Database }).db;
+        current.run("DROP TABLE peers");
+        current.run("PRAGMA user_version = 2");
         store.close();
 
         store = new TelegramHistoryStore();
         store.open(dbPath);
         const db = (store as unknown as { db: Database }).db;
 
-        expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(3);
+        expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
         expect(db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='peers'").get()).toBeTruthy();
         expect((db.query("SELECT COUNT(*) AS n FROM peers").get() as { n: number }).n).toBe(0);
         expect(store.getUnknownSenders("9001")).toEqual([{ senderId: "5001", messageId: 1 }]);
+    });
+
+    it("migrates a V3 database to V4: the bare-id peers table becomes the empty typed one", () => {
+        store.open(dbPath);
+        const current = (store as unknown as { db: Database }).db;
+        current.run("DROP TABLE peers");
+        current.run(`CREATE TABLE peers (
+            peer_id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            username TEXT,
+            access_hash TEXT,
+            updated_at_unix INTEGER NOT NULL
+        )`);
+        current.run("INSERT INTO peers VALUES ('5001', 'user', 'Invented', NULL, '7', 0)");
+        current.run("PRAGMA user_version = 3");
+        store.close();
+
+        store = new TelegramHistoryStore();
+        store.open(dbPath);
+        const db = (store as unknown as { db: Database }).db;
+        const columns = (db.query("PRAGMA table_info(peers)").all() as Array<{ name: string }>).map((c) => c.name);
+
+        expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
+        expect(columns).toContain("peer_key");
+        expect(columns).toContain("peer_type");
+        expect((db.query("SELECT COUNT(*) AS n FROM peers").get() as { n: number }).n).toBe(0);
     });
 });

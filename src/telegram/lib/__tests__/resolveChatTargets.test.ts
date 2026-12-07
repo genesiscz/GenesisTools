@@ -86,7 +86,15 @@ describe("resolveChatTargets", () => {
 
     it("takes a numeric id with a stored peer without reading the dialog list", async () => {
         store.upsertPeers([
-            { peer_id: CHAT_ID, kind: "user", display_name: "Invented", username: null, access_hash: "99" },
+            {
+                peer_key: CHAT_ID,
+                peer_id: CHAT_ID,
+                peer_type: "user",
+                kind: "user",
+                display_name: "Invented",
+                username: null,
+                access_hash: "99",
+            },
         ]);
         const client = new DialogClient([inventedUser(CHAT_ID, 123)]);
 
@@ -112,7 +120,15 @@ describe("resolveChatTargets", () => {
 
     it("reads the dialog list once when Telegram refuses the stored peer, and stores the fresh hash", async () => {
         store.upsertPeers([
-            { peer_id: CHAT_ID, kind: "user", display_name: "Invented", username: null, access_hash: "99" },
+            {
+                peer_key: CHAT_ID,
+                peer_id: CHAT_ID,
+                peer_type: "user",
+                kind: "user",
+                display_name: "Invented",
+                username: null,
+                access_hash: "99",
+            },
         ]);
         const client = new DialogClient(
             [inventedUser(CHAT_ID, 123)],
@@ -125,7 +141,7 @@ describe("resolveChatTargets", () => {
         expect(client.dialogReads).toBe(1);
         expect(targets.map((target) => target.chatId)).toEqual([CHAT_ID]);
         expect(targets[0].peer).toBeInstanceOf(Api.User);
-        expect(store.getPeer(CHAT_ID)?.access_hash).toBe("123");
+        expect(store.getPeerByKey(CHAT_ID)?.access_hash).toBe("123");
     });
 
     it("reads the dialog list for an id without a peers row, a username and a kind list", async () => {
@@ -141,14 +157,56 @@ describe("resolveChatTargets", () => {
         expect(client.dialogReads).toBe(2);
 
         const byKind = await resolveChatTargets(client, store, [CHAT_ID], new Set(["bot"]));
-        expect(byKind.targets.map((target) => target.chatId)).toEqual([CHAT_ID, CHAT_ID]);
+        expect(byKind.targets.map((target) => target.chatId)).toEqual([CHAT_ID]);
         expect(client.dialogReads).toBe(3);
         expect(client.checked).toHaveLength(0);
     });
 
+    it("leaves a bare id that a user and a channel share to the dialog list, and takes the marked id directly", async () => {
+        store.upsertPeers([
+            {
+                peer_key: CHAT_ID,
+                peer_id: CHAT_ID,
+                peer_type: "user",
+                kind: "user",
+                display_name: "Invented",
+                username: null,
+                access_hash: "99",
+            },
+            {
+                peer_key: `-100${CHAT_ID}`,
+                peer_id: CHAT_ID,
+                peer_type: "channel",
+                kind: "channel",
+                display_name: "Invented News",
+                username: null,
+                access_hash: "98",
+            },
+        ]);
+        const client = new DialogClient([inventedUser(CHAT_ID, 123)]);
+
+        await resolveChatTargets(client, store, [CHAT_ID], undefined);
+        expect([client.dialogReads, client.checked.length]).toEqual([1, 0]);
+
+        const marked = await resolveChatTargets(client, store, [`-100${CHAT_ID}`], undefined);
+        expect(client.dialogReads).toBe(1);
+        expect(marked.targets.map((target) => [target.chatId, target.peerKey, target.chatType])).toEqual([
+            [CHAT_ID, `-100${CHAT_ID}`, "channel"],
+        ]);
+        expect(marked.targets[0].peer).toBeInstanceOf(Api.InputPeerChannel);
+    });
+
     it("throws an error that is not a refusal of the peer", async () => {
         store.upsertPeers([
-            { peer_id: CHAT_ID, kind: "user", display_name: "Invented", username: null, access_hash: "99" },
+            {
+                peer_key: CHAT_ID,
+                peer_id: CHAT_ID,
+                peer_type: "user",
+                kind: "user",
+                display_name: "Invented",
+                username: null,
+                access_hash: "99",
+            },
         ]);
         const client = new DialogClient([], "invented network failure");
 

@@ -5,7 +5,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { SearchEngine } from "@genesiscz/utils/search";
 import { vectorSearch } from "@genesiscz/utils/search/drivers/sqlite-fts5/vector";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
-import { peerIdFromSenderId } from "./peers";
+import type { PeerType } from "./peers";
 import type { SerializedMessage } from "./TelegramMessage";
 import type {
     AttachmentRow,
@@ -19,6 +19,7 @@ import type {
     QueryOptions,
     SearchOptions,
     SearchResult,
+    SenderMessageRef,
     SuggestionEditInput,
     SuggestionEditRow,
     SyncSegmentRow,
@@ -34,8 +35,12 @@ type IndexableMessageRow = MessageRow & Record<string, unknown>;
 
 /** One user, group or channel: the name an export shows and the access hash a numeric --chat id needs. */
 export interface PeerRow {
-    /** The entity id as a decimal string (the chats.chat_id form); peerIdFromSenderId maps a messages.sender_id to it. */
+    /** The marked id (peerKeyOf): user id, -chat id or -100channel id; the messages.sender_id form. The primary key. */
+    peer_key: string;
+    /** The entity id as a decimal string (the chats.chat_id form). Two peers of different types can share it. */
     peer_id: string;
+    /** The MTProto type, which decides the input peer; kind is the display category (a supergroup is a group). */
+    peer_type: PeerType;
     kind: "user" | "group" | "channel";
     display_name: string;
     username: string | null;
@@ -274,18 +279,26 @@ export class TelegramHistoryStore {
             db.run(`CREATE INDEX IF NOT EXISTS idx_suggestion_edits_chat ON suggestion_edits(chat_id)`);
         }
 
-        if (currentVersion < 3) {
-            db.run(`CREATE TABLE IF NOT EXISTS peers (
-                peer_id TEXT PRIMARY KEY,
-                kind TEXT NOT NULL,
-                display_name TEXT NOT NULL,
-                username TEXT,
-                access_hash TEXT,
-                updated_at_unix INTEGER NOT NULL
-            )`);
+        if (currentVersion < 4) {
+            // V3 keyed peers by the bare id, which users, groups and channels share. The table is a cache that the next
+            // dialog list and download fill again, so V4 drops it instead of guessing the type of each old row.
+            db.transaction(() => {
+                db.run("DROP TABLE IF EXISTS peers");
+                db.run(`CREATE TABLE peers (
+                    peer_key TEXT PRIMARY KEY,
+                    peer_id TEXT NOT NULL,
+                    peer_type TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    username TEXT,
+                    access_hash TEXT,
+                    updated_at_unix INTEGER NOT NULL
+                )`);
+                db.run("CREATE INDEX idx_peers_peer_id ON peers(peer_id)");
+            })();
         }
 
-        db.run("PRAGMA user_version = 3");
+        db.run("PRAGMA user_version = 4");
     }
 
     // ── Insert ────────────────────────────────────────────────────────
@@ -909,6 +922,22 @@ export class TelegramHistoryStore {
         );
     }
 
+    /**
+     * Writes the chats row like upsertChat, unless a row with this id holds another chat_type: history.db keys chats by
+     * the bare id, which a user, a group and a channel can share, so that is another chat. Returns false then and
+     * writes nothing.
+     */
+    claimChat(input: { chat_id: string; chat_type: string; title: string; username: string | null }): boolean {
+        const stored = this.getChat(input.chat_id);
+
+        if (stored && stored.chat_type !== input.chat_type) {
+            return false;
+        }
+
+        this.upsertChat(input);
+        return true;
+    }
+
     getChat(chatId: string): ChatRow | null {
         const db = this.getDb();
         return (db.query("SELECT * FROM chats WHERE chat_id = ?").get(chatId) as ChatRow) ?? null;
@@ -935,9 +964,9 @@ export class TelegramHistoryStore {
         const db = this.getDb();
         const now = Math.floor(Date.now() / 1000);
         const upsert = db.prepare(
-            `INSERT INTO peers (peer_id, kind, display_name, username, access_hash, updated_at_unix)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT(peer_id) DO UPDATE SET
+            `INSERT INTO peers (peer_key, peer_id, peer_type, kind, display_name, username, access_hash, updated_at_unix)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(peer_key) DO UPDATE SET
                 kind = excluded.kind,
                 display_name = CASE WHEN excluded.display_name = '' THEN peers.display_name ELSE excluded.display_name END,
                 username = COALESCE(excluded.username, peers.username),
@@ -947,75 +976,93 @@ export class TelegramHistoryStore {
 
         db.transaction(() => {
             for (const peer of peers) {
-                upsert.run(peer.peer_id, peer.kind, peer.display_name, peer.username, peer.access_hash, now);
+                upsert.run(
+                    peer.peer_key,
+                    peer.peer_id,
+                    peer.peer_type,
+                    peer.kind,
+                    peer.display_name,
+                    peer.username,
+                    peer.access_hash,
+                    now
+                );
             }
         })();
     }
 
-    getPeer(peerId: string): PeerRow | null {
+    /** The peer of a marked id (peerKeyOf). */
+    getPeerByKey(peerKey: string): PeerRow | null {
         const db = this.getDb();
-        return (db.query("SELECT * FROM peers WHERE peer_id = ?").get(peerId) as PeerRow | null) ?? null;
+        return (db.query("SELECT * FROM peers WHERE peer_key = ?").get(peerKey) as PeerRow | null) ?? null;
     }
 
-    /** peer_id to display_name, for the ids that have a peers row with a name. */
-    getPeerNames(peerIds: string[]): Map<string, string> {
+    /** Every peer with this bare id: one per type that has it (a user, a basic group and a channel can share it). */
+    getPeersById(peerId: string): PeerRow[] {
+        const db = this.getDb();
+        return db.query("SELECT * FROM peers WHERE peer_id = ? ORDER BY peer_key").all(peerId) as PeerRow[];
+    }
+
+    /** peer_key (the messages.sender_id form) to display_name, for the keys that have a peers row with a name. */
+    getPeerNames(peerKeys: string[]): Map<string, string> {
+        const db = this.getDb();
+        const unique = [...new Set(peerKeys)];
         const names = new Map<string, string>();
 
-        for (const row of this.getPeersByIds(peerIds)) {
-            if (row.display_name !== "") {
-                names.set(row.peer_id, row.display_name);
+        for (let start = 0; start < unique.length; start += 500) {
+            const chunk = unique.slice(start, start + 500);
+            const placeholders = chunk.map(() => "?").join(", ");
+            const rows = db
+                .query(`SELECT * FROM peers WHERE peer_key IN (${placeholders}) AND display_name <> ''`)
+                .all(...chunk) as PeerRow[];
+
+            for (const row of rows) {
+                names.set(row.peer_key, row.display_name);
             }
         }
 
         return names;
     }
 
-    /** One newest message per sender of the chat that has no peers row. Deleted messages are left out. */
-    getUnknownSenders(chatId: string): { senderId: string; messageId: number }[] {
+    /**
+     * One newest message per sender of the chat without a name: no peers row, or a row whose name is empty (an
+     * entity with no name and no username). Deleted messages are left out.
+     */
+    getUnknownSenders(chatId: string): SenderMessageRef[] {
         const db = this.getDb();
-        const senders = db
+        return db
             .query(
-                `SELECT sender_id AS senderId, MAX(id) AS messageId FROM messages
-                 WHERE chat_id = ? AND sender_id IS NOT NULL AND is_deleted = 0
-                 GROUP BY sender_id ORDER BY messageId DESC`
+                `SELECT m.sender_id AS senderId, MAX(m.id) AS messageId FROM messages m
+                 WHERE m.chat_id = ? AND m.sender_id IS NOT NULL AND m.is_deleted = 0
+                   AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.peer_key = m.sender_id AND p.display_name <> '')
+                 GROUP BY m.sender_id ORDER BY messageId DESC`
             )
-            .all(chatId) as Array<{ senderId: string; messageId: number }>;
-        const known = new Set(
-            this.getPeersByIds(senders.map((sender) => peerIdFromSenderId(sender.senderId))).map((row) => row.peer_id)
-        );
-
-        return senders.filter((sender) => !known.has(peerIdFromSenderId(sender.senderId)));
+            .all(chatId) as SenderMessageRef[];
     }
 
-    /** For each sender, its newest stored message below the given one (deleted messages left out); a sender with none is dropped. */
-    getOlderSenderMessages(
-        chatId: string,
-        senders: { senderId: string; messageId: number }[]
-    ): { senderId: string; messageId: number }[] {
-        const query = this.getDb().query(
-            "SELECT MAX(id) AS messageId FROM messages WHERE chat_id = ? AND sender_id = ? AND is_deleted = 0 AND id < ?"
-        );
-
-        return senders.flatMap((sender) => {
-            const row = query.get(chatId, sender.senderId, sender.messageId) as { messageId: number | null } | null;
-            return row?.messageId ? [{ senderId: sender.senderId, messageId: row.messageId }] : [];
-        });
-    }
-
-    private getPeersByIds(peerIds: string[]): PeerRow[] {
+    /**
+     * For each sender, its newest stored message below the given one (deleted messages left out); a sender with none is
+     * dropped. One grouped query per 250 senders.
+     */
+    getOlderSenderMessages(chatId: string, senders: SenderMessageRef[]): SenderMessageRef[] {
         const db = this.getDb();
-        const unique = [...new Set(peerIds)];
-        const rows: PeerRow[] = [];
+        const older: SenderMessageRef[] = [];
 
-        for (let start = 0; start < unique.length; start += 500) {
-            const chunk = unique.slice(start, start + 500);
-            const placeholders = chunk.map(() => "?").join(", ");
-            rows.push(
-                ...(db.query(`SELECT * FROM peers WHERE peer_id IN (${placeholders})`).all(...chunk) as PeerRow[])
-            );
+        for (let start = 0; start < senders.length; start += 250) {
+            const chunk = senders.slice(start, start + 250);
+            const values = chunk.map(() => "(?, ?)").join(", ");
+            const rows = db
+                .query(
+                    `WITH asked(sender_id, below) AS (VALUES ${values})
+                     SELECT m.sender_id AS senderId, MAX(m.id) AS messageId
+                     FROM messages m JOIN asked a ON m.sender_id = a.sender_id AND m.id < a.below
+                     WHERE m.chat_id = ? AND m.is_deleted = 0
+                     GROUP BY m.sender_id`
+                )
+                .all(...chunk.flatMap((sender) => [sender.senderId, sender.messageId]), chatId) as SenderMessageRef[];
+            older.push(...rows);
         }
 
-        return rows;
+        return older;
     }
 
     // ── Suggestion Edits ─────────────────────────────────────────────

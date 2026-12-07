@@ -3,6 +3,7 @@ import bigInt from "big-integer";
 import { Api } from "telegram";
 import {
     ALL_DIALOG_KINDS,
+    addDistinctTargets,
     type ChatTarget,
     classifyDialog,
     type DialogLike,
@@ -153,6 +154,27 @@ describe("matchChatTarget", () => {
 
     it("returns nothing for an unknown query", () => {
         expect(matchChatTarget(targets, "nobody")).toEqual([]);
+    });
+});
+
+describe("addDistinctTargets", () => {
+    it("keeps a user and a channel that share a bare id, and drops a repeat of a watched contact", () => {
+        const contact = target({ chatId: "5001", title: "Invented contact" });
+        const sameUser = classifyDialog(userDialog({ id: 5001, firstName: "Invented contact" }), SELF_ID);
+        const channel = classifyDialog(channelDialog(5001, "Invented news"), SELF_ID);
+        const group = classifyDialog(groupDialog(5001, "Invented basic group"), SELF_ID);
+
+        if (!sameUser || !channel || !group) {
+            throw new Error("an invented dialog was not classified");
+        }
+
+        const targets = addDistinctTargets([contact], [sameUser, channel, group, channel]);
+
+        expect(targets.map((each) => [each.chatId, each.peerKey ?? "contact", each.chatType])).toEqual([
+            ["5001", "contact", "user"],
+            ["5001", "-1005001", "channel"],
+            ["5001", "-5001", "group"],
+        ]);
     });
 });
 

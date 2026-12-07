@@ -82,7 +82,7 @@ function continuationBelow(
 }
 
 export class ConversationSyncService {
-    /** The sender entities of the messages fetched since the last stored batch, by peer_id. */
+    /** The sender entities of the messages fetched since the last stored batch, by peer_key. */
     private pendingPeers = new Map<string, PeerInput>();
 
     constructor(
@@ -380,7 +380,7 @@ export class ConversationSyncService {
         const peer = peerInputFromEntity(rawMsg.sender);
 
         if (peer) {
-            this.pendingPeers.set(peer.peer_id, peer);
+            this.pendingPeers.set(peer.peer_key, peer);
         }
     }
 
