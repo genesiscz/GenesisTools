@@ -1031,6 +1031,10 @@ REPL call its loop sent last (a detached script that runs beside a later one is 
   summary above it counts the calls before it, and the calls after it fold apart under their own summary. `breaks
   writes` splits only at a Write or an Edit, `none` folds them too (2026-12-07, after a folded summary hid the only
   Write of a script).
+- Edits of one file one after another (`edit(path, [...])` sends one Edit per change) are one row: the first edit
+  draws the hunks of the whole run and `· 7 edits`, and the others draw nothing.
+- A `ToolGroup` line made only of a script's calls ("Read 1 file") unfolds into the calls' rows, so each draws as
+  `Read(<path>)` or folds under its script's summary.
 - `file().text()` sends a one-line Read and then the Read of the file; the mod counts them as one read, not a probe.
 - A Read of 1 or 2 lines is a probe: it draws as `Read(src/a.ts) exists? ✓` (`✗` when it failed) with no result
   (`probes full` draws it as Claude Code does). Paths in a script's rows are relative to the session folder

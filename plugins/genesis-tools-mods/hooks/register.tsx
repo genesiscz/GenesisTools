@@ -21,12 +21,14 @@ import { bandTree } from "./band";
 import { cacheBand, cacheRow, markEnded } from "./cache-band";
 import {
     drawScriptRow,
+    isScriptGroup,
     loopOf,
     noteContext,
     noteScriptCall,
     noteScriptCallEnd,
     planRow,
     repeatChip,
+    runOutput,
     SCRIPT_ERROR,
     scriptStep,
     thrownScriptRow,
@@ -1109,7 +1111,13 @@ export const register: Register = (on) => {
             const result = await next(e);
 
             if (scriptCall) {
-                noteScriptCallEnd(scriptCtx, e, scriptCall, result.deny !== undefined || result.isError === true);
+                noteScriptCallEnd(
+                    scriptCtx,
+                    e,
+                    scriptCall,
+                    result.deny !== undefined || result.isError === true,
+                    result.result
+                );
             }
 
             await recordCheckout(host, e);
@@ -1446,6 +1454,17 @@ export const register: Register = (on) => {
             next.signal,
             async () => {
                 const ui = $.ui.resolve(e);
+
+                // `mods.codemode`: a group line of a script's calls ("Read 1 file") unfolds into the calls' rows, so
+                // each draws as `Read(<path>)` or folds under its script's summary (Martin, 2026-12-07).
+                if (
+                    !e.props.isExpanded &&
+                    isScriptGroup(e.props.calls) &&
+                    (await settingsOf(hostOf($))).codemode.enabled
+                ) {
+                    e = { ...e, props: { ...e.props, isExpanded: true } };
+                }
+
                 // The mark is for the diff hook of later calls; this drawing does not wait for it.
                 void announceScriptRows(
                     $,
@@ -1561,6 +1580,14 @@ export const register: Register = (on) => {
                         const { Box } = $.ui.resolve(e);
 
                         return <Box key={`${e.props.tool_use_id}:result-hidden`} />;
+                    }
+
+                    // The first edit of a run of edits of one file draws the hunks of the whole run.
+                    const output =
+                        plan?.kind === "row" ? runOutput(e.props.tool_use_id, e.props.output) : e.props.output;
+
+                    if (output !== e.props.output) {
+                        e = { ...e, props: { ...e.props, output } };
                     }
                 }
 

@@ -45,7 +45,9 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   hides its other rows; a failed call stays visible. `show` lists every call under the same summary, one line each
   with its whole path (`⎿ Read(src/a.ts) exists? ✗`, a run of one call as `×n`), and `hide` folds it again. A Write, an
   Edit, an Agent or a question always draws as its own row and splits the fold (`breaks`): the summary above it counts
-  the calls before it, and the calls after it fold apart. Paths are never cut. A `file().text()` (a one-line Read, then
+  the calls before it, and the calls after it fold apart. Edits of one file one after another (`edit(path, [...])`) are one row with the whole
+  run's diff and `· 7 edits`. A group line of a script's calls ("Read 1 file") unfolds into the calls' rows. Paths are
+  never cut. A `file().text()` (a one-line Read, then
   the Read) counts as one read. A one-line Read that a script uses to check a file draws as
   `Read(src/a.ts) exists? ✓` with no result, paths are relative to the session folder, and the 4th identical call of a
   script (`repeatAt`) is marked `×4` on its own row (an earlier row never changes). `[ask]` goes on a script's first

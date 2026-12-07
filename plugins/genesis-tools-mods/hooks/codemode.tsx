@@ -98,6 +98,34 @@ export function forgetScripts(): void {
     writes.clear();
     leads.clear();
     callPart.clear();
+    runOutputs.clear();
+}
+
+/**
+ * The output the first edit of a run draws: its own hunks, then the hunks of the edits that joined it, so the run of
+ * one file is one row with one diff. An edit whose result the mod did not keep (a reload) adds nothing.
+ */
+export function runOutput(callId: string, output: unknown): unknown {
+    const id = callIndex.get(callId);
+    const facts = id ? scripts.get(id) : undefined;
+    const members = facts?.calls.filter((item) => item.runOf === callId) ?? [];
+
+    if (members.length === 0 || !isRecord(output) || !Array.isArray(output.structuredPatch)) {
+        return output;
+    }
+
+    const hunks = members.flatMap((member) => {
+        const held = runOutputs.get(member.id);
+
+        return isRecord(held) && Array.isArray(held.structuredPatch) ? held.structuredPatch : [];
+    });
+
+    return hunks.length === 0 ? output : { ...output, structuredPatch: [...output.structuredPatch, ...hunks] };
+}
+
+/** Whether every call of a group line is a call of a code-mode script the mod knows: such a group unfolds to rows. */
+export function isScriptGroup(calls: ReadonlyArray<{ tool_use_id?: string }>): boolean {
+    return calls.length > 0 && calls.every((item) => item.tool_use_id !== undefined && callIndex.has(item.tool_use_id));
 }
 
 /** A loop sent a script (`turn.step`); its calls from now on belong to it. */
@@ -192,6 +220,10 @@ export function callLabel(tool: string, args: Record<string, unknown>): string {
 
 /** The tools that always draw as a row of their own and split a script's fold (`breaks`). */
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+/** Edits that join a run: the same file, one after another, draw as one row (Martin, 2026-12-07). */
+const RUN_TOOLS = new Set(["Edit", "MultiEdit"]);
+/** The result of each edit of a run, by call id, for the run's first row (`runOutput`); the newest 400. */
+const runOutputs = new Map<string, unknown>();
 const SHOWN_TOOLS = new Set([...WRITE_TOOLS, "Agent", "AskUserQuestion"]);
 
 /** Whether a call of this tool breaks the fold: it draws as its own row, and the calls after it fold apart. */
@@ -301,8 +333,17 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
     facts.description ||= script.description;
     const path = typeof args.file_path === "string" ? args.file_path : undefined;
     const probe = isProbe(e.tool, args);
-    const segment = facts.breaks ?? 0;
     const previous = facts.calls.at(-1);
+    // `edit(path, [...])` sends one Edit per change: the run of edits of one file is one row, the first one.
+    const runHead =
+        RUN_TOOLS.has(e.tool) &&
+        path !== undefined &&
+        previous &&
+        RUN_TOOLS.has(previous.tool) &&
+        previous.path === path
+            ? (previous.runOf ?? previous.id)
+            : undefined;
+    const segment = runHead ? (previous?.segment ?? 0) : (facts.breaks ?? 0);
 
     // `file().text()` sends a one-line Read and the Read of the file: the model asked for one read, so it counts once.
     if (
@@ -338,6 +379,7 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
         label,
         breaks,
         ...(path ? { path } : {}),
+        ...(runHead ? { runOf: runHead } : {}),
     };
 
     facts.total += 1;
@@ -358,7 +400,8 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
     const part = breaks ? undefined : partOf(facts, segment);
 
     if (breaks) {
-        facts.breaks = segment + 1;
+        // An edit that joins a run ends no new part: the run is one row.
+        facts.breaks = runHead ? (facts.breaks ?? 0) : segment + 1;
     } else if (part) {
         part.total += 1;
         part.byTool[e.tool] = (part.byTool[e.tool] ?? 0) + 1;
@@ -390,10 +433,28 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
 }
 
 /** A call of a script ended; a failed one-line probe counts toward its loop's hint. */
-export function noteScriptCallEnd(ctx: NoteContext, e: ToolCallInput, call: ScriptCall, failed: boolean): void {
+export function noteScriptCallEnd(
+    ctx: NoteContext,
+    e: ToolCallInput,
+    call: ScriptCall,
+    failed: boolean,
+    output?: unknown
+): void {
     const facts = scriptOfCall(call.id);
     call.done = true;
     call.failed = failed;
+
+    if (RUN_TOOLS.has(call.tool) && output !== undefined) {
+        runOutputs.set(call.id, output);
+
+        for (const old of runOutputs.keys()) {
+            if (runOutputs.size <= MAX_CALLS) {
+                break;
+            }
+
+            runOutputs.delete(old);
+        }
+    }
 
     if (!facts) {
         return;
@@ -813,6 +874,12 @@ export async function planRow(
     }
 
     const call = facts.calls.find((item) => item.id === props.tool_use_id);
+
+    // An edit that joined a run draws nothing: the run's first row draws the whole run.
+    if (call?.runOf && !call.failed && !props.isErrored && !props.isExpanded) {
+        return { kind: "hidden" };
+    }
+
     const segment = call?.segment ?? callPart.get(props.tool_use_id) ?? (linkedPart ? Number(linkedPart) : 0);
     const part: ScriptPart = facts.segments?.[segment] ?? facts;
     const lead = await leadRow($, facts, segment, props, options.claim === true);
@@ -884,6 +951,16 @@ export function rowMarks(
         marks.push(
             <Text key={`${props.tool_use_id}:probe`} color={missing ? "red" : "green"}>
                 {missing ? " exists? ✗" : " exists? ✓"}
+            </Text>
+        );
+    }
+
+    const run = call ? plan.facts.calls.filter((item) => item.runOf === call.id).length : 0;
+
+    if (run > 0) {
+        marks.push(
+            <Text key={`${props.tool_use_id}:run`} dimColor>
+                {` · ${run + 1} edits`}
             </Text>
         );
     }

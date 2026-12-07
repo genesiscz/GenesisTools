@@ -183,6 +183,8 @@ export interface ScriptCall {
     path?: string;
     /** It always draws as a row of its own and ends a part of the fold (`mods.codemode.breaks`). */
     breaks?: boolean;
+    /** The first edit of the run this edit joined: the same file, one edit after another. It draws no row. */
+    runOf?: string;
 }
 
 /** The counts of one part of a script: the calls between two calls that break the fold, those calls not counted. */

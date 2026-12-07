@@ -46,9 +46,21 @@ function engine(on: On, mods: Record<string, unknown>, _appended: string[]): voi
         return <Text>{`${e.props.tool}(${JSON.stringify(e.props.input)})`}</Text>;
     });
     on("ui.render", { component: "ToolResult" }, async ($, e) => {
+        const { Box, Text } = $.ui.resolve(e);
+        const output = e.props.output as { structuredPatch?: unknown[] } | undefined;
+        const hunks = Array.isArray(output?.structuredPatch) ? output.structuredPatch.length : 0;
+
+        return (
+            <Box>
+                <Text>engine result</Text>
+                {hunks > 0 ? [<Text key="hunks">{` hunks:${hunks}`}</Text>] : []}
+            </Box>
+        );
+    });
+    on("ui.render", { component: "ToolGroup" }, async ($, e) => {
         const { Text } = $.ui.resolve(e);
 
-        return <Text>engine result</Text>;
+        return <Text>{e.props.isExpanded ? "unfolded" : "group line"}</Text>;
     });
 }
 
@@ -256,7 +268,7 @@ function mountRow(
     });
 }
 
-async function textOf(ui: Awaited<ReturnType<typeof mountRow>>): Promise<string> {
+async function textOf(ui: Pick<Awaited<ReturnType<typeof mountRow>>, "findAll">): Promise<string> {
     return (await ui.findAll({ type: "Text" })).map((text) => text.text ?? "").join("");
 }
 
@@ -399,6 +411,101 @@ test("a Write always draws and splits the fold: the summary above it counts the 
     const open = await textOf(write1);
     expect(open).toContain(`⎿ Read(${longPath}) ×5`);
     expect(open).toContain('Write({"file_path":"out.md","content":"x"})');
+});
+
+test("edits of one file one after another are one row with the whole run's diff", async ($, on) => {
+    engine(on, CODE_ON, []);
+    mock.clock(on);
+    sendScript(on, "Edit a file");
+    const hunk = (n: number) => ({
+        oldStart: n,
+        oldLines: 1,
+        newStart: n,
+        newLines: 1,
+        lines: [`-old ${n}`, `+new ${n}`],
+    });
+    on("tool.call", async (_$, e) =>
+        e.tool === "Edit"
+            ? {
+                  result: {
+                      filePath: "/work/app/a.ts",
+                      structuredPatch: [hunk(Number(String(e.tool_use_id).slice(-1)))],
+                  },
+              }
+            : { result: { stdout: "ok", stderr: "", interrupted: false, isImage: false } }
+    );
+
+    for await (const _chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-test-model", messageCount: 1 })) {
+        // The stage notes the REPL call as the stream passes.
+    }
+
+    const calls = [
+        { tool: "Read", tool_use_id: "repl_r1", file_path: "/work/app/a.ts" },
+        ...[1, 2, 3].map((n) => ({
+            tool: "Edit",
+            tool_use_id: `repl_e${n}`,
+            file_path: "/work/app/a.ts",
+            old_string: "o",
+            new_string: "n",
+        })),
+        { tool: "Edit", tool_use_id: "repl_f1", file_path: "/work/app/b.ts", old_string: "o", new_string: "n" },
+    ];
+
+    for (const e of calls) {
+        await $.tool.call(e as unknown as Parameters<Engine["tool"]["call"]>[0]);
+    }
+
+    const input = { file_path: "/work/app/a.ts", old_string: "o", new_string: "n" };
+    expect(await textOf(await mountRow($, "repl_e1", "Edit", input))).toContain("· 3 edits");
+    expect(await textOf(await mountRow($, "repl_e2", "Edit", input))).toBe("");
+    expect(await textOf(await mountRow($, "repl_f1", "Edit", { ...input, file_path: "/work/app/b.ts" }))).not.toContain(
+        "edits"
+    );
+
+    const mountResult = (id: string) =>
+        $.ui.mount({
+            plugin: "genesis-tools-mods",
+            surface: "terminal",
+            component: "ToolResult",
+            props: {
+                tool_use_id: id,
+                tool: "Edit",
+                output: { filePath: "/work/app/a.ts", structuredPatch: [hunk(Number(id.slice(-1)))] },
+                isErrored: false,
+                isExpanded: false,
+            },
+            requestId: id,
+        });
+    expect(await textOf(await mountResult("repl_e1"))).toBe("engine result hunks:3");
+    expect(await textOf(await mountResult("repl_e3"))).toBe("");
+});
+
+test("a group line of a script's calls unfolds into their rows; any other group stays one line", async ($, on) => {
+    engine(on, CODE_ON, []);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    const mountGroup = (ids: string[]) =>
+        $.ui.mount({
+            plugin: "genesis-tools-mods",
+            surface: "terminal",
+            component: "ToolGroup",
+            props: {
+                calls: ids.map((id) => ({
+                    tool_use_id: id,
+                    tool: "Bash",
+                    input: { command: "date +%H:%M" },
+                    isRunning: false,
+                    isErrored: false,
+                    isInterrupted: false,
+                })),
+                isActive: false,
+                isExpanded: false,
+            },
+            requestId: `group-${ids.join("-")}`,
+        });
+
+    expect(await textOf(await mountGroup(["repl_4", "repl_5"]))).toContain("unfolded");
+    expect(await textOf(await mountGroup(["repl_4", "toolu_model_call"]))).toContain("group line");
 });
 
 test("file().text() sends a one-line Read before the Read; the script counts one read", async (_$, on) => {
