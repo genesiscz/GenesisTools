@@ -36,7 +36,7 @@ export interface FieldProps {
   children?: ReactNode;
 }
 
-const LABEL = "min-w-0 [font:var(--t-meta)] text-muted-foreground";
+const LABEL = "min-w-0 [font:var(--t-meta)] text-vk-muted-foreground";
 
 type ControlProps = { "aria-invalid"?: boolean | "true" | "false"; "aria-describedby"?: string; "aria-label"?: string; "aria-labelledby"?: string };
 

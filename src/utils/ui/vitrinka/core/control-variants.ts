@@ -58,20 +58,20 @@ export function buttonClassName({
 //   font on a 24px line (`.kit-ta-prose`, app.css), the underline only on
 //   hover and focus, growing then scrolling with the edge fade.
 const LINE_FACE =
-  "kit-line box-border h-[var(--ctl-h)] w-full min-w-0 border-0 border-b border-solid border-hairline-2 bg-transparent px-0 [font:var(--t-ui)] text-foreground outline-none placeholder:text-faint hover:border-faint focus:border-accent disabled:opacity-50 transition-colors duration-[var(--duration-quick)] motion-reduce:transition-none";
+  "kit-line box-border h-[var(--ctl-h)] w-full min-w-0 border-0 border-b border-solid border-hairline-2 bg-transparent px-0 [font:var(--t-ui)] text-vk-foreground outline-none placeholder:text-faint hover:border-faint focus:border-vk-accent disabled:opacity-50 transition-colors duration-[var(--duration-quick)] motion-reduce:transition-none";
 // The line at the band's size (shell polish 2026-11-11, DESIGN.md § Component
 // map "form parts"): a typed value is a line, never a box — `size` sm is
 // --ctl-h-sm in the meta role (settings, bands), md the line above.
 const LINE_FACE_SM =
-  "kit-line box-border h-[var(--ctl-h-sm)] w-full min-w-0 border-0 border-b border-solid border-hairline-2 bg-transparent px-0 [font:var(--t-meta)] text-foreground outline-none placeholder:text-faint hover:border-faint focus:border-accent disabled:opacity-50 transition-colors duration-[var(--duration-quick)] motion-reduce:transition-none";
+  "kit-line box-border h-[var(--ctl-h-sm)] w-full min-w-0 border-0 border-b border-solid border-hairline-2 bg-transparent px-0 [font:var(--t-meta)] text-vk-foreground outline-none placeholder:text-faint hover:border-faint focus:border-vk-accent disabled:opacity-50 transition-colors duration-[var(--duration-quick)] motion-reduce:transition-none";
 /** The line face at a size: sm (--ctl-h-sm, meta) or md (--ctl-h, body). */
 export function lineFace(size: "sm" | "md" = "md"): string {
   return size === "sm" ? LINE_FACE_SM : LINE_FACE;
 }
 const BARE_FACE =
-  "kit-ta-bare block w-full min-w-0 resize-none border-0 bg-transparent p-0 [font:var(--t-ui)] text-foreground outline-none placeholder:text-faint [field-sizing:content] max-h-[40vh] overflow-y-auto";
+  "kit-ta-bare block w-full min-w-0 resize-none border-0 bg-transparent p-0 [font:var(--t-ui)] text-vk-foreground outline-none placeholder:text-faint [field-sizing:content] max-h-[40vh] overflow-y-auto";
 const PROSE_FACE =
-  "kit-ta-prose kit-edge-fade block w-full min-w-0 resize-none border-0 border-b border-solid border-transparent bg-transparent px-0 py-1 text-foreground outline-none placeholder:text-faint hover:border-faint focus:border-accent [field-sizing:content] overflow-y-auto transition-colors duration-[var(--duration-quick)] motion-reduce:transition-none";
+  "kit-ta-prose kit-edge-fade block w-full min-w-0 resize-none border-0 border-b border-solid border-transparent bg-transparent px-0 py-1 text-vk-foreground outline-none placeholder:text-faint hover:border-faint focus:border-vk-accent [field-sizing:content] overflow-y-auto transition-colors duration-[var(--duration-quick)] motion-reduce:transition-none";
 
 const textControlClass: Record<TextControlVariant, string> = {
   // the settings box reads the meta role (its 13/20), never the UA's
@@ -118,7 +118,7 @@ export type KitButtonSize = "sm" | "md" | "lg";
 const KIT_BUTTON_BASE =
   "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-[var(--r-ctl)] select-none " +
   "transition-[background-color,border-color,color,opacity,scale] duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] " +
-  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent " +
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vk-accent " +
   "active:scale-[var(--scale-small)] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100 " +
   "[&_svg]:size-4 [&_svg]:shrink-0";
 
@@ -129,11 +129,11 @@ const KIT_BUTTON_VARIANT: Record<Exclude<KitButtonVariant, "quiet">, string> = {
   // bar's New, a kit primary and .btn-primary can never wear two reds.
   // Disabled, a primary is the NEUTRAL face (L3, the faint ink, polish loop
   // 3 P51), never a dimmed red that reads as a third accent.
-  primary: "[font:var(--t-meta)] font-medium border-0 bg-[var(--btn-primary-fill,var(--accent))] text-white hover:brightness-110 disabled:bg-surface-2 disabled:text-faint disabled:opacity-100",
-  secondary: "[font:var(--t-meta)] font-medium border border-hairline-2 bg-surface-2 text-foreground hover:border-faint",
+  primary: "[font:var(--t-meta)] font-medium border-0 bg-[var(--btn-primary-fill,var(--vk-accent))] text-vk-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-faint disabled:opacity-100",
+  secondary: "[font:var(--t-meta)] font-medium border border-hairline-2 bg-surface-2 text-vk-foreground hover:border-faint",
   // The IconButton's face too: rest in the predicate ink, hover the wash
   // and body ink (shell polish § 1.1: a hover is never a fill).
-  ghost: "[font:var(--t-meta)] font-medium border-0 bg-transparent text-muted-foreground hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-foreground",
+  ghost: "[font:var(--t-meta)] font-medium border-0 bg-transparent text-vk-muted-foreground hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-vk-foreground",
   danger: "[font:var(--t-meta)] font-medium border border-hairline-2 bg-surface-2 text-[var(--color-type-bug)] hover:border-[var(--color-type-bug)]",
 };
 
@@ -157,13 +157,13 @@ export function kitButtonClass({ variant = "secondary", size = "md", className }
  *  inline verb a kit block draws — sentence case in the meta role
  *  (--t-meta), the predicate ink at rest and body ink on hover or while
  *  pressed, never mono caps, never under 11px, never an accent hover (a
- *  caller's `text-accent` marks its one go-verb). A bare button: no box, no
+ *  caller's `text-vk-accent` marks its one go-verb). A bare button: no box, no
  *  padding; on a finger it is at least 44px wide. Its ink fades on
  *  --duration-quick like every kit control's (DESIGN.md § Motion), still
  *  under reduced motion (and press mode zeroes it globally). */
 export const QUIET_VERB =
   "inline-flex cursor-pointer appearance-none items-center gap-1 rounded-[var(--r-check)] border-0 bg-transparent p-0 text-left no-underline " +
-  "[font:var(--t-meta)] normal-case tracking-normal text-muted-foreground hover:text-foreground aria-pressed:text-foreground " +
+  "[font:var(--t-meta)] normal-case tracking-normal text-vk-muted-foreground hover:text-vk-foreground aria-pressed:text-vk-foreground " +
   "transition-colors duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] motion-reduce:transition-none " +
   `disabled:cursor-default disabled:opacity-50 pointer-coarse:min-w-11 ${FOCUS_RING}`;
 
@@ -178,10 +178,10 @@ export const QUIET_VERB =
 // `.kit-line` and `.kit-ta-prose`. Here, not in kit/atoms/input, so the
 // kit Input and ui/dom input() paint the same string.
 export const QUIET_FIELD =
-  "kit-quiet-field box-border h-[var(--row-prop)] w-full min-w-0 border-0 border-b border-solid border-transparent bg-transparent px-0 [font:var(--t-ui)] text-foreground outline-none placeholder:text-faint hover:border-hairline-2 focus:border-accent disabled:opacity-50 transition-colors duration-[var(--duration-quick)] motion-reduce:transition-none";
+  "kit-quiet-field box-border h-[var(--row-prop)] w-full min-w-0 border-0 border-b border-solid border-transparent bg-transparent px-0 [font:var(--t-ui)] text-vk-foreground outline-none placeholder:text-faint hover:border-hairline-2 focus:border-vk-accent disabled:opacity-50 transition-colors duration-[var(--duration-quick)] motion-reduce:transition-none";
 
 /** The kicker's voice (DESIGN.md § Type roles, kicker): mono 11px caps,
  *  letter-spaced, the faint ink — a section head, a column head, the task
  *  detail's DESCRIPTION. Here so the kit Section and ui/dom section() read
  *  ONE string (kit/atoms/text re-exports it). */
-export const KICKER_FACE = "[font:var(--t-kicker)] uppercase tracking-[.14em] text-faint";
+export const KICKER_FACE = "[font:var(--t-kicker)] tracking-[.14em] text-faint";

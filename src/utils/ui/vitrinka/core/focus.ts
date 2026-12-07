@@ -10,4 +10,4 @@
 // so the focused width alone paints nothing; `focus-visible:outline-solid`
 // sets the variable back (vitr:task/vt-2765). Every hand-written copy of
 // this class carries the same token.
-export const FOCUS_RING = "outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+export const FOCUS_RING = "outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vk-accent";

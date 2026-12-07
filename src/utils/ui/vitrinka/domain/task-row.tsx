@@ -304,7 +304,7 @@ export function TaskAdd({ add }: { add: TaskListAdd }) {
  *  line, truncating. */
 export function EpicCell({ glyph, name }: { glyph: ReactNode; name: string }) {
   return (
-    <span className="kit-epic-cell inline-flex min-w-0 items-center gap-2 [font:var(--t-caption)] text-muted-foreground">
+    <span className="kit-epic-cell inline-flex min-w-0 items-center gap-2 [font:var(--t-caption)] text-vk-muted-foreground">
       <span aria-hidden="true" className="flex w-[var(--row-col-type)] shrink-0 items-center [&_svg]:size-4">{glyph}</span>
       <span className="min-w-0 truncate">{name}</span>
     </span>
@@ -403,7 +403,7 @@ export function TaskListHead<K extends string>({ columns, sort, onSort, "aria-la
     return (
       <span key={key} className={cn(box, menu && "gap-1")} {...attrs}>
         <button type="button" aria-pressed={on} onClick={() => onSort(sortKey)}
-          className={cn("inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-[var(--r-check)] border-0 bg-transparent p-0 text-left [font:inherit] [letter-spacing:inherit] uppercase text-inherit hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent", c.align === "end" && "flex-row-reverse", on && "text-foreground")}>
+          className={cn("inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-[var(--r-check)] border-0 bg-transparent p-0 text-left [font:inherit] [letter-spacing:inherit] text-inherit hover:text-vk-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vk-accent", c.align === "end" && "flex-row-reverse", on && "text-vk-foreground")}>
           {words}
           {on ? <ArrowDown size={12} aria-hidden="true" className="shrink-0" /> : null}
         </button>
@@ -550,9 +550,9 @@ export function TaskRow({ task, lead, type, keyCell, tags, note, title: titleSlo
   ) : null;
 
   const titleClass = cn(
-    "pm-row-btn kit-task-name min-w-0 truncate rounded-[var(--r-check)] text-left [font:var(--t-ui)] text-foreground no-underline outline-none",
+    "pm-row-btn kit-task-name min-w-0 truncate rounded-[var(--r-check)] text-left [font:var(--t-ui)] text-vk-foreground no-underline outline-none",
     unseen ? "font-semibold" : "font-medium",
-    "focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+    "focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vk-accent",
   );
   const titleProps = { ref: title, className: titleClass, "aria-describedby": described, "aria-current": selected ? ("true" as const) : undefined, "aria-label": titleLabel, onFocus };
   const name = titleSlot !== undefined && titleSlot !== null ? titleSlot : href ? (
@@ -651,7 +651,7 @@ export function TaskRow({ task, lead, type, keyCell, tags, note, title: titleSlo
         {type}
         {pick}
       </span>
-      <span role={cellRole} className="kit-task-key min-w-0 truncate whitespace-nowrap [font:var(--t-id)] text-muted-foreground">{keyCell ?? task.key}</span>
+      <span role={cellRole} className="kit-task-key min-w-0 truncate whitespace-nowrap [font:var(--t-id)] text-vk-muted-foreground">{keyCell ?? task.key}</span>
       <span role={cellRole} className="kit-task-title flex min-w-0 flex-col justify-center">
         <span className="flex min-w-0 items-center gap-2">
           {name}

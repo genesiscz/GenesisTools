@@ -229,7 +229,7 @@ export function Segmented<V extends string = string>({
             aria-describedby={it.describedBy}
             tabIndex={on ? 0 : -1}
             disabled={it.disabled}
-            className={on ? `${SEG_ITEM_CLASS} is-on` : `${SEG_ITEM_CLASS} text-muted-foreground hover:text-foreground`}
+            className={on ? `${SEG_ITEM_CLASS} is-on` : `${SEG_ITEM_CLASS} text-vk-muted-foreground hover:text-vk-foreground`}
             data-value={it.value}
             onClick={() => { if (!on) onChange(it.value); }}
           >

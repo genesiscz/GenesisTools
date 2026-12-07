@@ -171,10 +171,10 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
             {...dropProps(node.id)}
             style={{ paddingInlineStart: `calc(var(--sp-2) + ${level - 1} * var(--x-lead))` }}
             className={cn(
-              "kit-tree-row flex min-h-[var(--row-nav)] w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-[var(--r-ctl)] pr-2 [font:var(--t-meta)] text-muted-foreground",
-              "transition-colors duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] motion-reduce:transition-none hover:bg-surface hover:text-foreground",
-              "data-[drop-over]:bg-surface data-[drop-over]:text-foreground",
-              lit && "bg-surface font-semibold text-foreground",
+              "kit-tree-row flex min-h-[var(--row-nav)] w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-[var(--r-ctl)] pr-2 [font:var(--t-meta)] text-vk-muted-foreground",
+              "transition-colors duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] motion-reduce:transition-none hover:bg-surface hover:text-vk-foreground",
+              "data-[drop-over]:bg-surface data-[drop-over]:text-vk-foreground",
+              lit && "bg-surface font-semibold text-vk-foreground",
               FOCUS_RING,
             )}
           >
@@ -186,7 +186,7 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
                 tabIndex={-1}
                 aria-hidden="true"
                 onClick={(e) => { e.stopPropagation(); onOpen(node.id, !expanded); }}
-                className="-ml-1 flex size-4 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-faint hover:text-foreground"
+                className="-ml-1 flex size-4 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-faint hover:text-vk-foreground"
               >
                 <FoldChevron open={expanded} size={12} />
               </button>

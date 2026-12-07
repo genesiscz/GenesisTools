@@ -74,10 +74,10 @@ export function EmptyState({ title, hint, action, secondary, glyph, points, arri
   return (
     <div role="status" data-kit="empty-state" className={cn("kit-empty is-start flex flex-col items-start text-left", className)} data-e2e={e2e}>
       {glyph ? (
-        <div aria-hidden="true" className={cn("kit-empty-plate mb-4 flex size-10 shrink-0 items-center justify-center rounded-[var(--r-ctl)] bg-surface-2 text-muted-foreground shadow-[inset_0_0_0_1px_var(--hairline-2)] [&_svg]:size-5", rise())}>{glyph}</div>
+        <div aria-hidden="true" className={cn("kit-empty-plate mb-4 flex size-10 shrink-0 items-center justify-center rounded-[var(--r-ctl)] bg-surface-2 text-vk-muted-foreground shadow-[inset_0_0_0_1px_var(--hairline-2)] [&_svg]:size-5", rise())}>{glyph}</div>
       ) : null}
-      <p className={cn("m-0 max-w-[var(--w-read)] [font:var(--t-h3)] text-foreground", rise())} style={cap}>{title}</p>
-      {hint ? <p className={cn("m-0 mt-1 max-w-[min(56ch,var(--w-read))] [font:var(--t-ui)] text-muted-foreground", rise())} style={cap}>{hint}</p> : null}
+      <p className={cn("m-0 max-w-[var(--w-read)] [font:var(--t-h3)] text-vk-foreground", rise())} style={cap}>{title}</p>
+      {hint ? <p className={cn("m-0 mt-1 max-w-[min(56ch,var(--w-read))] [font:var(--t-ui)] text-vk-muted-foreground", rise())} style={cap}>{hint}</p> : null}
       {action || secondary ? (
         <div className={cn("mt-4 flex flex-wrap items-center gap-2", rise())}>{action}{secondary}</div>
       ) : null}
@@ -91,9 +91,9 @@ export function EmptyState({ title, hint, action, secondary, glyph, points, arri
           {shown.map((p, i) => (
             <li key={i} className="kit-empty-point grid min-w-0 grid-cols-[var(--row-col-type)_minmax(0,1fr)] content-start gap-x-2"
               style={p.track ? ({ gridColumn: p.track, gridRow: 1 } as CSSProperties) : undefined}>
-              <span aria-hidden="true" className="flex h-5 items-center text-muted-foreground [&_svg]:size-4">{p.glyph}</span>
-              <span className="min-w-0 [font:var(--t-ui)] font-medium text-foreground">{p.title}</span>
-              {p.hint ? <span className="col-start-2 min-w-0 [font:var(--t-meta)] text-muted-foreground">{p.hint}</span> : null}
+              <span aria-hidden="true" className="flex h-5 items-center text-vk-muted-foreground [&_svg]:size-4">{p.glyph}</span>
+              <span className="min-w-0 [font:var(--t-ui)] font-medium text-vk-foreground">{p.title}</span>
+              {p.hint ? <span className="col-start-2 min-w-0 [font:var(--t-meta)] text-vk-muted-foreground">{p.hint}</span> : null}
             </li>
           ))}
         </ul>

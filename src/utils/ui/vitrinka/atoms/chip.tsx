@@ -40,9 +40,9 @@ import { Count } from "./count";
  *  rest, for a trigger another component owns too (a date picker's chip,
  *  a sort, the Properties menu), so a band reads as one row of controls. */
 export const FILTER_CHIP =
-  "inline-flex h-[var(--ctl-h-sm)] pointer-coarse:min-h-11 max-w-full items-center gap-1 rounded-[var(--r-ctl)] border border-transparent bg-transparent px-2 [font:var(--t-meta)] font-medium text-muted-foreground transition-colors duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-muted-foreground";
+  "inline-flex h-[var(--ctl-h-sm)] pointer-coarse:min-h-11 max-w-full items-center gap-1 rounded-[var(--r-ctl)] border border-transparent bg-transparent px-2 [font:var(--t-meta)] font-medium text-vk-muted-foreground transition-colors duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-vk-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-vk-muted-foreground";
 /** The set face: L3, a --hairline-2 ring, body ink (never the accent). */
-export const FILTER_CHIP_PRESSED = "border-hairline-2 bg-surface-2 text-foreground hover:bg-surface-2";
+export const FILTER_CHIP_PRESSED = "border-hairline-2 bg-surface-2 text-vk-foreground hover:bg-surface-2";
 /** A chip on a finger (vt-2669): the painted box keeps the band's 28 and a
  *  clear box around it carries the 44 touch floor, the facet's own way
  *  (app.css `.vt-facet`: its set face stays 28 inside a 44 trigger), so a
@@ -127,7 +127,7 @@ export function FocusChip({ label, count, removeLabel, onRemove, className }: Fo
         type="button"
         aria-label={removeLabel}
         onClick={onRemove}
-        className="flex size-6 shrink-0 items-center justify-center rounded-[var(--r-check)] border-0 bg-transparent p-0 text-faint pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 pointer-coarse:after:content-[''] transition-colors duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-muted-foreground"
+        className="flex size-6 shrink-0 items-center justify-center rounded-[var(--r-check)] border-0 bg-transparent p-0 text-faint pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 pointer-coarse:after:content-[''] transition-colors duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-vk-foreground focus-visible:outline-2 focus-visible:outline-vk-muted-foreground"
       >
         <svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
           <path d="M4 4l8 8M12 4l-8 8" />

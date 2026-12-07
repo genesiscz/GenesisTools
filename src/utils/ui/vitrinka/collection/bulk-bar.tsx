@@ -127,7 +127,7 @@ export function BulkBar({ count, total, children, verbs, onClear, clearLabel = "
         className,
       )}
     >
-      <span className="kit-bulk-count shrink-0 whitespace-nowrap px-3 [font:var(--t-ui)] font-medium text-foreground tabular-nums">
+      <span className="kit-bulk-count shrink-0 whitespace-nowrap px-3 [font:var(--t-ui)] font-medium text-vk-foreground tabular-nums">
         <NumberPop value={shown.count} /> selected{shown.total !== undefined ? <span className="text-faint"> of <NumberPop value={shown.total} /></span> : null}
       </span>
       {RULE}

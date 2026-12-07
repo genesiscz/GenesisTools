@@ -8,5 +8,5 @@ import { cn } from "../core/cn";
 import { Check } from "./icons";
 
 export function ChosenMark({ className }: { className?: string }) {
-  return <Check size={16} aria-hidden="true" className={cn("shrink-0 text-foreground", className)} />;
+  return <Check size={16} aria-hidden="true" className={cn("shrink-0 text-vk-foreground", className)} />;
 }

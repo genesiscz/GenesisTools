@@ -97,7 +97,7 @@ export function TaskCard({ glyph, taskKey, title, priority, tags, cells, facts, 
       // An inline part on the line's baseline (K7-8): its glyph centred on
       // the x-height, its words mono where they count or date.
       text: (
-        <span className={cn("kit-card-fact", f.mono && "[font:var(--t-id)]", f.tone === "late" ? "text-[var(--color-type-bug)]" : f.tone === "muted" ? "text-faint" : "text-muted-foreground")}>
+        <span className={cn("kit-card-fact", f.mono && "[font:var(--t-id)]", f.tone === "late" ? "text-[var(--color-type-bug)]" : f.tone === "muted" ? "text-faint" : "text-vk-muted-foreground")}>
           {f.lead ? <span aria-hidden="true" className="kit-card-fact-lead -my-1 me-1 inline-flex align-middle [&_svg]:size-3">{f.lead}</span> : null}{f.children}
         </span>
       ),
@@ -120,14 +120,14 @@ export function TaskCard({ glyph, taskKey, title, priority, tags, cells, facts, 
     >
       <div className="kit-card-micro flex min-w-0 items-center gap-2">
         {glyph ? <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-4">{glyph}</span> : null}
-        <span className="kit-card-key min-w-0 truncate [font:var(--t-id)] text-muted-foreground">{taskKey}</span>
+        <span className="kit-card-key min-w-0 truncate [font:var(--t-id)] text-vk-muted-foreground">{taskKey}</span>
         {/* Polish loop 8 (K8-22, § L8 § 13b; P336): the micro-line SPELLS
             Urgent and High — the rows' quiet mark worded, on the 16px box
             (High read as an unlabelled 12px glyph, 04/047); Medium and Low
             stay quiet. */}
         {priority ? <PriorityMark priority={priority} quiet show="both" size={16} className="[font:var(--t-caption)]" /> : null}
       </div>
-      <div className="kit-card-title line-clamp-2 min-w-0 [font:var(--t-ui)] font-medium text-foreground">{title}</div>
+      <div className="kit-card-title line-clamp-2 min-w-0 [font:var(--t-ui)] font-medium text-vk-foreground">{title}</div>
       {typed ? (
         <div className="kit-card-foot flex min-h-5 min-w-0 items-center gap-2">
           <div className="kit-card-tags">{tags}</div>

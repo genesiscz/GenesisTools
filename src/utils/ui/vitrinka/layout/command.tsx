@@ -18,12 +18,12 @@ import { KBD_FACE } from "../atoms/kbd";
 import { useCoarsePointer } from "../core/media";
 
 export function Command({ className, ...props }: ComponentProps<typeof Primitive>) {
-  return <Primitive className={cn("flex size-full flex-col overflow-hidden text-foreground", className)} {...props} />;
+  return <Primitive className={cn("flex size-full flex-col overflow-hidden text-vk-foreground", className)} {...props} />;
 }
 
 /** Mono kicker group headings — the palette and every grouped picker share it. */
 export const commandGroupHeadings =
-  "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:[font:var(--t-kicker)] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-[.14em] [&_[cmdk-group-heading]]:text-faint";
+  "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:[font:var(--t-kicker)] [&_[cmdk-group-heading]]:tracking-[.14em] [&_[cmdk-group-heading]]:text-faint";
 
 export function CommandDialog({ open, onOpenChange, title, children, shouldFilter, filter, value, onValueChange, onOpenAutoFocus, onCloseAutoFocus }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; children: React.ReactNode; /** false when the server already ranked the rows */ shouldFilter?: boolean; /** cmdk's row scorer (default: cmdk's defaultFilter) — additive, vt-5758 */ filter?: ComponentProps<typeof Primitive>["filter"]; /** the selected item, controlled — a server-ranked list must reselect when its rows change */ value?: string; onValueChange?: (value: string) => void; /** where focus goes on open: Radix focuses the first field (the search), which on a phone raises the keyboard over the list — a caller whose likely pick needs no typing prevents it; additive, vt-10101 */ onOpenAutoFocus?: (event: Event) => void; /** where focus goes on close: Radix returns it only to a Dialog.Trigger, and a dialog opened from a key has none */ onCloseAutoFocus?: (event: Event) => void }) {
   // The Modal's panel, scrim and 18vh hang on the content frame (MODAL_*),
@@ -50,7 +50,7 @@ export function CommandInput({ className, ...props }: ComponentProps<typeof Prim
     <div className="flex items-center gap-2 border-b border-hairline px-4" cmdk-input-wrapper="">
       <Search size={14} className="shrink-0 text-faint" />
       <Primitive.Input
-        className={cn("h-12 w-full border-0 bg-transparent [font:var(--t-ui)] text-foreground outline-none placeholder:text-muted-foreground", className)}
+        className={cn("h-12 w-full border-0 bg-transparent [font:var(--t-ui)] text-vk-foreground outline-none placeholder:text-vk-muted-foreground", className)}
         {...props}
       />
     </div>
@@ -68,7 +68,7 @@ export function CommandList({ className, ...props }: ComponentProps<typeof Primi
 }
 
 export function CommandEmpty(props: ComponentProps<typeof Primitive.Empty>) {
-  return <Primitive.Empty className="px-3 py-6 text-center [font:var(--t-meta)] text-muted-foreground" {...props} />;
+  return <Primitive.Empty className="px-3 py-6 text-center [font:var(--t-meta)] text-vk-muted-foreground" {...props} />;
 }
 
 export function CommandGroup({ className, ...props }: ComponentProps<typeof Primitive.Group>) {
@@ -94,7 +94,7 @@ export function CommandItem({ className, lead, children, ...props }: CommandItem
         // its left inset (.pm-picker-row), never a filled rectangle behind
         // the row. A row is a div the coarse button sweep never reaches: its
         // 44px touch floor lives here.
-        "pm-picker-row relative flex cursor-default select-none items-center gap-3 rounded-ctl px-3 py-2 pointer-coarse:min-h-11 [font:var(--t-meta)] text-foreground outline-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50",
+        "pm-picker-row relative flex cursor-default select-none items-center gap-3 rounded-ctl px-3 py-2 pointer-coarse:min-h-11 [font:var(--t-meta)] text-vk-foreground outline-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50",
         className,
       )}
       {...props}
@@ -106,7 +106,7 @@ export function CommandItem({ className, lead, children, ...props }: CommandItem
 }
 
 export function CommandShortcut({ className, ...props }: ComponentProps<"span">) {
-  return <span className={cn("ml-auto [font:var(--t-id)] text-muted-foreground", className)} {...props} />;
+  return <span className={cn("ml-auto [font:var(--t-id)] text-vk-muted-foreground", className)} {...props} />;
 }
 
 /** A row's keyboard shortcut as the ONE key cap (the kit Kbd face, polish
