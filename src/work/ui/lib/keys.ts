@@ -1,0 +1,114 @@
+/**
+ * The one table of keyboard shortcuts. A view passes handlers by id; the help sheet prints this table, so the sheet
+ * and the behaviour cannot disagree. A sequence such as "g t" is two presses within 800 ms.
+ */
+import { useEffect, useRef } from "react";
+
+export interface WorkKeySpec {
+    id: string;
+    /** "j", "shift+c", "mod+k" (Cmd on a Mac, Ctrl elsewhere), or a sequence "g t". */
+    keys: string;
+    label: string;
+    group: "Move" | "Item" | "View" | "Find";
+}
+
+export const WORK_KEYS = [
+    { id: "next", keys: "j", label: "Next row", group: "Move" },
+    { id: "previous", keys: "k", label: "Previous row", group: "Move" },
+    { id: "open", keys: "enter", label: "Open the item", group: "Move" },
+    { id: "close", keys: "escape", label: "Close the detail or clear the selection", group: "Move" },
+    { id: "select", keys: "x", label: "Select the row", group: "Item" },
+    { id: "create", keys: "c", label: "New item beside this one", group: "Item" },
+    { id: "create-child", keys: "shift+c", label: "New item under this one", group: "Item" },
+    { id: "edit", keys: "e", label: "Edit the title", group: "Item" },
+    { id: "move", keys: "m", label: "Move to another parent", group: "Item" },
+    { id: "view-tree", keys: "g t", label: "Tree view", group: "View" },
+    { id: "view-list", keys: "g l", label: "List view", group: "View" },
+    { id: "view-board", keys: "g b", label: "Board view", group: "View" },
+    { id: "view-timeline", keys: "g m", label: "Timeline view", group: "View" },
+    { id: "filter", keys: "/", label: "Filter", group: "Find" },
+    { id: "palette", keys: ".", label: "Command menu", group: "Find" },
+    { id: "palette-mod", keys: "mod+k", label: "Command menu", group: "Find" },
+    { id: "help", keys: "?", label: "This sheet", group: "Find" },
+] as const satisfies readonly WorkKeySpec[];
+
+export type WorkKeyId = (typeof WORK_KEYS)[number]["id"];
+export type WorkKeyHandlers = Partial<Record<WorkKeyId, (event: KeyboardEvent) => void>>;
+
+const SEQUENCE_MS = 800;
+/** These fire while a text field has the focus too. */
+const ALWAYS: ReadonlySet<string> = new Set(["escape", "mod+k"]);
+
+function pressOf(event: KeyboardEvent): string | undefined {
+    if (event.altKey) {
+        return undefined;
+    }
+
+    const key = event.key.toLowerCase();
+    const parts: string[] = [];
+
+    if (event.metaKey || event.ctrlKey) {
+        parts.push("mod");
+    }
+
+    if (event.shiftKey && /^[a-z]$/.test(key)) {
+        parts.push("shift");
+    }
+
+    parts.push(key);
+    return parts.join("+");
+}
+
+function typesText(target: EventTarget | null): boolean {
+    return (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+    );
+}
+
+/** Calls the handler of each shortcut the person presses. A shortcut with no handler is left to the browser. */
+export function useWorkKeys(handlers: WorkKeyHandlers, options: { enabled?: boolean } = {}): void {
+    const latest = useRef(handlers);
+    latest.current = handlers;
+    const enabled = options.enabled ?? true;
+
+    useEffect(() => {
+        if (!enabled) {
+            return;
+        }
+
+        let prefix: { press: string; at: number } | undefined;
+
+        const onKeyDown = (event: KeyboardEvent): void => {
+            const press = pressOf(event);
+
+            if (press === undefined || (typesText(event.target) && !ALWAYS.has(press))) {
+                return;
+            }
+
+            const started =
+                prefix !== undefined && event.timeStamp - prefix.at <= SEQUENCE_MS ? prefix.press : undefined;
+            prefix = undefined;
+            const typed = started === undefined ? press : `${started} ${press}`;
+            const spec = WORK_KEYS.find((entry) => entry.keys === typed);
+
+            if (spec === undefined) {
+                if (started === undefined && WORK_KEYS.some((entry) => entry.keys.startsWith(`${press} `))) {
+                    prefix = { press, at: event.timeStamp };
+                }
+
+                return;
+            }
+
+            const handler = latest.current[spec.id];
+
+            if (handler !== undefined) {
+                event.preventDefault();
+                handler(event);
+            }
+        };
+
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [enabled]);
+}

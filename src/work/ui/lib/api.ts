@@ -1,0 +1,88 @@
+/**
+ * The one client of the web door. Every call is typed by the method table, with type-only imports, so the browser
+ * bundle carries no server code and a changed result shape stops this file from compiling.
+ */
+import { SafeJSON } from "@genesiscz/utils/json";
+import type { Diagnostic, Reply } from "@genesiscz/utils/output/reply";
+import type { WorkMethodName, workMethods } from "@genesiscz/utils/work/api";
+import type { WorkResults } from "@genesiscz/utils/work/handlers";
+import type { z } from "zod";
+
+/** What a caller writes: the params before their defaults. */
+export type WorkInput<M extends WorkMethodName> = z.input<(typeof workMethods)[M]["params"]>;
+
+export interface WorkCallOptions {
+    /** An id of this write. The events stream repeats it, so the tab can drop the echo of its own write. */
+    request?: string;
+    dryRun?: boolean;
+    /** The owner's own words, for a rule that asks for them. */
+    ownerSaid?: string;
+    /** The project the person looks at; the write is recorded there. */
+    project?: string;
+}
+
+/** A call that the store refused (`diagnostics` from its reply) or that the door refused (`status`). */
+export class WorkCallError extends Error {
+    readonly method: string;
+    readonly diagnostics: Diagnostic[];
+    readonly status?: number;
+
+    constructor(method: string, diagnostics: Diagnostic[], status?: number) {
+        super(diagnostics.map((d) => d.message).join(" ") || `work ${method} failed`);
+        this.name = "WorkCallError";
+        this.method = method;
+        this.diagnostics = diagnostics;
+        this.status = status;
+    }
+}
+
+interface DoorRefusal {
+    error?: string;
+    message?: string;
+}
+
+export async function callWork<M extends WorkMethodName>(
+    method: M,
+    params: WorkInput<M>,
+    call: WorkCallOptions = {}
+): Promise<Reply<WorkResults[M]>> {
+    const response = await fetch(`/api/work/call/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-work-surface": "web" },
+        body: SafeJSON.stringify({ params, call }, { strict: true }),
+    });
+    const text = await response.text();
+
+    if (!response.ok) {
+        let refusal: DoorRefusal = {};
+
+        try {
+            refusal = SafeJSON.parse(text, { strict: true });
+        } catch (error) {
+            console.debug("[work] a refusal that is not JSON", error);
+        }
+
+        throw new WorkCallError(
+            method,
+            [
+                {
+                    code: refusal.error ?? "http",
+                    severity: "error",
+                    message: refusal.message ?? `HTTP ${response.status}`,
+                },
+            ],
+            response.status
+        );
+    }
+
+    return SafeJSON.parse(text, { strict: true });
+}
+
+/** The data of a reply; a refused reply throws its diagnostics. */
+export function unwrapWork<T>(method: string, reply: Reply<T>): T {
+    if (!reply.ok) {
+        throw new WorkCallError(method, reply.diagnostics);
+    }
+
+    return reply.data;
+}

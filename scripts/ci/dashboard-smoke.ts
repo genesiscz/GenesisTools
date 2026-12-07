@@ -71,6 +71,12 @@ export const SMOKE_DASHBOARDS: SmokeDashboard[] = [
         uses: ["src/chrome-devtools/lib/"],
     },
     {
+        name: "work",
+        config: "src/work/ui/vite.config.ts",
+        folder: "src/work/",
+        uses: ["src/handoff/", "src/question/", "src/todo/"],
+    },
+    {
         name: "youtube",
         config: "src/youtube/ui/vite.config.ts",
         folder: "src/youtube/ui/",
