@@ -26,6 +26,27 @@ stream_720p_5550001112223_1_2851.ts
 `;
 
 describe("parsePlaylist", () => {
+    it("reads separate audio renditions and keeps the default one first in its group", () => {
+        const text = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Other",DEFAULT=NO,URI="audio_other.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Main",LANGUAGE="en",DEFAULT=YES,URI="audio_main.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720,AUDIO="aac"
+video_720p.m3u8
+`;
+        const playlist = parsePlaylist(text, `${BASE}master.m3u8`);
+
+        expect(playlist.kind).toBe("master");
+
+        if (playlist.kind === "master") {
+            expect(playlist.separateAudioGroups).toEqual(["aac"]);
+            expect(playlist.audioRenditions.map((r) => [r.uri, r.isDefault, r.language])).toEqual([
+                [`${BASE}audio_other.m3u8`, false, undefined],
+                [`${BASE}audio_main.m3u8`, true, "en"],
+            ]);
+            expect(playlist.variants[0].audioGroup).toBe("aac");
+        }
+    });
+
     it("reads a master playlist's variants with absolute URIs", () => {
         const playlist = parsePlaylist(MASTER, `${BASE}master.m3u8`);
 
