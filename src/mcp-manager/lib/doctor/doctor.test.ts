@@ -454,10 +454,12 @@ describe("doctor env", () => {
     it("keeps the command arguments out of the day log, because they can carry a token", () => {
         const token = `sk-${crypto.randomUUID()}`;
         const result = runDoctorEnv({ commands: `echo Authorization:Bearer-${token}`, flags: [] });
-        // The logs folder also holds the failure-contexts folder: read the files only.
-        const logs = readdirSync(genesisToolsDir("logs"), { withFileTypes: true })
+        // The child writes where the logger puts the day log: the preload's GENESIS_TOOLS_LOG_DIR, else the home.
+        // The folder also holds the failure-contexts folder: read the files only.
+        const logDir = env.log.getDirectory() ?? genesisToolsDir("logs");
+        const logs = readdirSync(logDir, { withFileTypes: true })
             .filter((entry) => entry.isFile())
-            .map((entry) => readFileSync(join(genesisToolsDir("logs"), entry.name), "utf8"));
+            .map((entry) => readFileSync(join(logDir, entry.name), "utf8"));
 
         expect(result.code).toBe(0);
         expect(result.stdout).toContain(token);
