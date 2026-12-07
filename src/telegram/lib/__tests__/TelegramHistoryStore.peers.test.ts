@@ -115,6 +115,37 @@ describe("TelegramHistoryStore peers", () => {
         expect(store.chatIdOfContact({ userId: "8001", chatType: "group" })).toBe("-8001");
     });
 
+    it("never gives a watched group or channel the bare id of a user's rows, and keeps a group and a channel of one id apart", () => {
+        store.insertMessages("5001", [message(1, "5001")]);
+
+        expect(store.chatIdOfContact({ userId: "5001", chatType: "channel" })).toBe("-1005001");
+        expect(store.resolveContactChatId({ userId: "5001", chatType: "group" })).toEqual({
+            chatId: "-1005001",
+            known: false,
+        });
+
+        store.upsertChat({ chat_id: "-22", chat_type: "group", title: "Invented basic group", username: null });
+        expect(store.chatIdOfContact({ userId: "22", chatType: "group" })).toBe("-22");
+        expect(store.chatIdOfContact({ userId: "22", chatType: "channel" })).toBe("-10022");
+    });
+
+    it("settles a guessed group once a dialog list stored its peer", () => {
+        expect(store.resolveContactChatId({ userId: "21", chatType: "group" }).known).toBe(false);
+        store.upsertPeers([
+            {
+                peer_key: "-21",
+                peer_id: "21",
+                peer_type: "chat",
+                kind: "group",
+                display_name: "Invented basic group",
+                username: null,
+                access_hash: null,
+            },
+        ]);
+
+        expect(store.resolveContactChatId({ userId: "21", chatType: "group" })).toEqual({ chatId: "-21", known: true });
+    });
+
     it("lists one newest message per sender without a named peers row", () => {
         store.insertMessages(CHAT_ID, [
             message(1, "5001"),

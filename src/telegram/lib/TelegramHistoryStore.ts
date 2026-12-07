@@ -107,7 +107,7 @@ export type PeerInput = Omit<PeerRow, "updated_at_unix">;
 
 export class TelegramHistoryStore {
     private db: Database | null = null;
-    /** chatIdOfContact answers, by the contact's bare id. */
+    /** The group chat ids resolveContactChatId found in local rows, by "<chatType>:<bare id>". */
     private contactChatIds = new Map<string, string>();
     private searchEngine: SearchEngine<IndexableMessageRow> | null = null;
 
@@ -1118,46 +1118,60 @@ export class TelegramHistoryStore {
     }
 
     /**
-     * The chat id that history.db stores for a watched contact. The config keeps the bare id, which is the chat id of a
-     * user. A group or a channel is stored under its marked id: the one that already has rows here (-<id>, then
-     * -100<id>), else rows under the bare id (watch data from before V5 that no chats row typed), else the type the
-     * peers table names, else -100<id>.
+     * The chat id that history.db stores for a watched contact, and whether local rows name it. The config keeps the
+     * bare id, which is the chat id of a user. A channel is -100<id>. A group is the marked form that a chats row, a
+     * stored message or a peers row names (-<id> for a basic group, -100<id> for a supergroup); with none, the
+     * supergroup form is a guess (known: false), which a dialog list read can settle. A group or a channel never gets a
+     * bare id: after V5 a bare id is a user's.
      */
-    chatIdOfContact(contact: { userId: string; chatType?: ChatType }): string {
+    resolveContactChatId(contact: { userId: string; chatType?: ChatType }): { chatId: string; known: boolean } {
         const { userId } = contact;
+        const chatType = contact.chatType ?? "user";
 
-        if ((contact.chatType ?? "user") === "user" || !/^\d+$/.test(userId)) {
-            return userId;
+        if (chatType === "user" || !/^\d+$/.test(userId)) {
+            return { chatId: userId, known: true };
         }
 
-        const cached = this.contactChatIds.get(userId);
+        const supergroup = `-100${userId}`;
+
+        if (chatType === "channel") {
+            return { chatId: supergroup, known: true };
+        }
+
+        const cacheKey = `${chatType}:${userId}`;
+        const cached = this.contactChatIds.get(cacheKey);
 
         if (cached) {
-            return cached;
+            return { chatId: cached, known: true };
         }
 
         const db = this.getDb();
-        const hasRows = (chatId: string): boolean =>
+        const named = (chatId: string): boolean =>
             db.query("SELECT 1 FROM chats WHERE chat_id = ?").get(chatId) !== null ||
-            db.query("SELECT 1 FROM messages WHERE chat_id = ? LIMIT 1").get(chatId) !== null;
+            db.query("SELECT 1 FROM messages WHERE chat_id = ? LIMIT 1").get(chatId) !== null ||
+            this.getPeerByKey(chatId) !== null;
         const basic = `-${userId}`;
-        const supergroup = `-100${userId}`;
-        let chatId: string;
+        const namesBasic = named(basic);
+        const namesSupergroup = named(supergroup);
 
-        if (contact.chatType === "channel") {
-            chatId = hasRows(userId) && !hasRows(supergroup) ? userId : supergroup;
-        } else if (hasRows(basic)) {
-            chatId = basic;
-        } else if (hasRows(supergroup)) {
-            chatId = supergroup;
-        } else if (hasRows(userId)) {
-            chatId = userId;
-        } else {
-            chatId = this.getPeerByKey(basic) && !this.getPeerByKey(supergroup) ? basic : supergroup;
+        if (namesBasic === namesSupergroup) {
+            // Neither (or, oddly, both): the supergroup form, not cached, so a later dialog list read can settle it.
+            return { chatId: supergroup, known: false };
         }
 
-        this.contactChatIds.set(userId, chatId);
-        return chatId;
+        const chatId = namesBasic ? basic : supergroup;
+        this.contactChatIds.set(cacheKey, chatId);
+        return { chatId, known: true };
+    }
+
+    /** resolveContactChatId's chat id. */
+    chatIdOfContact(contact: { userId: string; chatType?: ChatType }): string {
+        return this.resolveContactChatId(contact).chatId;
+    }
+
+    /** Runs fn in one transaction: everything it writes lands together or not at all. */
+    transaction<T>(fn: () => T): T {
+        return this.getDb().transaction(fn)();
     }
 
     getChat(chatId: string): ChatRow | null {

@@ -26,6 +26,7 @@ import {
     addDistinctTargets,
     type ChatTarget,
     type DialogKind,
+    listChatTargets,
     matchChatTarget,
     parseDialogKinds,
     resolveChatTargets,
@@ -77,7 +78,9 @@ async function shouldEmbedNow({
         const allWatched = targets.every((target) => watchedIds.has(target.peerId));
         const next = !allWatched
             ? "run the same download again with --embed"
-            : toolCommand(`telegram history embed ${targets.length === 1 ? targets[0].chatId : "--all"}`);
+            : toolCommand(
+                  `telegram history embed ${targets.length === 1 ? embedSelector(targets[0].chatId) : "--all"}`
+              );
         p.log.info(`Embeddings skipped: no terminal to ask in and no --embed. To make them: ${next}`);
         return false;
     }
@@ -103,12 +106,29 @@ function storedChatTargets(
     }));
 }
 
+/** The embed argument of one chat: a marked id names it alone; "--" keeps commander from reading -<id> as an option. */
+function embedSelector(chatId: string): string {
+    return chatId.startsWith("-") ? `-- ${chatId}` : chatId;
+}
+
+/** The marked ids a watched contact can have without a database: a group is -<id> or -100<id> until the store says. */
+function contactMarkedIds(contact: ContactConfig): string[] {
+    const chatType = "chatType" in contact ? contact.chatType : "user";
+
+    if (chatType === "user") {
+        return [contact.userId];
+    }
+
+    return chatType === "channel" ? [`-100${contact.userId}`] : [`-${contact.userId}`, `-100${contact.userId}`];
+}
+
 function resolveContact(contacts: ContactConfig[], nameOrId: string): ContactConfig | undefined {
     const lower = nameOrId.toLowerCase();
 
     return contacts.find(
         (c) =>
             c.userId === nameOrId ||
+            contactMarkedIds(c).includes(nameOrId) ||
             c.displayName.toLowerCase() === lower ||
             c.username?.toLowerCase() === lower ||
             c.username?.toLowerCase() === lower.replace(/^@/, "")
@@ -311,17 +331,25 @@ function registerDownloadCommand(history: Command): void {
 
                 try {
                     store.open();
-                    const targets = targetContacts.map((contact) => targetFromContact(contact, store));
+                    // The dialog list goes first: it stores each chat's peer, so a watched basic group then resolves
+                    // to its own -<id> instead of the supergroup guess.
+                    const fromDialogs = wantsDialogList
+                        ? await resolveDialogTargets(client, store, opts.chat, dialogKinds)
+                        : [];
 
-                    if (wantsDialogList) {
-                        const fromDialogs = await resolveDialogTargets(client, store, opts.chat, dialogKinds);
-
-                        if (!fromDialogs) {
-                            return;
-                        }
-
-                        addDistinctTargets(targets, fromDialogs);
+                    if (!fromDialogs) {
+                        return;
                     }
+
+                    if (
+                        !wantsDialogList &&
+                        targetContacts.some((contact) => !store.resolveContactChatId(contact).known)
+                    ) {
+                        await listChatTargets(client, new Set(ALL_DIALOG_KINDS), store);
+                    }
+
+                    const targets = targetContacts.map((contact) => targetFromContact(contact, store));
+                    addDistinctTargets(targets, fromDialogs);
 
                     if (opts.takeout && targets.length > 0) {
                         takeout = await startTakeoutOrFail(client, targets);
@@ -721,20 +749,47 @@ function registerExportCommand(history: Command): void {
         );
 }
 
-/** The watched list first, then the chats table (id, @username, title). Prints the error and returns null otherwise. */
-async function resolveExportChat(
-    store: TelegramHistoryStore,
-    query: string
-): Promise<{ chatId: string; title: string } | null> {
-    const data = await new TelegramToolConfig().load();
-    const contact = data ? resolveContact(data.contacts, query) : undefined;
+/** One chat that a query names: a watched contact or a chats row. */
+interface ChatMatch {
+    chatId: string;
+    title: string;
+    contact?: ContactConfig;
+}
 
-    if (contact) {
-        return { chatId: store.chatIdOfContact(contact), title: contact.displayName };
+/**
+ * The watched contacts and the stored chats that a query names, one entry per chat id. A watched user and a stored
+ * channel that share a bare id are two entries, so the caller can refuse the query as ambiguous instead of picking one.
+ */
+function chatMatches(store: TelegramHistoryStore, contacts: ContactConfig[], query: string): ChatMatch[] {
+    const byChat = new Map<string, ChatMatch>();
+    const lower = query.trim().toLowerCase();
+    const handle = lower.replace(/^@/, "");
+
+    for (const contact of contacts) {
+        const chatId = store.chatIdOfContact(contact);
+        const named =
+            contact.userId === query.trim() ||
+            chatId === query.trim() ||
+            contact.displayName.toLowerCase() === lower ||
+            contact.username?.toLowerCase() === handle;
+
+        if (named && !byChat.has(chatId)) {
+            byChat.set(chatId, { chatId, title: contact.displayName, contact });
+        }
     }
 
-    const rows = storedChatTargets(store);
-    const matches = matchChatTarget(rows, query);
+    for (const match of matchChatTarget(storedChatTargets(store), query)) {
+        if (!byChat.has(match.chatId)) {
+            byChat.set(match.chatId, { chatId: match.chatId, title: match.title });
+        }
+    }
+
+    return [...byChat.values()];
+}
+
+/** The one chat a query names (chatMatches); prints the error and returns null for none or several. */
+function singleChatMatch(store: TelegramHistoryStore, contacts: ContactConfig[], query: string): ChatMatch | null {
+    const matches = chatMatches(store, contacts, query);
 
     if (matches.length === 1) {
         return matches[0];
@@ -742,7 +797,7 @@ async function resolveExportChat(
 
     if (matches.length === 0) {
         fail(
-            `Chat "${query}" is neither watched nor in the chats table. Run ${toolCommand("telegram history chats")} to list every chat, then export it by id.`
+            `No watched or stored chat matches "${query}". Download it first, or list the chats with: ${toolCommand("telegram history chats")}`
         );
         return null;
     }
@@ -751,6 +806,16 @@ async function resolveExportChat(
         `"${query}" matches ${matches.length} chats; give the id:\n${matches.map((match) => `  ${match.chatId}  ${match.title}`).join("\n")}`
     );
     return null;
+}
+
+/** The chat to export: one watched or stored chat (singleChatMatch). */
+async function resolveExportChat(
+    store: TelegramHistoryStore,
+    query: string
+): Promise<{ chatId: string; title: string } | null> {
+    const data = await new TelegramToolConfig().load();
+    const match = singleChatMatch(store, data?.contacts ?? [], query);
+    return match ? { chatId: match.chatId, title: match.title } : null;
 }
 
 // ── Stats Command ─────────────────────────────────────────────────────
@@ -1004,53 +1069,39 @@ function parseBulkFetchOptions(opts: FetchOptions): BulkFetchOptions | null {
     }
 }
 
-/** A watched contact first; else a stored peer or the full dialog list, so the downloader gets a real peer. */
+/**
+ * The chat to fetch from: one watched or stored chat (an ambiguous query is refused), else a chat of the dialog list,
+ * so the downloader gets a real peer.
+ */
 async function resolveFromChat(
     client: TGClient,
     store: TelegramHistoryStore,
     contacts: ContactConfig[],
     query: string
 ): Promise<ChatTarget | null> {
-    const contact = resolveContact(contacts, query);
+    const matches = chatMatches(store, contacts, query);
 
-    if (contact) {
-        return targetFromContact(contact, store);
+    if (matches.length > 1) {
+        singleChatMatch(store, contacts, query); // prints the matches
+        return null;
     }
 
-    const targets = await resolveDialogTargets(client, store, [query], undefined);
+    const match = matches.at(0);
+
+    if (match?.contact) {
+        return targetFromContact(match.contact, store);
+    }
+
+    const targets = await resolveDialogTargets(client, store, [match?.chatId ?? query], undefined);
     return targets?.[0] ?? null;
 }
 
 /**
- * The chat id for a command that only reads the database: a watched contact, else a chat that history.db stores (its
- * id, @username or title). It neither connects to Telegram nor writes anything. Prints the error and returns null when
- * no stored chat matches, or more than one.
+ * The chat id for a command that only reads the database: one watched or stored chat (singleChatMatch). It neither
+ * connects to Telegram nor writes anything. Prints the error and returns null for none or several.
  */
 function resolveChatForDatabase(store: TelegramHistoryStore, contacts: ContactConfig[], query: string): string | null {
-    const contact = resolveContact(contacts, query);
-
-    if (contact) {
-        return store.chatIdOfContact(contact);
-    }
-
-    const stored = storedChatTargets(store);
-    const matches = matchChatTarget(stored, query);
-
-    if (matches.length === 1) {
-        return matches[0].chatId;
-    }
-
-    if (matches.length === 0) {
-        fail(
-            `No stored chat matches "${query}". Download it first, or list the chats with: ${toolCommand("telegram history chats")}`
-        );
-        return null;
-    }
-
-    fail(
-        `"${query}" matches ${matches.length} stored chats. Give its id: ${matches.map((match) => match.chatId).join(", ")}`
-    );
-    return null;
+    return singleChatMatch(store, contacts, query)?.chatId ?? null;
 }
 
 function registerAttachmentsCommand(history: Command): void {
