@@ -21,7 +21,7 @@
  * The token is read from the environment and sent only to uiarc.dev. It is never printed or written.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, resolve, sep } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -543,9 +543,7 @@ async function install(names: string[]): Promise<void> {
         out.log.warn(warning);
     }
 
-    out.log.success(
-        `${items.length} item(s), ${written} file(s) written, ${relative(process.cwd(), REPO) || "."} is the repository`
-    );
+    out.log.success(`${items.length} item(s), ${written} file(s) written`);
 }
 
 const USAGE = `Usage: bun scripts/ui/arc-add.ts <item...>
