@@ -18,28 +18,25 @@ import { type AstPatchMatch, definePatch } from "./define-patch";
 //   if (n === void 0) return (o.signedInAs = F()), "none";
 //   return g(n, "restart_without_mode");
 //
-// After the patch, the whole initializer for n becomes "admin_unread":
+// After the patch, the whole initializer for n becomes void 0, so the session keeps Code Mode:
 //
-//   let e = j(), n = "admin_unread";
+//   let e = j(), n = void 0;
 //   if (n === void 0) return (o.signedInAs = F()), "none";
-//   return g(n, "restart_without_mode"); // Runs with n = "admin_unread".
 //
 // The matcher uses the ordered reason strings below across minified builds.
 //
 // The earlier startup check also changes:
 //   if (!P() || !v()) return "admin_unread";
-//   if (true) return "admin_unread"; // After the patch.
+//   if (false) return "admin_unread"; // After the patch.
 // This skips evaluating P() and v() at that guard. Earlier startup work,
-// including policy loading and the credentials check, still runs.
-const refusalReasons = [
-    "no_setup",
-    "admin_unread",
-    "credential_changed",
-    "admin",
-    "compliance",
-    "otel",
-    "provider",
-    "model",
+// including policy loading and the credentials check, still runs, and the later
+// startup refusals (admin, compliance, provider, model) still apply.
+// An earlier version of this patch forced the refusal ("true" and "admin_unread");
+// a binary patched by it is recognized and rewritten.
+// 2.1.337 dropped the "otel" step; a chain matches with or without it.
+const refusalChains = [
+    ["no_setup", "admin_unread", "credential_changed", "admin", "compliance", "otel", "provider", "model"],
+    ["no_setup", "admin_unread", "credential_changed", "admin", "compliance", "provider", "model"],
 ];
 
 function isRefusalChain(initializer: Expression): boolean {
@@ -62,8 +59,10 @@ function isRefusalChain(initializer: Expression): boolean {
         return false;
     }
 
-    const tail = ast.conditionalTail(initializer, refusalReasons);
-    return tail !== undefined && ast.isUndefined(tail);
+    return refusalChains.some((reasons) => {
+        const tail = ast.conditionalTail(initializer, reasons);
+        return tail !== undefined && ast.isUndefined(tail);
+    });
 }
 
 function returnsReason(statement: Statement | undefined, reason: string): boolean {
@@ -76,7 +75,7 @@ function returnsReason(statement: Statement | undefined, reason: string): boolea
 
 export const restartWithoutModePatch = definePatch({
     id: "codemode-always-on",
-    description: "Force the Code Mode admin_unread refusal at startup and after setup",
+    description: "Keep Code Mode on: skip the admin_unread refusal at startup and the refusal chain after setup",
     // This is the first verified version. Newer versions still need a unique
     // structural match before the engine will apply the edit.
     versions: [">=2.1.328"],
@@ -100,11 +99,12 @@ export const restartWithoutModePatch = definePatch({
                             test
                         );
 
-                        if (test === "true" || isOriginalOrLegacy) {
+                        // "true" is what the earlier version of this patch wrote (it forced the refusal).
+                        if (test === "false" || test === "true" || isOriginalOrLegacy) {
                             startupGuards.push({
                                 start,
                                 end,
-                                replacement: "true",
+                                replacement: "false",
                             });
                         }
                     }
@@ -164,9 +164,10 @@ export const restartWithoutModePatch = definePatch({
                         (isRefusalChain(initializer) ||
                             ast.isZero(initializer) ||
                             ast.isLiteralValue(initializer, 1) ||
-                            ast.isLiteralValue(initializer, "admin_unread"))
+                            ast.isLiteralValue(initializer, "admin_unread") ||
+                            ast.isUndefined(initializer))
                     ) {
-                        matches.push({ start: initializer.start, end: initializer.end, replacement: '"admin_unread"' });
+                        matches.push({ start: initializer.start, end: initializer.end, replacement: "void 0" });
                     }
                 }
             },
