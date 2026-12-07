@@ -3,8 +3,9 @@ import type { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
 import { AttachmentIndexer } from "./AttachmentIndexer";
 import { floodWaitSeconds } from "./flood-wait";
+import { peerInputFromEntity } from "./peers";
 import { SyncRangePlanner } from "./SyncRangePlanner";
-import type { TelegramHistoryStore } from "./TelegramHistoryStore";
+import type { PeerInput, TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { SerializedMessage } from "./TelegramMessage";
 import { TelegramMessage } from "./TelegramMessage";
 import type { TGClient } from "./TGClient";
@@ -52,6 +53,9 @@ export interface SyncResult {
 }
 
 export class ConversationSyncService {
+    /** The sender entities of the messages fetched since the last stored batch, by peer_id. */
+    private pendingPeers = new Map<string, PeerInput>();
+
     constructor(
         private client: TGClient,
         private store: TelegramHistoryStore
@@ -91,6 +95,7 @@ export class ConversationSyncService {
             batch.push(serialized);
 
             attachmentsIndexed += this.indexAttachments(chatId, rawMsg);
+            this.notePeer(rawMsg);
 
             if (rawMsg.id > highestId) {
                 highestId = rawMsg.id;
@@ -244,6 +249,7 @@ export class ConversationSyncService {
                 batch.push(serialized);
                 run.fetched++;
                 run.attachmentsIndexed += this.indexAttachments(chatId, rawMsg);
+                this.notePeer(rawMsg);
                 run.lowestMsgId = Math.min(run.lowestMsgId, rawMsg.id);
                 run.highestMsgId = Math.max(run.highestMsgId, rawMsg.id);
 
@@ -310,6 +316,8 @@ export class ConversationSyncService {
         }
 
         const stored = this.store.insertMessages(chatId, batch);
+        this.store.upsertPeers([...this.pendingPeers.values()]);
+        this.pendingPeers.clear();
         let oldestDateUnix = Number.POSITIVE_INFINITY;
         let newestDateUnix = 0;
 
@@ -321,6 +329,15 @@ export class ConversationSyncService {
         batch.length = 0;
         options?.onBatch?.({ chatId, stored, oldestDateUnix, newestDateUnix });
         return stored;
+    }
+
+    /** Keeps the sender entity that GramJS attached to a fetched message, for the next stored batch. */
+    private notePeer(rawMsg: Api.Message): void {
+        const peer = peerInputFromEntity(rawMsg.sender);
+
+        if (peer) {
+            this.pendingPeers.set(peer.peer_id, peer);
+        }
     }
 
     private indexAttachments(chatId: string, rawMsg: Api.Message): number {

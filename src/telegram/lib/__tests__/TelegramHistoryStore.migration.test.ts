@@ -45,7 +45,7 @@ describe("TelegramHistoryStore migrations", () => {
         expect(segments).toBeTruthy();
 
         const version = db.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(2);
+        expect(version.user_version).toBe(3);
     });
 
     it("migrates V0 (fresh) to V2 with new message columns", () => {
@@ -61,7 +61,7 @@ describe("TelegramHistoryStore migrations", () => {
         expect(colNames).toContain("reply_to_msg_id");
     });
 
-    it("migrates existing V1 database to V2", () => {
+    it("migrates existing V1 database to the current version", () => {
         const db = new Database(dbPath);
         db.run("PRAGMA journal_mode = WAL");
         db.run(`CREATE TABLE IF NOT EXISTS messages (
@@ -87,14 +87,14 @@ describe("TelegramHistoryStore migrations", () => {
         const storeDb = (store as unknown as { db: Database }).db;
 
         const version = storeDb.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(2);
+        expect(version.user_version).toBe(3);
 
         const cols = storeDb.query("PRAGMA table_info(messages)").all() as Array<{ name: string }>;
         const colNames = cols.map((c) => c.name);
         expect(colNames).toContain("is_deleted");
     });
 
-    it("idempotent: opening V2 database doesn't re-migrate", () => {
+    it("idempotent: opening a current database doesn't re-migrate", () => {
         store.open(dbPath);
         store.close();
 
@@ -103,6 +103,34 @@ describe("TelegramHistoryStore migrations", () => {
 
         const db = (store as unknown as { db: Database }).db;
         const version = db.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(2);
+        expect(version.user_version).toBe(3);
+    });
+
+    it("migrates a V2 database to V3: adds an empty peers table and keeps the messages", () => {
+        store.open(dbPath);
+        store.insertMessages("9001", [
+            {
+                id: 1,
+                senderId: "5001",
+                text: "invented text",
+                mediaDescription: undefined,
+                isOutgoing: false,
+                date: "2026-01-01T00:00:00.000Z",
+                dateUnix: 1_767_225_600,
+            },
+        ]);
+        const v3 = (store as unknown as { db: Database }).db;
+        v3.run("DROP TABLE peers");
+        v3.run("PRAGMA user_version = 2");
+        store.close();
+
+        store = new TelegramHistoryStore();
+        store.open(dbPath);
+        const db = (store as unknown as { db: Database }).db;
+
+        expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(3);
+        expect(db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='peers'").get()).toBeTruthy();
+        expect((db.query("SELECT COUNT(*) AS n FROM peers").get() as { n: number }).n).toBe(0);
+        expect(store.getUnknownSenders("9001")).toEqual([{ senderId: "5001", messageId: 1 }]);
     });
 });

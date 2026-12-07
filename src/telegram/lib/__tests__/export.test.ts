@@ -56,6 +56,31 @@ describe("formatMessages md", () => {
         );
     });
 
+    it("names each sender of a group, and user <id> for a sender without a name", () => {
+        const at = "2026-03-10T12:00:00Z";
+        const md = formatMessages(
+            [
+                row(1, at, { sender_id: "5001", text: "invented a" }),
+                row(2, at, { sender_id: "5002", text: "invented b" }),
+                row(3, at, { sender_id: "5003", text: "invented c" }),
+                row(4, at, { sender_id: "5009", text: "invented mine", is_outgoing: 1 }),
+                row(5, at, { text: "invented no sender" }),
+            ],
+            "md",
+            "Invented Group",
+            new Map([
+                ["5001", "Invented Ada"],
+                ["5002", "Invented Bob"],
+            ])
+        );
+        const labels = md
+            .split("\n")
+            .filter((line) => line.startsWith("- "))
+            .map((line) => line.match(/\*\*(.+?)\*\*/)?.[1]);
+
+        expect(labels).toEqual(["Invented Ada", "Invented Bob", "user 5003", "You", "Invented Group"]);
+    });
+
     it("keeps the json output a plain array of the rows", () => {
         const rows = [row(1, "2026-03-10T12:00:00Z", { text: "invented" })];
 

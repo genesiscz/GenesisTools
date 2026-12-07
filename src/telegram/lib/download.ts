@@ -9,6 +9,7 @@ import pc from "picocolors";
 import type { EntityLike } from "telegram/define";
 import { ConversationSyncService, type SyncBatchEvent, type SyncResult } from "./ConversationSyncService";
 import type { ChatTarget } from "./dialogs";
+import { backfillSenders } from "./peers";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
 import type { TakeoutHandle } from "./takeout";
@@ -131,10 +132,27 @@ export async function downloadChat(
             peer: target.peer,
             ...options,
         });
-        return true;
     } catch (err) {
         logger.error(`${target.title}: sync error: ${String(err)}`);
         return false;
+    }
+
+    if (target.chatType !== "user") {
+        await nameUnknownSenders(client, store, target);
+    }
+
+    return true;
+}
+
+/** The sender-name backfill after a group or channel download. A failure is logged and does not fail the download. */
+async function nameUnknownSenders(client: TGClient, store: TelegramHistoryStore, target: ChatTarget): Promise<void> {
+    const startedAt = Date.now();
+
+    try {
+        const learned = await backfillSenders(client, store, target);
+        logger.info(`${target.title}: ${formatNumber(learned)} sender names learned, ${secondsSince(startedAt)} s`);
+    } catch (err) {
+        logger.warn(`${target.title}: sender names not learned: ${String(err)}`);
     }
 }
 

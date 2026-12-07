@@ -4,6 +4,7 @@ import { formatLocalIso } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { slugify } from "@genesiscz/utils/string";
 import { type ExportFormat, formatMessages } from "./export";
+import { senderNamesForExport } from "./peers";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { ChatType } from "./types";
 
@@ -59,7 +60,8 @@ export async function exportAllChats(store: TelegramHistoryStore, options: Expor
         const title = chat?.title || chatId;
         const slug = chat?.title ? slugify(chat.title) : "";
         const file = `${chatId}${slug ? `-${slug}` : ""}.${options.format}`;
-        await Bun.write(join(options.dir, file), formatMessages(messages, options.format, title));
+        const senderNames = senderNamesForExport(store, chatId, messages);
+        await Bun.write(join(options.dir, file), formatMessages(messages, options.format, title, senderNames));
         chats.push({
             chatId,
             title,

@@ -118,6 +118,16 @@ describe("ConversationSyncService batches", () => {
         expect(events.every((event) => event.chatId === CHAT_ID)).toBe(true);
     });
 
+    it("stores the sender entity of each fetched message as a peer", async () => {
+        const messages = inventMessages(3);
+        messages[0]._sender = new Api.User({ id: bigInt(5001), firstName: "Invented", accessHash: bigInt(77) });
+        const service = new ConversationSyncService(new ScriptedClient(messages), store);
+
+        await service.syncLatest(CHAT_ID, { limit: 3 });
+
+        expect(store.getPeer("5001")).toMatchObject({ kind: "user", display_name: "Invented", access_hash: "77" });
+    });
+
     it("counts only new rows in a batch when the messages are stored already", async () => {
         const messages = inventMessages(120);
         const service = new ConversationSyncService(new ScriptedClient(messages), store);

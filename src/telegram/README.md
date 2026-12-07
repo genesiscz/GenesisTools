@@ -148,7 +148,11 @@ a terminal it prints the usage and exits 1. The first run of a chat fetches only
 title (any case). A query that matches several chats prints them with their ids and exits 1; give the id then.
 `--dialogs <kinds>` adds every chat of these kinds: `all`, or a comma list of `private`, `bot`, `saved` (Saved
 Messages), `group` and `channel`. Both read the full dialog list (no 200 cap) and work without watched chats.
-Every download records the chat's title, type and username in the `chats` table.
+Every download records the chat's title, type and username in the `chats` table, and the sender of each message it
+reads in the `peers` table (name, username and access hash). After a group or channel download, it asks Telegram
+again for one message of each sender that the `peers` table does not know yet (100 per call; an older message of the
+sender when Telegram no longer returns the newest one) and prints `<chat>: <n> sender names learned`. A sender
+whose messages Telegram no longer returns stays unknown.
 
 ```bash
 tools telegram history download \
@@ -218,7 +222,10 @@ A chat that the `chats` table does not know yet gets its id as title and file na
 
 The `md` format writes `# <title>`, one `## YYYY-MM-DD` heading per day in local time, then one line per message:
 `- HH:MM **You**: <text>` or `- HH:MM **<title>**: <text>`. Media shows as `_[<media>]_`, and a deleted message
-ends with `~~deleted~~`.
+ends with `~~deleted~~`. In a group or a channel, an incoming message names its sender instead of the title:
+`- HH:MM **<sender name>**: <text>`, or `**user <sender id>**` when the `peers` table has no name for the sender (a
+`download` of the chat fills it). The name is the one the sender has today, not the one at the time of the message.
+The `json`, `csv` and `txt` formats do not change.
 
 `--since` and `--until` also take an ISO date-time with an offset, for an exact local time:
 
@@ -302,7 +309,8 @@ data lives under `~/.genesis-tools/telegram/`. With `GENESIS_TOOLS_HOME` set, it
 ~/.genesis-tools/telegram/
   config.json                    API ID and hash, session string, watched chats (mode 600)
   history.db                     SQLite: messages, full-text index, embeddings, edits,
-                                 attachments, synced date ranges, suggestion corrections
+                                 attachments, synced date ranges, suggestion corrections,
+                                 names and access hashes of senders and chats (peers)
   ai-sessions/                   saved AI chats for auto-replies and /ask
   chats/<chat id>/attachments/   files from `history attachments fetch`
 ```

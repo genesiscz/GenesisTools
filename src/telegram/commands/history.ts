@@ -31,6 +31,7 @@ import {
 } from "../lib/dialogs";
 import { downloadChat, embedMessages, syncChatWithReport } from "../lib/download";
 import { type ExportFormat, formatMessages, VALID_EXPORT_FORMATS } from "../lib/export";
+import { senderNamesForExport } from "../lib/peers";
 import { displayResults } from "../lib/search";
 import { TelegramHistoryStore } from "../lib/TelegramHistoryStore";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
@@ -669,7 +670,8 @@ function registerExportCommand(history: Command): void {
                         return;
                     }
 
-                    const output = formatMessages(messages, format, chat.title);
+                    const senderNames = senderNamesForExport(store, chat.chatId, messages);
+                    const output = formatMessages(messages, format, chat.title, senderNames);
 
                     if (opts.output) {
                         const outputPath = resolve(opts.output);
