@@ -1110,6 +1110,8 @@ export class TelegramHistoryStore {
 
     upsertChat(input: { chat_id: string; chat_type: string; title: string; username: string | null }): void {
         const db = this.getDb();
+        // A chats row can settle a group's form; the next resolveContactChatId reads the rows again.
+        this.contactChatIds.clear();
         db.run(
             `INSERT INTO chats (chat_id, chat_type, title, username) VALUES (?, ?, ?, ?)
              ON CONFLICT(chat_id) DO UPDATE SET chat_type = excluded.chat_type, title = excluded.title, username = excluded.username`,
@@ -1206,6 +1208,8 @@ export class TelegramHistoryStore {
         }
 
         const db = this.getDb();
+        // A peers row can settle a group's form; the next resolveContactChatId reads the rows again.
+        this.contactChatIds.clear();
         const now = Math.floor(Date.now() / 1000);
         const upsert = db.prepare(
             `INSERT INTO peers (peer_key, peer_id, peer_type, kind, display_name, username, access_hash, updated_at_unix)

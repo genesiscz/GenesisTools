@@ -141,6 +141,26 @@ describe("TelegramHistoryStore peers", () => {
         expect(store.resolveContactChatId({ userId: "44", chatType: "group" })).toEqual({ chatId: "-44", known: true });
     });
 
+    it("reads the rows again after a dialog list stores the peers that change a cached group id", () => {
+        store.insertMessages("-10044", [message(1, "5001")]);
+        expect(store.chatIdOfContact({ userId: "44", chatType: "group" })).toBe("-10044");
+
+        store.upsertPeers([
+            channel("44", "Invented News", "98"),
+            {
+                peer_key: "-44",
+                peer_id: "44",
+                peer_type: "chat",
+                kind: "group",
+                display_name: "Invented basic group",
+                username: null,
+                access_hash: null,
+            },
+        ]);
+
+        expect(store.resolveContactChatId({ userId: "44", chatType: "group" })).toEqual({ chatId: "-44", known: true });
+    });
+
     it("settles a guessed group once a dialog list stored its peer", () => {
         expect(store.resolveContactChatId({ userId: "21", chatType: "group" }).known).toBe(false);
         store.upsertPeers([
