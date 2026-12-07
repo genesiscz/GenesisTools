@@ -30,6 +30,9 @@ import type {
 
 const DB_PATH = genesisToolsDir("telegram", "history.db");
 
+/** PRAGMA user_version of a database that migrate() brought up to date. */
+const SCHEMA_VERSION = 4;
+
 /** MessageRow with index signature so it satisfies Record<string, unknown> for SearchEngine */
 type IndexableMessageRow = MessageRow & Record<string, unknown>;
 
@@ -141,10 +144,26 @@ export class TelegramHistoryStore {
 
     private migrate(): void {
         const db = this.getDb();
-        const { user_version: currentVersion } = db.query("PRAGMA user_version").get() as {
-            user_version: number;
-        };
+        const readVersion = (): number =>
+            (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 
+        if (readVersion() >= SCHEMA_VERSION) {
+            return;
+        }
+
+        // IMMEDIATE takes the write lock first, and the version is read again under it: two processes that both read an
+        // old version would otherwise both migrate, and the second would drop the peers the first had filled.
+        db.transaction(() => {
+            const currentVersion = readVersion();
+
+            if (currentVersion < SCHEMA_VERSION) {
+                this.migrateFrom(db, currentVersion);
+                db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+            }
+        }).immediate();
+    }
+
+    private migrateFrom(db: Database, currentVersion: number): void {
         if (currentVersion < 1) {
             db.run(`CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER NOT NULL,
@@ -282,9 +301,8 @@ export class TelegramHistoryStore {
         if (currentVersion < 4) {
             // V3 keyed peers by the bare id, which users, groups and channels share. The table is a cache that the next
             // dialog list and download fill again, so V4 drops it instead of guessing the type of each old row.
-            db.transaction(() => {
-                db.run("DROP TABLE IF EXISTS peers");
-                db.run(`CREATE TABLE peers (
+            db.run("DROP TABLE IF EXISTS peers");
+            db.run(`CREATE TABLE peers (
                     peer_key TEXT PRIMARY KEY,
                     peer_id TEXT NOT NULL,
                     peer_type TEXT NOT NULL,
@@ -294,13 +312,10 @@ export class TelegramHistoryStore {
                     access_hash TEXT,
                     updated_at_unix INTEGER NOT NULL
                 )`);
-                db.run("CREATE INDEX idx_peers_peer_id ON peers(peer_id)");
-                // export --all finds the chats with messages in a date range from this index alone.
-                db.run("CREATE INDEX IF NOT EXISTS idx_messages_date_chat ON messages(date_unix, chat_id)");
-            })();
+            db.run("CREATE INDEX idx_peers_peer_id ON peers(peer_id)");
+            // export --all finds the chats with messages in a date range from this index alone.
+            db.run("CREATE INDEX IF NOT EXISTS idx_messages_date_chat ON messages(date_unix, chat_id)");
         }
-
-        db.run("PRAGMA user_version = 4");
     }
 
     // ── Insert ────────────────────────────────────────────────────────
