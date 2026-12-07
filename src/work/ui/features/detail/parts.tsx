@@ -30,6 +30,10 @@ export function PropRow({ label, field, children }: { label: string; field: stri
 }
 
 /** A quiet line for an empty part: what is missing and how to fill it. */
+/** The look of rendered markdown in the panel: lists keep their markers, code is monospace. */
+export const MARKDOWN_CLASS =
+    "text-[0.8125rem] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_p+p]:mt-2 [&_pre]:overflow-x-auto [&_code]:font-mono [&_code]:text-xs [&_a]:underline";
+
 export function Hint({ children }: { children: ReactNode }) {
     return <p className="text-[0.8125rem] text-muted-foreground">{children}</p>;
 }
