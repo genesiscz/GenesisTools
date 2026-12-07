@@ -1,0 +1,261 @@
+/**
+ * The board's pure half: the column and the swimlane of each item in the outline, the order inside a column, the
+ * store's verb for a move between two state columns, and the rank a drop shows before the reply is here.
+ */
+import type { StateVerb } from "@app/work/ui/lib/hooks";
+import type { WorkGroup } from "@app/work/ui/lib/search";
+import { rankBetween } from "@genesiscz/utils/work/model/rank";
+import { ITEM_STATES, ITEM_TYPES, isOpenState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
+
+export const BOARD_GROUPS = ["state", "type", "severity", "worker"] as const;
+export type BoardGroup = (typeof BOARD_GROUPS)[number];
+
+/** The column and the swimlane of an item that has no value for them: no severity, no worker, no parent. */
+export const NO_VALUE = "";
+
+/** The board has no column per parent: the URL's "parent" group (the list's heads) shows the state columns. */
+export function boardGroupOf(group: WorkGroup | undefined): BoardGroup {
+    return group === "type" || group === "severity" || group === "worker" ? group : "state";
+}
+
+export interface BoardCard {
+    node: OutlineNode;
+    /** The titles of the items above it, top first, without the item the board is opened under. */
+    path: string[];
+    /** Its swimlane: the ref of its top-level parent, its own ref when it is a top-level parent, else NO_VALUE. */
+    band: string;
+}
+
+export interface BoardColumn {
+    id: string;
+    cards: BoardCard[];
+}
+
+export interface BoardBand {
+    id: string;
+    /** The top-level parent; absent for the band of the items that hang under nothing. */
+    node?: OutlineNode;
+}
+
+export interface BoardModel {
+    columns: BoardColumn[];
+    /** Null when the board has no swimlanes. */
+    bands: BoardBand[] | null;
+    /** How many items the board shows. */
+    count: number;
+}
+
+export interface BoardOptions {
+    group: BoardGroup;
+    lanes: "none" | "parent";
+    /** The item the board is opened under: it is not a card, and it is left out of every path. */
+    root?: string;
+}
+
+interface GroupSpec {
+    valueOf: (node: OutlineNode) => string;
+    /** The columns in their order. */
+    order: readonly string[];
+    /** A column of `order` stays when no item is in it, so it can take a drop. */
+    keepEmpty: boolean;
+}
+
+const GROUP_SPECS: Record<BoardGroup, GroupSpec> = {
+    state: { valueOf: (node) => node.state, order: ITEM_STATES, keepEmpty: true },
+    type: { valueOf: (node) => node.type, order: ITEM_TYPES, keepEmpty: false },
+    severity: { valueOf: (node) => node.severity ?? NO_VALUE, order: [...SEVERITIES, NO_VALUE], keepEmpty: true },
+    worker: { valueOf: (node) => node.worker ?? NO_VALUE, order: [NO_VALUE], keepEmpty: true },
+};
+
+export function columnOf(node: OutlineNode, group: BoardGroup): string {
+    return GROUP_SPECS[group].valueOf(node);
+}
+
+/**
+ * The columns of a group in their order. A value the store's lists do not know (a new state) gets its own column
+ * after the known ones, so it shows without a change here; the column of no value stays last.
+ */
+export function columnIds(group: BoardGroup, present: ReadonlySet<string>): string[] {
+    const spec = GROUP_SPECS[group];
+    const kept = spec.order.filter((value) => spec.keepEmpty || present.has(value));
+    const extra = [...present].filter((value) => !spec.order.includes(value)).sort();
+    const last = kept.includes(NO_VALUE) ? [NO_VALUE] : [];
+    return [...kept.filter((value) => value !== NO_VALUE), ...extra, ...last];
+}
+
+/** The manual order: rank keys compare as plain strings; an item without a rank goes last. */
+export function compareRank(a: OutlineNode, b: OutlineNode): number {
+    if (a.rank !== b.rank) {
+        if (a.rank === undefined) {
+            return 1;
+        }
+
+        if (b.rank === undefined) {
+            return -1;
+        }
+
+        return a.rank < b.rank ? -1 : 1;
+    }
+
+    return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0;
+}
+
+/** The items above a node, nearest first, up to the root (not included). */
+function ancestorsOf(
+    node: OutlineNode,
+    byRef: ReadonlyMap<string, OutlineNode>,
+    root: string | undefined
+): OutlineNode[] {
+    const chain: OutlineNode[] = [];
+    let above = node.above;
+
+    // The guard stops a cycle in a malformed result; a real path is never longer than the outline.
+    while (above !== null && above !== root && chain.length < byRef.size) {
+        const parent = byRef.get(above);
+
+        if (parent === undefined) {
+            break;
+        }
+
+        chain.push(parent);
+        above = parent.above;
+    }
+
+    return chain;
+}
+
+/**
+ * The board of an outline: every matching item once (an item that is also a member of a handoff appears twice in
+ * the outline), in its column, in rank order, with its path and its swimlane.
+ */
+export function buildBoard(outline: OutlineResult, options: BoardOptions): BoardModel {
+    const byRef = new Map<string, OutlineNode>();
+    const position = new Map<string, number>();
+
+    outline.nodes.forEach((node, index) => {
+        if (!byRef.has(node.ref)) {
+            byRef.set(node.ref, node);
+            position.set(node.ref, index);
+        }
+    });
+
+    const cards: BoardCard[] = [];
+    const seen = new Set<string>();
+
+    for (const node of outline.nodes) {
+        if (!node.match || node.ref === options.root || seen.has(node.ref)) {
+            continue;
+        }
+
+        seen.add(node.ref);
+        const chain = ancestorsOf(node, byRef, options.root);
+        const top = chain.at(-1);
+        const band = top !== undefined ? top.ref : node.children > 0 ? node.ref : NO_VALUE;
+        cards.push({ node, path: chain.map((parent) => parent.title).reverse(), band });
+    }
+
+    const present = new Set(cards.map((card) => columnOf(card.node, options.group)));
+    const columns = columnIds(options.group, present).map((id) => ({
+        id,
+        cards: cards
+            .filter((card) => columnOf(card.node, options.group) === id)
+            .sort((a, b) => compareRank(a.node, b.node)),
+    }));
+
+    return { columns, bands: options.lanes === "parent" ? bandsOf(cards, byRef, position) : null, count: cards.length };
+}
+
+/** The swimlanes in the order of their parents in the tree; the band of the items under nothing is last. */
+function bandsOf(
+    cards: readonly BoardCard[],
+    byRef: ReadonlyMap<string, OutlineNode>,
+    position: ReadonlyMap<string, number>
+): BoardBand[] {
+    const ids = [...new Set(cards.map((card) => card.band))];
+    const at = (id: string): number => (id === NO_VALUE ? Number.POSITIVE_INFINITY : (position.get(id) ?? 0));
+    return ids.sort((a, b) => at(a) - at(b)).map((id) => (id === NO_VALUE ? { id } : { id, node: byRef.get(id) }));
+}
+
+/** The verb of the store that makes this state into that one, by the target column; the store decides the rest. */
+const VERB_INTO: Partial<Record<string, StateVerb>> = {
+    active: "claim",
+    done: "finish",
+    dropped: "drop",
+    reopened: "reopen",
+};
+
+/**
+ * The verb for a drop from one state column into another. Into "open" it is release for an active item and accept
+ * for every other (the store refuses what accept cannot change). Null: no verb leads into that state.
+ */
+export function stateVerbFor(from: string, to: string): StateVerb | null {
+    if (to === "open") {
+        return from === "active" ? "release" : "accept";
+    }
+
+    return VERB_INTO[to] ?? null;
+}
+
+/** The verbs that need words before they run: the proof of a finish, the reason of a drop or a reopen. */
+export type TextVerb = Extract<StateVerb, "finish" | "drop" | "reopen">;
+
+export function asksText(verb: StateVerb): verb is TextVerb {
+    return verb === "finish" || verb === "drop" || verb === "reopen";
+}
+
+/**
+ * The store's place for a card dropped between two neighbours of a column: after the one above it, before the one
+ * below it.
+ */
+export function storeSlot(
+    above: OutlineNode | undefined,
+    below: OutlineNode | undefined
+): { after?: string; before?: string } {
+    return {
+        ...(above !== undefined ? { after: above.ref } : {}),
+        ...(below !== undefined ? { before: below.ref } : {}),
+    };
+}
+
+/** The rank the store will give between two neighbours, or undefined when a neighbour has none to compare. */
+export function rankForSlot(above: OutlineNode | undefined, below: OutlineNode | undefined): string | undefined {
+    if ((above !== undefined && above.rank === undefined) || (below !== undefined && below.rank === undefined)) {
+        return undefined;
+    }
+
+    if (above?.rank !== undefined && below?.rank !== undefined && above.rank >= below.rank) {
+        return undefined;
+    }
+
+    return rankBetween(above?.rank, below?.rank);
+}
+
+/** The outline with one item at a new rank, so a column shows the new order before the reply. */
+export function withRank(outline: OutlineResult, ref: string, rank: string): OutlineResult {
+    return { ...outline, nodes: outline.nodes.map((node) => (node.ref === ref ? { ...node, rank } : node)) };
+}
+
+/**
+ * A write the store took without changing anything: a dry run that would be a no-op, or a reply whose receipt
+ * lists no change. The board treats it as a refusal.
+ */
+export function changedNothing(reply: { data: unknown; receipt?: { changes: readonly number[] } }): boolean {
+    const data = reply.data;
+
+    if (typeof data === "object" && data !== null && "noop" in data && data.noop === true) {
+        return true;
+    }
+
+    return reply.receipt !== undefined && reply.receipt.changes.length === 0;
+}
+
+/** Done and dropped below an item, out of everything below it; null when nothing hangs below it. */
+export function progressOf(node: OutlineNode): { closed: number; total: number } | null {
+    return node.rollup.total > 0 ? { closed: node.rollup.total - node.rollup.open, total: node.rollup.total } : null;
+}
+
+/** A due day that has gone by while the item is still open. `today` is YYYY-MM-DD. */
+export function isLate(node: OutlineNode, today: string): boolean {
+    return node.due !== undefined && node.due < today && isOpenState(node.state);
+}

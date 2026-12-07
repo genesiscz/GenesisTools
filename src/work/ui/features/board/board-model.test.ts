@@ -1,0 +1,201 @@
+import { describe, expect, test } from "bun:test";
+import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
+import {
+    boardGroupOf,
+    buildBoard,
+    changedNothing,
+    columnIds,
+    isLate,
+    NO_VALUE,
+    progressOf,
+    rankForSlot,
+    stateVerbFor,
+    storeSlot,
+    withRank,
+} from "./board-model";
+
+function node(ref: string, extra: Partial<OutlineNode> = {}): OutlineNode {
+    return {
+        ref,
+        state: "open",
+        type: "task",
+        title: `Title ${ref}`,
+        project: "demo",
+        key: ref,
+        above: null,
+        via: "root",
+        depth: 0,
+        children: 0,
+        rollup: { total: 0, open: 0, states: {} },
+        match: true,
+        tags: [],
+        updatedTs: "2026-12-07T10:00:00.000Z",
+        ...extra,
+    };
+}
+
+function outline(nodes: OutlineNode[]): OutlineResult {
+    return { project: "demo", nodes, truncated: false };
+}
+
+// An epic with a feature and two tasks under the feature, a loose task, and the second task again as a member of a
+// handoff, as the store's outline lists it.
+const epic = node("w_epic", { type: "epic", children: 2 });
+const feature = node("w_feat", {
+    type: "feature",
+    above: "w_epic",
+    via: "parent",
+    depth: 1,
+    key: "w_epic>w_feat",
+    children: 2,
+    rank: "b",
+});
+const first = node("w_one", { above: "w_feat", via: "parent", depth: 2, rank: "c", state: "active", worker: "alice" });
+const second = node("w_two", { above: "w_feat", via: "parent", depth: 2, rank: "a" });
+const loose = node("w_loose", { above: "w_epic", via: "parent", depth: 1, rank: "d", severity: "high" });
+const handoff = node("w_hand", { type: "handoff", above: "w_epic", via: "parent", depth: 1, children: 1, rank: "e" });
+const member = node("w_two", { above: "w_hand", via: "member", depth: 2, rank: "a" });
+const sample = outline([epic, feature, first, second, loose, handoff, member]);
+
+describe("buildBoard", () => {
+    test("puts every matching item once in its state column, in rank order, without the root", () => {
+        const board = buildBoard(sample, { group: "state", lanes: "none", root: "w_epic" });
+        expect(board.columns.map((column) => column.id)).toEqual([
+            "spotted",
+            "open",
+            "active",
+            "done",
+            "dropped",
+            "reopened",
+        ]);
+        expect(board.columns[1].cards.map((card) => card.node.ref)).toEqual(["w_two", "w_feat", "w_loose", "w_hand"]);
+        expect(board.columns[2].cards.map((card) => card.node.ref)).toEqual(["w_one"]);
+        expect(board.count).toBe(5);
+        expect(board.bands).toBeNull();
+    });
+
+    test("gives each card the titles above it, without the root", () => {
+        const board = buildBoard(sample, { group: "state", lanes: "none", root: "w_epic" });
+        const active = board.columns[2].cards[0];
+        expect(active.path).toEqual(["Title w_feat"]);
+        const all = buildBoard(sample, { group: "state", lanes: "none" });
+        expect(all.columns[2].cards[0].path).toEqual(["Title w_epic", "Title w_feat"]);
+    });
+
+    test("bands by top-level parent; an item under nothing goes to the last band", () => {
+        const board = buildBoard(sample, { group: "state", lanes: "parent", root: "w_epic" });
+        expect(board.bands?.map((band) => band.id)).toEqual(["w_feat", "w_hand", NO_VALUE]);
+        const bandOf = Object.fromEntries(
+            board.columns.flatMap((column) => column.cards).map((card) => [card.node.ref, card.band])
+        );
+        expect(bandOf).toEqual({
+            w_feat: "w_feat",
+            w_one: "w_feat",
+            w_two: "w_feat",
+            w_loose: NO_VALUE,
+            w_hand: "w_hand",
+        });
+    });
+
+    test("leaves out a node that is only on the path to a match", () => {
+        const board = buildBoard(
+            outline([
+                { ...epic, match: false },
+                { ...loose, above: "w_epic" },
+            ]),
+            { group: "state", lanes: "none" }
+        );
+        expect(board.count).toBe(1);
+        expect(board.columns[1].cards[0].path).toEqual(["Title w_epic"]);
+    });
+
+    test("groups by severity with the column of no severity last", () => {
+        const board = buildBoard(sample, { group: "severity", lanes: "none", root: "w_epic" });
+        expect(board.columns.map((column) => column.id)).toEqual(["critical", "high", "medium", "low", NO_VALUE]);
+        expect(board.columns[1].cards.map((card) => card.node.ref)).toEqual(["w_loose"]);
+    });
+
+    test("groups by type with only the types present", () => {
+        const board = buildBoard(sample, { group: "type", lanes: "none", root: "w_epic" });
+        expect(board.columns.map((column) => column.id)).toEqual(["handoff", "feature", "task"]);
+    });
+});
+
+describe("columnIds", () => {
+    test("a state the lists do not know gets its own column after the known ones", () => {
+        expect(columnIds("state", new Set(["open", "waiting"]))).toEqual([
+            "spotted",
+            "open",
+            "active",
+            "done",
+            "dropped",
+            "reopened",
+            "waiting",
+        ]);
+    });
+
+    test("workers sort by name and nobody comes last", () => {
+        expect(columnIds("worker", new Set(["bob", NO_VALUE, "alice"]))).toEqual(["alice", "bob", NO_VALUE]);
+    });
+});
+
+describe("stateVerbFor", () => {
+    test("names the store's verb by the target column", () => {
+        expect(stateVerbFor("spotted", "open")).toBe("accept");
+        expect(stateVerbFor("open", "active")).toBe("claim");
+        expect(stateVerbFor("active", "open")).toBe("release");
+        expect(stateVerbFor("open", "done")).toBe("finish");
+        expect(stateVerbFor("active", "dropped")).toBe("drop");
+        expect(stateVerbFor("done", "reopened")).toBe("reopen");
+        expect(stateVerbFor("reopened", "open")).toBe("accept");
+        expect(stateVerbFor("open", "spotted")).toBeNull();
+    });
+
+    test("reads the group of the URL, with the state board for the list's parent heads", () => {
+        expect(boardGroupOf(undefined)).toBe("state");
+        expect(boardGroupOf("parent")).toBe("state");
+        expect(boardGroupOf("worker")).toBe("worker");
+    });
+});
+
+describe("the place of a drop", () => {
+    test("is after the card above and before the card below", () => {
+        expect(storeSlot(first, second)).toEqual({ after: "w_one", before: "w_two" });
+        expect(storeSlot(undefined, second)).toEqual({ before: "w_two" });
+    });
+
+    test("ranks between the neighbours, and shows it in the outline", () => {
+        const rank = rankForSlot(node("x", { rank: "00000100" }), node("y", { rank: "00000200" }));
+        expect(rank).toBeDefined();
+        expect(rank !== undefined && rank > "00000100" && rank < "00000200").toBe(true);
+        expect(rankForSlot(node("x", { rank: "b" }), node("y", { rank: "a" }))).toBeUndefined();
+        expect(rankForSlot(node("x"), undefined)).toBeUndefined();
+        const moved = withRank(sample, "w_two", "zz");
+        expect(moved.nodes.filter((each) => each.ref === "w_two").map((each) => each.rank)).toEqual(["zz", "zz"]);
+    });
+});
+
+describe("changedNothing", () => {
+    test("reads the no-op of a dry run and the empty receipt of a write", () => {
+        expect(changedNothing({ data: { items: [], changes: [], noop: true } })).toBe(true);
+        expect(changedNothing({ data: { items: [], changes: [] }, receipt: { changes: [] } })).toBe(true);
+        expect(changedNothing({ data: { items: [], changes: [4] }, receipt: { changes: [4] } })).toBe(false);
+        expect(changedNothing({ data: { items: [], changes: [{ seq: -1 }], noop: false } })).toBe(false);
+    });
+});
+
+describe("card facts", () => {
+    test("progress counts what is closed below an item", () => {
+        expect(progressOf(node("x", { rollup: { total: 3, open: 2, states: { open: 2, done: 1 } } }))).toEqual({
+            closed: 1,
+            total: 3,
+        });
+        expect(progressOf(node("x"))).toBeNull();
+    });
+
+    test("a due day gone by is late only while the item is open", () => {
+        expect(isLate(node("x", { due: "2026-12-01" }), "2026-12-07")).toBe(true);
+        expect(isLate(node("x", { due: "2026-12-01", state: "done" }), "2026-12-07")).toBe(false);
+        expect(isLate(node("x", { due: "2026-12-09" }), "2026-12-07")).toBe(false);
+    });
+});
