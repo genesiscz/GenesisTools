@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 @import '@ui/theme/styles.css';
+@import '@ui/vitrinka/tokens.css';
+@import '@ui/vitrinka/app-rules.css';
 @source "../../utils/ui";
 
 @custom-variant dark (&:is(.dark *));
@@ -15,11 +17,19 @@
     --work-hairline: color-mix(in oklch, var(--border) 70%, transparent);
     --work-wash: color-mix(in oklch, var(--foreground) 4%, transparent);
     --work-wash-strong: color-mix(in oklch, var(--foreground) 8%, transparent);
-    --work-tone-info: var(--accent);
+    /* The theme's chart slots: cyan, green and amber in the native and the cyberpunk theme. */
+    --work-tone-info: var(--chart-2);
     --work-tone-progress: var(--primary);
-    --work-tone-success: var(--chart-2);
-    --work-tone-warn: var(--chart-4);
+    --work-tone-success: var(--chart-3);
+    --work-tone-warn: color-mix(in oklch, var(--chart-1) 55%, var(--destructive));
     --work-tone-danger: var(--destructive);
+}
+
+/* Gold-bento orders its chart slots another way and keeps `--accent` for a hover surface, so it names its hues. */
+.gold-bento {
+    --work-tone-info: var(--teal);
+    --work-tone-success: var(--sage);
+    --work-tone-warn: var(--apricot);
 }
 
 [data-density="comfortable"] {
