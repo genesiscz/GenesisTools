@@ -18,7 +18,7 @@ final class HubWorkModel: ObservableObject {
 
     init(source: WorkSource? = nil, defaults: UserDefaults = HubDefaults.store) {
         self.defaults = defaults
-        screen = WorkScreenModel(source: source ?? LiveWorkSource())
+        screen = WorkScreenModel(source: source ?? LiveWorkSource(), outlinePreferences: HubDefaults.workOutline)
         // No reload while nobody can see the hub (Hub/HubVisibility.swift); one when it shows again.
         screen.setVisible(HubVisibility.shared.visible)
         HubVisibility.shared.onChange(self) { model, visible in model.screen.setVisible(visible) }
@@ -366,6 +366,7 @@ struct WorkMain: View {
                                       selection: screen.selection, pending: screen.pending,
                                       indexLoading: screen.indexLoading, indexFailure: screen.indexFailure,
                                       foldedSections: $foldedSections, drafts: drafts,
+                                      outlinePreferences: screen.outlinePreferences,
                                       select: { workFocus = true; screen.select($0) }, toggleExpansion: { ref, _ in screen.toggleContainer(ref) },
                                       showMore: screen.showMore, clearFilters: {
                                           findClearRequest += 1
@@ -509,7 +510,7 @@ struct WorkHeader: View {
         guard screen.itemRef == nil, let snapshot = screen.snapshot else { return nil }
         let awaiting = snapshot.awaitingConfirm.count
         let confirm: [(text: String, section: String, count: Int, symbol: String)] = awaiting == 0 ? []
-            : [(Plural.count(awaiting, "item to confirm"), WorkItemsView.awaitingTitle, awaiting, "checkmark.seal")]
+            : [("\(Plural.count(awaiting, "item")) to confirm", WorkItemsView.awaitingTitle, awaiting, "checkmark.seal")]
         return confirm + [(Plural.count(snapshot.containers.count, "container"), WorkItemsView.containersTitle, snapshot.containers.count, "tray.full"),
                 (Plural.count(snapshot.spotted.count, "spotted item"), WorkItemsView.spottedTitle, snapshot.spotted.count, "eye"),
                 (Plural.count(snapshot.reopened.count, "reopened item"), WorkItemsView.reopenedTitle, snapshot.reopened.count, "arrow.uturn.backward")]
@@ -543,4 +544,10 @@ struct HubWorkContent: View {
                 if let main, !Task.isCancelled { resolvedCheckout = (origin, main) }
             }
     }
+}
+
+extension HubDefaults {
+    /// The plan-tree options of the Work screen in this face's store: a scripted face (snapshot, bench) reads the live
+    /// values from its scratch copy and never rewrites them.
+    @MainActor static let workOutline = isolated ? WorkOutlinePreferences(store: store) : WorkOutlinePreferences.shared
 }
