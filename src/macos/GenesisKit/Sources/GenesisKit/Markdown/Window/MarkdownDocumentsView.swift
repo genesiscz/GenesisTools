@@ -820,6 +820,8 @@ private struct MarkdownDocumentTab: View, Equatable {
             width: width, chip: false, side: $dropSide, perform: drop))
         .markdownTabDropLine(dropSide)
         .markdownHoverPreview(active ? nil : doc.url, model: model)
+        // The pointer that rests on a tab usually clicks it: its page is drawn ahead (`MarkdownPrewarm`).
+        .onHover { inside in model.tabHovered(doc, inside) }
         .frameProbe("md.tab." + doc.id)
     }
 

@@ -10,6 +10,8 @@
 //  its render (380 ms for a 1.1 MB note); onto a kept page it waits 13 to 40 ms. Without this, only a tab the reader
 //  left a moment ago is kept, and the tab ⌘W lands on is usually not one of those.
 //
+//  A tab the pointer rests on is drawn the same way (`tabHovered`): the click that follows finds its page.
+//
 //  The hidden page shows the note's text with this window's theme and width and has no verbs: its links, its scroll
 //  and its section reach nobody. The real pane gives it its own when it takes the page.
 //
@@ -25,6 +27,9 @@ final class MarkdownPrewarm: ObservableObject {
     /// How long after a switch the next tab is drawn: after the switch's own work, before a reader who reads the
     /// tab's first lines closes it. With 0.6 s, a close 0.6 s after the last one still met a tab that was not drawn.
     static let delay: TimeInterval = 0.3
+
+    /// How long the pointer rests on a tab before its note is drawn: longer than a pass over the tab bar.
+    static let hoverDelay: TimeInterval = 0.12
 
     /// Asks again after every switch and close: `pick` names the note to draw (nil: none), a moment from now.
     func schedule(after delay: TimeInterval = MarkdownPrewarm.delay, _ pick: @escaping @MainActor () -> MarkdownDocument?) {
@@ -52,19 +57,36 @@ final class MarkdownPrewarm: ObservableObject {
 }
 
 extension MarkdownDocumentsModel {
-    /// The note a close of the selected tab would show, when drawing it ahead is worth it: the web renderer with a
-    /// page on screen, a text file of a sane size, and no page kept for it yet.
+    /// The note a close of the selected tab would show, when drawing it ahead is worth it.
     func prewarmTarget() -> MarkdownDocument? {
+        guard let selectedId, let position = docs.firstIndex(where: { $0.id == selectedId }), docs.count > 1 else { return nil }
+        // `forceClose` shows the tab that moves into the closed one's place, or the one before the last.
+        return prewarmable(position + 1 < docs.count ? docs[position + 1] : docs[position - 1])
+    }
+
+    /// `doc` when drawing it ahead is worth it: the setting is on, the web renderer has a page on screen, the tab is
+    /// open and not the one showing, a text file of a sane size, and no page is kept for it yet.
+    func prewarmable(_ doc: MarkdownDocument) -> MarkdownDocument? {
         guard configuration.prewarmNextTab, configuration.keptPages > 0, MarkdownWebKept.enabled,
               renderer == .web, mode == .preview || mode == .split,
-              let selectedId, let position = docs.firstIndex(where: { $0.id == selectedId }), docs.count > 1
+              doc.id != selectedId, docs.contains(where: { $0.id == doc.id }),
+              !doc.missing, !doc.binary, doc.byteSize <= 4_000_000
         else { return nil }
-        // `forceClose` shows the tab that moves into the closed one's place, or the one before the last.
-        let target = position + 1 < docs.count ? docs[position + 1] : docs[position - 1]
-        guard !target.missing, !target.binary, target.byteSize <= 4_000_000 else { return nil }
-        let native = DocumentPreview.presentation(for: target.url) == .markdown
-        guard !MarkdownWebKept.shared.has(keptPageKey(for: target, native: native)) else { return nil }
-        return target
+        let native = DocumentPreview.presentation(for: doc.url) == .markdown
+        guard !MarkdownWebKept.shared.has(keptPageKey(for: doc, native: native)) else { return nil }
+        return doc
+    }
+
+    /// The pointer came to rest on a tab, or left it. A tab it rests on is usually clicked next, and a click on a
+    /// tab that was never drawn waited for its render (75 ms for a 23 KB note, 300 ms for 1.1 MB, 2026-12-07). When
+    /// the pointer leaves, the tab that ⌘W shows next has its turn again.
+    func tabHovered(_ doc: MarkdownDocument, _ inside: Bool) {
+        if inside {
+            guard doc.id != selectedId else { return }
+            prewarm.schedule(after: MarkdownPrewarm.hoverDelay) { [weak self, weak doc] in doc.flatMap { self?.prewarmable($0) } }
+        } else {
+            prewarm.schedule { [weak self] in self?.prewarmTarget() }
+        }
     }
 }
 

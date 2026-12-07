@@ -121,6 +121,21 @@ final class MarkdownKeptPageTests: XCTestCase {
         XCTAssertTrue(pageText(model).contains("the text of Beta"))
     }
 
+    func testATabThePointerRestsOnIsDrawnAhead() throws {
+        // The window opens on Gamma, and a close of Gamma would show Beta: nothing but the pointer asks for Alpha.
+        let model = try host(["Alpha", "Beta", "Gamma"])
+        let alpha = try doc("Alpha", in: model)
+        let key = model.keptPageKey(for: alpha, native: true)
+        settle(MarkdownPrewarm.delay + 1)
+        XCTAssertFalse(MarkdownWebKept.shared.has(key))
+        model.tabHovered(alpha, true)
+        wait("the tab under the pointer is drawn and kept") { MarkdownWebKept.shared.has(key) }
+        let kept = count("md.webView.kept")
+        show { model.select(alpha.id) }
+        XCTAssertEqual(count("md.webView.kept"), kept + 1, "the click showed the page drawn ahead")
+        XCTAssertTrue(pageText(model).contains("the text of Alpha"))
+    }
+
     func testAClosedTabsPageIsNotKept() throws {
         let model = try host(["Alpha", "Beta"]) { $0.configuration.prewarmNextTab = false }
         let alpha = try doc("Alpha", in: model)
