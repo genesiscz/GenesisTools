@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { markedChatIdFromLocalData, TelegramHistoryStore } from "../TelegramHistoryStore";
+import { legacyPeerEvidence, markedChatIdFromLocalData, TelegramHistoryStore } from "../TelegramHistoryStore";
 
 function tmpDbPath() {
     return join(tmpdir(), `telegram-test-${Date.now()}-${Math.random().toString(36).slice(2)}.db`);
@@ -159,6 +159,42 @@ describe("TelegramHistoryStore migrations", () => {
         expect(columns).toContain("peer_key");
         expect(columns).toContain("peer_type");
         expect((db.query("SELECT COUNT(*) AS n FROM peers").get() as { n: number }).n).toBe(0);
+    });
+
+    it("keeps what V3 peer rows prove for V5 before V4 replaces the table", () => {
+        store.open(dbPath);
+        const current = (store as unknown as { db: Database }).db;
+        current.run("DROP TABLE peers");
+        current.run(`CREATE TABLE peers (
+            peer_id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            username TEXT,
+            access_hash TEXT,
+            updated_at_unix INTEGER NOT NULL
+        )`);
+        current.run("INSERT INTO peers VALUES ('7001', 'channel', 'Invented News', NULL, '5', 0)");
+        current.run("INSERT INTO peers VALUES ('7002', 'group', 'Invented supergroup', NULL, '6', 0)");
+        current.run("INSERT INTO peers VALUES ('7003', 'group', 'Invented group', NULL, NULL, 0)");
+        current.run("INSERT INTO peers VALUES ('7004', 'user', 'Invented Ada', NULL, '7', 0)");
+        current.run(
+            "INSERT INTO messages (chat_id, id, sender_id, text, is_outgoing, date_unix, date_iso) VALUES ('7001', 1, NULL, 'invented', 0, 1767225601, '2026-01-01T00:00:01.000Z')"
+        );
+
+        expect([...legacyPeerEvidence(current)].map(([id, types]) => [id, [...types]])).toEqual([
+            ["7001", ["channel"]],
+            ["7002", ["channel"]],
+            ["7004", ["user"]],
+        ]);
+
+        current.run("PRAGMA user_version = 3");
+        store.close();
+        store = new TelegramHistoryStore();
+        store.open(dbPath);
+        const db = (store as unknown as { db: Database }).db;
+
+        // No chats row: without the V3 channel row this chat would keep its bare id as a user's.
+        expect(db.query("SELECT DISTINCT chat_id FROM messages").all()).toEqual([{ chat_id: "-1007001" }]);
     });
 
     describe("V5: chats move to their marked id", () => {
