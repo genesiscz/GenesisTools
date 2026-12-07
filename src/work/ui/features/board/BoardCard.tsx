@@ -42,7 +42,7 @@ function facesOf({ card, fields, group, today }: BoardCardFaceProps) {
         facts.push({ lead: <SeverityIcon className={toneClass(severity.tone)} />, children: severity.label });
     }
 
-    if (progress !== null) {
+    if (shows("progress") && progress !== null) {
         facts.push({ lead: <ListChecks />, children: `${progress.closed}/${progress.total}`, mono: true });
     }
 
@@ -56,12 +56,13 @@ function facesOf({ card, fields, group, today }: BoardCardFaceProps) {
     }
 
     const tags = shows("tags") ? node.tags : [];
+    const path = shows("parent") ? card.path : [];
     const quiet =
-        card.path.length > 0 || tags.length > 0 ? (
+        path.length > 0 || tags.length > 0 ? (
             <>
-                {card.path.length > 0 ? (
-                    <span className="max-w-full overflow-hidden text-ellipsis" title={card.path.join(" / ")}>
-                        {card.path.join(" / ")}
+                {path.length > 0 ? (
+                    <span className="max-w-full overflow-hidden text-ellipsis" title={path.join(" / ")}>
+                        {path.join(" / ")}
                     </span>
                 ) : null}
                 {tags.map((tag) => (
