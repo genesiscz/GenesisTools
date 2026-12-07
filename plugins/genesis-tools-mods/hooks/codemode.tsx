@@ -1071,14 +1071,17 @@ export async function drawScriptRow(
     const head = (open: boolean) => (
         <Box key={`${facts.id}:${plan.segment}:head`} flexDirection="row">
             <Text color={plan.part.failed > 0 ? "red" : "green"}>{"⏺ "}</Text>
-            <Text bold>{"script "}</Text>
-            <Button
-                key={`${facts.id}:${showCode ? "hide-code" : "code"}`}
-                dimColor
-                onPress={() => void setCodeOpen($, facts.id, !showCode)}
-            >
-                {showCode ? "hide code " : "code "}
-            </Button>
+            <Text bold>{"script"}</Text>
+            <Box marginLeft={1}>
+                <Button
+                    key={`${facts.id}:${showCode ? "hide-code" : "code"}`}
+                    dimColor
+                    onPress={() => void setCodeOpen($, facts.id, !showCode)}
+                >
+                    {showCode ? "hide code" : "code"}
+                </Button>
+            </Box>
+            <Text> </Text>
             <Text>{`${name + summaryText(plan.part, code.repeatAt, showPath)} `}</Text>
             <Button
                 key={`${facts.id}:${open ? "hide" : "show"}`}
@@ -1224,7 +1227,7 @@ export async function setCodeOpen($: EngineInterface, id: string, isOpen: boolea
 
 /** A script's code as dim lines, cut at CODE_LINES; a note when the mods reloaded since it was sent. */
 function codeLines(ui: ElementTable, id: string, code: string | undefined): RenderElement {
-    const { Box, Text } = ui;
+    const { Box, Code, Text } = ui;
 
     if (!code) {
         return (
@@ -1239,11 +1242,7 @@ function codeLines(ui: ElementTable, id: string, code: string | undefined): Rend
 
     return (
         <Box key={`${id}:code`} flexDirection="column" paddingLeft={2}>
-            {shown.map((line, index) => (
-                <Text key={`${id}:code:${index}`} dimColor>
-                    {line || " "}
-                </Text>
-            ))}
+            <Code key={`${id}:code:source`} source={shown.join("\n")} language="javascript" startLine={1} />
             {lines.length > shown.length ? (
                 <Text key={`${id}:code:more`} dimColor>{`… ${lines.length - shown.length} more lines`}</Text>
             ) : null}
