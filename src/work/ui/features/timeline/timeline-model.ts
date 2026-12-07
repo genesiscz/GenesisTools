@@ -1,0 +1,365 @@
+/**
+ * The arithmetic of the timeline: days as whole numbers, the rows of an outline with their bar, marker and the quiet
+ * range of a parent, the span of days the chart shows, the marks of its time scale, and where a dragged bar lands.
+ * Every function is pure, so the layout and the drag are tested without a browser.
+ */
+import type { OutlineNode } from "@genesiscz/utils/work/tree";
+
+export const DAY_MS = 86_400_000;
+
+export const TIMELINE_ZOOMS = ["day", "week", "month"] as const;
+export type TimelineZoom = (typeof TIMELINE_ZOOMS)[number];
+
+/** Pixels per day at each zoom, the values of Arc's gantt. */
+export const ZOOM_SCALE: Record<TimelineZoom, number> = { day: 34, week: 15, month: 5 };
+
+const DATE_SHAPE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** A YYYY-MM-DD string as a day number (whole days since 1970-01-01, UTC). Undefined for anything that is not a day. */
+export function dayOf(iso: string | undefined): number | undefined {
+    const match = iso === undefined ? null : DATE_SHAPE.exec(iso);
+
+    if (match === null) {
+        return undefined;
+    }
+
+    const time = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+
+    // Date.UTC rolls 2026-02-31 over into March; such a string names no day.
+    if (new Date(time).getUTCDate() !== Number(match[3])) {
+        return undefined;
+    }
+
+    return Math.round(time / DAY_MS);
+}
+
+export function isoOf(day: number): string {
+    return new Date(day * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Today in the browser's own time zone, as a day number. */
+export function localToday(now: Date = new Date()): number {
+    return Math.round(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / DAY_MS);
+}
+
+function weekday(day: number): number {
+    return new Date(day * DAY_MS).getUTCDay();
+}
+
+function mondayOnOrBefore(day: number): number {
+    return day - ((weekday(day) + 6) % 7);
+}
+
+/** What a row draws in the chart: a bar from its start to its due day, a marker on its due day, or nothing. */
+export type TimelineMark =
+    | { kind: "bar"; start: number; end: number }
+    | { kind: "marker"; day: number }
+    | { kind: "none" };
+
+export interface DayRange {
+    /** First day, inclusive. */
+    start: number;
+    /** Last day, inclusive. */
+    end: number;
+}
+
+export interface TimelineRow {
+    node: OutlineNode;
+    /** Depth below the shallowest node, so the indentation starts at zero. */
+    indent: number;
+    mark: TimelineMark;
+    /** The days that the dated items below it cover, when there is one. */
+    span?: DayRange;
+    /** Share of the items below that are done, or 1 for a done item with nothing below. */
+    done: number;
+    /** Nodes hang below it in this outline. */
+    parent: boolean;
+    collapsed: boolean;
+}
+
+/** A bar needs a start and a due day; a due day alone is a marker. A start after the due day still spans both days. */
+export function markOf(node: Pick<OutlineNode, "start" | "due">): TimelineMark {
+    const due = dayOf(node.due);
+
+    if (due === undefined) {
+        return { kind: "none" };
+    }
+
+    const start = dayOf(node.start);
+
+    if (start === undefined) {
+        return { kind: "marker", day: due };
+    }
+
+    return { kind: "bar", start: Math.min(start, due), end: Math.max(start, due) };
+}
+
+function rangeOf(mark: TimelineMark): DayRange | undefined {
+    if (mark.kind === "bar") {
+        return { start: mark.start, end: mark.end };
+    }
+
+    if (mark.kind === "marker") {
+        return { start: mark.day, end: mark.day };
+    }
+
+    return undefined;
+}
+
+function doneShare(node: OutlineNode): number {
+    const { total, states } = node.rollup;
+    const counted = total - (states.dropped ?? 0);
+
+    if (counted <= 0) {
+        return node.state === "done" ? 1 : 0;
+    }
+
+    return (states.done ?? 0) / counted;
+}
+
+/**
+ * The rows of a pre-order outline. A parent's span covers every dated node below it, folded or not; the nodes below
+ * a folded key are left out.
+ */
+export function buildRows(nodes: readonly OutlineNode[], collapsed: ReadonlySet<string>): TimelineRow[] {
+    const base = nodes.length === 0 ? 0 : Math.min(...nodes.map((node) => node.depth));
+    const marks = nodes.map((node) => markOf(node));
+    const spans: (DayRange | undefined)[] = nodes.map(() => undefined);
+    const open: number[] = [];
+
+    for (let index = 0; index < nodes.length; index++) {
+        while (open.length > 0 && nodes[open[open.length - 1]].depth >= nodes[index].depth) {
+            open.pop();
+        }
+
+        const range = rangeOf(marks[index]);
+
+        if (range !== undefined) {
+            for (const above of open) {
+                const span = spans[above];
+                spans[above] =
+                    span === undefined
+                        ? { ...range }
+                        : { start: Math.min(span.start, range.start), end: Math.max(span.end, range.end) };
+            }
+        }
+
+        open.push(index);
+    }
+
+    const rows: TimelineRow[] = [];
+    let foldedAt: number | undefined;
+
+    for (let index = 0; index < nodes.length; index++) {
+        const node = nodes[index];
+
+        if (foldedAt !== undefined && node.depth > foldedAt) {
+            continue;
+        }
+
+        foldedAt = undefined;
+        const parent = index + 1 < nodes.length && nodes[index + 1].depth > node.depth;
+        const folded = parent && collapsed.has(node.key);
+
+        if (folded) {
+            foldedAt = node.depth;
+        }
+
+        const span = spans[index];
+        rows.push({
+            node,
+            indent: node.depth - base,
+            mark: marks[index],
+            ...(span !== undefined ? { span } : {}),
+            done: doneShare(node),
+            parent,
+            collapsed: folded,
+        });
+    }
+
+    return rows;
+}
+
+export interface TimelineRange {
+    /** The day at the left edge, a Monday. */
+    origin: number;
+    /** How many days the chart is wide. */
+    days: number;
+}
+
+const LEAD_DAYS = 14;
+const TRAIL_DAYS = 35;
+const MIN_DAYS = 84;
+
+/**
+ * The days the chart shows: every mark and today, two weeks before, five weeks after, and twelve weeks at least. It
+ * takes the marks of every node, folded or not, so folding a parent does not move the scale.
+ */
+export function timelineRange(marks: readonly TimelineMark[], today: number): TimelineRange {
+    let first = today;
+    let last = today;
+
+    for (const mark of marks) {
+        const range = rangeOf(mark);
+
+        if (range !== undefined) {
+            first = Math.min(first, range.start);
+            last = Math.max(last, range.end);
+        }
+    }
+
+    const origin = mondayOnOrBefore(first - LEAD_DAYS);
+    return { origin, days: Math.max(MIN_DAYS, last + TRAIL_DAYS - origin + 1) };
+}
+
+const monthLong = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
+const monthShort = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
+const dayShort = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** "Dec 8": the short label of a day. */
+export function dayLabel(day: number): string {
+    return dayShort.format(day * DAY_MS);
+}
+
+export interface ScaleMarks {
+    /** The upper tier: months, or quarters when zoomed out. */
+    coarse: { day: number; text: string }[];
+    /** The lower tier: days, Mondays or months. */
+    fine: { day: number; text: string; soft: boolean }[];
+    lines: { day: number; strong: boolean }[];
+    /** The Saturdays; each shades two days. */
+    weekends: number[];
+}
+
+/** The two tiers of the time scale and the grid lines under it, as Arc's gantt draws them for each zoom. Offsets count from the origin. */
+export function scaleMarks(origin: number, days: number, zoom: TimelineZoom): ScaleMarks {
+    const calendar = Array.from({ length: days }, (_, offset) => {
+        const date = new Date((origin + offset) * DAY_MS);
+        return {
+            offset,
+            date: date.getUTCDate(),
+            weekday: date.getUTCDay(),
+            month: date.getUTCMonth(),
+            year: date.getUTCFullYear(),
+            time: date.getTime(),
+        };
+    });
+    const monthStarts = calendar.filter((entry) => entry.date === 1 || entry.offset === 0);
+    const top =
+        zoom === "month"
+            ? monthStarts
+                  .filter((entry) => entry.offset === 0 || entry.month % 3 === 0)
+                  .map((entry) => ({ day: entry.offset, text: `Q${Math.floor(entry.month / 3) + 1} ${entry.year}` }))
+            : monthStarts.map((entry) => ({
+                  day: entry.offset,
+                  text: `${monthLong.format(entry.time)}${entry.month === 0 || entry.offset === 0 ? ` ${entry.year}` : ""}`,
+              }));
+    // A label that would run into the next one gives way, such as a partial month at the left edge.
+    const room = 84 / ZOOM_SCALE[zoom];
+    const coarse = top.filter((entry, index) => index + 1 >= top.length || top[index + 1].day - entry.day >= room);
+    const fine =
+        zoom === "day"
+            ? calendar.map((entry) => ({
+                  day: entry.offset,
+                  text: String(entry.date),
+                  soft: entry.weekday === 0 || entry.weekday === 6,
+              }))
+            : zoom === "week"
+              ? calendar
+                    .filter((entry) => entry.weekday === 1)
+                    .map((entry) => ({ day: entry.offset, text: String(entry.date), soft: false }))
+              : monthStarts
+                    .filter((entry) => entry.date === 1)
+                    .map((entry) => ({ day: entry.offset, text: monthShort.format(entry.time), soft: false }));
+    const lines =
+        zoom === "day"
+            ? calendar.map((entry) => ({ day: entry.offset, strong: entry.weekday === 1 }))
+            : zoom === "week"
+              ? calendar
+                    .filter((entry) => entry.weekday === 1)
+                    .map((entry) => ({ day: entry.offset, strong: entry.date <= 7 }))
+              : calendar
+                    .filter((entry) => entry.weekday === 1 || entry.date === 1)
+                    .map((entry) => ({ day: entry.offset, strong: entry.date === 1 }));
+    const weekends =
+        zoom === "month" ? [] : calendar.filter((entry) => entry.weekday === 6).map((entry) => entry.offset);
+
+    return { coarse, fine, lines, weekends };
+}
+
+export type DragMode = "move" | "start" | "end";
+
+/** A bar's place as offsets from the origin. `len` is in days, 0 for a marker. */
+export interface DaySpan {
+    start: number;
+    len: number;
+}
+
+/** Where a bar is while it is dragged by `delta` days (a fraction): inside the chart, and one day long at least. */
+export function dragSpan(from: DaySpan, mode: DragMode, delta: number, days: number): DaySpan {
+    if (from.len === 0 || mode === "move") {
+        const width = Math.max(1, from.len);
+        return { start: Math.min(Math.max(from.start + delta, 0), days - width), len: from.len };
+    }
+
+    if (mode === "end") {
+        return { start: from.start, len: Math.min(Math.max(from.len + delta, 1), days - from.start) };
+    }
+
+    const end = from.start + from.len;
+    const start = Math.min(Math.max(from.start + delta, 0), end - 1);
+    return { start, len: end - start };
+}
+
+/** The whole days a dragged bar lands on: each edge goes to the nearest day boundary. */
+export function snapSpan(span: DaySpan): DaySpan {
+    const start = Math.round(span.start);
+
+    if (span.len === 0) {
+        return { start, len: 0 };
+    }
+
+    return { start, len: Math.max(1, Math.round(span.start + span.len) - start) };
+}
+
+export interface PlanDates {
+    start?: string;
+    due: string;
+}
+
+/** The dates that a bar at this span writes. A marker writes only its due day. */
+export function spanDates(origin: number, span: DaySpan): PlanDates {
+    if (span.len === 0) {
+        return { due: isoOf(origin + span.start) };
+    }
+
+    return { start: isoOf(origin + span.start), due: isoOf(origin + span.start + span.len - 1) };
+}
+
+/** The span of a row's mark, as offsets from the origin; undefined for a row without one. */
+export function markSpan(mark: TimelineMark, origin: number): DaySpan | undefined {
+    if (mark.kind === "bar") {
+        return { start: mark.start - origin, len: mark.end - mark.start + 1 };
+    }
+
+    if (mark.kind === "marker") {
+        return { start: mark.day - origin, len: 0 };
+    }
+
+    return undefined;
+}
+
+/** "Dec 8 to Dec 12, 5 days", or "Due Dec 22" for a marker. */
+export function spanLabel(origin: number, span: DaySpan): string {
+    if (span.len === 0) {
+        return `Due ${dayLabel(origin + span.start)}`;
+    }
+
+    const first = dayLabel(origin + span.start);
+
+    if (span.len === 1) {
+        return `${first}, 1 day`;
+    }
+
+    return `${first} to ${dayLabel(origin + span.start + span.len - 1)}, ${span.len} days`;
+}
