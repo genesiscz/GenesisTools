@@ -133,6 +133,14 @@ function resolveContact(contacts: ContactConfig[], nameOrId: string): ContactCon
     };
 
     try {
+        // A marked id names one chat: a watched user whose id is the query wins over a group or a channel with the same
+        // bare id (they have their own marked ids).
+        const byMarkedId = /^-?\d+$/.test(nameOrId) ? contacts.filter((c) => markedIdOf(c) === nameOrId) : [];
+
+        if (byMarkedId.length === 1) {
+            return byMarkedId[0];
+        }
+
         const matches = contacts.filter(
             (c) =>
                 c.userId === nameOrId ||
