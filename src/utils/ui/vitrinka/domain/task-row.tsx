@@ -90,7 +90,7 @@ import { pressRow, titleLinkClick } from "../core/row-press";
 import { useRowMotion } from "../core/row-motion";
 import { Age, trailing } from "../collection/values";
 import { CHECK } from "../core/check";
-import { ArrowDown, Person } from "../atoms/icons";
+import { ArrowDown, ArrowUp, Person } from "../atoms/icons";
 import { KICKER_FACE } from "../atoms/text";
 import { useQuickAdd, type QuickAdd } from "./quick-add";
 import { StateDot } from "./state-dot";
@@ -332,6 +332,8 @@ export interface TaskListHeadProps<K extends string> {
   columns: readonly TaskListColumn<K>[];
   sort?: K;
   onSort?: (key: K) => void;
+  /** The way `sort` runs. Without it the arrow points down, as before. */
+  direction?: "ascending" | "descending";
   "aria-label"?: string;
   /** The title slot's head ("Title", sortable where the list sorts by it):
    *  every multi-column task list labels it, so the band starts where the
@@ -378,7 +380,7 @@ const nameGoneAt = (id: TaskColumn): number => (isFieldColumn(id) ? 760 : NAME_G
  *  "Reporter" (`{ id: "reporter", label: "Reporter", sortKey }`), sortable
  *  like any column, never an avatar-only slot with a private button; its
  *  cell keeps --sp-4 of air before a following person column (app.css). */
-export function TaskListHead<K extends string>({ columns, sort, onSort, "aria-label": label = "Sort by", title, blank, select, className, "data-e2e": e2e = "task-list-head" }: TaskListHeadProps<K>) {
+export function TaskListHead<K extends string>({ columns, sort, onSort, direction, "aria-label": label = "Sort by", title, blank, select, className, "data-e2e": e2e = "task-list-head" }: TaskListHeadProps<K>) {
   const listShape = useContext(TaskListShape);
   const legacy = columns.some((c) => c.className !== undefined || !isTaskColumn(c.id));
   const isBlank = (c: TaskListColumn<K>) => !!blank && isTaskColumn(c.id) && blank.includes(c.id);
@@ -405,7 +407,8 @@ export function TaskListHead<K extends string>({ columns, sort, onSort, "aria-la
         <button type="button" aria-pressed={on} onClick={() => onSort(sortKey)}
           className={cn("inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-[var(--r-check)] border-0 bg-transparent p-0 text-left [font:inherit] [letter-spacing:inherit] text-inherit hover:text-vk-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vk-accent", c.align === "end" && "flex-row-reverse", on && "text-vk-foreground")}>
           {words}
-          {on ? <ArrowDown size={12} aria-hidden="true" className="shrink-0" /> : null}
+          {/* GenesisTools: the head drew a down arrow for both ways of a sort; an ascending order now points up. */}
+          {on ? direction === "ascending" ? <ArrowUp size={12} aria-hidden="true" className="shrink-0" /> : <ArrowDown size={12} aria-hidden="true" className="shrink-0" /> : null}
         </button>
         {menu}
       </span>
