@@ -1,0 +1,79 @@
+import { BoardView } from "@app/work/ui/features/board/BoardView";
+import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
+import { FilterBar } from "@app/work/ui/features/filters/FilterBar";
+import { GridView } from "@app/work/ui/features/grid/GridView";
+import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
+import type { WorkViewProps } from "@app/work/ui/lib/contracts";
+import { parseWorkSearch, patchWorkSearch, WORK_VIEWS, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
+import { SegmentedControl } from "@genesiscz/utils/ui/components/segmented-control";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+
+export const Route = createFileRoute("/p/$project/")({
+    validateSearch: parseWorkSearch,
+    component: Workspace,
+});
+
+const VIEW_LABEL: Record<WorkView, string> = { tree: "Tree", list: "List", board: "Board", timeline: "Timeline" };
+
+const VIEW_BODY: Record<WorkView, (props: WorkViewProps) => ReactNode> = {
+    tree: (props) => <GridView {...props} mode="tree" />,
+    list: (props) => <GridView {...props} mode="list" />,
+    board: (props) => <BoardView {...props} />,
+    timeline: (props) => <TimelineView {...props} />,
+};
+
+function Workspace() {
+    const { project } = Route.useParams();
+    const search = Route.useSearch();
+    const navigate = Route.useNavigate();
+    const { settings } = useWorkSettings();
+    const view = search.view ?? settings.defaultView;
+
+    const onSearchChange = (patch: Partial<WorkSearch>): void => {
+        void navigate({ search: (prev) => patchWorkSearch(prev, patch), replace: true });
+    };
+
+    const onOpenItem = (ref: string): void => {
+        if (settings.detailPlacement === "page") {
+            void navigate({ to: "/item/$ref", params: { ref } });
+            return;
+        }
+
+        void navigate({ search: (prev) => patchWorkSearch(prev, { item: ref }) });
+    };
+
+    const viewProps: WorkViewProps = { project, search, onSearchChange, onOpenItem };
+
+    return (
+        <div className="work-page">
+            <div className="work-bar">
+                <SegmentedControl
+                    aria-label="View"
+                    className="w-auto"
+                    value={view}
+                    onValueChange={(next) => onSearchChange({ view: next })}
+                    options={WORK_VIEWS.map((value) => ({ value, label: VIEW_LABEL[value] }))}
+                />
+                <FilterBar {...viewProps} />
+                <Link to="/p/$project/triage" params={{ project }} className="work-link ml-auto">
+                    Triage
+                </Link>
+            </div>
+            <div className="work-body">
+                <div className="work-main">{VIEW_BODY[view](viewProps)}</div>
+                {search.item !== undefined && (
+                    <aside className="work-detail" aria-label="Item detail">
+                        <ItemPanel
+                            itemRef={search.item}
+                            host={settings.detailPlacement === "modal" ? "modal" : "drawer"}
+                            onClose={() => onSearchChange({ item: undefined })}
+                            onOpenItem={onOpenItem}
+                        />
+                    </aside>
+                )}
+            </div>
+        </div>
+    );
+}

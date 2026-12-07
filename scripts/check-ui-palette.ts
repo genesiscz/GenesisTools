@@ -20,6 +20,7 @@ const SCOPE = [
     "src/shops/ui",
     "src/spotify/ui",
     "src/monitor/ui",
+    "src/work/ui",
     "src/Internal/commands/reas/ui",
     "src/dev-dashboard/ui/src",
 ];

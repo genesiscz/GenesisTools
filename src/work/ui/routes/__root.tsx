@@ -1,0 +1,136 @@
+import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
+import { workQuery } from "@app/work/ui/lib/hooks";
+import { WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
+import appCss from "@app/work/ui/styles.css?url";
+import { AppShell, AppSidebar, type SidebarNavGroup } from "@genesiscz/utils/ui/custom";
+import { useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
+import { useQuery } from "@tanstack/react-query";
+import { createRootRoute, HeadContent, Link, Outlet, Scripts, useRouterState } from "@tanstack/react-router";
+import { FolderKanban, LayoutDashboard, Settings } from "lucide-react";
+import type { ReactNode } from "react";
+
+export const Route = createRootRoute({
+    notFoundComponent: () => <p className="work-note">No page at this address.</p>,
+    head: () => ({
+        meta: [
+            { title: "Work · GenesisTools" },
+            { charSet: "utf-8" },
+            { name: "viewport", content: "width=device-width, initial-scale=1" },
+            { name: "description", content: "Project manager over the work store: tree, list, board and timeline" },
+        ],
+        links: [{ rel: "stylesheet", href: appCss }],
+    }),
+    shellComponent: RootDocument,
+    component: RootComponent,
+});
+
+function RootDocument({ children }: { children: ReactNode }) {
+    const { documentClassName } = useDashboardTheme("work");
+
+    return (
+        <html
+            lang="en"
+            className={documentClassName}
+            data-look={WORK_SETTINGS_DEFAULTS.look}
+            data-density={WORK_SETTINGS_DEFAULTS.density}
+            suppressHydrationWarning
+        >
+            <head>
+                <HeadContent />
+            </head>
+            <body>
+                {children}
+                <Scripts />
+            </body>
+        </html>
+    );
+}
+
+function RootComponent() {
+    return (
+        <WorkSettingsProvider>
+            <WorkShell>
+                <Outlet />
+            </WorkShell>
+        </WorkSettingsProvider>
+    );
+}
+
+function projectUrl(project: string): string {
+    return `/p/${encodeURIComponent(project)}`;
+}
+
+/** The project in the address, decoded; undefined on a page with no project. */
+function projectOf(pathname: string): string | undefined {
+    const segment = /^\/p\/([^/]+)/.exec(pathname)?.[1];
+
+    if (segment === undefined) {
+        return undefined;
+    }
+
+    try {
+        return decodeURIComponent(segment);
+    } catch (error) {
+        console.debug("[work] a project segment that does not decode", error);
+        return segment;
+    }
+}
+
+function titleOf(pathname: string, project: string | undefined): string {
+    if (project !== undefined) {
+        return pathname.endsWith("/triage") ? `${project} · Triage` : project;
+    }
+
+    if (pathname.startsWith("/settings")) {
+        return "Settings";
+    }
+
+    if (pathname.startsWith("/item/")) {
+        return "Item";
+    }
+
+    return "Overview";
+}
+
+function WorkShell({ children }: { children: ReactNode }) {
+    const theme = useDashboardTheme("work");
+    const pathname = useRouterState({ select: (state) => state.location.pathname });
+    const project = projectOf(pathname);
+    const projects = useQuery(workQuery("projects", {}));
+    const navGroups: SidebarNavGroup[] = [
+        { label: "", theme: "neutral", items: [{ title: "Overview", url: "/", icon: LayoutDashboard }] },
+        {
+            label: "Projects",
+            theme: "primary",
+            items: (projects.data ?? []).map((name) => ({ title: name, url: projectUrl(name), icon: FolderKanban })),
+        },
+    ];
+
+    return (
+        <AppShell
+            compact
+            mainClassName="min-w-0 p-0"
+            themeClass={theme.className || undefined}
+            themeKey="work"
+            title={titleOf(pathname, project)}
+            statusLabel="Local store"
+            sidebar={
+                <AppSidebar
+                    brand={{ initial: "W", name: "Work", tagline: "Items, epics and handoffs", to: "/" }}
+                    navGroups={navGroups}
+                    activePath={project !== undefined ? projectUrl(project) : pathname}
+                    LinkComponent={Link}
+                    renderFooter={() => (
+                        <Link to="/settings" className="work-row rounded-md border-0">
+                            <Settings className="size-3.5 text-muted-foreground" />
+                            <span className="work-row-title">Settings</span>
+                        </Link>
+                    )}
+                />
+            }
+        >
+            {children}
+            <CommandMenu project={project} />
+        </AppShell>
+    );
+}
