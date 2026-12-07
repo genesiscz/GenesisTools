@@ -42,24 +42,57 @@ public struct MarkdownProperty: Equatable, Sendable {
 public enum MarkdownFrontmatter {
     /// The leading `---` block, or nil. `body` is the markdown after it.
     static func split(_ markdown: String) -> (yaml: String?, body: String) {
-        let lines = markdown.components(separatedBy: "\n")
-        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---", lines.count > 1 else {
-            return (nil, markdown)
+        guard let cut = fences(in: markdown) else { return (nil, markdown) }
+        var text = markdown
+        return text.withUTF8 { bytes in
+            (String(decoding: UnsafeBufferPointer(rebasing: bytes[cut.yaml]), as: UTF8.self),
+             String(decoding: UnsafeBufferPointer(rebasing: bytes[cut.body...]), as: UTF8.self))
         }
-        guard let end = (1..<lines.count).first(where: { lines[$0].trimmingCharacters(in: .whitespaces) == "---" }) else {
-            return (nil, markdown)
+    }
+
+    /// Where the block's rows and the body are, in UTF-8 bytes; nil without a block. Only the lines down to the
+    /// closing fence are read: splitting the whole text into lines took 23 ms on a 1.1 MB note, on every render and
+    /// on every pass of the pane that asked for `bodyLineOffset` (2026-12-07).
+    private static func fences(in markdown: String) -> (yaml: Range<Int>, body: Int)? {
+        var text = markdown
+        return text.withUTF8 { bytes in
+            let count = bytes.count
+            func lineEnd(from start: Int) -> Int {
+                var index = start
+                while index < count, bytes[index] != 0x0A { index += 1 }
+                return index
+            }
+            func isFence(_ line: Range<Int>) -> Bool {
+                var index = line.lowerBound
+                while index < line.upperBound, bytes[index] == 0x20 || bytes[index] == 0x09 { index += 1 }
+                // A fence starts with a dash, or with a space that is not ASCII (the trim below knows those).
+                guard index < line.upperBound, bytes[index] == 0x2D || bytes[index] >= 0x80 else { return false }
+                return String(decoding: UnsafeBufferPointer(rebasing: bytes[line]), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespaces) == "---"
+            }
+            let firstEnd = lineEnd(from: 0)
+            guard firstEnd < count, isFence(0..<firstEnd) else { return nil }
+            let rows = firstEnd + 1
+            var start = rows
+            while true {
+                let end = lineEnd(from: start)
+                if isFence(start..<end) {
+                    return (rows..<max(rows, start - 1), min(end + 1, count))
+                }
+                guard end < count else { return nil }
+                start = end + 1
+            }
         }
-        let yaml = lines[1..<end].joined(separator: "\n")
-        let body = lines[(end + 1)...].joined(separator: "\n")
-        return (yaml, body)
     }
 
     /// The line the body starts on: the frontmatter rows plus its two fences.
     /// Split view's scroll sync counts editor lines over the whole file and
     /// page lines over the body alone, so this is the difference.
     static func bodyLineOffset(in markdown: String) -> Int {
-        guard let yaml = split(markdown).yaml else { return 0 }
-        return yaml.components(separatedBy: "\n").count + 2
+        guard let cut = fences(in: markdown) else { return 0 }
+        var text = markdown
+        let breaks = text.withUTF8 { bytes in bytes[cut.yaml].reduce(0) { $1 == 0x0A ? $0 + 1 : $0 } }
+        return breaks + 3
     }
 
     static func properties(in markdown: String) -> [MarkdownProperty] {

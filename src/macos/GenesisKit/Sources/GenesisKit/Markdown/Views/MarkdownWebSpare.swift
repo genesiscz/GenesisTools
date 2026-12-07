@@ -33,11 +33,12 @@ final class MarkdownWebSpare: NSObject, WKScriptMessageHandler, WKNavigationDele
     private let resetPage: ResetPage
 
     /// The reset completion is injectable so tests can hold it across a take or another recycle.
+    /// Takes a pane's own state off a page: marks, the line highlight, the column width, the scroll, the theme.
+    static let resetScript = "window.gnDiff([]);window.gnGitMarks([]);window.gnHighlightLines(null);window.gnWidth(null);window.scrollTo(0,0);"
+        + "document.documentElement.removeAttribute('style');"
+
     init(resetPage: @escaping ResetPage = { page, completion in
-        page.evaluateJavaScript(
-            "window.gnDiff([]);window.gnGitMarks([]);window.gnHighlightLines(null);window.gnWidth(null);window.scrollTo(0,0);"
-                + "document.documentElement.removeAttribute('style');"
-        ) { _, error in completion(error) }
+        page.evaluateJavaScript(MarkdownWebSpare.resetScript) { _, error in completion(error) }
     }) {
         self.resetPage = resetPage
         super.init()
@@ -55,6 +56,7 @@ final class MarkdownWebSpare: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
         self.web = nil
         self.media = nil
+        touched()
         let controller = web.configuration.userContentController
         controller.removeScriptMessageHandler(forName: "bridge")
         controller.add(coordinator, name: "bridge")
@@ -107,9 +109,23 @@ final class MarkdownWebSpare: NSObject, WKScriptMessageHandler, WKNavigationDele
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.scheduled = false
+            // The reader is still switching tabs: a web view made now runs on the main thread (35 ms and more) in the
+            // middle of the next switch. It waits until the switching has been quiet for `delay`.
+            let quiet = CFAbsoluteTimeGetCurrent() - self.lastUse
+            if quiet < delay {
+                self.prepareSoon(after: delay - quiet + 0.05)
+                return
+            }
             self.prepare()
         }
     }
+
+    /// A pane took a page (the spare or a kept one) just now.
+    func touched() {
+        lastUse = CFAbsoluteTimeGetCurrent()
+    }
+
+    private var lastUse: CFAbsoluteTime = 0
 
     private func prepare() {
         guard Self.enabled, web == nil, resetting == nil else { return }

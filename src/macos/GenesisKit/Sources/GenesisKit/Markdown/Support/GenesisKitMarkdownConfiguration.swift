@@ -211,6 +211,11 @@ public final class GenesisKitMarkdownConfiguration: ObservableObject {
     // MARK: Page
 
     /// A `#` link beside a heading on hover; a click copies the heading's link.
+    /// Rendered pages kept after their tab is left, so a switch back shows at once (`MarkdownWebKept`). Each one is
+    /// a web process; 0 keeps none.
+    @Published public var keptPages: Int { didSet { store(keptPages, "keptPages") } }
+    /// The tab that ⌘W shows next is drawn ahead, out of sight, so the close shows it at once (`MarkdownPrewarm`).
+    @Published public var prewarmNextTab: Bool { didSet { store(prewarmNextTab, "prewarmNextTab") } }
     @Published public var headingAnchors: Bool { didSet { store(headingAnchors, "headingAnchors") } }
     /// A bar on every code block: its language and a copy button.
     @Published public var codeBlockBar: Bool { didSet { store(codeBlockBar, "codeBlockBar") } }
@@ -306,6 +311,8 @@ public final class GenesisKitMarkdownConfiguration: ObservableObject {
         tabGroupFrom = int("tabGroupFrom", 10)
         tabGroupMinimum = int("tabGroupMinimum", 2)
         tabGroupSplitAbove = int("tabGroupSplitAbove", 12)
+        keptPages = int("keptPages", 4)
+        prewarmNextTab = bool("prewarmNextTab", true)
         tabGroupRows = bool("tabGroupRows", false)
         wrapTabsMaxRows = int("wrapTabsMaxRows", 4)
         tabBarHeight = double("tabBarHeight", 0)

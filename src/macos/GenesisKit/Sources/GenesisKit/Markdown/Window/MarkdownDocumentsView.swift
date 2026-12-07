@@ -118,12 +118,18 @@ struct MarkdownDocumentsView: View {
                     // The old tab's page stays until the new one has rendered: no blank frame on a switch. The fade is
                     // Core Animation's: a SwiftUI one re-rendered the whole window on each of its frames.
                     GenRenderSwap(value: doc, id: \.id, fade: .layer) { shown, ready in
+                        // The swap's own signal, with the switch's wait written down first (`tabShown`).
+                        let shownReady = GenRenderReady(token: ready.token) {
+                            model.tabShown(shown.id)
+                            ready()
+                        }
                         MarkdownDocumentPane(doc: shown, model: model, leaving: shown.id != model.selected?.id)
-                            .environment(\.genRenderReady, ready)
+                            .environment(\.genRenderReady, shownReady)
                             .onAppear {
-                                if !MarkdownDocumentPane.waitsForPage(shown, model: model) { ready() }
+                                if !MarkdownDocumentPane.waitsForPage(shown, model: model) { shownReady() }
                             }
                     }
+                    .background { MarkdownPrewarmHost(prewarm: model.prewarm, model: model) }
                     if model.showGit && model.configuration.git {
                         gitDivider
                         MarkdownGitSidebar(doc: doc, model: model, theme: model.theme)
@@ -1264,6 +1270,7 @@ private struct MarkdownDocumentPane: View {
                 propertyVocabulary: { MarkdownVaultSuggestions.shared.propertyVocabularyJSON() },
                 onProperties: { doc.edit(MarkdownFrontmatter.replacing(properties: $0, in: doc.displayText)) },
                 onDropFiles: { model.acceptDrop($0) },
+                keepKey: model.keptPageKeyWhileOpen(for: doc, native: native),
                 documentURL: doc.url,
                 vaultRoot: GenesisKit.host?.markdownVaultRoot,
                 tasks: native ? taskBoxes : .preview,

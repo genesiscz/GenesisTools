@@ -135,21 +135,123 @@ enum MarkdownMedia {
     /// `http://plan.md`. The page links such a name only when it is in the map as a `file` this note can open
     /// (`MarkdownMediaRegistry.update`), and then as a relative link; otherwise it stays text (Martin, 2026-11-01).
     /// `.zip` and `.mov` are real domains too and get the same rule.
-    private static let bareFileNamePattern = try! NSRegularExpression(
+    static let bareFileNamePattern = try! NSRegularExpression(
         pattern: #"(?<![\p{L}\p{N}_./:@~-])[\p{L}\p{N}_][\p{L}\p{N}_.-]*\.(?:md|sh|py|rs|pl|pm|cc|mm|ml|ps|so|tf|zip|mov)(?![\p{L}\p{N}_-])"#,
         options: [.caseInsensitive])
 
+    /// What a render needs from the text, remembered for the last few texts: the same note renders again when the
+    /// vault's file index arrives, when a setting changes, and on a switch back to a tab whose page was not kept. The
+    /// five reference patterns took 30 ms on a 1.1 MB note.
+    static func scan(_ markdown: String) -> (references: [Reference], fileNames: [String]) {
+        scanLock.lock()
+        let hit = scanMemory.first { $0.text == markdown }
+        scanLock.unlock()
+        if let hit { return (hit.references, hit.fileNames) }
+        let found = (references(in: markdown, includingUnsupported: true), bareFileNames(in: markdown))
+        scanLock.lock()
+        scanMemory.append((markdown, found.0, found.1))
+        if scanMemory.count > 4 { scanMemory.removeFirst() }
+        scanLock.unlock()
+        return found
+    }
+
+    private static let scanLock = NSLock()
+    private nonisolated(unsafe) static var scanMemory: [(text: String, references: [Reference], fileNames: [String])] = []
+
     /// Every bare file name of that kind in the body, once each, at most 200.
+    ///
+    /// A scan of the bytes that finds what `bareFileNamePattern` finds (the pattern stays as the definition and as
+    /// the tests' reference). The pattern itself took 90 ms on a 1.1 MB note, on the main thread of every render
+    /// (2026-12-07): it tries a match at each word. The scan walks each run of name characters once: a run counts
+    /// when it starts with a letter, a digit or `_` and nothing of `/ : @ ~` stands before it, and the name is its
+    /// longest start that ends in one of the extensions, at the run's end or before a dot.
     static func bareFileNames(in markdown: String) -> [String] {
-        let ns = markdown as NSString
-        var seen = Set<String>()
-        var out: [String] = []
-        for match in bareFileNamePattern.matches(in: markdown, range: NSRange(location: 0, length: ns.length)) {
-            let name = ns.substring(with: match.range)
-            if seen.insert(name).inserted { out.append(name) }
-            if out.count == 200 { break }
+        var text = markdown
+        return text.withUTF8 { bytes in
+            var seen = Set<String>()
+            var out: [String] = []
+            let count = bytes.count
+            var index = 0
+            var before = NameByte.other
+            while index < count {
+                let (kind, width) = nameByte(bytes, index)
+                guard kind == .start || kind == .inner else {
+                    before = kind
+                    index += width
+                    continue
+                }
+                let start = index
+                var end = index + width
+                while end < count {
+                    let (next, nextWidth) = nameByte(bytes, end)
+                    guard next == .start || next == .inner else { break }
+                    end += nextWidth
+                }
+                if kind == .start, before == .other, let stop = bareFileNameEnd(bytes, start, end) {
+                    let name = String(decoding: UnsafeBufferPointer(rebasing: bytes[start..<stop]), as: UTF8.self)
+                    if seen.insert(name).inserted {
+                        out.append(name)
+                        if out.count == 200 { return out }
+                    }
+                }
+                before = .inner
+                index = end
+            }
+            return out
         }
-        return out
+    }
+
+    /// What a character is to a bare file name: `start` may begin one (a letter, a digit, `_`), `inner` may only
+    /// continue one (`.`, `-`), `blocker` before a name makes it part of a path, an address or a URL.
+    private enum NameByte { case other, start, inner, blocker }
+
+    private static let bareFileExtensions: [[UInt8]] = ["md", "sh", "py", "rs", "pl", "pm", "cc", "mm", "ml", "ps", "so", "tf", "zip", "mov"]
+        .map { Array($0.utf8) }
+
+    private static func nameByte(_ bytes: UnsafeBufferPointer<UInt8>, _ index: Int) -> (NameByte, Int) {
+        let byte = bytes[index]
+        if byte < 0x80 {
+            switch byte {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x5F: return (.start, 1)
+            case 0x2E, 0x2D: return (.inner, 1)
+            case 0x2F, 0x3A, 0x40, 0x7E: return (.blocker, 1)
+            default: return (.other, 1)
+            }
+        }
+        let width = byte >= 0xF0 ? 4 : byte >= 0xE0 ? 3 : byte >= 0xC0 ? 2 : 1
+        guard width > 1, index + width <= bytes.count else { return (.other, 1) }
+        var value = UInt32(byte) & (width == 2 ? 0x1F : width == 3 ? 0x0F : 0x07)
+        for offset in 1..<width {
+            value = value << 6 | UInt32(bytes[index + offset] & 0x3F)
+        }
+        guard let scalar = Unicode.Scalar(value) else { return (.other, width) }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+             .decimalNumber, .letterNumber, .otherNumber:
+            return (.start, width)
+        default:
+            return (.other, width)
+        }
+    }
+
+    /// Where the name in the run `start..<end` stops: after the last `.ext` that the run's end or a dot follows.
+    private static func bareFileNameEnd(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> Int? {
+        var dot = end - 3
+        while dot > start {
+            defer { dot -= 1 }
+            guard bytes[dot] == 0x2E else { continue }
+            for ext in bareFileExtensions {
+                let stop = dot + 1 + ext.count
+                guard stop <= end, stop == end || bytes[stop] == 0x2E else { continue }
+                var same = true
+                for offset in 0..<ext.count where bytes[dot + 1 + offset] | 0x20 != ext[offset] {
+                    same = false
+                    break
+                }
+                if same { return stop }
+            }
+        }
+        return nil
     }
 
     static func isRemote(_ key: String) -> Bool {
@@ -495,8 +597,7 @@ final class MarkdownMediaRegistry {
             tokenByPath = [:]
             return [:]
         }
-        let references = MarkdownMedia.references(in: markdown, includingUnsupported: true)
-        let fileNames = MarkdownMedia.bareFileNames(in: markdown)
+        let (references, fileNames) = MarkdownMedia.scan(markdown)
         let index = context.vaultRoot.map(indexForVault)
         // A link written as a bare note name (`[[Plan#Heading]]`) is found through the same scan: start it now, so
         // the first hover or click on it already has an answer.

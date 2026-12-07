@@ -202,21 +202,24 @@ final class MarkdownDocument: ObservableObject, Identifiable {
     }
 
     func reload() {
+        // Each of these is published: the watcher fires for a touch that changes nothing, and a value set to itself
+        // still ran the pane, the tab and the status bar again (five times a reload, 2026-12-07).
         guard let loaded = try? String(contentsOf: url, encoding: .utf8) else {
-            binary = FileManager.default.fileExists(atPath: url.path)
-            missing = !binary
+            let exists = FileManager.default.fileExists(atPath: url.path)
+            if binary != exists { binary = exists }
+            if missing == exists { missing = !exists }
             if binary { readAttributes() }
             return
         }
-        missing = false
-        binary = false
+        if missing { missing = false }
+        if binary { binary = false }
         readAttributes()
         // The app's own save, or a touch without a content change: nothing
         // to report. Content, not mtime, is what tells an own write from an
         // external one. A change parked earlier is gone from disk again (the
         // other editor went back to the base), so it is dropped too.
         if loaded == text {
-            diskChange = nil
+            if diskChange != nil { diskChange = nil }
             return
         }
         if isDirty {
@@ -230,8 +233,10 @@ final class MarkdownDocument: ObservableObject, Identifiable {
 
     private func readAttributes() {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        modifiedAt = attrs?[.modificationDate] as? Date
-        byteSize = (attrs?[.size] as? NSNumber)?.intValue ?? text.utf8.count
+        let modified = attrs?[.modificationDate] as? Date
+        if modifiedAt != modified { modifiedAt = modified }
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? text.utf8.count
+        if byteSize != size { byteSize = size }
         // The rename of an atomic write needs the folder, the file itself needs write access too.
         let real = url.resolvingSymlinksInPath()
         let canWrite = FileManager.default.isWritableFile(atPath: real.path)
