@@ -22,9 +22,12 @@ public enum MarkdownDocumentLinks {
 
     /// The heading a link points at: `Note#Heading` → "Heading", none → nil.
     /// A `#page=2` style fragment on a non-markdown file is left to its app.
+    /// The page hands a file link over as written, so `Note.md#nab%C3%ADdka` gives "nabídka": the same decode the
+    /// page does for a bare `#anchor` (markdown-page.js). A `%` that is no escape stays as it is.
     static func fragment(of ref: String) -> String? {
         guard let hash = ref.firstIndex(of: "#") else { return nil }
-        let fragment = ref[ref.index(after: hash)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = String(ref[ref.index(after: hash)...])
+        let fragment = (raw.removingPercentEncoding ?? raw).trimmingCharacters(in: .whitespacesAndNewlines)
         return fragment.isEmpty ? nil : fragment
     }
 
@@ -197,11 +200,12 @@ public enum MarkdownDocumentLinks {
     /// A `file:` link as the path (plus its `#fragment`) the resolver takes,
     /// or nil for anything else. `resolve` cuts at the first `#` and then
     /// percent-decodes, so a `#` or `%` in the file name goes back encoded.
+    /// `fragment(of:)` decodes the fragment too, so a `%` in it goes back encoded as well.
     public static func filePath(_ ref: String) -> String? {
         guard let parts = fileParts(ref) else { return nil }
         let path = parts.path.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "#", with: "%23")
         guard let fragment = parts.fragment else { return path }
-        return "\(path)#\(fragment)"
+        return "\(path)#\(fragment.replacingOccurrences(of: "%", with: "%25"))"
     }
 
     /// Whether a local link target may go to its default app. A note is
