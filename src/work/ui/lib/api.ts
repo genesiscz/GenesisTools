@@ -36,6 +36,31 @@ export class WorkCallError extends Error {
     }
 }
 
+const OWN_REQUESTS_KEPT = 256;
+const ownRequests = new Set<string>();
+
+/** A new id for one write of this tab. */
+export function newRequestId(): string {
+    return `web_${crypto.randomUUID()}`;
+}
+
+/** True for the request id of a write that this tab sent. */
+export function isOwnRequest(request: string): boolean {
+    return ownRequests.has(request);
+}
+
+function rememberRequest(request: string): void {
+    ownRequests.add(request);
+
+    if (ownRequests.size > OWN_REQUESTS_KEPT) {
+        const oldest = ownRequests.values().next().value;
+
+        if (oldest !== undefined) {
+            ownRequests.delete(oldest);
+        }
+    }
+}
+
 interface DoorRefusal {
     error?: string;
     message?: string;
@@ -46,6 +71,10 @@ export async function callWork<M extends WorkMethodName>(
     params: WorkInput<M>,
     call: WorkCallOptions = {}
 ): Promise<Reply<WorkResults[M]>> {
+    if (call.request !== undefined) {
+        rememberRequest(call.request);
+    }
+
     const response = await fetch(`/api/work/call/${method}`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-work-surface": "web" },
