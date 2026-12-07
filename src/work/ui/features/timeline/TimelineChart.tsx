@@ -1,7 +1,8 @@
 /**
  * The chart of the timeline: a pinned time scale over the rows of the outline, the tree on the left, and on each row a
  * bar, a marker or nothing. Arc's gantt classes draw it. Rows are placed by index in CSS, so the row height follows the
- * density setting; only the horizontal scale is a number here, because a drag turns pixels into days.
+ * density setting; only the horizontal scale is a number here, because a drag turns pixels into days. Only the rows in
+ * the frame are drawn (and a few on each side), because a project outline has over a thousand rows.
  */
 import gantt from "@app/work/ui/arc-pro/blocks/gantt-timeline/gantt-timeline.module.css";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
@@ -28,6 +29,8 @@ import {
     dayLabel,
     dragSpan,
     markSpan,
+    type RowWindow,
+    rowWindow,
     scaleMarks,
     snapSpan,
     spanLabel,
@@ -124,6 +127,21 @@ export function TimelineChart({
     const middle = useRef<number | null>(null);
     const touched = useRef(false);
     const latest = useRef({ scale, origin, todayOffset });
+    const bodyRef = useRef<HTMLDivElement>(null);
+    const count = useRef(rows.length);
+    const pendingFocus = useRef<string | undefined>(undefined);
+    const [win, setWin] = useState<RowWindow>(() => rowWindow(0, 0, 0, rows.length));
+
+    // The row height follows the density in CSS, so it is read from the drawn body.
+    const rowHeight = (): number => (bodyRef.current?.offsetHeight ?? 0) / Math.max(count.current, 1);
+
+    const placeRows = (box: HTMLElement): void => {
+        const next = rowWindow(box.scrollTop, box.clientHeight - HEADER, rowHeight(), count.current);
+        setWin((was) => (was.first === next.first && was.last === next.last ? was : next));
+    };
+
+    const barOf = (key: string): HTMLElement | null =>
+        scrollerRef.current?.querySelector<HTMLElement>(`[data-bar="${CSS.escape(key)}"]`) ?? null;
 
     // A plan narrower than the view cannot scroll, and its clamped offset says nothing about where the person
     // looked; the day they looked at stays for the next zoom.
@@ -135,6 +153,32 @@ export function TimelineChart({
 
     useLayoutEffect(() => {
         latest.current = { scale, origin, todayOffset };
+        count.current = rows.length;
+    });
+
+    // A fold or a filter changes which rows the frame holds.
+    useLayoutEffect(() => {
+        const box = scrollerRef.current;
+
+        if (box !== null) {
+            placeRows(box);
+        }
+    }, [rows.length]);
+
+    // A bar that the arrow keys reach outside the drawn rows gets the focus once its row is drawn.
+    useLayoutEffect(() => {
+        const key = pendingFocus.current;
+
+        if (key === undefined) {
+            return;
+        }
+
+        const bar = barOf(key);
+
+        if (bar !== null) {
+            pendingFocus.current = undefined;
+            bar.focus();
+        }
     });
 
     // The first placing puts today 30% into the view; a later zoom or range keeps the middle day where it was.
@@ -172,8 +216,15 @@ export function TimelineChart({
             }
 
             markFades(box);
+            placeRows(box);
         });
         observer.observe(box);
+
+        // A new density changes the height of the body, not of the frame.
+        if (bodyRef.current !== null) {
+            observer.observe(bodyRef.current);
+        }
+
         return () => observer.disconnect();
     }, []);
 
@@ -192,15 +243,50 @@ export function TimelineChart({
     }));
 
     const step = (from: HTMLElement, direction: 1 | -1): void => {
-        const bars = Array.from(scrollerRef.current?.querySelectorAll<HTMLElement>("[data-bar]") ?? []);
-        const next = bars[bars.indexOf(from) + direction];
-        next?.focus();
+        const at = rows.findIndex((row) => row.node.key === from.dataset.bar);
+        let index = at + direction;
+
+        while (index >= 0 && index < rows.length && rows[index]?.mark.kind === "none") {
+            index += direction;
+        }
+
+        const target = rows[index];
+        const box = scrollerRef.current;
+
+        if (at < 0 || target === undefined || box === null) {
+            return;
+        }
+
+        const drawn = barOf(target.node.key);
+
+        if (drawn !== null) {
+            drawn.focus();
+            return;
+        }
+
+        // The next bar is outside the drawn rows: its row comes into the frame, and the focus follows the draw.
+        pendingFocus.current = target.node.key;
+        box.scrollTop = Math.max(0, index * rowHeight() - (box.clientHeight - HEADER) / 2);
+        placeRows(box);
     };
+
+    const focusIndex = focusKey === undefined ? -1 : rows.findIndex((row) => row.node.key === focusKey);
+    const focusRow = focusIndex < win.first || focusIndex > win.last ? rows[focusIndex] : undefined;
+    const shown = rows.slice(win.first, win.last + 1).map((row, offset) => ({ row, index: win.first + offset }));
+
+    // The bar with the focus stays drawn when it scrolls out, so the focus is not lost.
+    if (focusRow !== undefined) {
+        shown.push({ row: focusRow, index: focusIndex });
+    }
+
+    const drawnBars = shown.filter(({ row }) => row.mark.kind !== "none").map(({ row }) => row.node.key);
 
     const firstBar = rows.find((row) => row.mark.kind !== "none")?.node.key;
     const selectedKey = rows.find((row) => row.node.ref === selected && row.mark.kind !== "none")?.node.key;
     const shownKeys = new Set(rows.map((row) => row.node.key));
-    const tabKey = focusKey !== undefined && shownKeys.has(focusKey) ? focusKey : (selectedKey ?? firstBar);
+    const wantedTab = focusKey !== undefined && shownKeys.has(focusKey) ? focusKey : (selectedKey ?? firstBar);
+    // Tab enters the chart at a bar that is drawn.
+    const tabKey = wantedTab !== undefined && drawnBars.includes(wantedTab) ? wantedTab : drawnBars[0];
     const selectedIndex = rows.findIndex((row) => row.node.ref === selected);
     const canvasStyle = {
         "--gt-left": `${LEFT}px`,
@@ -218,6 +304,7 @@ export function TimelineChart({
             onScroll={(event) => {
                 remember(event.currentTarget, scale, origin);
                 markFades(event.currentTarget);
+                placeRows(event.currentTarget);
             }}
             onWheel={() => {
                 touched.current = true;
@@ -263,7 +350,11 @@ export function TimelineChart({
                     </div>
                 </div>
 
-                <div className={gantt.body} style={{ height: `calc(${Math.max(rows.length, 1)} * var(--gt-row))` }}>
+                <div
+                    ref={bodyRef}
+                    className={gantt.body}
+                    style={{ height: `calc(${Math.max(rows.length, 1)} * var(--gt-row))` }}
+                >
                     <div className={gantt.names}>
                         {selectedIndex >= 0 && (
                             <span
@@ -272,7 +363,7 @@ export function TimelineChart({
                                 aria-hidden="true"
                             />
                         )}
-                        {rows.map((row, index) => (
+                        {shown.map(({ row, index }) => (
                             <NameRow
                                 key={row.node.key}
                                 row={row}
@@ -305,7 +396,7 @@ export function TimelineChart({
                         {selectedIndex >= 0 && (
                             <span className={gantt.band} style={{ top: rowTop(selectedIndex) }} aria-hidden="true" />
                         )}
-                        {rows.map((row, index) =>
+                        {shown.map(({ row, index }) =>
                             row.span === undefined ? null : (
                                 <span
                                     key={`s${row.node.key}`}
@@ -328,7 +419,7 @@ export function TimelineChart({
                                 aria-hidden="true"
                             />
                         )}
-                        {rows.map((row, index) => {
+                        {shown.map(({ row, index }) => {
                             const span = markSpan(row.mark, origin);
 
                             return span === undefined ? null : (

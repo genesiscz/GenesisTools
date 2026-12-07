@@ -7,6 +7,7 @@ import {
     dragSpan,
     isoOf,
     markOf,
+    rowWindow,
     scaleMarks,
     snapSpan,
     spanDates,
@@ -166,4 +167,13 @@ describe("datedNodes", () => {
 
         expect(datedNodes(nodes).map((node) => node.ref)).toEqual(["e1", "f1", "t1"]);
     });
+});
+
+test("the row window is the rows in the frame and an overscan on each side", () => {
+    expect(rowWindow(0, 320, 32, 1000, 5)).toEqual({ first: 0, last: 15 });
+    expect(rowWindow(3200, 320, 32, 1000, 5)).toEqual({ first: 95, last: 115 });
+    expect(rowWindow(999_999, 320, 32, 40, 5)).toEqual({ first: 39, last: 39 });
+    expect(rowWindow(0, 320, 32, 0)).toEqual({ first: 0, last: -1 });
+    // Before the row height is measured, a first batch is drawn.
+    expect(rowWindow(0, 0, 0, 500)).toEqual({ first: 0, last: 59 });
 });
