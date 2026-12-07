@@ -189,10 +189,25 @@ export class ConversationSyncService {
         let totalSynced = 0;
         let totalAttachments = 0;
         let totalSegments = 0;
+        let fetchedSoFar = 0;
 
         for (const gap of gaps) {
+            // The limit caps the whole range sync, not each gap.
+            const left = options?.limit === undefined ? undefined : options.limit - fetchedSoFar;
+
+            if (left !== undefined && left <= 0) {
+                break;
+            }
+
             const belowId = continuationBelow(segments, gap.to);
-            const result = await this.syncDateRange({ chatId, fromUnix: gap.from, toUnix: gap.to, belowId, options });
+            const result = await this.syncDateRange({
+                chatId,
+                fromUnix: gap.from,
+                toUnix: gap.to,
+                belowId,
+                options: { ...options, limit: left },
+            });
+            fetchedSoFar += result.fetched;
             totalSynced += result.synced;
             totalAttachments += result.attachmentsIndexed;
             totalSegments += result.segments;
@@ -217,7 +232,7 @@ export class ConversationSyncService {
         toUnix: number;
         belowId: number | undefined;
         options?: SyncOptions;
-    }): Promise<SyncResult> {
+    }): Promise<SyncResult & { fetched: number }> {
         const run: RangeRun = {
             top: toUnix,
             belowId,
@@ -232,7 +247,12 @@ export class ConversationSyncService {
         for (let attempt = 0; ; attempt++) {
             try {
                 await this.fetchRangeDown({ chatId, fromUnix, toUnix, run, options });
-                return { synced: run.synced, attachmentsIndexed: run.attachmentsIndexed, segments: run.segments };
+                return {
+                    synced: run.synced,
+                    attachmentsIndexed: run.attachmentsIndexed,
+                    segments: run.segments,
+                    fetched: run.fetched,
+                };
             } catch (err: unknown) {
                 const waitSeconds = floodWaitSeconds(err);
 
@@ -348,6 +368,16 @@ export class ConversationSyncService {
                 toMsgId: run.highestMsgId,
             });
             run.segments++;
+        } else {
+            // The whole batch sits in the top second, so it covers no second yet. A zero-width segment at toUnix keeps
+            // its message-id cursor (continuationBelow), so a capped rerun goes on below it instead of fetching the
+            // same messages again. It changes no gap: the planner ignores a segment that covers no second.
+            this.store.insertSyncSegment(chatId, {
+                fromDateUnix: toUnix,
+                toDateUnix: toUnix,
+                fromMsgId: run.lowestMsgId,
+                toMsgId: run.highestMsgId,
+            });
         }
 
         run.top = Math.min(run.top, coveredFrom);

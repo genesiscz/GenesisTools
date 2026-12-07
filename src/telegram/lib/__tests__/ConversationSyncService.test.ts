@@ -238,6 +238,53 @@ describe("ConversationSyncService batches", () => {
         expect(store.countMessages(CHAT_ID, { includeDeleted: true })).toBe(3);
     });
 
+    it("keeps the cursor of a capped batch that lies wholly in the second below the range top", async () => {
+        const sameSecond = [3, 2, 1].map(
+            (id) =>
+                new Api.Message({
+                    id,
+                    peerId: new Api.PeerUser({ userId: bigInt(CHAT_ID) }),
+                    date: NEWEST_DATE,
+                    message: `invented message ${id}`,
+                })
+        );
+        const since = new Date((NEWEST_DATE - 86_400) * 1000);
+        // The range top is one second above the messages, so the first batch covers no whole second.
+        const until = new Date((NEWEST_DATE + 1) * 1000);
+
+        await new ConversationSyncService(new ScriptedClient(sameSecond), store).syncRange(CHAT_ID, since, until, {
+            limit: 2,
+        });
+        const rerun = await new ConversationSyncService(new ScriptedClient(sameSecond), store).syncRange(
+            CHAT_ID,
+            since,
+            until,
+            { limit: 2 }
+        );
+
+        expect(rerun.synced).toBe(1);
+        expect(store.countMessages(CHAT_ID, { includeDeleted: true })).toBe(3);
+    });
+
+    it("spends one limit across every gap of the range", async () => {
+        store.insertSyncSegment(CHAT_ID, {
+            fromDateUnix: NEWEST_DATE - 100 * 60,
+            toDateUnix: NEWEST_DATE - 50 * 60,
+            fromMsgId: 200,
+            toMsgId: 250,
+        });
+
+        const result = await new ConversationSyncService(new ScriptedClient(inventMessages(300)), store).syncRange(
+            CHAT_ID,
+            new Date((NEWEST_DATE - 86_400) * 1000),
+            new Date((NEWEST_DATE + 60) * 1000),
+            { limit: 30 }
+        );
+
+        expect(result.synced).toBe(30);
+        expect(store.countMessages(CHAT_ID, { includeDeleted: true })).toBe(30);
+    });
+
     it("refuses a limit that is not a whole number above 0 before it fetches or records anything", async () => {
         const client = new ScriptedClient(inventMessages(5));
         const service = new ConversationSyncService(client, store);
