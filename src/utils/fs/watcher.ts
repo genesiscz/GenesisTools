@@ -130,6 +130,11 @@ export function isTransientError(err: unknown): boolean {
     return false;
 }
 
+/**
+ * Never watch a folder that holds a SQLite database this process has open. On macOS the FSEvents backend opens and
+ * closes a file to tell a create from a rename, and that close drops every POSIX lock the process holds on the file,
+ * the locks of the open connection included (`.claude/rules/database.md`).
+ */
 export async function createWatcher(
     dir: string,
     callback: WatcherCallback,
