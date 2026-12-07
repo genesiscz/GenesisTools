@@ -1081,6 +1081,6 @@ describe("the counts per project (P8)", () => {
         await runSyncOnce(deps());
         await write(ctx("other"), { verb: "comment", ref: id, text: "a note" });
         await runSyncOnce(deps());
-        expect(projectCounts(db)).toEqual([{ project: "App", spotted: 2, reopened: 0, held: 1 }]);
+        expect(projectCounts(db)).toEqual([{ project: "App", spotted: 2, reopened: 0, fixed: 0, held: 1 }]);
     });
 });
