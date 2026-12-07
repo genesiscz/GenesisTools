@@ -6867,6 +6867,19 @@ public enum WorkListParamsSeverityItem: String, Codable, Sendable {
     case value3 = "low"
 }
 
+public enum WorkListParamsOrder: String, Codable, Sendable {
+    case value0 = "created"
+    case value1 = "updated"
+}
+
+public enum WorkListParamsPairingItem: String, Codable, Sendable {
+    case value0 = "in-sync"
+    case value1 = "pending"
+    case value2 = "held"
+    case value3 = "drift"
+    case value4 = "failed"
+}
+
 public struct WorkListParamsCall: Codable, Sendable {
     public var `request`: String?
     public var `dryRun`: Bool?
@@ -6914,8 +6927,10 @@ public struct WorkListParams: Codable, Sendable {
     public var `fields`: [String]?
     public var `limit`: Int?
     public var `after`: String?
+    public var `order`: WorkListParamsOrder?
+    public var `pairing`: [WorkListParamsPairingItem]?
     public var `call`: WorkListParamsCall?
-    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkListParamsStateItem]? = nil, `type`: [WorkListParamsTypeItem]? = nil, `tag`: String? = nil, `severity`: [WorkListParamsSeverityItem]? = nil, `worker`: String? = nil, `fields`: [String]? = nil, `limit`: Int? = nil, `after`: String? = nil, `call`: WorkListParamsCall? = nil) {
+    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkListParamsStateItem]? = nil, `type`: [WorkListParamsTypeItem]? = nil, `tag`: String? = nil, `severity`: [WorkListParamsSeverityItem]? = nil, `worker`: String? = nil, `fields`: [String]? = nil, `limit`: Int? = nil, `after`: String? = nil, `order`: WorkListParamsOrder? = nil, `pairing`: [WorkListParamsPairingItem]? = nil, `call`: WorkListParamsCall? = nil) {
         self.`project` = `project`
         self.`under` = `under`
         self.`deep` = `deep`
@@ -6930,9 +6945,11 @@ public struct WorkListParams: Codable, Sendable {
         self.`fields` = `fields`
         self.`limit` = `limit`
         self.`after` = `after`
+        self.`order` = `order`
+        self.`pairing` = `pairing`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `tag`; case `severity`; case `worker`; case `fields`; case `limit`; case `after`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `tag`; case `severity`; case `worker`; case `fields`; case `limit`; case `after`; case `order`; case `pairing`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
@@ -6949,6 +6966,8 @@ public struct WorkListParams: Codable, Sendable {
         self.`fields` = try box.decodeIfPresent([String].self, forKey: .`fields`)
         self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
         self.`after` = try box.decodeIfPresent(String.self, forKey: .`after`)
+        self.`order` = try box.decodeIfPresent(WorkListParamsOrder.self, forKey: .`order`)
+        self.`pairing` = try box.decodeIfPresent([WorkListParamsPairingItem].self, forKey: .`pairing`)
         self.`call` = try box.decodeIfPresent(WorkListParamsCall.self, forKey: .`call`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -6967,6 +6986,8 @@ public struct WorkListParams: Codable, Sendable {
         try box.encodeIfPresent(`fields`, forKey: .`fields`)
         try box.encodeIfPresent(`limit`, forKey: .`limit`)
         try box.encodeIfPresent(`after`, forKey: .`after`)
+        try box.encodeIfPresent(`order`, forKey: .`order`)
+        try box.encodeIfPresent(`pairing`, forKey: .`pairing`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
 }
@@ -7010,6 +7031,59 @@ public enum WorkListResultOption0ValueDataItemSeverity: String, Codable, Sendabl
     case value3 = "low"
 }
 
+public enum WorkListResultOption0ValueDataItemPairingsItemState: String, Codable, Sendable {
+    case value0 = "in-sync"
+    case value1 = "pending"
+    case value2 = "held"
+    case value3 = "drift"
+    case value4 = "failed"
+}
+
+public enum WorkListResultOption0ValueDataItemPairingsItemDriftDirection: String, Codable, Sendable {
+    case value0 = "local"
+    case value1 = "remote"
+}
+
+public struct WorkListResultOption0ValueDataItemPairingsItem: Codable, Sendable {
+    public var `connector`: String
+    public var `displayName`: String?
+    public var `enabled`: Bool
+    public var `remoteKey`: String
+    public var `state`: WorkListResultOption0ValueDataItemPairingsItemState
+    public var `driftDirection`: WorkListResultOption0ValueDataItemPairingsItemDriftDirection?
+    public var `note`: String?
+    public init(`connector`: String, `displayName`: String? = nil, `enabled`: Bool, `remoteKey`: String, `state`: WorkListResultOption0ValueDataItemPairingsItemState, `driftDirection`: WorkListResultOption0ValueDataItemPairingsItemDriftDirection? = nil, `note`: String? = nil) {
+        self.`connector` = `connector`
+        self.`displayName` = `displayName`
+        self.`enabled` = `enabled`
+        self.`remoteKey` = `remoteKey`
+        self.`state` = `state`
+        self.`driftDirection` = `driftDirection`
+        self.`note` = `note`
+    }
+    private enum CodingKeys: String, CodingKey { case `connector`; case `displayName`; case `enabled`; case `remoteKey`; case `state`; case `driftDirection`; case `note` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`connector` = try box.decode(String.self, forKey: .`connector`)
+        self.`displayName` = try box.decodeIfPresent(String.self, forKey: .`displayName`)
+        self.`enabled` = try box.decode(Bool.self, forKey: .`enabled`)
+        self.`remoteKey` = try box.decode(String.self, forKey: .`remoteKey`)
+        self.`state` = try box.decode(WorkListResultOption0ValueDataItemPairingsItemState.self, forKey: .`state`)
+        self.`driftDirection` = try box.decodeIfPresent(WorkListResultOption0ValueDataItemPairingsItemDriftDirection.self, forKey: .`driftDirection`)
+        self.`note` = try box.decodeIfPresent(String.self, forKey: .`note`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`connector`, forKey: .`connector`)
+        try box.encodeIfPresent(`displayName`, forKey: .`displayName`)
+        try box.encode(`enabled`, forKey: .`enabled`)
+        try box.encode(`remoteKey`, forKey: .`remoteKey`)
+        try box.encode(`state`, forKey: .`state`)
+        try box.encodeIfPresent(`driftDirection`, forKey: .`driftDirection`)
+        try box.encodeIfPresent(`note`, forKey: .`note`)
+    }
+}
+
 public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
     public var `ref`: String?
     public var `state`: WorkListResultOption0ValueDataItemState?
@@ -7025,7 +7099,8 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
     public var `due`: String?
     public var `tags`: [String]?
     public var `updated`: String?
-    public init(`ref`: String? = nil, `state`: WorkListResultOption0ValueDataItemState? = nil, `type`: WorkListResultOption0ValueDataItemType? = nil, `severity`: WorkListResultOption0ValueDataItemSeverity? = nil, `worker`: String? = nil, `title`: String? = nil, `project`: String? = nil, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `rank`: String? = nil, `due`: String? = nil, `tags`: [String]? = nil, `updated`: String? = nil) {
+    public var `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]?
+    public init(`ref`: String? = nil, `state`: WorkListResultOption0ValueDataItemState? = nil, `type`: WorkListResultOption0ValueDataItemType? = nil, `severity`: WorkListResultOption0ValueDataItemSeverity? = nil, `worker`: String? = nil, `title`: String? = nil, `project`: String? = nil, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `rank`: String? = nil, `due`: String? = nil, `tags`: [String]? = nil, `updated`: String? = nil, `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]? = nil) {
         self.`ref` = `ref`
         self.`state` = `state`
         self.`type` = `type`
@@ -7040,8 +7115,9 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`due` = `due`
         self.`tags` = `tags`
         self.`updated` = `updated`
+        self.`pairings` = `pairings`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `rank`; case `due`; case `tags`; case `updated` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `rank`; case `due`; case `tags`; case `updated`; case `pairings` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decodeIfPresent(String.self, forKey: .`ref`)
@@ -7058,6 +7134,7 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`due` = try box.decodeIfPresent(String.self, forKey: .`due`)
         self.`tags` = try box.decodeIfPresent([String].self, forKey: .`tags`)
         self.`updated` = try box.decodeIfPresent(String.self, forKey: .`updated`)
+        self.`pairings` = try box.decodeIfPresent([WorkListResultOption0ValueDataItemPairingsItem].self, forKey: .`pairings`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -7075,6 +7152,7 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         try box.encodeIfPresent(`due`, forKey: .`due`)
         try box.encodeIfPresent(`tags`, forKey: .`tags`)
         try box.encodeIfPresent(`updated`, forKey: .`updated`)
+        try box.encodeIfPresent(`pairings`, forKey: .`pairings`)
     }
 }
 

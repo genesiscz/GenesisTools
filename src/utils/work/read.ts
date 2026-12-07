@@ -95,12 +95,12 @@ export function listItems(db: Database, query: ListQuery): ListResult {
 
         filter.ids = intersect(filter.ids, under.ids);
         slots = under.slots;
-        filter.order = "manual";
+        filter.order = query.order === "updated" ? "updated" : "manual";
     }
 
     if (query.top === true) {
         filter.ids = intersect(filter.ids, rootIds(db, query.project));
-        filter.order = "manual";
+        filter.order = query.order === "updated" ? "updated" : "manual";
     }
 
     if (query.spottedIn !== undefined) {
@@ -119,7 +119,7 @@ export function listItems(db: Database, query: ListQuery): ListResult {
 
     const rows = selectItems(db, filter).map((item) => toRow(item, slots.get(item.id)));
 
-    if (slots.size > 0) {
+    if (slots.size > 0 && filter.order !== "updated") {
         rows.sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot));
     }
 
