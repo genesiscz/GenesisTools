@@ -4,6 +4,7 @@
  *   tools gitlab pr 42                         the MR: title, author, branches, state, threads, my drafts
  *   tools gitlab pr 42 review --give           facts for a review
  *   tools gitlab pr 42 comments …              threads, drafts, replies, new comments, publish
+ *   tools gitlab pr 42 fix-link <path>         the link that cites a fix: the MR diff of one file at its commit
  *   tools gitlab pr 42,43 labels --add x       labels on one MR or a comma list
  *   tools gitlab pr stale preflight …          the open-MR sweep
  *   tools gitlab pr touching bun.lock          open MRs that change a file
@@ -13,6 +14,7 @@
  */
 
 import { registerLabels } from "@app/gitlab/commands/batch-label";
+import { registerFixLink } from "@app/gitlab/commands/fix-link";
 import { registerPrReview } from "@app/gitlab/commands/pr-review";
 import { registerComments } from "@app/gitlab/commands/review-drafts";
 import { registerCommentsPost, registerReviewJudgements } from "@app/gitlab/commands/review-judgements";
@@ -55,6 +57,7 @@ export function registerPr(program: Command): Command {
 
     registerReviewJudgements(registerPrReview(pr));
     registerCommentsPost(registerComments(pr));
+    registerFixLink(pr);
     registerLabels(pr);
     registerStaleBranches(pr);
     registerTouching(pr);

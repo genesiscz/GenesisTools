@@ -10,6 +10,7 @@ import {
     alreadyPosted,
     blockingErrors,
     describeStep,
+    landedNote,
     ledgerPath,
     loadLedger,
     pendingDraftFor,
@@ -245,6 +246,7 @@ describe("comments post plan", () => {
                 [],
                 { ...good, kind: "unknown" },
                 { ...good, bodyHash: "" },
+                { ...good, sourceHash: "moved" },
                 { ...good, at: 1 },
                 { ...good, at: "invalid" },
                 { ...good, draftId: "77" },
@@ -298,6 +300,38 @@ describe("comments post plan", () => {
 
         expect(alreadyPosted(ledger, reply)).not.toBeNull();
         expect(unverifiedSteps(ledger, [reply, reword]).map((step) => step.id)).toEqual(["T01"]);
+    });
+
+    test("a reply whose fix link moved to a newer commit is skipped, and a changed text is posted", () => {
+        const [reply] = plan(["T01"]).steps;
+
+        if (reply.kind !== "reply") {
+            throw new Error("expected a reply step");
+        }
+
+        const link = (sha: string) =>
+            `<sup>[[fixed](https://gitlab.example.com/group/app/-/merge_requests/42/diffs?commit_id=${sha})]</sup>`;
+        const written = { ...reply, body: "Fixed {{fixed src/b.ts}}." };
+        const first = { ...reply, body: `Fixed ${link("aaaa")}.` };
+        const later = { ...reply, body: `Fixed ${link("bbbb")}.` };
+        const ledger = {
+            T01: {
+                kind: reply.kind,
+                bodyHash: stepHash(first),
+                sourceHash: stepHash(written),
+                at: "2026-10-07T05:00:00Z",
+                verified: false,
+            },
+        };
+        const landed = alreadyPosted(ledger, later, written);
+
+        expect(landed).not.toBeNull();
+        expect(landedNote(landed, later)).toContain("fix link of an older commit");
+        expect(landedNote(alreadyPosted(ledger, first, written), first)).toContain("not read back yet");
+        expect(landedNote(null, later)).toBe("");
+        expect(unverifiedSteps(ledger, [later])).toEqual([]);
+        expect(alreadyPosted(ledger, later)).toBeNull();
+        expect(alreadyPosted(ledger, later, { ...written, body: "Fixed for good {{fixed src/b.ts}}." })).toBeNull();
     });
 
     test("a verdict left as the skeleton's choices or a hint is not judged, for post as for check", () => {

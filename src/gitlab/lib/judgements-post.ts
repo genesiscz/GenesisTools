@@ -239,6 +239,8 @@ export interface LedgerEntry {
     draftId?: number;
     /** False until the read-back saw the effect on GitLab; a re-run reads such a step back again, never posts it twice. */
     verified?: boolean;
+    /** The step as the judgements file writes it, before a fix token became a link. A newer commit moves the link, not the step. */
+    sourceHash?: string;
 }
 
 export type Ledger = Record<string, LedgerEntry>;
@@ -271,7 +273,9 @@ function isStoredLedger(value: unknown): value is Ledger {
                 Number.isFinite(Date.parse(entry.at)) &&
                 (!Object.hasOwn(entry, "draftId") ||
                     (Number.isSafeInteger(entry.draftId) && Number(entry.draftId) > 0)) &&
-                (!Object.hasOwn(entry, "verified") || typeof entry.verified === "boolean")
+                (!Object.hasOwn(entry, "verified") || typeof entry.verified === "boolean") &&
+                (!Object.hasOwn(entry, "sourceHash") ||
+                    (typeof entry.sourceHash === "string" && /^[0-9a-f]{16}$/.test(entry.sourceHash)))
         )
     );
 }
@@ -310,11 +314,33 @@ export function saveLedger(path: string, ledger: Ledger): void {
     atomicWriteFileSync(path, SafeJSON.stringify(ledger, null, 2));
 }
 
-/** The step already landed with the same effect: a re-run does not post it again. */
-export function alreadyPosted(ledger: Ledger, step: PostStep): LedgerEntry | null {
+/**
+ * The step already landed with the same effect: a re-run does not post it again. `written` is the step before
+ * its fix tokens became links, so a step whose link moved to a newer commit still counts as landed.
+ */
+export function alreadyPosted(ledger: Ledger, step: PostStep, written: PostStep = step): LedgerEntry | null {
     const entry = ledger[step.id];
 
-    return entry && entry.kind === step.kind && entry.bodyHash === stepHash(step) ? entry : null;
+    if (!entry || entry.kind !== step.kind) {
+        return null;
+    }
+
+    return entry.bodyHash === stepHash(step) || entry.sourceHash === stepHash(written) ? entry : null;
+}
+
+/** What the dry run says about a step that landed before; empty for a step that did not. */
+export function landedNote(landed: LedgerEntry | null, step: PostStep): string {
+    if (!landed) {
+        return "";
+    }
+
+    if (landed.bodyHash !== stepHash(step)) {
+        return `  (already posted ${landed.at} with the fix link of an older commit, skipped: the draft keeps that link)`;
+    }
+
+    return landed.verified === false
+        ? `  (posted ${landed.at}, not read back yet: read back again, not posted again)`
+        : `  (already posted ${landed.at}, skipped)`;
 }
 
 /**
