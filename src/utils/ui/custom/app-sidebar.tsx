@@ -57,6 +57,8 @@ interface AppSidebarProps {
         LinkComponent: SidebarLinkComponent;
     }>;
     LinkComponent: SidebarLinkComponent;
+    /** Extra content of the scroll area, after the nav groups (a tree of the open project, a list of pins). */
+    children?: ReactNode;
 }
 
 const groupLabel: Record<SidebarGroupTheme, string> = {
@@ -86,6 +88,7 @@ export function AppSidebar({
     renderFooter,
     MenuItemComponent,
     LinkComponent,
+    children,
 }: AppSidebarProps) {
     const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
@@ -165,6 +168,7 @@ export function AppSidebar({
                         </SidebarGroupContent>
                     </SidebarGroup>
                 ))}
+                {children}
             </SidebarContent>
 
             {renderFooter ? (
