@@ -1,13 +1,13 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
-import { hasAudio, primaryVideo, readMediaFacts } from "@genesiscz/utils/video/media-facts";
+import { joinTracks } from "@genesiscz/utils/video/join-tracks";
+import { readMediaFacts } from "@genesiscz/utils/video/media-facts";
 import { discardParts } from "../../stream/download";
 import {
     buildYtDlpArgs,
     canStartFromBeginning,
-    ffmpegMuxArgs,
     finishedTrackFile,
     META_PRINT,
     outputName,
@@ -18,11 +18,12 @@ import {
     type YoutubeMeta,
 } from "./plan";
 
-const PROGRESS_EVERY_MS = 10_000;
 const HOUR_MS = 3_600_000;
-const MUX_TIMEOUT_MS = 30 * 60_000;
-/** The video and the audio may differ a little in length; more than this means one of them is cut. */
-const MAX_LENGTH_GAP_SEC = 3;
+/** The tools a download needs, each with the command that installs it. */
+const REQUIRED_TOOLS = [
+    { name: "yt-dlp", install: "brew install yt-dlp" },
+    { name: "ffmpeg", install: "brew install ffmpeg" },
+] as const;
 
 export interface YoutubeDownloadOptions {
     /** Folder for the result; default `~/Downloads/yt-<id>`. */
@@ -35,6 +36,8 @@ export interface YoutubeDownloadOptions {
     fromStart: boolean;
     /** The whole download is stopped after this long, so a stream that never ends cannot run forever. */
     maxHours: number;
+    /** How often a "progress" event reports both tracks. */
+    progressEveryMs: number;
 }
 
 /** What the download tells its caller while it runs; the caller decides how to show it. */
@@ -160,70 +163,6 @@ async function downloadTrack({
     return join(partsDir, file);
 }
 
-async function muxTracks({ video, audio, output }: { video: string; audio: string; output: string }): Promise<void> {
-    const proc = Bun.spawn(ffmpegMuxArgs({ video, audio, output }), {
-        stdout: "ignore",
-        stderr: "pipe",
-        signal: AbortSignal.timeout(MUX_TIMEOUT_MS),
-    });
-    const [stderr, status] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-
-    if (status !== 0) {
-        throw new Error(`ffmpeg could not join the video and the audio (exit ${status}): ${stderr.trim().slice(-400)}`);
-    }
-}
-
-/** The joined file must hold a video and an audio track, last as long as its input, and not be cut short. */
-async function verifyJoined({
-    output,
-    video,
-    audio,
-    signal,
-}: {
-    output: string;
-    video: string;
-    audio: string;
-    signal: AbortSignal;
-}): Promise<number | null> {
-    const [joined, videoFacts, audioFacts] = await Promise.all([
-        readMediaFacts({ input: output, signal }),
-        readMediaFacts({ input: video, signal }),
-        readMediaFacts({ input: audio, signal }),
-    ]);
-
-    if (!primaryVideo(joined) || !hasAudio(joined)) {
-        throw new Error("The joined file lacks a video or an audio track");
-    }
-
-    const expected = Math.min(
-        videoFacts.durationSec ?? Number.POSITIVE_INFINITY,
-        audioFacts.durationSec ?? Number.POSITIVE_INFINITY
-    );
-
-    if (
-        Number.isFinite(expected) &&
-        joined.durationSec !== null &&
-        joined.durationSec < expected - MAX_LENGTH_GAP_SEC
-    ) {
-        throw new Error(
-            `The joined file is ${joined.durationSec.toFixed(1)} s but its input is ${expected.toFixed(1)} s`
-        );
-    }
-
-    if (
-        videoFacts.durationSec !== null &&
-        audioFacts.durationSec !== null &&
-        Math.abs(videoFacts.durationSec - audioFacts.durationSec) > MAX_LENGTH_GAP_SEC
-    ) {
-        logger.warn(
-            { video: videoFacts.durationSec, audio: audioFacts.durationSec },
-            "The video and the audio differ in length by more than a few seconds"
-        );
-    }
-
-    return joined.durationSec;
-}
-
 /**
  * Downloads a YouTube video, a live stream or the replay of one into one verified mp4. Video and audio download at
  * the same time in two yt-dlp processes, then ffmpeg joins them without re-encoding. A rerun with the same folder
@@ -240,8 +179,12 @@ export async function downloadYoutube({
     signal: AbortSignal;
     onEvent?: (event: YoutubeDownloadEvent) => void;
 }): Promise<YoutubeDownloadResult> {
-    if (!Bun.which("yt-dlp") || !Bun.which("ffmpeg")) {
-        throw new Error("yt-dlp and ffmpeg are needed (brew install yt-dlp ffmpeg)");
+    const missing = REQUIRED_TOOLS.filter((tool) => !Bun.which(tool.name));
+
+    if (missing.length > 0) {
+        const names = missing.map((tool) => tool.name).join(" and ");
+        const install = missing.map((tool) => tool.install).join(" && ");
+        throw new Error(`${names} ${missing.length === 1 ? "is" : "are"} not installed. Install with: ${install}`);
     }
 
     const fragments = Math.max(1, options.fragments);
@@ -271,9 +214,12 @@ export async function downloadYoutube({
 
     mkdirSync(partsDir, { recursive: true });
     const latest = new Map<TrackKind, TrackProgress>();
-    const timer = setInterval(() => {
-        onEvent({ kind: "progress", video: latest.get("video"), audio: latest.get("audio") });
-    }, PROGRESS_EVERY_MS);
+    const timer = setInterval(
+        () => {
+            onEvent({ kind: "progress", video: latest.get("video"), audio: latest.get("audio") });
+        },
+        Math.max(100, options.progressEveryMs)
+    );
 
     let tracks: string[];
 
@@ -295,11 +241,8 @@ export async function downloadYoutube({
     }
 
     const [video, audio] = tracks;
-    const partial = join(outDir, `${meta.id}.partial.mp4`);
     onEvent({ kind: "joining" });
-    await muxTracks({ video, audio, output: partial });
-    const durationSec = await verifyJoined({ output: partial, video, audio, signal });
-    renameSync(partial, final);
+    const durationSec = await joinTracks({ video, audio, output: final, signal });
     const partsTrashBatch = discardParts(partsDir);
 
     return {

@@ -134,26 +134,3 @@ export function safeFileName(name: string): string {
 export function outputName(meta: YoutubeMeta): string {
     return `${safeFileName(`${meta.channel} - ${meta.title}`)} [${meta.id}].mp4`;
 }
-
-export function ffmpegMuxArgs({ video, audio, output }: { video: string; audio: string; output: string }): string[] {
-    return [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        video,
-        "-i",
-        audio,
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        "-c",
-        "copy",
-        "-movflags",
-        "+faststart",
-        output,
-    ];
-}

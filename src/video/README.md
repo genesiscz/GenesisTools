@@ -349,8 +349,12 @@ How the download works:
   `grace-other` (60 minutes by default) before it is deleted. A stopped, live or incomplete download keeps the folder
   for a resume, and `--keep-parts` always keeps it. (The `--keep-parts` help line says 10 minutes; the code uses the
   `grace-other` setting.)
-- **Not supported:** encrypted segments, byte-range playlists, and audio in a separate playlist (for that one the
-  error suggests yt-dlp on the master playlist URL).
+- **Audio in a separate playlist** (a master playlist whose variant names an `EXT-X-MEDIA` audio group with its own
+  URI): the video variant and the default audio rendition download at the same time, each into its own folder inside
+  `<out>.parts` (`video.ts`, `audio.ts`, each with its own state, so a rerun resumes both), and `ffmpeg -c copy`
+  joins them into `--out`. The joined file is checked (a video and an audio track, not shorter than the tracks)
+  before it gets its name.
+- **Not supported:** encrypted segments and byte-range playlists.
 
 `state.json` holds the replayed headers, cookies included, so it is written with mode 600.
 
@@ -416,8 +420,8 @@ processes, `--fragments` each, default 8) into `<out-dir>/<id>.parts`, and joins
 from their first second unless `--no-from-start`. The joined file is checked (a video and an audio track, not
 shorter than its input) before it gets its name, and the parts then go to the `tools rm` trash. Run the same
 command again to resume; a finished file is not downloaded again. `--max-hours` (default 12) stops a stream that
-never ends. Needs `yt-dlp` and `ffmpeg` (`brew install yt-dlp ffmpeg`); when YouTube changes its player, run
-`yt-dlp -U` first.
+never ends. `--progress-every <seconds>` (default 1) sets how often the progress line updates; it updates in place. Needs `yt-dlp` and `ffmpeg`; when one is missing, the command stops at once and prints the `brew install` line
+for it. When YouTube changes its player, run `yt-dlp -U` first.
 
 ### kick, twitch: clips, VODs and the clips manifest
 

@@ -23,7 +23,12 @@ interface: YouTube is the only site, and a seam for one implementation is a gues
 Main disadvantage: the download depends on yt-dlp keeping up with YouTube's player. On 2026-12-07 its JS challenge
 solver crashed on every run and the downloads still worked; a later player change can stop them until `yt-dlp -U`.
 
-Rejected: teaching the HLS engine separate audio groups (a larger change to a 940-line downloader, with no proof
+Later the same day the HLS engine learned separate audio playlists (two tracks, then the shared
+`joinTracks` of `@genesiscz/utils/video/join-tracks`, which this command uses too). The YouTube command stays on
+yt-dlp, because YouTube gives its HLS manifest only through its player and the first second of a live stream was
+not shown to be reachable that way.
+
+Rejected: teaching the HLS engine separate audio groups instead (a larger change to a 940-line downloader, with no proof
 that YouTube's HLS playlist reaches the first second); one yt-dlp with `bv*+ba` (the tracks download in sequence);
 a generic track pipeline with a source registry (only one source exists); importing `src/youtube/lib/yt-dlp.ts`
 (couples two tools, and it has no live or per-track mode).

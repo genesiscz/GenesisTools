@@ -13,6 +13,7 @@ interface DownloadFlags {
     fragments: string;
     fromStart: boolean;
     maxHours: string;
+    progressEvery: string;
     json?: boolean;
 }
 
@@ -25,19 +26,25 @@ function describeTrack(kind: TrackKind, progress: TrackProgress | undefined): st
     return `${kind} ${progress.percent.toFixed(1)}%${fragments}`;
 }
 
-function showEvent(event: YoutubeDownloadEvent): void {
-    if (event.kind === "started") {
-        const { meta, fromStart } = event;
-        const start = fromStart ? ", taken from its start" : "";
-        out.log.info(`${meta.channel}: ${meta.title} [${meta.id}] is ${meta.liveStatus}${start}`);
-        out.log.info(`Saving to ${event.file}`);
-    } else if (event.kind === "already-downloaded") {
-        out.log.info(`Already downloaded: ${event.file}`);
-    } else if (event.kind === "progress") {
-        out.log.info(`${describeTrack("video", event.video)} | ${describeTrack("audio", event.audio)}`);
-    } else {
-        out.log.info("Both tracks are complete. Joining them without re-encoding.");
-    }
+type Spinner = ReturnType<typeof out.spinner>;
+
+/** Shows the download's events: the progress on one spinner line that updates in place, the rest as log lines. */
+function eventPrinter(spinner: Spinner | null): (event: YoutubeDownloadEvent) => void {
+    return (event) => {
+        if (event.kind === "started") {
+            const { meta, fromStart } = event;
+            const start = fromStart ? ", taken from its start" : "";
+            out.log.info(`${meta.channel}: ${meta.title} [${meta.id}] is ${meta.liveStatus}${start}`);
+            out.log.info(`Saving to ${event.file}`);
+            spinner?.start("Starting the video and the audio download");
+        } else if (event.kind === "already-downloaded") {
+            out.log.info(`Already downloaded: ${event.file}`);
+        } else if (event.kind === "progress") {
+            spinner?.message(`${describeTrack("video", event.video)} | ${describeTrack("audio", event.audio)}`);
+        } else {
+            spinner?.message("Both tracks are complete. Joining them without re-encoding.");
+        }
+    };
 }
 
 export function registerYoutubeCommands(program: Command): void {
@@ -55,10 +62,13 @@ export function registerYoutubeCommands(program: Command): void {
         .option("--fragments <n>", "Fragments fetched at once for each track", "8")
         .option("--no-from-start", "Follow a live stream from now on instead of from its first second")
         .option("--max-hours <n>", "Stop after this many hours, so a stream that never ends cannot run forever", "12")
+        .option("--progress-every <seconds>", "How often the progress line updates", "1")
         .option("--json", "Print the result as JSON")
         .action(async (url: string, flags: DownloadFlags) => {
             await withInterrupt(
                 async (signal) => {
+                    const spinner = flags.json ? null : out.spinner();
+
                     try {
                         const result = await downloadYoutube({
                             url,
@@ -68,16 +78,18 @@ export function registerYoutubeCommands(program: Command): void {
                                 fragments: parseNonNegativeInt(flags.fragments, "--fragments"),
                                 fromStart: flags.fromStart,
                                 maxHours: parseNonNegativeInt(flags.maxHours, "--max-hours"),
+                                progressEveryMs: parseNonNegativeInt(flags.progressEvery, "--progress-every") * 1000,
                             },
                             signal,
-                            onEvent: showEvent,
+                            onEvent: eventPrinter(spinner),
                         });
                         const length =
                             result.durationSec === null ? "unknown length" : `${Math.round(result.durationSec)} s`;
-                        out.log.success(`Saved ${result.file} (${formatBytes(result.bytes)}, ${length})`);
+                        spinner?.stop(`Saved ${result.file} (${formatBytes(result.bytes)}, ${length})`);
                         out.result(flags.json ? SafeJSON.stringify(result, null, 2) : result.file);
                     } catch (error) {
-                        logger.error({ error }, "YouTube download failed");
+                        spinner?.stop("Failed.");
+                        logger.debug({ error }, "YouTube download failed");
                         out.log.error(error instanceof Error ? error.message : String(error));
                         process.exitCode = 1;
                     }

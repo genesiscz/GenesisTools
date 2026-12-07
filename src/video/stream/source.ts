@@ -1,4 +1,11 @@
-import { type HlsMediaPlaylist, type HlsPlaylist, type HlsVariant, parsePlaylist } from "@genesiscz/utils/hls/playlist";
+import {
+    type HlsAudioRendition,
+    type HlsMasterPlaylist,
+    type HlsMediaPlaylist,
+    type HlsPlaylist,
+    type HlsVariant,
+    parsePlaylist,
+} from "@genesiscz/utils/hls/playlist";
 import { logger } from "@genesiscz/utils/logger";
 import { chooseQuality } from "@genesiscz/utils/video/choose-quality";
 
@@ -115,6 +122,55 @@ export function chooseVariant(variants: HlsVariant[], quality: string): HlsVaria
     });
 }
 
+/** The audio rendition a variant names, `DEFAULT=YES` first; undefined when its audio is inside the variant. */
+export function audioRenditionFor(master: HlsMasterPlaylist, variant: HlsVariant): HlsAudioRendition | undefined {
+    if (!variant.audioGroup) {
+        return undefined;
+    }
+
+    const group = master.audioRenditions.filter((rendition) => rendition.groupId === variant.audioGroup);
+    return group.find((rendition) => rendition.isDefault) ?? group[0];
+}
+
+/** A stream whose video and audio are two playlists: each is a source of its own. */
+export interface SplitTracks {
+    video: StreamSource;
+    audio: StreamSource;
+}
+
+/**
+ * The two tracks of a master playlist whose chosen variant keeps its audio in a separate rendition, each pointing at
+ * its media playlist. Null for every other stream, which `resolveMedia` reads as one track.
+ */
+export async function resolveSplitTracks({
+    source,
+    quality,
+    signal,
+}: {
+    source: StreamSource;
+    quality: string;
+    signal?: AbortSignal;
+}): Promise<SplitTracks | null> {
+    const first = await fetchPlaylist({ url: source.playlistUrl, headers: source.headers, signal });
+
+    if (first.kind !== "master" || first.variants.length === 0) {
+        return null;
+    }
+
+    const variant = chooseVariant(first.variants, quality);
+    const audio = audioRenditionFor(first, variant);
+
+    if (!audio) {
+        return null;
+    }
+
+    logger.debug({ video: safeUrl(variant.uri), audio: safeUrl(audio.uri), height: variant.height }, "Split tracks");
+    return {
+        video: { playlistUrl: variant.uri, headers: headersFor(variant.uri, source), page: source.page },
+        audio: { playlistUrl: audio.uri, headers: headersFor(audio.uri, source), page: source.page },
+    };
+}
+
 export interface ResolvedMedia {
     mediaUrl: string;
     playlist: HlsMediaPlaylist;
@@ -141,9 +197,9 @@ export async function resolveMedia({
 
         const variant = chooseVariant(first.variants, quality);
 
-        if (variant.audioGroup && first.separateAudioGroups.includes(variant.audioGroup)) {
+        if (audioRenditionFor(first, variant)) {
             throw new Error(
-                "This stream keeps its audio in a separate playlist, which this downloader does not merge yet. For a YouTube page use tools video youtube download <url>; otherwise try yt-dlp on the master playlist URL."
+                "This stream keeps its audio in a separate playlist: resolveSplitTracks gives its two tracks, which downloadStream fetches side by side"
             );
         }
 
