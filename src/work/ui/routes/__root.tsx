@@ -1,5 +1,6 @@
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
 import { workQuery } from "@app/work/ui/lib/hooks";
+import { type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
 import { WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
 import appCss from "@app/work/ui/styles.css?url";
 import { AppShell, AppSidebar, type SidebarNavGroup } from "@genesiscz/utils/ui/custom";
@@ -92,11 +93,14 @@ function titleOf(pathname: string, project: string | undefined): string {
     return "Overview";
 }
 
+const LIVE_LABEL: Record<LiveStatus, string> = { connecting: "Connecting", live: "Live", offline: "Offline" };
+
 function WorkShell({ children }: { children: ReactNode }) {
     const theme = useDashboardTheme("work");
     const pathname = useRouterState({ select: (state) => state.location.pathname });
     const project = projectOf(pathname);
     const projects = useQuery(workQuery("projects", {}));
+    const live = useLiveWork();
     const navGroups: SidebarNavGroup[] = [
         { label: "", theme: "neutral", items: [{ title: "Overview", url: "/", icon: LayoutDashboard }] },
         {
@@ -113,7 +117,7 @@ function WorkShell({ children }: { children: ReactNode }) {
             themeClass={theme.className || undefined}
             themeKey="work"
             title={titleOf(pathname, project)}
-            statusLabel="Local store"
+            statusLabel={LIVE_LABEL[live]}
             sidebar={
                 <AppSidebar
                     brand={{ initial: "W", name: "Work", tagline: "Items, epics and handoffs", to: "/" }}
