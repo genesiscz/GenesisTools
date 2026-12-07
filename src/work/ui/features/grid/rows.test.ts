@@ -8,6 +8,8 @@ import {
     movedColumns,
     nextOverrides,
     nextSort,
+    refChars,
+    refLabel,
     sortingOf,
     sortParam,
     stepMove,
@@ -184,6 +186,23 @@ describe("drops", () => {
         ]);
         expect(stepMove(items, "w_e>h_x>w_a", 1)).toBeUndefined();
         expect(stepMove(items, "w_e>w_b", -1)).toEqual({ ref: "w_b", parent: "w_e", before: "h_x" });
+    });
+
+    test("a task under its handoff shows its slot in the tree, and the ref column fits the longest ref shown", () => {
+        const member = node("h_x:prometheus", 1, "h_x", {
+            key: "h_x>h_x:prometheus",
+            via: "member",
+            slot: "prometheus",
+        });
+        const rows = [node("h_x", 0, null, { type: "handoff" }), member, node("w_abcdefgh", 0, null)];
+        expect(refLabel(member, "tree")).toBe("prometheus");
+        expect(refLabel(member, "list")).toBe("h_x:prometheus");
+        expect(refChars(rows, "tree")).toBe(10);
+        expect(refChars(rows, "list")).toBe(14);
+        // A ref longer than the column shows its slot, also in the list and on its plan row.
+        const long = node("h_ziwk6xhv:prometheus-unit", 0, null);
+        expect(refLabel(long, "list")).toBe("prometheus-unit");
+        expect(refLabel(node("h_5clob2jn:t12", 0, null), "list")).toBe("h_5clob2jn:t12");
     });
 
     test("a drop onto itself or a row under it is refused", () => {

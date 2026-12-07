@@ -241,6 +241,36 @@ export function dropMove(
     return zone === "before" ? { ...placed, before: onto.ref } : { ...placed, after: onto.ref };
 }
 
+/** The longest whole ref the ref column holds: a task of a handoff, "h_5clob2jn:t12". */
+const REF_MAX = 14;
+
+/**
+ * The ref a row shows, never cut: the slot alone for a task under its handoff in the tree ("t1") and for a task whose
+ * slot is a long name ("h_ziwk6xhv:prometheus-unit" shows "prometheus-unit"), the whole ref anywhere else. The row
+ * gives the whole ref as the title of a slot.
+ */
+export function refLabel(node: OutlineNode, mode: "tree" | "list"): string {
+    const colon = node.ref.indexOf(":");
+    const slot = node.slot ?? (colon < 0 ? undefined : node.ref.slice(colon + 1));
+
+    if (slot !== undefined && ((mode === "tree" && node.via === "member") || node.ref.length > REF_MAX)) {
+        return slot;
+    }
+
+    return node.ref;
+}
+
+/** The longest ref the rows show, in characters. The ref column is that wide, so no ref is cut. */
+export function refChars(nodes: readonly OutlineNode[], mode: "tree" | "list"): number {
+    let longest = 0;
+
+    for (const node of nodes) {
+        longest = Math.max(longest, refLabel(node, mode).length);
+    }
+
+    return longest;
+}
+
 /**
  * The move that takes a row one place up (-1) or down (1) among its siblings, the plan children of the same row (or the
  * roots), placed as a drop beside the neighbour would place it. Undefined at the end of the run, for a member of a

@@ -11,7 +11,7 @@ import {
     PARENT_COLUMN,
     TypeGlyph,
 } from "@app/work/ui/features/grid/columns";
-import type { DropZone, GridItem, Tick } from "@app/work/ui/features/grid/rows";
+import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/features/grid/rows";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
@@ -22,6 +22,7 @@ import {
 } from "@genesiscz/utils/ui/components/dropdown-menu";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ITEM_TYPES, type ItemType } from "@genesiscz/utils/work/model/vocab";
+import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { flexRender, type Row } from "@tanstack/react-table";
 import { type TaskColumn, TaskRow } from "@ui/vitrinka/domain/task-row";
 import { ChevronRight } from "lucide-react";
@@ -116,6 +117,12 @@ function TitleEditor({ title, onDone }: { title: string; onDone: (title: string 
             className="min-w-0 flex-1 rounded-sm border border-input bg-transparent px-1 [font:var(--t-ui)] font-medium text-vk-foreground outline-none focus-visible:border-ring"
         />
     );
+}
+
+/** The ref of a row. A task under its handoff in the tree shows its slot, with the whole ref as its title. */
+function RefCell({ node, mode }: { node: OutlineNode; mode: "tree" | "list" }) {
+    const label = refLabel(node, mode);
+    return label === node.ref ? label : <span title={node.ref}>{label}</span>;
 }
 
 export const ItemRow = memo(function ItemRow({
@@ -213,7 +220,7 @@ export const ItemRow = memo(function ItemRow({
             task={{ key: node.ref, title: node.title, stateWord: stateFace(node.state).label }}
             lead={showState ? false : <StateGlyph state={node.state} />}
             type={showType ? <TypeGlyph type={node.type} /> : null}
-            keyCell={showRef ? undefined : ""}
+            keyCell={showRef ? <RefCell node={node} mode={mode} /> : ""}
             title={
                 <span
                     className="flex min-w-0 flex-1 items-center gap-1"
