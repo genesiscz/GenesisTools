@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { formatLocalDate, formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { type ExportRow, formatMessages } from "../export";
+import { csvCell, type ExportRow, formatMessages } from "../export";
 
 function row(id: number, iso: string, fields: Partial<ExportRow> = {}): ExportRow {
     const date = new Date(iso);
@@ -103,5 +103,18 @@ describe("formatMessages md", () => {
 
         expect(md.split("\n")[0]).toBe("# Invented \\[Group\\]");
         expect(md).toContain(`**Ada\\_B**: Use \\<token\\> \\*here\\* _[file\\_a\\.pdf]_`);
+    });
+});
+
+describe("csvCell", () => {
+    it("prefixes a value a spreadsheet would read as a formula and doubles quotes", () => {
+        expect(["=SUM(A1)", "+1", "-2", "@cmd", "\tx", 'plain "quoted"'].map(csvCell)).toEqual([
+            "'=SUM(A1)",
+            "'+1",
+            "'-2",
+            "'@cmd",
+            "'\tx",
+            'plain ""quoted""',
+        ]);
     });
 });

@@ -72,6 +72,15 @@ function jsonStream(): ExportStream {
     };
 }
 
+/**
+ * A CSV cell that a spreadsheet shows as text: a value that starts with =, +, -, @, a tab or a carriage return would be
+ * read as a formula, so it gets a leading apostrophe (the OWASP CSV injection rule). Quotes are doubled.
+ */
+export function csvCell(value: string): string {
+    const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+    return safe.replace(/"/g, '""');
+}
+
 function csvStream(): ExportStream {
     return {
         start: () => "id,date,sender,direction,text,media",
@@ -79,8 +88,8 @@ function csvStream(): ExportStream {
             rows
                 .map((m) => {
                     const direction = m.is_outgoing ? "sent" : "received";
-                    const text = (m.text ?? "").replace(/"/g, '""').replace(/\n/g, "\\n");
-                    const media = (m.media_desc ?? "").replace(/"/g, '""');
+                    const text = csvCell((m.text ?? "").replace(/\n/g, "\\n"));
+                    const media = csvCell(m.media_desc ?? "");
                     return `\n${m.id},"${m.date_iso}","${m.sender_id ?? ""}","${direction}","${text}","${media}"`;
                 })
                 .join(""),
