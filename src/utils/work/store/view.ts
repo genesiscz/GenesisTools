@@ -148,10 +148,14 @@ export interface ListFilter {
     workerSession?: string;
     limit?: number;
     after?: string;
+    /** Words of the title or the body (each one a prefix), or a part of a ref. */
+    q?: string;
+    /** "manual": the order of siblings (`SIBLING_ORDER`). Absent: by creation, which the `after` cursor needs. */
+    order?: "manual";
 }
 
-/** One indexed query; rows carry no relations. */
-export function selectItems(db: Database, filter: ListFilter): Item[] {
+/** The WHERE parts of a filter: everything but the page (`after`, `limit`) and the order. */
+export function filterClauses(filter: ListFilter): { clauses: string[]; params: (string | number)[] } {
     const clauses: string[] = [];
     const params: (string | number)[] = [];
     const inList = (column: string, values: string[] | undefined) => {
@@ -182,6 +186,31 @@ export function selectItems(db: Database, filter: ListFilter): Item[] {
         clauses.push("json_extract(worker, '$.sessionId') = ?");
         params.push(filter.workerSession);
     }
+
+    const text = filter.q?.trim() ?? "";
+
+    if (text.length > 0) {
+        const words = text
+            .split(/\s+/)
+            .filter((word) => /[\p{L}\p{N}]/u.test(word))
+            .map((word) => `"${word.replaceAll('"', '""')}"*`);
+
+        if (words.length > 0) {
+            clauses.push("(id IN (SELECT id FROM items_fts WHERE items_fts MATCH ?) OR instr(id, ?) > 0)");
+            params.push(words.join(" "), text);
+        } else {
+            clauses.push("instr(id, ?) > 0");
+            params.push(text);
+        }
+    }
+
+    return { clauses, params };
+}
+
+/** One indexed query; rows carry no relations. */
+export function selectItems(db: Database, filter: ListFilter): Item[] {
+    const { clauses, params } = filterClauses(filter);
+
     if (filter.after !== undefined) {
         clauses.push("(created_ts, id) > (SELECT created_ts, id FROM items WHERE id = ?)");
         params.push(filter.after);
@@ -191,8 +220,9 @@ export function selectItems(db: Database, filter: ListFilter): Item[] {
     const requested = filter.limit ?? 500;
     const limit = Number.isFinite(requested) ? Math.max(0, Math.min(5000, Math.trunc(requested))) : 500;
     params.push(limit);
+    const order = filter.order === "manual" && filter.after === undefined ? SIBLING_ORDER : "created_ts, id";
     return db
-        .query<ItemRow, (string | number)[]>(`SELECT * FROM items${where} ORDER BY created_ts, id LIMIT ?`)
+        .query<ItemRow, (string | number)[]>(`SELECT * FROM items${where} ORDER BY ${order} LIMIT ?`)
         .all(...params)
         .map(rowToItem);
 }

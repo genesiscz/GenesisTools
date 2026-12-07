@@ -1,0 +1,46 @@
+/** The row that a list, a tree and an outline give for one item. */
+import type { Item, WorkerStamp } from "./model/item";
+import type { ItemState, ItemType, Severity } from "./model/vocab";
+
+export interface ItemRow {
+    ref: string;
+    state: ItemState;
+    type: ItemType;
+    severity?: Severity;
+    worker?: string;
+    title: string;
+    project: string;
+    slot?: string;
+    /** The ref of its parent in the plan tree. */
+    parent?: string;
+    /** How many items hang directly under it: its children, and the members of a handoff. */
+    children?: number;
+}
+
+export function workerLabel(worker: WorkerStamp | undefined): string | undefined {
+    if (worker === undefined) {
+        return undefined;
+    }
+
+    const session = worker.sessionId ? worker.sessionId.slice(0, 8) : "?";
+    return `${worker.harness} ${session}`;
+}
+
+export function toRow(item: Item, slot?: string): ItemRow {
+    return {
+        ref: item.id,
+        state: item.state,
+        type: item.type,
+        ...(item.severity !== undefined ? { severity: item.severity } : {}),
+        ...(item.worker !== undefined ? { worker: workerLabel(item.worker) } : {}),
+        title: item.title,
+        project: item.project,
+        ...(slot !== undefined ? { slot } : {}),
+    };
+}
+
+/** The number in a slot name ("t10" is 10); a slot with none sorts last. */
+export function slotOrder(slot: string | undefined): number {
+    const n = slot !== undefined ? Number.parseInt(slot.replace(/^\D+/, ""), 10) : Number.NaN;
+    return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+}

@@ -1,0 +1,243 @@
+import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { ChangeKind } from "./model/change";
+import type { Actor } from "./model/item";
+import { asItemId } from "./model/item";
+import type { ItemState, ItemType } from "./model/vocab";
+import { listItems, showItem } from "./read";
+import { applyChange } from "./store/apply";
+import { openWorkDb } from "./store/db";
+import { ancestorsOf, descendantIds, facets, type OutlineNode, type OutlineQuery, outline, rollupOf } from "./tree";
+
+const actor: Actor = {
+    kind: "agent",
+    harness: "claude",
+    sessionId: "s1",
+    sessionTitle: null,
+    model: null,
+    host: null,
+    subagentId: null,
+    project: "App",
+    repoRoot: null,
+    branch: null,
+    commitSha: null,
+};
+
+let db: Database;
+let tick = 0;
+
+function change(item: string, kind: ChangeKind, payload: unknown): void {
+    applyChange(db, {
+        v: 1,
+        item: asItemId(item),
+        actor,
+        ts: new Date(Date.UTC(2026, 11, 7, 10, 0, tick++)).toISOString(),
+        origin: { via: "local" },
+        kind,
+        payload,
+    });
+}
+
+interface Make {
+    type?: ItemType;
+    state?: ItemState;
+    project?: string;
+    parent?: string;
+    tags?: string[];
+    title?: string;
+}
+
+function make(id: string, options: Make = {}): void {
+    change(id, "created", {
+        title: options.title ?? id,
+        project: options.project ?? "App",
+        type: options.type ?? "task",
+        state: options.state ?? "open",
+        tags: options.tags ?? [],
+        fields: {},
+    });
+
+    if (options.parent !== undefined) {
+        change(id, "linked", { kind: "parent", to: options.parent });
+    }
+}
+
+function nodes(query: OutlineQuery = {}): OutlineNode[] {
+    const result = outline(db, query);
+
+    if ("missing" in result) {
+        throw new Error(`missing ${result.missing}`);
+    }
+
+    return result.nodes;
+}
+
+function refs(query: OutlineQuery = {}): string[] {
+    return nodes(query).map((node) => node.ref);
+}
+
+function chain(): void {
+    make("e", { type: "epic" });
+    make("a", { parent: "e" });
+    make("b", { parent: "a" });
+    make("c", { parent: "b" });
+    make("r2");
+}
+
+beforeEach(() => {
+    db = openWorkDb(":memory:");
+    tick = 0;
+});
+
+afterEach(() => {
+    db.close();
+});
+
+describe("outline", () => {
+    test("a chain of four levels comes back in pre-order, each node with its depth, the node above it and a key", () => {
+        chain();
+        const out = nodes();
+        expect(out.map((node) => [node.ref, node.depth, node.above, node.via])).toEqual([
+            ["e", 0, null, "root"],
+            ["a", 1, "e", "parent"],
+            ["b", 2, "a", "parent"],
+            ["c", 3, "b", "parent"],
+            ["r2", 0, null, "root"],
+        ]);
+        expect(out[3].key).toBe("e>a>b>c");
+        expect(out[0].children).toBe(1);
+        expect(out[0].rollup).toEqual({ total: 3, open: 3, states: { open: 3 } });
+    });
+
+    test("an epic hangs under an epic, and siblings follow the manual order", () => {
+        make("top", { type: "epic" });
+        make("sub", { type: "epic", parent: "top" });
+        make("x", { parent: "sub" });
+        make("y", { parent: "sub" });
+        expect(refs()).toEqual(["top", "sub", "x", "y"]);
+        change("y", "ranked", { rank: "00000001" });
+        expect(refs()).toEqual(["top", "sub", "y", "x"]);
+    });
+
+    test("a handoff shows its members in slot order, then its children, and a member is no root", () => {
+        make("h", { type: "handoff" });
+        make("m10");
+        make("m2");
+        make("k", { parent: "h" });
+        change("h", "linked", { kind: "member", to: "m10", slot: "t10" });
+        change("h", "linked", { kind: "member", to: "m2", slot: "t2" });
+        expect(nodes().map((node) => [node.ref, node.via, node.slot])).toEqual([
+            ["h", "root", undefined],
+            ["m2", "member", "t2"],
+            ["m10", "member", "t10"],
+            ["k", "parent", undefined],
+        ]);
+    });
+
+    test("a filter keeps the path to a match and marks it; closed items show only on request", () => {
+        make("e", { type: "epic" });
+        make("bug1", { type: "bug", parent: "e", tags: ["ui"] });
+        make("t", { parent: "e", title: "payment retries" });
+        make("other", { type: "epic" });
+        make("t2", { parent: "other" });
+        expect(nodes({ types: ["bug"] }).map((node) => [node.ref, node.match])).toEqual([
+            ["e", false],
+            ["bug1", true],
+        ]);
+        expect(refs({ tag: "ui" })).toEqual(["e", "bug1"]);
+        expect(refs({ q: "retr" })).toEqual(["e", "t"]);
+        expect(refs({ q: "ug1" })).toEqual(["e", "bug1"]);
+
+        make("done1", { state: "done", parent: "e" });
+        expect(refs()).not.toContain("done1");
+        expect(refs({ closed: true })).toContain("done1");
+        expect(refs({ states: ["done"] })).toEqual(["e", "done1"]);
+        make("gone", { type: "epic", state: "done" });
+        make("alive", { parent: "gone" });
+        expect(nodes().find((node) => node.ref === "gone")?.match).toBe(false);
+    });
+
+    test("depth cuts the levels and the count of children still tells; a limit says that it cut; a root narrows", () => {
+        chain();
+        const two = nodes({ depth: 2 });
+        expect(two.map((node) => node.ref)).toEqual(["e", "a", "r2"]);
+        expect(two[1].children).toBe(1);
+        expect(outline(db, { limit: 2 })).toMatchObject({ truncated: true, nodes: [{ ref: "e" }, { ref: "a" }] });
+        expect(outline(db, {})).toMatchObject({ truncated: false });
+        expect(outline(db, { root: "nope" })).toEqual({ missing: "nope" });
+        expect(refs({ root: "a" })).toEqual(["a", "b", "c"]);
+    });
+
+    test("a project outline starts where the parent is elsewhere, descends across projects and shows no item as a second top", () => {
+        make("A1");
+        make("B1", { project: "Other", parent: "A1" });
+        make("A2", { parent: "B1" });
+        make("B9", { project: "Other" });
+        make("A3", { parent: "B9" });
+        expect(refs({ project: "App" })).toEqual(["A1", "B1", "A2", "A3"]);
+        expect(refs({ project: "Other" })).toEqual(["B1", "A2", "B9", "A3"]);
+    });
+
+    test("a loop through a member reference ends", () => {
+        make("h", { type: "handoff" });
+        make("t");
+        change("h", "linked", { kind: "member", to: "t", slot: "t1" });
+        change("h", "linked", { kind: "parent", to: "t" });
+        expect(refs({ root: "h" })).toEqual(["h", "t"]);
+        expect(descendantIds(db, asItemId("h"))).toEqual([asItemId("t")]);
+    });
+});
+
+describe("the reads around one item", () => {
+    test("the rollup counts every level once, per state", () => {
+        make("e", { type: "epic" });
+        make("a", { parent: "e", state: "done" });
+        make("b", { parent: "e" });
+        make("c", { parent: "b", state: "active" });
+        make("d", { parent: "b", state: "dropped" });
+        expect(rollupOf(db, [asItemId("e"), asItemId("c")])).toEqual(
+            new Map([
+                ["e", { total: 4, open: 2, states: { done: 1, open: 1, active: 1, dropped: 1 } }],
+                ["c", { total: 0, open: 0, states: {} }],
+            ])
+        );
+    });
+
+    test("ancestors come top first, descendants by level, and the facets count a project or a subtree", () => {
+        make("e", { type: "epic" });
+        make("a", { parent: "e", tags: ["ui", "api"] });
+        make("b", { type: "bug", parent: "a", tags: ["ui"] });
+        make("z", { project: "Other" });
+        expect(ancestorsOf(db, asItemId("b")).map((row) => row.ref)).toEqual(["e", "a"]);
+        expect(descendantIds(db, asItemId("e"))).toEqual([asItemId("a"), asItemId("b")]);
+        expect(descendantIds(db, asItemId("e"), 1)).toEqual([asItemId("a")]);
+        expect(facets(db, { project: "App" })).toMatchObject({
+            states: { open: 3 },
+            types: { epic: 1, task: 1, bug: 1 },
+            tags: [
+                { tag: "ui", count: 2 },
+                { tag: "api", count: 1 },
+            ],
+        });
+        expect(facets(db, { root: "a" })).toMatchObject({ types: { task: 1, bug: 1 } });
+        expect(facets(db, { root: "nope" })).toEqual({ missing: "nope" });
+    });
+
+    test("list reads every level under an item, the tops and a text; show gives the path, the children and the rollup", () => {
+        chain();
+        const rows = (query: Parameters<typeof listItems>[1]) => {
+            const listed = listItems(db, query);
+            return listed.ok ? listed.rows.map((row) => row.ref) : [];
+        };
+        expect(rows({ under: "e" })).toEqual(["a"]);
+        expect(rows({ under: "e", deep: true })).toEqual(["a", "b", "c"]);
+        expect(rows({ top: true, project: "App" })).toEqual(["e", "r2"]);
+        expect(rows({ q: "r2" })).toEqual(["r2"]);
+
+        const shown = showItem(db, "b");
+        expect(shown?.ancestors.map((row) => row.ref)).toEqual(["e", "a"]);
+        expect(shown?.children.map((row) => row.ref)).toEqual(["c"]);
+        expect(shown?.rollup).toEqual({ total: 1, open: 1, states: { open: 1 } });
+        expect(showItem(db, "c")?.rollup).toBeUndefined();
+    });
+});

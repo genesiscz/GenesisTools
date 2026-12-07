@@ -7,50 +7,25 @@ import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item
 import { asItemId, stampOf } from "./model/item";
 import type { ItemState, ItemType, Severity } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
+import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
-import { type ListFilter, type StoreView, selectItems, sqlView } from "./store/view";
+import { type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
+import { ancestorsOf, descendantIds, type Rollup, rollupOf, rootIds } from "./tree";
+
+export { type ItemRow, toRow, workerLabel } from "./row";
 
 export interface ListQuery extends ListFilter {
     /** Members of a handoff, or children of an item in the plan tree. */
     under?: string;
     /** Items spotted during this handoff or during one of its members. */
     spottedIn?: string;
+    /** With `under`: every level below it, not only the first. */
+    deep?: boolean;
+    /** Only the tops of the tree: an item with no parent that no handoff holds. */
+    top?: boolean;
 }
 
-export interface ItemRow {
-    ref: string;
-    state: ItemState;
-    type: ItemType;
-    severity?: Severity;
-    worker?: string;
-    title: string;
-    project: string;
-    slot?: string;
-}
-
-export function workerLabel(worker: WorkerStamp | undefined): string | undefined {
-    if (worker === undefined) {
-        return undefined;
-    }
-
-    const session = worker.sessionId ? worker.sessionId.slice(0, 8) : "?";
-    return `${worker.harness} ${session}`;
-}
-
-export function toRow(item: Item, slot?: string): ItemRow {
-    return {
-        ref: item.id,
-        state: item.state,
-        type: item.type,
-        ...(item.severity !== undefined ? { severity: item.severity } : {}),
-        ...(item.worker !== undefined ? { worker: workerLabel(item.worker) } : {}),
-        title: item.title,
-        project: item.project,
-        ...(slot !== undefined ? { slot } : {}),
-    };
-}
-
-function idsUnder(db: Database, ref: string): { ids: string[]; slots: Map<string, string> } | null {
+function idsUnder(db: Database, ref: string, deep: boolean): { ids: string[]; slots: Map<string, string> } | null {
     const view = sqlView(db);
     const resolved = view.resolve(ref);
 
@@ -74,7 +49,7 @@ function idsUnder(db: Database, ref: string): { ids: string[]; slots: Map<string
         }
     }
 
-    return { ids, slots };
+    return { ids: deep ? descendantIds(db, resolved.item.id) : ids, slots };
 }
 
 function idsSpottedIn(db: Database, ref: string): string[] | null {
@@ -111,7 +86,7 @@ export function listItems(db: Database, query: ListQuery): ListResult {
         return { ok: false, missing: query.after };
     }
     if (query.under !== undefined) {
-        const under = idsUnder(db, query.under);
+        const under = idsUnder(db, query.under, query.deep === true);
 
         if (under === null) {
             return { ok: false, missing: query.under };
@@ -119,6 +94,12 @@ export function listItems(db: Database, query: ListQuery): ListResult {
 
         filter.ids = intersect(filter.ids, under.ids);
         slots = under.slots;
+        filter.order = "manual";
+    }
+
+    if (query.top === true) {
+        filter.ids = intersect(filter.ids, rootIds(db, query.project));
+        filter.order = "manual";
     }
 
     if (query.spottedIn !== undefined) {
@@ -178,11 +159,6 @@ export function membersByContainer(db: Database, containers: readonly string[]):
     return groups;
 }
 
-function slotOrder(slot: string | undefined): number {
-    const n = slot !== undefined ? Number.parseInt(slot.replace(/^\D+/, ""), 10) : Number.NaN;
-    return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
-}
-
 function intersect(current: string[] | undefined, next: string[]): string[] {
     const ids = new Set(next);
     return current === undefined ? next : current.filter((id) => ids.has(id));
@@ -194,6 +170,12 @@ export interface ShowResult {
     pointers: Pointer[];
     log: Change[];
     members?: ItemRow[];
+    /** The path above it, the top first. */
+    ancestors: ItemRow[];
+    /** Its children in the plan tree, in the manual order. */
+    children: ItemRow[];
+    /** The counts of everything below it; absent when nothing is. */
+    rollup?: Rollup;
 }
 
 export function showItem(db: Database, ref: string): ShowResult | null {
@@ -206,12 +188,26 @@ export function showItem(db: Database, ref: string): ShowResult | null {
 
     const item = resolved.item;
     const out = view.refsFrom(item.id);
+    const children = db
+        .query<StoredItemRow, [string]>(
+            `SELECT * FROM items WHERE id IN (SELECT from_id FROM refs WHERE kind = 'parent' AND to_id = ?)
+             ORDER BY ${SIBLING_ORDER}`
+        )
+        .all(item.id)
+        .map((row) => toRow(rowToItem(row)));
     const result: ShowResult = {
         item,
         refs: { out, in: view.refsTo(item.id) },
         pointers: view.pointers(item.id),
         log: view.changes(item.id),
+        ancestors: ancestorsOf(db, item.id),
+        children,
     };
+    const rollup = rollupOf(db, [item.id]).get(item.id);
+
+    if (rollup !== undefined && rollup.total > 0) {
+        result.rollup = rollup;
+    }
 
     if (item.type === "handoff" || item.type === "epic") {
         const listed = listItems(db, { under: item.id });

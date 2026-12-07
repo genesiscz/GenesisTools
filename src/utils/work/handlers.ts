@@ -396,7 +396,14 @@ export const workHandlers: WorkHandlers = {
             } else {
                 const row = session.legacySessionTodo?.(ref);
                 if (row) {
-                    shown = { item: legacySessionTodoItem(row), refs: { out: [], in: [] }, pointers: [], log: [] };
+                    shown = {
+                        item: legacySessionTodoItem(row),
+                        refs: { out: [], in: [] },
+                        pointers: [],
+                        log: [],
+                        ancestors: [],
+                        children: [],
+                    };
                 }
             }
         }
