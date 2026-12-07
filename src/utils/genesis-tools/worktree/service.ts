@@ -33,6 +33,15 @@ interface RootEntry {
 
 const DEFAULT_FENCE_MS = 500;
 const RETRY_FAILED_MS = 30_000;
+/**
+ * How long a watch this program added may go unused before a release ends it, when the caller names no time. Long on
+ * purpose: Watchman 2026.07 keeps a deleted root's memory until the daemon restarts (a col-fe worktree: 104 MB stayed
+ * after `watch-del`, and watching it again added 99 MB more), so ending a root that comes back soon costs memory. What a
+ * release buys is a smaller saved state and no event work for the root; the memory returns at the next restart.
+ */
+export const DEFAULT_RELEASE_IDLE_MS = 6 * 60 * 60_000;
+/** At most one release per driver in this time; it runs after a call, never on a timer. */
+const RELEASE_EVERY_MS = 5 * 60_000;
 
 /** The device and inode of the root folder and of its Git admin folder: a new clone at the same path is a new root. */
 function generationOf(root: string, gitDir: string): string {
@@ -53,15 +62,30 @@ function markPrefix(entry: RootEntry): string {
  * cool nothing down: they say nothing about the next fence, and a 30 s cooldown after them refused about half of all
  * sampled boundaries (w_oijilj9q). No timer runs for an idle root.
  *
+ * After a call, at most once per `releaseEveryMs` (5 min) per driver, the service asks the driver to `release` the
+ * watches it added that no process used for `releaseIdleMs` (the caller's value, else 30 min; 0 turns it off) or whose
+ * folder is gone. A root this service evicted is idle from then on, so its daemon watch ends one idle time later.
+ *
  * `cost.cpuMs` adds the service's own CPU over the call to the Git children's. `cost.cpuShared` says that other service
  * work (another call, a background seed or reconcile) ran during it, so that share may hold some of theirs; the
  * watchers' event callbacks are not tracked and stay in it.
  */
 export function createWorktreeService(
-    options: { drivers?: Partial<Record<WatchDriverId, WatchDriver>>; maxRoots?: number; fenceCooldownMs?: number } = {}
+    options: {
+        drivers?: Partial<Record<WatchDriverId, WatchDriver>>;
+        maxRoots?: number;
+        fenceCooldownMs?: number;
+        releaseEveryMs?: number;
+        now?: () => number;
+    } = {}
 ): WorktreeService {
     const maxRoots = options.maxRoots ?? 16;
     const fenceCooldownMs = options.fenceCooldownMs ?? 5_000;
+    const releaseEveryMs = options.releaseEveryMs ?? RELEASE_EVERY_MS;
+    const now = options.now ?? Date.now;
+    /** When each driver last started a release; a driver starts one only after a call, at most once per interval. */
+    const releasedAt = new Map<WatchDriverId, number>();
+    let releasing: Promise<void> | null = null;
     const drivers = new Map<WatchDriverId, Promise<WatchDriver>>();
     const roots = new Map<string, RootEntry>();
     /** The service work running now; a span that saw another one start or run is `shared`. */
@@ -307,6 +331,37 @@ export function createWorktreeService(
         }
     };
 
+    const releaseIfDue = (id: WatchDriverId, idleMs: number): void => {
+        const at = now();
+
+        if (idleMs <= 0 || releasing || at - (releasedAt.get(id) ?? Number.NEGATIVE_INFINITY) < releaseEveryMs) {
+            return;
+        }
+
+        releasedAt.set(id, at);
+        const work = begin();
+        releasing = driverOf(id)
+            .then((driver) => driver.release({ idleMs }))
+            .then((outcome) => {
+                if (!outcome.ok) {
+                    log.debug({ driver: id, detail: outcome.detail }, "releasing idle watches failed");
+                    return;
+                }
+
+                if (outcome.released.length > 0 || outcome.forgotten.length > 0) {
+                    log.info(
+                        { driver: id, released: outcome.released, forgotten: outcome.forgotten.length },
+                        "released idle watches"
+                    );
+                }
+            })
+            .catch((error) => log.debug({ error, driver: id }, "releasing idle watches failed"))
+            .finally(() => {
+                running.delete(work);
+                releasing = null;
+            });
+    };
+
     return {
         async snapshot(params, signal): Promise<WorktreeSnapshot> {
             const span = begin();
@@ -315,6 +370,7 @@ export function createWorktreeService(
                 return await snapshotOf(params, signal, span);
             } finally {
                 running.delete(span);
+                releaseIfDue(params.driver, params.releaseIdleMs ?? DEFAULT_RELEASE_IDLE_MS);
             }
         },
         watchers() {
@@ -348,6 +404,8 @@ export function createWorktreeService(
             for (const [key, entry] of [...roots.entries()]) {
                 closeEntry(key, entry);
             }
+
+            await releasing;
 
             const loaded = await Promise.allSettled([...drivers.values()]);
             drivers.clear();

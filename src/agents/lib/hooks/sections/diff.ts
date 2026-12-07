@@ -28,7 +28,7 @@ const DEFAULT_STATUS: DiffStatusConfig = {
     shadow: { modes: [], every: 1, budgetMs: 400 },
     modes: {
         git: {},
-        snapshot: { driver: "watchman", shadowDrivers: [], deadlineMs: 700, fenceMs: 500 },
+        snapshot: { driver: "watchman", shadowDrivers: [], deadlineMs: 700, fenceMs: 500, releaseIdleMinutes: 360 },
         "narrow-git": {},
     },
 };
@@ -100,7 +100,15 @@ function mergeStatus(value: unknown, problems: string[]): DiffStatusConfig {
     const stored = storedPart<{
         active?: { read?: unknown; write?: unknown };
         shadow?: { modes?: unknown; every?: unknown; budgetMs?: unknown };
-        modes?: { snapshot?: { driver?: unknown; shadowDrivers?: unknown; deadlineMs?: unknown; fenceMs?: unknown } };
+        modes?: {
+            snapshot?: {
+                driver?: unknown;
+                shadowDrivers?: unknown;
+                deadlineMs?: unknown;
+                fenceMs?: unknown;
+                releaseIdleMinutes?: unknown;
+            };
+        };
     }>(value);
     const snapshot = stored?.modes?.snapshot;
 
@@ -168,6 +176,12 @@ function mergeStatus(value: unknown, problems: string[]): DiffStatusConfig {
                     value: snapshot?.fenceMs,
                     fallback: base.modes.snapshot.fenceMs,
                 }),
+                releaseIdleMinutes: countOr(problems, {
+                    field: "diff.status.modes.snapshot.releaseIdleMinutes",
+                    value: snapshot?.releaseIdleMinutes,
+                    fallback: base.modes.snapshot.releaseIdleMinutes,
+                    min: 0,
+                }),
             },
             "narrow-git": {},
         },
@@ -184,6 +198,7 @@ const STATUS_KEYS = [
     "diff.status.modes.snapshot.shadowDrivers",
     "diff.status.modes.snapshot.deadlineMs",
     "diff.status.modes.snapshot.fenceMs",
+    "diff.status.modes.snapshot.releaseIdleMinutes",
 ] as const;
 
 function asId<Id extends string>(
@@ -245,6 +260,9 @@ function setStatus(current: DiffStatusConfig, key: string, value: string): DiffS
             return next;
         case "diff.status.modes.snapshot.fenceMs":
             next.modes.snapshot.fenceMs = asCount(key, value, 1);
+            return next;
+        case "diff.status.modes.snapshot.releaseIdleMinutes":
+            next.modes.snapshot.releaseIdleMinutes = asCount(key, value, 0);
             return next;
         default:
             throw new Error(`unknown diff key: ${key}`);

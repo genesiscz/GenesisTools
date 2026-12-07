@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { relative, sep } from "node:path";
 import watchman from "fb-watchman";
-import type { WatchChange, WatchChanges, WatchDriver, WatchedRoot, WatchLoss } from "./types";
+import type { WatchChange, WatchChanges, WatchDriver, WatchedRoot, WatchLoss, WatchRelease } from "./types";
+import { fileLedger, type WatchmanLedger } from "./watchman-ledger";
 
 const COOKIE_PREFIX = ".watchman-cookie-";
 
@@ -30,6 +32,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const OPEN_TIMEOUT_MS = 10_000;
 /** What a fenced call may take past its own `sync_timeout` before this side gives up on the daemon. */
 const FENCE_GRACE_MS = 2_000;
+/** How often an answering watch marks its root used in the ledger; far below any idle time worth setting. */
+const TOUCH_EVERY_MS = 60_000;
 
 /** A Watchman command with no answer within its bound: the client is dropped, so the next call starts a new one. */
 class CommandTimeout extends Error {}
@@ -45,14 +49,33 @@ function isSyncTimeout(error: Error): boolean {
  *
  * `since: null` is a `clock` with `sync_timeout`; any other boundary is one `query` with `since`, `sync_timeout`,
  * `relative_root` and the fields `name` and `exists`. `close` never runs `watch-del`: another program may use the
- * same watch, and Watchman reaps an idle one itself.
+ * same watch. Watchman never ends an idle watch by itself, so `release` does: a root that `watch-list` did not hold
+ * before this driver's `watch-project` goes into the ledger, every open, answer (at most once a minute) and close
+ * marks it used, and `release` runs `watch-del` only for a ledger root that is idle or gone, is not open in this
+ * process, and has no subscription or trigger of another client.
  */
 export function watchmanDriver(
-    bounds: { openMs?: number; graceMs?: number; client?: () => WatchmanClient } = {}
+    bounds: {
+        openMs?: number;
+        graceMs?: number;
+        client?: () => WatchmanClient;
+        ledger?: WatchmanLedger;
+        now?: () => number;
+        exists?: (path: string) => boolean;
+    } = {}
 ): WatchDriver {
     const openMs = bounds.openMs ?? OPEN_TIMEOUT_MS;
     const graceMs = bounds.graceMs ?? FENCE_GRACE_MS;
     const connect = bounds.client ?? (() => new watchman.Client());
+    const now = bounds.now ?? Date.now;
+    const exists = bounds.exists ?? existsSync;
+    let ledger: WatchmanLedger | null = bounds.ledger ?? null;
+    const ledgerOf = (): WatchmanLedger => {
+        ledger ??= fileLedger();
+        return ledger;
+    };
+    /** Watch roots open in this process, with how many `WatchedRoot`s hold each. */
+    const inUse = new Map<string, number>();
     let client: WatchmanClient | null = null;
     let ended = false;
 
@@ -143,12 +166,112 @@ export function watchmanDriver(
         return { kind: "lost", reason, detail: failure.message };
     };
 
+    /** The daemon's watched roots, or null when it did not answer. */
+    const watchedRoots = async (): Promise<Set<string> | null> => {
+        try {
+            const answer = await send((c, done) => c.command(["watch-list"], done), { timeoutMs: openMs });
+
+            if (!isRecord(answer) || !Array.isArray(answer.roots)) {
+                return null;
+            }
+
+            return new Set(answer.roots.filter((root): root is string => typeof root === "string"));
+        } catch {
+            return null;
+        }
+    };
+
+    /** How many subscriptions and triggers any client holds on a root, or null when the daemon did not say. */
+    const holdersOf = async (root: string): Promise<number | null> => {
+        try {
+            const [subscriptions, triggers] = await Promise.all([
+                send((c, done) => c.command(["debug-get-subscriptions", root], done), { timeoutMs: openMs }),
+                send((c, done) => c.command(["trigger-list", root], done), { timeoutMs: openMs }),
+            ]);
+
+            if (
+                !isRecord(subscriptions) ||
+                !Array.isArray(subscriptions.subscriptions) ||
+                !isRecord(triggers) ||
+                !Array.isArray(triggers.triggers)
+            ) {
+                return null;
+            }
+
+            return subscriptions.subscriptions.length + triggers.triggers.length;
+        } catch {
+            return null;
+        }
+    };
+
+    const release: WatchDriver["release"] = async (options): Promise<WatchRelease> => {
+        const roots = ledgerOf().read();
+        const released: Extract<WatchRelease, { ok: true }>["released"] = [];
+        const kept: Extract<WatchRelease, { ok: true }>["kept"] = [];
+        const forgotten: string[] = [];
+
+        if (Object.keys(roots).length === 0) {
+            return { ok: true, released, kept, forgotten };
+        }
+
+        const watched = await watchedRoots();
+
+        if (!watched) {
+            return { ok: false, detail: "watch-list gave no answer" };
+        }
+
+        const at = now();
+
+        for (const [root, entry] of Object.entries(roots)) {
+            if (!watched.has(root)) {
+                forgotten.push(root);
+                continue;
+            }
+
+            const gone = !exists(root);
+
+            if (!gone && (inUse.get(root) ?? 0) > 0) {
+                kept.push({ root, reason: "in-use" });
+                continue;
+            }
+
+            if (!gone && at - entry.lastUsedAt < options.idleMs) {
+                kept.push({ root, reason: "recent" });
+                continue;
+            }
+
+            const holders = await holdersOf(root);
+
+            if (holders === null || holders > 0) {
+                kept.push({ root, reason: holders === null ? "holders-unknown" : "subscribed" });
+                continue;
+            }
+
+            if (!options.dryRun) {
+                try {
+                    await send((c, done) => c.command(["watch-del", root], done), { timeoutMs: openMs });
+                } catch (error) {
+                    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+                }
+            }
+
+            released.push({ root, reason: gone ? "gone" : "idle" });
+        }
+
+        if (!options.dryRun) {
+            ledgerOf().forget([...forgotten, ...released.map((item) => item.root)]);
+        }
+
+        return { ok: true, released, kept, forgotten };
+    };
+
     const open: WatchDriver["open"] = async (spec) => {
         let watchRoot: string;
         let relativePath: string | undefined;
         let instance: string;
 
         try {
+            const before = await watchedRoots();
             const project = await send((c, done) => c.command(["watch-project", spec.root], done), {
                 timeoutMs: openMs,
             });
@@ -159,6 +282,13 @@ export function watchmanDriver(
 
             watchRoot = project.watch;
             relativePath = typeof project.relative_path === "string" ? project.relative_path : undefined;
+
+            if (before && !before.has(watchRoot)) {
+                ledgerOf().record(watchRoot, now());
+            } else {
+                ledgerOf().touch(watchRoot, now());
+            }
+
             const clock = await send((c, done) => c.command(["clock", watchRoot], done), {
                 timeoutMs: openMs,
             });
@@ -173,6 +303,17 @@ export function watchmanDriver(
         const insideRoot = gitPrefix !== "" && !gitPrefix.startsWith("..") && !/^[a-zA-Z]:/.test(gitPrefix);
         const seenWarnings = new Set<string>();
         let closed = false;
+        let touchedAt = now();
+        inUse.set(watchRoot, (inUse.get(watchRoot) ?? 0) + 1);
+
+        const markUsed = (): void => {
+            const at = now();
+
+            if (at - touchedAt >= TOUCH_EVERY_MS) {
+                touchedAt = at;
+                ledgerOf().touch(watchRoot, at);
+            }
+        };
 
         const reported = (name: string): boolean => {
             const path = toPosix(name);
@@ -208,6 +349,7 @@ export function watchmanDriver(
                         }
 
                         instance = clockInstance(answer.clock);
+                        markUsed();
                         return {
                             kind: "changes",
                             clock: answer.clock,
@@ -266,13 +408,27 @@ export function watchmanDriver(
                         }
                     }
 
+                    markUsed();
                     return { kind: "changes", clock: answer.clock, changes, fenceMs };
                 } catch (error) {
                     return lossOf(error);
                 }
             },
             async close() {
+                if (closed) {
+                    return;
+                }
+
                 closed = true;
+                const holders = (inUse.get(watchRoot) ?? 1) - 1;
+
+                if (holders > 0) {
+                    inUse.set(watchRoot, holders);
+                } else {
+                    inUse.delete(watchRoot);
+                }
+
+                ledgerOf().touch(watchRoot, now());
             },
         };
 
@@ -301,6 +457,7 @@ export function watchmanDriver(
             return { ok: true, version: run.stdout.toString().trim() };
         },
         open,
+        release,
         async dispose() {
             const current = client;
             client = null;

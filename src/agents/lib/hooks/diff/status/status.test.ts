@@ -89,7 +89,13 @@ describe("diff.status config", () => {
             shadow: { modes: [], every: 1, budgetMs: 400 },
             modes: {
                 git: {},
-                snapshot: { driver: "watchman", shadowDrivers: [], deadlineMs: 700, fenceMs: 500 },
+                snapshot: {
+                    driver: "watchman",
+                    shadowDrivers: [],
+                    deadlineMs: 700,
+                    fenceMs: 500,
+                    releaseIdleMinutes: 360,
+                },
                 "narrow-git": {},
             },
         });
@@ -104,6 +110,7 @@ describe("diff.status config", () => {
             shadowDrivers: [],
             deadlineMs: 700,
             fenceMs: 250,
+            releaseIdleMinutes: 360,
         });
         expect(problems).toEqual(['diff.status.active.write: unknown id "fsmonitor", using git']);
     });
@@ -511,6 +518,7 @@ describe("the snapshot mode", () => {
         shadowDrivers: ["parcel" as const],
         deadlineMs: 3_000,
         fenceMs: 500,
+        releaseIdleMinutes: 30,
     };
 
     beforeAll(async () => {

@@ -1380,6 +1380,7 @@ the config in effect. `doctor` reports a value that does not parse, and the defa
 | `diff.status.modes.snapshot.driver` | `watchman` | The watch driver of the snapshot mode: `watchman`, `parcel`. |
 | `diff.status.modes.snapshot.shadowDrivers` | empty | More drivers that run only in shadow. |
 | `diff.status.modes.snapshot.deadlineMs` / `.fenceMs` | `700` / `500` | Deadline of one service call; the watcher's fence. |
+| `diff.status.modes.snapshot.releaseIdleMinutes` | `360` | The service ends a daemon watch it added (`watch-del`) once no call used it for this long, or at once when its folder is gone; `0` never ends one. A watch another program added or subscribes to stays. Watchman frees the memory only at its next restart. |
 | `diff.harnesses.<harness>.<field>` | | Per-harness diff overrides (`status` is shared, never per harness). |
 | `unpushed.enabled` | `true` | The unpushed reminder. |
 | `unpushed.maxCommits` / `.maxAgeMinutes` | `3` / `60` | When it fires. |
