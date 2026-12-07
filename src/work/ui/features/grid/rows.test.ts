@@ -1,0 +1,190 @@
+import { describe, expect, test } from "bun:test";
+import {
+    dropMove,
+    expandedOf,
+    filterKey,
+    type GridItem,
+    listItems,
+    movedColumns,
+    nextOverrides,
+    nextSort,
+    sortingOf,
+    sortParam,
+    ticksOf,
+    toggledColumns,
+    toggledSelection,
+    treeItems,
+    zoneAt,
+} from "@app/work/ui/features/grid/rows";
+import type { OutlineNode } from "@genesiscz/utils/work/tree";
+
+function node(ref: string, depth: number, above: string | null, extra: Partial<OutlineNode> = {}): OutlineNode {
+    return {
+        ref,
+        state: "open",
+        type: "task",
+        title: ref,
+        project: "demo",
+        key: ref,
+        above,
+        via: above === null ? "root" : "parent",
+        depth,
+        children: 0,
+        rollup: { total: 0, open: 0, states: {} },
+        match: true,
+        tags: [],
+        updatedTs: "2026-12-07T12:00:00.000Z",
+        ...(above !== null ? { parent: above } : {}),
+        ...extra,
+    };
+}
+
+/** w_e holds w_a (with w_a1 under it) and w_b; w_c is a second root. A four-level chain: w_e > w_a > w_a1 > w_a1x. */
+function nodes(): OutlineNode[] {
+    return [
+        node("w_e", 0, null, { type: "epic", children: 2 }),
+        node("w_a", 1, "w_e", { key: "w_e>w_a", children: 1 }),
+        node("w_a1", 2, "w_a", { key: "w_e>w_a>w_a1", children: 1 }),
+        node("w_a1x", 3, "w_a1", { key: "w_e>w_a>w_a1>w_a1x" }),
+        node("w_b", 1, "w_e", { key: "w_e>w_b" }),
+        node("w_c", 0, null),
+    ];
+}
+
+function find(items: readonly GridItem[], ref: string): GridItem {
+    for (const item of items) {
+        if (item.node.ref === ref) {
+            return item;
+        }
+
+        const below = item.subRows.length > 0 ? findMaybe(item.subRows, ref) : undefined;
+
+        if (below !== undefined) {
+            return below;
+        }
+    }
+
+    throw new Error(`no row ${ref}`);
+}
+
+function findMaybe(items: readonly GridItem[], ref: string): GridItem | undefined {
+    try {
+        return find(items, ref);
+    } catch {
+        // Not in this branch: the caller looks in the next one.
+        return undefined;
+    }
+}
+
+describe("treeItems and listItems", () => {
+    test("the pre-order list becomes a tree with every level", () => {
+        const items = treeItems(nodes());
+        expect(items.map((item) => item.node.ref)).toEqual(["w_e", "w_c"]);
+        expect(find(items, "w_e").subRows.map((item) => item.node.ref)).toEqual(["w_a", "w_b"]);
+        expect(find(items, "w_a1").subRows.map((item) => item.node.ref)).toEqual(["w_a1x"]);
+    });
+
+    test("the list keeps each matching item once and drops the path nodes", () => {
+        const list = listItems([
+            node("w_e", 0, null, { match: false }),
+            node("w_a", 1, "w_e", { key: "w_e>w_a" }),
+            node("w_h", 0, null, { type: "handoff" }),
+            node("w_a", 1, "w_h", { key: "w_h>w_a", via: "member" }),
+        ]);
+        expect(list.map((item) => item.node.key)).toEqual(["w_e>w_a", "w_h"]);
+    });
+});
+
+describe("open set", () => {
+    test("rows open down to the setting's depth, and path nodes open too", () => {
+        const items = treeItems(nodes());
+        expect(expandedOf(items, {}, 1)).toEqual({ w_e: true });
+        expect(expandedOf(items, {}, 2)).toEqual({ w_e: true, "w_e>w_a": true });
+
+        const filtered = treeItems(nodes().map((n) => (n.ref === "w_a1x" ? n : { ...n, match: false })));
+        expect(Object.keys(expandedOf(filtered, {}, 0))).toEqual(["w_e", "w_e>w_a", "w_e>w_a>w_a1"]);
+    });
+
+    test("a change records only what differs from the default", () => {
+        const items = treeItems(nodes());
+        const opened = nextOverrides(items, {}, 1, { w_e: true, "w_e>w_a": true });
+        expect(opened).toEqual({ "w_e>w_a": true });
+        expect(nextOverrides(items, opened, 1, { w_e: true })).toEqual({});
+        expect(nextOverrides(items, {}, 1, {})).toEqual({ w_e: false });
+        expect(nextOverrides(items, {}, 1, true)).toEqual({ "w_e>w_a": true, "w_e>w_a>w_a1": true });
+    });
+
+    test("only the filter keys make a filtered view", () => {
+        expect(filterKey({ closed: true, under: "w_e" })).toBeUndefined();
+        expect(filterKey({ q: "leaf", state: ["active"] })).toBe('q="leaf"&state=["active"]');
+    });
+});
+
+describe("ticks", () => {
+    test("a parent is some while part of its rows are selected, all when every one is", () => {
+        const items = treeItems(nodes());
+        const some = ticksOf(items, new Set(["w_a1x"]));
+        expect(some.get("w_e")).toBe("some");
+        expect(some.get("w_e>w_a>w_a1>w_a1x")).toBe("all");
+        expect(some.get("w_c")).toBe("none");
+
+        const all = ticksOf(items, new Set(["w_a", "w_a1", "w_a1x"]));
+        expect(all.get("w_e>w_a")).toBe("all");
+        expect(all.get("w_e")).toBe("some");
+    });
+
+    test("a tick on a parent selects or clears its whole subtree", () => {
+        const item = find(treeItems(nodes()), "w_a");
+        expect([...toggledSelection(new Set(["w_c"]), item, "some")].sort()).toEqual(["w_a", "w_a1", "w_a1x", "w_c"]);
+        expect([...toggledSelection(new Set(["w_a", "w_a1", "w_a1x"]), item, "all")]).toEqual([]);
+    });
+});
+
+describe("drops", () => {
+    test("the zone follows the pointer's place on the row", () => {
+        expect(zoneAt(102, 100, 32)).toBe("before");
+        expect(zoneAt(116, 100, 32)).toBe("into");
+        expect(zoneAt(130, 100, 32)).toBe("after");
+    });
+
+    test("each drop is one move with the parent", () => {
+        const items = treeItems(nodes());
+        const c = find(items, "w_c");
+        const b = find(items, "w_b");
+        const e = find(items, "w_e");
+        expect(dropMove(c, b, "before", false)).toEqual({ ref: "w_c", parent: "w_e", before: "w_b" });
+        expect(dropMove(c, b, "after", false)).toEqual({ ref: "w_c", parent: "w_e", after: "w_b" });
+        expect(dropMove(c, b, "into", false)).toEqual({ ref: "w_c", parent: "w_b" });
+        expect(dropMove(c, e, "into", true)).toEqual({ ref: "w_c", parent: "w_e", after: "w_b" });
+        expect(dropMove(c, e, "after", true)).toEqual({ ref: "w_c", parent: "w_e", before: "w_a" });
+        expect(dropMove(b, e, "before", false)).toEqual({ ref: "w_b", parent: null, before: "w_e" });
+    });
+
+    test("a drop onto itself or a row under it is refused", () => {
+        const items = treeItems(nodes());
+        const a = find(items, "w_a");
+        expect(dropMove(a, a, "into", true)).toBeUndefined();
+        expect(dropMove(a, find(items, "w_a1x"), "into", false)).toBeUndefined();
+    });
+});
+
+describe("sort and columns", () => {
+    test("the URL's sort reads and writes the table's state", () => {
+        expect(sortingOf("-due")).toEqual([{ id: "due", desc: true }]);
+        expect(sortingOf("nothing")).toEqual([]);
+        expect(sortParam([{ id: "title", desc: false }])).toBe("title");
+        expect([nextSort(undefined, "due"), nextSort("due", "due"), nextSort("-due", "due")]).toEqual([
+            "due",
+            "-due",
+            undefined,
+        ]);
+    });
+
+    test("columns show, hide and move, and the title stays", () => {
+        expect(toggledColumns(["ref", "title"], "title", false)).toEqual(["ref", "title"]);
+        expect(toggledColumns(["ref", "title"], "ref", false)).toEqual(["title"]);
+        expect(toggledColumns(["title"], "due", true)).toEqual(["title", "due"]);
+        expect(movedColumns(["state", "due", "updated"], "due", -1)).toEqual(["due", "state", "updated"]);
+        expect(movedColumns(["state", "due"], "state", -1)).toEqual(["state", "due"]);
+    });
+});
