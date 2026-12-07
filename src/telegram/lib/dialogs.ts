@@ -12,13 +12,13 @@ export type DialogKind = "private" | "bot" | "saved" | "group" | "channel";
 export const ALL_DIALOG_KINDS: readonly DialogKind[] = ["private", "bot", "saved", "group", "channel"];
 
 export interface ChatTarget {
-    /** The id history.db stores (messages.chat_id, chats.chat_id): the entity id as a decimal string, as today. */
-    chatId: string;
     /**
-     * The marked id (peers.peer_key): user id, -chat id or -100channel id. It names one peer where chatId can name a
-     * user, a group and a channel at once. undefined for a watched contact, whose peer type the config does not keep.
+     * The id history.db stores (messages.chat_id, chats.chat_id, peers.peer_key): the marked id, a user's id, -<id> for
+     * a basic group, -100<id> for a channel or a supergroup. It names one chat where the bare id can name three.
      */
-    peerKey?: string;
+    chatId: string;
+    /** The bare entity id, as Telegram and the watched-contacts config give it. */
+    peerId: string;
     kind: DialogKind;
     /** The chats.chat_type value. private, bot and saved store "user". */
     chatType: ChatType;
@@ -84,11 +84,12 @@ export function classifyDialog(dialog: DialogLike, selfId: string): ChatTarget |
         return null;
     }
 
-    const chatId = entity.id.toString();
+    const peerId = entity.id.toString();
+    const chatId = peerInputFromEntity(entity)?.peer_key ?? peerId;
 
     return {
         chatId,
-        peerKey: peerInputFromEntity(entity)?.peer_key,
+        peerId,
         kind,
         chatType: CHAT_TYPE_OF_KIND[kind],
         title: kind === "saved" ? SAVED_MESSAGES_TITLE : dialog.title || chatId,
@@ -128,56 +129,23 @@ export function parseDialogKinds(input: string): Set<DialogKind> {
     return kinds;
 }
 
-/**
- * True when both targets are one chat: the same marked id when both have one, else the same chatType and chatId (a
- * watched contact has no marked id). A user and a channel with the same bare id are two chats.
- */
+/** True when both targets are one chat: the same marked id. A user and a channel with the same bare id are two chats. */
 export function isSameChat(a: ChatTarget, b: ChatTarget): boolean {
-    if (a.peerKey !== undefined && b.peerKey !== undefined) {
-        return a.peerKey === b.peerKey;
-    }
-
-    return a.chatType === b.chatType && a.chatId === b.chatId;
+    return a.chatId === b.chatId;
 }
 
 /** Appends each target that is not one of targets already (isSameChat), in order, with set lookups only. */
 export function addDistinctTargets(targets: ChatTarget[], more: ChatTarget[]): ChatTarget[] {
-    const peerKeys = new Set<string>();
-    const typeKeys = new Set<string>();
-    const typeKeysWithoutPeer = new Set<string>();
-    const remember = (target: ChatTarget): void => {
-        typeKeys.add(typeKeyOf(target));
-
-        if (target.peerKey === undefined) {
-            typeKeysWithoutPeer.add(typeKeyOf(target));
-        } else {
-            peerKeys.add(target.peerKey);
-        }
-    };
-
-    targets.forEach(remember);
+    const known = new Set(targets.map((target) => target.chatId));
 
     for (const target of more) {
-        const known =
-            target.peerKey === undefined
-                ? typeKeys.has(typeKeyOf(target))
-                : peerKeys.has(target.peerKey) || typeKeysWithoutPeer.has(typeKeyOf(target));
-
-        if (!known) {
-            remember(target);
+        if (!known.has(target.chatId)) {
+            known.add(target.chatId);
             targets.push(target);
         }
     }
 
     return targets;
-}
-
-function typeKeyOf(target: ChatTarget): string {
-    return `${target.chatType}:${target.chatId}`;
-}
-
-function chatKey(target: ChatTarget): string {
-    return target.peerKey ?? typeKeyOf(target);
 }
 
 /** The whole dialog list (no 200 cap), filtered by kind. Every dialog goes into the peers table with its access hash. */
@@ -201,8 +169,8 @@ export async function listChatTargets(
 
         const target = classifyDialog(dialog, selfId);
 
-        if (target && kinds.has(target.kind) && !targets.has(chatKey(target))) {
-            targets.set(chatKey(target), target);
+        if (target && kinds.has(target.kind) && !targets.has(target.chatId)) {
+            targets.set(target.chatId, target);
         }
     }
 
@@ -265,13 +233,16 @@ export async function resolveChatTargets(
     return { targets, failure: null };
 }
 
-/** Exact chatId or marked id (peerKey), then @username or username, then title without case. Returns every match. */
-export function matchChatTarget<T extends Pick<ChatTarget, "chatId" | "peerKey" | "title" | "username">>(
+/**
+ * The marked id (chatId) or the bare id (peerId, which a user, a group and a channel can share), then @username or
+ * username, then title without case. Returns every match.
+ */
+export function matchChatTarget<T extends Pick<ChatTarget, "chatId" | "title" | "username"> & { peerId?: string }>(
     targets: T[],
     query: string
 ): T[] {
     const trimmed = query.trim();
-    const byId = targets.filter((target) => target.chatId === trimmed || target.peerKey === trimmed);
+    const byId = targets.filter((target) => target.chatId === trimmed || target.peerId === trimmed);
 
     if (byId.length > 0) {
         return byId;
@@ -288,13 +259,14 @@ export function matchChatTarget<T extends Pick<ChatTarget, "chatId" | "peerKey" 
     return targets.filter((target) => target.title.toLowerCase() === lower);
 }
 
-/** A watched contact as a target: peer is its userId string, as the code passes today. */
-export function targetFromContact(contact: ContactConfig | TelegramContactV2): ChatTarget {
+/** A watched contact as a target: peer is its userId string, as the code passes today; chatId is chatIdOfContact. */
+export function targetFromContact(contact: ContactConfig | TelegramContactV2, store: TelegramHistoryStore): ChatTarget {
     const chatType: ChatType = "chatType" in contact ? contact.chatType : "user";
     const kind: DialogKind = chatType === "user" ? "private" : chatType;
 
     return {
-        chatId: contact.userId,
+        chatId: store.chatIdOfContact({ userId: contact.userId, chatType }),
+        peerId: contact.userId,
         kind,
         chatType,
         title: contact.displayName,

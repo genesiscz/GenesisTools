@@ -74,7 +74,7 @@ async function shouldEmbedNow({
 
     if (!isInteractive()) {
         const watchedIds = new Set(watched.map((contact) => contact.userId));
-        const allWatched = targets.every((target) => watchedIds.has(target.chatId));
+        const allWatched = targets.every((target) => watchedIds.has(target.peerId));
         const next = !allWatched
             ? "run the same download again with --embed"
             : toolCommand(`telegram history embed ${targets.length === 1 ? targets[0].chatId : "--all"}`);
@@ -89,6 +89,18 @@ async function shouldEmbedNow({
     });
 
     return !p.isCancel(answer) && answer === true;
+}
+
+/** The chats rows as match targets: the marked id, the bare id the peers table gives it, the title and @username. */
+function storedChatTargets(
+    store: TelegramHistoryStore
+): Array<{ chatId: string; peerId?: string; title: string; username: string | null }> {
+    return store.listChats().map((row) => ({
+        chatId: row.chat_id,
+        peerId: store.getPeerByKey(row.chat_id)?.peer_id ?? (row.chat_type === "user" ? row.chat_id : undefined),
+        title: row.title,
+        username: row.username,
+    }));
 }
 
 function resolveContact(contacts: ContactConfig[], nameOrId: string): ContactConfig | undefined {
@@ -125,8 +137,7 @@ async function resolveDialogTargets(
     }
 
     const lines = failure.matches.map(
-        (match) =>
-            `  ${match.peerKey ?? match.chatId}  ${match.kind}  ${match.title}${match.username ? ` @${match.username}` : ""}`
+        (match) => `  ${match.chatId}  ${match.kind}  ${match.title}${match.username ? ` @${match.username}` : ""}`
     );
     fail(`"${failure.query}" matches ${failure.matches.length} chats. Give its id with --chat:\n${lines.join("\n")}`);
     return null;
@@ -300,7 +311,7 @@ function registerDownloadCommand(history: Command): void {
 
                 try {
                     store.open();
-                    const targets = targetContacts.map(targetFromContact);
+                    const targets = targetContacts.map((contact) => targetFromContact(contact, store));
 
                     if (wantsDialogList) {
                         const fromDialogs = await resolveDialogTargets(client, store, opts.chat, dialogKinds);
@@ -457,9 +468,12 @@ function registerEmbedCommand(history: Command): void {
                     const spinner = p.spinner();
                     spinner.start("Generating embeddings...");
 
-                    const { embedded, skipped, unsupportedLangs } = await embedMessages(store, contact.userId);
+                    const { embedded, skipped, unsupportedLangs } = await embedMessages(
+                        store,
+                        store.chatIdOfContact(contact)
+                    );
 
-                    const total = store.getEmbeddedCount(contact.userId);
+                    const total = store.getEmbeddedCount(store.chatIdOfContact(contact));
 
                     spinner.stop(
                         `${pc.green(String(embedded))} new embeddings, ${skipped} skipped (${formatNumber(total)} total embedded)`
@@ -560,7 +574,7 @@ function registerSearchCommand(history: Command): void {
                         } catch (err) {
                             spinner.stop("Embedding failed — falling back to keyword search");
                             p.log.warn(`Could not embed query: ${err}`);
-                            results = store.search(contact.userId, query, searchOpts);
+                            results = store.search(store.chatIdOfContact(contact), query, searchOpts);
 
                             displayResults(results, contact.displayName);
                             store.close();
@@ -568,12 +582,17 @@ function registerSearchCommand(history: Command): void {
                         }
 
                         if (opts.hybrid) {
-                            results = store.hybridSearch(contact.userId, query, queryEmbedding, searchOpts);
+                            results = store.hybridSearch(
+                                store.chatIdOfContact(contact),
+                                query,
+                                queryEmbedding,
+                                searchOpts
+                            );
                         } else {
-                            results = store.semanticSearch(contact.userId, queryEmbedding, searchOpts);
+                            results = store.semanticSearch(store.chatIdOfContact(contact), queryEmbedding, searchOpts);
                         }
                     } else {
-                        results = store.search(contact.userId, query, searchOpts);
+                        results = store.search(store.chatIdOfContact(contact), query, searchOpts);
                     }
 
                     displayResults(results, contact.displayName);
@@ -711,10 +730,10 @@ async function resolveExportChat(
     const contact = data ? resolveContact(data.contacts, query) : undefined;
 
     if (contact) {
-        return { chatId: contact.userId, title: contact.displayName };
+        return { chatId: store.chatIdOfContact(contact), title: contact.displayName };
     }
 
-    const rows = store.listChats().map((row) => ({ chatId: row.chat_id, title: row.title, username: row.username }));
+    const rows = storedChatTargets(store);
     const matches = matchChatTarget(rows, query);
 
     if (matches.length === 1) {
@@ -765,7 +784,7 @@ function registerStatsCommand(history: Command): void {
                         return;
                     }
 
-                    const stats = store.getStats(contact.userId);
+                    const stats = store.getStats(store.chatIdOfContact(contact));
 
                     if (stats.length === 0) {
                         p.log.warn(
@@ -795,7 +814,7 @@ function registerStatsCommand(history: Command): void {
                     const contactMap = new Map<string, string>();
 
                     for (const c of data.contacts) {
-                        contactMap.set(c.userId, c.displayName);
+                        contactMap.set(store.chatIdOfContact(c), c.displayName);
                     }
 
                     const rows = allStats.map((s) => [
@@ -905,7 +924,8 @@ function registerQueryCommand(history: Command): void {
                             await syncChatWithReport({
                                 client,
                                 store,
-                                chatId: contact.userId,
+                                chatId: store.chatIdOfContact(contact),
+                                peer: contact.userId,
                                 title: contact.displayName,
                                 since: since ?? new Date(0),
                                 until: until ?? new Date(),
@@ -916,7 +936,7 @@ function registerQueryCommand(history: Command): void {
                         }
                     }
 
-                    const results = store.queryMessages(contact.userId, {
+                    const results = store.queryMessages(store.chatIdOfContact(contact), {
                         sender: opts.sender as "me" | "them" | "any",
                         since,
                         until,
@@ -994,7 +1014,7 @@ async function resolveFromChat(
     const contact = resolveContact(contacts, query);
 
     if (contact) {
-        return targetFromContact(contact);
+        return targetFromContact(contact, store);
     }
 
     const targets = await resolveDialogTargets(client, store, [query], undefined);
@@ -1010,10 +1030,10 @@ function resolveChatForDatabase(store: TelegramHistoryStore, contacts: ContactCo
     const contact = resolveContact(contacts, query);
 
     if (contact) {
-        return contact.userId;
+        return store.chatIdOfContact(contact);
     }
 
-    const stored = store.listChats().map((row) => ({ chatId: row.chat_id, title: row.title, username: row.username }));
+    const stored = storedChatTargets(store);
     const matches = matchChatTarget(stored, query);
 
     if (matches.length === 1) {

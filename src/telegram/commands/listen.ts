@@ -30,7 +30,7 @@ async function syncAndLoadHistory(
 
             if (fetched.length > 0) {
                 const serialized = fetched.map((m) => m.toJSON());
-                const inserted = store.insertMessages(contact.userId, serialized);
+                const inserted = store.insertMessages(store.chatIdOfContact(contact), serialized);
 
                 if (inserted > 0) {
                     logger.info(`  ${pc.cyan(contact.displayName)}: ${inserted} new messages stored`);
@@ -38,7 +38,7 @@ async function syncAndLoadHistory(
             }
 
             // Read back from DB for context (chronological order, last N)
-            const messages = store.getByDateRange(contact.userId).slice(-DEFAULTS.historyFetchLimit);
+            const messages = store.getByDateRange(store.chatIdOfContact(contact)).slice(-DEFAULTS.historyFetchLimit);
             const lines: string[] = [];
 
             for (const msg of messages) {

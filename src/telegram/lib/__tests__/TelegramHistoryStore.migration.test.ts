@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TelegramHistoryStore } from "../TelegramHistoryStore";
+import { markedChatIdFromLocalData, TelegramHistoryStore } from "../TelegramHistoryStore";
 
 function tmpDbPath() {
     return join(tmpdir(), `telegram-test-${Date.now()}-${Math.random().toString(36).slice(2)}.db`);
@@ -45,7 +45,7 @@ describe("TelegramHistoryStore migrations", () => {
         expect(segments).toBeTruthy();
 
         const version = db.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(4);
+        expect(version.user_version).toBe(5);
     });
 
     it("adds the current message columns when opening a fresh database", () => {
@@ -87,7 +87,7 @@ describe("TelegramHistoryStore migrations", () => {
         const storeDb = (store as unknown as { db: Database }).db;
 
         const version = storeDb.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(4);
+        expect(version.user_version).toBe(5);
 
         const cols = storeDb.query("PRAGMA table_info(messages)").all() as Array<{ name: string }>;
         const colNames = cols.map((c) => c.name);
@@ -103,10 +103,10 @@ describe("TelegramHistoryStore migrations", () => {
 
         const db = (store as unknown as { db: Database }).db;
         const version = db.query("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(4);
+        expect(version.user_version).toBe(5);
     });
 
-    it("migrates a V2 database to V4: adds an empty peers table and keeps the messages", () => {
+    it("migrates a V2 database to the current version: adds an empty peers table and keeps the messages", () => {
         store.open(dbPath);
         store.insertMessages("9001", [
             {
@@ -128,13 +128,13 @@ describe("TelegramHistoryStore migrations", () => {
         store.open(dbPath);
         const db = (store as unknown as { db: Database }).db;
 
-        expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
+        expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
         expect(db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='peers'").get()).toBeTruthy();
         expect((db.query("SELECT COUNT(*) AS n FROM peers").get() as { n: number }).n).toBe(0);
         expect(store.getUnknownSenders("9001")).toEqual([{ senderId: "5001", messageId: 1 }]);
     });
 
-    it("migrates a V3 database to V4: the bare-id peers table becomes the empty typed one", () => {
+    it("migrates a V3 database to the current version: the bare-id peers table becomes the empty typed one", () => {
         store.open(dbPath);
         const current = (store as unknown as { db: Database }).db;
         current.run("DROP TABLE peers");
@@ -155,9 +155,141 @@ describe("TelegramHistoryStore migrations", () => {
         const db = (store as unknown as { db: Database }).db;
         const columns = (db.query("PRAGMA table_info(peers)").all() as Array<{ name: string }>).map((c) => c.name);
 
-        expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
+        expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
         expect(columns).toContain("peer_key");
         expect(columns).toContain("peer_type");
         expect((db.query("SELECT COUNT(*) AS n FROM peers").get() as { n: number }).n).toBe(0);
+    });
+
+    describe("V5: chats move to their marked id", () => {
+        function msg(id: number, senderId: string) {
+            return {
+                id,
+                senderId,
+                text: "invented text",
+                mediaDescription: undefined,
+                isOutgoing: false,
+                date: "2026-01-01T00:00:00.000Z",
+                dateUnix: 1_767_225_600 + id,
+            };
+        }
+
+        /** A current database turned back into a V4 one that holds these bare-id chats. */
+        function openAsV4(setup: (db: Database, s: TelegramHistoryStore) => void): Database {
+            store.open(dbPath);
+            const current = (store as unknown as { db: Database }).db;
+            setup(current, store);
+            current.run("PRAGMA user_version = 4");
+            store.close();
+            store = new TelegramHistoryStore();
+            store.open(dbPath);
+            return (store as unknown as { db: Database }).db;
+        }
+
+        const chatIds = (db: Database, table: string): string[] =>
+            (
+                db.query(`SELECT DISTINCT chat_id FROM ${table} ORDER BY chat_id`).all() as Array<{ chat_id: string }>
+            ).map((row) => row.chat_id);
+
+        it("keeps a user, moves a channel to -100<id>, a group the peers table names as basic to -<id>, and an unknown group to -100<id>", () => {
+            const db = openAsV4((_db, s) => {
+                s.upsertChat({ chat_id: "1001", chat_type: "user", title: "Invented Ada", username: null });
+                s.upsertChat({ chat_id: "2002", chat_type: "channel", title: "Invented News", username: null });
+                s.upsertChat({ chat_id: "3003", chat_type: "group", title: "Invented Basic", username: null });
+                s.upsertChat({ chat_id: "4004", chat_type: "group", title: "Invented Unknown", username: null });
+                s.upsertPeers([
+                    {
+                        peer_key: "-3003",
+                        peer_id: "3003",
+                        peer_type: "chat",
+                        kind: "group",
+                        display_name: "Invented Basic",
+                        username: null,
+                        access_hash: null,
+                    },
+                ]);
+
+                for (const chatId of ["1001", "2002", "3003", "4004"]) {
+                    s.insertMessages(chatId, [msg(1, "1001")]);
+                    s.insertSyncSegment(chatId, { fromDateUnix: 1, toDateUnix: 2, fromMsgId: 1, toMsgId: 1 });
+                }
+            });
+
+            const expected = ["-1002002", "-1004004", "-3003", "1001"];
+            expect(chatIds(db, "chats")).toEqual(expected);
+            expect(chatIds(db, "messages")).toEqual(expected);
+            expect(chatIds(db, "sync_segments")).toEqual(expected);
+            expect(store.search("-3003", "invented", {}).length).toBe(1);
+        });
+
+        it("moves a group that one of its messages names as a supergroup sender, and keeps a chat without a chats row", () => {
+            const db = openAsV4((_db, s) => {
+                s.upsertChat({ chat_id: "5005", chat_type: "group", title: "Invented Super", username: null });
+                s.insertMessages("5005", [msg(1, "-1005005")]);
+                s.insertMessages("6006", [msg(1, "6006")]);
+            });
+
+            expect(chatIds(db, "messages")).toEqual(["-1005005", "6006"]);
+        });
+
+        it("runs once: a reopened database keeps the marked ids", () => {
+            openAsV4((_db, s) => {
+                s.upsertChat({ chat_id: "2002", chat_type: "channel", title: "Invented News", username: null });
+                s.insertMessages("2002", [msg(1, "2002")]);
+            });
+            store.close();
+            store = new TelegramHistoryStore();
+            store.open(dbPath);
+            const db = (store as unknown as { db: Database }).db;
+
+            expect(chatIds(db, "messages")).toEqual(["-1002002"]);
+            expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
+        });
+    });
+});
+
+describe("markedChatIdFromLocalData", () => {
+    const none = new Set<string>();
+
+    it("marks a group without evidence, or with evidence for both forms, as a guessed supergroup", () => {
+        expect(
+            markedChatIdFromLocalData({ bareId: "7", chatType: "group", peerTypes: none, selfSenders: none })
+        ).toEqual({
+            chatId: "-1007",
+            guessed: true,
+        });
+        expect(
+            markedChatIdFromLocalData({
+                bareId: "7",
+                chatType: "group",
+                peerTypes: new Set(["chat"]),
+                selfSenders: new Set(["-1007"]),
+            })
+        ).toEqual({ chatId: "-1007", guessed: true });
+    });
+
+    it("keeps a chat without a chats row unless its peers rows name only a group or a channel", () => {
+        expect(
+            markedChatIdFromLocalData({ bareId: "8", chatType: undefined, peerTypes: none, selfSenders: none })
+        ).toEqual({
+            chatId: "8",
+            guessed: false,
+        });
+        expect(
+            markedChatIdFromLocalData({
+                bareId: "8",
+                chatType: undefined,
+                peerTypes: new Set(["chat"]),
+                selfSenders: none,
+            })
+        ).toEqual({ chatId: "-8", guessed: false });
+        expect(
+            markedChatIdFromLocalData({
+                bareId: "8",
+                chatType: undefined,
+                peerTypes: new Set(["user", "channel"]),
+                selfSenders: none,
+            })
+        ).toEqual({ chatId: "8", guessed: false });
     });
 });

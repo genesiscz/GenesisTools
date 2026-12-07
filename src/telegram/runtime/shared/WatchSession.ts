@@ -56,7 +56,7 @@ export class WatchSession {
     }
 
     async loadHistory(): Promise<void> {
-        const rows = this.store.queryMessages(this._currentContact.userId, {
+        const rows = this.store.queryMessages(this.store.chatIdOfContact(this._currentContact), {
             limit: this.contextLength,
         });
 
@@ -127,7 +127,7 @@ export class WatchSession {
 
     async sendMessage(text: string): Promise<void> {
         const sent = await this.client.sendMessage(this._currentContact.userId, text);
-        this.store.insertMessages(this._currentContact.userId, [
+        this.store.insertMessages(this.store.chatIdOfContact(this._currentContact), [
             {
                 id: sent.id,
                 senderId: undefined,
@@ -237,7 +237,7 @@ export class WatchSession {
                     return { handled: true, output: "Usage: /attachment <message_id>" };
                 }
 
-                const atts = this.store.getAttachments(this._currentContact.userId, msgId);
+                const atts = this.store.getAttachments(this.store.chatIdOfContact(this._currentContact), msgId);
 
                 if (atts.length === 0) {
                     return { handled: true, output: "No attachments for this message" };
@@ -329,7 +329,7 @@ export class WatchSession {
 
         const sent = await this.client.sendMessage(this._currentContact.userId, edited);
 
-        this.store.insertMessages(this._currentContact.userId, [
+        this.store.insertMessages(this.store.chatIdOfContact(this._currentContact), [
             {
                 id: sent.id,
                 senderId: undefined,
@@ -359,7 +359,7 @@ export class WatchSession {
 
     private handleStyle(): { handled: boolean; output?: string } {
         try {
-            const analysis = this.styleEngine.analyzeStyle(this._currentContact.userId, "me", 200);
+            const analysis = this.styleEngine.analyzeStyle(this.store.chatIdOfContact(this._currentContact), "me", 200);
             const lines = [
                 `Style analysis (${analysis.totalMessages} messages):`,
                 ...analysis.traits.map((t) => `  - ${t}`),

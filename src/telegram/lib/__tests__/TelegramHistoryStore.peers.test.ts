@@ -95,12 +95,24 @@ describe("TelegramHistoryStore peers", () => {
         );
     });
 
-    it("claims a chats row only for the chat type stored under that id", () => {
-        const row = { chat_id: "5001", title: "Invented", username: null };
+    it("stores a user and a channel that share a bare id as two chats under their marked ids", () => {
+        store.upsertChat({ chat_id: "5001", chat_type: "user", title: "Invented", username: null });
+        store.upsertChat({ chat_id: "-1005001", chat_type: "channel", title: "Invented News", username: null });
+        store.insertMessages("5001", [message(1, "5001")]);
+        store.insertMessages("-1005001", [message(1, "-1005001"), message(2, "-1005001")]);
 
-        expect(store.claimChat({ ...row, chat_type: "user" })).toBe(true);
-        expect(store.claimChat({ ...row, chat_type: "channel", title: "Invented News" })).toBe(false);
         expect(store.getChat("5001")).toMatchObject({ chat_type: "user", title: "Invented" });
+        expect(store.getChat("-1005001")).toMatchObject({ chat_type: "channel", title: "Invented News" });
+        expect([store.countMessages("5001", {}), store.countMessages("-1005001", {})]).toEqual([1, 2]);
+    });
+
+    it("stores a watched group under the marked id that already has rows, else as a supergroup", () => {
+        expect(store.chatIdOfContact({ userId: "5001", chatType: "user" })).toBe("5001");
+        expect(store.chatIdOfContact({ userId: "6001", chatType: "channel" })).toBe("-1006001");
+        expect(store.chatIdOfContact({ userId: "7001", chatType: "group" })).toBe("-1007001");
+
+        store.upsertChat({ chat_id: "-8001", chat_type: "group", title: "Invented basic group", username: null });
+        expect(store.chatIdOfContact({ userId: "8001", chatType: "group" })).toBe("-8001");
     });
 
     it("lists one newest message per sender without a named peers row", () => {

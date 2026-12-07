@@ -158,7 +158,7 @@ export async function targetFromStoredPeer(
         return null;
     }
 
-    const chatId = row.peer_id;
+    const chatId = row.peer_key;
 
     try {
         await client.getMessageCount(peer);
@@ -174,11 +174,10 @@ export async function targetFromStoredPeer(
     }
 
     logger.debug(`telegram: chat ${chatId} resolved from its peers row, no dialog list read`);
-    const stored = store.getChat(chatId);
-    const chat = stored?.chat_type === row.kind ? stored : null;
+    const chat = store.getChat(chatId);
     return {
         chatId,
-        peerKey: row.peer_key,
+        peerId: row.peer_id,
         kind: DIALOG_KIND_OF_PEER[row.kind],
         chatType: row.kind,
         title: chat?.title || row.display_name || chatId,

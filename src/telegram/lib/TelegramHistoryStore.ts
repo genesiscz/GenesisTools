@@ -11,6 +11,7 @@ import type {
     AttachmentRow,
     ChatRow,
     ChatStats,
+    ChatType,
     DateRange,
     InsertSegmentInput,
     MessageRevisionRow,
@@ -31,7 +32,57 @@ import type {
 const DB_PATH = genesisToolsDir("telegram", "history.db");
 
 /** PRAGMA user_version of a database that migrate() brought up to date. */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
+
+/** The tables whose chat_id names a chat; V5 rewrites each from the bare id to the marked id. */
+const CHAT_KEYED_TABLES = [
+    "messages",
+    "chats",
+    "sync_state",
+    "attachments",
+    "sync_segments",
+    "message_revisions",
+    "suggestion_edits",
+] as const;
+
+/** What history.db holds about one bare chat id before V5, for markedChatIdFromLocalData. */
+export interface LocalChatEvidence {
+    bareId: string;
+    /** chats.chat_type, when the chat has a chats row. */
+    chatType: string | undefined;
+    /** The peers.peer_type values of rows with this peer_id. */
+    peerTypes: ReadonlySet<string>;
+    /** The marked ids that a message of this chat names as its sender (a channel post or an anonymous admin). */
+    selfSenders: ReadonlySet<string>;
+}
+
+/**
+ * The marked id of an old bare chat id, from local data only. A user keeps its id and a channel is -100<id>. A group is
+ * a basic group (-<id>) or a supergroup (-100<id>): the peers table or a message that names exactly one of the two
+ * decides; with no such row, or rows for both, it is the supergroup (guessed: true), since basic groups are rare now. A
+ * chat without a chats row moves only when its peers rows name no user; otherwise it keeps its id.
+ */
+export function markedChatIdFromLocalData(evidence: LocalChatEvidence): { chatId: string; guessed: boolean } {
+    const { bareId, chatType, peerTypes, selfSenders } = evidence;
+    const basic = `-${bareId}`;
+    const supergroup = `-100${bareId}`;
+    const namesBasic = peerTypes.has("chat") || selfSenders.has(basic);
+    const namesChannel = peerTypes.has("channel") || selfSenders.has(supergroup);
+
+    if (chatType === "user" || (chatType === undefined && (peerTypes.has("user") || (!namesBasic && !namesChannel)))) {
+        return { chatId: bareId, guessed: false };
+    }
+
+    if (chatType === "channel") {
+        return { chatId: supergroup, guessed: false };
+    }
+
+    if (namesBasic !== namesChannel) {
+        return { chatId: namesBasic ? basic : supergroup, guessed: false };
+    }
+
+    return { chatId: supergroup, guessed: true };
+}
 
 /** MessageRow with index signature so it satisfies Record<string, unknown> for SearchEngine */
 type IndexableMessageRow = MessageRow & Record<string, unknown>;
@@ -56,6 +107,8 @@ export type PeerInput = Omit<PeerRow, "updated_at_unix">;
 
 export class TelegramHistoryStore {
     private db: Database | null = null;
+    /** chatIdOfContact answers, by the contact's bare id. */
+    private contactChatIds = new Map<string, string>();
     private searchEngine: SearchEngine<IndexableMessageRow> | null = null;
 
     open(dbPath: string = DB_PATH): void {
@@ -315,6 +368,88 @@ export class TelegramHistoryStore {
             db.run("CREATE INDEX idx_peers_peer_id ON peers(peer_id)");
             // export --all finds the chats with messages in a date range from this index alone.
             db.run("CREATE INDEX IF NOT EXISTS idx_messages_date_chat ON messages(date_unix, chat_id)");
+        }
+
+        if (currentVersion < 5) {
+            this.rekeyChatsByMarkedId(db);
+        }
+    }
+
+    /**
+     * V5: every chat-keyed table moves from the bare chat id to the marked id (markedChatIdFromLocalData), so a user, a
+     * basic group and a channel that share a bare id are three chats. It reads local rows only, never Telegram, and logs
+     * each group it had to guess.
+     */
+    private rekeyChatsByMarkedId(db: Database): void {
+        const chatTypes = new Map(
+            (
+                db.query("SELECT chat_id, chat_type FROM chats").all() as Array<{ chat_id: string; chat_type: string }>
+            ).map((row) => [row.chat_id, row.chat_type])
+        );
+        const peerTypes = new Map<string, Set<string>>();
+
+        for (const row of db.query("SELECT peer_id, peer_type FROM peers").all() as Array<{
+            peer_id: string;
+            peer_type: string;
+        }>) {
+            peerTypes.set(row.peer_id, (peerTypes.get(row.peer_id) ?? new Set()).add(row.peer_type));
+        }
+
+        const selfSenders = new Map<string, Set<string>>();
+
+        for (const row of db
+            .query("SELECT DISTINCT chat_id, sender_id FROM messages WHERE sender_id LIKE '-%'")
+            .all() as Array<{ chat_id: string; sender_id: string }>) {
+            if (row.sender_id === `-${row.chat_id}` || row.sender_id === `-100${row.chat_id}`) {
+                selfSenders.set(row.chat_id, (selfSenders.get(row.chat_id) ?? new Set()).add(row.sender_id));
+            }
+        }
+
+        const bareIds = new Set<string>();
+
+        for (const table of CHAT_KEYED_TABLES) {
+            for (const row of db.query(`SELECT DISTINCT chat_id FROM ${table}`).all() as Array<{ chat_id: string }>) {
+                if (/^\d+$/.test(row.chat_id)) {
+                    bareIds.add(row.chat_id);
+                }
+            }
+        }
+
+        const updates = CHAT_KEYED_TABLES.map((table) =>
+            db.prepare(`UPDATE ${table} SET chat_id = ? WHERE chat_id = ?`)
+        );
+        const guessed: string[] = [];
+        let moved = 0;
+
+        for (const bareId of bareIds) {
+            const target = markedChatIdFromLocalData({
+                bareId,
+                chatType: chatTypes.get(bareId),
+                peerTypes: peerTypes.get(bareId) ?? new Set(),
+                selfSenders: selfSenders.get(bareId) ?? new Set(),
+            });
+
+            if (target.chatId === bareId) {
+                continue;
+            }
+
+            for (const update of updates) {
+                update.run(target.chatId, bareId);
+            }
+
+            moved++;
+
+            if (target.guessed) {
+                guessed.push(`${bareId} -> ${target.chatId}`);
+            }
+        }
+
+        logger.debug(`telegram: history.db V5 moved ${moved} chat(s) to their marked id`);
+
+        if (guessed.length > 0) {
+            logger.warn(
+                `telegram: history.db V5 stored ${guessed.length} group(s) as supergroups because no local row named their type; a basic group among them needs its rows moved to -<id>: ${guessed.join(", ")}`
+            );
         }
     }
 
@@ -983,19 +1118,46 @@ export class TelegramHistoryStore {
     }
 
     /**
-     * Writes the chats row like upsertChat, unless a row with this id holds another chat_type: history.db keys chats by
-     * the bare id, which a user, a group and a channel can share, so that is another chat. Returns false then and
-     * writes nothing.
+     * The chat id that history.db stores for a watched contact. The config keeps the bare id, which is the chat id of a
+     * user. A group or a channel is stored under its marked id: the one that already has rows here (-<id>, then
+     * -100<id>), else rows under the bare id (watch data from before V5 that no chats row typed), else the type the
+     * peers table names, else -100<id>.
      */
-    claimChat(input: { chat_id: string; chat_type: string; title: string; username: string | null }): boolean {
-        const stored = this.getChat(input.chat_id);
+    chatIdOfContact(contact: { userId: string; chatType?: ChatType }): string {
+        const { userId } = contact;
 
-        if (stored && stored.chat_type !== input.chat_type) {
-            return false;
+        if ((contact.chatType ?? "user") === "user" || !/^\d+$/.test(userId)) {
+            return userId;
         }
 
-        this.upsertChat(input);
-        return true;
+        const cached = this.contactChatIds.get(userId);
+
+        if (cached) {
+            return cached;
+        }
+
+        const db = this.getDb();
+        const hasRows = (chatId: string): boolean =>
+            db.query("SELECT 1 FROM chats WHERE chat_id = ?").get(chatId) !== null ||
+            db.query("SELECT 1 FROM messages WHERE chat_id = ? LIMIT 1").get(chatId) !== null;
+        const basic = `-${userId}`;
+        const supergroup = `-100${userId}`;
+        let chatId: string;
+
+        if (contact.chatType === "channel") {
+            chatId = hasRows(userId) && !hasRows(supergroup) ? userId : supergroup;
+        } else if (hasRows(basic)) {
+            chatId = basic;
+        } else if (hasRows(supergroup)) {
+            chatId = supergroup;
+        } else if (hasRows(userId)) {
+            chatId = userId;
+        } else {
+            chatId = this.getPeerByKey(basic) && !this.getPeerByKey(supergroup) ? basic : supergroup;
+        }
+
+        this.contactChatIds.set(userId, chatId);
+        return chatId;
     }
 
     getChat(chatId: string): ChatRow | null {

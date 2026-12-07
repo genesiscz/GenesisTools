@@ -194,6 +194,7 @@ describe("backfillSenders and senderNamesForExport", () => {
         const client = new SenderClient(senders);
         const target: ChatTarget = {
             chatId: GROUP_ID,
+            peerId: GROUP_ID,
             kind: "group",
             chatType: "group",
             title: "Invented group",
@@ -213,6 +214,7 @@ describe("backfillSenders and senderNamesForExport", () => {
         const client = new SenderClient(new Map([[300, inventedUser(20001)]]));
         const target: ChatTarget = {
             chatId: GROUP_ID,
+            peerId: GROUP_ID,
             kind: "group",
             chatType: "group",
             title: "Invented group",
@@ -233,6 +235,7 @@ describe("backfillSenders and senderNamesForExport", () => {
         const client = new SenderClient(new Map([[400, nameless]]));
         const target: ChatTarget = {
             chatId: GROUP_ID,
+            peerId: GROUP_ID,
             kind: "group",
             chatType: "group",
             title: "Invented group",

@@ -11,9 +11,8 @@ import type { ChatType } from "../lib/types";
 import { connectOrFail, fail } from "./history-shared";
 
 interface ChatListRow {
+    /** The marked id (user id, -chat id, -100channel id); --chat accepts it, and the bare id when only one chat has it. */
     chatId: string;
-    /** The marked id (user id, -chat id, -100channel id); --chat accepts it when two chats share chatId. */
-    peerKey: string;
     kind: DialogKind;
     chatType: ChatType;
     title: string;
@@ -59,8 +58,7 @@ export function registerChatsCommand(history: Command): void {
                 const rows: ChatListRow[] = [];
 
                 for (const target of targets) {
-                    // A chat whose bare id is stored for another type keeps that row, so the stored count is not its.
-                    const claimed = store.claimChat({
+                    store.upsertChat({
                         chat_id: target.chatId,
                         chat_type: target.chatType,
                         title: target.title,
@@ -68,12 +66,11 @@ export function registerChatsCommand(history: Command): void {
                     });
                     rows.push({
                         chatId: target.chatId,
-                        peerKey: target.peerKey ?? target.chatId,
                         kind: target.kind,
                         chatType: target.chatType,
                         title: target.title,
                         username: target.username,
-                        stored: claimed ? (storedCounts.get(target.chatId) ?? 0) : 0,
+                        stored: storedCounts.get(target.chatId) ?? 0,
                     });
                 }
 
@@ -86,7 +83,7 @@ export function registerChatsCommand(history: Command): void {
                     formatTable(
                         rows.map((row) => [
                             row.kind,
-                            row.peerKey,
+                            row.chatId,
                             row.title,
                             row.username ? `@${row.username}` : "",
                             formatNumber(row.stored),

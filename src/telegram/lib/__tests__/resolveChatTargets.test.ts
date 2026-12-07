@@ -190,8 +190,8 @@ describe("resolveChatTargets", () => {
 
         const marked = await resolveChatTargets(client, store, [`-100${CHAT_ID}`], undefined);
         expect(client.dialogReads).toBe(1);
-        expect(marked.targets.map((target) => [target.chatId, target.peerKey, target.chatType])).toEqual([
-            [CHAT_ID, `-100${CHAT_ID}`, "channel"],
+        expect(marked.targets.map((target) => [target.chatId, target.peerId, target.chatType])).toEqual([
+            [`-100${CHAT_ID}`, CHAT_ID, "channel"],
         ]);
         expect(marked.targets[0].peer).toBeInstanceOf(Api.InputPeerChannel);
     });

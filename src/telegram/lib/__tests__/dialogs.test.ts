@@ -11,6 +11,7 @@ import {
     parseDialogKinds,
     targetFromContact,
 } from "../dialogs";
+import { TelegramHistoryStore } from "../TelegramHistoryStore";
 
 const SELF_ID = "1000";
 
@@ -75,7 +76,14 @@ function channelDialog(
 }
 
 function target(overrides: Partial<ChatTarget> & Pick<ChatTarget, "chatId" | "title">): ChatTarget {
-    return { kind: "private", chatType: "user", username: null, peer: overrides.chatId, ...overrides };
+    return {
+        kind: "private",
+        chatType: "user",
+        username: null,
+        peer: overrides.chatId,
+        peerId: overrides.chatId,
+        ...overrides,
+    };
 }
 
 describe("classifyDialog", () => {
@@ -104,9 +112,21 @@ describe("classifyDialog", () => {
         const supergroup = classifyDialog(channelDialog(22, "Neighbours", { megagroup: true }), SELF_ID);
         const channel = classifyDialog(channelDialog(23, "News", { username: "news_example" }), SELF_ID);
 
-        expect(group).toMatchObject({ chatId: "21", kind: "group", chatType: "group", title: "Book club" });
-        expect(supergroup).toMatchObject({ chatId: "22", kind: "group", chatType: "group" });
-        expect(channel).toMatchObject({ chatId: "23", kind: "channel", chatType: "channel", username: "news_example" });
+        expect(group).toMatchObject({
+            chatId: "-21",
+            peerId: "21",
+            kind: "group",
+            chatType: "group",
+            title: "Book club",
+        });
+        expect(supergroup).toMatchObject({ chatId: "-10022", peerId: "22", kind: "group", chatType: "group" });
+        expect(channel).toMatchObject({
+            chatId: "-10023",
+            peerId: "23",
+            kind: "channel",
+            chatType: "channel",
+            username: "news_example",
+        });
         expect(channel?.peer).toBeInstanceOf(Api.Channel);
     });
 
@@ -170,27 +190,34 @@ describe("addDistinctTargets", () => {
 
         const targets = addDistinctTargets([contact], [sameUser, channel, group, channel]);
 
-        expect(targets.map((each) => [each.chatId, each.peerKey ?? "contact", each.chatType])).toEqual([
-            ["5001", "contact", "user"],
-            ["5001", "-1005001", "channel"],
-            ["5001", "-5001", "group"],
+        expect(targets.map((each) => [each.chatId, each.peerId, each.chatType])).toEqual([
+            ["5001", "5001", "user"],
+            ["-1005001", "5001", "channel"],
+            ["-5001", "5001", "group"],
         ]);
     });
 });
 
 describe("targetFromContact", () => {
     it("keeps the userId string as the peer and maps chatType to a kind", () => {
-        const contact = targetFromContact({
-            userId: "31",
-            displayName: "Bob",
-            username: "bob",
-            actions: ["notify"],
-            replyDelayMin: 1,
-            replyDelayMax: 2,
-        });
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+        const contact = targetFromContact(
+            {
+                userId: "31",
+                displayName: "Bob",
+                username: "bob",
+                actions: ["notify"],
+                replyDelayMin: 1,
+                replyDelayMax: 2,
+            },
+            store
+        );
+        store.close();
 
         expect(contact).toEqual({
             chatId: "31",
+            peerId: "31",
             kind: "private",
             chatType: "user",
             title: "Bob",

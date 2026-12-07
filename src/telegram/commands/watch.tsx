@@ -131,7 +131,7 @@ export function registerWatchCommand(program: Command): void {
                         const matchedContact = data.contacts.find((c) => c.userId === senderId || c.userId === peerId);
 
                         if (matchedContact) {
-                            store.insertMessages(matchedContact.userId, [msg.toJSON()]);
+                            store.insertMessages(store.chatIdOfContact(matchedContact), [msg.toJSON()]);
                             session.incrementUnread(matchedContact.userId);
                         }
                     }
@@ -139,7 +139,9 @@ export function registerWatchCommand(program: Command): void {
 
                 const syncSpinner = p.spinner();
                 syncSpinner.start("Syncing latest messages...");
-                const syncResult = await syncService.syncLatest(contact.userId);
+                const syncResult = await syncService.syncLatest(store.chatIdOfContact(contact), {
+                    peer: contact.userId,
+                });
                 syncSpinner.stop(`Synced ${syncResult.synced} new messages`);
 
                 session = new WatchSession(client, store, myName, contact, data.contacts);
@@ -173,7 +175,7 @@ export function registerWatchCommand(program: Command): void {
                             );
 
                             if (matchedContact) {
-                                store.insertMessages(matchedContact.userId, [msg.toJSON()]);
+                                store.insertMessages(store.chatIdOfContact(matchedContact), [msg.toJSON()]);
                                 session.incrementUnread(matchedContact.userId);
                             }
                         }

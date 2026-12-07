@@ -152,8 +152,11 @@ a terminal it prints the usage and exits 1. The first run of a chat fetches only
 title (any case). A query that matches several chats prints them with their ids and exits 1; give the id then.
 Users, basic groups and channels have separate id sequences, so one bare id can name a user and a channel. Such a
 match prints the marked id of each (`-100<id>` for a channel, `-<id>` for a basic group, the bare id for a user);
-give that one, as `--chat=-100<id>`. `history.db` keeps a chat's messages under its bare id, so of two chats that
-share it only the first one downloaded is stored: a `download` of the other one exits 1 and names the conflict.
+give that one, as `--chat=-100<id>`. `history.db` keeps every chat under its marked id, so two chats that share a
+bare id are two histories. A database from before this change moves its chats to the marked id when it is first
+opened, from local rows only: a user keeps its id, a channel gets `-100<id>`, and a group gets the form that the
+`peers` table or one of its own messages names; a group that no row names becomes `-100<id>` (a supergroup), and the
+log names each such guess. A watched group or channel is stored under the marked id that already has rows.
 `--dialogs <kinds>` adds every chat of these kinds: `all`, or a comma list of `private`, `bot`, `saved` (Saved
 Messages), `group` and `channel`. Both read the full dialog list (no 200 cap) and work without watched chats.
 Each dialog list read stores every chat with its access hash in the `peers` table, keyed by the marked id. An exact

@@ -92,8 +92,8 @@ async function fetchDialogOptions(client: TGClient): Promise<DialogOption[]> {
             options.push({
                 dialog: d,
                 chatType: target.chatType,
-                entityId: target.chatId,
-                dialogKey: `${target.chatType}:${target.chatId}`,
+                entityId: target.peerId,
+                dialogKey: `${target.chatType}:${target.peerId}`,
                 label,
                 hint,
             });
