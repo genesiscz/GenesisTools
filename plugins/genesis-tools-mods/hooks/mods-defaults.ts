@@ -4,14 +4,7 @@ import type { ModsSettings } from "./settings";
 
 /** Every mod past the full diff and the idle compaction starts off: `tools agents hooks mods enable <name> --write`. */
 export const MODS_DEFAULTS: ModsSettings = {
-    diff: {
-        fullDiff: true,
-        collapseGitSync: true,
-        bottomRow: true,
-        filesOnly: false,
-        foldAfterLines: 20,
-        scriptWrites: "full",
-    },
+    diff: { fullDiff: true, collapseGitSync: true, bottomRow: true, filesOnly: false, foldAfterLines: 20 },
     idleCompact: { enabled: true, minutes: 56, minTokens: 200000 },
     agentModel: { enabled: false, format: "label" },
     agentRow: { enabled: false, format: "version", effort: true },
@@ -30,6 +23,19 @@ export const MODS_DEFAULTS: ModsSettings = {
     askRow: { enabled: false },
     toolTime: { enabled: false, ago: true },
     spinner: { enabled: false },
+    codemode: {
+        enabled: false,
+        side: "first",
+        probes: "line",
+        paths: "relative",
+        fold: "auto",
+        foldAt: 5,
+        repeatAt: 4,
+        spinner: true,
+        hint: "once",
+        errors: "line",
+        writes: "full",
+    },
     cacheBand: { enabled: false, warnMinutes: 10, cautionMinutes: 20, others: true },
     tmpUsage: { enabled: false, minutes: 5 },
     agentsBand: { enabled: false, warnMinutes: 60 },
