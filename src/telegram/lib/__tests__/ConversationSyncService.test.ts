@@ -285,6 +285,36 @@ describe("ConversationSyncService batches", () => {
         expect(store.countMessages(CHAT_ID, { includeDeleted: true })).toBe(30);
     });
 
+    it("spends a limit on the newest gap first", async () => {
+        store.insertSyncSegment(CHAT_ID, {
+            fromDateUnix: NEWEST_DATE - 100 * 60,
+            toDateUnix: NEWEST_DATE - 50 * 60,
+            fromMsgId: 200,
+            toMsgId: 250,
+        });
+
+        await new ConversationSyncService(new ScriptedClient(inventMessages(300)), store).syncRange(
+            CHAT_ID,
+            new Date((NEWEST_DATE - 86_400) * 1000),
+            new Date((NEWEST_DATE + 60) * 1000),
+            { limit: 1 }
+        );
+
+        expect(store.queryMessages(CHAT_ID, { limit: 5, includeDeleted: true }).map((row) => row.id)).toEqual([300]);
+    });
+
+    it("records a batch's checkpoint before onBatch reports it", async () => {
+        const segmentsAtReport: number[] = [];
+        const service = new ConversationSyncService(new ScriptedClient(inventMessages(10)), store);
+
+        await service.syncRange(CHAT_ID, new Date((NEWEST_DATE - 86_400) * 1000), new Date((NEWEST_DATE + 60) * 1000), {
+            limit: 5,
+            onBatch: () => segmentsAtReport.push(store.getSyncSegments(CHAT_ID).length),
+        });
+
+        expect(segmentsAtReport).toEqual([1]);
+    });
+
     it("refuses a limit that is not a whole number above 0 before it fetches or records anything", async () => {
         const client = new ScriptedClient(inventMessages(5));
         const service = new ConversationSyncService(client, store);

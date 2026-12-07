@@ -191,7 +191,8 @@ export class ConversationSyncService {
         let totalSegments = 0;
         let fetchedSoFar = 0;
 
-        for (const gap of gaps) {
+        // Newest gap first: a limited run then spends its limit on the newest messages, which a limited query shows.
+        for (const gap of [...gaps].reverse()) {
             // The limit caps the whole range sync, not each gap.
             const left = options?.limit === undefined ? undefined : options.limit - fetchedSoFar;
 
@@ -358,39 +359,52 @@ export class ConversationSyncService {
         }
 
         const coveredFrom = Math.min(...batch.map((msg) => msg.dateUnix)) + 1;
-        run.synced += this.storeBatch(chatId, batch, options);
-
-        if (coveredFrom < toUnix) {
-            this.store.insertSyncSegment(chatId, {
-                fromDateUnix: coveredFrom,
-                toDateUnix: toUnix,
-                fromMsgId: run.lowestMsgId,
-                toMsgId: run.highestMsgId,
-            });
-            run.segments++;
-        } else {
-            // The whole batch sits in the top second, so it covers no second yet. A zero-width segment at toUnix keeps
-            // its message-id cursor (continuationBelow), so a capped rerun goes on below it instead of fetching the
-            // same messages again. It changes no gap: the planner ignores a segment that covers no second.
-            this.store.insertSyncSegment(chatId, {
-                fromDateUnix: toUnix,
-                toDateUnix: toUnix,
-                fromMsgId: run.lowestMsgId,
-                toMsgId: run.highestMsgId,
-            });
-        }
+        // The segment is the batch's resume checkpoint: it lands in the same transaction as the messages, before
+        // onBatch reports them.
+        run.synced += this.storeBatch(chatId, batch, options, () => {
+            if (coveredFrom < toUnix) {
+                this.store.insertSyncSegment(chatId, {
+                    fromDateUnix: coveredFrom,
+                    toDateUnix: toUnix,
+                    fromMsgId: run.lowestMsgId,
+                    toMsgId: run.highestMsgId,
+                });
+                run.segments++;
+            } else {
+                // The whole batch sits in the top second, so it covers no second yet. A zero-width segment at toUnix
+                // keeps its message-id cursor (continuationBelow), so a capped rerun goes on below it instead of
+                // fetching the same messages again. It changes no gap: the planner ignores a segment that covers no
+                // second.
+                this.store.insertSyncSegment(chatId, {
+                    fromDateUnix: toUnix,
+                    toDateUnix: toUnix,
+                    fromMsgId: run.lowestMsgId,
+                    toMsgId: run.highestMsgId,
+                });
+            }
+        });
 
         run.top = Math.min(run.top, coveredFrom);
         run.belowId = run.lowestMsgId;
     }
 
-    private storeBatch(chatId: string, batch: SerializedMessage[], options?: SyncOptions): number {
+    /** Stores the batch and its peers, and runs checkpoint in the same transaction; then onBatch reports it. */
+    private storeBatch(
+        chatId: string,
+        batch: SerializedMessage[],
+        options?: SyncOptions,
+        checkpoint?: () => void
+    ): number {
         if (batch.length === 0) {
             return 0;
         }
 
-        const stored = this.store.insertMessages(chatId, batch);
-        this.store.upsertPeers([...this.pendingPeers.values()]);
+        const stored = this.store.transaction(() => {
+            const inserted = this.store.insertMessages(chatId, batch);
+            this.store.upsertPeers([...this.pendingPeers.values()]);
+            checkpoint?.();
+            return inserted;
+        });
         this.pendingPeers.clear();
         let oldestDateUnix = Number.POSITIVE_INFINITY;
         let newestDateUnix = 0;
