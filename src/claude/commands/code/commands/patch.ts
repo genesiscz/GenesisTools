@@ -384,6 +384,16 @@ async function resolvePatchBinary(explicit?: string): Promise<string> {
         }
     }
 
+    // In a terminal the person picks the native binary; a script still gets the error with the candidates.
+    if (native.size > 0 && isInteractive() && process.stdout.isTTY) {
+        const picked = await p.select({
+            message: `Claude on PATH is a launcher at ${resolved}. Which native Claude Code binary?`,
+            options: [...native].map((path) => ({ value: path, label: path })),
+        });
+
+        return picked;
+    }
+
     const found = native.size ? ` Candidates: ${[...native].join(", ")}.` : "";
     throw new Error(`Claude on PATH is a launcher at ${resolved}. Pass --binary <path-to-native-claude>.${found}`);
 }
