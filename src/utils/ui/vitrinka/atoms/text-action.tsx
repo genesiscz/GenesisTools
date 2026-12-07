@@ -4,7 +4,7 @@
 // face (QUIET_VERB, kit/core/control-variants): sentence case in the meta
 // role, the predicate ink at rest and body ink on hover, never mono caps,
 // never under 11px, never an accent hover. A caller's `className=
-// "text-accent"` still marks its one go-verb; `danger` reads in the bug
+// "text-vk-accent"` still marks its one go-verb; `danger` reads in the bug
 // red. A section's ONE verb at its kicker line's end, a row's verb, a
 // form's Cancel, Retry beside a failed read. An actionable FACT is a
 // FactButton (its line's font), never this.

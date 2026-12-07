@@ -48,7 +48,7 @@ export interface PriorityGlyphProps {
  *  apart (pm real world loop 9, F254); Urgent's square is the bug red. */
 export function PriorityGlyph({ priority, size = 12, className }: PriorityGlyphProps) {
   return (
-    <span className={cn("kit-pri-glyph inline-flex shrink-0 items-center", priority === "urgent" ? "text-[var(--color-type-bug)]" : "text-foreground", className)} aria-hidden="true">
+    <span className={cn("kit-pri-glyph inline-flex shrink-0 items-center", priority === "urgent" ? "text-[var(--color-type-bug)]" : "text-vk-foreground", className)} aria-hidden="true">
       {priority === "urgent" ? <PriorityUrgent size={size} /> : <PriorityBars filled={PRIORITY_BARS[priority]} size={size} />}
     </span>
   );
@@ -73,7 +73,7 @@ export function PriorityMark({ priority, show = "both", quiet = false, size = 16
   const inherit = size === "inherit";
   return (
     <span
-      className={cn("kit-pri-mark inline-flex min-w-0 items-center gap-1 whitespace-nowrap", inherit ? "is-inherit" : "[font:var(--t-meta)] text-muted-foreground", className)}
+      className={cn("kit-pri-mark inline-flex min-w-0 items-center gap-1 whitespace-nowrap", inherit ? "is-inherit" : "[font:var(--t-meta)] text-vk-muted-foreground", className)}
       data-priority={priority}
       data-tip={show === "glyph" ? word : undefined}
       data-e2e={e2e}

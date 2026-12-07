@@ -147,7 +147,7 @@
 }
 .kit-record-under[data-level="2"]::after { opacity: .6; }
 .kit-record-under:hover::after { opacity: .12; }
-.kit-record-under:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.kit-record-under:focus-visible { outline: 2px solid var(--vk-accent); outline-offset: -2px; }
 .kit-record-strip { position: relative; display: flex; align-items: center; gap: var(--sp-2); min-width: 0; height: var(--kit-record-strip); overflow: hidden; white-space: nowrap; }
 /* The page: in place, ONE centred container on the plane — the column
    (--w-read) · 48 · the rail (its hairline, its content 16 in and capped at
@@ -420,7 +420,6 @@
 .kit-swim-head {
   font: var(--t-kicker);
   letter-spacing: .14em;
-  text-transform: uppercase;
   color: var(--text-3);
 }
 .kit-lanes.is-swim .kit-swim-cell > .kit-swim-head {
@@ -864,7 +863,7 @@ html[data-mshell] .kit-tasks[data-pin] .kit-task { grid-template-columns: var(--
 @container (max-width: 420px) { .kit-tasks-head[data-hide-at="420"] > .kit-task-head { display: none; } }
 
 /* app.css:6094-6094 */
-.kit-unseen { box-shadow: inset 0 0 0 2px var(--accent); }
+.kit-unseen { box-shadow: inset 0 0 0 2px var(--vk-accent); }
 
 /* app.css:6122-6127 */
 /* The avatar stack: each disc opaque on its ground and ringed in it, so the
@@ -1094,7 +1093,7 @@ html[data-mshell] .kit-tasks[data-pin] .kit-task { grid-template-columns: var(--
 .kit-line { border-bottom-color: var(--hairline); }
 :is(.kit-quiet-field, .kit-ta-prose) { border-bottom-color: transparent; }
 :is(.kit-line, .kit-quiet-field, .kit-ta-prose):hover { border-bottom-color: var(--text-3); }
-:is(.kit-line, .kit-quiet-field, .kit-ta-prose):focus { border-bottom-color: var(--accent); }
+:is(.kit-line, .kit-quiet-field, .kit-ta-prose):focus { border-bottom-color: var(--vk-accent); }
 
 /* app.css:7473-7478 */
 /* A combobox in a cell (K6-18, P134): Select quiet's face — the chevron on

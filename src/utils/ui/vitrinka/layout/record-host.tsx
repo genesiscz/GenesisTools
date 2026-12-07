@@ -200,7 +200,7 @@ export const RecordTitle = forwardRef<HTMLDivElement, { id?: string; className?:
   const level = useRecordHost()?.mode === "page" ? 1 : 2;
   return (
     <div ref={ref} role="heading" aria-level={level} id={id} tabIndex={tabIndex} data-e2e={e2e}
-      className={cn("kit-record-title m-0 min-w-0 [font:var(--t-task)] tracking-[var(--t-task-track)] text-foreground text-pretty", className)}>
+      className={cn("kit-record-title m-0 min-w-0 [font:var(--t-task)] tracking-[var(--t-task-track)] text-vk-foreground text-pretty", className)}>
       {children}
     </div>
   );

@@ -282,7 +282,7 @@ export function Combobox({ value, options, onChange, label, placeholder = "—",
           <span className={cn("truncate", o.disabled && "opacity-50")}>{o.label}</span>
           {/* A disabled row says its reason once, as its description: out
               of the name its words give it (TaskPicker's refused row). */}
-          {o.hint ? <span aria-hidden={o.disabled || undefined} className="whitespace-normal [font:var(--t-caption)] text-muted-foreground">{o.hint}</span> : null}
+          {o.hint ? <span aria-hidden={o.disabled || undefined} className="whitespace-normal [font:var(--t-caption)] text-vk-muted-foreground">{o.hint}</span> : null}
         </span>
         {o.value === value ? <ChosenMark /> : null}
         {/* A row that cannot be pinned keeps the toggle's place (vt-2636):
@@ -306,7 +306,7 @@ export function Combobox({ value, options, onChange, label, placeholder = "—",
             type="button"
             disabled={disabled}
             aria-label={label}
-            className={cn("kit-combo-quiet flex h-[var(--row-prop)] w-full min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left [font:var(--t-ui)] text-foreground disabled:cursor-default", FOCUS_RING, !value && "text-faint", className)}
+            className={cn("kit-combo-quiet flex h-[var(--row-prop)] w-full min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left [font:var(--t-ui)] text-vk-foreground disabled:cursor-default", FOCUS_RING, !value && "text-faint", className)}
           >
             {renderValue ? renderValue(current, value) : (
               <>
@@ -324,7 +324,7 @@ export function Combobox({ value, options, onChange, label, placeholder = "—",
             className={cn(
               pickerTrigger,
               "text-left [font:var(--t-meta)]",
-              !value && "text-muted-foreground",
+              !value && "text-vk-muted-foreground",
               className,
             )}
           >
@@ -356,7 +356,7 @@ export function Combobox({ value, options, onChange, label, placeholder = "—",
           {/* Outside the listbox: a refusal is not an option, and it stays
               up while a near-match row is still offered below it. */}
           {invalid ? <p role="alert" className="m-0 border-b border-hairline px-3 py-2 [font:var(--t-caption)] text-[var(--danger)]">{invalid}</p> : null}
-          {note ? <p id={`${ids}-note`} className="m-0 border-b border-hairline px-3 py-2 [font:var(--t-caption)] text-muted-foreground">{note}</p> : null}
+          {note ? <p id={`${ids}-note`} className="m-0 border-b border-hairline px-3 py-2 [font:var(--t-caption)] text-vk-muted-foreground">{note}</p> : null}
           {/* cmdk sorts the rows' DOM by score while a search is held and
               never restores it when the search is cleared: the list remounts
               between searching and not, so a cleared search reads in the

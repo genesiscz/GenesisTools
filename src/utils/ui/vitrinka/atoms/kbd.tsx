@@ -39,4 +39,4 @@ export function Kbd({ children, className, "aria-hidden": hidden }: { children: 
 
 /** The Kbd cap's classes, for a primitive that renders its own <kbd> (the
  *  command palette's CommandKbd). */
-export const KBD_FACE = `kit-kbd ${KBD_CAP} border-hairline-2 bg-surface-2 text-muted-foreground`;
+export const KBD_FACE = `kit-kbd ${KBD_CAP} border-hairline-2 bg-surface-2 text-vk-muted-foreground`;

@@ -10,7 +10,7 @@
  *  --r-panel, the one soft shadow (--shadow-card), 4px in, at most
  *  --w-picker wide. Place it with placeFloating / useFloating; never in flow. */
 export const MENU_PANEL =
-  "kit-menu-panel z-[var(--z-menu)] flex max-w-[var(--w-picker)] min-w-0 flex-col overflow-hidden rounded-[var(--r-panel)] bg-surface p-1 leading-5 text-foreground shadow-[inset_0_0_0_1px_var(--hairline-2),var(--shadow-card)] outline-none";
+  "kit-menu-panel z-[var(--z-menu)] flex max-w-[var(--w-picker)] min-w-0 flex-col overflow-hidden rounded-[var(--r-panel)] bg-surface p-1 leading-5 text-vk-foreground shadow-[inset_0_0_0_1px_var(--hairline-2),var(--shadow-card)] outline-none";
 
 /** A menu row's frame: 32px (its 20px line on 4px insets), --r-ctl, `meta`,
  *  the 20px lead slot then the label on the menu's one x (12px gap); the
@@ -21,7 +21,7 @@ export const MENU_ROW_FRAME =
   "pm-picker-row relative flex min-h-8 cursor-default select-none items-center gap-3 rounded-ctl px-3 py-1 pointer-coarse:min-h-11 [font:var(--t-meta)] outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50";
 
 /** A row's ink: the body ink. */
-export const MENU_INK = "text-foreground";
+export const MENU_INK = "text-vk-foreground";
 
 /** A destructive row's ink, the bug red (the kit danger button's and
  *  TextAction danger's), kept when the row is highlighted. */
@@ -49,7 +49,7 @@ export function menuButtonRow(danger?: boolean): string {
 export const MENU_BUTTON_ROW = /* @__PURE__ */ menuButtonRow();
 
 /** A group's label over its rows: the kicker, faint. */
-export const MENU_LABEL = "px-3 pb-1 pt-2 [font:var(--t-kicker)] uppercase tracking-[.14em] text-faint";
+export const MENU_LABEL = "px-3 pb-1 pt-2 [font:var(--t-kicker)] tracking-[.14em] text-faint";
 
 /** The hairline between groups. */
 export const MENU_SEPARATOR = "my-1 h-px bg-hairline";

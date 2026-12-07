@@ -78,7 +78,7 @@ export function dueToneOf(iso: string | null | undefined, now = Date.now()): Due
  *  itself (a picker's trigger, the drawer's Due) takes, so it agrees with
  *  the List's cell and the Board card's foot. */
 export function dateFace(tone: DueTone = ""): string {
-  return cn(DATE_FACE, tone === "overdue" ? "text-[var(--color-type-bug)]" : tone === "soon" && "text-foreground");
+  return cn(DATE_FACE, tone === "overdue" ? "text-[var(--color-type-bug)]" : tone === "soon" && "text-vk-foreground");
 }
 
 /** THE date printer (D346): the key role, faint; `overdue` in the bug hue,
@@ -115,7 +115,7 @@ export function DateValue({ iso, to, due, overdue, soon, tip, children, classNam
 /** A state as its dot and word; the dot's colour is the state's token. */
 export function StateValue({ word, colour, className }: { word: string; colour?: string; className?: string }) {
   return (
-    <span className={cn("inline-flex items-center gap-1.5 [font:var(--t-ui)] text-muted-foreground", className)}>
+    <span className={cn("inline-flex items-center gap-1.5 [font:var(--t-ui)] text-vk-muted-foreground", className)}>
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: colour ?? "var(--text-3)" }} />
       {word}
     </span>
@@ -132,7 +132,7 @@ export function CountValue({ n, className }: { n: number | undefined; className?
 export function PersonValue({ name, avatar, className }: { name?: string; avatar?: ReactNode; className?: string }) {
   if (!name) return null;
   return (
-    <span className={cn("inline-flex min-w-0 items-center gap-1.5 [font:var(--t-ui)] text-muted-foreground", className)}>
+    <span className={cn("inline-flex min-w-0 items-center gap-1.5 [font:var(--t-ui)] text-vk-muted-foreground", className)}>
       {avatar}
       <span className="truncate">{name}</span>
     </span>

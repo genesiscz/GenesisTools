@@ -9,7 +9,7 @@
 // handing it back to the trigger — a returned focus rings the trigger and
 // opens its tooltip, which nobody asked for; Esc and keyboard picks still
 // return focus to the trigger.
-import * as Primitive from "@radix-ui/react-dropdown-menu";
+import { DropdownMenu as Primitive } from "radix-ui";
 import { Children, isValidElement, useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../core/cn";
 import { edgeRoom } from "../core/edge-room";
@@ -57,7 +57,7 @@ export function DropdownMenuContent({ className, sideOffset = 6, align = "end", 
         }}
         data-tier="panel"
         className={cn(
-          "vt-island vt-menu z-[var(--z-menu)] flex max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[200px] flex-col overflow-hidden rounded-panel border border-hairline-2 p-1 leading-5 text-foreground shadow-float outline-none",
+          "vt-island vt-menu z-[var(--z-menu)] flex max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[200px] flex-col overflow-hidden rounded-panel border border-hairline-2 p-1 leading-5 text-vk-foreground shadow-float outline-none",
           className,
         )}
         {...props}
@@ -88,7 +88,7 @@ export function DropdownMenuSubContent({ className, ...props }: ComponentProps<t
     <Primitive.Portal>
       <Primitive.SubContent
         data-tier="panel"
-        className={cn("vt-island vt-menu z-[var(--z-menu)] min-w-[180px] overflow-hidden rounded-panel border border-hairline-2 p-1 leading-5 text-foreground shadow-float outline-none", className)}
+        className={cn("vt-island vt-menu z-[var(--z-menu)] min-w-[180px] overflow-hidden rounded-panel border border-hairline-2 p-1 leading-5 text-vk-foreground shadow-float outline-none", className)}
         {...props}
       />
     </Primitive.Portal>
@@ -261,7 +261,7 @@ export function DropdownMenuSeparator({ className, ...props }: ComponentProps<ty
  *  vt-2728). */
 export function DropdownMenuShortcut({ className, children, ...props }: ComponentProps<"span">) {
   const keys = typeof children === "string" && isKeys(children) ? splitKeys(children) : null;
-  if (!keys) return <span className={cn("ml-auto [font:var(--t-id)] text-muted-foreground", className)} {...props}>{children}</span>;
+  if (!keys) return <span className={cn("ml-auto [font:var(--t-id)] text-vk-muted-foreground", className)} {...props}>{children}</span>;
   return (
     <span aria-hidden="true" className={cn("kbd-hint ml-auto flex shrink-0 items-center gap-1", className)} {...props}>
       {keys.map((k, i) => <Kbd key={i}>{k}</Kbd>)}

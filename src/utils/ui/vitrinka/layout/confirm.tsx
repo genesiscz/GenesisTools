@@ -16,7 +16,7 @@
 // It closes as its pane hides (a visited PM pane), and gives focus back
 // only to a pane still on screen. Its action row is a keep-clear area for
 // the notices (`data-toast-clear`, ui/dom/notifications.md).
-import * as Primitive from "@radix-ui/react-alert-dialog";
+import { AlertDialog as Primitive } from "radix-ui";
 import type { ReactNode } from "react";
 import { cn } from "../core/cn";
 import { QUIET_VERB } from "../core/control-variants";
@@ -59,8 +59,8 @@ export function Confirm({ open, onOpenChange, title, detail, confirm, onConfirm,
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onCloseAutoFocus={(e) => { if (!active) e.preventDefault(); }}
           className={cn(MODAL_PANEL, modalHang("content"), "flex w-[min(var(--w-modal),calc(100vw-32px))] flex-col gap-1 overflow-y-auto p-6")}>
-          <Primitive.Title className="m-0 [font:var(--t-h3)] text-foreground">{title}</Primitive.Title>
-          <Primitive.Description className={detail ? "m-0 [font:var(--t-ui)] text-muted-foreground" : "sr-only"}>{detail ?? title}</Primitive.Description>
+          <Primitive.Title className="m-0 [font:var(--t-h3)] text-vk-foreground">{title}</Primitive.Title>
+          <Primitive.Description className={detail ? "m-0 [font:var(--t-ui)] text-vk-muted-foreground" : "sr-only"}>{detail ?? title}</Primitive.Description>
           <div data-toast-clear="" className="mt-5 flex items-center justify-end gap-2">
             <Primitive.Cancel disabled={busy} className={QUIET_VERB}>Cancel</Primitive.Cancel>
             <Primitive.Action disabled={busy || disabled} aria-busy={busy || undefined}

@@ -71,7 +71,7 @@ export function ActorAvatar({ name, actor, kind, colour, avatar, size = "sm", ti
   const picture = src && broken !== src ? src : null;
   return (
     <span
-      className={cn("actor-avatar relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full [font:var(--t-kicker)] uppercase", SIZE[size], className)}
+      className={cn("actor-avatar relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full [font:var(--t-kicker)]", SIZE[size], className)}
       style={{ ...style, "--actor-hue": `var(--color-palette-${hue})` } as CSSProperties}
       data-hue={hue}
       data-kind={k}

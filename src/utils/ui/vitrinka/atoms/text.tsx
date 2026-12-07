@@ -22,16 +22,16 @@ function role<D extends ElementType>(name: string, base: D, classes: string) {
   return Role;
 }
 
-export const Display = role("Display", "h1", "[font:var(--t-display)] tracking-[var(--t-display-track)] text-foreground text-balance");
-export const Title = role("Title", "h2", "[font:var(--t-title)] tracking-[var(--t-title-track)] text-foreground text-balance");
-export const H2 = role("H2", "h2", "[font:var(--t-h2)] text-foreground");
-export const H3 = role("H3", "h3", "[font:var(--t-h3)] text-foreground");
-export const Read = role("Read", "p", "[font:var(--t-read)] max-w-[68ch] text-foreground text-pretty");
-export const Lede = role("Lede", "p", "[font:var(--t-read)] max-w-[60ch] text-muted-foreground");
+export const Display = role("Display", "h1", "[font:var(--t-display)] tracking-[var(--t-display-track)] text-vk-foreground text-balance");
+export const Title = role("Title", "h2", "[font:var(--t-title)] tracking-[var(--t-title-track)] text-vk-foreground text-balance");
+export const H2 = role("H2", "h2", "[font:var(--t-h2)] text-vk-foreground");
+export const H3 = role("H3", "h3", "[font:var(--t-h3)] text-vk-foreground");
+export const Read = role("Read", "p", "[font:var(--t-read)] max-w-[68ch] text-vk-foreground text-pretty");
+export const Lede = role("Lede", "p", "[font:var(--t-read)] max-w-[60ch] text-vk-muted-foreground");
 export const Meta = role("Meta", "span", "[font:var(--t-meta)] text-faint");
 export const Caption = role("Caption", "span", "[font:var(--t-caption)] text-faint tabular-nums");
-export const Key = role("Key", "span", "[font:var(--t-id)] text-muted-foreground");
-export const TaskTitle = role("TaskTitle", "h2", "[font:var(--t-task)] tracking-[var(--t-task-track)] text-foreground text-pretty");
+export const Key = role("Key", "span", "[font:var(--t-id)] text-vk-muted-foreground");
+export const TaskTitle = role("TaskTitle", "h2", "[font:var(--t-task)] tracking-[var(--t-task-track)] text-vk-foreground text-pretty");
 
 /** The kicker's voice: mono 11px caps, letter-spaced, the faint ink — the
  *  task detail's DESCRIPTION, a section head, a column head (one string in
