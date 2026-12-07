@@ -382,7 +382,7 @@ interface WorkGlobal {
 }
 
 describe("work toolset", () => {
-    test("a write takes the MCP call options, and an override of a refused finish reaches the journal", async () => {
+    test("a write takes the MCP call options, and an override of a parked finish reaches the journal", async () => {
         const db = openWorkDb(":memory:");
         const poster: Actor = {
             kind: "agent",
@@ -420,24 +420,29 @@ describe("work toolset", () => {
                     "SELECT stamp FROM changes WHERE item = ? AND kind = 'moved'"
                 )
                 .all(id);
+        const state = () =>
+            db.query<{ state: string }, [string]>("SELECT state FROM items WHERE id = ?").get(id)?.state;
 
         try {
             const { work } = (await new WorkToolset().load(ctx)) as { work: WorkGlobal };
             const finish = { ref: id, proof: "merged" };
-            // The refused finish parks the item as fixed, so its own move is the first row.
+            // A finish the role rule refuses parks the item for the owner (state fixed); its move carries no override.
             expect((await work.finish(finish)).diagnostics[0].code).toBe("AWAITS_OWNER");
-            const parked = stamps();
-            expect(parked).toHaveLength(1);
+            expect(stamps()).toEqual([{ stamp: null }]);
+            expect(state()).toBe("fixed");
 
             const why = "the owner asked to close it";
             expect((await work.finish({ ...finish, override: why, dryRun: true })).ok).toBe(true);
             expect(open.mock.calls.at(-1)?.[0]).toEqual({ dryRun: true, override: why });
-            expect(stamps()).toEqual(parked);
+            expect(stamps()).toEqual([{ stamp: null }]);
+            expect(state()).toBe("fixed");
 
             expect(
                 (await work.finish({ ...finish, override: why, ownerSaid: "yes, finish it", requestId: "r-1" })).ok
             ).toBe(true);
             expect(open.mock.calls.at(-1)?.[0]).toEqual({ request: "r-1", ownerSaid: "yes, finish it", override: why });
+            expect(state()).toBe("done");
+            expect(stamps()).toHaveLength(2);
             const stamp = stamps().at(-1)?.stamp ?? "";
             expect(stamp).toContain('"role-override"');
             expect(stamp).toContain(why);
