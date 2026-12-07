@@ -165,9 +165,16 @@ function refuseBareIdsOfWatchedChats(
     queries: string[]
 ): boolean {
     for (const query of queries.map((each) => each.trim()).filter((each) => /^\d+$/.test(each))) {
-        const watched = contacts
+        // A watched group whose form local rows do not settle yet (known false) has only a guessed marked id: it is
+        // never taken as the same chat as a stored row with that id, which may be a channel.
+        const resolved = contacts
             .filter((contact) => contact.userId === query)
-            .map((contact) => store.chatIdOfContact(contact));
+            .map((contact) => ({ contact, ...store.resolveContactChatId(contact) }));
+        const watched = resolved.map(({ contact, chatId, known }) =>
+            known
+                ? chatId
+                : `${"chatType" in contact ? contact.chatType : "user"} ${contact.userId} (form not known yet)`
+        );
         const others = store
             .getPeersById(query)
             .map((row) => row.peer_key)
