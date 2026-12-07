@@ -10,6 +10,7 @@ import {
     nextSort,
     sortingOf,
     sortParam,
+    stepMove,
     ticksOf,
     toggledColumns,
     toggledSelection,
@@ -160,6 +161,29 @@ describe("drops", () => {
         expect(dropMove(b, e, "before", false)).toEqual({ ref: "w_b", parent: null, before: "w_e" });
         // Two roots: the outline does not know a root's parent, so the move keeps it.
         expect(dropMove(find(items, "w_c"), e, "before", false)).toEqual({ ref: "w_c", before: "w_e" });
+    });
+
+    test("alt and an arrow move a row one place among its plan siblings", () => {
+        const items = treeItems(nodes());
+        expect(stepMove(items, "w_e>w_b", -1)).toEqual({ ref: "w_b", parent: "w_e", before: "w_a" });
+        expect(stepMove(items, "w_e>w_a", 1)).toEqual({ ref: "w_a", parent: "w_e", after: "w_b" });
+        expect(stepMove(items, "w_e>w_a", -1)).toBeUndefined();
+        expect(stepMove(items, "w_e>w_b", 1)).toBeUndefined();
+        expect(stepMove(items, "w_c", -1)).toEqual({ ref: "w_c", before: "w_e" });
+        expect(stepMove(items, "w_nowhere", 1)).toBeUndefined();
+    });
+
+    test("a member of a handoff keeps its slot, and its neighbours step over it", () => {
+        const items = treeItems([
+            node("w_e", 0, null, { type: "epic", children: 3 }),
+            node("w_a", 1, "w_e", { key: "w_e>w_a" }),
+            node("h_x", 1, "w_e", { type: "handoff", key: "w_e>h_x", children: 1 }),
+            node("w_a", 2, "h_x", { key: "w_e>h_x>w_a", via: "member", slot: "t1" }),
+            node("w_m", 1, "w_e", { key: "w_e>w_m", via: "member", slot: "t2" }),
+            node("w_b", 1, "w_e", { key: "w_e>w_b" }),
+        ]);
+        expect(stepMove(items, "w_e>h_x>w_a", 1)).toBeUndefined();
+        expect(stepMove(items, "w_e>w_b", -1)).toEqual({ ref: "w_b", parent: "w_e", before: "h_x" });
     });
 
     test("a drop onto itself or a row under it is refused", () => {

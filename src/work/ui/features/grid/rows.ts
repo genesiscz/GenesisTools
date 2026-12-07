@@ -242,6 +242,48 @@ export function dropMove(
 }
 
 /**
+ * The move that takes a row one place up (-1) or down (1) among its siblings, the plan children of the same row (or the
+ * roots), placed as a drop beside the neighbour would place it. Undefined at the end of the run, for a member of a
+ * handoff (its place there is its slot) and for a key the tree does not hold.
+ */
+export function stepMove(items: readonly GridItem[], key: string, step: -1 | 1): GridMove | undefined {
+    const level = levelOf(items, key);
+    const item = level?.find((entry) => entry.node.key === key);
+
+    if (level === undefined || item === undefined || item.node.via === "member") {
+        return undefined;
+    }
+
+    const siblings = level.filter((entry) => entry.node.via !== "member");
+    const next = siblings[siblings.indexOf(item) + step];
+
+    if (next === undefined) {
+        return undefined;
+    }
+
+    const parent = besideParent(item.node, next.node);
+    const placed = parent === undefined ? { ref: item.node.ref } : { ref: item.node.ref, parent };
+    return step < 0 ? { ...placed, before: next.node.ref } : { ...placed, after: next.node.ref };
+}
+
+/** The list of rows that holds the row with this key: the roots, or the rows under one row. */
+function levelOf(items: readonly GridItem[], key: string): readonly GridItem[] | undefined {
+    for (const item of items) {
+        if (item.node.key === key) {
+            return items;
+        }
+
+        const below = levelOf(item.subRows, key);
+
+        if (below !== undefined) {
+            return below;
+        }
+    }
+
+    return undefined;
+}
+
+/**
  * The parent a move beside `onto` sends. The outline names a row's plan parent only as `above`; a root of the outline
  * may have a parent outside the project, so a root beside a root keeps its own (undefined), and any other row beside
  * a root goes to the top (null).

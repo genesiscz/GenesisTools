@@ -28,6 +28,7 @@ import {
     nextOverrides,
     nextSort,
     sortingOf,
+    stepMove,
     type Tick,
     ticksOf,
     toggledSelection,
@@ -50,7 +51,15 @@ import { dropAnimation, useDragSensors } from "@ui/vitrinka/core/drag";
 import { useVirtualRows } from "@ui/vitrinka/core/virtual-rows";
 import { type TaskColumn, TaskList, type TaskListColumn, TaskListHead } from "@ui/vitrinka/domain/task-row";
 import { X } from "lucide-react";
-import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+    type MouseEvent as ReactMouseEvent,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 
 export interface GridViewProps extends WorkViewProps {
     mode: "tree" | "list";
@@ -123,6 +132,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
     const add = useWorkWrite("add");
     const sensors = useDragSensors();
     const scrollRef = useRef<HTMLDivElement>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
 
     const items = useMemo(() => (mode === "tree" ? treeItems(nodes) : listItems(nodes)), [nodes, mode]);
     const openLevels = settings.treeOpenLevels;
@@ -221,20 +231,52 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
         focusIndex: cursor,
     });
 
-    // An item opened from elsewhere (the board, a link) puts the cursor on its row.
+    // The cursor stays on its row when a move or a new read puts that row at another index.
+    const followed = useRef<{ entries: Entry[]; cursor: number; id?: string }>({ entries, cursor });
+    useLayoutEffect(() => {
+        const last = followed.current;
+        const entry = entries[cursor];
+        const here = entry?.kind === "row" ? entry.row.id : undefined;
+
+        if (last.entries !== entries && last.cursor === cursor && last.id !== undefined && here !== last.id) {
+            const at = entries.findIndex((other) => other.kind === "row" && other.row.id === last.id);
+
+            if (at >= 0) {
+                followed.current = { entries, cursor: at, id: last.id };
+                setFocus(at);
+                return;
+            }
+        }
+
+        followed.current = { entries, cursor, id: here };
+    }, [entries, cursor]);
+
+    // An item opened from elsewhere (the board, a link) puts the cursor on its row, once per item: also when the rows
+    // arrive after the item (a fresh load), and never again on a later read.
+    const placedFor = useRef<string | undefined>(undefined);
     useEffect(() => {
-        if (search.item === undefined) {
+        if (search.item === undefined || placedFor.current === search.item) {
+            return;
+        }
+
+        // A click on a row opens its item with the cursor already there; an item shown twice (in the plan tree and in
+        // its handoff) keeps the row that was clicked.
+        const here = entries[cursor];
+
+        if (here?.kind === "row" && here.row.original.node.ref === search.item) {
+            placedFor.current = search.item;
             return;
         }
 
         const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original?.node.ref === search.item);
 
         if (at >= 0) {
+            placedFor.current = search.item;
             setFocus(at);
         }
-        // The cursor follows the open item only when that item changes, not on every read.
+        // The cursor is read, not followed: a move of the cursor alone must not run this again.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [search.item]);
+    }, [search.item, entries]);
 
     const context = useMemo<GridContextValue>(
         () => ({ project, reportError: (error) => setWriteError(error) }),
@@ -390,6 +432,8 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
                     setMoving(row.original);
                 }
             },
+            "order-up": (event) => orderStep(-1, event),
+            "order-down": (event) => orderStep(1, event),
             close: () => {
                 if (selected.size > 0) {
                     selection.clear();
@@ -403,6 +447,42 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
         },
         { enabled: editing === undefined && adding === undefined && moving === undefined }
     );
+
+    /** A key pressed in the grid or with nothing focused, not one pressed in a panel beside it. */
+    function pressedHere(target: EventTarget | null): boolean {
+        return !(target instanceof Node) || target === document.body || rootRef.current?.contains(target) === true;
+    }
+
+    /** Alt and an arrow: the focused row one place up or down among its siblings, as a drop beside them would put it. */
+    function orderStep(step: -1 | 1, event: KeyboardEvent): void {
+        const row = focusedRow();
+
+        // The detail's list of children answers the same keys on its own handles.
+        if (mode !== "tree" || row === undefined || row.getIsGrouped() || !pressedHere(event.target)) {
+            return;
+        }
+
+        const { node } = row.original;
+
+        if (node.via === "member") {
+            const handoff = node.above === null ? "its handoff" : (titles.get(node.above) ?? node.above);
+            setWriteError(
+                new Error(
+                    `${node.title} is a task of ${handoff}, where its place is its slot. Move it where it sits in the plan tree.`
+                )
+            );
+            return;
+        }
+
+        const wanted = stepMove(items, row.id, step);
+
+        if (wanted === undefined) {
+            return;
+        }
+
+        setWriteError(undefined);
+        move.mutate(wanted, { onError: (error) => setWriteError(error) });
+    }
 
     const rowByKey = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
 
@@ -506,6 +586,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
     return (
         <GridContext.Provider value={context}>
             <div
+                ref={rootRef}
                 className={
                     // Our refs are ten mono characters, wider than the kit's 64 px key slot.
                     columns.includes("ref")
