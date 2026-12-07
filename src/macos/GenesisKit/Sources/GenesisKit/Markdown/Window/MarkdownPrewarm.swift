@@ -23,8 +23,8 @@ final class MarkdownPrewarm: ObservableObject {
     private var generation = 0
 
     /// How long after a switch the next tab is drawn: after the switch's own work, before a reader who reads the
-    /// tab's first lines closes it.
-    static let delay: TimeInterval = 0.6
+    /// tab's first lines closes it. With 0.6 s, a close 0.6 s after the last one still met a tab that was not drawn.
+    static let delay: TimeInterval = 0.3
 
     /// Asks again after every switch and close: `pick` names the note to draw (nil: none), a moment from now.
     func schedule(after delay: TimeInterval = MarkdownPrewarm.delay, _ pick: @escaping @MainActor () -> MarkdownDocument?) {
