@@ -1146,13 +1146,21 @@ export class TelegramHistoryStore {
         }
 
         const db = this.getDb();
-        const named = (chatId: string): boolean =>
-            db.query("SELECT 1 FROM chats WHERE chat_id = ?").get(chatId) !== null ||
-            db.query("SELECT 1 FROM messages WHERE chat_id = ? LIMIT 1").get(chatId) !== null ||
-            this.getPeerByKey(chatId) !== null;
+        // A row names a group when its chats row or peers row says group; a broadcast channel under -100<id> does not.
+        // Messages with neither row are evidence too (they were stored for this group by a watch before V5 typed it).
+        const namesGroup = (chatId: string): boolean => {
+            const chat = this.getChat(chatId);
+            const peer = this.getPeerByKey(chatId);
+
+            if (chat || peer) {
+                return chat?.chat_type === "group" || peer?.kind === "group";
+            }
+
+            return db.query("SELECT 1 FROM messages WHERE chat_id = ? LIMIT 1").get(chatId) !== null;
+        };
         const basic = `-${userId}`;
-        const namesBasic = named(basic);
-        const namesSupergroup = named(supergroup);
+        const namesBasic = namesGroup(basic);
+        const namesSupergroup = namesGroup(supergroup);
 
         if (namesBasic === namesSupergroup) {
             // Neither (or, oddly, both): the supergroup form, not cached, so a later dialog list read can settle it.

@@ -6,7 +6,14 @@ import bigInt from "big-integer";
 import { Api, utils } from "telegram";
 import type { EntityLike } from "telegram/define";
 import type { ChatTarget } from "../dialogs";
-import { backfillSenders, inputPeerFromRow, peerInputFromEntity, peerKeyOf, senderNamesForExport } from "../peers";
+import {
+    backfillSenders,
+    bareIdOfChatKey,
+    inputPeerFromRow,
+    peerInputFromEntity,
+    peerKeyOf,
+    senderNamesForExport,
+} from "../peers";
 import { type PeerRow, TelegramHistoryStore } from "../TelegramHistoryStore";
 import type { SerializedMessage } from "../TelegramMessage";
 import { TGClient } from "../TGClient";
@@ -288,5 +295,20 @@ describe("backfillSenders and senderNamesForExport", () => {
         );
         expect(senderNamesForExport(store, "5001", rows)).toBeUndefined();
         expect(senderNamesForExport(store, "6001", rows)).toBeUndefined();
+    });
+});
+
+describe("bareIdOfChatKey", () => {
+    it("derives the bare id of a migrated chat without a peers row from its key and type", () => {
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+
+        expect([
+            bareIdOfChatKey(store, "5001", "user"),
+            bareIdOfChatKey(store, "-1005001", "channel"),
+            bareIdOfChatKey(store, "-1001234567890", "group"),
+            bareIdOfChatKey(store, "-5001", "group"),
+        ]).toEqual(["5001", "5001", "1234567890", "5001"]);
+        store.close();
     });
 });

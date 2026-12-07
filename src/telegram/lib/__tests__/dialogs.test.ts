@@ -207,9 +207,6 @@ describe("targetFromContact", () => {
                 userId: "31",
                 displayName: "Bob",
                 username: "bob",
-                actions: ["notify"],
-                replyDelayMin: 1,
-                replyDelayMax: 2,
             },
             store
         );
@@ -224,5 +221,55 @@ describe("targetFromContact", () => {
             username: "bob",
             peer: "31",
         });
+    });
+});
+
+describe("targetFromContact with a basic group and a user that share an id", () => {
+    function storeWithPeers(): TelegramHistoryStore {
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+        store.upsertPeers([
+            {
+                peer_key: "21",
+                peer_id: "21",
+                peer_type: "user",
+                kind: "user",
+                display_name: "Invented Ada",
+                username: null,
+                access_hash: "77",
+            },
+            {
+                peer_key: "-21",
+                peer_id: "21",
+                peer_type: "chat",
+                kind: "group",
+                display_name: "Invented basic group",
+                username: null,
+                access_hash: null,
+            },
+        ]);
+        return store;
+    }
+
+    const base = { displayName: "Invented" };
+
+    it("sends Telegram the group's typed peer and stores it under -<id>, and the user's id for the user", () => {
+        const store = storeWithPeers();
+        const group = targetFromContact({ ...base, userId: "21", chatType: "group" }, store);
+        const user = targetFromContact({ ...base, userId: "21" }, store);
+        store.close();
+
+        expect(group?.chatId).toBe("-21");
+        expect(group?.peer).toBeInstanceOf(Api.InputPeerChat);
+        expect([user?.chatId, user?.peer]).toEqual(["21", "21"]);
+    });
+
+    it("gives no target to a group without a typed peers row, never the bare id", () => {
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+        const group = targetFromContact({ ...base, userId: "31", chatType: "group" }, store);
+        store.close();
+
+        expect(group).toBeNull();
     });
 });

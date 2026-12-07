@@ -129,6 +129,18 @@ describe("TelegramHistoryStore peers", () => {
         expect(store.chatIdOfContact({ userId: "22", chatType: "channel" })).toBe("-10022");
     });
 
+    it("does not take a broadcast channel's rows as the key of a watched group with the same id", () => {
+        store.upsertChat({ chat_id: "-10044", chat_type: "channel", title: "Invented News", username: null });
+
+        expect(store.resolveContactChatId({ userId: "44", chatType: "group" })).toEqual({
+            chatId: "-10044",
+            known: false,
+        });
+
+        store.upsertChat({ chat_id: "-44", chat_type: "group", title: "Invented basic group", username: null });
+        expect(store.resolveContactChatId({ userId: "44", chatType: "group" })).toEqual({ chatId: "-44", known: true });
+    });
+
     it("settles a guessed group once a dialog list stored its peer", () => {
         expect(store.resolveContactChatId({ userId: "21", chatType: "group" }).known).toBe(false);
         store.upsertPeers([

@@ -2,10 +2,10 @@ import { logger } from "@genesiscz/utils/logger";
 import { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
 import type { Dialog } from "telegram/tl/custom/dialog";
-import { peerInputFromEntity, targetFromStoredPeer } from "./peers";
+import { inputPeerFromRow, peerInputFromEntity, targetFromStoredPeer } from "./peers";
 import type { PeerInput, TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
-import type { ChatType, ContactConfig, TelegramContactV2 } from "./types";
+import type { ChatType, ContactConfig } from "./types";
 
 export type DialogKind = "private" | "bot" | "saved" | "group" | "channel";
 
@@ -196,7 +196,7 @@ export async function resolveChatTargets(
     store: TelegramHistoryStore,
     queries: string[],
     kinds: Set<DialogKind> | undefined
-): Promise<{ targets: ChatTarget[]; failure: ChatQueryFailure | null }> {
+): Promise<{ targets: ChatTarget[]; failure: ChatQueryFailure | null; listed: boolean }> {
     const fromStore = new Map<string, ChatTarget>();
 
     if (!kinds) {
@@ -224,13 +224,13 @@ export async function resolveChatTargets(
         const matches = matchChatTarget(listed, query);
 
         if (matches.length !== 1) {
-            return { targets: [], failure: { query, matches } };
+            return { targets: [], failure: { query, matches }, listed: needsList };
         }
 
         addDistinctTargets(targets, [matches[0]]);
     }
 
-    return { targets, failure: null };
+    return { targets, failure: null, listed: needsList };
 }
 
 /**
@@ -259,18 +259,48 @@ export function matchChatTarget<T extends Pick<ChatTarget, "chatId" | "title" | 
     return targets.filter((target) => target.title.toLowerCase() === lower);
 }
 
-/** A watched contact as a target: peer is its userId string, as the code passes today; chatId is chatIdOfContact. */
-export function targetFromContact(contact: ContactConfig | TelegramContactV2, store: TelegramHistoryStore): ChatTarget {
-    const chatType: ChatType = "chatType" in contact ? contact.chatType : "user";
+/** The fields of a watched contact (ContactConfig, TelegramContactV2) that a target needs; no chatType is a user. */
+export type WatchedChat = Pick<ContactConfig, "userId" | "displayName" | "username"> & { chatType?: ChatType };
+
+/**
+ * A watched contact as a target; chatId is chatIdOfContact. A user's peer is its id (a positive id names a user). A
+ * group or a channel gets the typed input peer of its stored peers row (of the same kind), never the bare id, which
+ * GramJS could resolve to a user with the same id; without such a row it returns null, and the caller reads the dialog
+ * list (which stores the row) or refuses the contact.
+ */
+export function targetFromContact(contact: WatchedChat, store: TelegramHistoryStore): ChatTarget | null {
+    const chatType: ChatType = contact.chatType ?? "user";
     const kind: DialogKind = chatType === "user" ? "private" : chatType;
+    const chatId = store.chatIdOfContact({ userId: contact.userId, chatType });
+    let peer: EntityLike = contact.userId;
+
+    if (chatType !== "user") {
+        const row = store.getPeerByKey(chatId);
+        const input = row?.kind === chatType ? inputPeerFromRow(row) : null;
+
+        if (!input) {
+            return null;
+        }
+
+        peer = input;
+    }
 
     return {
-        chatId: store.chatIdOfContact({ userId: contact.userId, chatType }),
+        chatId,
         peerId: contact.userId,
         kind,
         chatType,
         title: contact.displayName,
         username: contact.username ?? null,
-        peer: contact.userId,
+        peer,
     };
+}
+
+/** True when a watched contact has no settled chat id or no typed peer yet; a dialog list read gives it both. */
+export function contactNeedsDialogList(contact: WatchedChat, store: TelegramHistoryStore): boolean {
+    const chatType: ChatType = contact.chatType ?? "user";
+    return (
+        !store.resolveContactChatId({ userId: contact.userId, chatType }).known ||
+        targetFromContact(contact, store) === null
+    );
 }

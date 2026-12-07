@@ -255,3 +255,26 @@ export function senderNamesForExport(
     const senderIds = [...new Set(rows.flatMap((row) => (row.sender_id ? [row.sender_id] : [])))];
     return store.getPeerNames(senderIds);
 }
+
+/**
+ * The bare id of a chats.chat_id (a marked id): its peers row's peer_id when there is one; else a user's id is its
+ * key, a channel's is the key without "-100", and a group's is the key without "-100" for a supergroup ("-100" and ten
+ * or more digits) or without "-" for a basic group.
+ */
+export function bareIdOfChatKey(store: TelegramHistoryStore, chatId: string, chatType: string): string {
+    const peer = store.getPeerByKey(chatId);
+
+    if (peer) {
+        return peer.peer_id;
+    }
+
+    if (chatType === "user" || !chatId.startsWith("-")) {
+        return chatId;
+    }
+
+    if (chatType === "channel" || (chatId.startsWith("-100") && chatId.length >= 14)) {
+        return chatId.slice(4);
+    }
+
+    return chatId.slice(1);
+}
