@@ -11,8 +11,8 @@
  *   layers keep vitrinka's metrics.
  * - "vitrinka" (opt-in): data-look="vitrinka" on the root, or on any subtree, gives vitrinka's own palette.
  *
- * Values from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/static/style.css (the palette, the spacing, the radii, the type, the layers)
- * and /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/app.css (the rows, the widths, the motion vocabulary, the hues), commit 105f7bf7946714080091c3cc3efe965a1f2b22ab.
+ * Values from vitrinka's internal/web/static/style.css (the palette, the spacing, the radii, the type, the layers)
+ * and internal/web/src/app.css (the rows, the widths, the motion vocabulary, the hues), commit 105f7bf7946714080091c3cc3efe965a1f2b22ab.
  *
  * Colour mapping:
  *   vitrinka variable     native look (dashboard theme token)                                     vitrinka look (dark / light)
@@ -40,8 +40,8 @@
  *   --color-type-meeting  color-mix(in oklab, var(--chart-4) 50%, var(--chart-5))                 #a97fd6   (derived)
  *
  * "derived" means the theme has no counterpart, so the value is mixed from theme tokens with color-mix.
- * The hues use the theme's chart slots: the native theme names them amber, cyan, green, purple and red; gold-bento orders
- * its slots differently, so there a hue follows the slot, not its name.
+ * The hues use the theme's chart slots: the native theme names them amber, cyan, green, purple and red. Gold-bento orders
+ * its slots differently, so its block takes the hues from the theme's named colours (apricot, periwinkle, sage, orchid).
  * The state and palette names below derive from the variables above in every look, as in vitrinka's app.css.
  *
  * Renamed in the components, because the dashboard's shadcn tokens already use the names (vitrinka name -> kit name):
@@ -401,6 +401,18 @@
   --color-type-bug: var(--destructive);
   --color-type-qa: color-mix(in oklab, var(--chart-2) 50%, var(--chart-3));
   --color-type-meeting: color-mix(in oklab, var(--chart-4) 50%, var(--chart-5));
+}
+
+/* Gold-bento orders its chart slots another way, so there the hues come from the names the theme gives them, and the
+   type is the theme's own face. A state keeps its colour in every theme. */
+.gold-bento {
+  --color-amber: var(--apricot);
+  --color-blue: var(--periwinkle);
+  --color-green: var(--sage);
+  --color-violet: var(--orchid);
+  --color-type-qa: var(--teal);
+  --color-type-meeting: var(--orchid);
+  --sans: var(--gb-sans);
 }
 
 /* Look "vitrinka", dark (style.css:23-73, app.css:70-135). */
