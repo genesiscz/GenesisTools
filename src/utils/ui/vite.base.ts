@@ -39,6 +39,13 @@ export interface DashboardViteConfig {
      * API route files. The client dependency scan reads them but does not follow their imports.
      */
     serverOnlyDirs?: string[];
+    /**
+     * In the production SSR build, load the repository's TypeScript modules outside `root` from their source files
+     * at run time (Bun), instead of bundling them. A module that loads a sibling by name (`toolParts`,
+     * `requireSibling`, `moduleDir(import.meta)`) finds nothing beside a bundled chunk, so a bundled server
+     * answers 500 once it reaches one. Needs Bun to run the built server; the dev server is unchanged.
+     */
+    ssrRepoModulesFromSource?: boolean;
 }
 
 /**
@@ -79,6 +86,45 @@ export function productionNodeEnvForBuild(): Plugin {
             if (command === "build" && mode === "production" && !env.node.isProduction()) {
                 process.env.NODE_ENV = "production";
             }
+        },
+    };
+}
+
+/**
+ * The `ssrRepoModulesFromSource` option: in the SSR build, a TypeScript module of the repository's `src/` outside the
+ * dashboard's `root` stays external, imported by its absolute path, so Bun runs it from source with its own
+ * `import.meta`. Every importer reaches the same file, so each module still has one instance. `.tsx` files stay
+ * bundled: they can import CSS, which only Vite understands.
+ */
+export function ssrRepoModulesFromSource({ root, repoSrc }: { root: string; repoSrc: string }): Plugin {
+    const rootPrefix = `${normalizePath(root).replace(/\/$/, "")}/`;
+    const srcPrefix = `${normalizePath(repoSrc).replace(/\/$/, "")}/`;
+
+    return {
+        name: "gt-ssr-repo-modules-from-source",
+        // Before Vite's own resolver, which would settle every id first.
+        enforce: "pre",
+        apply: "build",
+        applyToEnvironment: (environment) => environment.name === "ssr",
+        async resolveId(source, importer, options) {
+            if (!importer || source.startsWith("\0")) {
+                return null;
+            }
+
+            const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+
+            if (!resolved || resolved.external || resolved.id.includes("?")) {
+                return null;
+            }
+
+            const file = normalizePath(resolved.id);
+            const isRepoModule = file.startsWith(srcPrefix) && !file.startsWith(rootPrefix);
+
+            if (!isRepoModule || !file.endsWith(".ts") || file.endsWith(".d.ts")) {
+                return null;
+            }
+
+            return { id: file, external: "absolute" };
         },
     };
 }
@@ -276,6 +322,7 @@ export function createDashboardViteConfig({
     watchDirs: extraWatchDirs = [],
     host = true,
     serverOnlyDirs = [],
+    ssrRepoModulesFromSource: loadRepoModulesFromSource = false,
 }: DashboardViteConfig): UserConfig {
     const {
         plugins: _ignored,
@@ -305,6 +352,10 @@ export function createDashboardViteConfig({
         tailwindcss(),
         capDashboardLog(),
     ];
+
+    if (loadRepoModulesFromSource) {
+        corePlugins.push(ssrRepoModulesFromSource({ root, repoSrc: resolve(UTILS_PACKAGE_ROOT, "..") }));
+    }
 
     if (externalWatchDirs.length > 0) {
         corePlugins.push(watchExternalDirs(externalWatchDirs));
