@@ -45,6 +45,11 @@ export type WorkCommand =
           parent?: string | null;
           for?: string;
           title?: string;
+          /** Markdown; `null` or an empty text clears it. */
+          body?: string | null;
+          acceptance?: string | null;
+          /** The whole new list of tags. */
+          tags?: string[];
           /** A `null` value clears that field. */
           fields?: ItemFieldsPatch;
           /** Pair a spotted item with the task or handoff it was seen in (replaces an earlier pairing). */
@@ -585,6 +590,38 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
             );
         } else {
             set.title = cmd.title.trim();
+        }
+    }
+
+    for (const key of ["body", "acceptance"] as const) {
+        const given = cmd[key];
+
+        if (given === undefined) {
+            continue;
+        }
+
+        const next = given === null || given.trim() === "" ? null : given;
+
+        if ((next ?? undefined) === item[key]) {
+            continue;
+        }
+
+        if (item.type === "handoff") {
+            return fail(
+                "LEGACY_OWNED",
+                "The text of a handoff changes through handoff_action modify_handoff until the switch (P6).",
+                key
+            );
+        }
+
+        set[key] = next;
+    }
+
+    if (cmd.tags !== undefined) {
+        const tags = [...new Set(cmd.tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0))];
+
+        if (tags.length !== item.tags.length || tags.some((tag, i) => tag !== item.tags[i])) {
+            set.tags = tags;
         }
     }
 
@@ -1578,6 +1615,9 @@ function guardRoles(input: {
                 command.for === undefined &&
                 !titleChanges &&
                 command.severity === undefined &&
+                command.body === undefined &&
+                command.acceptance === undefined &&
+                command.tags === undefined &&
                 command.during === undefined &&
                 Object.keys(command.fields ?? {}).length === 0;
 
@@ -1592,6 +1632,9 @@ function guardRoles(input: {
                 command.for === undefined &&
                 command.title === undefined &&
                 command.severity === undefined &&
+                command.body === undefined &&
+                command.acceptance === undefined &&
+                command.tags === undefined &&
                 command.during === undefined &&
                 Object.keys(command.fields ?? {}).every((key) => key === "why" || key === "userSees" || key === "cost");
             return check(command.ref, "edit", onlyDeferral);

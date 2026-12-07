@@ -455,9 +455,13 @@ export const workHandlers: WorkHandlers = {
                 }
             }
         }
-        return shown === null
-            ? failReply("show", [errorDiagnostic("NOT_FOUND", `No item ${p.ref}.`)])
-            : okReply("show", shown);
+        if (shown === null) {
+            return failReply("show", [errorDiagnostic("NOT_FOUND", `No item ${p.ref}.`)]);
+        }
+
+        // The pairings ride the read, so a detail view shows each outside copy with its state.
+        const { pairings } = (await pairingsForRows(session.ctx, [shown.item.id]))({ ref: shown.item.id });
+        return okReply("show", pairings === undefined ? shown : { ...shown, pairings });
     },
 
     async tree(p, session) {
@@ -664,6 +668,9 @@ export const workHandlers: WorkHandlers = {
                 parent: p.parent,
                 for: p.for,
                 title: p.title,
+                body: p.body,
+                acceptance: p.acceptance,
+                tags: p.tags,
                 during: p.during,
                 fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
             })

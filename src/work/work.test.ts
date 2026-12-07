@@ -291,6 +291,35 @@ describe("the tree through the doors (Tools Work Web P3)", () => {
         return reply.data as T;
     }
 
+    test("edit sets and clears the text, the acceptance and the tags; show carries the pairings", async () => {
+        const made = (await call<{ items: Item[] }>("add", { title: "texts", type: "task" })).items[0].id as string;
+
+        await call("edit", {
+            ref: made,
+            body: "# Why\nit matters",
+            acceptance: "it works",
+            tags: [" web ", "ui", "web", ""],
+        });
+        let shown = await call<ShowResult>("show", { ref: made });
+        expect(shown.item).toMatchObject({ body: "# Why\nit matters", acceptance: "it works", tags: ["web", "ui"] });
+        expect(shown.pairings).toBeUndefined();
+
+        await call("edit", { ref: made, body: null, acceptance: "", tags: [] });
+        shown = await call<ShowResult>("show", { ref: made });
+        expect(shown.item.body).toBeUndefined();
+        expect(shown.item.acceptance).toBeUndefined();
+        expect(shown.item.tags).toEqual([]);
+        const same = await callWork("edit", { ref: made, tags: [] }, session());
+        expect(same.ok && same.receipt?.changes.length).toBe(0);
+
+        db.run(
+            "INSERT INTO pairings (item, connector, remote_key, born, origin, state, updated_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [made, "tracker", "4242", "local", "{}", "in-sync", "2026-12-07T12:00:00.000Z"]
+        );
+        shown = await call<ShowResult>("show", { ref: made });
+        expect(shown.pairings).toMatchObject([{ connector: "tracker", remoteKey: "4242", state: "in-sync" }]);
+    });
+
     test("add, move, edit, outline, list, show and facets read and write one tree", async () => {
         const made = async (title: string, more: Record<string, unknown> = {}) =>
             (await call<{ items: Item[] }>("add", { title, type: "task", ...more })).items[0].id as string;

@@ -13662,6 +13662,9 @@ public struct WorkEditParams: Codable, Sendable {
     public var `parent`: GenesisToolsNullable<String>?
     public var `for`: String?
     public var `title`: String?
+    public var `body`: GenesisToolsNullable<String>?
+    public var `acceptance`: GenesisToolsNullable<String>?
+    public var `tags`: [String]?
     public var `where`: String?
     public var `why`: String?
     public var `userSees`: String?
@@ -13671,13 +13674,16 @@ public struct WorkEditParams: Codable, Sendable {
     public var `estimate`: GenesisToolsNullable<Double>?
     public var `during`: String?
     public var `call`: WorkEditParamsCall?
-    public init(`ref`: String, `type`: WorkEditParamsType? = nil, `severity`: WorkEditParamsSeverity? = nil, `parent`: GenesisToolsNullable<String>? = nil, `for`: String? = nil, `title`: String? = nil, `where`: String? = nil, `why`: String? = nil, `userSees`: String? = nil, `cost`: String? = nil, `start`: GenesisToolsNullable<String>? = nil, `due`: GenesisToolsNullable<String>? = nil, `estimate`: GenesisToolsNullable<Double>? = nil, `during`: String? = nil, `call`: WorkEditParamsCall? = nil) {
+    public init(`ref`: String, `type`: WorkEditParamsType? = nil, `severity`: WorkEditParamsSeverity? = nil, `parent`: GenesisToolsNullable<String>? = nil, `for`: String? = nil, `title`: String? = nil, `body`: GenesisToolsNullable<String>? = nil, `acceptance`: GenesisToolsNullable<String>? = nil, `tags`: [String]? = nil, `where`: String? = nil, `why`: String? = nil, `userSees`: String? = nil, `cost`: String? = nil, `start`: GenesisToolsNullable<String>? = nil, `due`: GenesisToolsNullable<String>? = nil, `estimate`: GenesisToolsNullable<Double>? = nil, `during`: String? = nil, `call`: WorkEditParamsCall? = nil) {
         self.`ref` = `ref`
         self.`type` = `type`
         self.`severity` = `severity`
         self.`parent` = `parent`
         self.`for` = `for`
         self.`title` = `title`
+        self.`body` = `body`
+        self.`acceptance` = `acceptance`
+        self.`tags` = `tags`
         self.`where` = `where`
         self.`why` = `why`
         self.`userSees` = `userSees`
@@ -13688,7 +13694,7 @@ public struct WorkEditParams: Codable, Sendable {
         self.`during` = `during`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `type`; case `severity`; case `parent`; case `for`; case `title`; case `where`; case `why`; case `userSees`; case `cost`; case `start`; case `due`; case `estimate`; case `during`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `type`; case `severity`; case `parent`; case `for`; case `title`; case `body`; case `acceptance`; case `tags`; case `where`; case `why`; case `userSees`; case `cost`; case `start`; case `due`; case `estimate`; case `during`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decode(String.self, forKey: .`ref`)
@@ -13697,6 +13703,9 @@ public struct WorkEditParams: Codable, Sendable {
         if box.contains(.`parent`) { self.`parent` = try box.decodeNil(forKey: .`parent`) ? .null : .value(box.decode(String.self, forKey: .`parent`)) } else { self.`parent` = nil }
         self.`for` = try box.decodeIfPresent(String.self, forKey: .`for`)
         self.`title` = try box.decodeIfPresent(String.self, forKey: .`title`)
+        if box.contains(.`body`) { self.`body` = try box.decodeNil(forKey: .`body`) ? .null : .value(box.decode(String.self, forKey: .`body`)) } else { self.`body` = nil }
+        if box.contains(.`acceptance`) { self.`acceptance` = try box.decodeNil(forKey: .`acceptance`) ? .null : .value(box.decode(String.self, forKey: .`acceptance`)) } else { self.`acceptance` = nil }
+        self.`tags` = try box.decodeIfPresent([String].self, forKey: .`tags`)
         self.`where` = try box.decodeIfPresent(String.self, forKey: .`where`)
         self.`why` = try box.decodeIfPresent(String.self, forKey: .`why`)
         self.`userSees` = try box.decodeIfPresent(String.self, forKey: .`userSees`)
@@ -13715,6 +13724,9 @@ public struct WorkEditParams: Codable, Sendable {
         try box.encodeIfPresent(`parent`, forKey: .`parent`)
         try box.encodeIfPresent(`for`, forKey: .`for`)
         try box.encodeIfPresent(`title`, forKey: .`title`)
+        try box.encodeIfPresent(`body`, forKey: .`body`)
+        try box.encodeIfPresent(`acceptance`, forKey: .`acceptance`)
+        try box.encodeIfPresent(`tags`, forKey: .`tags`)
         try box.encodeIfPresent(`where`, forKey: .`where`)
         try box.encodeIfPresent(`why`, forKey: .`why`)
         try box.encodeIfPresent(`userSees`, forKey: .`userSees`)
