@@ -307,8 +307,21 @@ describe("bareIdOfChatKey", () => {
             bareIdOfChatKey(store, "5001", "user"),
             bareIdOfChatKey(store, "-1005001", "channel"),
             bareIdOfChatKey(store, "-1001234567890", "group"),
+            bareIdOfChatKey(store, "-1005005", "group"),
             bareIdOfChatKey(store, "-5001", "group"),
-        ]).toEqual(["5001", "5001", "1234567890", "5001"]);
+        ]).toEqual(["5001", "5001", undefined, undefined, "5001"]);
+        store.upsertPeers([
+            {
+                peer_key: "-1005005",
+                peer_id: "5005",
+                peer_type: "channel",
+                kind: "group",
+                display_name: "Invented supergroup",
+                username: null,
+                access_hash: "12",
+            },
+        ]);
+        expect(bareIdOfChatKey(store, "-1005005", "group")).toBe("5005");
         store.close();
     });
 });

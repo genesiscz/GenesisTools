@@ -258,10 +258,11 @@ export function senderNamesForExport(
 
 /**
  * The bare id of a chats.chat_id (a marked id): its peers row's peer_id when there is one; else a user's id is its
- * key, a channel's is the key without "-100", and a group's is the key without "-100" for a supergroup ("-100" and ten
- * or more digits) or without "-" for a basic group.
+ * key, a channel's is the key without "-100", and a basic group's "-<id>" is the key without "-". A group key that
+ * starts with "-100" and has no peers row reads two ways (the supergroup -100<id> or the basic group -<100…>), so it
+ * gets no bare id (undefined) and is selected by its marked id, title or username only.
  */
-export function bareIdOfChatKey(store: TelegramHistoryStore, chatId: string, chatType: string): string {
+export function bareIdOfChatKey(store: TelegramHistoryStore, chatId: string, chatType: string): string | undefined {
     const peer = store.getPeerByKey(chatId);
 
     if (peer) {
@@ -272,8 +273,12 @@ export function bareIdOfChatKey(store: TelegramHistoryStore, chatId: string, cha
         return chatId;
     }
 
-    if (chatType === "channel" || (chatId.startsWith("-100") && chatId.length >= 14)) {
+    if (chatType === "channel") {
         return chatId.slice(4);
+    }
+
+    if (chatId.startsWith("-100")) {
+        return undefined;
     }
 
     return chatId.slice(1);
