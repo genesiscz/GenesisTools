@@ -63,15 +63,24 @@ function Workspace() {
             </div>
             <div className="work-body">
                 <div className="work-main">{VIEW_BODY[view](viewProps)}</div>
-                {search.item !== undefined && (
+                {search.item !== undefined && settings.detailPlacement !== "modal" && (
                     <aside className="work-detail" aria-label="Item detail">
                         <ItemPanel
                             itemRef={search.item}
-                            host={settings.detailPlacement === "modal" ? "modal" : "drawer"}
+                            host="drawer"
                             onClose={() => onSearchChange({ item: undefined })}
                             onOpenItem={onOpenItem}
                         />
                     </aside>
+                )}
+                {/* The modal host draws its own layer over the view, so it sits outside the side column. */}
+                {search.item !== undefined && settings.detailPlacement === "modal" && (
+                    <ItemPanel
+                        itemRef={search.item}
+                        host="modal"
+                        onClose={() => onSearchChange({ item: undefined })}
+                        onOpenItem={onOpenItem}
+                    />
                 )}
             </div>
         </div>
