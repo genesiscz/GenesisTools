@@ -156,7 +156,10 @@ give that one, as `--chat=-100<id>`. `history.db` keeps every chat under its mar
 bare id are two histories. A database from before this change moves its chats to the marked id when it is first
 opened, from local rows only: a user keeps its id, a channel gets `-100<id>`, and a group gets the form that the
 `peers` table or one of its own messages names; a group that no row names becomes `-100<id>` (a supergroup), and the
-log names each such guess. A watched group or channel is stored under the marked id that already has rows.
+log names each such guess. A watched channel is stored under `-100<id>`, and a watched group under the marked id
+that local rows name; `download` reads the dialog list first when no row names it yet. A query that names a watched
+chat and another stored chat (a user and a channel with one bare id) is refused with both ids; `embed` and the other
+commands also accept the marked id (`embed -- -100<id>`).
 `--dialogs <kinds>` adds every chat of these kinds: `all`, or a comma list of `private`, `bot`, `saved` (Saved
 Messages), `group` and `channel`. Both read the full dialog list (no 200 cap) and work without watched chats.
 Each dialog list read stores every chat with its access hash in the `peers` table, keyed by the marked id. An exact
