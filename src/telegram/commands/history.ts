@@ -448,6 +448,11 @@ function registerDownloadCommand(history: Command): void {
                         }
                     }
 
+                    if (unresolved) {
+                        // A requested chat that could not be resolved is a failed run, even when every other chat downloaded.
+                        process.exitCode = 1;
+                    }
+
                     takeoutSucceeded = !failed;
 
                     if (await shouldEmbedNow({ flag: opts.embed, targets, watched: contacts })) {
