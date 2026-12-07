@@ -107,4 +107,27 @@ describe("exportAllChats", () => {
         expect(index.chats).toEqual([]);
         expect(readdirSync(dir)).toEqual(["index.json"]);
     });
+
+    it("leaves no file of the chat behind when a later page fails", async () => {
+        store.insertMessages(
+            "505",
+            Array.from({ length: 2500 }, (_, i) =>
+                invented(i + 1, new Date(Date.UTC(2026, 2, 1, 0, 0, i)).toISOString())
+            )
+        );
+        const firstPage = store.getMessagesPage.bind(store);
+        let calls = 0;
+        store.getMessagesPage = (chatId, options) => {
+            calls++;
+
+            if (calls > 1) {
+                throw new Error("invented read failure");
+            }
+
+            return firstPage(chatId, options);
+        };
+
+        await expect(exportAllChats(store, { dir, format: "txt" })).rejects.toThrow("invented read failure");
+        expect(readdirSync(dir)).toEqual([]);
+    });
 });

@@ -1,10 +1,11 @@
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { formatLocalIso } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { slugify } from "@genesiscz/utils/string";
 import { createExportStream, type ExportFormat } from "./export";
 import { exportNamesSenders, senderNamesForExport } from "./peers";
+import { writeStaged } from "./staged-file";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { ChatType, MessageRow } from "./types";
 
@@ -72,7 +73,7 @@ export async function exportAllChats(store: TelegramHistoryStore, options: Expor
     return index;
 }
 
-/** Streams one chat into its file (written as <file>.part, renamed when complete). null when the range is empty. */
+/** Streams one chat into its file through a staging file (writeStaged). null, and no file, when the range is empty. */
 async function exportChat(
     store: TelegramHistoryStore,
     chatId: string,
@@ -82,9 +83,57 @@ async function exportChat(
     const title = chat?.title || chatId;
     const slug = chat?.title ? slugify(chat.title) : "";
     const file = `${chatId}${slug ? `-${slug}` : ""}.${options.format}`;
-    const path = join(options.dir, file);
-    const senderNames = new Map<string, string>();
-    let page = store.getMessagesPage(chatId, { since: options.since, until: options.until, limit: EXPORT_PAGE_SIZE });
+    const written = await writeStaged(
+        join(options.dir, file),
+        (staged) =>
+            streamChatExport(store, {
+                chatId,
+                title,
+                format: options.format,
+                since: options.since,
+                until: options.until,
+                write: (chunk) => staged.write(chunk),
+            }),
+        (result) => result !== null
+    );
+
+    if (!written) {
+        return null;
+    }
+
+    return {
+        chatId,
+        title,
+        chatType: chat?.chat_type ?? null,
+        username: chat?.username ?? null,
+        messages: written.messages,
+        first: written.first,
+        last: written.last,
+        file,
+    };
+}
+
+export interface ChatExportStreamOptions {
+    chatId: string;
+    title: string;
+    format: ExportFormat;
+    since?: Date;
+    until?: Date;
+    /** Receives the export text in order; the concatenation is the whole export. */
+    write: (chunk: string) => Promise<void> | void;
+}
+
+/**
+ * Reads one chat in keyset pages of EXPORT_PAGE_SIZE and writes each page as it is read, so memory stays bounded by a
+ * page. The sender names of a group or a channel are loaded per page. null, with nothing written, when the range has
+ * no message.
+ */
+export async function streamChatExport(
+    store: TelegramHistoryStore,
+    options: ChatExportStreamOptions
+): Promise<{ messages: number; first: string; last: string } | null> {
+    const { chatId, since, until } = options;
+    let page = store.getMessagesPage(chatId, { since, until, limit: EXPORT_PAGE_SIZE });
     const first = page.at(0);
 
     if (!first) {
@@ -92,48 +141,35 @@ async function exportChat(
     }
 
     const isGroup = exportNamesSenders(store, chatId);
+    const senderNames = new Map<string, string>();
     const stream = createExportStream({
         format: options.format,
-        title,
+        title: options.title,
         senderNames: isGroup ? senderNames : undefined,
     });
-    const sink = Bun.file(`${path}.part`).writer();
     let count = 0;
     let last: MessageRow = first;
-    sink.write(stream.start());
+    await options.write(stream.start());
 
     while (page.length > 0) {
         if (isGroup) {
+            // Only this page's senders: the map would otherwise grow with the whole history.
+            senderNames.clear();
+
             for (const [senderId, name] of senderNamesForExport(store, chatId, page) ?? []) {
                 senderNames.set(senderId, name);
             }
         }
 
-        sink.write(stream.rows(page));
+        await options.write(stream.rows(page));
         count += page.length;
         last = page[page.length - 1];
         page =
             page.length < EXPORT_PAGE_SIZE
                 ? []
-                : store.getMessagesPage(chatId, {
-                      since: options.since,
-                      until: options.until,
-                      after: last,
-                      limit: EXPORT_PAGE_SIZE,
-                  });
+                : store.getMessagesPage(chatId, { since, until, after: last, limit: EXPORT_PAGE_SIZE });
     }
 
-    sink.write(stream.end());
-    await sink.end();
-    await rename(`${path}.part`, path);
-    return {
-        chatId,
-        title,
-        chatType: chat?.chat_type ?? null,
-        username: chat?.username ?? null,
-        messages: count,
-        first: first.date_iso,
-        last: last.date_iso,
-        file,
-    };
+    await options.write(stream.end());
+    return { messages: count, first: first.date_iso, last: last.date_iso };
 }
