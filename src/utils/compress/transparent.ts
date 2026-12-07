@@ -10,6 +10,7 @@ import {
     linkSync,
     lstatSync,
     openSync,
+    readdirSync,
     readSync,
     renameSync,
     type Stats,
@@ -18,7 +19,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { fileFlags } from "@genesiscz/utils/fs/cloud-placeholder";
 import { logger } from "@genesiscz/utils/logger";
-import { cloneFile, getPrivateSize } from "@genesiscz/utils/macos/apfs";
+import { cloneFile, getCloneId, getPrivateSize } from "@genesiscz/utils/macos/apfs";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
 import { sniffSample } from "./presets";
 import {
@@ -154,6 +155,52 @@ export function plan(
     }
 
     return { candidates: candidates.sort((a, b) => b.alloc - a.alloc), compact, skips, stale, tooBigBytes };
+}
+
+/**
+ * The record a folder walk lists for one regular file, read from the file itself, so `plan` filters a path named on
+ * the command line exactly as it filters the same file found in a folder.
+ */
+export function compressionEntryOf(path: string): NativeCompressionEntry {
+    const stat = lstatSync(path, { bigint: true });
+    if (!stat.isFile()) {
+        throw new Error(`Not a regular file: ${path}`);
+    }
+
+    const flags = fileFlags(path);
+    if (flags === null) {
+        throw new Error(`Could not read the file flags of ${path}`);
+    }
+
+    const cloneId = getCloneId(path);
+    return {
+        path,
+        size: Number(stat.size),
+        allocated: Number(stat.blocks) * 512,
+        flags,
+        ino: Number(stat.ino),
+        mtimeMs: Number(stat.mtimeNs) / 1e6,
+        mtimeNs: stat.mtimeNs.toString(),
+        nlink: Number(stat.nlink),
+        cloneId: cloneId ? cloneId.toString(16) : "",
+    };
+}
+
+/**
+ * What a killed run left for one file: its `.cold-<pid>-<name>` scratch copy and its `.cold-old-<pid>-<name>`
+ * original, beside it. A folder walk finds these by prefix; a single path has no walk, so it looks in its own
+ * folder only, and never at the leftovers of another file.
+ */
+export function remnantsOf(path: string): string[] {
+    const folder = dirname(path);
+    const name = basename(path);
+    if (!existsSync(folder)) {
+        return [];
+    }
+
+    return readdirSync(folder)
+        .filter((entry) => /^\.cold-(?:old-)?[0-9]+-(.+)$/.exec(entry)?.[1] === name)
+        .map((entry) => join(folder, entry));
 }
 
 /** A clone mirror: every file under `from` may have a clone at the same relative path under `to`. */
