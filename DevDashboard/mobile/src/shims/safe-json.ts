@@ -61,3 +61,11 @@ export function parseJSON<T>(text: string, fallback?: T): T | null {
         return null;
     }
 }
+
+/**
+ * Mirrors the real module's `isJsonObject`. Repo files reached through the contract's type-only re-exports import it
+ * by name, so the shim has to carry it or those files fail to resolve.
+ */
+export function isJsonObject(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
