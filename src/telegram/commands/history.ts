@@ -19,7 +19,7 @@ import {
     parseAttachmentKinds,
     selectAttachments,
 } from "../lib/bulk-attachments";
-import { exportAllChats } from "../lib/bulk-export";
+import { exportAllChats, streamChatExport } from "../lib/bulk-export";
 import { parseDate as parseDateNatural } from "../lib/DateParser";
 import {
     ALL_DIALOG_KINDS,
@@ -32,9 +32,9 @@ import {
     targetFromContact,
 } from "../lib/dialogs";
 import { downloadChat, embedMessages, syncChatWithReport } from "../lib/download";
-import { type ExportFormat, formatMessages, VALID_EXPORT_FORMATS } from "../lib/export";
-import { senderNamesForExport } from "../lib/peers";
+import { type ExportFormat, VALID_EXPORT_FORMATS } from "../lib/export";
 import { displayResults } from "../lib/search";
+import { writeStaged } from "../lib/staged-file";
 import { TelegramHistoryStore } from "../lib/TelegramHistoryStore";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
 import type { TGClient } from "../lib/TGClient";
@@ -663,23 +663,38 @@ function registerExportCommand(history: Command): void {
                         return;
                     }
 
-                    const messages = store.getByDateRange(chat.chatId, since, until);
+                    // Page by page, like --all, so one large chat never sits in memory whole.
+                    const exportOptions = { chatId: chat.chatId, title: chat.title, format, since, until };
 
-                    if (messages.length === 0) {
+                    if (opts.output) {
+                        const outputPath = resolve(opts.output);
+                        const written = await writeStaged(
+                            outputPath,
+                            (staged) =>
+                                streamChatExport(store, { ...exportOptions, write: (chunk) => staged.write(chunk) }),
+                            (result) => result !== null
+                        );
+
+                        if (!written) {
+                            p.log.warn("No messages found in the specified range.");
+                            return;
+                        }
+
+                        p.log.success(`Exported ${formatNumber(written.messages)} messages to ${outputPath}`);
+                        return;
+                    }
+
+                    const written = await streamChatExport(store, {
+                        ...exportOptions,
+                        write: (chunk) => out.print(chunk),
+                    });
+
+                    if (!written) {
                         p.log.warn("No messages found in the specified range.");
                         return;
                     }
 
-                    const senderNames = senderNamesForExport(store, chat.chatId, messages);
-                    const output = formatMessages(messages, format, chat.title, senderNames);
-
-                    if (opts.output) {
-                        const outputPath = resolve(opts.output);
-                        await Bun.write(outputPath, output);
-                        p.log.success(`Exported ${formatNumber(messages.length)} messages to ${outputPath}`);
-                    } else {
-                        out.println(output);
-                    }
+                    out.print("\n");
                 } finally {
                     store.close();
                 }
