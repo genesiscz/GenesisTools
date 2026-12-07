@@ -297,7 +297,7 @@ test("a folded script draws one summary row; show lists its calls under the same
     expect(summary).toContain("date +%H:%M ×4");
     expect(await first.find({ key: "toolu_s1:show" })).toBeDefined();
 
-    // A call that worked draws nothing while folded; a failed one stays.
+    // A call that worked draws nothing while folded, nor does a probe that found no file (the summary names it).
     expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe("");
     const failed = await mountRow(
         $,
@@ -306,7 +306,7 @@ test("a folded script draws one summary row; show lists its calls under the same
         { file_path: "/work/app/src/cli.tsx", limit: 1 },
         { isErrored: true }
     );
-    expect(await textOf(failed)).toBe('Read({"file_path":"src/cli.tsx"}) exists? ✗');
+    expect(await textOf(failed)).toBe("");
 
     // Open, the summary keeps its look and lists every call, whole paths, a run of one call as ×n; Claude Code draws
     // most of them in a group line no row hook sees.
@@ -653,4 +653,19 @@ test("results full draws a shown row's result under it", async ($, on) => {
     sendScript(on, "Read env");
     await runThroughEngine($, on, new Set());
     expect(await textOf(await mountBashResult($, "repl_4"))).toBe("engine result");
+});
+
+test("a folded script hides its missed probes too; the summary names their paths", async ($, on) => {
+    engine(on, CODE_ON, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on);
+    const probe = { file_path: "/work/app/src/env.tsx", limit: 1 };
+    const summary = await textOf(await mountRow($, "repl_1", "Read", probe, { isErrored: true }));
+    expect(summary).toContain("missing");
+    expect(
+        await textOf(
+            await mountRow($, "repl_2", "Read", { ...probe, file_path: "/work/app/src/cli.tsx" }, { isErrored: true })
+        )
+    ).toBe("");
 });

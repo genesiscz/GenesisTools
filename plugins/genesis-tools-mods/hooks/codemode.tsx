@@ -936,8 +936,9 @@ export async function planRow(
         return { kind: "summary", facts, part, segment, open };
     }
 
-    // A failed call stays visible under the summary; `show` lists the others in the summary.
-    return call?.failed || props.isErrored ? row : { kind: "hidden" };
+    // A failed call stays visible under the summary; `show` lists the others in the summary. A one-line probe that
+    // found no file is no failure: the summary names its path (a poll for a file drew one red row per try, 2026-12-07).
+    return (call?.failed || props.isErrored) && !call?.probe ? row : { kind: "hidden" };
 }
 
 /** Opens or folds a script's rows (`show` / `hide`). */

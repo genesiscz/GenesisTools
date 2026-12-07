@@ -1025,7 +1025,8 @@ REPL call its loop sent last (a detached script that runs beside a later one is 
 - A script of `foldAt` calls or more (5) draws one summary row with `show`: the description, the calls by tool, the
   failed calls, the one-line Read probes with the missing paths, and the most repeated call. Its other rows draw
   nothing. `show` lists every call under the same summary, one line each with its whole path, since Claude Code draws
-  most of them in a group line no row hook sees; `hide` folds them again. A failed call stays visible. `fold always`
+  most of them in a group line no row hook sees; `hide` folds them again. A failed call stays visible; a probe that
+  found no file folds, since the summary names its path. `fold always`
   folds every script, `never` none. Paths are never cut.
 - A Write, an Edit, an Agent or a question always draws as its own row and splits the fold (`breaks shown`): the
   summary above it counts the calls before it, and the calls after it fold apart under their own summary. `breaks

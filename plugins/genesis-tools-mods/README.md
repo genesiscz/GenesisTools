@@ -42,7 +42,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   `mods.diff.foldAfterLines` lines (20), Claude Code's own Write and Edit diffs included, draws its first lines and `show all`.
 - `codemode`: rows of a code-mode (REPL) script's calls. A script of 5 calls or more (`foldAt`) draws one summary row,
   `⏺ script <description> · 12 calls: Read 9, Bash 3 · 2 failed · 9 probes (2 missing: src/a.ts, src/b.ts) [show]`, and
-  hides its other rows; a failed call stays visible. `show` lists every call under the same summary, one line each
+  hides its other rows; a failed call stays visible, a probe that found no file does not. `show` lists every call under the same summary, one line each
   with its whole path (`⎿ Read(src/a.ts) exists? ✗`, a run of one call as `×n`), and `hide` folds it again. A Write, an
   Edit, an Agent or a question always draws as its own row and splits the fold (`breaks`): the summary above it counts
   the calls before it, and the calls after it fold apart. Edits of one file one after another (`edit(path, [...])`) are one row with the whole
