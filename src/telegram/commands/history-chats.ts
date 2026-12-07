@@ -52,7 +52,7 @@ export function registerChatsCommand(history: Command): void {
             store.open();
 
             try {
-                const targets = await listChatTargets(client, kinds);
+                const targets = await listChatTargets(client, kinds, store);
                 const storedCounts = new Map(store.getStats().map((stats) => [stats.chatId, stats.totalMessages]));
                 const rows: ChatListRow[] = [];
 

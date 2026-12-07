@@ -148,6 +148,11 @@ a terminal it prints the usage and exits 1. The first run of a chat fetches only
 title (any case). A query that matches several chats prints them with their ids and exits 1; give the id then.
 `--dialogs <kinds>` adds every chat of these kinds: `all`, or a comma list of `private`, `bot`, `saved` (Saved
 Messages), `group` and `channel`. Both read the full dialog list (no 200 cap) and work without watched chats.
+Each dialog list read stores every chat with its access hash in the `peers` table. An exact numeric id with such a
+row skips the dialog list: one message-count call checks the stored peer instead (about 2 s against about 4 s for a
+whole `--chat` run, measured on one bot chat). A title, a username or `--dialogs` still read the dialog list. When
+Telegram refuses the stored peer (`PEER_ID_INVALID`, `CHANNEL_INVALID`, `CHAT_ID_INVALID` and the like, for
+example after a login with another account), the run prints one info line and reads the dialog list once.
 Every download records the chat's title, type and username in the `chats` table, and the sender of each message it
 reads in the `peers` table (name, username and access hash). After a group or channel download, it asks Telegram
 again for one message of each sender that the `peers` table does not know yet (100 per call; an older message of the
@@ -256,7 +261,7 @@ contact it prints one table row per chat and a summary.
   but it still connects to Telegram unless you pass `--local-only`.
 
 **`attachments list`** with `--from <chat>` (required: a watched contact, or any chat found the same way as
-`attachments fetch`; a chat that is not watched needs a connection to read the dialog list), `--since <date>`, `--until <date>`,
+`attachments fetch`; a chat that is not watched needs a connection to read the dialog list or check its stored peer), `--since <date>`, `--until <date>`,
 `--message-id <id>`. It lists what the database knows: kind, file name, index and whether the file is downloaded
 (`dl`) or not (`--`). Attachments are indexed by `download`, by `query` with a date, and by the sync when
 `watch` starts. `listen` and the live messages in `watch` do not index them. Run `history download <contact>`
@@ -264,8 +269,8 @@ before you fetch an attachment that came in during `listen`, or `fetch` fails wi
 
 **`attachments fetch`** with `--from <chat>` (required) and either `--message-id <id>` (one attachment) or `--all`
 (every attachment of the chat). The chat is a watched contact or any chat of the account: its id, `@username` or
-title, from the full dialog list. A query that matches several chats prints them with their ids and exits 1. A file
-already downloaded is not fetched again.
+title, from the full dialog list (an id with a stored peer skips the list, as in `download --chat`). A query that
+matches several chats prints them with their ids and exits 1. A file already downloaded is not fetched again.
 
 With `--message-id`: `--attachment-index <n>` (default 0) and `--output <path>`. It prints the path, the size and
 the SHA-256.

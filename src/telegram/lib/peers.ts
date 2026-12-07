@@ -1,13 +1,29 @@
 import { logger } from "@genesiscz/utils/logger";
 import bigInt from "big-integer";
 import { Api } from "telegram";
-import type { ChatTarget } from "./dialogs";
+import type { ChatTarget, DialogKind } from "./dialogs";
 import type { PeerInput, PeerRow, TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
 import type { MessageRow } from "./types";
 
 /** GramJS marks a channel id as -(10^12 + id) and a basic group id as -id. */
 const CHANNEL_MARK = 1_000_000_000_000;
+
+/** Telegram's answers when a stored peer does not work for this account: another account's hash, or a chat that is gone. */
+const REFUSED_PEER_TEXTS = [
+    "Could not find the input entity",
+    "PEER_ID_INVALID",
+    "CHANNEL_INVALID",
+    "CHANNEL_PRIVATE",
+    "USER_ID_INVALID",
+    "CHAT_ID_INVALID",
+];
+
+const DIALOG_KIND_OF_PEER: Record<PeerRow["kind"], DialogKind> = {
+    user: "private",
+    group: "group",
+    channel: "channel",
+};
 
 /** One getMessagesByIds call asks for this many messages. */
 const BACKFILL_BATCH = 100;
@@ -97,6 +113,60 @@ export function inputPeerFromRow(row: PeerRow): Api.TypeInputPeer | null {
     }
 
     return new Api.InputPeerChannel({ channelId: id, accessHash });
+}
+
+/** True for an error that says Telegram does not accept the peer (see REFUSED_PEER_TEXTS). */
+export function isRefusedPeerError(err: unknown): boolean {
+    const text = err instanceof Error ? err.message : String(err);
+    return REFUSED_PEER_TEXTS.some((refusal) => text.includes(refusal));
+}
+
+/**
+ * The chat of an exact numeric id from its peers row, without the dialog list. One messages.Search call (the message
+ * count) checks the stored peer first. Returns null when the query is not a numeric id or has no usable row, and when
+ * Telegram refuses the stored peer (one info line; the caller then reads the dialog list).
+ */
+export async function targetFromStoredPeer(
+    client: TGClient,
+    store: TelegramHistoryStore,
+    query: string
+): Promise<ChatTarget | null> {
+    const chatId = query.trim();
+
+    if (!/^\d+$/.test(chatId)) {
+        return null;
+    }
+
+    const row = store.getPeer(chatId);
+    const peer = row ? inputPeerFromRow(row) : null;
+
+    if (!row || !peer) {
+        return null;
+    }
+
+    try {
+        await client.getMessageCount(peer);
+    } catch (err) {
+        if (!isRefusedPeerError(err)) {
+            throw err;
+        }
+
+        logger.info(
+            `telegram: Telegram refused the stored peer of chat ${chatId} (${String(err)}); reading the dialog list`
+        );
+        return null;
+    }
+
+    logger.debug(`telegram: chat ${chatId} resolved from its peers row, no dialog list read`);
+    const chat = store.getChat(chatId);
+    return {
+        chatId,
+        kind: DIALOG_KIND_OF_PEER[row.kind],
+        chatType: row.kind,
+        title: chat?.title || row.display_name || chatId,
+        username: chat?.username ?? row.username,
+        peer,
+    };
 }
 
 /**

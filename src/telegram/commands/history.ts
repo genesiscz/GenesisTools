@@ -24,9 +24,9 @@ import {
     ALL_DIALOG_KINDS,
     type ChatTarget,
     type DialogKind,
-    listChatTargets,
     matchChatTarget,
     parseDialogKinds,
+    resolveChatTargets,
     targetFromContact,
 } from "../lib/dialogs";
 import { downloadChat, embedMessages, syncChatWithReport } from "../lib/download";
@@ -94,38 +94,31 @@ function resolveContact(contacts: ContactConfig[], nameOrId: string): ContactCon
 }
 
 /**
- * Resolves --chat queries and --dialogs kinds against the full dialog list.
- * Returns null after printing the error when a query matches no chat or more than one.
+ * Resolves --chat queries and --dialogs kinds: a numeric id with a stored peer directly, the rest from the full dialog
+ * list. Returns null after printing the error when a query matches no chat or more than one.
  */
 async function resolveDialogTargets(
     client: TGClient,
+    store: TelegramHistoryStore,
     queries: string[],
     kinds: Set<DialogKind> | undefined
 ): Promise<ChatTarget[] | null> {
-    const listed = await listChatTargets(client, new Set(ALL_DIALOG_KINDS));
-    const targets = kinds ? listed.filter((target) => kinds.has(target.kind)) : [];
+    const { targets, failure } = await resolveChatTargets(client, store, queries, kinds);
 
-    for (const query of queries) {
-        const matches = matchChatTarget(listed, query);
-
-        if (matches.length === 0) {
-            fail(`No chat matches "${query}". List them with: ${toolCommand("telegram history chats")}`);
-            return null;
-        }
-
-        if (matches.length > 1) {
-            const lines = matches.map(
-                (match) =>
-                    `  ${match.chatId}  ${match.kind}  ${match.title}${match.username ? ` @${match.username}` : ""}`
-            );
-            fail(`"${query}" matches ${matches.length} chats. Give its id with --chat:\n${lines.join("\n")}`);
-            return null;
-        }
-
-        targets.push(matches[0]);
+    if (!failure) {
+        return targets;
     }
 
-    return targets;
+    if (failure.matches.length === 0) {
+        fail(`No chat matches "${failure.query}". List them with: ${toolCommand("telegram history chats")}`);
+        return null;
+    }
+
+    const lines = failure.matches.map(
+        (match) => `  ${match.chatId}  ${match.kind}  ${match.title}${match.username ? ` @${match.username}` : ""}`
+    );
+    fail(`"${failure.query}" matches ${failure.matches.length} chats. Give its id with --chat:\n${lines.join("\n")}`);
+    return null;
 }
 
 /** Starts a takeout for the kinds of these chats. On TAKEOUT_INIT_DELAY it prints the wait and returns null (exit 1). */
@@ -299,7 +292,7 @@ function registerDownloadCommand(history: Command): void {
                     const targets = targetContacts.map(targetFromContact);
 
                     if (wantsDialogList) {
-                        const fromDialogs = await resolveDialogTargets(client, opts.chat, dialogKinds);
+                        const fromDialogs = await resolveDialogTargets(client, store, opts.chat, dialogKinds);
 
                         if (!fromDialogs) {
                             return;
@@ -962,15 +955,20 @@ function parseBulkFetchOptions(opts: FetchOptions): BulkFetchOptions | null {
     }
 }
 
-/** A watched contact first; else the full dialog list, so the downloader gets the dialog's entity as its peer. */
-async function resolveFromChat(client: TGClient, contacts: ContactConfig[], query: string): Promise<ChatTarget | null> {
+/** A watched contact first; else a stored peer or the full dialog list, so the downloader gets a real peer. */
+async function resolveFromChat(
+    client: TGClient,
+    store: TelegramHistoryStore,
+    contacts: ContactConfig[],
+    query: string
+): Promise<ChatTarget | null> {
     const contact = resolveContact(contacts, query);
 
     if (contact) {
         return targetFromContact(contact);
     }
 
-    const targets = await resolveDialogTargets(client, [query], undefined);
+    const targets = await resolveDialogTargets(client, store, [query], undefined);
     return targets?.[0] ?? null;
 }
 
@@ -992,9 +990,13 @@ async function resolveChatForDatabase(
         return null;
     }
 
+    const store = new TelegramHistoryStore();
+    store.open();
+
     try {
-        return await resolveFromChat(client, contacts, query);
+        return await resolveFromChat(client, store, contacts, query);
     } finally {
+        store.close();
         await client.disconnect();
     }
 }
@@ -1104,7 +1106,7 @@ function registerAttachmentsCommand(history: Command): void {
             store.open();
 
             try {
-                const target = await resolveFromChat(client, data.contacts, opts.from);
+                const target = await resolveFromChat(client, store, data.contacts, opts.from);
 
                 if (!target) {
                     return;

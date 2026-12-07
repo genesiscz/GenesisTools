@@ -2,6 +2,8 @@ import { logger } from "@genesiscz/utils/logger";
 import { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
 import type { Dialog } from "telegram/tl/custom/dialog";
+import { peerInputFromEntity, targetFromStoredPeer } from "./peers";
+import type { PeerInput, TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
 import type { ChatType, ContactConfig, TelegramContactV2 } from "./types";
 
@@ -120,14 +122,25 @@ export function parseDialogKinds(input: string): Set<DialogKind> {
     return kinds;
 }
 
-/** The whole dialog list (no 200 cap), filtered by kind. */
-export async function listChatTargets(client: TGClient, kinds: Set<DialogKind>): Promise<ChatTarget[]> {
+/** The whole dialog list (no 200 cap), filtered by kind. Every dialog goes into the peers table with its access hash. */
+export async function listChatTargets(
+    client: TGClient,
+    kinds: Set<DialogKind>,
+    store: TelegramHistoryStore
+): Promise<ChatTarget[]> {
     const me = await client.getMe();
     const selfId = me.id.toString();
     const dialogs = await client.getDialogs();
     const targets = new Map<string, ChatTarget>();
+    const peers: PeerInput[] = [];
 
     for (const dialog of dialogs) {
+        const peer = peerInputFromEntity(dialog.entity);
+
+        if (peer) {
+            peers.push(peer);
+        }
+
         const target = classifyDialog(dialog, selfId);
 
         if (target && kinds.has(target.kind) && !targets.has(target.chatId)) {
@@ -135,8 +148,63 @@ export async function listChatTargets(client: TGClient, kinds: Set<DialogKind>):
         }
     }
 
+    store.upsertPeers(peers);
     logger.debug(`telegram: ${dialogs.length} dialogs listed, ${targets.size} of kinds ${[...kinds].join(",")}`);
     return [...targets.values()];
+}
+
+/** A --chat query that matched no chat, or more than one. */
+export interface ChatQueryFailure {
+    query: string;
+    matches: ChatTarget[];
+}
+
+/**
+ * The chats of --chat queries and --dialogs kinds. Without kinds, an exact numeric id with a usable peers row resolves
+ * from that row and skips the dialog list (targetFromStoredPeer). The other queries, a stored peer that Telegram refuses,
+ * and the kinds read the full dialog list once. Returns the chats of the kinds, then one per query in order; or the
+ * first query that matches no chat or more than one.
+ */
+export async function resolveChatTargets(
+    client: TGClient,
+    store: TelegramHistoryStore,
+    queries: string[],
+    kinds: Set<DialogKind> | undefined
+): Promise<{ targets: ChatTarget[]; failure: ChatQueryFailure | null }> {
+    const fromStore = new Map<string, ChatTarget>();
+
+    if (!kinds) {
+        for (const query of queries) {
+            const target = await targetFromStoredPeer(client, store, query);
+
+            if (target) {
+                fromStore.set(query, target);
+            }
+        }
+    }
+
+    const needsList = kinds !== undefined || queries.some((query) => !fromStore.has(query));
+    const listed = needsList ? await listChatTargets(client, new Set(ALL_DIALOG_KINDS), store) : [];
+    const targets = kinds ? listed.filter((target) => kinds.has(target.kind)) : [];
+
+    for (const query of queries) {
+        const stored = fromStore.get(query);
+
+        if (stored) {
+            targets.push(stored);
+            continue;
+        }
+
+        const matches = matchChatTarget(listed, query);
+
+        if (matches.length !== 1) {
+            return { targets: [], failure: { query, matches } };
+        }
+
+        targets.push(matches[0]);
+    }
+
+    return { targets, failure: null };
 }
 
 /** Exact chatId, then @username or username, then title without case. Returns every match. */
