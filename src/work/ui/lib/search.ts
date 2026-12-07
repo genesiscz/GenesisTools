@@ -61,7 +61,10 @@ export function patchWorkSearch(search: WorkSearch, patch: Partial<WorkSearch>):
     const next: Record<string, unknown> = { ...search, ...patch };
 
     for (const [key, value] of Object.entries(next)) {
-        if (value === undefined || value === false || (Array.isArray(value) && value.length === 0)) {
+        // `closed: false` stays in the address: it hides closed items where the setting shows them.
+        const off = value === false && key !== "closed";
+
+        if (value === undefined || off || (Array.isArray(value) && value.length === 0)) {
             delete next[key];
         }
     }

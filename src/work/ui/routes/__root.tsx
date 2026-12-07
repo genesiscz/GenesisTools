@@ -1,13 +1,13 @@
 import { EpicTree } from "@app/work/ui/components/EpicTree";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
 import { workQuery } from "@app/work/ui/lib/hooks";
-import { type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
+import { changedOnScreen, type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
 import { parseWorkSearch } from "@app/work/ui/lib/search";
-import { WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
+import { useWorkSettings, WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
 import appCss from "@app/work/ui/styles.css?url";
 import { AppShell, AppSidebar, type SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     createRootRoute,
     HeadContent,
@@ -19,6 +19,7 @@ import {
 } from "@tanstack/react-router";
 import { FolderKanban, LayoutDashboard, Settings } from "lucide-react";
 import type { ReactNode } from "react";
+import { Toaster, toast } from "sonner";
 
 export const Route = createRootRoute({
     notFoundComponent: () => <p className="work-note">No page at this address.</p>,
@@ -114,7 +115,21 @@ function WorkShell({ children }: { children: ReactNode }) {
     const pathname = useRouterState({ select: (state) => state.location.pathname });
     const project = projectOf(pathname);
     const projects = useQuery(workQuery("projects", {}));
-    const live = useLiveWork();
+    const client = useQueryClient();
+    const { settings } = useWorkSettings();
+    const live = useLiveWork({
+        onRemoteChange: (change) => {
+            const count = settings.toastOnRemoteChange ? changedOnScreen(client, change.items) : 0;
+
+            if (count > 0) {
+                // One id for every note, so a burst of changes updates the note instead of stacking notes.
+                toast(count === 1 ? "1 item changed elsewhere" : `${count} items changed elsewhere`, {
+                    id: "work-remote-change",
+                    duration: 3000,
+                });
+            }
+        },
+    });
     const navigate = useNavigate();
     const rawSearch = useRouterState({ select: (state) => state.location.search });
     const search = parseWorkSearch(rawSearch);
@@ -162,6 +177,17 @@ function WorkShell({ children }: { children: ReactNode }) {
         >
             {children}
             <CommandMenu project={project} />
+            <Toaster
+                theme="dark"
+                position="bottom-right"
+                toastOptions={{
+                    style: {
+                        background: "var(--popover)",
+                        color: "var(--popover-foreground)",
+                        border: "1px solid var(--border)",
+                    },
+                }}
+            />
         </AppShell>
     );
 }
