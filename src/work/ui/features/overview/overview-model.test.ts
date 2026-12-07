@@ -4,6 +4,7 @@ import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     acceptableRefs,
     activityByProject,
+    confirmableRefs,
     epicLines,
     itemLines,
     pairingIssues,
@@ -46,6 +47,7 @@ describe("triage", () => {
 
     test("counts every group, also the empty ones", () => {
         expect(triageCounts(rows)).toEqual({
+            "awaits-owner": 0,
             spotted: 2,
             "spotted-in-finished": 1,
             "reopened-no-worker": 0,
@@ -63,6 +65,12 @@ describe("triage", () => {
 
     test("accept takes only the selected spotted rows", () => {
         expect(acceptableRefs(rows, new Set(["w_a", "w_c", "w_d"]))).toEqual(["w_c", "w_d"]);
+    });
+
+    test("confirm takes only the selected rows that wait for the owner, and their group comes first", () => {
+        const waiting = [...rows, triageRow("w_e", "awaits-owner", { state: "fixed" })];
+        expect(confirmableRefs(waiting, new Set(["w_a", "w_e"]))).toEqual(["w_e"]);
+        expect(triageSections(waiting)[0]?.group).toBe("awaits-owner");
     });
 });
 

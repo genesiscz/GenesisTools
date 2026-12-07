@@ -7,35 +7,11 @@ import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { type StateVerb, useStateVerb } from "@app/work/ui/lib/hooks";
+import { allowedVerbs, verbLabel } from "@app/work/ui/lib/verbs";
 import { stateFace } from "@app/work/ui/lib/vocab";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
-import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { type FormEvent, useState } from "react";
-
-/**
- * The store's transition table (`TRANSITIONS` in src/utils/work/store/decide.ts), so the menu offers only what the
- * store takes. The store still decides: a refusal shows its own words.
- */
-const VERBS_FROM: Record<StateVerb, readonly ItemState[]> = {
-    accept: ["spotted"],
-    claim: ["open", "reopened"],
-    release: ["active"],
-    finish: ["spotted", "open", "active", "reopened"],
-    drop: ["spotted", "open", "active", "reopened"],
-    reopen: ["done", "dropped"],
-};
-
-const VERB_ORDER: readonly StateVerb[] = ["accept", "claim", "release", "finish", "drop", "reopen"];
-
-const VERB_LABEL: Record<StateVerb, string> = {
-    accept: "Accept",
-    claim: "Claim",
-    release: "Release",
-    finish: "Finish",
-    drop: "Drop",
-    reopen: "Reopen",
-};
 
 /** The words a verb needs, with the question the field asks. */
 const VERB_WORDS: Partial<Record<StateVerb, string>> = {
@@ -51,6 +27,7 @@ const VERB_PARAMS: VerbParams = {
     claim: (ref) => ({ ref }),
     release: (ref) => ({ ref }),
     finish: (ref, proof) => ({ ref, proof }),
+    confirm: (ref) => ({ refs: [ref] }),
     drop: (ref, why) => ({ refs: [ref], why }),
     reopen: (ref, why) => ({ ref, why }),
 };
@@ -83,7 +60,7 @@ function VerbRun<V extends StateVerb>({
                 onDone();
             }}
         >
-            {VERB_LABEL[verb]}
+            {verbLabel(verb, node.state)}
         </button>
     );
 }
@@ -113,7 +90,8 @@ export function StateControl({ node }: { node: OutlineNode }) {
     const [open, setOpen] = useState(false);
     const [asking, setAsking] = useState<StateVerb>();
     const face = stateFace(node.state);
-    const verbs = VERB_ORDER.filter((verb) => VERBS_FROM[verb].includes(node.state));
+    // Only what the store takes from this state; the store still decides, and a refusal shows its own words.
+    const verbs = allowedVerbs(node.state);
     const close = (): void => {
         setOpen(false);
         setAsking(undefined);
@@ -148,7 +126,7 @@ export function StateControl({ node }: { node: OutlineNode }) {
                             <VerbRun key={verb} verb={verb} node={node} words="" onDone={close} />
                         ) : (
                             <button key={verb} type="button" className={ITEM_CLASS} onClick={() => setAsking(verb)}>
-                                {VERB_LABEL[verb]}
+                                {verbLabel(verb, node.state)}
                             </button>
                         )
                     )}

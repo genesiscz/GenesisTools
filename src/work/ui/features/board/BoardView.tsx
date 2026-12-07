@@ -54,6 +54,7 @@ const STATE_DOT: Partial<Record<string, string>> = {
     spotted: "var(--color-state-backlog)",
     open: "var(--color-state-todo)",
     active: "var(--work-tone-progress)",
+    fixed: "var(--work-tone-info)",
     done: "var(--work-tone-success)",
     dropped: "var(--muted-foreground)",
     reopened: "var(--work-tone-warn)",
@@ -79,6 +80,7 @@ const PARAMS: { [V in StateVerb]: (ref: string, text: string, commits?: string[]
     release: (ref) => ({ ref }),
     finish: (ref, text, commits) =>
         commits === undefined || commits.length === 0 ? { ref, proof: text } : { ref, proof: text, commits },
+    confirm: (ref) => ({ refs: [ref] }),
     drop: (ref, text) => ({ refs: [ref], why: text }),
     reopen: (ref, text) => ({ ref, why: text }),
 };
@@ -175,6 +177,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     const claim = useStateVerb("claim", project);
     const release = useStateVerb("release", project);
     const finish = useStateVerb("finish", project);
+    const confirm = useStateVerb("confirm", project);
     const drop = useStateVerb("drop", project);
     const reopen = useStateVerb("reopen", project);
     const move = useWorkWrite("move");
@@ -185,6 +188,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         claim: (params) => claim.mutateAsync({ params }),
         release: (params) => release.mutateAsync({ params }),
         finish: (params) => finish.mutateAsync({ params }),
+        confirm: (params) => confirm.mutateAsync({ params }),
         drop: (params) => drop.mutateAsync({ params }),
         reopen: (params) => reopen.mutateAsync({ params }),
     };
@@ -296,7 +300,11 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         if (verb === null) {
             setRefusal({
                 ref: node.ref,
-                lines: [`No verb of the store makes an item ${stateFace(to).label.toLowerCase()}.`],
+                lines: [
+                    to === "fixed"
+                        ? "An item becomes fixed when an agent finishes work that only the owner closes."
+                        : `No verb of the store makes an item ${stateFace(to).label.toLowerCase()}.`,
+                ],
             });
             return undefined;
         }

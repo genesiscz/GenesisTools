@@ -9,8 +9,9 @@ import type { OutlineResult } from "@genesiscz/utils/work/tree";
 
 export type TriageRow = WorkResults["triage"][number];
 
-/** The order the groups show in: what to judge first, then what nobody works on any more. */
+/** The order the groups show in: what waits for the owner's confirm, what to judge, then what nobody works on. */
 export const TRIAGE_GROUPS = [
+    "awaits-owner",
     "spotted",
     "spotted-in-finished",
     "reopened-no-worker",
@@ -24,6 +25,11 @@ export interface TriageGroupFace {
 }
 
 export const TRIAGE_GROUP_FACE: Record<TriageGroup, TriageGroupFace> = {
+    "awaits-owner": {
+        label: "Waits for your confirm",
+        hint: "An agent fixed it, and only the owner closes this type. Confirm it, or reopen it with what is still wrong.",
+        tone: "info",
+    },
     spotted: { label: "Spotted", hint: "Seen by an agent and not judged yet.", tone: "muted" },
     "spotted-in-finished": {
         label: "Spotted in finished work",
@@ -47,6 +53,7 @@ const ACCEPTABLE: ReadonlySet<TriageGroup> = new Set<TriageGroup>(["spotted", "s
 
 export function triageCounts(rows: readonly TriageRow[]): Record<TriageGroup, number> {
     const counts: Record<TriageGroup, number> = {
+        "awaits-owner": 0,
         spotted: 0,
         "spotted-in-finished": 0,
         "reopened-no-worker": 0,
@@ -75,6 +82,11 @@ export function triageSections(rows: readonly TriageRow[]): TriageSection[] {
 /** The selected refs that accept can take. */
 export function acceptableRefs(rows: readonly TriageRow[], selected: ReadonlySet<string>): string[] {
     return rows.filter((row) => selected.has(row.ref) && ACCEPTABLE.has(row.group)).map((row) => row.ref);
+}
+
+/** The selected refs that wait for the owner, which confirm can take. */
+export function confirmableRefs(rows: readonly TriageRow[], selected: ReadonlySet<string>): string[] {
+    return rows.filter((row) => selected.has(row.ref) && row.group === "awaits-owner").map((row) => row.ref);
 }
 
 export interface EpicLine {
