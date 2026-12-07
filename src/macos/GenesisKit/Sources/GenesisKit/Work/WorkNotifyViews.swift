@@ -443,7 +443,7 @@ struct WorkNotifyFrozenGrid: View {
                 .clipped()
                 .background(WorkNotifyHostReader(host: host).allowsHitTesting(false))
                 .contentShape(Rectangle())
-                .focusable().focused($gridFocused)
+                .focusable(interactions: .edit).focused($gridFocused)
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space, .return, .escape]) { press in
                     guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
                     return key(press.key, reader: reader, viewport: geometry.size)

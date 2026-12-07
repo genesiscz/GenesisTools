@@ -315,7 +315,9 @@ struct WorkMain: View {
                         }
                     } else { itemList }
                 }
-                .focusable()
+                // `.edit`, not the default: a click takes the focus only for an edit interaction. The default asks for
+                // all-controls keyboard navigation, which is off on a new Mac, so a row click left the arrows with no target.
+                .focusable(interactions: .edit)
                 // The selected row shows where the keys go; a ring around the list and the inspector together says nothing.
                 .focusEffectDisabled()
                 .focused($workFocus)
