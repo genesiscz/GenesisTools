@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -22,6 +23,7 @@ public enum WorkStateLook {
         case "done": return "checkmark.circle.fill"
         case "dropped": return "xmark.circle"
         case "reopened": return "arrow.uturn.backward.circle"
+        case "fixed": return "checkmark.seal"
         default: return "questionmark.circle"
         }
     }
@@ -34,6 +36,7 @@ public enum WorkStateLook {
         case "done": return KitPalette.added
         case "dropped": return KitPalette.faint
         case "reopened": return KitPalette.removed
+        case "fixed": return KitHue.care.ink
         default: return KitPalette.dim
         }
     }
@@ -111,18 +114,20 @@ public struct WorkItemsView: View {
     public static let containersTitle = "Handoffs and epics"
     public static let spottedTitle = "Spotted"
     public static let reopenedTitle = "Reopened, nobody working"
+    public static let awaitingTitle = "Waits for your confirm"
     public static let otherTitle = "Other matching items"
     public static let archiveTitle = "Done and dropped"
 
     /// False while the state filter leaves out every open state: then the three open sections are not on screen.
     public static func showsOpenSections(_ filter: WorkFilter) -> Bool {
-        filter.states.isEmpty || !filter.states.isDisjoint(with: [.open, .spotted, .reopened])
+        filter.states.isEmpty || !filter.states.isDisjoint(with: [.open, .fixed, .spotted, .reopened])
     }
 
     /// The section that shows a row, so a selection that arrives by the keyboard or a route can open a folded one.
     public static func sectionTitle(of ref: String, in items: WorkItemsProjection) -> String? {
         if items.outline.contains(where: { $0.ref == ref }) { return outlineTitle }
         if items.containers.contains(where: { $0.ref == ref || $0.members.contains { $0.ref == ref } }) { return containersTitle }
+        if items.awaitingConfirm.contains(where: { $0.ref == ref }) { return awaitingTitle }
         if items.spotted.contains(where: { $0.ref == ref }) { return spottedTitle }
         if items.reopened.contains(where: { $0.ref == ref }) { return reopenedTitle }
         if items.other.contains(where: { $0.ref == ref }) { return otherTitle }
@@ -166,6 +171,20 @@ public struct WorkItemsView: View {
                                      else { expanded.remove(container.ref) }
                                  }, perform: perform)
                         .equatable()
+                }
+            }
+            if !items.awaitingConfirm.isEmpty || filter.states == [.fixed] {
+                section(Self.awaitingTitle, count: items.awaitingConfirm.count, empty: "Nothing waits for your confirm") {
+                    if items.awaitingConfirm.count > 1 {
+                        let refs = items.awaitingConfirm.map(\.ref)
+                        KitButton("Confirm \(refs.count) shown", symbol: "checkmark.seal.fill", kind: .ghost, size: .small,
+                                  tooltip: "Confirm every item this section shows, in one step") {
+                            _ = perform(.confirm(refs: refs))
+                        }
+                        .disabled(!pending.isDisjoint(with: refs))
+                        .accessibilityIdentifier("work-confirm-shown")
+                    }
+                    ForEach(items.awaitingConfirm) { triage($0, accept: false, handoffs: handoffs) }
                 }
             }
             section(Self.spottedTitle, count: items.spotted.count, empty: "Nothing spotted waits for a look") {
@@ -603,6 +622,15 @@ public struct WorkItemsView: View {
                 if ["done", "dropped"].contains(state) {
                     reasonButton(.reopen, ref: ref, title: title)
                 }
+                if state == "fixed" {
+                    KitButton("Confirm", symbol: "checkmark.seal.fill", kind: .ghost, size: .small,
+                              tooltip: "It is done: keep the agent's proof") {
+                        _ = perform(.confirm(refs: [ref]))
+                    }
+                    .accessibilityLabel("Confirm: it becomes done with the agent's proof")
+                    .disabled(pending)
+                    reasonButton(.reject, ref: ref, title: title)
+                }
                 if state != "dropped" && state != "done" {
                     if !choices.isEmpty {
                         let handoffAction = accept ? "Accept and add to handoff" : "Add to handoff"
@@ -728,7 +756,7 @@ private struct WorkUnpairButton: View {
 /// store, so a refused write, a dismissed popover and a redrawn row all keep it.
 struct WorkReasonButton: View {
     enum Kind: String {
-        case finish = "Finish", reopen = "Reopen", drop = "Drop"
+        case finish = "Finish", reopen = "Reopen", drop = "Drop", reject = "Reject…"
 
         var label: (symbol: String, accessibility: String, prompt: String) {
             switch self {
@@ -738,17 +766,21 @@ struct WorkReasonButton: View {
                                   "What still needs work? The previous worker receives your reason if available.")
             case .drop: return ("xmark.circle", "Drop, with the reason",
                                 "Why will this work be dropped? This drops the task in every handoff that contains it.")
+            case .reject: return ("hand.thumbsdown", "Reject, with what is still wrong",
+                                  "What is not done yet? The agent that fixed it receives your reason, and the item opens again.")
             }
         }
 
         /// This kind's part of a draft key and of an identifier.
-        var purpose: String { rawValue.lowercased() }
+        var purpose: String { self == .reject ? "reject" : rawValue.lowercased() }
 
         func action(ref: String, text: String) -> WorkScreenAction {
             switch self {
             case .finish: return .finish(ref: ref, proof: text)
             case .reopen: return .reopen(ref: ref, why: text)
             case .drop: return .drop(ref: ref, why: text)
+            // The owner's "no" to a fixed item is a reopen; its reason goes to the agent.
+            case .reject: return .reopen(ref: ref, why: text)
             }
         }
     }
@@ -906,4 +938,39 @@ private struct WorkOutlineDropDelegate: DropDelegate {
         }
         return true
     }
+}
+
+/// Gives the Work screen the undo manager of the window it shows in: the one Edit > Undo (`undo:`) reaches.
+private struct WorkWindowUndo: NSViewRepresentable {
+    let model: WorkScreenModel
+
+    func makeNSView(context: Context) -> Reader {
+        let view = Reader()
+        view.model = model
+        return view
+    }
+
+    func updateNSView(_ view: Reader, context: Context) { view.model = model }
+
+    final class Reader: NSView {
+        weak var model: WorkScreenModel? {
+            didSet { handOver() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            handOver()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func handOver() {
+            if let manager = window?.undoManager { model?.undoManager = manager }
+        }
+    }
+}
+
+public extension View {
+    /// A move in this Work screen goes on the Edit > Undo list of the window that shows it.
+    func workUndo(_ model: WorkScreenModel) -> some View { background(WorkWindowUndo(model: model)) }
 }

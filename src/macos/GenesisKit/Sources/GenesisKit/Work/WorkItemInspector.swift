@@ -230,10 +230,17 @@ public struct WorkItemInspector: View {
                 if ["open", "active", "reopened"].contains(state) {
                     reason(.finish, ref: ref, title: detail.item.title, pending: pending)
                 }
+                if state == "fixed" {
+                    action("Confirm", symbol: "checkmark.seal.fill", id: "confirm", pending: pending) {
+                        await model.write(.confirm(refs: [ref]))
+                    }
+                    .instantTooltip("It is done: keep the agent's proof")
+                    reason(.reject, ref: ref, title: detail.item.title, pending: pending)
+                }
                 if ["done", "dropped"].contains(state) {
                     reason(.reopen, ref: ref, title: detail.item.title, pending: pending)
                 }
-                if ["spotted", "open", "active", "reopened"].contains(state) {
+                if ["spotted", "open", "active", "fixed", "reopened"].contains(state) {
                     if detail.item.type != "handoff", model.snapshot?.project == detail.item.project, !handoffs.isEmpty {
                         MenuButton(items: {
                             handoffs.map { handoff in
@@ -371,7 +378,7 @@ public struct WorkItemInspector: View {
         drafts.submit(key) { title in await model.write(.addChild(parent: key.ref, title: title, type: type)) }
     }
 
-    /// "Move to": a chooser of the open items, built when it opens. It never offers the item or an item below it.
+    /// "Move to": a chooser of the open items of every project. It never offers the item or an item below it.
     private func moveButton(_ detail: WorkItemDetail, ref: String, pending: Bool) -> some View {
         Button { choosingParent = true } label: { Label("Move to…", systemImage: "arrow.turn.down.right") }
             .buttonStyle(.genHoverPlain())
@@ -379,7 +386,9 @@ public struct WorkItemInspector: View {
             .instantTooltip("Put this item below another item")
             .accessibilityIdentifier("work.detail.action.move")
             .popover(isPresented: $choosingParent, arrowEdge: .bottom) {
-                WorkMovePicker(targets: model.moveTargets(for: ref), current: detail.ancestors.last?.ref) { target in
+                WorkMovePicker(targets: model.moveTargets(for: ref), project: detail.item.project ?? model.project,
+                               current: detail.ancestors.last?.ref,
+                               search: { try await model.searchMoveTargets(for: ref, query: $0) }) { target in
                     choosingParent = false
                     Task { await model.write(.move(ref: ref, parent: .under(target))) }
                 } cancel: {
@@ -510,21 +519,41 @@ public struct WorkItemInspector: View {
     }
 }
 
-/// The chooser of "Move to": a search over the open items. Up and Down move the highlight, Return picks it, Esc closes.
+/// The chooser of "Move to": the open items read on screen at once, and the open items of every project through the
+/// service once the typing pauses. Up and Down move the highlight, Return picks it, Esc closes.
 private struct WorkMovePicker: View {
     let targets: [WorkMoveTarget]
+    /// The item's own project: its rows come first, and a row of another project names its project.
+    let project: String?
     let current: String?
+    let search: @MainActor (String) async throws -> [WorkMoveTarget]
     let pick: (String) -> Void
     let cancel: () -> Void
     @State private var query = ""
     @State private var highlighted: String?
+    @State private var found: Found?
+    @State private var searching = false
+    @State private var searchFailure: String?
+    @State private var attempt = 0
     @FocusState private var focused: Bool
+
+    /// What the service found for one query.
+    private struct Found {
+        let query: String
+        let rows: [WorkMoveTarget]
+    }
+
+    private var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var shown: [WorkMoveTarget] {
         let filter = WorkFilter(text: query, states: [])
-        return targets.filter {
-            filter.matches(.init(ref: $0.ref, title: $0.title, type: $0.type, state: $0.state, text: $0.path))
+        let matches = { (target: WorkMoveTarget) in
+            filter.matches(.init(ref: target.ref, title: target.title, type: target.type, state: target.state,
+                                 text: target.path))
         }
+        // Rows found for an older query stay while they still match, until the answer for the new one replaces them.
+        let remote = found.map { $0.query == text ? $0.rows : $0.rows.filter(matches) } ?? []
+        return WorkMoveTarget.merged(targets.filter(matches), remote, project: project)
     }
 
     var body: some View {
@@ -544,8 +573,7 @@ private struct WorkMovePicker: View {
                 .accessibilityLabel("Find an item to move below")
                 .accessibilityIdentifier("work.move.find")
             if rows.isEmpty {
-                Text(targets.isEmpty ? "No other open item is read yet." : "No item matches.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(emptyText).font(.system(size: 12)).foregroundStyle(.secondary)
             } else {
                 ScrollViewReader { proxy in
                     FittedScroll(maxHeight: 320) {
@@ -558,6 +586,7 @@ private struct WorkMovePicker: View {
                     }
                 }
             }
+            searchState
             Text("The item and the items below it are not in the list.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
@@ -565,19 +594,67 @@ private struct WorkMovePicker: View {
         .frame(width: 340)
         .onAppear { focused = true }
         .onChange(of: query) { highlighted = nil }
+        .task(id: "\(attempt):\(text)") { await runSearch() }
         .accessibilityIdentifier("work.move.picker")
+    }
+
+    private var emptyText: String {
+        if text.isEmpty { return "No other open item is read yet." }
+        return searching || searchFailure != nil ? "No item read so far matches." : "No open item matches in any project."
+    }
+
+    /// The search of every project: its progress, its failure with Retry, or the hint to type.
+    @ViewBuilder private var searchState: some View {
+        if searching {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Searching every project…")
+            }
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+        } else if let searchFailure {
+            FailureInline(.unexpected(searchFailure, outcome: "Could not search every project",
+                                      action: "Search every project", area: "work"),
+                          form: .compact, identifier: "work.move.search-failure") { attempt += 1 }
+        } else if text.isEmpty {
+            Text("Type to search every project.").font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Searches every project once the typing pauses for a quarter second; a new keystroke cancels the older search.
+    private func runSearch() async {
+        let text = self.text
+        searchFailure = nil
+        guard !text.isEmpty else {
+            found = nil
+            searching = false
+            return
+        }
+        searching = true
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            let rows = try await search(text)
+            guard !Task.isCancelled else { return }
+            found = Found(query: text, rows: rows)
+        } catch {
+            guard !Task.isCancelled else { return }
+            searchFailure = error.localizedDescription
+        }
+        searching = false
     }
 
     private func row(_ target: WorkMoveTarget) -> some View {
         let isCurrent = target.ref == current
         let type = WorkWords.type(target.type)
         let path = target.path.joined(separator: " › ")
+        let elsewhere = target.project.flatMap { $0 == project ? nil : $0 }
         return HStack(spacing: 8) {
             Image(systemName: WorkStateLook.symbol(target.state)).foregroundStyle(WorkStateLook.color(target.state))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: target.title).lineLimit(1)
-                Text(verbatim: path.isEmpty ? type : "\(type) · in \(path)")
+                Text(verbatim: [type, elsewhere, path.isEmpty ? nil : "in \(path)"].compactMap { $0 }
+                    .joined(separator: " · "))
                     .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 0)
@@ -592,7 +669,8 @@ private struct WorkMovePicker: View {
         .contentShape(Rectangle())
         .rowButton(cornerRadius: 5) { choose(target.ref) }
         .accessibilityLabel(target.title)
-        .accessibilityValue(isCurrent ? "Parent now" : type)
+        .accessibilityValue([isCurrent ? "Parent now" : type, elsewhere.map { "project \($0)" }].compactMap { $0 }
+            .joined(separator: ", "))
         .accessibilityIdentifier("work.move.target.\(target.ref)")
         .id(target.ref)
     }
