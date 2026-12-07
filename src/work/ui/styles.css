@@ -1,10 +1,20 @@
 @import 'tailwindcss';
 @import '@ui/theme/styles.css';
+@import '@ui/arc/tokens.css';
 @import '@ui/vitrinka/tokens.css';
 @import '@ui/vitrinka/app-rules.css';
 @source "../../utils/ui";
 
 @custom-variant dark (&:is(.dark *));
+
+/* Arc controls draw no focus mark of their own: Arc's foundation gives one rule for all of them. It sits in the base
+   layer, so a component that sets its own ring with utilities keeps it. */
+@layer base {
+    :focus-visible {
+        outline: var(--arc-focus-outline-width) solid var(--arc-focus-outline);
+        outline-offset: var(--arc-focus-outline-offset);
+    }
+}
 
 /* The work dashboard's own look: quiet and dense. Hairlines between rows, one accent, a 4% wash for hover, mono
    only for refs, counts and dates. Every colour comes from a theme token, so the three themes repaint all of it. */
