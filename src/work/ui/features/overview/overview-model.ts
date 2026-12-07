@@ -3,7 +3,7 @@
  * the list of every item, narrowed to the fields the overview asks for.
  */
 import type { Tone } from "@app/work/ui/lib/vocab";
-import type { ListResult, TreeResult, WorkResults } from "@genesiscz/utils/work/handlers";
+import type { ListResult, WorkResults } from "@genesiscz/utils/work/handlers";
 import type { TriageGroup } from "@genesiscz/utils/work/read";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 
@@ -132,6 +132,7 @@ export function epicLines(outline: OutlineResult): EpicLine[] {
 export interface PairingIssue {
     ref: string;
     title: string;
+    project: string;
     /** The tracker's name for itself when the config gives one, else the connector id. */
     connector: string;
     remoteKey: string;
@@ -139,44 +140,53 @@ export interface PairingIssue {
     note?: string;
 }
 
-interface PairedRow {
-    ref: string;
-    title: string;
-    pairings?: { connector: string; displayName?: string; remoteKey: string; state: string; note?: string }[];
-}
+/** The pairing states that need the owner: a failed push loses work outside, a drift waits for a choice. */
+export const PAIRING_ISSUE_STATES = ["failed", "drift"] as const;
 
 /**
- * The failed and drifted pairings that `tree` (open epics, handoffs and their members) and `triage` carry. A
- * pairing of an item that is in neither is not here: no read method lists pairings by state.
+ * The failed and drifted pairings in the rows of `list { pairing: PAIRING_ISSUE_STATES }`: each row carries its
+ * pairings in those states, also for an item that is in no tree and no triage group.
  */
-export function pairingIssues(tree: TreeResult | undefined, triage: readonly TriageRow[] | undefined): PairingIssue[] {
-    const rows: PairedRow[] = [
-        ...(tree?.containers ?? []).flatMap((container) => [container, ...container.members]),
-        ...(triage ?? []),
-    ];
+export function pairingIssues(rows: ListResult | undefined): PairingIssue[] {
     const seen = new Set<string>();
     const issues: PairingIssue[] = [];
 
-    for (const row of rows) {
-        for (const pairing of row.pairings ?? []) {
-            if (pairing.state !== "failed" && pairing.state !== "drift") {
+    for (const raw of rows ?? []) {
+        const row: Record<string, unknown> = { ...raw };
+        const ref = text(row, "ref");
+        const title = text(row, "title");
+        const project = text(row, "project");
+
+        if (ref === undefined || title === undefined || project === undefined || !Array.isArray(row.pairings)) {
+            continue;
+        }
+
+        for (const entry of row.pairings) {
+            const pairing: Record<string, unknown> = typeof entry === "object" && entry !== null ? { ...entry } : {};
+            const state = text(pairing, "state");
+            const connector = text(pairing, "connector");
+            const remoteKey = text(pairing, "remoteKey");
+
+            if ((state !== "failed" && state !== "drift") || connector === undefined || remoteKey === undefined) {
                 continue;
             }
 
-            const key = `${row.ref}\u0000${pairing.connector}\u0000${pairing.remoteKey}`;
+            const key = `${ref}\u0000${connector}\u0000${remoteKey}`;
 
             if (seen.has(key)) {
                 continue;
             }
 
             seen.add(key);
+            const note = text(pairing, "note");
             issues.push({
-                ref: row.ref,
-                title: row.title,
-                connector: pairing.displayName ?? pairing.connector,
-                remoteKey: pairing.remoteKey,
-                state: pairing.state,
-                ...(pairing.note !== undefined ? { note: pairing.note } : {}),
+                ref,
+                title,
+                project,
+                connector: text(pairing, "displayName") ?? connector,
+                remoteKey,
+                state,
+                ...(note !== undefined ? { note } : {}),
             });
         }
     }
@@ -232,39 +242,21 @@ export function itemLines(rows: ListResult): ItemLine[] {
     return lines;
 }
 
-export interface ProjectActivity {
-    /** Every active item, the last changed first. */
-    active: ItemLine[];
-    /** The last changed items in any state, newest first, at most `RECENT_KEPT`. */
-    recent: ItemLine[];
-    /** ISO time of the newest change. */
-    lastChange?: string;
-}
-
+/** How many of a project's last changes the overview asks for. */
 export const RECENT_KEPT = 8;
 
 function newestFirst(a: ItemLine, b: ItemLine): number {
     return b.updated.localeCompare(a.updated);
 }
 
-export function activityByProject(lines: readonly ItemLine[]): Map<string, ProjectActivity> {
-    const byProject = new Map<string, ItemLine[]>();
+/** The active items of each project, the last changed first. */
+export function activeByProject(lines: readonly ItemLine[]): Map<string, ItemLine[]> {
+    const out = new Map<string, ItemLine[]>();
 
-    for (const line of lines) {
-        const list = byProject.get(line.project) ?? [];
+    for (const line of lines.filter((entry) => entry.state === "active").sort(newestFirst)) {
+        const list = out.get(line.project) ?? [];
         list.push(line);
-        byProject.set(line.project, list);
-    }
-
-    const out = new Map<string, ProjectActivity>();
-
-    for (const [project, list] of byProject) {
-        const sorted = [...list].sort(newestFirst);
-        out.set(project, {
-            active: sorted.filter((line) => line.state === "active"),
-            recent: sorted.slice(0, RECENT_KEPT),
-            ...(sorted[0] !== undefined ? { lastChange: sorted[0].updated } : {}),
-        });
+        out.set(line.project, list);
     }
 
     return out;

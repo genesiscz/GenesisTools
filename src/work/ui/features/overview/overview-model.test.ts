@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { TreeResult } from "@genesiscz/utils/work/handlers";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     acceptableRefs,
-    activityByProject,
+    activeByProject,
     confirmableRefs,
     epicLines,
     itemLines,
@@ -95,57 +94,56 @@ describe("epicLines", () => {
 
 describe("pairingIssues", () => {
     test("lists failed before drift, once per item and pairing, and skips the ones in sync", () => {
-        const member = {
-            ref: "w_m",
-            state: "open" as const,
-            type: "task" as const,
-            title: "Member",
-            project: "demo",
-            pairings: [
-                { connector: "tracker", enabled: true, remoteKey: "41", state: "drift" as const, note: "changed here" },
-            ],
-        };
-        const tree: TreeResult = {
-            project: "demo",
-            spotted: 0,
-            containers: [
-                {
-                    ref: "w_e",
-                    type: "epic",
-                    state: "open",
-                    title: "Epic",
-                    open: 1,
-                    total: 1,
-                    members: [member],
-                    pairings: [{ connector: "tracker", enabled: true, remoteKey: "40", state: "in-sync" }],
-                },
-            ],
-        };
-        const triage = [
-            triageRow("w_s", "spotted", {
+        const drift = { connector: "tracker", enabled: true, remoteKey: "41", state: "drift", note: "changed here" };
+        const rows = [
+            { ref: "w_m", state: "open", type: "task", title: "Member", project: "demo", pairings: [drift] },
+            {
+                ref: "w_e",
+                state: "open",
+                type: "epic",
+                title: "Epic",
+                project: "demo",
+                pairings: [{ connector: "tracker", enabled: true, remoteKey: "40", state: "in-sync" }],
+            },
+            {
+                ref: "w_s",
+                state: "spotted",
+                type: "bug",
+                title: "Title w_s",
+                project: "other",
                 pairings: [
                     { connector: "tracker", displayName: "Tracker", enabled: true, remoteKey: "42", state: "failed" },
                 ],
-            }),
-            triageRow("w_m", "spotted", { title: "Member", pairings: member.pairings }),
+            },
+            { ref: "w_m", state: "open", type: "task", title: "Member", project: "demo", pairings: [drift] },
+            { ref: "w_plain", state: "open", type: "task", title: "No pairings", project: "demo" },
         ];
 
-        expect(pairingIssues(tree, triage)).toEqual([
-            { ref: "w_s", title: "Title w_s", connector: "Tracker", remoteKey: "42", state: "failed" },
+        expect(pairingIssues(rows)).toEqual([
+            {
+                ref: "w_s",
+                title: "Title w_s",
+                project: "other",
+                connector: "Tracker",
+                remoteKey: "42",
+                state: "failed",
+            },
             {
                 ref: "w_m",
                 title: "Member",
+                project: "demo",
                 connector: "tracker",
                 remoteKey: "41",
                 state: "drift",
                 note: "changed here",
             },
         ]);
+        expect(pairingIssues(undefined)).toEqual([]);
     });
 });
 
 describe("activity", () => {
-    test("groups the rows by project, newest first, and skips a row without the asked columns", () => {
+    test("keeps the active rows of each project, newest first, and skips a row without the asked columns", () => {
         const lines = itemLines([
             { ref: "w_1", project: "a", state: "done", type: "task", title: "One", updated: "2026-12-01T10:00:00Z" },
             {
@@ -157,15 +155,17 @@ describe("activity", () => {
                 worker: "claude 1234abcd",
                 updated: "2026-12-02T10:00:00Z",
             },
+            { ref: "w_5", project: "a", state: "active", type: "task", title: "Five", updated: "2026-12-03T10:00:00Z" },
             { ref: "w_3", project: "b", state: "open", type: "bug", title: "Three", updated: "2026-11-30T10:00:00Z" },
             { ref: "w_4", project: "b", state: "open", type: "bug" },
         ]);
-        const activity = activityByProject(lines);
+        const active = activeByProject(lines);
 
-        expect(lines.map((line) => line.ref)).toEqual(["w_1", "w_2", "w_3"]);
-        expect(activity.get("a")?.recent.map((line) => line.ref)).toEqual(["w_2", "w_1"]);
-        expect(activity.get("a")?.active.map((line) => [line.ref, line.worker])).toEqual([["w_2", "claude 1234abcd"]]);
-        expect(activity.get("a")?.lastChange).toBe("2026-12-02T10:00:00Z");
-        expect(activity.get("b")?.active).toEqual([]);
+        expect(lines.map((line) => line.ref)).toEqual(["w_1", "w_2", "w_5", "w_3"]);
+        expect(active.get("a")?.map((line) => [line.ref, line.worker])).toEqual([
+            ["w_5", undefined],
+            ["w_2", "claude 1234abcd"],
+        ]);
+        expect(active.get("b")).toBeUndefined();
     });
 });
