@@ -5,7 +5,7 @@ import type { NextAction } from "@genesiscz/utils/output/reply";
 import type { Change } from "./model/change";
 import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item";
 import { asItemId, stampOf } from "./model/item";
-import type { ItemState, ItemType, Severity } from "./model/vocab";
+import type { ItemState, ItemType, Severity, TriageGroup } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
@@ -247,7 +247,7 @@ function latestClaim(view: StoreView, item: Item, activeOnly: boolean): WorkerSt
     return claims[0]?.by ?? null;
 }
 
-export type TriageGroup = "spotted" | "reopened-no-worker" | "active-worker-gone" | "spotted-in-finished";
+export type { TriageGroup } from "./model/vocab";
 
 export interface TriageRow {
     ref: string;
@@ -271,6 +271,13 @@ export type Liveness = (sessionId: string, harness: string) => Promise<boolean |
 function triageNext(item: Item, group: TriageGroup): NextAction[] {
     const ref = item.id;
 
+    if (group === "awaits-owner") {
+        return [
+            { do: "confirm it", call: { method: "confirm", params: { refs: [ref] } } },
+            { do: "reject it with the reason", call: { method: "reopen", params: { ref, why: "<text>" } } },
+        ];
+    }
+
     if (group === "reopened-no-worker" || group === "active-worker-gone") {
         return [
             { do: "hand it to another agent", call: { method: "handoff", params: { title: item.title, from: [ref] } } },
@@ -287,7 +294,10 @@ function triageNext(item: Item, group: TriageGroup): NextAction[] {
     ];
 }
 
-/** The dangling check: what nobody owns, in four groups, each row with its context and its next actions. */
+/**
+ * The dangling check: what nobody owns, and what waits for the owner's confirm, in five groups, each row with its
+ * context and its next actions.
+ */
 export async function triage(db: Database, project: string | undefined, alive: Liveness): Promise<TriageRow[]> {
     const view = sqlView(db);
     const rows: TriageRow[] = [];
@@ -305,7 +315,7 @@ export async function triage(db: Database, project: string | undefined, alive: L
     };
     const candidates = selectItems(db, {
         ...(project !== undefined ? { project } : {}),
-        states: ["spotted", "reopened", "active"],
+        states: ["spotted", "reopened", "active", "fixed"],
         limit: 2000,
     });
 
@@ -321,6 +331,9 @@ export async function triage(db: Database, project: string | undefined, alive: L
 
         if (item.state === "spotted") {
             group = spottedIn !== null && !isOpenState(spottedIn.state) ? "spotted-in-finished" : "spotted";
+        } else if (item.state === "fixed") {
+            group = "awaits-owner";
+            worker = workerOf(db, item.id);
         } else {
             const workerFor = (row: Item) =>
                 row.state === "active" ? latestClaim(view, row, true) : workerOf(db, row.id);

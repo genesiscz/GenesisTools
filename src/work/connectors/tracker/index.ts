@@ -50,6 +50,8 @@ const STATUS_OF: Record<ItemState, string> = {
     spotted: "backlog",
     open: "todo",
     active: "in_progress",
+    // An item that waits for the owner's confirm is in review outside; a pull of in_review matches it again.
+    fixed: "in_review",
     done: "done",
     dropped: "cancelled",
     reopened: "todo",

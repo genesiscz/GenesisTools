@@ -155,6 +155,7 @@ export interface WorkResults {
     claim: WriteData;
     release: WriteData;
     finish: WriteData;
+    confirm: WriteData;
     drop: WriteData;
     comment: WriteData;
     log: WriteData;
@@ -706,6 +707,10 @@ export const workHandlers: WorkHandlers = {
 
     async finish(p, session) {
         return run(session, strip({ verb: "finish" as const, ref: p.ref, proof: p.proof, commits: p.commits }));
+    },
+
+    async confirm(p, session) {
+        return run(session, { verb: "confirm", refs: p.refs });
     },
 
     async drop(p, session) {

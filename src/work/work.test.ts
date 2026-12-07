@@ -267,6 +267,33 @@ describe("doors", () => {
         >;
         expect(await work.list({ limit: 1 })).toMatchObject({ ok: true, verb: "list" });
     });
+
+    test("confirm and the list filters of the owner's wait answer through the method table (P18)", async () => {
+        const spotted = await write(ctx(), { verb: "spot", title: "an idea", type: "idea", fields: {} });
+        const id = spotted.ok ? spotted.data.items[0].id : "";
+        await write(ctx(), { verb: "finish", ref: id, proof: "done here" });
+        const session = (who: Actor): WorkSession => ({
+            ctx: { ...ctx(), actor: who },
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("a list and a confirm need no context report");
+            },
+        });
+
+        for (const params of [{ state: ["fixed"] }, { tag: "awaits-owner" }]) {
+            expect(await callWork("list", params, session(actor))).toMatchObject({
+                ok: true,
+                data: [{ ref: id, state: "fixed" }],
+            });
+        }
+
+        expect(await callWork("confirm", { refs: [id] }, session({ ...actor, kind: "owner" }))).toMatchObject({
+            ok: true,
+            data: { items: [{ id, state: "done" }] },
+        });
+        expect(await callWork("list", { tag: "awaits-owner" }, session(actor))).toMatchObject({ ok: true, data: [] });
+    });
 });
 
 describe("the tree through the doors (Tools Work Web P3)", () => {

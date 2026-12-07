@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
-import { ITEM_STATES, ITEM_TYPES, SEVERITIES } from "./model/vocab";
+import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
 
 const state = z.enum(ITEM_STATES);
@@ -113,7 +113,7 @@ export const nextActionSchema = z.object({
 export const triageRowSchema = z.object({
     ref: z.string(),
     pairings,
-    group: z.enum(["spotted", "reopened-no-worker", "active-worker-gone", "spotted-in-finished"]),
+    group: z.enum(TRIAGE_GROUPS),
     type,
     state,
     title: z.string(),

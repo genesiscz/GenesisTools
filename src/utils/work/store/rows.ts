@@ -217,12 +217,17 @@ export function selectChanges(db: Database, item: string, limit = 500): Change[]
         .reverse();
 }
 
-/** The newest "moved to done" change of one item that a real actor made (not the legacy import), in one indexed read. */
+/**
+ * The newest finish of one item that a real actor made (not the legacy import), in one indexed read: a move to done,
+ * or a move to fixed (waits for the owner). The owner's confirm of a fixed item is no finish: the agent stays the one.
+ */
 export function selectLatestFinish(db: Database, item: string): Change | null {
     const row = db
         .query<ChangeRow, [string]>(
             `SELECT ${CHANGE_COLUMNS} FROM changes WHERE item = ? AND kind = 'moved'
-             AND json_extract(payload, '$.to') = 'done' AND json_extract(actor, '$.kind') <> 'legacy'
+             AND (json_extract(payload, '$.to') = 'fixed'
+                  OR (json_extract(payload, '$.to') = 'done' AND COALESCE(json_extract(payload, '$.from'), '') <> 'fixed'))
+             AND json_extract(actor, '$.kind') <> 'legacy'
              ORDER BY seq DESC LIMIT 1`
         )
         .get(item);
