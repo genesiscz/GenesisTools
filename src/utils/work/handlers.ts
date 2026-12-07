@@ -60,6 +60,7 @@ import type { WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
 import { selectItems } from "./store/view";
+import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
 
 export interface CallOptions {
     request?: string;
@@ -138,6 +139,8 @@ export interface WorkResults {
     projects: string[];
     show: ShowResult;
     tree: TreeResult;
+    outline: OutlineResult;
+    facets: Facets;
     triage: (TriageRow & RowPairings)[];
     context: ContextResult;
     config: ConfigResult;
@@ -145,6 +148,7 @@ export interface WorkResults {
     spot: WriteData;
     add: WriteData;
     edit: WriteData;
+    move: WriteData;
     link: WriteData;
     unlink: WriteData;
     accept: WriteData;
@@ -193,6 +197,49 @@ function fieldsOf(p: {
 
 function strip<T extends Record<string, unknown>>(value: T): T {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
+}
+
+/** The columns of `list --fields` that a plain row does not carry; each kind is read only when a caller asks for it. */
+const FAMILY_COLUMNS = ["parent", "children"];
+const ITEM_COLUMNS = ["rank", "due", "tags", "updated"];
+
+function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly string[]): Record<string, unknown>[] {
+    const refs = rows.map((row) => row.ref);
+    const family = fields.some((field) => FAMILY_COLUMNS.includes(field)) ? familyOf(db, refs) : null;
+    const items =
+        refs.length > 0 && fields.some((field) => ITEM_COLUMNS.includes(field))
+            ? new Map(selectItems(db, { ids: refs, limit: 5000 }).map((item) => [item.id as string, item]))
+            : null;
+    return rows.map((row) => {
+        const item = items?.get(row.ref);
+        const all: Record<string, unknown> = {
+            ...row,
+            ...family?.get(row.ref),
+            ...(item !== undefined
+                ? { rank: item.rank, due: item.fields.due, tags: item.tags, updated: item.updatedTs }
+                : {}),
+        };
+        return Object.fromEntries(fields.map((field) => [field, all[field]]));
+    });
+}
+
+function isDay(value: string): boolean {
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+}
+
+/** A planning date must be a real day. The check is here and not in the schema, so the reply names the flag. */
+function planRefusal(verb: string, p: { start?: string | null; due?: string | null }): Reply<never> | null {
+    for (const key of ["start", "due"] as const) {
+        const value = p[key];
+
+        if (typeof value === "string" && !isDay(value)) {
+            return failReply(verb, [
+                errorDiagnostic("INVALID_DATE", `--${key} takes a day as YYYY-MM-DD, not "${value}".`, key),
+            ]);
+        }
+    }
+
+    return null;
 }
 
 /** The session's context with this call's owner words and override. */
@@ -357,6 +404,9 @@ export const workHandlers: WorkHandlers = {
                 workerSession,
                 limit: p.limit,
                 after: p.after,
+                deep: p.deep,
+                top: p.top,
+                q: p.q,
             })
         );
 
@@ -365,9 +415,7 @@ export const workHandlers: WorkHandlers = {
         }
 
         const fields = p.fields;
-        const rows: ListResult = fields
-            ? result.rows.map((row) => Object.fromEntries(fields.map((f) => [f, Reflect.get(row, f)])))
-            : result.rows;
+        const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
         return okReply("list", rows);
     },
 
@@ -446,6 +494,39 @@ export const workHandlers: WorkHandlers = {
             containers: out.map((row) => withPairings({ ...row, members: row.members.map(withPairings) })),
             spotted,
         });
+    },
+
+    async outline(p, session) {
+        const workerSession = p.worker === "me" ? (session.ctx.actor.sessionId ?? "-") : p.worker;
+        const result = outline(
+            session.ctx.db,
+            strip({
+                project: p.root === undefined ? (p.project ?? session.ctx.project) : p.project,
+                root: p.root,
+                depth: p.depth,
+                states: p.state,
+                types: p.type,
+                severities: p.severity,
+                tag: p.tag,
+                workerSession,
+                q: p.q,
+                closed: p.closed,
+                limit: p.limit,
+            })
+        );
+        return "missing" in result
+            ? failReply("outline", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)])
+            : okReply("outline", result);
+    },
+
+    async facets(p, session) {
+        const result = facets(
+            session.ctx.db,
+            strip({ project: p.root === undefined ? (p.project ?? session.ctx.project) : undefined, root: p.root })
+        );
+        return "missing" in result
+            ? failReply("facets", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)])
+            : okReply("facets", result);
     },
 
     async triage(p, session) {
@@ -543,6 +624,13 @@ export const workHandlers: WorkHandlers = {
     },
 
     async add(p, session) {
+        const refused = planRefusal("add", p);
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const plan = strip({ start: p.start, due: p.due, estimate: p.estimate });
         return run(
             session,
             strip({
@@ -554,11 +642,18 @@ export const workHandlers: WorkHandlers = {
                 for: p.for,
                 body: p.body,
                 acceptance: p.acceptance,
+                fields: Object.keys(plan).length > 0 ? plan : undefined,
             })
         );
     },
 
     async edit(p, session) {
+        const refused = planRefusal("edit", p);
+
+        if (refused !== null) {
+            return refused;
+        }
+
         return run(
             session,
             strip({
@@ -570,8 +665,15 @@ export const workHandlers: WorkHandlers = {
                 for: p.for,
                 title: p.title,
                 during: p.during,
-                fields: fieldsOf(p),
+                fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
             })
+        );
+    },
+
+    async move(p, session) {
+        return run(
+            session,
+            strip({ verb: "move" as const, ref: p.ref, parent: p.parent, before: p.before, after: p.after })
         );
     },
 

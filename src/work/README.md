@@ -35,9 +35,15 @@ tools work doctor --parity      # a pure read: 0 differences expected
 tools work spot "<title>" --type <type> [--where <path:line>] [--why "<text>"] [--user-sees "<text>"]
      [--severity <level>] [--cost "<text>"] [--existed-before] [--production] [--during <ref>]
 tools work add "<title>" --type <type> [--parent <ref>] [--under <handoff>] [--for <who>]
-tools work edit <ref> [--type] [--severity] [--parent] [--for] [--title] [--where] [--why] [--user-sees] [--during]
+     [--start <day>] [--due <day>] [--estimate <hours>]
+tools work edit <ref> [--type] [--severity] [--parent | --no-parent] [--for] [--title] [--where] [--why]
+     [--user-sees] [--during] [--start | --no-start] [--due | --no-due] [--estimate | --no-estimate]
+tools work move <ref> [--parent <ref> | --no-parent] [--before <ref>] [--after <ref>]
+tools work outline [--project <p>] [--root <ref>] [--depth <n>] [--q "<text>"] [--closed] [--state] [--type] [--tag]
+tools work facets [--project <p>] [--root <ref>]
 tools work link|unlink <ref> <related|duplicate-of|recheck-of|follow-up-of|blocks> <ref>
-tools work list [--project <p>] [--under <ref>] [--spotted-in <handoff>] [--state <s,…>] [--type <t,…>]
+tools work list [--project <p>] [--under <ref> [--deep]] [--top] [--q "<text>"] [--spotted-in <handoff>]
+     [--state <s,…>] [--type <t,…>]
      [--tag <t>] [--severity <l,…>] [--worker <me|session>] [--fields …] [--json]
 tools work show <ref> [--section body|log|refs|context]      tools work dump <ref> --out <file>
 tools work triage [--project <p>]
@@ -59,12 +65,24 @@ refuses, see below). The MCP tools and the node REPL take the same options besid
 `--json` (the whole reply object), `--json-compact`, `--toon`, `--md` or `--format <f>`. Warnings and next actions go
 to stderr.
 
+## The tree and the manual order
+
+An item hangs under its `parent`, on any number of levels, or in a slot of a handoff. `outline` gives the whole tree
+of a project or of one item (`--root`) in order: each row has its depth, the row above it and the count of open and
+all items below it. A filter keeps the path to each match and marks it `(path)`. `list --under <ref> --deep` gives
+every level as a flat list, `list --top` only the tops, and `show` prints the path above an item and its children.
+
+`move` puts an item under another parent (`--no-parent` takes it out) and gives it a place in the manual order
+(`--before <ref>`, `--after <ref>`). The order is one for the whole store, so the tree and a board column agree. A
+move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
+`YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one.
+
 ## Batch
 
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run

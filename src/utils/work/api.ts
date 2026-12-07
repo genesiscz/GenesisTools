@@ -7,13 +7,27 @@ import { z } from "zod";
 import { SYNCED_FACTS } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
-import { configResultSchema, configSetResultSchema, listRowSchema, treeResultSchema, triageRowSchema } from "./wire";
+import {
+    configResultSchema,
+    configSetResultSchema,
+    facetsSchema,
+    listRowSchema,
+    outlineResultSchema,
+    treeResultSchema,
+    triageRowSchema,
+} from "./wire";
 
 const ref = z.string().min(1).describe("an id (w_…, h_…) or <handoff>:<slot>");
 const refs = z.array(z.string().min(1)).min(1).describe("ids or <handoff>:<slot>, comma-separated on the CLI");
 const type = z.enum(ITEM_TYPES);
 const severity = z.enum(SEVERITIES);
 const reply = "Reply<T>: { v, verb, ok, data, diagnostics, next, receipt?, dryRun? }";
+
+const planParams = {
+    start: z.string().optional().describe("the day the work starts, YYYY-MM-DD"),
+    due: z.string().optional().describe("the day it is due, YYYY-MM-DD"),
+    estimate: z.number().nonnegative().optional().describe("hours"),
+};
 
 const fieldParams = {
     where: z.string().optional().describe("where you saw it, path:line"),
@@ -28,6 +42,9 @@ export const workMethods = {
         params: z.object({
             project: z.string().optional().describe("the main checkout folder name"),
             under: z.string().optional().describe("members of a handoff, or children of an item"),
+            deep: z.boolean().optional().describe("with under: every level below it"),
+            top: z.boolean().optional().describe("only the tops of the tree: no parent, in no handoff"),
+            q: z.string().optional().describe("words of the title or the body, or a part of a ref"),
             spottedIn: z.string().optional().describe("items spotted during this handoff or one of its tasks"),
             state: z.array(z.enum(ITEM_STATES)).optional(),
             type: z.array(type).optional(),
@@ -37,7 +54,9 @@ export const workMethods = {
             fields: z
                 .array(z.string())
                 .optional()
-                .describe("columns: ref,state,type,severity,worker,title,project,slot"),
+                .describe(
+                    "columns: ref,state,type,severity,worker,title,project,slot,parent,children,rank,due,tags,updated"
+                ),
             limit: z.number().int().positive().max(5000).optional(),
             after: z
                 .string()
@@ -62,7 +81,7 @@ export const workMethods = {
         name: "show",
         params: z.object({ ref, section: z.enum(["all", "body", "log", "refs", "context"]).optional() }),
         result: z.unknown(),
-        resultName: `${reply}, data: { item, refs: { out, in }, pointers, log, members? }`,
+        resultName: `${reply}, data: { item, refs: { out, in }, pointers, log, members?, ancestors, children, rollup? }`,
         effect: "read",
         doc: "One item with its references, pointers and work log.",
     }),
@@ -76,6 +95,37 @@ export const workMethods = {
         resultName: `${reply}, data: { project, containers: { ref, type, state, title, open, total, pairings?, members }[], spotted: number }`,
         effect: "read",
         doc: "The open handoffs and epics of a project, their members and connector pairings, and the count of spotted items.",
+    }),
+    outline: defineMethod({
+        name: "outline",
+        params: z.object({
+            project: z.string().optional().describe("the main checkout folder name; default the current one"),
+            root: z.string().optional().describe("only this item and what is below it"),
+            depth: z.number().int().positive().max(32).optional().describe("how many levels; default 8"),
+            state: z.array(z.enum(ITEM_STATES)).optional(),
+            type: z.array(type).optional(),
+            tag: z.string().optional(),
+            severity: z.array(severity).optional(),
+            worker: z.string().optional().describe("the last worker: me, or a session id"),
+            q: z.string().optional().describe("words of the title or the body, or a part of a ref"),
+            closed: z.boolean().optional().describe("also done and dropped items"),
+            limit: z.number().int().positive().max(20000).optional(),
+        }),
+        result: outlineResultSchema,
+        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs }[], truncated }`,
+        effect: "read",
+        doc: "The whole tree of a project or of one item: every level in order, each node with its depth and the counts below it.",
+    }),
+    facets: defineMethod({
+        name: "facets",
+        params: z.object({
+            project: z.string().optional().describe("the main checkout folder name; default the current one"),
+            root: z.string().optional().describe("count this item and what is below it"),
+        }),
+        result: facetsSchema,
+        resultName: `${reply}, data: { states, types, severities, tags: { tag, count }[], workers: { worker, count }[] }`,
+        effect: "read",
+        doc: "What the items of a project, or of one subtree, count per state, type, severity, tag and worker.",
     }),
     triage: defineMethod({
         name: "triage",
@@ -159,6 +209,7 @@ export const workMethods = {
             for: z.string().optional(),
             body: z.string().optional(),
             acceptance: z.string().optional(),
+            ...planParams,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
@@ -171,16 +222,32 @@ export const workMethods = {
             ref,
             type: type.optional(),
             severity: severity.optional(),
-            parent: z.string().optional(),
+            parent: z.string().nullable().optional().describe("the new parent; --no-parent takes the item out"),
             for: z.string().optional(),
             title: z.string().optional(),
             ...fieldParams,
+            start: planParams.start.nullable().describe("the day the work starts, YYYY-MM-DD; --no-start clears it"),
+            due: planParams.due.nullable().describe("the day it is due, YYYY-MM-DD; --no-due clears it"),
+            estimate: planParams.estimate.nullable().describe("hours; --no-estimate clears it"),
             during: z.string().optional().describe("pair a spotted item with the task it was seen in"),
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Change the type, severity, parent, owner, title or fields of an item.",
+        doc: "Change the type, severity, parent, owner, title, dates or fields of an item.",
+    }),
+    move: defineMethod({
+        name: "move",
+        params: z.object({
+            ref,
+            parent: z.string().nullable().optional().describe("the new parent; --no-parent takes the item out"),
+            before: z.string().optional().describe("place it before this item in the manual order"),
+            after: z.string().optional().describe("place it after this item in the manual order"),
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Put an item under another parent, or at a place in the manual order of the tree and the board.",
     }),
     link: defineMethod({
         name: "link",
@@ -394,6 +461,7 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     spot: ["title"],
     add: ["title"],
     edit: ["ref"],
+    move: ["ref"],
     link: ["ref", "kind", "to"],
     unlink: ["ref", "kind", "to"],
     accept: ["refs"],

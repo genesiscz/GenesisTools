@@ -20,10 +20,19 @@ export const itemRowSchema = z.object({
     title: z.string(),
     project: z.string(),
     slot: z.string().optional(),
+    parent: z.string().optional(),
+    children: z.number().int().optional(),
 });
 
 /** A list row; with `fields` the caller picks columns, so each one is optional on the wire. */
-export const listRowSchema = itemRowSchema.partial();
+export const listRowSchema = itemRowSchema
+    .extend({
+        rank: z.string().optional(),
+        due: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        updated: z.string().optional(),
+    })
+    .partial();
 
 const pairingRowSchema = z.object({
     connector: z.string(),
@@ -53,6 +62,46 @@ export const treeResultSchema = z.object({
         })
     ),
     spotted: z.number().int(),
+});
+
+/** How many items are below one, on all levels, per state. */
+export const rollupSchema = z.object({
+    total: z.number().int(),
+    open: z.number().int(),
+    states: z.record(z.string(), z.number().int()),
+});
+
+export const outlineNodeSchema = itemRowSchema.extend({
+    key: z.string(),
+    above: z.string().nullable(),
+    via: z.enum(["root", "parent", "member"]),
+    depth: z.number().int(),
+    children: z.number().int(),
+    rollup: rollupSchema,
+    match: z.boolean(),
+    rank: z.string().optional(),
+    tags: z.array(z.string()),
+    for: z.string().optional(),
+    start: z.string().optional(),
+    due: z.string().optional(),
+    estimate: z.number().optional(),
+    updatedTs: z.string(),
+});
+
+export const outlineResultSchema = z.object({
+    project: z.string().optional(),
+    nodes: z.array(outlineNodeSchema),
+    truncated: z.boolean(),
+});
+
+const counts = z.record(z.string(), z.number().int());
+
+export const facetsSchema = z.object({
+    states: counts,
+    types: counts,
+    severities: counts,
+    tags: z.array(z.object({ tag: z.string(), count: z.number().int() })),
+    workers: z.array(z.object({ worker: z.string(), count: z.number().int() })),
 });
 
 export const nextActionSchema = z.object({

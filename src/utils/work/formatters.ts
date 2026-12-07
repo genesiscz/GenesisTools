@@ -19,6 +19,7 @@ import type { Change } from "./model/change";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
 import type { WriteData } from "./service";
+import type { Facets, OutlineResult } from "./tree";
 
 const ROW_COLUMNS: TableShape["columns"] = [
     { key: "slot", title: "Slot" },
@@ -134,6 +135,8 @@ function showText(data: ShowResult, section: string | undefined): string[] {
     const head = [
         `${item.id}  ${item.state}  ${item.type}${item.severity ? `  ${item.severity}` : ""}  ${item.project}`,
         item.title,
+        ...(data.ancestors.length > 0 ? [`path: ${data.ancestors.map((row) => row.ref).join(" > ")}`] : []),
+        ...(data.rollup !== undefined ? [`below: ${data.rollup.open}/${data.rollup.total} open`] : []),
     ];
     const fieldLines = Object.entries(item.fields).map(
         ([k, v]) => `  ${k}: ${typeof v === "string" ? v : SafeJSON.stringify(v)}`
@@ -167,9 +170,30 @@ function showText(data: ShowResult, section: string | undefined): string[] {
                 ...(data.members && data.members.length > 0
                     ? ["members:", ...data.members.map((m) => `  ${rowLine(m)}`)]
                     : []),
+                ...(data.members === undefined && data.children.length > 0
+                    ? ["children:", ...data.children.map((child) => `  ${rowLine(child)}`)]
+                    : []),
                 `log: ${data.log.length} changes (--section log)`,
             ];
     }
+}
+
+function outlineText(data: OutlineResult): string[] {
+    if (data.nodes.length === 0) {
+        return ["(no items)"];
+    }
+
+    const lines = data.nodes.map((node) => {
+        const below = node.rollup.total > 0 ? `  ${node.rollup.open}/${node.rollup.total} open` : "";
+        const row = [node.ref, node.state, node.type].join("  ");
+        return `${"  ".repeat(node.depth)}${node.slot ? `${node.slot}  ` : ""}${row}${below}  ${node.title}${node.match ? "" : "  (path)"}`;
+    });
+    return data.truncated ? [...lines, "(cut at the limit: narrow it with --root, or raise --limit)"] : lines;
+}
+
+function countsLine(counts: Record<string, number>): string {
+    const parts = Object.entries(counts).map(([name, count]) => `${name} ${count}`);
+    return parts.length > 0 ? parts.join(", ") : "-";
 }
 
 function factLine(fact: ContextFact, explain: boolean): string {
@@ -296,6 +320,30 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 ]),
             ],
         }),
+        outline: defineFormatter<OutlineResult>({
+            text: outlineText,
+            table: (data) => ({
+                columns: [
+                    { key: "depth", title: "Depth" },
+                    { key: "ref", title: "Ref" },
+                    { key: "state", title: "State" },
+                    { key: "type", title: "Type" },
+                    { key: "open", title: "Open" },
+                    { key: "total", title: "Below" },
+                    { key: "title", title: "Title", max: 100 },
+                ],
+                rows: data.nodes.map((node) => ({ ...node, open: node.rollup.open, total: node.rollup.total })),
+            }),
+        }),
+        facets: defineFormatter<Facets>({
+            text: (data) => [
+                `states: ${countsLine(data.states)}`,
+                `types: ${countsLine(data.types)}`,
+                `severities: ${countsLine(data.severities)}`,
+                `tags: ${data.tags.map((row) => `${row.tag} ${row.count}`).join(", ") || "-"}`,
+                `workers: ${data.workers.map((row) => `${row.worker} ${row.count}`).join(", ") || "-"}`,
+            ],
+        }),
         triage: defineFormatter<TriageRow[]>({
             text: triageText,
             table: (rows) => ({
@@ -380,6 +428,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         spot: writeFormatter,
         add: writeFormatter,
         edit: writeFormatter,
+        move: writeFormatter,
         link: writeFormatter,
         unlink: writeFormatter,
         accept: writeFormatter,

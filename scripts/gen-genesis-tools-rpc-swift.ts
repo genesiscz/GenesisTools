@@ -56,7 +56,40 @@ function schemaOf(schema: z.ZodType): WireSchema {
     return z.toJSONSchema(schema, { io: "input" }) as WireSchema;
 }
 
-export function renderSwiftSchema(schema: WireSchema, name: string, declarations: string[], owner: string): string {
+interface SwiftField {
+    key: string;
+    name: string;
+    required: boolean;
+    /** An optional param that also takes null: its Swift type is GenesisToolsNullable<T>?. */
+    clears: boolean;
+    type: string;
+}
+
+function takesNull(schema: WireSchema): boolean {
+    return Array.isArray(schema.type)
+        ? schema.type.includes("null")
+        : (schema.anyOf ?? schema.oneOf ?? []).some((option) => option.type === "null");
+}
+
+function decodeLine(f: SwiftField): string {
+    const key = `.\`${f.name}\``;
+
+    if (f.clears) {
+        const inner = f.type.slice("GenesisToolsNullable<".length, -2);
+        return `        if box.contains(${key}) { self.\`${f.name}\` = try box.decodeNil(forKey: ${key}) ? .null : .value(box.decode(${inner}.self, forKey: ${key})) } else { self.\`${f.name}\` = nil }`;
+    }
+
+    return `        self.\`${f.name}\` = try box.${f.required ? `decode(${f.type}.self` : `decodeIfPresent(${f.type.slice(0, -1)}.self`}, forKey: ${key})`;
+}
+
+/** `explicitNull`: the schema is the params of a method, so an optional key that takes null is rendered three-state. */
+export function renderSwiftSchema(
+    schema: WireSchema,
+    name: string,
+    declarations: string[],
+    owner: string,
+    explicitNull = false
+): string {
     const fail = (): never => {
         throw new Error(`${owner}: cannot map schema ${SafeJSON.stringify(schema)}`);
     };
@@ -114,14 +147,23 @@ export function renderSwiftSchema(schema: WireSchema, name: string, declarations
             if (!schema.properties && schema.additionalProperties === true) {
                 return "[String: GenesisToolsJSON]";
             }
-            const fields = Object.entries(schema.properties ?? {}).map(([key, value]) => ({
-                key,
-                name: swiftFieldName(key),
-                required: (schema.required ?? []).includes(key),
-                type: (schema.required ?? []).includes(key)
-                    ? renderSwiftSchema(value, `${name}${title(key)}`, declarations, owner)
-                    : optional(renderSwiftSchema(value, `${name}${title(key)}`, declarations, owner)),
-            }));
+            const fields: SwiftField[] = Object.entries(schema.properties ?? {}).map(([key, value]) => {
+                const required = (schema.required ?? []).includes(key);
+                const type = renderSwiftSchema(value, `${name}${title(key)}`, declarations, owner);
+                // A param that a caller may leave out or set to null keeps the two apart: nil leaves the key out.
+                const clears = explicitNull && !required && takesNull(value);
+                return {
+                    key,
+                    name: swiftFieldName(key),
+                    required,
+                    clears,
+                    type: required
+                        ? type
+                        : clears
+                          ? `GenesisToolsNullable<${type.replace(/\?$/, "")}>?`
+                          : optional(type),
+                };
+            });
             const clash = fields.find((f, i) => fields.findIndex((g) => g.name === f.name) !== i);
             if (clash) {
                 throw new Error(`${owner}: two keys of ${name} map to the Swift name ${clash.name}`);
@@ -129,7 +171,7 @@ export function renderSwiftSchema(schema: WireSchema, name: string, declarations
             const coding =
                 fields.length === 0
                     ? ""
-                    : `\n    private enum CodingKeys: String, CodingKey { ${fields.map((f) => (f.name === f.key ? `case \`${f.name}\`` : `case \`${f.name}\` = ${quoted(f.key)}`)).join("; ")} }\n    public init(from decoder: Decoder) throws {\n        let box = try decoder.container(keyedBy: CodingKeys.self)\n${fields.map((f) => `        self.\`${f.name}\` = try box.${f.required ? `decode(${f.type}.self` : `decodeIfPresent(${f.type.slice(0, -1)}.self`}, forKey: .\`${f.name}\`)`).join("\n")}\n    }\n    public func encode(to encoder: Encoder) throws {\n        var box = encoder.container(keyedBy: CodingKeys.self)\n${fields.map((f) => `        try box.${f.required ? "encode" : "encodeIfPresent"}(\`${f.name}\`, forKey: .\`${f.name}\`)`).join("\n")}\n    }`;
+                    : `\n    private enum CodingKeys: String, CodingKey { ${fields.map((f) => (f.name === f.key ? `case \`${f.name}\`` : `case \`${f.name}\` = ${quoted(f.key)}`)).join("; ")} }\n    public init(from decoder: Decoder) throws {\n        let box = try decoder.container(keyedBy: CodingKeys.self)\n${fields.map(decodeLine).join("\n")}\n    }\n    public func encode(to encoder: Encoder) throws {\n        var box = encoder.container(keyedBy: CodingKeys.self)\n${fields.map((f) => `        try box.${f.required ? "encode" : "encodeIfPresent"}(\`${f.name}\`, forKey: .\`${f.name}\`)`).join("\n")}\n    }`;
             declarations.push(
                 `public struct ${name}: Codable, Sendable {\n${fields.map((f) => `    public var \`${f.name}\`: ${f.type}`).join("\n")}\n    public init(${fields.map((f) => `\`${f.name}\`: ${f.type}${f.type.endsWith("?") ? " = nil" : ""}`).join(", ")}) {\n${fields.map((f) => `        self.\`${f.name}\` = \`${f.name}\``).join("\n")}\n    }${coding}\n}`
             );
@@ -216,6 +258,23 @@ export function wireSamples(schema: WireSchema): unknown[] {
     }
 }
 
+/** In a params struct: nil leaves the key out, .null sends null, .value sends the value. */
+const NULLABLE_TYPE = `public enum GenesisToolsNullable<Value: Codable & Sendable>: Codable, Sendable {
+    case null
+    case value(Value)
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.singleValueContainer()
+        self = box.decodeNil() ? .null : .value(try box.decode(Value.self))
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.singleValueContainer()
+        switch self {
+        case .null: try box.encodeNil()
+        case let .value(value): try box.encode(value)
+        }
+    }
+}`;
+
 const JSON_TYPE = `public indirect enum GenesisToolsJSON: Codable, Sendable {
     case null, bool(Bool), number(Double), string(String), array([GenesisToolsJSON]), object([String: GenesisToolsJSON])
     public init(from decoder: Decoder) throws {
@@ -268,7 +327,7 @@ export function renderGenesisToolsRPC(): { swift: string; fixtures: string } {
             throw new Error(`${method.name}: schema cannot be generated`, { cause: error });
         }
         models.set(method.name, {
-            params: renderSwiftSchema(paramsSchema, `${title(method.name)}Params`, declarations, method.name),
+            params: renderSwiftSchema(paramsSchema, `${title(method.name)}Params`, declarations, method.name, true),
             result: renderSwiftSchema(resultSchema, `${title(method.name)}Result`, declarations, method.name),
         });
         // Every union arm and every null of a nullable field, nested ones too, reaches both decoders in some row.
@@ -360,7 +419,7 @@ export function renderGenesisToolsRPC(): { swift: string; fixtures: string } {
             return `        case ${quoted(method.name)}: _ = try decoder.decode(${m.params}.self, from: params); _ = try decoder.decode(${m.result}.self, from: result)`;
         })
         .join("\n");
-    const swift = `// Generated by scripts/gen-genesis-tools-rpc-swift.ts. Do not edit.\nimport Foundation\n\n${JSON_TYPE}\n\n${declarations.join("\n\n")}\n\n@MainActor\npublic final class GenesisToolsRPC {
+    const swift = `// Generated by scripts/gen-genesis-tools-rpc-swift.ts. Do not edit.\nimport Foundation\n\n${JSON_TYPE}\n\n${NULLABLE_TYPE}\n\n${declarations.join("\n\n")}\n\n@MainActor\npublic final class GenesisToolsRPC {
     public static let shared = GenesisToolsRPC()
     /// The wait of a call that runs no action: past the service's default call bound.
     public var timeoutSeconds: TimeInterval = ${clientSeconds(undefined)}

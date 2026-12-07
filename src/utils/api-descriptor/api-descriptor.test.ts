@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ReplToolset } from "@genesiscz/utils/repl/toolset";
 import { JSON_RPC_ERRORS } from "@genesiscz/utils/rpc/errors";
 import { z } from "zod";
+import { toCliCommands } from "./cli";
 import { defineApi, defineMethod, effectLabel } from "./descriptor";
 import { assertReach, runInMethodScope, UndeclaredReachError } from "./reach";
 import {
@@ -321,5 +322,55 @@ describe("typeDeclarations and undeclaredKeys", () => {
             extra: 1,
         };
         expect(undeclaredKeys(value, schemaOf(shape, "output"))).toEqual(["$.parts[0].more", "$.extra"]);
+    });
+});
+
+describe("toCliCommands", () => {
+    test("a key that takes null gets a --no- flag that sends null; the plain flag still sends its value", async () => {
+        const { Command } = await import("commander");
+        const api = defineApi({
+            id: "demo",
+            global: "demo",
+            title: "Demo",
+            summary: "A demo.",
+            methods: [
+                defineMethod({
+                    name: "edit",
+                    params: z.object({
+                        ref: z.string(),
+                        parent: z.string().nullable().optional(),
+                        estimate: z.number().nullable().optional(),
+                        due: z.string().optional().describe("a day").nullable(),
+                        title: z.string().optional(),
+                    }),
+                    result: z.unknown(),
+                    effect: "reversible",
+                    doc: "Edit.",
+                }),
+            ],
+        });
+        const calls: Record<string, unknown>[] = [];
+        const run = async (argv: string[]) => {
+            const program = new Command().exitOverride();
+            toCliCommands(api, program, {
+                positional: { edit: ["ref"] },
+                run: async (_method, params) => {
+                    calls.push(params);
+                },
+            });
+            await program.parseAsync(argv, { from: "user" });
+        };
+
+        await run(["edit", "x", "--no-parent", "--estimate", "3"]);
+        await run(["edit", "x", "--parent", "p", "--no-estimate"]);
+        await run(["edit", "x", "--title", "t", "--due", "2026-12-24"]);
+        await run(["edit", "x", "--no-due"]);
+        expect(calls).toEqual([
+            { ref: "x", parent: null, estimate: 3 },
+            { ref: "x", parent: "p", estimate: null },
+            { ref: "x", title: "t", due: "2026-12-24" },
+            { ref: "x", due: null },
+        ]);
+        await expect(run(["edit", "x", "--no-title"])).rejects.toThrow();
     });
 });
