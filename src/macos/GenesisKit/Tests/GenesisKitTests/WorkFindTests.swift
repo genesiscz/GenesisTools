@@ -255,7 +255,7 @@ final class WorkFindTests: XCTestCase {
 
     func testTheDefaultFilterKeepsTheExistingOpenSpottedAndReopenedRows() {
         XCTAssertFalse(WorkFilter.default.isActive)
-        XCTAssertEqual(WorkFilter.default.states, [.open, .spotted, .reopened])
+        XCTAssertEqual(WorkFilter.default.states, [.open, .fixed, .spotted, .reopened])
         for state in ["open", "active", "spotted", "reopened", "done", "dropped"] {
             let row = WorkFilter.Row(ref: "w_state0001", title: "State fixture", type: "task", state: state)
             XCTAssertEqual(WorkFilter.default.matches(row), ["open", "active", "spotted", "reopened"].contains(state), state)

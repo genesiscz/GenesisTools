@@ -241,6 +241,7 @@ struct WorkMain: View {
         case WorkItemsView.containersTitle: return !rows.containers.isEmpty
         case WorkItemsView.spottedTitle: return !rows.spotted.isEmpty
         case WorkItemsView.reopenedTitle: return !rows.reopened.isEmpty
+        case WorkItemsView.awaitingTitle: return !rows.awaitingConfirm.isEmpty
         default: return false
         }
     }
@@ -316,12 +317,16 @@ struct WorkMain: View {
                 }
                 .focusable()
                 .focused($workFocus)
-                .onKeyPress(keys: [.upArrow, .downArrow, .return, .escape]) { press in
+                .workUndo(screen)
+                .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return, .escape]) { press in
                     guard press.modifiers.isEmpty,
                           !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
                     switch press.key {
                     case .upArrow: screen.moveSelection(-1)
                     case .downArrow: screen.moveSelection(1)
+                    case .leftArrow, .rightArrow:
+                        // A plan-tree row opens or closes, or the selection goes to its first child or its parent.
+                        guard screen.foldSelection(open: press.key == .rightArrow) else { return .ignored }
                     case .return:
                         guard let ref = screen.selection,
                               screen.results?.containers.contains(where: { $0.ref == ref }) == true else { return .ignored }
@@ -502,7 +507,10 @@ struct WorkHeader: View {
 
     private var summary: [(text: String, section: String, count: Int, symbol: String)]? {
         guard screen.itemRef == nil, let snapshot = screen.snapshot else { return nil }
-        return [(Plural.count(snapshot.containers.count, "container"), WorkItemsView.containersTitle, snapshot.containers.count, "tray.full"),
+        let awaiting = snapshot.awaitingConfirm.count
+        let confirm: [(text: String, section: String, count: Int, symbol: String)] = awaiting == 0 ? []
+            : [(Plural.count(awaiting, "item to confirm"), WorkItemsView.awaitingTitle, awaiting, "checkmark.seal")]
+        return confirm + [(Plural.count(snapshot.containers.count, "container"), WorkItemsView.containersTitle, snapshot.containers.count, "tray.full"),
                 (Plural.count(snapshot.spotted.count, "spotted item"), WorkItemsView.spottedTitle, snapshot.spotted.count, "eye"),
                 (Plural.count(snapshot.reopened.count, "reopened item"), WorkItemsView.reopenedTitle, snapshot.reopened.count, "arrow.uturn.backward")]
     }

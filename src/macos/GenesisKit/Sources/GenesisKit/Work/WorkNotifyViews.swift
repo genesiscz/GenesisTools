@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum WorkNotifyWords {
-    static let actions = ["spotted", "accepted", "claimed", "finished", "reopened", "reopen-undelivered",
+    static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
                           "dropped", "commented", "sync-held", "sync-failed"]
     private struct Level {
         let token: String
@@ -26,6 +26,7 @@ enum WorkNotifyWords {
         case "accepted": return "Accepted"
         case "claimed": return "Claimed"
         case "finished": return "Finished"
+        case "fixed": return "Fixed, waits for you"
         case "reopened": return "Reopened"
         case "reopen-undelivered": return "Reopen not delivered"
         case "dropped": return "Dropped"
