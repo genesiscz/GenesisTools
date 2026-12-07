@@ -9,7 +9,7 @@ import { logger, out } from "@genesiscz/utils/logger";
 import { detectLanguage, embedText } from "@genesiscz/utils/macos/nlp";
 import * as p from "@genesiscz/utils/prompts/p";
 import { formatTable } from "@genesiscz/utils/table";
-import type { Command } from "commander";
+import { type Command, InvalidArgumentError } from "commander";
 import pc from "picocolors";
 import { AttachmentDownloader } from "../lib/AttachmentDownloader";
 import {
@@ -50,6 +50,14 @@ function collectValues(value: string, previous: string[]): string[] {
     return [...previous, value];
 }
 
+function parseAttachmentIndex(raw: string): number {
+    if (!/^\d+$/.test(raw.trim())) {
+        throw new InvalidArgumentError(`--attachment-index must be a whole number, 0 or more (got "${raw}")`);
+    }
+
+    return Number.parseInt(raw.trim(), 10);
+}
+
 /** --embed or --no-embed decide; with neither, ask in a terminal and skip without one. */
 async function shouldEmbedNow({
     flag,
@@ -69,7 +77,7 @@ async function shouldEmbedNow({
         const allWatched = targets.every((target) => watchedIds.has(target.chatId));
         const next = !allWatched
             ? "run the same download again with --embed"
-            : toolCommand(`telegram history embed ${targets.length === 1 ? `"${targets[0].title}"` : "--all"}`);
+            : toolCommand(`telegram history embed ${targets.length === 1 ? targets[0].chatId : "--all"}`);
         p.log.info(`Embeddings skipped: no terminal to ask in and no --embed. To make them: ${next}`);
         return false;
     }
@@ -287,11 +295,11 @@ function registerDownloadCommand(history: Command): void {
                 spinner.stop("Connected");
 
                 const store = new TelegramHistoryStore();
-                store.open();
                 let takeout: TakeoutHandle | null = null;
                 let takeoutSucceeded = false;
 
                 try {
+                    store.open();
                     const targets = targetContacts.map(targetFromContact);
 
                     if (wantsDialogList) {
@@ -882,6 +890,7 @@ function registerQueryCommand(history: Command): void {
                                 title: contact.displayName,
                                 since: since ?? new Date(0),
                                 until: until ?? new Date(),
+                                limit: opts.limit,
                             });
                         }
                     }
@@ -918,7 +927,7 @@ function registerQueryCommand(history: Command): void {
 interface FetchOptions {
     from: string;
     messageId?: number;
-    attachmentIndex: number;
+    attachmentIndex?: number;
     output?: string;
     all?: boolean;
     kinds?: string;
@@ -971,33 +980,36 @@ async function resolveFromChat(
     return targets?.[0] ?? null;
 }
 
-/** For a command that reads the database: a watched contact needs no connection, any other chat is found like fetch --all. */
-async function resolveChatForDatabase(
-    config: TelegramToolConfig,
-    contacts: ContactConfig[],
-    query: string
-): Promise<ChatTarget | null> {
+/**
+ * The chat id for a command that only reads the database: a watched contact, else a chat that history.db stores (its
+ * id, @username or title). It neither connects to Telegram nor writes anything. Prints the error and returns null when
+ * no stored chat matches, or more than one.
+ */
+function resolveChatForDatabase(store: TelegramHistoryStore, contacts: ContactConfig[], query: string): string | null {
     const contact = resolveContact(contacts, query);
 
     if (contact) {
-        return targetFromContact(contact);
+        return contact.userId;
     }
 
-    const client = await connectOrFail(config);
+    const stored = store.listChats().map((row) => ({ chatId: row.chat_id, title: row.title, username: row.username }));
+    const matches = matchChatTarget(stored, query);
 
-    if (!client) {
+    if (matches.length === 1) {
+        return matches[0].chatId;
+    }
+
+    if (matches.length === 0) {
+        fail(
+            `No stored chat matches "${query}". Download it first, or list the chats with: ${toolCommand("telegram history chats")}`
+        );
         return null;
     }
 
-    const store = new TelegramHistoryStore();
-    store.open();
-
-    try {
-        return await resolveFromChat(client, store, contacts, query);
-    } finally {
-        store.close();
-        await client.disconnect();
-    }
+    fail(
+        `"${query}" matches ${matches.length} stored chats. Give its id: ${matches.map((match) => match.chatId).join(", ")}`
+    );
+    return null;
 }
 
 function registerAttachmentsCommand(history: Command): void {
@@ -1009,7 +1021,7 @@ function registerAttachmentsCommand(history: Command): void {
         .requiredOption("--from <chat>", "A watched contact, or any chat: its id, @username or title")
         .option("--since <date>", "Start date")
         .option("--until <date>", "End date")
-        .option("--message-id <id>", "Specific message ID", parseInt)
+        .option("--message-id <id>", "Specific message ID", parsePositiveInt("--message-id"))
         .action(async (opts: { from: string; since?: string; until?: string; messageId?: number }) => {
             const config = new TelegramToolConfig();
             const data = await config.load();
@@ -1019,18 +1031,18 @@ function registerAttachmentsCommand(history: Command): void {
                 return;
             }
 
-            const target = await resolveChatForDatabase(config, data.contacts, opts.from);
-
-            if (!target) {
-                return;
-            }
-
             const store = new TelegramHistoryStore();
-            store.open();
 
             try {
+                store.open();
+                const chatId = resolveChatForDatabase(store, data.contacts, opts.from);
+
+                if (!chatId) {
+                    return;
+                }
+
                 if (opts.messageId) {
-                    const atts = store.getAttachments(target.chatId, opts.messageId);
+                    const atts = store.getAttachments(chatId, opts.messageId);
 
                     for (const att of atts) {
                         const dl = att.is_downloaded ? "dl" : "--";
@@ -1041,7 +1053,7 @@ function registerAttachmentsCommand(history: Command): void {
                 } else {
                     const since = opts.since ? (parseDateNatural(opts.since) ?? undefined) : undefined;
                     const until = opts.until ? (parseDateNatural(opts.until) ?? undefined) : undefined;
-                    const atts = store.listAttachments(target.chatId, { since, until });
+                    const atts = store.listAttachments(chatId, { since, until });
 
                     for (const att of atts) {
                         const dl = att.is_downloaded ? "dl" : "--";
@@ -1061,8 +1073,8 @@ function registerAttachmentsCommand(history: Command): void {
         .command("fetch")
         .description("Download one attachment, or every attachment of a chat with --all")
         .requiredOption("--from <chat>", "A watched contact, or any chat: its id, @username or title")
-        .option("--message-id <id>", "Message ID (one attachment)", parseInt)
-        .option("--attachment-index <n>", "Attachment index (default 0)", parseInt, 0)
+        .option("--message-id <id>", "Message ID (one attachment)", parsePositiveInt("--message-id"))
+        .option("--attachment-index <n>", "Attachment index (one attachment; default 0)", parseAttachmentIndex)
         .option("--output <path>", "Output file path (one attachment)")
         .option("--all", "Every indexed attachment of the chat that the filters keep")
         .option("--kinds <list>", `With --all, a comma list of: ${ATTACHMENT_KINDS.join(", ")}`)
@@ -1071,8 +1083,13 @@ function registerAttachmentsCommand(history: Command): void {
         .option("--until <date>", "With --all, messages up to this date (YYYY-MM-DD or an ISO date-time)")
         .option("--output-dir <dir>", "With --all, the folder for the files (default: the chat's attachments folder)")
         .action(async (opts: FetchOptions) => {
-            if (opts.all === (opts.messageId !== undefined)) {
+            if (Boolean(opts.all) === (opts.messageId !== undefined)) {
                 fail("Give --message-id for one attachment, or --all for every attachment of the chat.");
+                return;
+            }
+
+            if (opts.all && (opts.output !== undefined || opts.attachmentIndex !== undefined)) {
+                fail("--output and --attachment-index go with --message-id; with --all, use --output-dir.");
                 return;
             }
 
@@ -1102,9 +1119,9 @@ function registerAttachmentsCommand(history: Command): void {
             }
 
             const store = new TelegramHistoryStore();
-            store.open();
 
             try {
+                store.open();
                 const target = await resolveFromChat(client, store, data.contacts, opts.from);
 
                 if (!target) {
@@ -1114,7 +1131,7 @@ function registerAttachmentsCommand(history: Command): void {
                 const downloader = new AttachmentDownloader(client, store);
 
                 if (opts.messageId !== undefined) {
-                    const result = await downloader.download(target.chatId, opts.messageId, opts.attachmentIndex, {
+                    const result = await downloader.download(target.chatId, opts.messageId, opts.attachmentIndex ?? 0, {
                         outputPath: opts.output,
                         peer: target.peer,
                     });

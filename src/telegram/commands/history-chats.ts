@@ -49,9 +49,9 @@ export function registerChatsCommand(history: Command): void {
             }
 
             const store = new TelegramHistoryStore();
-            store.open();
 
             try {
+                store.open();
                 const targets = await listChatTargets(client, kinds, store);
                 const storedCounts = new Map(store.getStats().map((stats) => [stats.chatId, stats.totalMessages]));
                 const rows: ChatListRow[] = [];
