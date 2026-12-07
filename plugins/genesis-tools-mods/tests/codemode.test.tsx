@@ -335,6 +335,14 @@ test("a folded script draws one summary row; show lists its calls under the same
     await first.press({ key: "toolu_s1:hide" });
     expect(await first.find({ key: "toolu_s1:show" })).toBeDefined();
     expect(await textOf(sixth)).toBe("");
+
+    // The code button next to "script" shows the script's code under the summary, and hides it again.
+    expect(await textOf(first)).not.toContain("await Read(...)");
+    await first.press({ key: "toolu_s1:code" });
+    expect(await textOf(first)).toContain("await Read(...)");
+    expect(await first.find({ key: "toolu_s1:hide-code" })).toBeDefined();
+    await first.press({ key: "toolu_s1:hide-code" });
+    expect(await textOf(first)).not.toContain("await Read(...)");
     expect(await (await mountResult("repl_6", "Bash")).find({ text: "engine result" })).toBeUndefined();
 });
 

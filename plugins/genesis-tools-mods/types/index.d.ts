@@ -238,6 +238,8 @@ declare module "claude-code" {
             codeScript: import("claude-code").StateFamily<ScriptFacts>;
             codeCall: import("claude-code").StateFamily<string>;
             openScripts: OpenScripts;
+            /** The script ids whose code the person opened with the `code` button; the newest 200. */
+            codeOpen: OpenScripts;
             /** Each script's lead row: the call id that carries its summary (the first row Claude Code drew on its own). */
             leadRows: Record<string, string>;
         };

@@ -47,6 +47,14 @@ const MAX_SCRIPTS = 200;
 export const HINT_AFTER = 3;
 
 export const openScripts = atom({ plugin: "genesis-tools-mods", key: "openScripts" } as const, [] as OpenScripts);
+
+export const codeOpen = atom({ plugin: "genesis-tools-mods", key: "codeOpen" } as const, [] as OpenScripts);
+
+/** Each script's code by script id, the newest MAX_SCRIPTS, for the `code` button; empty after a reload. */
+const codes = new Map<string, { description: string; code: string }>();
+
+/** The longest code the `code` button draws; the rest is one line that counts it. */
+const CODE_LINES = 60;
 /** Each script's lead row (script id to call id), the newest 200. */
 export const leadRows = atom({ plugin: "genesis-tools-mods", key: "leadRows" }, {} as Record<string, string>);
 
@@ -166,7 +174,18 @@ export function isScriptGroup(calls: ReadonlyArray<{ tool_use_id?: string }>): b
 
 /** A loop sent a script (`turn.step`); its calls from now on belong to it. */
 export function noteScriptSent(loop: string, id: string, input?: { description?: string; code?: string }): void {
-    sent.set(loop, { id, description: input?.description ?? "", code: input?.code ?? "" });
+    const script = { id, description: input?.description ?? "", code: input?.code ?? "" };
+    sent.set(loop, script);
+    codes.delete(id);
+    codes.set(id, script);
+
+    for (const old of codes.keys()) {
+        if (codes.size <= MAX_SCRIPTS) {
+            break;
+        }
+
+        codes.delete(old);
+    }
 }
 
 /**
@@ -1048,10 +1067,18 @@ export async function drawScriptRow(
     const showPath = (path: string) => (code.paths === "relative" ? shownPath(path, cwd) : path);
     const name = facts.description ? `${cut(facts.description, 80)} · ` : "";
     // One look for the summary, folded or open: only the button changes (Martin, 2026-12-07).
+    const showCode = (await read($, codeOpen)).includes(facts.id);
     const head = (open: boolean) => (
         <Box key={`${facts.id}:${plan.segment}:head`} flexDirection="row">
             <Text color={plan.part.failed > 0 ? "red" : "green"}>{"⏺ "}</Text>
             <Text bold>{"script "}</Text>
+            <Button
+                key={`${facts.id}:${showCode ? "hide-code" : "code"}`}
+                dimColor
+                onPress={() => void setCodeOpen($, facts.id, !showCode)}
+            >
+                {showCode ? "hide code " : "code "}
+            </Button>
             <Text>{`${name + summaryText(plan.part, code.repeatAt, showPath)} `}</Text>
             <Button
                 key={`${facts.id}:${open ? "hide" : "show"}`}
@@ -1063,10 +1090,11 @@ export async function drawScriptRow(
         </Box>
     );
     const block = (open: boolean) =>
-        open ? (
-            <Box key={`${facts.id}:${plan.segment}:open`} flexDirection="column">
-                {head(true)}
-                {callLines(ui, plan.facts, plan.segment, plan.part, showPath)}
+        open || showCode ? (
+            <Box key={`${facts.id}:${plan.segment}:${open ? "open" : "code"}`} flexDirection="column">
+                {head(open)}
+                {showCode ? codeLines(ui, facts.id, script?.code) : null}
+                {open ? callLines(ui, plan.facts, plan.segment, plan.part, showPath) : null}
             </Box>
         ) : (
             head(false)
@@ -1186,13 +1214,41 @@ function sameLine(a: ScriptCall, b: ScriptCall): boolean {
 }
 
 function sentScript(id: string): { description: string; code: string } | undefined {
-    for (const script of sent.values()) {
-        if (script.id === id) {
-            return script;
-        }
+    return codes.get(id);
+}
+
+/** Shows or hides a script's code (`code` / `hide code`). */
+export async function setCodeOpen($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
+    await update($, codeOpen, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200));
+}
+
+/** A script's code as dim lines, cut at CODE_LINES; a note when the mods reloaded since it was sent. */
+function codeLines(ui: ElementTable, id: string, code: string | undefined): RenderElement {
+    const { Box, Text } = ui;
+
+    if (!code) {
+        return (
+            <Text key={`${id}:code:gone`} dimColor>
+                {"  the code of this script is not kept: the mods reloaded after it was sent"}
+            </Text>
+        );
     }
 
-    return undefined;
+    const lines = code.split("\n");
+    const shown = lines.slice(0, CODE_LINES);
+
+    return (
+        <Box key={`${id}:code`} flexDirection="column" paddingLeft={2}>
+            {shown.map((line, index) => (
+                <Text key={`${id}:code:${index}`} dimColor>
+                    {line || " "}
+                </Text>
+            ))}
+            {lines.length > shown.length ? (
+                <Text key={`${id}:code:more`} dimColor>{`… ${lines.length - shown.length} more lines`}</Text>
+            ) : null}
+        </Box>
+    );
 }
 
 /** The first line of a thrown script's error, without the engine's `Error:` prefix doubled. */
