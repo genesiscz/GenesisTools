@@ -26,9 +26,12 @@ const VIEW_BODY: Record<WorkView, (props: WorkViewProps) => ReactNode> = {
 
 function Workspace() {
     const { project } = Route.useParams();
-    const search = Route.useSearch();
+    const urlSearch = Route.useSearch();
     const navigate = Route.useNavigate();
     const { settings } = useWorkSettings();
+    // The setting shows closed items where the address does not say; `closed=false` in the address hides them.
+    const search: WorkSearch =
+        urlSearch.closed === undefined && settings.showClosed ? { ...urlSearch, closed: true } : urlSearch;
     const view = search.view ?? settings.defaultView;
 
     const onSearchChange = (patch: Partial<WorkSearch>): void => {
