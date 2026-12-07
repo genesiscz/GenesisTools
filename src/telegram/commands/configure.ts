@@ -386,13 +386,17 @@ export function registerConfigureCommand(program: Command): void {
                     return;
                 }
 
-                await saveSignedInSession(toolConfig, {
+                const { accountChanged } = await saveSignedInSession(toolConfig, {
                     apiId: creds.apiId,
                     apiHash: creds.apiHash,
                     session: client.getSessionString(),
                     me: await client.getMe(),
                 });
                 p.log.success("Session saved. A cancel from here on keeps the sign-in.");
+
+                if (accountChanged) {
+                    p.log.warn("This is another Telegram account than before: pick its watched chats below.");
+                }
             }
 
             const me = await client.getMe();

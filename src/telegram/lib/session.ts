@@ -1,3 +1,4 @@
+import { withTimeout } from "@genesiscz/utils/async";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -33,30 +34,50 @@ export interface SignedInSession {
 /** A normal connect takes about 7 s; an auth key the server does not know makes GramJS wait and reconnect forever. */
 const CONNECT_DEADLINE_MS = 30_000;
 
-async function connectWithDeadline(client: TGClient): Promise<boolean> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-            reject(
-                new Error(
-                    `Telegram did not finish the connect within ${CONNECT_DEADLINE_MS / 1000} s. Check the network; if it repeats, the saved session may be broken: run ${toolCommand("telegram login")}`
-                )
-            );
-        }, CONNECT_DEADLINE_MS);
-    });
+/** The teardown after a failed connect gets this long; past it the caller goes on and the error it holds is reported. */
+const DISCONNECT_DEADLINE_MS = 5_000;
+
+/**
+ * Connects and returns whether the session is authorized, or rejects after deadlineMs. GramJS cannot cancel a connect,
+ * so a connect that finishes after the deadline is closed right then: no caller holds that client any more.
+ */
+export async function connectWithDeadline(client: TGClient, deadlineMs = CONNECT_DEADLINE_MS): Promise<boolean> {
+    const connecting = client.connect();
+    let timedOut = false;
 
     try {
-        return await Promise.race([client.connect(), deadline]);
-    } finally {
-        clearTimeout(timer);
+        return await withTimeout(
+            connecting,
+            deadlineMs,
+            new Error(
+                `Telegram did not finish the connect within ${deadlineMs / 1000} s. Check the network; if it repeats, the saved session may be broken: run ${toolCommand("telegram login")}`
+            )
+        ).catch((err: unknown) => {
+            timedOut = true;
+            throw err;
+        });
+    } catch (err) {
+        if (timedOut) {
+            connecting.then(
+                () => disconnectWithDeadline(client),
+                () => undefined
+            );
+        }
+
+        throw err;
     }
 }
 
-async function disconnectAfterFailure(client: TGClient): Promise<void> {
+/** Disconnects within DISCONNECT_DEADLINE_MS. A teardown error or a stall is logged, never thrown. */
+export async function disconnectWithDeadline(client: TGClient, deadlineMs = DISCONNECT_DEADLINE_MS): Promise<void> {
     try {
-        await client.disconnect();
+        await withTimeout(
+            client.disconnect(),
+            deadlineMs,
+            new Error(`the disconnect did not finish within ${deadlineMs / 1000} s`)
+        );
     } catch (err) {
-        logger.debug(`telegram: disconnect after a failed connect threw: ${String(err)}`);
+        logger.debug(`telegram: disconnect after a failure: ${String(err)}`);
     }
 }
 
@@ -76,17 +97,42 @@ export async function openClient(config: TelegramToolConfig): Promise<TGClient> 
     try {
         authorized = await connectWithDeadline(client);
     } catch (err) {
-        await disconnectAfterFailure(client);
+        await disconnectWithDeadline(client);
         throw err;
     }
 
     if (!authorized) {
         logger.debug("telegram: the saved session is no longer authorized; disconnecting");
-        await disconnectAfterFailure(client);
+        await disconnectWithDeadline(client);
         throw new TelegramSessionError("expired");
     }
 
     return client;
+}
+
+function meOf(user: Api.User): TelegramConfigDataV2["me"] {
+    return {
+        firstName: user.firstName || "",
+        username: user.username ?? undefined,
+        phone: user.phone ?? undefined,
+    };
+}
+
+/** True when the saved identity and the signed-in user are two different accounts (by phone, else by username). */
+function isOtherAccount(saved: TelegramConfigDataV2["me"], user: Api.User): boolean {
+    if (!saved) {
+        return false;
+    }
+
+    if (saved.phone && user.phone) {
+        return saved.phone !== user.phone;
+    }
+
+    if (saved.username && user.username) {
+        return saved.username !== user.username;
+    }
+
+    return false;
 }
 
 /** A config with no watched chats, for a first sign-in. */
@@ -96,11 +142,7 @@ export function buildFreshConfig(input: SignedInSession): TelegramConfigDataV2 {
         apiId: input.apiId,
         apiHash: input.apiHash,
         session: input.session,
-        me: {
-            firstName: input.me.firstName || "",
-            username: input.me.username ?? undefined,
-            phone: input.me.phone ?? undefined,
-        },
+        me: meOf(input.me),
         contacts: [],
         globalDefaults: {
             modes: { ...DEFAULT_MODE_CONFIG },
@@ -112,26 +154,35 @@ export function buildFreshConfig(input: SignedInSession): TelegramConfigDataV2 {
 }
 
 /**
- * Saves a session right after a successful sign-in, so a later cancel keeps the login.
- * An existing config keeps its contacts, modes and every other key; without one, a config with no contacts is written.
+ * Saves a session right after a successful sign-in, so a later cancel keeps the login. The saved identity (me) is the
+ * account that signed in. An existing config keeps its contacts, modes and every other key; without one, a config with
+ * no contacts is written. accountChanged is true when the sign-in was another account than the saved one: the watched
+ * chats then belong to the previous account, and the caller tells the user.
  */
-export async function saveSignedInSession(toolConfig: TelegramToolConfig, input: SignedInSession): Promise<void> {
+export async function saveSignedInSession(
+    toolConfig: TelegramToolConfig,
+    input: SignedInSession
+): Promise<{ accountChanged: boolean }> {
     const existing = await toolConfig.load();
 
     if (!existing) {
         await toolConfig.save(buildFreshConfig(input));
         logger.info("telegram: signed in; wrote a new config.json with no watched chats");
-        return;
+        return { accountChanged: false };
     }
 
-    if (existing.apiId === input.apiId && existing.apiHash === input.apiHash) {
-        await toolConfig.updateSession(input.session);
-        logger.info("telegram: signed in; saved the new session into config.json");
-        return;
-    }
-
-    await toolConfig.save({ ...existing, apiId: input.apiId, apiHash: input.apiHash, session: input.session });
-    logger.info("telegram: signed in with other API credentials; saved them and the session into config.json");
+    const accountChanged = isOtherAccount(existing.me, input.me);
+    await toolConfig.save({
+        ...existing,
+        apiId: input.apiId,
+        apiHash: input.apiHash,
+        session: input.session,
+        me: meOf(input.me),
+    });
+    logger.info(
+        `telegram: signed in; saved the session and the signed-in identity into config.json${accountChanged ? " (another account than before)" : ""}`
+    );
+    return { accountChanged };
 }
 
 export async function runAuthFlow(client: TGClient): Promise<boolean> {
