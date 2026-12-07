@@ -14,6 +14,7 @@ import { moveInOutline, patchOutline } from "@app/work/ui/lib/outline";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ITEM_TYPES, type ItemType, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { useQueryClient } from "@tanstack/react-query";
@@ -571,8 +572,8 @@ function LaneTail({ closedHidden, onShowClosed }: { closedHidden: boolean; onSho
 function BoardEmpty({ under, filtered }: { under: string | undefined; filtered: boolean }) {
     const command =
         under === undefined
-            ? 'tools work add "Title" --type task'
-            : `tools work add "Title" --type task --parent ${under}`;
+            ? `${toolCommand("work add")} "Title" --type task`
+            : `${toolCommand("work add")} "Title" --type task --parent ${under}`;
 
     return (
         <EmptyState

@@ -155,7 +155,7 @@ function fieldsText(item: Item): string | undefined {
 
 /** A body made from the fields, closed by a mark with the hash of the text, so a later push knows it is untouched. */
 function markRender(body: string): string {
-    return `${body}\n\n<!-- tools work: from the item's fields, ${hashOf(body)} -->`;
+    return `${body}\n\n<!-- tools work: from the item's fields, ${hashOf(body)} -->`; // check-tool-commands-ignore: a mark RENDER_MARK reads back, not a hint
 }
 
 /** True for a body this connector rendered from the fields and nobody has edited since. */

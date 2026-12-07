@@ -3,6 +3,7 @@
  * with their state. A pairing that differs here and outside offers the store's resolve: keep this side or take theirs.
  */
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
@@ -63,7 +64,8 @@ export function Pairings({ data }: { data: ShowResult }) {
     if (pairings.length === 0) {
         return (
             <Hint>
-                Not paired with an outside tracker. <code className="font-mono">tools work pair</code> pairs it.
+                Not paired with an outside tracker. <code className="font-mono">{toolCommand("work pair")}</code> pairs
+                it.
             </Hint>
         );
     }

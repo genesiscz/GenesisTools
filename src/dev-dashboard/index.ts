@@ -342,7 +342,9 @@ share
 
 share
     .command("auto-sync")
-    .description("Send published notes changed since their last sync every N minutes, through a tools daemon task")
+    .description(
+        `Send published notes changed since their last sync every N minutes, through a ${toolCommand("daemon")} task`
+    )
     .argument("[state]", "on, off or status (default: status)")
     .option(
         "--every <minutes>",

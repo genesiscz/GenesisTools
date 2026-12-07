@@ -9,6 +9,7 @@ import { WorkCallError } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useOutline, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { patchOutline } from "@app/work/ui/lib/outline";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { useMemo, useRef, useState } from "react";
@@ -126,7 +127,9 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                 ) : (
                     <p>
                         No item matches this view. Clear a filter, or add an item with dates:{" "}
-                        <span className="work-ref">tools work add "&lt;title&gt;" --type task {example}</span>
+                        <span className="work-ref">
+                            {toolCommand("work add")} "&lt;title&gt;" --type task {example}
+                        </span>
                     </p>
                 )}
             </div>
@@ -240,7 +243,9 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
             {bars + markers === 0 && (
                 <p className={styles.notice}>
                     None of these items has a due day yet. A bar needs a start and a due day, a marker only a due day:{" "}
-                    <span className="work-ref">tools work edit &lt;ref&gt; {example}</span>
+                    <span className="work-ref">
+                        {toolCommand("work edit")} &lt;ref&gt; {example}
+                    </span>
                 </p>
             )}
             <div className={styles.chart}>

@@ -44,6 +44,7 @@ import { patchOutline } from "@app/work/ui/lib/outline";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { GRID_COLUMNS, useWorkSettings } from "@app/work/ui/lib/settings";
 import { DndContext, type DragEndEvent, type DragMoveEvent, DragOverlay } from "@dnd-kit/core";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ItemType } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -639,7 +640,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem }: 
                         title={filter === undefined ? `No open items in ${project}` : "Nothing matches this filter"}
                         description={
                             filter === undefined
-                                ? "Add the first one here, or with tools work add in a terminal. Done and dropped items stay hidden unless you show them."
+                                ? `Add the first one here, or with ${toolCommand("work add")} in a terminal. Done and dropped items stay hidden unless you show them.`
                                 : "Change or clear the filter above to see more items."
                         }
                         action={
