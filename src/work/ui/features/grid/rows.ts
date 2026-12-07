@@ -190,10 +190,13 @@ export function zoneAt(y: number, top: number, height: number): DropZone {
     return at < 0.25 ? "before" : at > 0.75 ? "after" : "into";
 }
 
-/** One `move` of the store. `parent` is always there, so a rank never keeps an old parent by accident. */
+/**
+ * One `move` of the store. `parent` is there so a rank never keeps an old parent by accident; it is left out only between
+ * two roots of the outline, whose parents may sit outside the project and stay as they are.
+ */
 export interface GridMove {
     ref: string;
-    parent: string | null;
+    parent?: string | null;
     before?: string;
     after?: string;
 }
@@ -233,8 +236,22 @@ export function dropMove(
         return { ref: from.ref, parent: onto.ref, before: children[0].node.ref };
     }
 
-    const parent = onto.parent ?? null;
-    return zone === "before" ? { ref: from.ref, parent, before: onto.ref } : { ref: from.ref, parent, after: onto.ref };
+    const parent = besideParent(from, onto);
+    const placed = parent === undefined ? { ref: from.ref } : { ref: from.ref, parent };
+    return zone === "before" ? { ...placed, before: onto.ref } : { ...placed, after: onto.ref };
+}
+
+/**
+ * The parent a move beside `onto` sends. The outline names a row's plan parent only as `above`; a root of the outline
+ * may have a parent outside the project, so a root beside a root keeps its own (undefined), and any other row beside
+ * a root goes to the top (null).
+ */
+function besideParent(from: OutlineNode, onto: OutlineNode): string | null | undefined {
+    if (onto.via !== "root") {
+        return onto.above;
+    }
+
+    return from.via === "root" ? undefined : null;
 }
 
 /** The sort of the URL (`due`, `-due`) as the table's sorting state. A name that is no column sorts nothing. */
