@@ -1,12 +1,15 @@
 /**
  * One feed of the journal per process. A subscriber hears which items changed since the last report; a browser tab of
- * the dashboard reads it through the web door. The feed wakes on a change in the folder of the database (the WAL file
- * comes and goes with checkpoints, so the folder is the thing to watch) and reads the journal head every 5 s as the
- * safety net behind the watch.
+ * the dashboard reads it through the web door. The feed reads the journal head on a timer, on one connection that
+ * stays open.
+ *
+ * It does not watch the folder of the database. On macOS the folder watch (@parcel/watcher on FSEvents) opens and
+ * closes a file to tell a create from a rename, and a close of `work.db-shm` or `work.db` in this process drops every
+ * POSIX lock the process holds on that file, the locks of the open connection included. The next opener in another
+ * process then truncates the wal-index under this process, which dies with a bus error inside SQLite (the live
+ * dashboard, twice on 2026-12-07; the close was traced to `FSEventsCallback`).
  */
 import type { Database } from "bun:sqlite";
-import { basename, dirname } from "node:path";
-import { createWatcher } from "@genesiscz/utils/fs/watcher";
 import { logger } from "@genesiscz/utils/logger";
 import { openWorkDb, workDbPath } from "./db";
 import { journalHead } from "./rows";
@@ -28,16 +31,16 @@ export interface WorkFeed {
     /** The journal position up to which every change is reported. */
     head(): number;
     subscribe(onChange: (change: WorkChange) => void): () => void;
-    /** Reads the journal now and reports what is new. The watch and the safety timer call it. */
+    /** Reads the journal now and reports what is new. The timer calls it. */
     check(): void;
 }
 
-// The folder watch does not fire for every write, so this read is the upper bound of the delay a tab sees. Measured
-// on 2026-12-07 with a CLI write beside an open tab: at 5 s, three of four changes reached the tab 0.9 to 2.3 s after
-// the CLI had ended; at 1 s, all of eight were there before it ended. The read is one indexed query.
-const SAFETY_MS = 1000;
+// This read is the upper bound of the delay a tab sees. Measured on 2026-12-07 with a CLI write beside an open
+// stream and no folder watch: at 1 s, each of eleven changes reached the stream between 0.75 s before and 0.47 s
+// after the CLI had ended. The read is one indexed query.
+const POLL_MS = 1000;
 
-export function createWorkFeed(options: { path?: string; safetyMs?: number; watch?: boolean } = {}): WorkFeed {
+export function createWorkFeed(options: { path?: string; pollMs?: number } = {}): WorkFeed {
     const path = options.path ?? workDbPath();
     const listeners = new Set<(change: WorkChange) => void>();
     let db: Database | null = null;
@@ -90,19 +93,7 @@ export function createWorkFeed(options: { path?: string; safetyMs?: number; watc
 
         armed = true;
         store();
-        setInterval(check, options.safetyMs ?? SAFETY_MS).unref();
-
-        if (options.watch === false) {
-            return;
-        }
-
-        const names = new Set([basename(path), `${basename(path)}-wal`]);
-        createWatcher(dirname(path), check, {
-            debounceMs: 100,
-            filter: (event) => names.has(basename(event.path)),
-        }).catch((error) => {
-            log.warn({ err: error }, "work feed: no folder events; the safety read still reports each change");
-        });
+        setInterval(check, options.pollMs ?? POLL_MS).unref();
     };
 
     return {
@@ -125,7 +116,7 @@ declare global {
     var genesisToolsWorkFeed: WorkFeed | undefined;
 }
 
-/** The feed of this process. It lives on `globalThis`, so a module reload (Vite) arms no second watch; it never closes. */
+/** The feed of this process. It lives on `globalThis`, so a module reload (Vite) arms no second timer; it never closes. */
 export function workFeed(): WorkFeed {
     globalThis.genesisToolsWorkFeed ??= createWorkFeed();
     return globalThis.genesisToolsWorkFeed;
