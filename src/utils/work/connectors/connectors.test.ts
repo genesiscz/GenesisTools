@@ -422,6 +422,15 @@ describe("the sync consumer", () => {
         expect(fake.pulls.at(-1)).toMatchObject({ project: "Other", settings: { target: "Other" } });
     });
 
+    test("a new place in the order is not pushed", async () => {
+        const first = await spot("s1", "bug", "first");
+        const second = await spot("s1", "bug", "second");
+        expect((await runSyncOnce(deps())).pushed).toBe(2);
+        expect((await write(ctx("s1"), { verb: "move", ref: second, before: first })).ok).toBe(true);
+        expect((await runSyncOnce(deps())).pushed).toBe(0);
+        expect(fake.pushed).toHaveLength(2);
+    });
+
     test("a write never calls the connector; the consumer pushes after it, with the label, and a repeat pushes nothing new", async () => {
         const id = await spot("s1", "bug");
         expect(fake.pushed).toHaveLength(0);

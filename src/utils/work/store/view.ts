@@ -8,8 +8,11 @@ import {
     selectChanges,
     selectClaims,
     selectItem,
+    selectLastRank,
     selectMemberBySlot,
     selectPointers,
+    selectRankNear,
+    selectRanksFrom,
     selectRefsFrom,
     selectRefsTo,
 } from "./rows";
@@ -37,7 +40,16 @@ export interface StoreView {
     roleEvidence(id: string, self: string | null, lineage: readonly string[]): { worker: boolean; lead: boolean };
     changes(id: string): Change[];
     pointers(id: string): Pointer[];
+    /** The highest rank of the store. */
+    lastRank(): string | null;
+    /** The nearest rank below or above one, over every item. */
+    rankNear(rank: string, side: "below" | "above"): string | null;
+    /** The ranked items from a rank on, that rank included, nearest first. */
+    ranksFrom(rank: string, side: "below" | "above", limit: number): { id: ItemId; rank: string }[];
 }
+
+/** The order of the children of one parent and of the roots; a row with no rank comes last, oldest first. */
+export const SIBLING_ORDER = "rank IS NULL, rank, created_ts, id";
 
 /** "h_x:t5" → { handoff: "h_x", slot: "t5" }. */
 export function splitSlotRef(ref: string): { handoff: string; slot: string } | null {
@@ -118,6 +130,9 @@ export function sqlView(db: Database): StoreView {
         },
         changes: (id) => selectChanges(db, id),
         pointers: (id) => selectPointers(db, id),
+        lastRank: () => selectLastRank(db),
+        rankNear: (rank, side) => selectRankNear(db, rank, side),
+        ranksFrom: (rank, side, limit) => selectRanksFrom(db, { rank, side, limit }),
     };
 
     return view;

@@ -4,6 +4,7 @@ import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } fro
 import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
 import { asItemId } from "./model/item";
+import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
 import { listItems, showItem, triage } from "./read";
@@ -11,6 +12,8 @@ import { reopen } from "./reopen";
 import { type WorkContext, write } from "./service";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
+import { selectChangesAfter, selectItem } from "./store/rows";
+import { SIBLING_ORDER } from "./store/view";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
     return {
@@ -225,6 +228,138 @@ describe("writes", () => {
                 ?.refs.out.filter((r) => r.kind === "parent")
                 .map((r) => r.to)
         ).toEqual([asItemId(d)]);
+    });
+
+    test("a move places an item between two others; its revision and update time stay", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        const order = () =>
+            db
+                .query<{ id: string }, []>(`SELECT id FROM items ORDER BY ${SIBLING_ORDER}`)
+                .all()
+                .map((row) => row.id);
+        const journal = () => db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM changes").get()?.n;
+        expect(order()).toEqual([a, b, d]);
+        const was = selectItem(db, d);
+
+        expect((await write(c, { verb: "move", ref: d, after: a })).ok).toBe(true);
+        expect(order()).toEqual([a, d, b]);
+        expect(selectItem(db, d)).toMatchObject({ rev: was?.rev, updatedTs: was?.updatedTs });
+
+        const writes = journal();
+        const again = await write(c, { verb: "move", ref: d, after: a, before: b });
+        expect(again.ok && again.data.noop).toBe(true);
+        expect(journal()).toBe(writes);
+
+        expect((await write(c, { verb: "move", ref: d, before: a })).ok).toBe(true);
+        expect(order()).toEqual([d, a, b]);
+        const wrong = await write(c, { verb: "move", ref: d, after: b, before: a });
+        expect(wrong.ok).toBe(false);
+        expect(wrong.diagnostics[0].code).toBe("MOVE_ORDER");
+    });
+
+    test("a move next to a row with no rank gives that row the next key at the end", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        db.run("UPDATE items SET rank = NULL WHERE id = ?", [b]);
+        expect((await write(c, { verb: "move", ref: a, after: b })).ok).toBe(true);
+        expect(
+            db
+                .query<{ id: string }, []>(`SELECT id FROM items ORDER BY ${SIBLING_ORDER}`)
+                .all()
+                .map((row) => row.id)
+        ).toEqual([d, b, a]);
+    });
+
+    test("a null parent takes an item out, through move and through edit; a null field clears it", async () => {
+        const c = ctx("s1");
+        const [a, b] = [await spotted(c, "a"), await spotted(c, "b")];
+        const parents = () => showItem(db, b)?.refs.out.filter((r) => r.kind === "parent").length;
+
+        expect((await write(c, { verb: "move", ref: b, parent: a })).ok).toBe(true);
+        expect(parents()).toBe(1);
+        expect((await write(c, { verb: "move", ref: b, parent: null })).ok).toBe(true);
+        expect(parents()).toBe(0);
+        const none = await write(c, { verb: "move", ref: b, parent: null });
+        expect(none.ok && none.data.noop).toBe(true);
+
+        expect((await write(c, { verb: "edit", ref: b, parent: a })).ok).toBe(true);
+        expect((await write(c, { verb: "edit", ref: b, parent: null })).ok).toBe(true);
+        expect(parents()).toBe(0);
+
+        expect((await write(c, { verb: "edit", ref: b, fields: { due: "2026-12-24", estimate: 3 } })).ok).toBe(true);
+        expect((await write(c, { verb: "edit", ref: b, fields: { due: null } })).ok).toBe(true);
+        expect(selectItem(db, b)?.fields).toMatchObject({ estimate: 3 });
+        expect(selectItem(db, b)?.fields.due).toBeUndefined();
+    });
+
+    test("a move refuses a cycle, through a parent and through a handoff that holds the new parent", async () => {
+        const c = ctx("s1");
+        const [a, b] = [await spotted(c, "a"), await spotted(c, "b")];
+        expect((await write(c, { verb: "move", ref: b, parent: a })).ok).toBe(true);
+        const cycle = await write(c, { verb: "move", ref: a, parent: b });
+        expect(cycle.ok).toBe(false);
+        expect(cycle.diagnostics[0].code).toBe("PARENT_CYCLE");
+
+        const stamp = {
+            v: 1 as const,
+            actor: actor("s1"),
+            ts: "2026-11-17T20:00:00.000Z",
+            origin: { via: "local" as const },
+        };
+        applyChange(db, {
+            ...stamp,
+            item: asItemId("h_cycle"),
+            kind: "created",
+            payload: { title: "pack", project: "Proj", type: "handoff", state: "open", tags: [], fields: {} },
+        });
+        applyChange(db, {
+            ...stamp,
+            item: asItemId("h_cycle"),
+            kind: "linked",
+            payload: { kind: "member", to: b, slot: "t1" },
+        });
+        const through = await write(c, { verb: "move", ref: "h_cycle", parent: b });
+        expect(through.ok).toBe(false);
+        expect(through.diagnostics[0].code).toBe("PARENT_CYCLE");
+    });
+
+    test("the journal applied again to an empty store gives the same ranks", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        expect((await write(c, { verb: "move", ref: d, before: a })).ok).toBe(true);
+        expect((await write(c, { verb: "move", ref: a, after: b })).ok).toBe(true);
+        const ranks = (from: Database) =>
+            from.query<{ id: string; rank: string }, []>("SELECT id, rank FROM items ORDER BY id").all();
+        const copy = openWorkDb(":memory:");
+
+        for (const { seq: _seq, ...change } of selectChangesAfter(db, 0, 1000)) {
+            applyChange(copy, change);
+        }
+
+        expect(ranks(copy)).toEqual(ranks(db));
+        copy.close();
+    });
+
+    test("600 moves to one spot keep every key short: the store spreads a crowded spot", async () => {
+        const c = ctx("s1");
+        const ids: string[] = [];
+
+        for (let index = 0; index < 6; index++) {
+            ids.push(await spotted(c, `item ${index}`));
+        }
+
+        for (let index = 0; index < 600; index++) {
+            const moved = index % 2 === 0 ? ids[4] : ids[5];
+            const reply = await write(c, { verb: "move", ref: moved, after: ids[1] });
+            expect(reply.ok).toBe(true);
+        }
+
+        const rows = db
+            .query<{ id: string; rank: string }, []>(`SELECT id, rank FROM items ORDER BY ${SIBLING_ORDER}`)
+            .all();
+        expect(Math.max(...rows.map((row) => row.rank.length))).toBeLessThanOrEqual(RANK_CROWDED);
+        expect(rows.map((row) => row.id)).toEqual([ids[0], ids[1], ids[5], ids[4], ids[2], ids[3]]);
     });
 
     test("accept, finish, a second finish answers a noop, drop needs a reason", async () => {

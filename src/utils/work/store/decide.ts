@@ -1,9 +1,10 @@
 import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import type { ContextStamp, ContextStampFact, NewChange } from "../model/change";
-import type { Actor, Item, ItemFields, ItemId } from "../model/item";
-import { asItemId } from "../model/item";
+import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId } from "../model/item";
+import { asItemId, mergeFields } from "../model/item";
 import type { CreatedPayload, ItemPatch } from "../model/payloads";
+import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
 import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity } from "../model/vocab";
 import { isOpenState } from "../model/vocab";
 import type { DeliveryReceipt, LegacyAction } from "../ports";
@@ -40,13 +41,16 @@ export type WorkCommand =
           ref: string;
           type?: ItemType;
           severity?: Severity;
-          parent?: string;
+          /** `null` takes the item out of its parent. */
+          parent?: string | null;
           for?: string;
           title?: string;
-          fields?: ItemFields;
+          /** A `null` value clears that field. */
+          fields?: ItemFieldsPatch;
           /** Pair a spotted item with the task or handoff it was seen in (replaces an earlier pairing). */
           during?: string;
       }
+    | { verb: "move"; ref: string; parent?: string | null; before?: string; after?: string }
     | { verb: "link" | "unlink"; ref: string; kind: LinkKind; to: string }
     | { verb: "accept"; refs: string[]; type?: ItemType; severity?: Severity }
     | { verb: "drop"; refs: string[]; why: string }
@@ -188,8 +192,8 @@ function move(
     return { ...base(env, item.id), kind: "moved", payload: { from: item.state, to, ...extra } };
 }
 
-function cleanFields(fields: ItemFields): ItemFields {
-    const out: ItemFields = {};
+function cleanFields<T extends ItemFields | ItemFieldsPatch>(fields: T): T {
+    const out: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(fields)) {
         if (value === undefined) {
@@ -200,10 +204,10 @@ function cleanFields(fields: ItemFields): ItemFields {
             continue;
         }
 
-        (out as Record<string, unknown>)[key] = value;
+        out[key] = value;
     }
 
-    return out;
+    return out as T;
 }
 
 /** The handoff a spotted item belongs to: --during, else the one live claim of the caller or its lead. */
@@ -516,7 +520,7 @@ function typeChangeErrors(env: WriteEnv, item: Item, set: ItemPatch, title: stri
                 ...(severity !== undefined ? { severity } : {}),
                 ...(owner !== undefined ? { for: owner } : {}),
             },
-            { ...item.fields, ...set.fields }
+            mergeFields(item.fields, set.fields)
         ),
         id: item.id,
         recommend: false,
@@ -595,42 +599,13 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
     }
 
     if (cmd.parent !== undefined) {
-        const parent = view.resolve(cmd.parent);
+        const placed = placeUnder(view, env, item, cmd.parent);
 
-        if (parent === null) {
-            return notFound(cmd.parent);
+        if ("refused" in placed) {
+            return placed.refused;
         }
 
-        if (parent.item.id === item.id) {
-            return fail("PARENT_CYCLE", "An item cannot be its own parent.", "parent");
-        }
-
-        // Walk up from the new parent: the item must not be an ancestor of it.
-        let cursor: ItemId | null = parent.item.id;
-        const seen = new Set<string>();
-
-        while (cursor !== null && !seen.has(cursor)) {
-            if (cursor === item.id) {
-                return fail(
-                    "PARENT_CYCLE",
-                    `${parent.item.id} is under ${item.id}; that would make a cycle.`,
-                    "parent"
-                );
-            }
-
-            seen.add(cursor);
-            cursor = view.parentOf(cursor);
-        }
-
-        const current = view.parentOf(item.id);
-
-        if (current !== parent.item.id) {
-            if (current !== null) {
-                changes.push({ ...base(env, item.id), kind: "unlinked", payload: { kind: "parent", to: current } });
-            }
-
-            changes.push({ ...base(env, item.id), kind: "linked", payload: { kind: "parent", to: parent.item.id } });
-        }
+        changes.push(...placed.changes);
     }
 
     if (cmd.during !== undefined) {
@@ -657,6 +632,213 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
 
     const noop = changes.length === 0 && legacy.length === 0;
     return { ok: true, changes, legacy, items: [item.id], diagnostics: [], next: [], ...(noop ? { noop } : {}) };
+}
+
+/** The changes that put an item under a parent, or take it out (`null`). A cycle through a parent or a handoff is refused. */
+function placeUnder(
+    view: StoreView,
+    env: WriteEnv,
+    item: Item,
+    parentRef: string | null
+): { changes: NewChange[] } | { refused: Decision } {
+    const current = view.parentOf(item.id);
+
+    if (parentRef === null) {
+        return {
+            changes:
+                current === null
+                    ? []
+                    : [{ ...base(env, item.id), kind: "unlinked", payload: { kind: "parent", to: current } }],
+        };
+    }
+
+    const parent = view.resolve(parentRef);
+
+    if (parent === null) {
+        return { refused: notFound(parentRef) };
+    }
+
+    if (parent.item.id === item.id) {
+        return { refused: fail("PARENT_CYCLE", "An item cannot be its own parent.", "parent") };
+    }
+
+    // Walk up from the new parent, through parents and through the handoffs that hold a node: the item must not be
+    // above it.
+    const queue: ItemId[] = [parent.item.id];
+    const seen = new Set<string>();
+
+    for (let cursor = queue.pop(); cursor !== undefined; cursor = queue.pop()) {
+        if (cursor === item.id) {
+            return {
+                refused: fail(
+                    "PARENT_CYCLE",
+                    `${parent.item.id} is under ${item.id}; that would make a cycle.`,
+                    "parent"
+                ),
+            };
+        }
+
+        if (seen.has(cursor)) {
+            continue;
+        }
+
+        seen.add(cursor);
+        const above = view.parentOf(cursor);
+
+        if (above !== null) {
+            queue.push(above);
+        }
+
+        for (const membership of view.memberships(cursor)) {
+            queue.push(membership.handoff);
+        }
+    }
+
+    if (current === parent.item.id) {
+        return { changes: [] };
+    }
+
+    const changes: NewChange[] = [];
+
+    if (current !== null) {
+        changes.push({ ...base(env, item.id), kind: "unlinked", payload: { kind: "parent", to: current } });
+    }
+
+    changes.push({ ...base(env, item.id), kind: "linked", payload: { kind: "parent", to: parent.item.id } });
+    return { changes };
+}
+
+/** How many items on each side of a crowded spot get a new key; the next reach is tried while the keys stay long. */
+const SPREAD_REACH = [64, 512, 4096];
+
+/**
+ * The keys at a spot grew long, because many moves went to it. The items around the spot and the moved one get new
+ * keys, spread between the first key on each side that stays.
+ */
+function spreadAround(
+    view: StoreView,
+    env: WriteEnv,
+    item: Item,
+    bounds: { low: string | undefined; high: string | undefined }
+): NewChange[] {
+    let placed: { id: ItemId; from: string | undefined; rank: string }[] = [];
+
+    for (const reach of SPREAD_REACH) {
+        const side = (from: string | undefined, where: "below" | "above") =>
+            from === undefined ? [] : view.ranksFrom(from, where, reach + 2).filter((row) => row.id !== item.id);
+        const below = side(bounds.low, "below");
+        const above = side(bounds.high, "above");
+        const row: { id: ItemId; rank: string | undefined }[] = [
+            ...below.slice(0, reach).reverse(),
+            { id: item.id, rank: item.rank },
+            ...above.slice(0, reach),
+        ];
+        const keys = ranksBetween(below[reach]?.rank, above[reach]?.rank, row.length);
+        placed = row.map((entry, index) => ({ id: entry.id, from: entry.rank, rank: keys[index] }));
+
+        if (keys.every((key) => key.length <= RANK_ROOMY)) {
+            break;
+        }
+    }
+
+    return placed
+        .filter((entry) => entry.from !== entry.rank)
+        .map((entry) => ({ ...base(env, entry.id), kind: "ranked", payload: { rank: entry.rank } }));
+}
+
+/**
+ * Re-parents an item and gives it a place in the one manual order. `after` and `before` name the items it sits
+ * between; with one of them the other bound is that item's nearest neighbour in the whole order.
+ */
+function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const changes: NewChange[] = [];
+
+    if (cmd.parent !== undefined) {
+        const placed = placeUnder(view, env, item, cmd.parent);
+
+        if ("refused" in placed) {
+            return placed.refused;
+        }
+
+        changes.push(...placed.changes);
+    }
+
+    if (cmd.after !== undefined || cmd.before !== undefined) {
+        let last = view.lastRank() ?? undefined;
+        // A row an older build made has no rank; it gets the next key at the end, alone.
+        const rankOf = (neighbour: Item): string => {
+            if (neighbour.rank !== undefined) {
+                return neighbour.rank;
+            }
+
+            last = rankBetween(last, undefined);
+            changes.push({ ...base(env, neighbour.id), kind: "ranked", payload: { rank: last } });
+            return last;
+        };
+        let low: string | undefined;
+        let high: string | undefined;
+
+        for (const [side, ref] of [
+            ["after", cmd.after],
+            ["before", cmd.before],
+        ] as const) {
+            if (ref === undefined) {
+                continue;
+            }
+
+            const neighbour = view.resolve(ref);
+
+            if (neighbour === null) {
+                return notFound(ref);
+            }
+
+            if (neighbour.item.id === item.id) {
+                return fail("MOVE_SELF", "An item cannot sit next to itself.", side);
+            }
+
+            if (side === "after") {
+                low = rankOf(neighbour.item);
+            } else {
+                high = rankOf(neighbour.item);
+            }
+        }
+
+        if (low !== undefined && high !== undefined && low >= high) {
+            return fail("MOVE_ORDER", `${cmd.after} does not sit before ${cmd.before} in the order.`, "before");
+        }
+
+        const between =
+            low !== undefined && high !== undefined && item.rank !== undefined && item.rank > low && item.rank < high;
+
+        if (low === undefined && high !== undefined) {
+            low = view.rankNear(high, "below") ?? undefined;
+        } else if (high === undefined && low !== undefined) {
+            high = view.rankNear(low, "above") ?? undefined;
+        }
+
+        // Its own rank as the found neighbour means it already sits there.
+        const inPlace = between || (item.rank !== undefined && (item.rank === low || item.rank === high));
+
+        if (!inPlace) {
+            const rank = rankBetween(low, high);
+
+            if (rank.length > RANK_CROWDED) {
+                changes.push(...spreadAround(view, env, item, { low, high }));
+            } else {
+                changes.push({ ...base(env, item.id), kind: "ranked", payload: { rank } });
+            }
+        }
+    }
+
+    const noop = changes.length === 0;
+    return { ok: true, changes, legacy: [], items: [item.id], diagnostics: [], next: [], ...(noop ? { noop } : {}) };
 }
 
 function decideLink(cmd: Extract<WorkCommand, { verb: "link" | "unlink" }>, view: StoreView, env: WriteEnv): Decision {
@@ -1442,6 +1624,9 @@ function guardRoles(input: {
                     view.resolve(ref)?.item.state === "spotted" ? check(ref, "accept") : null
                 ),
             ]);
+        case "move":
+            // A place in the order and a place under a parent are references, not edits of the item.
+            return check(command.ref, "reference");
         case "finish":
             return check(command.ref, "finish");
         case "log":
@@ -1495,6 +1680,8 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideAdd(command, view, env);
         case "edit":
             return decideEdit(command, view, env);
+        case "move":
+            return decideMove(command, view, env);
         case "link":
         case "unlink":
             return decideLink(command, view, env);

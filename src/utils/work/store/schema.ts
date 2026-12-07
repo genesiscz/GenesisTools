@@ -1,4 +1,5 @@
 import type { Migration } from "@genesiscz/utils/database/migrations";
+import { ranksFor } from "../model/rank";
 
 /** The scope of the work store's migrations in `_migrations`. */
 export const WORK_SCHEMA_SCOPE = "work";
@@ -131,6 +132,22 @@ export const WORK_MIGRATIONS: Migration[] = [
             if (columns.some(({ name }) => name === "edit_credential")) {
                 db.run("ALTER TABLE handoffs RENAME TO handoff_meta");
             }
+        },
+    },
+    {
+        id: "2026-12-work-v3-rank",
+        description: "one manual order: every item gets a rank, filled once in creation order",
+        apply(db) {
+            db.run("ALTER TABLE items ADD COLUMN rank TEXT");
+            const ids = db.query<{ id: string }, []>("SELECT id FROM items ORDER BY created_ts, id").all();
+            const ranks = ranksFor(ids.length);
+            const update = db.prepare("UPDATE items SET rank = ? WHERE id = ?");
+
+            for (const [index, { id }] of ids.entries()) {
+                update.run(ranks[index], id);
+            }
+
+            db.run("CREATE INDEX items_rank ON items(rank)");
         },
     },
 ];

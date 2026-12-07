@@ -216,7 +216,7 @@ function pushActors(db: Database, id: ItemId, after: number, withPlacements: boo
         : " AND NOT (kind IN ('linked', 'unlinked') AND json_extract(payload, '$.kind') = 'parent')";
     return db
         .query<{ actor: string }, [ItemId, number]>(
-            `SELECT DISTINCT actor FROM changes WHERE item = ? AND seq > ? AND json_extract(origin, '$.via') <> 'connector'${placements}`
+            `SELECT DISTINCT actor FROM changes WHERE item = ? AND seq > ? AND json_extract(origin, '$.via') <> 'connector' AND kind <> 'ranked'${placements}`
         )
         .all(id, after)
         .map(({ actor }) => SafeJSON.parse(actor) as Actor);
@@ -954,7 +954,8 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
 
             for (const change of changes) {
                 // A change a connector made (a pull, a pairing) is not pushed back.
-                if (change.origin.via !== "connector") {
+                // A new place in the manual order is not sent: the order stays on this side.
+                if (change.origin.via !== "connector" && change.kind !== "ranked") {
                     touched.add(change.item);
                 }
             }
