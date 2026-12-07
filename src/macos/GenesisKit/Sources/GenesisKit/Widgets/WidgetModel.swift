@@ -261,6 +261,12 @@ public final class WidgetModel: ObservableObject {
         didSet { if oldValue != nil && previewOpenItemID == nil { resumeHoverExit() } }
     }
     public var previewEntryOpen: Bool { previewOpenItemID != nil }
+    /// The unread answers and results the reader opened in the hover list's Items view, by id, drawn read in their
+    /// own place until the reader leaves that list (`releaseKeptPreviewItems`). Opening one marks it read, and the
+    /// next snapshot lists it only among the read entries below every unread one, or nowhere once it is older than
+    /// the read window: with 99+ unread entries the row the reader had just opened left the screen (Martin,
+    /// 2026-12-07: "as soon as i open some answer / note it disappears from this view").
+    private(set) var keptPreviewItems: [String: WidgetInboxItem] = [:]
 
     func togglePreviewEntry(_ item: WidgetInboxItem) {
         if previewOpenItemID == item.id {
@@ -268,8 +274,21 @@ public final class WidgetModel: ObservableObject {
         } else {
             hoverTask?.cancel()
             previewOpenItemID = item.id
+            if item.isUnreadEntry {
+                var kept = item
+                kept.read = true
+                keptPreviewItems[item.id] = kept
+            }
             markPreviewItemRead(item)
         }
+    }
+
+    /// The reader left the Items list (the hover list closed, or it shows sessions again): the entries opened there
+    /// take their place among the read ones.
+    func releaseKeptPreviewItems() {
+        guard !keptPreviewItems.isEmpty else { return }
+        keptPreviewItems = [:]
+        refreshInboxFeeds()
     }
 
     private func markPreviewItemRead(_ item: WidgetInboxItem) {
@@ -1395,7 +1414,10 @@ public final class WidgetModel: ObservableObject {
     /// A session segment writes its view and filter together. Items keeps the saved session filter.
     public func setPreview(view: String? = nil, filter: String? = nil, sort: String? = nil) {
         guard view != nil || filter != nil || sort != nil else { return }
-        if view == "sessions" { closePreviewEntry() }
+        if view == "sessions" {
+            closePreviewEntry()
+            releaseKeptPreviewItems()
+        }
         writePreferences { preferences in
             if let view { preferences.previewView = view }
             if let filter { preferences.previewFilter = filter }
@@ -1752,14 +1774,20 @@ public final class WidgetModel: ObservableObject {
     private func refreshInboxFeeds() {
         // The hub lists the read entries for the hours it last read; at 0 none show, also before its next snapshot.
         let read = preferences.previewReadHours > 0 ? inbox.recentlyRead ?? [] : []
-        inboxFeeds = WidgetInboxFeeds(inboxOverviewItems, read: read, by: preferences.inboxFeedRuns) {
+        // An entry the reader opened stays where it was, read, until the reader leaves the list; while the hub still
+        // lists it as unread, the hub's copy shows.
+        let listed = Set(inboxOverviewItems.map(\.id))
+        let kept = keptPreviewItems.values.filter { !listed.contains($0.id) }
+        inboxFeeds = WidgetInboxFeeds(inboxOverviewItems + kept, read: read.filter { keptPreviewItems[$0.id] == nil },
+                                      by: preferences.inboxFeedRuns) {
             sessionIndex[$0.key]?.project
         }
     }
 
     /// An entry of the hover list's Items view by its id: an unread or waiting one, else one already read.
     func previewItem(id: String) -> WidgetInboxItem? {
-        inboxOverviewItems.first { $0.id == id } ?? inboxFeeds.read.lazy.flatMap(\.items).first { $0.id == id }
+        inboxOverviewItems.first { $0.id == id } ?? keptPreviewItems[id]
+            ?? inboxFeeds.read.lazy.flatMap(\.items).first { $0.id == id }
     }
 
     nonisolated static func overviewItems(_ sessions: [WidgetInboxSession]) -> [WidgetInboxItem] {
