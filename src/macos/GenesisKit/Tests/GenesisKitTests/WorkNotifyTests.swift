@@ -266,6 +266,7 @@ final class WorkNotifyTests: XCTestCase {
             expected("spotted", .level("inbox")),
             expected("accepted", .inherit),
             expected("claimed", .inherit),
+            expected("fixed", .level("inbox")),
             expected("reopened", .threshold(level: "inbox", minSeverity: "high"), .threshold(level: "off", minSeverity: "high")),
             expected("reopen-undelivered", .inherit),
             expected("dropped", .inherit),
@@ -378,15 +379,27 @@ final class WorkNotifyTests: XCTestCase {
     }
 }
 
+final class WorkNotifyFixedActionTests: XCTestCase {
+    func testTheGridListsTheFixedActionAfterFinished() {
+        let actions = WorkNotifyWords.actions
+        XCTAssertEqual(actions.firstIndex(of: "fixed"), actions.firstIndex(of: "finished").map { $0 + 1 })
+        XCTAssertEqual(WorkNotifyWords.action("fixed"), "Fixed, waits for you")
+        XCTAssertEqual(WorkNotifyPictureFixture.actions, actions)
+    }
+}
+
 enum WorkNotifyPictureFixture {
     static let project = "Orchard"
     static let size = CGSize(width: 1100, height: 600)
-    static let actions = ["spotted", "accepted", "claimed", "finished", "reopened", "reopen-undelivered",
+    static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
                           "dropped", "commented", "sync-held", "sync-failed"]
     static let types = ["bug", "task", "handoff"]
     static let rows: [WorkNotifyRow] = types.enumerated().map { typeIndex, type in
-        WorkNotifyRow(type: type, cells: actions.enumerated().map { actionIndex, action in
-            let index = (typeIndex * actions.count + actionIndex) % 4
+        // "fixed" came after the other columns. It sits on the project layer, so every older cell keeps the layer and
+        // the threshold its tests name.
+        let older = actions.filter { $0 != "fixed" }
+        return WorkNotifyRow(type: type, cells: actions.map { action in
+            let index = older.firstIndex(of: action).map { (typeIndex * older.count + $0) % 4 } ?? 0
             let level = ["inbox", "list", "banner", "off"][index]
             let layer = ["config.project", "default", "config.global", "config.repo"][index]
             let threshold = action == "reopened" ? "high" : nil

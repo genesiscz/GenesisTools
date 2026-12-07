@@ -55,7 +55,9 @@ public struct WorkRowValue: Identifiable, Equatable, Sendable, Decodable {
         self.pairings = pairings
     }
 
-    public var isOpen: Bool { ["spotted", "open", "active", "reopened"].contains(state) }
+    /// The states of an open item: the ones "Move to" offers.
+    public static let openStates = ["spotted", "open", "active", "fixed", "reopened"]
+    public var isOpen: Bool { Self.openStates.contains(state) }
 }
 
 /// An open handoff or epic with its members.
@@ -121,6 +123,8 @@ public struct WorkSnapshotValue: Equatable, Sendable {
 
     public var spotted: [WorkTriageValue] { triage.filter { $0.group == "spotted" } }
     public var reopened: [WorkTriageValue] { triage.filter { $0.group == "reopened-no-worker" } }
+    /// Items an agent fixed that wait for the owner's confirm (the state fixed).
+    public var awaitingConfirm: [WorkTriageValue] { triage.filter { $0.group == "awaits-owner" } }
     public var openHandoffs: [WorkContainerValue] { containers.filter { $0.type == "handoff" } }
 }
 
@@ -205,17 +209,27 @@ public enum WorkScreenAction: Equatable, Sendable {
     // A tree member can belong to another project. Its own settings decide which connector gets the push.
     case unpair(ref: String, connector: String, project: String? = nil)
     case sync(ref: String, project: String? = nil)
-    /// A new parent for the item, or none. The service refuses the item itself and every item below it.
-    case move(ref: String, parent: WorkParentChoice)
+    /// A new parent for the item, or none, and its place beside a sibling: right after `after` or right before
+    /// `before`. The service refuses the item itself and every item below it.
+    case move(ref: String, parent: WorkParentChoice, before: String? = nil, after: String? = nil)
     /// A new item below `parent`.
     case addChild(parent: String, title: String, type: String)
+    /// The owner's confirm of items an agent fixed: each becomes done and keeps the agent's proof. One call for all.
+    case confirm(refs: [String])
 
     public var ref: String {
         switch self {
         case let .claim(ref), let .release(ref), let .comment(ref, _), let .accept(ref), let .drop(ref, _), let .finish(ref, _), let .reopen(ref, _),
-             let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _), let .move(ref, _),
+             let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _), let .move(ref, _, _, _),
              let .addChild(ref, _, _): return ref
+        case let .confirm(refs): return refs.first ?? ""
         }
+    }
+
+    /// Every item the write touches: the refs of a confirm, else the one item.
+    public var refs: [String] {
+        if case let .confirm(refs) = self { return refs }
+        return [ref]
     }
 
     /// The past tense for the notice after the write.
@@ -231,9 +245,10 @@ public enum WorkScreenAction: Equatable, Sendable {
         case let .addMember(_, handoff): return "Added to \(handoff)"
         case .unpair: return "Unpaired"
         case .sync: return "Pushed"
-        case .move(_, .under): return "Moved"
-        case .move(_, .noParent): return "Parent removed"
+        case .move(_, .under, _, _): return "Moved"
+        case .move(_, .noParent, _, _): return "Parent removed"
         case .addChild: return "Added"
+        case .confirm: return "Confirmed"
         }
     }
 
@@ -251,6 +266,7 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .sync: return "sync"
         case .move: return "move"
         case .addChild: return "add a child to"
+        case .confirm: return "confirm"
         }
     }
 }
@@ -383,6 +399,12 @@ public protocol WorkSource: AnyObject {
     func outline(project: String, root: String?) async throws -> WorkOutlineValue
     /// Sets or removes an item's parent (nil keeps it), and places it before or after a sibling.
     func move(ref: String, parent: WorkParentChoice?, before: String?, after: String?) async throws -> WorkActionOutcome
+    /// The open items of every project whose words match `query`, at most `limit`, for the "Move to" chooser.
+    func findOpen(query: String, limit: Int) async throws -> [WorkRowValue]
+    /// The refs of every item below `ref` on any level, handoff members included.
+    func below(ref: String) async throws -> [String]
+    /// The items an agent fixed that wait for the owner's confirm, of one project or, for nil, of every project.
+    func awaitingConfirm(project: String?) async throws -> [WorkRowValue]
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
     /// Store changes from any writer and the service's connection state.
     func changes() -> AsyncStream<WorkSourceEvent>
@@ -475,6 +497,18 @@ extension WorkSource {
     public func move(ref: String, parent: WorkParentChoice?, before: String?, after: String?) async throws -> WorkActionOutcome {
         throw WorkSourceError("This source cannot move items.")
     }
+
+    public func findOpen(query: String, limit: Int) async throws -> [WorkRowValue] {
+        throw WorkSourceError("This source cannot search every project.")
+    }
+
+    public func below(ref: String) async throws -> [String] {
+        throw WorkSourceError("This source cannot read the items below an item.")
+    }
+
+    public func awaitingConfirm(project: String?) async throws -> [WorkRowValue] {
+        throw WorkSourceError("This source cannot read the items that wait for a confirm.")
+    }
 }
 
 /// The `work` area through the generated client. Each answer is an `ActionOutcome` around the method's reply; it is
@@ -523,6 +557,44 @@ public final class LiveWorkSource: WorkSource {
         let rows: [WorkRowValue] = try await listRows(project: project, fields: fields, ref: { $0.ref })
         // The archive reads from newest to oldest.
         return Array(rows.reversed())
+    }
+
+    public func findOpen(query: String, limit: Int) async throws -> [WorkRowValue] {
+        let span = PerfSpans.begin("work.move.find", awaits: true)
+        defer { span.end() }
+        return try reply(await rpc.work.list(Self.findOpenParams(query: query, limit: limit)))
+    }
+
+    public func below(ref: String) async throws -> [String] {
+        struct Row: Decodable { var ref: String }
+        let rows: [Row] = try reply(await rpc.work.list(Self.belowParams(ref: ref)))
+        return rows.map(\.ref)
+    }
+
+    /// Every project (no `project`), the open states only, matched by the service's word search.
+    static func findOpenParams(query: String, limit: Int) -> WorkListParams {
+        WorkListParams(q: query, state: WorkRowValue.openStates.compactMap(WorkListParamsStateItem.init(rawValue:)),
+                       fields: ["ref", "state", "type", "title", "project"], limit: limit)
+    }
+
+    public func awaitingConfirm(project: String?) async throws -> [WorkRowValue] {
+        let span = PerfSpans.begin("work.awaiting.load", awaits: true)
+        defer { span.end() }
+        return try reply(await rpc.work.list(Self.awaitingParams(project: project)))
+    }
+
+    /// The state fixed, of one project or of every project.
+    static func awaitingParams(project: String?) throws -> WorkListParams {
+        guard let fixed = WorkListParamsStateItem(rawValue: "fixed") else {
+            throw WorkSourceError("This build of the Work service has no state fixed.")
+        }
+        return WorkListParams(project: project, state: [fixed], fields: ["ref", "state", "type", "title", "project", "worker"],
+                              limit: 200, call: project.map { WorkListParamsCall(project: $0) })
+    }
+
+    /// Every level below `ref`, handoff members included, in one page of the service's largest size.
+    static func belowParams(ref: String) -> WorkListParams {
+        WorkListParams(under: ref, deep: true, fields: ["ref"], limit: 5000)
     }
 
     private func listRows<Row: Decodable>(project: String? = nil, fields: [String],
@@ -648,9 +720,11 @@ public final class LiveWorkSource: WorkSource {
             let result: UnpairData = try reply(await rpc.work.unpair(params))
             let message = result.removed ? "Unpaired" : "Already unpaired"
             return WorkActionOutcome(ok: true, message: message)
-        case let .move(ref, parent):
-            outcome = try decode(await rpc.work.move(Self.moveParams(ref: ref, parent: parent, before: nil, after: nil,
-                                                                     project: project)))
+        case let .move(ref, parent, before, after):
+            outcome = try decode(await rpc.work.move(Self.moveParams(ref: ref, parent: parent, before: before,
+                                                                     after: after, project: project)))
+        case let .confirm(refs):
+            outcome = try decode(await rpc.work.confirm(WorkConfirmParams(refs: refs, call: .init(project: project))))
         case let .addChild(parent, title, type):
             guard let kind = WorkAddParamsType(rawValue: type) else { throw WorkSourceError("Choose a known work type.") }
             outcome = try decode(await rpc.work.add(WorkAddParams(title: title, type: kind, parent: parent,

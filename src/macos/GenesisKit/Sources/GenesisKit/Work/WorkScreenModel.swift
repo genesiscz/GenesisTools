@@ -8,6 +8,8 @@ public final class WorkOutlinePreferences: ObservableObject {
     public static let shared = WorkOutlinePreferences()
     static let openLevelsKey = "genesiskit.work.outline.openLevels"
     static let dragKey = "genesiskit.work.outline.dragToMove"
+    /// The plan-tree rows a reader opened or closed against the open-levels setting, per project (`WorkFoldStore`).
+    static let foldKey = "genesiskit.work.outline.fold"
     private let store: UserDefaults
 
     /// Rows on this many levels start open; 0 opens every level.
@@ -28,6 +30,39 @@ public final class WorkOutlinePreferences: ObservableObject {
     /// The depth above which rows start open.
     public var openDepth: Int { Self.depth(openLevels) }
     static func depth(_ levels: Int) -> Int { levels <= 0 ? .max : levels }
+
+    /// The saved plan-tree rows per project. A value this build cannot read counts as none, so the setting decides.
+    func savedFolds() -> [String: WorkSavedFolds] {
+        WorkFoldStore.read(store.object(forKey: Self.foldKey)).store?.projects ?? [:]
+    }
+
+    /// Saves one project's rows and keeps the other projects as stored, so two windows keep each other's rows. A
+    /// value a later build wrote stays as it is.
+    func saveFolds(_ folds: WorkSavedFolds, project: String) {
+        let stored = WorkFoldStore.read(store.object(forKey: Self.foldKey))
+        guard !stored.newer else { return }
+        var value = stored.store ?? WorkFoldStore()
+        value.projects[project] = folds.isEmpty ? nil : folds
+        guard value != (stored.store ?? WorkFoldStore()) else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(value) else { return }
+        store.set(String(decoding: data, as: UTF8.self), forKey: Self.foldKey)
+    }
+}
+
+/// A move on the window's undo list. Its handlers hold it, so the undo manager's unowned target stays alive while
+/// Undo or Redo can reach the step.
+private final class WorkMoveStep: Sendable {
+    let ref: String
+    /// "Move “title”", the name Edit > Undo and Redo show.
+    let name: String
+    let from: WorkMovePlace
+    let to: WorkMovePlace
+
+    init(ref: String, name: String, from: WorkMovePlace, to: WorkMovePlace) {
+        self.ref = ref; self.name = name; self.from = from; self.to = to
+    }
 }
 
 public enum WorkLiveState: Equatable, Sendable {
@@ -159,6 +194,10 @@ public final class WorkScreenModel: ObservableObject {
         let preferences = outlinePreferences ?? .shared
         self.outlinePreferences = preferences
         openDepth = preferences.openDepth
+        let saved = preferences.savedFolds()
+        outlineFolds = saved.mapValues { WorkOutlineFolds(opened: Set($0.open), closed: Set($0.closed)) }
+        // A launch keeps no time for each row, so the saved open rows count as older than the saved closed ones.
+        foldOrder = saved.mapValues { $0.open + $0.closed }
         // `@Published` sends before it stores, so the new value comes from the publisher.
         preferenceWatch = preferences.$openLevels.dropFirst().sink { [weak self] levels in
             MainActor.assumeIsolated {
@@ -346,8 +385,17 @@ public final class WorkScreenModel: ObservableObject {
     @Published public private(set) var outline: WorkOutlineValue?
     @Published public private(set) var outlineFailure: String?
     public let outlinePreferences: WorkOutlinePreferences
-    /// The plan-tree rows the reader opened or closed, per project, while the window lives.
+    /// The plan-tree rows the reader opened or closed, per project. The ones that differ from the open-levels setting
+    /// are saved, so they outlast the app (`WorkOutlinePreferences.foldKey`).
     private var outlineFolds: [String: WorkOutlineFolds] = [:]
+    /// The keys of `outlineFolds` in the order they were last opened or closed, oldest first, per project: the saved
+    /// rows are the newest ones.
+    private var foldOrder: [String: [String]] = [:]
+    /// The undo manager of the window the screen shows in, the one Edit > Undo reaches. A move files its step there.
+    public weak var undoManager: UndoManager?
+    private weak var newestMoveStep: WorkMoveStep?
+    /// Undo and Redo steps that wait for a write of their item to end, so they run after it instead of being refused.
+    private var turnWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var openDepth = WorkOutlineFolds.defaultOpenLevels
     private var preferenceWatch: AnyCancellable?
     private var archiveLimit = 200
@@ -398,31 +446,58 @@ public final class WorkScreenModel: ObservableObject {
         updateResults()
     }
 
-    /// Opens or closes one plan-tree row by its node key. The choice lasts while the window lives.
+    /// Opens or closes one plan-tree row by its node key. Without a find the choice is saved for the project; a find's
+    /// own choices last until the next find and are never saved.
     public func setOutline(_ key: String, open: Bool) {
         guard let project = snapshot?.project else { return }
         var folds = outlineFolds[project] ?? .init()
         if filter.isActive {
             if open { folds.closedWhileFinding.remove(key) } else { folds.closedWhileFinding.insert(key) }
-        } else if open {
-            folds.opened.insert(key)
-            folds.closed.remove(key)
+            outlineFolds[project] = folds
         } else {
-            folds.closed.insert(key)
-            folds.opened.remove(key)
+            if open {
+                folds.opened.insert(key)
+                folds.closed.remove(key)
+            } else {
+                folds.closed.insert(key)
+                folds.opened.remove(key)
+            }
+            outlineFolds[project] = folds
+            var order = foldOrder[project] ?? []
+            order.removeAll { $0 == key }
+            order.append(key)
+            foldOrder[project] = order
+            saveFolds(project)
         }
-        outlineFolds[project] = folds
         updateResults()
     }
 
-    /// Right and Left on the selected plan-tree row: open or close it, and Left on a closed row selects the row above
-    /// it. False when the selection is no plan-tree row, so the key can do its other work.
+    /// Saves the project's rows that differ from the open-levels setting, the newest `WorkSavedFolds.limit`. A tree
+    /// read whole drops the rows it no longer has.
+    private func saveFolds(_ project: String) {
+        let whole = outline.flatMap { !$0.truncated && ($0.project ?? project) == project ? $0 : nil }
+        let saved = WorkSavedFolds(outlineFolds[project] ?? .init(), order: foldOrder[project] ?? [],
+                                   openDepth: openDepth, known: whole.map { Set($0.nodes.map(\.key)) })
+        outlinePreferences.saveFolds(saved, project: project)
+    }
+
+    /// Right and Left on the selected plan-tree row, the way an outline takes them. Right opens a closed row and, on
+    /// an open one, selects its first child. Left closes an open row and, on a closed row or a leaf, selects the row
+    /// above it. False when the selection is no plan-tree row, so the key can do its other work.
     @discardableResult
     public func foldSelection(open: Bool) -> Bool {
-        guard let ref = itemRef, let row = results?.outline.first(where: { $0.ref == ref }) else { return false }
-        if row.isExpandable && row.isExpanded != open {
-            setOutline(row.id, open: open)
-        } else if !open, let above = row.node.above {
+        guard let ref = itemRef, let rows = results?.outline,
+              let index = rows.firstIndex(where: { $0.ref == ref }) else { return false }
+        let row = rows[index]
+        if open {
+            if row.isExpandable && !row.isExpanded {
+                setOutline(row.id, open: true)
+            } else if row.isExpanded, index + 1 < rows.count, rows[index + 1].node.depth > row.node.depth {
+                select(rows[index + 1].ref)
+            }
+        } else if row.isExpanded {
+            setOutline(row.id, open: false)
+        } else if let above = row.node.above {
             select(above)
         }
         return true
@@ -562,6 +637,17 @@ public final class WorkScreenModel: ObservableObject {
         rows.append(contentsOf: index)
         let children = itemRef == ref ? Set(itemDetail?.children.map(\.ref) ?? []) : []
         return WorkMoveTarget.candidates(for: ref, outline: outline?.nodes ?? [], rows: rows, excluding: children)
+    }
+
+    /// The most rows one "Move to" search reads.
+    static let moveSearchLimit = 200
+
+    /// "Move to" over every project: the open items whose words match `query`, never `ref` and never an item below it
+    /// on any level. A failed read throws, so the chooser can say so.
+    public func searchMoveTargets(for ref: String, query: String) async throws -> [WorkMoveTarget] {
+        let below = try await source.below(ref: ref)
+        let rows = try await source.findOpen(query: query, limit: Self.moveSearchLimit)
+        return WorkMoveTarget.candidates(for: ref, outline: [], rows: rows, excluding: Set(below))
     }
 
     public func select(_ ref: String?) {
@@ -826,22 +912,32 @@ public final class WorkScreenModel: ObservableObject {
     /// The one write of the screen. It acts on the item's own project and previews the new state at once. It answers
     /// true only when the service acknowledged this specific write, so a reason editor keeps its draft until then.
     @discardableResult
-    public func write(_ action: WorkScreenAction) async -> Bool {
+    public func write(_ action: WorkScreenAction) async -> Bool { await write(action, history: nil) }
+
+    /// A move that Undo takes back or Redo does again; neither is a new step on the undo list.
+    private enum MoveHistory { case undo, redo }
+
+    private func write(_ action: WorkScreenAction, history: MoveHistory?) async -> Bool {
         let project = itemRef == action.ref ? (itemDetail?.item.project ?? self.project) : self.project
-        guard let project, !pending.contains(action.ref) else { return false }
+        guard let project, !action.refs.contains(where: pending.contains) else { return false }
         let item = rowInfo(for: action.ref)
-        let itemTitle = item?.title ?? (itemDetail?.item.id == action.ref ? itemDetail?.item.title : nil) ?? "Work item"
+        let itemTitle = action.refs.count > 1 ? Plural.count(action.refs.count, "item")
+            : item?.title ?? (itemDetail?.item.id == action.ref ? itemDetail?.item.title : nil) ?? "Work item"
         let target: String
         if case let .addMember(_, handoff) = action { target = rowInfo(for: handoff)?.title ?? "handoff" }
         else { target = "" }
         let accepting = snapshot?.spotted.contains(where: { $0.ref == action.ref }) == true
-        pending.insert(action.ref)
-        defer { pending.remove(action.ref) }
+        // Where a move takes the item from, read before the service changes it: its Undo puts it back there.
+        var origin: WorkMovePlace?
+        if history == nil, case .move = action { origin = movePlace(of: action.ref) }
+        pending.formUnion(action.refs)
+        defer { for ref in action.refs { endTurn(ref) } }
         switch action {
         case .finish: pendingItemStates[action.ref] = "done"
         case .drop: pendingItemStates[action.ref] = "dropped"
         case .accept: pendingItemStates[action.ref] = "open"
         case .reopen: pendingItemStates[action.ref] = "reopened"
+        case let .confirm(refs): for ref in refs { pendingItemStates[ref] = "done" }
         default: break
         }
         showPendingItemStates()
@@ -863,19 +959,23 @@ public final class WorkScreenModel: ObservableObject {
                 shown.message = "“\(itemTitle)” · \(result.message)"
             case .accept, .drop, .finish, .claim, .release, .comment:
                 shown.message = "\(action.done): \(itemTitle)"
-            case let .move(_, parent):
+            case let .move(_, parent, _, _):
+                let back = history == .undo
                 if case let .under(target) = parent {
-                    shown.message = "Moved “\(itemTitle)” below “\(title(for: target) ?? target)”"
+                    shown.message = "Moved “\(itemTitle)”\(back ? " back" : "") below “\(title(for: target) ?? target)”"
                 } else {
-                    shown.message = "“\(itemTitle)” has no parent now"
+                    shown.message = "“\(itemTitle)” has no parent \(back ? "again" : "now")"
                 }
+            case .confirm:
+                shown.message = action.refs.count > 1 ? "Confirmed \(itemTitle)" : "Confirmed: \(itemTitle)"
             case let .addChild(_, childTitle, _):
                 shown.message = "Added “\(childTitle)” below “\(itemTitle)”"
             }
         } else if result.partial {
             shown.message = "“\(itemTitle)” · \(result.message)"
         } else {
-            shown.message = "Could not \(action.verb) “\(itemTitle)”"
+            shown.message = action.refs.count > 1 ? "Could not \(action.verb) \(itemTitle)"
+                : "Could not \(action.verb) “\(itemTitle)”"
         }
         let failure = result.ok ? nil : FailureReport.unexpected(result.message, outcome: shown.message,
                                                                 action: action.verb.capitalized, area: "work", app: .launch)
@@ -888,18 +988,27 @@ public final class WorkScreenModel: ObservableObject {
         notices.removeAll { $0.ref == action.ref && $0.project == project }
         let notice = WorkActionNotice(project: project, ref: action.ref, outcome: shown, failure: failure)
         notices.append(notice)
+        var undo: [StackedNotice.Action] = []
+        if result.ok, let origin, case let .move(ref, parent, before, after) = action,
+           let step = recordMove(ref: ref, title: itemTitle, from: origin,
+                                 to: WorkMovePlace(parent: parent, before: before, after: after)) {
+            undo = [.undo { [weak self] _ in self?.undoFromNotice(step) }]
+        }
         stackedNotices[notice.id] = result.ok
-            ? noticeStack.push(.init(text: shown.message), replacing: replacing)
+            ? noticeStack.push(.init(text: shown.message, actions: undo), replacing: replacing)
             : noticeStack.push(.init(text: shown.message, tone: .error, actions: failure.map { [.details($0)] } ?? []),
                                replacing: replacing)
         if notices.count > Self.retainedItemNoticeLimit, let oldest = notices.first {
             clearNotice(oldest.id)
         }
-        if let state = pendingItemStates.removeValue(forKey: action.ref), result.ok,
-           let confirmedSnapshot, confirmedSnapshot.project == project {
+        var acknowledged: [String: String] = [:]
+        for ref in action.refs {
+            if let state = pendingItemStates.removeValue(forKey: ref) { acknowledged[ref] = state }
+        }
+        if !acknowledged.isEmpty, result.ok, let confirmedSnapshot, confirmedSnapshot.project == project {
             // Another write can preview its state before this read completes. Keep the acknowledged state in that
             // preview until a newer service snapshot arrives.
-            self.confirmedSnapshot = confirmedSnapshot.previewing([action.ref: state])
+            self.confirmedSnapshot = confirmedSnapshot.previewing(acknowledged)
         }
         if !result.ok { showPendingItemStates() }
         invalidateFindReads()
@@ -907,6 +1016,96 @@ public final class WorkScreenModel: ObservableObject {
         // The same read refreshes the list beside an open item, so no separate list read is left to cancel.
         read()
         return result.ok
+    }
+
+    // MARK: - Undo of a move
+
+    /// Where the item sits now: its parent and its neighbour among the siblings in the plan tree, or the parent its
+    /// details name when the tree does not hold it. Nil when neither is read; the move gets no Undo then.
+    private func movePlace(of ref: String) -> WorkMovePlace? {
+        if let place = WorkMovePlace.current(of: ref, in: outline?.nodes ?? []) { return place }
+        let detail = cachedDetails[ref] ?? (itemDetail?.item.id == ref ? itemDetail : nil)
+        return detail.map { found in
+            WorkMovePlace(parent: found.ancestors.last.map { WorkParentChoice.under($0.ref) } ?? .noParent)
+        }
+    }
+
+    /// Files a done move on the window's undo list as "Move “title”". A move that changed nothing gets no step.
+    private func recordMove(ref: String, title: String, from: WorkMovePlace, to: WorkMovePlace) -> WorkMoveStep? {
+        guard from.parent != to.parent || to.before != nil || to.after != nil else { return nil }
+        let step = WorkMoveStep(ref: ref, name: "Move “\(title)”", from: from, to: to)
+        newestMoveStep = step
+        if let undoManager {
+            undoManager.beginUndoGrouping()
+            register(step, back: true, on: undoManager)
+            undoManager.endUndoGrouping()
+        }
+        return step
+    }
+
+    /// Files `step` on `manager` as the move that takes it back (`back`) or does it again. Inside an Undo the manager
+    /// files it as the Redo, inside a Redo as the Undo.
+    private func register(_ step: WorkMoveStep, back: Bool, on manager: UndoManager) {
+        // The manager holds its target unowned: this closure keeps the step alive while the step is on a list.
+        manager.registerUndo(withTarget: step) { [weak self, weak manager] _ in
+            MainActor.assumeIsolated {
+                guard let self, let manager else { return }
+                self.run(step, back: back, on: manager)
+            }
+        }
+        manager.setActionName(step.name)
+    }
+
+    /// One Undo or Redo of a move. Its counterpart goes on the other list at once, before the service answers, so an
+    /// edit made meanwhile lands above it (swift gotchas: an asynchronous Undo owns its step).
+    private func run(_ step: WorkMoveStep, back: Bool, on manager: UndoManager) {
+        register(step, back: !back, on: manager)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.awaitTurn(step.ref)
+            let place = back ? step.from : step.to
+            guard !(await self.write(place.action(step.ref), history: back ? .undo : .redo)) else { return }
+            self.restore(step, back: back, on: manager)
+        }
+    }
+
+    /// After a refused Undo or Redo, whose notice shows the store's words: its counterpart leaves the other list. A
+    /// refused Undo goes back on the Undo list when its counterpart was the only Redo, so it lands where it was.
+    /// NSUndoManager files nothing on the Redo list outside an Undo, so a refused Redo is gone.
+    private func restore(_ step: WorkMoveStep, back: Bool, on manager: UndoManager) {
+        let alone = back && manager.canRedo && manager.redoActionName == step.name
+        manager.removeAllActions(withTarget: step)
+        guard alone, !manager.canRedo else { return }
+        manager.beginUndoGrouping()
+        register(step, back: true, on: manager)
+        manager.endUndoGrouping()
+    }
+
+    /// The Undo of a move's notice: Edit > Undo when the move is the newest step there, else the move back by itself,
+    /// and the step leaves the list.
+    private func undoFromNotice(_ step: WorkMoveStep) {
+        if let undoManager, newestMoveStep === step, undoManager.canUndo, undoManager.undoActionName == step.name {
+            undoManager.undo()
+            return
+        }
+        undoManager?.removeAllActions(withTarget: step)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.awaitTurn(step.ref)
+            _ = await self.write(step.from.action(step.ref), history: .undo)
+        }
+    }
+
+    /// Waits while a write of `ref` runs; Undo pressed during a move then runs after it.
+    private func awaitTurn(_ ref: String) async {
+        while pending.contains(ref) {
+            await withCheckedContinuation { turnWaiters[ref, default: []].append($0) }
+        }
+    }
+
+    private func endTurn(_ ref: String) {
+        pending.remove(ref)
+        for waiter in turnWaiters.removeValue(forKey: ref) ?? [] { waiter.resume() }
     }
 
     private func rowInfo(for ref: String) -> (title: String, pairings: [WorkPairingValue]?)? {
