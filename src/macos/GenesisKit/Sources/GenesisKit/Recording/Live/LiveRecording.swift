@@ -27,7 +27,10 @@ public struct LiveRecording: Equatable, Identifiable, Sendable {
     public var displays: [Display]
     public var frames: Int
     public var lastFrameAt: Date?
+    /// Every warning in one text, as an older recorder sends it.
     public var warning: String?
+    /// Each warning on its own (`warnings` in the entry); empty from a recorder that sends only `warning`.
+    public var warnings: [String] = []
     public var folder: String?
     /// The commands this recorder obeys.
     public var controls: [String]
@@ -81,6 +84,13 @@ public struct LiveRecording: Equatable, Identifiable, Sendable {
         self.controls = controls
         self.socket = socket
         self.panel = panel
+    }
+
+    /// One text per problem: the list when the recorder sends one, else its single `warning` text.
+    public var warningLines: [String] {
+        if !warnings.isEmpty { return warnings }
+
+        return warning.map { [$0] } ?? []
     }
 
     public var isRecording: Bool { state == "recording" }
@@ -247,7 +257,7 @@ public struct LiveRecordingStore: Sendable {
         let controls = (object["controls"] as? [String]) ?? LiveRecordingCommand.legacyMethods
         let title = (object["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
 
-        return LiveRecording(
+        var recording = LiveRecording(
             id: id, kind: object["kind"] as? String ?? "recording", title: title, pid: pid, startedAt: startedAt,
             state: object["state"] as? String ?? "recording", displays: displays,
             frames: (object["frames"] as? NSNumber)?.intValue ?? 0, lastFrameAt: date(object["lastFrameAt"]),
@@ -255,6 +265,15 @@ public struct LiveRecordingStore: Sendable {
             folder: (object["folder"] as? String).flatMap { $0.isEmpty ? nil : $0 }, controls: controls,
             socket: (object["socket"] as? String).flatMap { $0.isEmpty ? nil : $0 },
             panel: object["panel"] as? Bool ?? false)
+        recording.warnings = warningList(object["warnings"])
+        return recording
+    }
+
+    /// The non-empty texts of a `warnings` array; anything else is no list.
+    static func warningList(_ value: Any?) -> [String] {
+        ((value as? [Any]) ?? []).compactMap { $0 as? String }.filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     /// An ISO 8601 string, with or without fractional seconds, or epoch milliseconds.

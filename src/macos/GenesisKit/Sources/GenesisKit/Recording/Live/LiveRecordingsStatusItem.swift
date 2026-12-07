@@ -255,9 +255,9 @@ public final class LiveRecordingsStatusItem: NSObject, NSMenuDelegate {
             }
 
             // Always present, hidden while empty, so a warning that appears in an open menu shows in place.
-            let warning = infoRow(recording.warning ?? "", font: .menuFont(ofSize: 12), color: .systemOrange,
+            let warning = infoRow("", font: .menuFont(ofSize: 12), color: .systemOrange,
                                   symbol: "exclamationmark.triangle.fill")
-            warning.isHidden = recording.warning == nil
+            Self.showWarnings(recording.warningLines, in: warning)
             menu.addItem(warning)
             let error = infoRow(recording.lastError ?? "", font: .menuFont(ofSize: 12), color: .systemRed,
                                 symbol: "xmark.octagon.fill")
@@ -381,9 +381,7 @@ public final class LiveRecordingsStatusItem: NSObject, NSMenuDelegate {
             rows.toggle.isEnabled = recording.toggleCommand != nil
             rows.stop.isEnabled = recording.allows(.stop)
             rows.marker?.isEnabled = !recording.isPaused && !recording.isStopping
-            rows.warning.attributedTitle = Self.attributed(recording.warning ?? "", font: .menuFont(ofSize: 12),
-                                                           color: .systemOrange)
-            rows.warning.isHidden = recording.warning == nil
+            Self.showWarnings(recording.warningLines, in: rows.warning)
             rows.error.attributedTitle = Self.attributed(recording.lastError ?? "", font: .menuFont(ofSize: 12),
                                                          color: .systemRed)
             rows.error.isHidden = recording.lastError == nil
@@ -401,6 +399,56 @@ public final class LiveRecordingsStatusItem: NSObject, NSMenuDelegate {
 
     private static func attributed(_ text: String, font: NSFont, color: NSColor) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+    }
+
+    /// The widest a warning line runs before it wraps; a menu row never wraps by itself, so a long warning ran off
+    /// the menu's edge cut (2026-12-07: four notes glued in one line, the end missing).
+    static let warningWidth: CGFloat = 380
+
+    /// The warning row: one paragraph per problem, each wrapped at `warningWidth`, a bullet before each when there
+    /// are several, the whole text as its tooltip; hidden while there is none.
+    private static func showWarnings(_ lines: [String], in row: NSMenuItem) {
+        let font = NSFont.menuFont(ofSize: 12)
+        let text = warningText(lines, font: font, width: warningWidth)
+        row.attributedTitle = attributed(text, font: font, color: .systemOrange)
+        row.toolTip = lines.isEmpty ? nil : lines.joined(separator: "\n")
+        row.isHidden = lines.isEmpty
+    }
+
+    /// Each problem on its own lines, wrapped at word boundaries to `width`; a word longer than the width keeps its
+    /// own line whole, so nothing is cut.
+    static func warningText(_ lines: [String], font: NSFont, width: CGFloat) -> String {
+        let bulleted = lines.count > 1
+        return lines.map { line in
+            let wrapped = wrap(line, font: font, width: bulleted ? width - indentWidth(font) : width)
+            guard bulleted else { return wrapped.joined(separator: "\n") }
+
+            return wrapped.enumerated().map { index, part in index == 0 ? "• \(part)" : "   \(part)" }
+                .joined(separator: "\n")
+        }.joined(separator: "\n")
+    }
+
+    private static func indentWidth(_ font: NSFont) -> CGFloat {
+        max(("• " as NSString).size(withAttributes: [.font: font]).width,
+            ("   " as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    static func wrap(_ text: String, font: NSFont, width: CGFloat) -> [String] {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        var lines: [String] = []
+        var current = ""
+        for word in words {
+            let candidate = current.isEmpty ? word : "\(current) \(word)"
+            if current.isEmpty || (candidate as NSString).size(withAttributes: [.font: font]).width <= width {
+                current = candidate
+            } else {
+                lines.append(current)
+                current = word
+            }
+        }
+        if !current.isEmpty { lines.append(current) }
+
+        return lines
     }
 
     private func action(_ title: String, symbol: String, selector: Selector?, recording: LiveRecording, enabled: Bool,

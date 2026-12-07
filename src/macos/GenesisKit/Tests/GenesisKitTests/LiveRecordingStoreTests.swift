@@ -180,6 +180,37 @@ final class LiveRecordingStoreTests: XCTestCase {
                        "/Users/x/.genesis-tools/recordings/live")
     }
 
+    func testEntryWarningsDecodeOnePerProblem() throws {
+        let json = #"""
+        {"id":"m-2","pid":42,"startedAt":"2026-12-07T11:49:00Z","warning":"A. B.","warnings":["a","b"]}
+        """#
+        let entry = try XCTUnwrap(LiveRecordingStore.decode(Data(json.utf8)))
+        XCTAssertEqual(entry.warningLines, ["a", "b"])
+        let older = try XCTUnwrap(LiveRecordingStore.decode(Data(#"{"id":"o","pid":1,"startedAt":0,"warning":"one"}"#.utf8)))
+        XCTAssertEqual(older.warningLines, ["one"])
+    }
+
+    @MainActor
+    func testMenuWarningWrapsEachProblemAndCutsNothing() {
+        let font = NSFont.menuFont(ofSize: 12)
+        let problems = [
+            "The continuous sound did not start at 12:50 (audio-record did not become ready). The sound is recorded inside the screen pieces; sound between two pieces can be missing.",
+            "Capture failed 3 times in a row: the capture stream failed; it keeps trying.",
+            "Kept 2 sound file(s) a capture left behind.",
+        ]
+        let text = LiveRecordingsStatusItem.warningText(problems, font: font, width: 240)
+        let lines = text.components(separatedBy: "\n")
+        XCTAssertEqual(lines.filter { $0.hasPrefix("• ") }.count, 3, "each problem starts its own bulleted line")
+        XCTAssertGreaterThan(lines.count, 3, "a long problem wraps")
+        for line in lines {
+            XCTAssertLessThanOrEqual((line as NSString).size(withAttributes: [.font: font]).width, 240 + 1, line)
+        }
+        let words = text.replacingOccurrences(of: "• ", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        XCTAssertEqual(words, problems.joined(separator: " "), "every word is still there, in its order")
+        XCTAssertFalse(text.contains(".;"))
+        XCTAssertEqual(LiveRecordingsStatusItem.warningText(["short"], font: font, width: 240), "short")
+    }
+
     func testMenuDetailLine() {
         let start = Date(timeIntervalSince1970: 1_000)
         let entry = LiveRecording(id: "c", kind: "control-session", title: "t", pid: 1, startedAt: start,
