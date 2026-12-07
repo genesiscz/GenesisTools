@@ -704,6 +704,7 @@
         "markdown-it": "^15.0.1",
         "markdown-it-task-lists": "^2.1.1",
         "marked": "^18.0.11",
+        "motion": "^14.14.0",
         "octokit": "^5.0.5",
         "ofetch": "^1.5.1",
         "oxc-parser": "^0.147.0",
