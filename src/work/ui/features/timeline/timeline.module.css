@@ -1,0 +1,111 @@
+/* P15: the timeline. Arc's gantt classes draw the time scale, the bars, the markers and the today line. This file
+   gives them the variables that Arc's screen shell would set, in the dashboard's own tokens, and adds the parts the
+   gantt has no class for: the tree column of an outline. Every colour is a theme token or a work variable. */
+.frame {
+    --ss-main: var(--background);
+    --ss-hover: var(--work-wash);
+    --gt-row: var(--work-row-h);
+    --gt-bar: calc(var(--work-row-h) - 0.75rem);
+    --gt-select: var(--work-wash-strong);
+    --gt-tint: 15%;
+    --gt-fill: 32%;
+    --gt-edge: 34%;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    font-size: 0.8125rem;
+}
+
+.chart {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.notice {
+    flex: none;
+    padding: 0.375rem var(--work-pad-x);
+    border-bottom: 1px solid var(--work-hairline);
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+.row[data-match="false"] {
+    color: var(--muted-foreground);
+}
+
+.toggle {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 0.25rem;
+    color: var(--muted-foreground);
+}
+
+.toggle:hover {
+    color: var(--foreground);
+    background: var(--work-wash);
+}
+
+.toggle svg {
+    transition: rotate var(--arc-duration-fast) var(--arc-ease-standard);
+}
+
+.toggle[aria-expanded="true"] svg {
+    rotate: 90deg;
+}
+
+.spacer {
+    width: 1rem;
+    flex: none;
+}
+
+.title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 0.25rem;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit;
+    cursor: pointer;
+}
+
+.title:hover {
+    color: var(--foreground);
+}
+
+.parent {
+    font-weight: 500;
+    color: var(--foreground);
+}
+
+.date {
+    flex: none;
+    margin-left: auto;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground);
+}
+
+.srOnly {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .toggle svg {
+        transition: none;
+    }
+}
