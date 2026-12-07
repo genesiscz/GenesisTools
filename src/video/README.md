@@ -12,6 +12,7 @@ tools video frames ./demo.mp4 --fps 2 --frames-per-image 16  # contact sheets pl
 tools video shrink ./talk.mp4 --to 400MB                     # try every preset, recommend one, encode, check
 tools video encode ./clips --dry-run                         # what a batch re-encode would do; writes nothing
 tools video stream download ./page.har --out talk.mp4        # save a broadcast from a HAR; run it again to resume
+tools video youtube download https://www.youtube.com/live/<id>  # a YouTube live stream from its first second
 tools video kick download somechannel --range day --out-dir ./clips  # a channel's clips as MP4 (twitch alike)
 ```
 
@@ -29,6 +30,7 @@ tools video kick download somechannel --range day --out-dir ./clips  # a channel
 | `shrink <file>`              | Measure the presets, recommend one, encode, check        |
 | `encode <paths...>`          | Re-encode files or folders, keep only verified output    |
 | `stream download [source]`   | Save a broadcast from a HAR, a URL or a browser page     |
+| `youtube download <url>`     | Save a YouTube video or live stream, video and audio at once |
 | `kick list-clips <channel>`  | List a Kick channel's clips                              |
 | `kick download <targets...>` | Save Kick clips as MP4 (no re-encode) with a manifest    |
 | `kick vods <channel>`        | List a Kick channel's VODs and their access              |
@@ -399,6 +401,23 @@ playlist they were captured for, never to another host a playlist points at.
 
 A new platform is one file in `stream/providers/` that implements `StreamProvider` (find its answers in a HAR, ask the
 API now) and one entry in `STREAM_PROVIDERS`.
+
+### youtube download: a video or a live stream from its first second
+
+```sh
+tools video youtube download https://www.youtube.com/live/<id>          # live: from its start, followed to its end
+tools video youtube download https://www.youtube.com/watch?v=<id> --quality 720
+tools video youtube download <url> --out-dir ~/Movies/talks --json
+```
+
+It reads the video's details, then downloads the best video and the best audio at the same time (two yt-dlp
+processes, `--fragments` each, default 8) into `<out-dir>/<id>.parts`, and joins them with `ffmpeg -c copy` into
+`<channel> - <title> [<id>].mp4`. A live stream (`is_live`) and the replay of an ended one (`post_live`) are taken
+from their first second unless `--no-from-start`. The joined file is checked (a video and an audio track, not
+shorter than its input) before it gets its name, and the parts then go to the `tools rm` trash. Run the same
+command again to resume; a finished file is not downloaded again. `--max-hours` (default 12) stops a stream that
+never ends. Needs `yt-dlp` and `ffmpeg` (`brew install yt-dlp ffmpeg`); when YouTube changes its player, run
+`yt-dlp -U` first.
 
 ### kick, twitch: clips, VODs and the clips manifest
 

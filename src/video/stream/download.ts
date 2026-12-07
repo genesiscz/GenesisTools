@@ -826,7 +826,7 @@ export async function downloadStream(options: StreamDownloadOptions): Promise<St
  * during the grace time. The folder is this tool's own work data, so it needs no approval. A failed move keeps the
  * folder and only logs it.
  */
-function discardParts(partsDir: string): string | null {
+export function discardParts(partsDir: string): string | null {
     try {
         const config = loadRmConfig();
         const caller = rmCallerFromRuntime();

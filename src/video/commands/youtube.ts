@@ -1,0 +1,88 @@
+import { parseNonNegativeInt } from "@genesiscz/utils/cli";
+import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
+import { formatBytes } from "@genesiscz/utils/format";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { logger, out } from "@genesiscz/utils/logger";
+import type { Command } from "commander";
+import { downloadYoutube, type YoutubeDownloadEvent } from "../lib/youtube/download";
+import type { TrackKind, TrackProgress } from "../lib/youtube/plan";
+
+interface DownloadFlags {
+    outDir?: string;
+    quality: string;
+    fragments: string;
+    fromStart: boolean;
+    maxHours: string;
+    json?: boolean;
+}
+
+function describeTrack(kind: TrackKind, progress: TrackProgress | undefined): string {
+    if (!progress) {
+        return `${kind} waiting`;
+    }
+
+    const fragments = progress.fragments ? ` (fragment ${progress.fragments.done}/${progress.fragments.total})` : "";
+    return `${kind} ${progress.percent.toFixed(1)}%${fragments}`;
+}
+
+function showEvent(event: YoutubeDownloadEvent): void {
+    if (event.kind === "started") {
+        const { meta, fromStart } = event;
+        const start = fromStart ? ", taken from its start" : "";
+        out.log.info(`${meta.channel}: ${meta.title} [${meta.id}] is ${meta.liveStatus}${start}`);
+        out.log.info(`Saving to ${event.file}`);
+    } else if (event.kind === "already-downloaded") {
+        out.log.info(`Already downloaded: ${event.file}`);
+    } else if (event.kind === "progress") {
+        out.log.info(`${describeTrack("video", event.video)} | ${describeTrack("audio", event.audio)}`);
+    } else {
+        out.log.info("Both tracks are complete. Joining them without re-encoding.");
+    }
+}
+
+export function registerYoutubeCommands(program: Command): void {
+    const youtube = program
+        .command("youtube")
+        .description("Download a YouTube video or a live stream, from its first second");
+
+    youtube
+        .command("download <url>")
+        .description(
+            "Download a YouTube video, a live stream or the replay of one. Video and audio download at the same time, then are joined without re-encoding. A live stream is taken from its start and followed until it ends. Run it again with the same --out-dir to resume."
+        )
+        .option("--out-dir <dir>", "Folder for the result (default: ~/Downloads/yt-<id>)")
+        .option("--quality <value>", "best (default) or a height such as 720", "best")
+        .option("--fragments <n>", "Fragments fetched at once for each track", "8")
+        .option("--no-from-start", "Follow a live stream from now on instead of from its first second")
+        .option("--max-hours <n>", "Stop after this many hours, so a stream that never ends cannot run forever", "12")
+        .option("--json", "Print the result as JSON")
+        .action(async (url: string, flags: DownloadFlags) => {
+            await withInterrupt(
+                async (signal) => {
+                    try {
+                        const result = await downloadYoutube({
+                            url,
+                            options: {
+                                outDir: flags.outDir,
+                                quality: flags.quality,
+                                fragments: parseNonNegativeInt(flags.fragments, "--fragments"),
+                                fromStart: flags.fromStart,
+                                maxHours: parseNonNegativeInt(flags.maxHours, "--max-hours"),
+                            },
+                            signal,
+                            onEvent: showEvent,
+                        });
+                        const length =
+                            result.durationSec === null ? "unknown length" : `${Math.round(result.durationSec)} s`;
+                        out.log.success(`Saved ${result.file} (${formatBytes(result.bytes)}, ${length})`);
+                        out.result(flags.json ? SafeJSON.stringify(result, null, 2) : result.file);
+                    } catch (error) {
+                        logger.error({ error }, "YouTube download failed");
+                        out.log.error(error instanceof Error ? error.message : String(error));
+                        process.exitCode = 1;
+                    }
+                },
+                { handleTermination: true }
+            );
+        });
+}

@@ -143,7 +143,7 @@ export async function resolveMedia({
 
         if (variant.audioGroup && first.separateAudioGroups.includes(variant.audioGroup)) {
             throw new Error(
-                "This stream keeps its audio in a separate playlist, which this downloader does not merge yet. Try yt-dlp on the master playlist URL."
+                "This stream keeps its audio in a separate playlist, which this downloader does not merge yet. For a YouTube page use tools video youtube download <url>; otherwise try yt-dlp on the master playlist URL."
             );
         }
 
