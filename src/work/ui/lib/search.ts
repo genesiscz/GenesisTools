@@ -23,7 +23,8 @@ export const workSearchSchema = z.object({
     state: z.array(z.enum(ITEM_STATES)).optional().catch(undefined),
     type: z.array(z.enum(ITEM_TYPES)).optional().catch(undefined),
     severity: z.array(z.enum(SEVERITIES)).optional().catch(undefined),
-    tag: z.array(z.string().min(1)).optional().catch(undefined),
+    /** One tag: the store's outline filters by one. */
+    tag: text,
     worker: text,
     for: text,
     /** Only what hangs under this item. */

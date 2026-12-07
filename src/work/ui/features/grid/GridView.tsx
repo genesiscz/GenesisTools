@@ -1,8 +1,7 @@
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { workQuery } from "@app/work/ui/lib/hooks";
-import { useQuery } from "@tanstack/react-query";
+import { useOutline } from "@app/work/ui/lib/hooks";
 
 export interface GridViewProps extends WorkViewProps {
     mode: "tree" | "list";
@@ -10,7 +9,7 @@ export interface GridViewProps extends WorkViewProps {
 
 /** The shell's read-only outline. Package P10 replaces it with the table (work item w_kg1bfmin). */
 export function GridView({ project, search, mode, onOpenItem }: GridViewProps) {
-    const outline = useQuery(workQuery("outline", { project, depth: 3 }, { project }));
+    const outline = useOutline(project, search);
 
     if (outline.isPending) {
         return <LoadingRows />;
