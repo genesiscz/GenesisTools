@@ -55,7 +55,8 @@ const settingsSchema = z.object({
     /** The visible grid columns, in order. */
     gridColumns: z
         .array(z.enum(GRID_COLUMNS))
-        .catch(["type", "ref", "title", "state", "severity", "worker", "tags", "progress", "due", "updated"]),
+        // Severity and due are a click away under Columns: few items have one, and the title needs the width.
+        .catch(["type", "ref", "title", "state", "worker", "tags", "progress", "updated"]),
     savedViews: z.array(savedViewSchema).catch([]),
 });
 
