@@ -3,6 +3,17 @@
 Newest first. Each entry: date, symptom as the user saw it, cause, fix, commit. Generic lessons go to
 checklist.md or motion.md as well.
 
+- 2026-12-07 22:57 — **A row click left the arrow keys with no target.** In the hub's Work list, Up, Down, Left and Right
+  did nothing after a click on a row, while Cmd F reached the window. The list is `.focusable()` and `select` sets
+  its `@FocusState`, but on macOS the default focus interaction counts as `.activate`, and an activate focus exists
+  only with all-controls keyboard navigation on (Apple, `FocusInteractions.activate`). That setting is off on a new
+  Mac, so the assignment did nothing. Unit tests passed, because they call the model, not the keys. Fix:
+  `.focusable(interactions: .edit)`, which a click focuses (the hub Work list and the notify grid,
+  `e27789d6f4`). Rule: test a keyboard path with real key events on a real window, with the system keyboard
+  navigation setting as a new Mac has it. Send the key to the process (`tools control hotkey --to-pid`) and send
+  one control key (Cmd F) first, so "the key never arrived" and "the view has no focus" are told apart.
+
+
 - 2026-11-19 — **Hiding a form emptied its answers and deleted its staged picture.** The client used absence from
   a filtered, capped inbox response as its signal to discard the draft. Keep the draft and pending imports by form
   ID until submission succeeds. To test it, hide a form while a picture is loading, restore it, and read the saved
