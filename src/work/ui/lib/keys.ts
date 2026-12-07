@@ -22,6 +22,8 @@ export const WORK_KEYS = [
     { id: "create-child", keys: "shift+c", label: "New item under this one", group: "Item" },
     { id: "edit", keys: "e", label: "Edit the title", group: "Item" },
     { id: "move", keys: "m", label: "Move to another parent", group: "Item" },
+    { id: "order-up", keys: "alt+arrowup", label: "Move up among its siblings", group: "Item" },
+    { id: "order-down", keys: "alt+arrowdown", label: "Move down among its siblings", group: "Item" },
     { id: "view-tree", keys: "g t", label: "Tree view", group: "View" },
     { id: "view-list", keys: "g l", label: "List view", group: "View" },
     { id: "view-board", keys: "g b", label: "Board view", group: "View" },
@@ -40,7 +42,8 @@ const SEQUENCE_MS = 800;
 const ALWAYS: ReadonlySet<string> = new Set(["escape", "mod+k"]);
 
 function pressOf(event: KeyboardEvent): string | undefined {
-    if (event.altKey) {
+    // Alt with a letter or a digit types another character on a Mac, so only a named key (an arrow) takes Alt.
+    if (event.altKey && event.key.length === 1) {
         return undefined;
     }
 
@@ -49,6 +52,10 @@ function pressOf(event: KeyboardEvent): string | undefined {
 
     if (event.metaKey || event.ctrlKey) {
         parts.push("mod");
+    }
+
+    if (event.altKey) {
+        parts.push("alt");
     }
 
     if (event.shiftKey && /^[a-z]$/.test(key)) {
