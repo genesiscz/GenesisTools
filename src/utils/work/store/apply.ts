@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Change, NewChange } from "../model/change";
-import { stampOf } from "../model/item";
+import { mergeFields, stampOf } from "../model/item";
 import type {
     CreatedPayload,
     EditedPayload,
@@ -9,9 +9,11 @@ import type {
     MovedPayload,
     PairedPayload,
     PointedPayload,
+    RankedPayload,
     UnpairedPayload,
 } from "../model/payloads";
-import { selectItem } from "./rows";
+import { rankBetween } from "../model/rank";
+import { selectItem, selectLastRank } from "./rows";
 
 function json(value: unknown): string {
     return SafeJSON.stringify(value, { strict: true });
@@ -40,8 +42,8 @@ function applyCreated(db: Database, change: NewChange): void {
 
     db.run(
         `INSERT INTO items (id, type, state, project, rev, title, body, acceptance, severity, for_who, tags, fields,
-                            worker, created_by, created_ts, updated_ts, closed_ts)
-         VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+                            worker, created_by, created_ts, updated_ts, closed_ts, rank)
+         VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
         [
             change.item,
             p.type,
@@ -58,6 +60,8 @@ function applyCreated(db: Database, change: NewChange): void {
             change.ts,
             change.ts,
             CLOSED.has(p.state) ? change.ts : null,
+            // A new item goes to the end of the one manual order.
+            rankBetween(selectLastRank(db) ?? undefined, undefined),
         ]
     );
     syncFts(db, change.item);
@@ -94,7 +98,7 @@ function applyEdited(db: Database, change: NewChange): void {
     }
 
     if (set.fields !== undefined) {
-        db.run("UPDATE items SET fields = ? WHERE id = ?", [json({ ...item.fields, ...set.fields }), change.item]);
+        db.run("UPDATE items SET fields = ? WHERE id = ?", [json(mergeFields(item.fields, set.fields)), change.item]);
     }
 
     syncFts(db, change.item);
@@ -225,13 +229,21 @@ export function applyChange(db: Database, change: NewChange): Change {
                 (change.payload as UnpairedPayload).connector,
             ]);
             break;
+        case "ranked":
+            db.run("UPDATE items SET rank = ? WHERE id = ?", [(change.payload as RankedPayload).rank, change.item]);
+            break;
         case "commented":
         case "logged":
         case "delivered":
             break;
+        default: {
+            const unknown: never = change.kind;
+            throw new Error(`work store: no apply for the change kind ${String(unknown)}`);
+        }
     }
 
-    if (change.kind !== "created") {
+    // A new place in the order is no edit: the revision and the update time stay.
+    if (change.kind !== "created" && change.kind !== "ranked") {
         bump(db, change);
     }
 

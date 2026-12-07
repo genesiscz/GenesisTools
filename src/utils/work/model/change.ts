@@ -14,7 +14,8 @@ export type ChangeKind =
     | "logged"
     | "delivered"
     | "paired"
-    | "unpaired";
+    | "unpaired"
+    | "ranked";
 
 export type ChangeOrigin = { via: "local" } | { via: "legacy"; uid: string } | { via: "connector"; id: string };
 

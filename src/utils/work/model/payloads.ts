@@ -1,6 +1,6 @@
 import type { Pairing } from "../connectors/types";
 import type { DeliveryReceipt } from "../ports";
-import type { ItemFields, Pointer } from "./item";
+import type { ItemFields, ItemFieldsPatch, Pointer } from "./item";
 import type { ItemState, ItemType, LogResult, RefKind, Severity } from "./vocab";
 
 /** The fields a `created` change carries; the id, the actor and the time come from the change itself. */
@@ -27,7 +27,7 @@ export interface ItemPatch {
     for?: string | null;
     project?: string;
     tags?: string[];
-    fields?: Partial<ItemFields>;
+    fields?: ItemFieldsPatch;
 }
 
 export interface EditedPayload {
@@ -42,6 +42,11 @@ export interface MovedPayload {
     why?: string;
     proof?: { text: string; commits?: string[] };
     reconcile?: boolean;
+}
+
+/** A new place in the manual order. It is no edit: the item keeps its revision and its update time. */
+export interface RankedPayload {
+    rank: string;
 }
 
 export interface CommentedPayload {

@@ -17,6 +17,28 @@ export interface ItemFields {
     existedBefore?: boolean;
     production?: boolean;
     remind?: { at: string; label?: string }[];
+    /** Planning dates as YYYY-MM-DD; a reminder of a todo stays in `remind`. */
+    start?: string;
+    due?: string;
+    /** Hours. */
+    estimate?: number;
+}
+
+/** A patch of the field bag; `null` clears a field. */
+export type ItemFieldsPatch = { [K in keyof ItemFields]?: ItemFields[K] | null };
+
+export function mergeFields(fields: ItemFields, patch: ItemFieldsPatch | undefined): ItemFields {
+    const out: Record<string, unknown> = { ...fields };
+
+    for (const [key, value] of Object.entries(patch ?? {})) {
+        if (value === null) {
+            delete out[key];
+        } else if (value !== undefined) {
+            out[key] = value;
+        }
+    }
+
+    return out as ItemFields;
 }
 
 export const FIELD_NAMES = [
@@ -28,6 +50,9 @@ export const FIELD_NAMES = [
     "existedBefore",
     "production",
     "remind",
+    "start",
+    "due",
+    "estimate",
 ] as const satisfies readonly (keyof ItemFields)[];
 
 /** A snapshot of `whoIsCalling` with the facets cwd, git, title, model, host. */
@@ -77,6 +102,8 @@ export interface Item {
     createdTs: string;
     updatedTs: string;
     closedTs?: string;
+    /** Its place in the one manual order (`model/rank.ts`); absent only on a row an older build made. */
+    rank?: string;
 }
 
 /** `parent`: at most one per item (the plan tree). `member`: handoff → item, with a slot ("t5"); many per item. */
