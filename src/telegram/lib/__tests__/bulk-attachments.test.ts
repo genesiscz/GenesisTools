@@ -274,6 +274,19 @@ describe("writeStaged", () => {
         expect(readdirSync(target)).toEqual(["inside"]);
     });
 
+    it("stages a file with a 250-byte name under a short name in the same folder", async () => {
+        const target = join(dir, `${"a".repeat(246)}.txt`);
+        let partPath = "";
+
+        await writeStaged(target, async (file) => {
+            partPath = file.partPath;
+            await file.write("data");
+        });
+
+        expect(partPath.length - dir.length).toBeLessThan(50);
+        expect(readFileSync(target, "utf8")).toBe("data");
+    });
+
     it("drops the staging file when keep says no", async () => {
         const target = join(dir, "empty.txt");
 

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type FileHandle, open, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 
 /** The part of a FileHandle that writeFully needs. */
 export interface ChunkWriter {
@@ -22,7 +24,7 @@ export async function writeFully(handle: ChunkWriter, chunk: Uint8Array): Promis
 }
 
 export interface StagedFile {
-    /** The staging file: <finalPath>.<random>.part. */
+    /** The staging file: .<uuid>.part in finalPath's folder (a short name, whatever finalPath's length). */
     readonly partPath: string;
     write(chunk: string | Uint8Array): Promise<void>;
 }
@@ -38,7 +40,7 @@ export async function writeStaged<T>(
     fill: (file: StagedFile) => Promise<T>,
     keep: (result: T) => boolean = () => true
 ): Promise<T> {
-    const partPath = `${finalPath}.${randomUUID()}.part`;
+    const partPath = join(dirname(finalPath), `.${randomUUID()}.part`);
     const handle: FileHandle = await open(partPath, "wx");
     let open_ = true;
 
@@ -59,10 +61,14 @@ export async function writeStaged<T>(
         return result;
     } catch (err) {
         if (open_) {
-            await handle.close().catch(() => undefined);
+            await handle.close().catch((closeErr: unknown) => {
+                logger.warn(`staged file: closing ${partPath} after a failure failed: ${String(closeErr)}`);
+            });
         }
 
-        await rm(partPath, { force: true }).catch(() => undefined);
+        await rm(partPath, { force: true }).catch((rmErr: unknown) => {
+            logger.warn(`staged file: ${partPath} stays behind, removing it failed: ${String(rmErr)}`);
+        });
         throw err;
     }
 }

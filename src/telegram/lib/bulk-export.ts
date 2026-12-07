@@ -69,7 +69,8 @@ export async function exportAllChats(store: TelegramHistoryStore, options: Expor
         until: options.until ? formatLocalIso(options.until) : null,
         chats,
     };
-    await Bun.write(join(options.dir, "index.json"), `${SafeJSON.stringify(index, null, 2)}\n`);
+    // Staged like the chat files, so a failed write never leaves a truncated index.json in place of the last one.
+    await writeStaged(join(options.dir, "index.json"), (file) => file.write(`${SafeJSON.stringify(index, null, 2)}\n`));
     return index;
 }
 
