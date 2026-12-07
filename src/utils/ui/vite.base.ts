@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
@@ -58,20 +58,33 @@ export interface DashboardViteConfig {
  * The alias also reaches SSR code that Vite inlines (TanStack Start's own
  * packages), so the polyfill hands out the real module on a server runtime.
  */
-const BROWSER_ASYNC_HOOKS_POLYFILL = resolve(__dirname, "browser-async-hooks.ts");
+/**
+ * A path with its symlinks resolved, or the path itself when it does not exist. A dashboard in a worktree under
+ * `/tmp` (a link to `/private/tmp`) had its root and aliases on the link while Vite resolved every package to the real
+ * path, so one module could be served under both spellings and a hot update loaded React a second time ("Invalid hook
+ * call"). Every path this config hands Vite goes through here, so each file has one spelling.
+ */
+function canonicalPath(path: string): string {
+    return existsSync(path) ? realpathSync(path) : path;
+}
+
+/** This file's folder, `src/utils/ui`, with its symlinks resolved. */
+const HERE = canonicalPath(__dirname);
+
+const BROWSER_ASYNC_HOOKS_POLYFILL = resolve(HERE, "browser-async-hooks.ts");
 
 /**
  * Absolute path to the published `@genesiscz/utils` package root (src/utils).
  *
  * This file lives at `src/utils/ui/vite.base.ts`, so the package root is its
  * parent directory — resolved from `__dirname` exactly like the `@ui` alias
- * below (`resolve(__dirname, ".")`). Anchoring on `__dirname` (not the passed
+ * below (`HERE`). Anchoring on `__dirname` (not the passed
  * `root`, which is the dashboard's UI dir) makes the alias authoritative and
  * correct in both the main repo and any git worktree, so browser resolution of
  * `@genesiscz/utils/*` subpaths never depends on the package's `exports` map
  * being complete.
  */
-const UTILS_PACKAGE_ROOT = resolve(__dirname, "..");
+const UTILS_PACKAGE_ROOT = resolve(HERE, "..");
 
 /**
  * Builds with `NODE_ENV=production` whenever Vite builds in production mode. Vite keeps a `NODE_ENV` the shell
@@ -312,7 +325,7 @@ function resolveDashboardCacheDir(root: string): string {
 }
 
 export function createDashboardViteConfig({
-    root,
+    root: configuredRoot,
     port,
     plugins: extraPlugins = [],
     aliases = {},
@@ -324,6 +337,7 @@ export function createDashboardViteConfig({
     serverOnlyDirs = [],
     ssrRepoModulesFromSource: loadRepoModulesFromSource = false,
 }: DashboardViteConfig): UserConfig {
+    const root = canonicalPath(configuredRoot);
     const {
         plugins: _ignored,
         resolve: _resolveIgnored,
@@ -338,7 +352,7 @@ export function createDashboardViteConfig({
     const allAliases: Record<string, string> = {
         "@app": resolve(root, "src"),
         "@genesiscz/utils": UTILS_PACKAGE_ROOT,
-        ...aliases,
+        ...Object.fromEntries(Object.entries(aliases).map(([find, path]) => [find, canonicalPath(path)])),
     };
     const appDir = allAliases["@app"];
     const aliasArray = Object.entries(allAliases)
@@ -381,7 +395,7 @@ export function createDashboardViteConfig({
             // the devtools still gets the browser's console lines in its server output, as `[Client] …`.
             forwardConsole: false,
             fs: {
-                allow: [root, resolve(__dirname, "../../..")],
+                allow: [root, resolve(HERE, "../../..")],
             },
             watch: {
                 ignored: ["**/routeTree.gen.ts"],
@@ -395,7 +409,7 @@ export function createDashboardViteConfig({
             // dedup is already handled by `pinNodeModules` above.
             dedupe: ["solid-js"],
             alias: [
-                { find: "@ui", replacement: resolve(__dirname, ".") },
+                { find: "@ui", replacement: HERE },
                 { find: "node:async_hooks", replacement: BROWSER_ASYNC_HOOKS_POLYFILL },
                 ...aliasArray,
             ],
