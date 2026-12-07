@@ -12,6 +12,8 @@ import { connectOrFail, fail } from "./history-shared";
 
 interface ChatListRow {
     chatId: string;
+    /** The marked id (user id, -chat id, -100channel id); --chat accepts it when two chats share chatId. */
+    peerKey: string;
     kind: DialogKind;
     chatType: ChatType;
     title: string;
@@ -57,8 +59,8 @@ export function registerChatsCommand(history: Command): void {
                 const rows: ChatListRow[] = [];
 
                 for (const target of targets) {
-                    // A chat whose bare id is stored for another type keeps that row; its id here is the marked one.
-                    store.claimChat({
+                    // A chat whose bare id is stored for another type keeps that row, so the stored count is not its.
+                    const claimed = store.claimChat({
                         chat_id: target.chatId,
                         chat_type: target.chatType,
                         title: target.title,
@@ -66,11 +68,12 @@ export function registerChatsCommand(history: Command): void {
                     });
                     rows.push({
                         chatId: target.chatId,
+                        peerKey: target.peerKey ?? target.chatId,
                         kind: target.kind,
                         chatType: target.chatType,
                         title: target.title,
                         username: target.username,
-                        stored: storedCounts.get(target.chatId) ?? 0,
+                        stored: claimed ? (storedCounts.get(target.chatId) ?? 0) : 0,
                     });
                 }
 
@@ -83,7 +86,7 @@ export function registerChatsCommand(history: Command): void {
                     formatTable(
                         rows.map((row) => [
                             row.kind,
-                            row.chatId,
+                            row.peerKey,
                             row.title,
                             row.username ? `@${row.username}` : "",
                             formatNumber(row.stored),
