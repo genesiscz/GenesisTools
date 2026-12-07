@@ -18,6 +18,29 @@ final class TextMergeTests: XCTestCase {
                                    to: Array(repeating: "new", count: 10_000))
         XCTAssertEqual(edits.removed, Set(0..<10_000))
         XCTAssertEqual(edits.inserted, Set(0..<10_000))
+        let script = TextMerge.editScript(from: Array(repeating: "old", count: 10_000),
+                                          to: Array(repeating: "new", count: 10_000))
+        XCTAssertEqual(script.coarseInserted, 10_000, "a piece with no line to split at says it was not compared")
+    }
+
+    /// 2026-12-07: a 12,000-line note with 1,900 new lines in three places reached the 1,024-edit limit, and the
+    /// gutter marked every line as changed. A change past the limit is split at the lines both texts hold once.
+    func testAChangePastTheDirectLimitIsSplitAtUniqueLinesAndStaysExact() {
+        // Every third line repeats (blank lines, fences), as in a generated note.
+        var old: [String] = []
+        for index in 0..<9_000 { old.append(index % 3 == 0 ? "" : "line \(index)") }
+        var new = old
+        let blockA = (0..<700).map { $0 % 3 == 0 ? "" : "added a \($0)" }
+        let blockB = (0..<800).map { $0 % 3 == 0 ? "" : "added b \($0)" }
+        new.insert(contentsOf: blockB, at: 8_000)
+        new.insert(contentsOf: blockA, at: 4_000)
+        for index in stride(from: 100, to: 3_900, by: 400) { new[index + 1] = "changed \(index)" }
+        let script = TextMerge.editScript(from: old, to: new)
+        XCTAssertFalse(script.isCoarse)
+        XCTAssertEqual(script.inserted.count, 1_510)
+        XCTAssertEqual(script.removed.count, 10)
+        XCTAssertEqual(old.enumerated().filter { !script.removed.contains($0.offset) }.map(\.element),
+                       new.enumerated().filter { !script.inserted.contains($0.offset) }.map(\.element))
     }
 
     func testSmallEditScriptsAreMinimalAndReconstructTarget() {

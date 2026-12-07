@@ -32,6 +32,39 @@ struct MarkdownStats: Equatable {
     }
 }
 
+/// How many lines of each open document the gutter marked as one change without comparing them (`GitGutterModel
+/// .coarseLines`), by document id. Its own object: a change re-runs the status bar's note, not every view that
+/// observes the documents model.
+@MainActor
+final class MarkdownGutterLimit: ObservableObject {
+    @Published private(set) var coarseLines: [String: Int] = [:]
+
+    func set(_ lines: Int, for id: String) {
+        guard (coarseLines[id] ?? 0) != lines else { return }
+        coarseLines[id] = lines == 0 ? nil : lines
+    }
+}
+
+/// The status bar's word that the gutter did not compare a part of the note line by line.
+private struct MarkdownGutterLimitNote: View {
+    @ObservedObject var limit: MarkdownGutterLimit
+    let id: String
+    let dot: Color
+
+    var body: some View {
+        if let lines = limit.coarseLines[id] {
+            Text("·").foregroundColor(dot)
+            Text("\(lines.formatted()) changed lines marked as one change")
+                .foregroundColor(.genWarning)
+                .instantTooltip(
+                    "A block with \(TextMerge.pieceEditLimit.formatted()) or more changed lines is not compared line by line. "
+                        + "The gutter marks it as one change. The Changes mode shows the exact diff."
+                )
+                .accessibilityIdentifier("markdown-gutter-limit")
+        }
+    }
+}
+
 struct MarkdownStatusBar: View {
     @ObservedObject var doc: MarkdownDocument
     @ObservedObject var model: MarkdownDocumentsModel
@@ -49,6 +82,8 @@ struct MarkdownStatusBar: View {
                 dot
                 GitStateBadge(state: state)
             }
+
+            MarkdownGutterLimitNote(limit: model.gutterLimit, id: doc.id, dot: model.theme.textMuted.opacity(0.6))
 
             if doc.hasDiskChange {
                 dot

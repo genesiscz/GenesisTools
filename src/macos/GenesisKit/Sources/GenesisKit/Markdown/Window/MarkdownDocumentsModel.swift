@@ -575,6 +575,8 @@ final class MarkdownDocumentsModel: ObservableObject {
     let webProxy = MarkdownWebProxy()
     /// Independent results retain their own actions until dismissed or expired.
     let notices = NoticeStackModel()
+    /// What the gutter could not compare line by line, per document, for the status bar.
+    let gutterLimit = MarkdownGutterLimit()
     private var noticeValues: [StackedNotice.ID: MarkdownNotice] = [:]
     /// The latest active notice for callers that inspect the result of their operation.
     var notice: MarkdownNotice? {

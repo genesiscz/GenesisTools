@@ -1027,6 +1027,8 @@ private struct MarkdownDocumentPane: View {
         // the editor, not a typing beat later, so in split view the two keep the same block in front of the reader.
         .onChange(of: doc.text) { _, _ in live.reset(doc.displayText) }
         .onAppear { followGutter() }
+        .onChange(of: gutter.coarseLines) { _, lines in model.gutterLimit.set(lines, for: doc.id) }
+        .onDisappear { model.gutterLimit.set(0, for: doc.id) }
         .onChange(of: configuration.git) { _, _ in followGutter() }
         .onChange(of: configuration.gitGutter) { _, _ in followGutter() }
         .onChange(of: configuration.gitAgentAttribution) { _, _ in followGutter() }
