@@ -112,7 +112,7 @@ export function SectionHead({ title, count, level: asked = "section", as, lead, 
           // The line is the fold's button: its chevron hung in the gutter
           // (16 + 8 left of the edge), the words on the edge.
           <button type="button" aria-expanded={!!open} aria-label={toggleLabel} onClick={onToggle}
-            className={cn(QUIET_VERB, "kit-section-fold -ml-6 min-w-0 gap-2 [font:inherit] uppercase tracking-[inherit] text-inherit")}>
+            className={cn(QUIET_VERB, "kit-section-fold -ml-6 min-w-0 gap-2 [font:inherit] tracking-[inherit] text-inherit")}>
             <FoldChevron open={!!open} />
             {leadBox}
             {words}
@@ -130,7 +130,7 @@ export function SectionHead({ title, count, level: asked = "section", as, lead, 
       {/* A whole note keeps its words' width as its basis: short of room
           it wraps onto its own line under the head, never cut. */}
       {note ? <span className={cn("min-w-0 [font:var(--t-caption)] text-faint [&_.kit-meta]:[font:inherit]", wholeNote ? "flex-[1_1_auto]" : "flex-1 truncate")}>{note}</span> : null}
-      {action ? <span className="kit-section-action ml-auto flex h-4 shrink-0 items-center overflow-visible [font:var(--t-meta)] text-muted-foreground">{action}</span> : null}
+      {action ? <span className="kit-section-action ml-auto flex h-4 shrink-0 items-center overflow-visible [font:var(--t-meta)] text-vk-muted-foreground">{action}</span> : null}
     </div>
   );
 }

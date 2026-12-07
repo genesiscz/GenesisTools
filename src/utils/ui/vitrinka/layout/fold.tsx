@@ -233,7 +233,7 @@ export function Fold({ head, count, children, open, defaultOpen = true, onOpenCh
           aria-expanded={isOpen}
           aria-controls={body}
           onClick={toggle}
-          className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch rounded-[var(--r-check)] border-0 bg-transparent p-0 text-left [font:var(--t-meta)] font-medium text-muted-foreground hover:text-foreground", FOCUS_RING)}
+          className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch rounded-[var(--r-check)] border-0 bg-transparent p-0 text-left [font:var(--t-meta)] font-medium text-vk-muted-foreground hover:text-vk-foreground", FOCUS_RING)}
         >
           <span aria-hidden="true" className="flex w-[var(--row-col-type)] shrink-0 items-center"><FoldChevron open={isOpen} /></span>
           <span className="flex min-w-0 items-center gap-2 truncate">{head}</span>

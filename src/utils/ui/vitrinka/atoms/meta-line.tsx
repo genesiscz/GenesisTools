@@ -92,8 +92,8 @@ export interface MetaLineProps {
 export const META_TONE: Record<MetaTone, string> = {
   warn: "text-[var(--color-state-in_progress)]",
   done: "text-[var(--color-state-done)]",
-  open: "text-accent",
-  strong: "font-semibold text-foreground",
+  open: "text-vk-accent",
+  strong: "font-semibold text-vk-foreground",
   muted: "text-faint",
 };
 
@@ -140,7 +140,7 @@ export function MetaPartView({ part }: { part: MetaPart }) {
     );
   }
   return (
-    <span className={cn(part.mono && "kit-meta-key [font:var(--t-id)] text-muted-foreground", part.tone && META_TONE[part.tone], part.tone === "muted" && "kit-meta-muted", part.drop && "kit-meta-drop")} data-drop={part.drop} data-e2e={part["data-e2e"]} title={part.title}>
+    <span className={cn(part.mono && "kit-meta-key [font:var(--t-id)] text-vk-muted-foreground", part.tone && META_TONE[part.tone], part.tone === "muted" && "kit-meta-muted", part.drop && "kit-meta-drop")} data-drop={part.drop} data-e2e={part["data-e2e"]} title={part.title}>
       {part.text}
     </span>
   );

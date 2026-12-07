@@ -79,7 +79,7 @@ export interface ModalProps {
  *  shadow, its own 20px line base (portalled to <body>, 14px/1.5 = 21px
  *  lines would leave the grid); `.kit-modal` carries the 06 motion. */
 export const MODAL_PANEL =
-  "kit-modal fixed z-[var(--z-dialog)] -translate-x-1/2 rounded-[var(--r-panel)] border border-solid border-hairline-2 bg-background leading-5 text-foreground shadow-[var(--shadow-card)] outline-none";
+  "kit-modal fixed z-[var(--z-dialog)] -translate-x-1/2 rounded-[var(--r-panel)] border border-solid border-hairline-2 bg-vk-background leading-5 text-vk-foreground shadow-[var(--shadow-card)] outline-none";
 
 /** The ONE scrim under a dialog, a confirm and a sheet: `.kit-scrim` fades on
  *  its panel's clock. */
@@ -97,12 +97,12 @@ export function modalHang(align: "content" | "viewport" = "content"): string {
 }
 
 /** The dialog's title: --t-h3 (when nothing is typed). */
-export const MODAL_TITLE = "m-0 [font:var(--t-h3)] text-foreground";
+export const MODAL_TITLE = "m-0 [font:var(--t-h3)] text-vk-foreground";
 /** A Modal head's KIND ("New bug", "Report a problem"): the kicker voice,
  *  so the destination is the head's only brighter part. */
 export const MODAL_HEAD_KIND = `${KICKER_FACE} whitespace-nowrap`;
 /** Its description: --t-meta in the predicate ink. */
-export const MODAL_DESCRIPTION = "m-0 [font:var(--t-meta)] text-muted-foreground";
+export const MODAL_DESCRIPTION = "m-0 [font:var(--t-meta)] text-vk-muted-foreground";
 
 const sizes: Record<"sm" | "md" | "center", string> = {
   sm: "w-[min(var(--w-modal),calc(100vw-32px))]",
@@ -122,7 +122,7 @@ export const ModalPick = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTML
   ref,
 ) {
   return (
-    <Button ref={ref} variant="ghost" size="sm" className={cn("kit-modal-pick min-w-0 shrink text-foreground", className)} {...props}>
+    <Button ref={ref} variant="ghost" size="sm" className={cn("kit-modal-pick min-w-0 shrink text-vk-foreground", className)} {...props}>
       <span className="min-w-0 truncate">{children}</span>
       <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-faint" />
     </Button>
@@ -137,7 +137,7 @@ export function Modal({ open, onOpenChange, title, srOnlyTitle, glyph, kind, des
       <span className={MODAL_HEAD_KIND}>{kind}</span>
       {/* Plain words name where it lands in a destination picker's own
           face (meta 500 --text), so a picker and its words read alike. */}
-      {destination ? <><HeadSep />{typeof destination === "string" ? <span className="min-w-0 truncate font-medium text-foreground">{destination}</span> : destination}</> : null}
+      {destination ? <><HeadSep />{typeof destination === "string" ? <span className="min-w-0 truncate font-medium text-vk-foreground">{destination}</span> : destination}</> : null}
       {consequence ? <><HeadSep /><span className="min-w-0 truncate text-faint">{consequence}</span></> : null}
     </>
   ) : null;
@@ -154,7 +154,7 @@ export function Modal({ open, onOpenChange, title, srOnlyTitle, glyph, kind, des
           onCloseAutoFocus={returnFocus ? (e) => { onCloseAutoFocus?.(e); const el = returnFocus.current; if (el?.isConnected) { e.preventDefault(); el.focus(); } } : onCloseAutoFocus}
           className={cn(MODAL_PANEL, modalHang(align), "flex flex-col overflow-hidden", sizes[size], className)}
         >
-          {crumb ? <div className="kit-modal-head flex min-h-[var(--ctl-h-sm)] min-w-0 items-center gap-2 px-6 pt-6 [font:var(--t-meta)] text-muted-foreground" data-region="column">{crumb}</div> : null}
+          {crumb ? <div className="kit-modal-head flex min-h-[var(--ctl-h-sm)] min-w-0 items-center gap-2 px-6 pt-6 [font:var(--t-meta)] text-vk-muted-foreground" data-region="column">{crumb}</div> : null}
           <DialogPrimitive.Title className={cn(MODAL_TITLE, "px-6 pt-6", (srOnlyTitle || crumb) && "sr-only")} data-region="column">{title}</DialogPrimitive.Title>
           <DialogPrimitive.Description className={description && !srOnlyTitle && !crumb ? cn(MODAL_DESCRIPTION, "px-6 pt-1") : "sr-only"}>
             {description ?? "Dialog"}
@@ -180,7 +180,7 @@ export function ModalBody({ children, className }: { children: ReactNode; classN
 export function ModalFooter({ hint, children, className }: { hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <div data-toast-clear="" className={cn("kit-modal-foot flex shrink-0 items-center gap-2 border-0 border-t border-solid border-hairline px-6 py-3", className)}>
-      {hint ? <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3 [font:var(--t-meta)] text-muted-foreground">{hint}</div> : null}
+      {hint ? <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3 [font:var(--t-meta)] text-vk-muted-foreground">{hint}</div> : null}
       <div className="ml-auto flex shrink-0 items-center gap-2">{children}</div>
     </div>
   );

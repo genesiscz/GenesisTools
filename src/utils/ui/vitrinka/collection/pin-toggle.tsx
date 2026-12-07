@@ -206,7 +206,7 @@ export function PinToggle({ value, words, pinned, refused: full, focus, onPin }:
         "-my-2 shrink-0 pointer-events-none opacity-0",
         "group-data-[selected=true]/pin-row:pointer-events-auto group-data-[selected=true]/pin-row:opacity-100",
         "focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
-        pinned && "text-foreground",
+        pinned && "text-vk-foreground",
         refused && "cursor-default text-faint",
       )}
     />

@@ -17,7 +17,7 @@
 // --dropdown-pre-scale and closes on --dropdown-close-dur to
 // --dropdown-closing-scale — keyframes, so radix keeps it mounted while the
 // close plays.
-import * as Primitive from "@radix-ui/react-popover";
+import { Popover as Primitive } from "radix-ui";
 import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { cn } from "../core/cn";
 import { edgeRoom } from "../core/edge-room";
@@ -88,7 +88,7 @@ export function PopoverContent({ className, align = "start", sideOffset = 6, col
         collisionPadding={typeof collisionPadding === "object" ? collisionPadding : edgeRoom(collisionPadding)}
         data-tier="panel"
         className={cn(
-          "vt-island vt-menu z-[var(--z-menu)] max-h-[var(--radix-popover-content-available-height)] min-w-[200px] overflow-y-auto rounded-panel border border-hairline-2 p-2 leading-5 text-foreground shadow-float outline-none",
+          "vt-island vt-menu z-[var(--z-menu)] max-h-[var(--radix-popover-content-available-height)] min-w-[200px] overflow-y-auto rounded-panel border border-hairline-2 p-2 leading-5 text-vk-foreground shadow-float outline-none",
           className,
         )}
         {...props}
