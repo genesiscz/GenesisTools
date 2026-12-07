@@ -1,0 +1,163 @@
+import { describe, expect, test } from "bun:test";
+import type { TreeResult } from "@genesiscz/utils/work/handlers";
+import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
+import {
+    acceptableRefs,
+    activityByProject,
+    epicLines,
+    itemLines,
+    pairingIssues,
+    type TriageRow,
+    triageCounts,
+    triageSections,
+} from "./overview-model";
+
+function triageRow(ref: string, group: TriageRow["group"], extra: Partial<TriageRow> = {}): TriageRow {
+    return { ref, group, type: "bug", state: "spotted", title: `Title ${ref}`, next: [], ...extra };
+}
+
+function node(ref: string, above: string | null, extra: Partial<OutlineNode> = {}): OutlineNode {
+    return {
+        ref,
+        state: "open",
+        type: "epic",
+        title: `Epic ${ref}`,
+        project: "demo",
+        key: ref,
+        above,
+        via: above === null ? "root" : "parent",
+        depth: 0,
+        children: 0,
+        rollup: { total: 10, open: 4, states: { open: 4, done: 6 } },
+        match: true,
+        tags: [],
+        updatedTs: "2026-12-01T10:00:00.000Z",
+        ...extra,
+    };
+}
+
+describe("triage", () => {
+    const rows = [
+        triageRow("w_a", "active-worker-gone", { state: "active" }),
+        triageRow("w_b", "spotted"),
+        triageRow("w_c", "spotted-in-finished"),
+        triageRow("w_d", "spotted"),
+    ];
+
+    test("counts every group, also the empty ones", () => {
+        expect(triageCounts(rows)).toEqual({
+            spotted: 2,
+            "spotted-in-finished": 1,
+            "reopened-no-worker": 0,
+            "active-worker-gone": 1,
+        });
+    });
+
+    test("sections keep the group order and leave out an empty group", () => {
+        expect(triageSections(rows).map((section) => [section.group, section.rows.map((row) => row.ref)])).toEqual([
+            ["spotted", ["w_b", "w_d"]],
+            ["spotted-in-finished", ["w_c"]],
+            ["active-worker-gone", ["w_a"]],
+        ]);
+    });
+
+    test("accept takes only the selected spotted rows", () => {
+        expect(acceptableRefs(rows, new Set(["w_a", "w_c", "w_d"]))).toEqual(["w_c", "w_d"]);
+    });
+});
+
+describe("epicLines", () => {
+    test("keeps the matched epics and indents them by the epics above", () => {
+        const outline: OutlineResult = {
+            truncated: false,
+            nodes: [
+                node("w_root", null, { type: "feature", match: false }),
+                node("w_top", "w_root", { depth: 1 }),
+                node("w_child", "w_top", { depth: 2, rollup: { total: 3, open: 0, states: { done: 3 } } }),
+                node("w_task", "w_top", { depth: 2, type: "task", match: false }),
+            ],
+        };
+
+        expect(epicLines(outline)).toEqual([
+            { ref: "w_top", title: "Epic w_top", depth: 0, open: 4, total: 10, closed: 6 },
+            { ref: "w_child", title: "Epic w_child", depth: 1, open: 0, total: 3, closed: 3 },
+        ]);
+    });
+});
+
+describe("pairingIssues", () => {
+    test("lists failed before drift, once per item and pairing, and skips the ones in sync", () => {
+        const member = {
+            ref: "w_m",
+            state: "open" as const,
+            type: "task" as const,
+            title: "Member",
+            project: "demo",
+            pairings: [
+                { connector: "tracker", enabled: true, remoteKey: "41", state: "drift" as const, note: "changed here" },
+            ],
+        };
+        const tree: TreeResult = {
+            project: "demo",
+            spotted: 0,
+            containers: [
+                {
+                    ref: "w_e",
+                    type: "epic",
+                    state: "open",
+                    title: "Epic",
+                    open: 1,
+                    total: 1,
+                    members: [member],
+                    pairings: [{ connector: "tracker", enabled: true, remoteKey: "40", state: "in-sync" }],
+                },
+            ],
+        };
+        const triage = [
+            triageRow("w_s", "spotted", {
+                pairings: [
+                    { connector: "tracker", displayName: "Tracker", enabled: true, remoteKey: "42", state: "failed" },
+                ],
+            }),
+            triageRow("w_m", "spotted", { title: "Member", pairings: member.pairings }),
+        ];
+
+        expect(pairingIssues(tree, triage)).toEqual([
+            { ref: "w_s", title: "Title w_s", connector: "Tracker", remoteKey: "42", state: "failed" },
+            {
+                ref: "w_m",
+                title: "Member",
+                connector: "tracker",
+                remoteKey: "41",
+                state: "drift",
+                note: "changed here",
+            },
+        ]);
+    });
+});
+
+describe("activity", () => {
+    test("groups the rows by project, newest first, and skips a row without the asked columns", () => {
+        const lines = itemLines([
+            { ref: "w_1", project: "a", state: "done", type: "task", title: "One", updated: "2026-12-01T10:00:00Z" },
+            {
+                ref: "w_2",
+                project: "a",
+                state: "active",
+                type: "task",
+                title: "Two",
+                worker: "claude 1234abcd",
+                updated: "2026-12-02T10:00:00Z",
+            },
+            { ref: "w_3", project: "b", state: "open", type: "bug", title: "Three", updated: "2026-11-30T10:00:00Z" },
+            { ref: "w_4", project: "b", state: "open", type: "bug" },
+        ]);
+        const activity = activityByProject(lines);
+
+        expect(lines.map((line) => line.ref)).toEqual(["w_1", "w_2", "w_3"]);
+        expect(activity.get("a")?.recent.map((line) => line.ref)).toEqual(["w_2", "w_1"]);
+        expect(activity.get("a")?.active.map((line) => [line.ref, line.worker])).toEqual([["w_2", "claude 1234abcd"]]);
+        expect(activity.get("a")?.lastChange).toBe("2026-12-02T10:00:00Z");
+        expect(activity.get("b")?.active).toEqual([]);
+    });
+});
