@@ -15,6 +15,8 @@ export default createDashboardViteConfig({
     },
     // The API route loads the work library (bun:sqlite and the tools it calls). The client dependency scan stops there.
     serverOnlyDirs: ["routes/api"],
+    // A production build serves the work library from source: its registries load sibling modules by name.
+    ssrRepoModulesFromSource: true,
     tanstackStartOptions: {
         srcDirectory: ".",
     },
