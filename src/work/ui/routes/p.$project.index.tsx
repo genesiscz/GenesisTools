@@ -6,8 +6,8 @@ import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { parseWorkSearch, patchWorkSearch, WORK_VIEWS, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { SegmentedControl } from "@genesiscz/utils/ui/components/segmented-control";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import type { ReactNode } from "react";
 
 export const Route = createFileRoute("/p/$project/")({
@@ -53,10 +53,15 @@ function Workspace() {
         <div className="work-page">
             <div className="work-bar">
                 <SegmentedControl
-                    aria-label="View"
-                    className="w-auto"
+                    label="View"
                     value={view}
-                    onValueChange={(next) => onSearchChange({ view: next })}
+                    onValueChange={(next) => {
+                        const picked = WORK_VIEWS.find((value) => value === next);
+
+                        if (picked !== undefined) {
+                            onSearchChange({ view: picked });
+                        }
+                    }}
                     options={WORK_VIEWS.map((value) => ({ value, label: VIEW_LABEL[value] }))}
                 />
                 <FilterBar {...viewProps} />

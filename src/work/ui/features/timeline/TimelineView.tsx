@@ -9,14 +9,15 @@ import { WorkCallError } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useOutline, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { patchOutline } from "@app/work/ui/lib/outline";
-import { SegmentedControl } from "@genesiscz/utils/ui/components/segmented-control";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { useMemo, useRef, useState } from "react";
 import { TimelineChart, type TimelineChartHandle } from "./TimelineChart";
 import styles from "./timeline.module.css";
 import {
     buildRows,
     type DaySpan,
+    datedNodes,
     isoOf,
     localToday,
     markOf,
@@ -69,16 +70,28 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
     const drops = useRef(0);
     // The scale is part of the URL, so a reload and a shared link keep it.
     const zoom: TimelineZoom = search.zoom ?? "week";
-    const setZoom = (next: TimelineZoom): void => onSearchChange({ zoom: next });
+    const setZoom = (next: string): void => {
+        const picked = TIMELINE_ZOOMS.find((value) => value === next);
+
+        if (picked !== undefined) {
+            onSearchChange({ zoom: picked });
+        }
+    };
+    // On a real project most items have no day, so the chart can show only the dated ones and the path to each.
+    const datedOnly = search.dated === true;
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
     const [pending, setPending] = useState<ReadonlyMap<string, PendingDates>>(() => new Map());
     const [failure, setFailure] = useState<string>();
     const [today] = useState(() => localToday());
 
-    const nodes = useMemo(
-        () => (outline.data === undefined ? [] : withPending(outline.data.nodes, pending)),
-        [outline.data, pending]
-    );
+    const nodes = useMemo(() => {
+        if (outline.data === undefined) {
+            return [];
+        }
+
+        const all = withPending(outline.data.nodes, pending);
+        return datedOnly ? datedNodes(all) : all;
+    }, [outline.data, pending, datedOnly]);
     const rows = useMemo(() => buildRows(nodes, collapsed), [nodes, collapsed]);
     const marks = useMemo(() => nodes.map((node) => markOf(node)), [nodes]);
     const range = useMemo(() => timelineRange(marks, today), [marks, today]);
@@ -97,10 +110,23 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
         return (
             <div className="work-note">
                 <p className="font-medium text-foreground">Nothing to place on the timeline</p>
-                <p>
-                    No item matches this view. Clear a filter, or add an item with dates:{" "}
-                    <span className="work-ref">tools work add "&lt;title&gt;" --type task {example}</span>
-                </p>
+                {datedOnly ? (
+                    <p>
+                        No item of this view has a start or a due day.{" "}
+                        <button
+                            type="button"
+                            className="work-link"
+                            onClick={() => onSearchChange({ dated: undefined })}
+                        >
+                            Show the items without a day
+                        </button>
+                    </p>
+                ) : (
+                    <p>
+                        No item matches this view. Clear a filter, or add an item with dates:{" "}
+                        <span className="work-ref">tools work add "&lt;title&gt;" --type task {example}</span>
+                    </p>
+                )}
             </div>
         );
     }
@@ -156,14 +182,22 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
         <div className={styles.frame}>
             <div className="work-bar">
                 <SegmentedControl
-                    aria-label="Zoom"
-                    className="w-auto"
+                    label="Zoom"
                     value={zoom}
                     onValueChange={setZoom}
                     options={TIMELINE_ZOOMS.map((value) => ({ value, label: ZOOM_LABEL[value] }))}
                 />
                 <button type="button" className="work-link" onClick={() => chart.current?.goToToday()}>
                     Today
+                </button>
+                <button
+                    type="button"
+                    className="work-link"
+                    aria-pressed={datedOnly}
+                    data-e2e="work-timeline-dated"
+                    onClick={() => onSearchChange({ dated: datedOnly ? undefined : true })}
+                >
+                    Dated only
                 </button>
                 <span className="work-count">
                     {plural(bars, "bar", "bars")}, {plural(markers, "marker", "markers")}, {undated} without dates
