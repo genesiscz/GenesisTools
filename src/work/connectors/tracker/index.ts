@@ -1,13 +1,11 @@
 /**
- * The tracker connector: an outside task per item, reached through the tracker's MCP server (the generic doors
- * `create`, `get`, `list`, `update`, `delete` and `label_task`, for tasks and task links). The server name, the project and the
- * workspace come from the connector's settings, so no tracker is named in code. A parent becomes the outside task's
- * parent; a link becomes a task link, and a link the item drops is deleted outside when this connector made it.
+ * The tracker connector: an outside task per item, reached through a door of the tracker (the calls `create`, `get`,
+ * `list`, `update`, `delete` and `label_task`, for tasks and task links). The door is an MCP server of the registry or
+ * the tracker's own HTTP API (`settings.transport`); the project and the workspace come from the connector's settings.
+ * A parent becomes the outside task's parent; a link becomes a task link, and a link the item drops is deleted
+ * outside when this connector made it.
  */
-// lint-rules-ignore: the MCP kit lives in the scripts tool; a connector is tool code that calls an MCP server
 import { createHash } from "node:crypto";
-import { data, isError, type Kit, text, withKit } from "@app/scripts/lib/kit";
-import { retry } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { judgeFacts } from "@genesiscz/utils/work/connectors/three-way";
 import type {
@@ -22,29 +20,106 @@ import type {
 import type { Item, ItemFields } from "@genesiscz/utils/work/model/item";
 import { ITEM_TYPES, type ItemState, type ItemType, type LinkKind } from "@genesiscz/utils/work/model/vocab";
 import { z } from "zod";
+import type { DoorOptions, TrackerCall, TrackerTransport } from "./door";
+import { mcpTransport } from "./mcp";
+import { apiTransport } from "./vitrinka-api";
 
-export const trackerSettings = z.object({
-    /** The MCP server's name in the registry. */
-    server: z.string().min(1),
-    /** The project slug a new outside task goes into. */
-    project: z.string().min(1),
-    /** The workspace slug, when the server does not bind one by itself. */
-    workspace: z.string().optional(),
-    /** The longest title the tracker takes; a longer one is cut there, and the full title opens the body. */
-    titleLimit: z.number().int().positive().optional(),
-    /** The outside type of each local type; a type left out takes the default of DEFAULT_TYPES. */
-    types: z.partialRecord(z.enum(ITEM_TYPES), z.string().min(1)).optional(),
-    /**
-     * The label that keeps the local type on a task whose outside type is another (`{type}` is the local type), so a
-     * pull gives the local type back. An empty string sends no label.
-     */
-    typeLabel: z.string().optional(),
-});
+export { type PacingOptions, rateLimitPause } from "./door";
+export { mcpDoor, pacedCall } from "./mcp";
+export { apiDoor, VitrinkaApiClient } from "./vitrinka-api";
+
+/** The ways to the tracker. A new way is one file and one row in WAYS. */
+const TRANSPORT_KINDS = ["mcp", "api"] as const;
+type TransportKind = (typeof TRANSPORT_KINDS)[number];
+
+/** A section written before `transport` existed names the MCP server as a flat `server`: it reads as `mcp.server`. */
+function withOldServer(raw: unknown): unknown {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        return raw;
+    }
+
+    const section = new Map<string, unknown>(Object.entries(raw));
+    const server = section.get("server");
+    section.delete("server");
+
+    if (typeof server === "string" && !section.has("mcp")) {
+        section.set("mcp", { server });
+    }
+
+    return Object.fromEntries(section);
+}
+
+export const trackerSettings = z.preprocess(
+    withOldServer,
+    z
+        .object({
+            /** The way to the tracker that is in use. Without it: `mcp` when it has settings, else `api`. */
+            transport: z.enum(TRANSPORT_KINDS).optional(),
+            /** The way through an MCP server of the registry. */
+            mcp: mcpTransport.settings.optional(),
+            /** The way through the tracker's own HTTP API. */
+            api: apiTransport.settings.optional(),
+            /** The project slug a new outside task goes into. */
+            project: z.string().min(1),
+            /** The workspace slug, when the server or the token does not bind one by itself. */
+            workspace: z.string().optional(),
+            /** The longest title the tracker takes; a longer one is cut there, and the full title opens the body. */
+            titleLimit: z.number().int().positive().optional(),
+            /** The outside type of each local type; a type left out takes the default of DEFAULT_TYPES. */
+            types: z.partialRecord(z.enum(ITEM_TYPES), z.string().min(1)).optional(),
+            /**
+             * The label that keeps the local type on a task whose outside type is another (`{type}` is the local type), so
+             * a pull gives the local type back. An empty string sends no label.
+             */
+            typeLabel: z.string().optional(),
+        })
+        .superRefine((settings, ctx) => {
+            const kind = transportKindOf(settings);
+
+            if (settings[kind] === undefined) {
+                ctx.addIssue({ code: "custom", path: [kind], message: `the transport ${kind} has no settings` });
+            }
+        })
+);
+
+/** The way in use: the one `transport` names, else `mcp` when it has settings, else `api`. */
+function transportKindOf(settings: { transport?: TransportKind; mcp?: unknown; api?: unknown }): TransportKind {
+    return settings.transport ?? (settings.mcp !== undefined || settings.api === undefined ? "mcp" : "api");
+}
 
 /** The title limit of the tracker this connector was first written for. */
 const DEFAULT_TITLE_LIMIT = 500;
 
 export type TrackerSettings = z.infer<typeof trackerSettings>;
+
+/** One way to the tracker with its own settings bound. */
+interface Way {
+    describe(): string;
+    open<T>(options: DoorOptions, pass: (call: TrackerCall) => Promise<T>): Promise<T>;
+}
+
+function bound<S>(transport: TrackerTransport<S>, settings: S | undefined, kind: TransportKind): Way {
+    if (settings === undefined) {
+        throw new Error(`the tracker's settings give nothing for the transport ${kind}`);
+    }
+
+    return {
+        describe: () => transport.describe(settings),
+        open: (options, pass) => transport.open(settings, options, pass),
+    };
+}
+
+const WAYS: Record<TransportKind, (settings: TrackerSettings) => Way> = {
+    mcp: (settings) => bound(mcpTransport, settings.mcp, "mcp"),
+    api: (settings) => bound(apiTransport, settings.api, "api"),
+};
+
+function wayOf(settings: TrackerSettings): Way {
+    return WAYS[transportKindOf(settings)](settings);
+}
+
+/** The longest one call of a pass may take. */
+const CALL_TIMEOUT_MS = 60_000;
 
 const STATUS_OF: Record<ItemState, string> = {
     spotted: "backlog",
@@ -58,7 +133,8 @@ const STATUS_OF: Record<ItemState, string> = {
 };
 
 const STATE_OF: Record<string, ItemState> = {
-    backlog: "open",
+    // A spotted item goes out as backlog (STATUS_OF), so a backlog task reads back as spotted and a pull keeps it.
+    backlog: "spotted",
     todo: "open",
     in_progress: "active",
     in_review: "active",
@@ -155,28 +231,13 @@ function fieldsText(item: Item): string | undefined {
 
 /** A body made from the fields, closed by a mark with the hash of the text, so a later push knows it is untouched. */
 function markRender(body: string): string {
-    return `${body}\n\n<!-- tools work: from the item's fields, ${hashOf(body)} -->`;
+    return `${body}\n\n<!-- tools work: from the item's fields, ${hashOf(body)} -->`; // check-tool-commands-ignore: a mark RENDER_MARK reads back, not a hint
 }
 
 /** True for a body this connector rendered from the fields and nobody has edited since. */
 export function isUntouchedRender(body: string): boolean {
     const mark = RENDER_MARK.exec(body);
     return mark !== null && hashOf(body.slice(0, mark.index)) === mark[1];
-}
-
-/** The answer of a door: its JSON, or an error with the server's own text. */
-function answer(raw: unknown, what: string): Record<string, unknown> {
-    if (isError(raw)) {
-        throw new Error(`${what}: ${text(raw).slice(0, 300)}`);
-    }
-
-    const parsed = data<Record<string, unknown>>(raw);
-
-    if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error(`${what}: no JSON in the answer (${text(raw).slice(0, 200)})`);
-    }
-
-    return parsed;
 }
 
 function idOf(reply: Record<string, unknown>): string | null {
@@ -195,86 +256,6 @@ function taskOf(reply: Record<string, unknown>): Record<string, unknown> {
     return task !== null && typeof task === "object" && !Array.isArray(task)
         ? (task as Record<string, unknown>)
         : reply;
-}
-
-const RATE_LIMITED = /rate_limited|rate limit exceeded|too many requests/i;
-const RETRY_AFTER = /retry[-_ ]?after\D{0,4}(\d+(?:\.\d+)?)/i;
-
-function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
-
-/** The pause before the next try of a rate-limited call: the server's Retry-After when it names one, else double. */
-export function rateLimitPause(message: string, previousMs: number, limits: { baseMs: number; maxMs: number }): number {
-    const named = RETRY_AFTER.exec(message);
-
-    if (named !== null) {
-        return Math.ceil(Number(named[1]) * 1000);
-    }
-
-    return Math.min(Math.max(previousMs * 2, limits.baseMs), limits.maxMs);
-}
-
-export interface PacingOptions {
-    /** False when the caller lost its lease: stop waiting and fail the call. */
-    keepAlive?: () => boolean;
-    baseMs?: number;
-    maxMs?: number;
-    maxAttempts?: number;
-    deadlineMs?: number;
-}
-
-/**
- * A door call that waits out a rate limit and paces the calls after it: each try after a refusal waits the
- * server's Retry-After (else a doubling pause from `baseMs` to `maxMs`), the next calls start with that pause, and
- * each call that passes halves it. A thrown transport error and an `isError` answer count alike; any other error
- * goes back at once.
- */
-export function pacedCall(
-    call: Kit["call"],
-    { keepAlive, baseMs = 1000, maxMs = 30_000, maxAttempts = 8, deadlineMs = 55_000 }: PacingOptions = {}
-): Kit["call"] {
-    let pause = 0;
-    return async (server, tool, args) => {
-        const deadline = Date.now() + deadlineMs;
-        if (pause > 0) {
-            if (Date.now() + pause >= deadline) {
-                throw new Error("rate_limited: Retry-After exceeds this operation deadline; retry later");
-            }
-            await Bun.sleep(pause);
-        }
-
-        const result = await retry(
-            async () => {
-                // Checked right before the call, not once per item: a pacing delay or a slow call before it may have
-                // outlasted the lease, and the final SQLite fence cannot undo a remote write.
-                if (keepAlive?.() === false) {
-                    throw new Error("the sync lease was lost; the next pass pushes it");
-                }
-
-                const raw = await call(server, tool, args);
-
-                if (isError(raw) && RATE_LIMITED.test(text(raw))) {
-                    throw new Error(text(raw));
-                }
-
-                return raw;
-            },
-            {
-                maxAttempts,
-                shouldRetry: (error) => {
-                    if (!RATE_LIMITED.test(messageOf(error)) || keepAlive?.() === false) {
-                        return false;
-                    }
-                    pause = rateLimitPause(messageOf(error), pause, { baseMs, maxMs });
-                    return Date.now() + pause < deadline;
-                },
-                getDelay: () => pause,
-            }
-        );
-        pause = pause >= 2 * baseMs ? Math.floor(pause / 2) : 0;
-        return result;
-    };
 }
 
 /** The patch key of each fact a push writes. */
@@ -302,12 +283,14 @@ export function factsOfPatch(patch: Record<string, unknown>): SentFacts {
 }
 
 /**
- * The same facts as the task holds them. With no base for the body (a pairing from before the check), an untouched
- * render of the fields counts as empty, so the newer render replaces it.
+ * The same facts as the task holds them. With no base for the body, an untouched render of the fields counts as empty,
+ * so the newer render replaces it, but only when `ownRender` says the render is this item's own: a pairing that pushed
+ * before the base was kept. A new pair holds no base either, and the render on its task is another item's text (a
+ * reconciliation on 2026-12-16 overwrote one that way).
  */
 export function outsideFacts(
     task: Record<string, unknown>,
-    { base, ours }: { base: SentFacts; ours: SentFacts }
+    { base, ours, ownRender }: { base: SentFacts; ours: SentFacts; ownRender: boolean }
 ): SentFacts {
     const text = (value: unknown): string | undefined =>
         typeof value === "string" || typeof value === "number" ? String(value) : undefined;
@@ -315,7 +298,7 @@ export function outsideFacts(
     const facts: SentFacts = {
         state: text(task.status),
         title: text(task.title),
-        body: base.body === undefined && body !== ours.body && isUntouchedRender(body) ? "" : body,
+        body: ownRender && base.body === undefined && body !== ours.body && isUntouchedRender(body) ? "" : body,
         type: text(task.type),
         parent: text(task.parentId) ?? "",
     };
@@ -328,7 +311,7 @@ function typeFact(native: string, label: string): string {
 
 export function trackerFacts(
     task: Record<string, unknown>,
-    input: { base: SentFacts; ours: SentFacts; settings: TrackerSettings }
+    input: { base: SentFacts; ours: SentFacts; settings: TrackerSettings; ownRender: boolean }
 ): SentFacts {
     const result = outsideFacts(task, input);
     if (result.type !== undefined) {
@@ -411,6 +394,38 @@ export function patchOf(intent: PushIntent, bornHere: boolean, settings: Tracker
     return patch;
 }
 
+/**
+ * The arguments of the create call for a new task. A null parent means "no parent", and Vitrinka's create_task takes
+ * a number or a string at /parentId, never null: a root item's create was refused (2026-12-16, 17 ReservineBack and
+ * ReservineFront pairings left with an empty remote key). So a create leaves the parent out; an update sends 0
+ * (`updateArgs`).
+ */
+export function createArgs(
+    settings: TrackerSettings,
+    patch: Record<string, unknown>,
+    labels: readonly string[]
+): Record<string, unknown> {
+    const { parentId, ...rest } = patch;
+    const fields = parentId === null || parentId === undefined ? rest : { ...rest, parentId };
+
+    return scoped(settings, { kind: "task", project: settings.project, ...fields, labels: [...labels] });
+}
+
+/**
+ * The arguments of the update call. A null parent means "no parent". The tracker's update reads a missing parent as
+ * "leave it" and 0 as "remove it", and its MCP tool takes a number or a string there, never null. So a removed parent
+ * goes as 0.
+ */
+export function updateArgs(
+    settings: TrackerSettings,
+    key: string,
+    update: Record<string, unknown>
+): Record<string, unknown> {
+    const fields = update.parentId === null ? { ...update, parentId: 0 } : update;
+
+    return scoped(settings, { kind: "task", id: key, ...fields });
+}
+
 /** The task link relation of each local link kind; the kinds the tracker has no name for go as a custom label. */
 const RELATION_OF: Record<LinkKind, { rel: string; label?: string }> = {
     related: { rel: "relates" },
@@ -489,7 +504,7 @@ export function linkKeyOf(link: { rel: string; label?: string; target: string })
  * one and stays. While `complete` is false a link target has no outside key yet, so nothing is deleted.
  */
 export async function syncLinks(
-    call: Kit["call"],
+    call: TrackerCall,
     settings: TrackerSettings,
     input: {
         key: string;
@@ -514,18 +529,15 @@ export async function syncLinks(
             continue;
         }
 
-        const reply = answer(
-            await call(
-                settings.server,
-                "create",
-                scoped(settings, {
-                    kind: "task_link",
-                    id: taskId(key),
-                    toTaskId: taskId(relation.target),
-                    rel: relation.rel,
-                    ...(relation.label !== undefined ? { label: relation.label } : {}),
-                })
-            ),
+        const reply = await call(
+            "create",
+            scoped(settings, {
+                kind: "task_link",
+                id: taskId(key),
+                toTaskId: taskId(relation.target),
+                rel: relation.rel,
+                ...(relation.label !== undefined ? { label: relation.label } : {}),
+            }),
             "create task_link"
         );
         const id = idOf(reply);
@@ -551,10 +563,7 @@ export async function syncLinks(
         );
 
         if (outside !== undefined) {
-            answer(
-                await call(settings.server, "delete", scoped(settings, { kind: "task_link", id: taskId(id) })),
-                "delete task_link"
-            );
+            await call("delete", scoped(settings, { kind: "task_link", id: taskId(id) }), "delete task_link");
         }
 
         made.delete(linkKey);
@@ -617,7 +626,7 @@ function rowKeysOf(rows: unknown): string[] {
  * list door with a parent filter pages every child, cursor by cursor.
  */
 async function childKeysOf(
-    call: Kit["call"],
+    call: TrackerCall,
     settings: TrackerSettings,
     task: Record<string, unknown>
 ): Promise<string[]> {
@@ -633,8 +642,9 @@ async function childKeysOf(
 
     do {
         const args = { kind: "task", project, parent: task.id, lens: "all", limit: CHILDREN_PER_READ };
-        const page = answer(
-            await call(settings.server, "list", scoped(settings, cursor === undefined ? args : { ...args, cursor })),
+        const page = await call(
+            "list",
+            scoped(settings, cursor === undefined ? args : { ...args, cursor }),
             `list children of ${task.id}`
         );
 
@@ -654,7 +664,7 @@ async function childKeysOf(
  * its children and each task is read once. One read per task, because a tree row carries no body.
  */
 export async function readTasks(
-    call: Kit["call"],
+    call: TrackerCall,
     settings: TrackerSettings,
     ask: { remoteKeys: readonly string[]; tree?: boolean }
 ): Promise<RemoteItem[]> {
@@ -675,7 +685,7 @@ export async function readTasks(
             const args = ask.tree
                 ? { kind: "task", id: key, include: ["children"], lens: "all" }
                 : { kind: "task", id: key };
-            const task = taskOf(answer(await call(settings.server, "get", scoped(settings, args)), `get ${key}`));
+            const task = taskOf(await call("get", scoped(settings, args), `get ${key}`));
             const remote = remoteOf(task, key, settings);
 
             if (remote.remoteKey !== key && seen.has(remote.remoteKey)) {
@@ -710,17 +720,41 @@ export const trackerConnector: Connector<unknown> = {
             return { ok: false, detail: `settings: ${parsed.error.issues[0]?.message ?? "invalid"}` };
         }
 
-        return { ok: true, detail: `server ${parsed.data.server}, project ${parsed.data.project}` };
+        return { ok: true, detail: `${wayOf(parsed.data).describe()}, project ${parsed.data.project}` };
+    },
+
+    async reach(ctx) {
+        const parsed = trackerSettings.safeParse(ctx.settings);
+
+        if (!parsed.success) {
+            return { ok: false, detail: `settings: ${parsed.error.issues[0]?.message ?? "invalid"}` };
+        }
+
+        const settings = parsed.data;
+        const way = wayOf(settings);
+
+        try {
+            await way.open({ timeoutMs: CALL_TIMEOUT_MS, pacing: { maxAttempts: 1 } }, (call) =>
+                call(
+                    "list",
+                    scoped(settings, { kind: "task", project: settings.project, lens: "all", limit: 1 }),
+                    `list one task of ${settings.project}`
+                )
+            );
+            return { ok: true, detail: `${way.describe()} answers for the project ${settings.project}` };
+        } catch (error) {
+            return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+        }
     },
 
     async push(intents: readonly PushIntent[], ctx): Promise<PushResult[]> {
         const settings = trackerSettings.parse(ctx.settings);
-        return withKit(
-            async (kit) => {
-                const call = pacedCall(
-                    kit.call.bind(kit),
-                    ctx.keepAlive !== undefined ? { keepAlive: ctx.keepAlive } : {}
-                );
+        return wayOf(settings).open(
+            {
+                timeoutMs: CALL_TIMEOUT_MS,
+                ...(ctx.keepAlive !== undefined ? { pacing: { keepAlive: ctx.keepAlive } } : {}),
+            },
+            async (call) => {
                 const results: PushResult[] = [];
 
                 for (const intent of intents) {
@@ -746,12 +780,9 @@ export const trackerConnector: Connector<unknown> = {
                         const labels = [...intent.labels, ...types.add];
                         let outside: Record<string, unknown> | undefined;
                         const outsideTask = async (): Promise<Record<string, unknown>> => {
-                            outside ??= answer(
-                                await call(
-                                    settings.server,
-                                    "get",
-                                    scoped(settings, { kind: "task", id: taskId(key), include: ["links"] })
-                                ),
+                            outside ??= await call(
+                                "get",
+                                scoped(settings, { kind: "task", id: taskId(key), include: ["links"] }),
                                 "get"
                             );
                             return outside;
@@ -759,14 +790,7 @@ export const trackerConnector: Connector<unknown> = {
 
                         if (key === "") {
                             const patch = patchOf(intent, true, settings);
-                            const made = answer(
-                                await call(
-                                    settings.server,
-                                    "create",
-                                    scoped(settings, { kind: "task", project: settings.project, ...patch, labels })
-                                ),
-                                "create"
-                            );
+                            const made = await call("create", createArgs(settings, patch, labels), "create");
                             const id = idOf(made);
 
                             if (id === null) {
@@ -780,6 +804,11 @@ export const trackerConnector: Connector<unknown> = {
                             // Read the task first: a fact edited outside since the last push is never overwritten.
                             const patch = patchOf(intent, bornHere, settings);
                             const base = { ...intent.pairing?.sent };
+                            // Only a pairing that pushed before the base was kept owns the render on the task.
+                            const ownRender =
+                                intent.pairing !== null &&
+                                intent.pairing.sent === undefined &&
+                                intent.pairing.state !== "pending";
                             const ours = factsOfPatch(patch);
                             const desiredType = ours.type;
                             const desiredLabel = types.add[0] ?? "";
@@ -791,7 +820,7 @@ export const trackerConnector: Connector<unknown> = {
                             }
                             const judged = judgeFacts({
                                 ours,
-                                theirs: trackerFacts(taskOf(await outsideTask()), { base, ours, settings }),
+                                theirs: trackerFacts(taskOf(await outsideTask()), { base, ours, settings, ownRender }),
                                 base,
                                 ...(intent.force !== undefined ? { force: intent.force } : {}),
                             });
@@ -800,18 +829,16 @@ export const trackerConnector: Connector<unknown> = {
                             typeAccepted = !changedOutside.some((entry) => entry.fact === "type");
 
                             if (Object.keys(update).length > 0) {
-                                answer(
-                                    await call(
-                                        settings.server,
-                                        "update",
-                                        scoped(settings, { kind: "task", id: key, ...update })
-                                    ),
-                                    "update"
-                                );
+                                await call("update", updateArgs(settings, key, update), "update");
                             }
                             sent = judged.sent;
                             if (judged.send.includes("type") && desiredType !== undefined) {
-                                const prior = trackerFacts(taskOf(await outsideTask()), { base, ours, settings }).type;
+                                const prior = trackerFacts(taskOf(await outsideTask()), {
+                                    base,
+                                    ours,
+                                    settings,
+                                    ownRender,
+                                }).type;
                                 const decoded: unknown = prior ? SafeJSON.parse(prior) : undefined;
                                 const priorLabel = Array.isArray(decoded) ? decoded[1] : "";
                                 sent.type = typeFact(desiredType, typeof priorLabel === "string" ? priorLabel : "");
@@ -820,16 +847,13 @@ export const trackerConnector: Connector<unknown> = {
 
                         const acceptedLabels = typeAccepted ? labels : intent.labels;
                         if (acceptedLabels.length > 0 || (typeAccepted && types.remove.length > 0)) {
-                            answer(
-                                await call(
-                                    settings.server,
-                                    "label_task",
-                                    scoped(settings, {
-                                        id: key,
-                                        add: acceptedLabels,
-                                        ...(typeAccepted && types.remove.length > 0 ? { remove: types.remove } : {}),
-                                    })
-                                ),
+                            await call(
+                                "label_task",
+                                scoped(settings, {
+                                    id: key,
+                                    add: acceptedLabels,
+                                    ...(typeAccepted && types.remove.length > 0 ? { remove: types.remove } : {}),
+                                }),
                                 "label_task"
                             );
                             if (typeAccepted && sent.type !== undefined) {
@@ -874,16 +898,12 @@ export const trackerConnector: Connector<unknown> = {
                 }
 
                 return results;
-            },
-            { servers: [settings.server], timeoutMs: 60_000 }
+            }
         );
     },
 
     async pull(ask, ctx): Promise<RemoteItem[]> {
         const settings = trackerSettings.parse(ctx.settings);
-        return withKit((kit) => readTasks(pacedCall(kit.call.bind(kit)), settings, ask), {
-            servers: [settings.server],
-            timeoutMs: 60_000,
-        });
+        return wayOf(settings).open({ timeoutMs: CALL_TIMEOUT_MS }, (call) => readTasks(call, settings, ask));
     },
 };
