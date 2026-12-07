@@ -1,4 +1,7 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
@@ -126,7 +129,23 @@ function writeSection(path: string, value: ObsidianConfig): void {
     atomicWriteFileSync(path, `${SafeJSON.stringify(config, null, 2)}\n`);
 }
 
-/** Resolution order: shared plugin config → legacy file (migrated) → obsidian.json discovery → null. */
+/**
+ * True when `GENESIS_TOOLS_HOME` moves the data root away from the user's home and `OBSIDIAN_CONFIG_DIR` names no
+ * Obsidian config. Obsidian's `obsidian.json` lives under the real home, so discovery there would hand a sandbox the
+ * owner's open vault, and a sandbox test that parks an item could write a line into its Questions note.
+ */
+function sandboxWithoutObsidian(): boolean {
+    return (
+        env.tools.hasExplicitHome() &&
+        resolve(env.tools.getHome()) !== resolve(env.getTrimmed("HOME") ?? homedir()) &&
+        env.getTrimmed("OBSIDIAN_CONFIG_DIR") === undefined
+    );
+}
+
+/**
+ * Resolution order: shared plugin config → legacy file (migrated) → obsidian.json discovery → null. A sandboxed data
+ * root skips the discovery: it names its vault in its own plugin config, or sets `OBSIDIAN_CONFIG_DIR`.
+ */
 export function resolveVaultRoot(path = pluginConfigPath(), legacyPath = obsidianConfigPath()): string | null {
     migrateOnce(path, legacyPath);
 
@@ -134,6 +153,10 @@ export function resolveVaultRoot(path = pluginConfigPath(), legacyPath = obsidia
 
     if (section?.vaultRoot && existsSync(section.vaultRoot)) {
         return section.vaultRoot;
+    }
+
+    if (sandboxWithoutObsidian()) {
+        return null;
     }
 
     return resolveActiveVault();
