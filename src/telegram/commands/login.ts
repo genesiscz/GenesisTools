@@ -1,3 +1,4 @@
+import { withTimeout } from "@genesiscz/utils/async";
 import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -7,25 +8,34 @@ import { connectWithDeadline, disconnectWithDeadline, runAuthFlow, saveSignedInS
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
 import { TGClient } from "../lib/TGClient";
 
+/** The whole saved-session check (connect and identity lookup) gets this long. */
+const SAVED_SESSION_DEADLINE_MS = 30_000;
+
 function describeUser(firstName: string | undefined, username: string | undefined): string {
     return `${pc.bold(firstName || "")}${username ? ` (@${username})` : ""}`;
 }
 
 /**
- * Connects with the saved session within the connect deadline. Returns the signed-in user's label when the session
+ * Connects with the saved session and reads its identity, both within SAVED_SESSION_DEADLINE_MS. Returns the signed-in user's label when the session
  * still works; null when it expired or the check failed, after one warning line, so login goes on to sign in again.
  * The client is disconnected on every path.
  */
 async function checkSavedSession(toolConfig: TelegramToolConfig): Promise<string | null> {
     const current = TGClient.fromConfig(toolConfig);
+    const startedAt = Date.now();
 
     try {
-        if (!(await connectWithDeadline(current))) {
+        if (!(await connectWithDeadline(current, SAVED_SESSION_DEADLINE_MS))) {
             p.log.warn("The saved session expired. Sign in again.");
             return null;
         }
 
-        const me = await current.getMe();
+        const left = Math.max(1, SAVED_SESSION_DEADLINE_MS - (Date.now() - startedAt));
+        const me = await withTimeout(
+            current.getMe(),
+            left,
+            new Error(`Telegram did not confirm the account within ${SAVED_SESSION_DEADLINE_MS / 1000} s`)
+        );
         return describeUser(me.firstName, me.username);
     } catch (err) {
         p.log.warn(
