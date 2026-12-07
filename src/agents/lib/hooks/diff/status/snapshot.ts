@@ -29,6 +29,7 @@ export function snapshotArm(
                     root: request.root,
                     driver,
                     fenceMs: settings.fenceMs,
+                    releaseIdleMs: settings.releaseIdleMinutes * 60_000,
                     ...(request.mark ? { since: request.mark } : {}),
                 },
                 { deadlineMs: settings.deadlineMs, ...(options.serviceDir ? { dir: options.serviceDir } : {}) }

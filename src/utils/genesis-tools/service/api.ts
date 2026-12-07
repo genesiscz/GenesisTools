@@ -227,6 +227,7 @@ export const serviceMethods = [
             driver: z.enum(WATCH_DRIVER_IDS),
             since: z.string().optional(),
             fenceMs: z.number().int().min(1).max(5_000).optional(),
+            releaseIdleMs: z.number().int().min(0).optional(),
         }),
         result: worktreeSnapshotSchema,
         doc: "The Git status of a worktree kept current by a file watcher; the first call opens the watch and answers opening",
