@@ -67,8 +67,12 @@ recent chats. A watched chat that is no longer among them is not shown, so a rer
 `contacts` takes no flags either; its only edit is removing one chat, so use it to drop one chat without a full
 rerun.
 
-`login` takes no flags and needs a terminal. It runs only the sign-in steps (1 and 2) and saves the new session.
-The watched chats, their actions, modes and every other key stay as they are. When the saved session still works,
+`login` takes no flags and needs a terminal. It asks for your phone number, the code Telegram sends you, and your 2FA
+password if you have one. It does not ask for the API ID or the API hash: it uses the saved ones. To change them, run
+`configure`, which asks for them only when the saved session no longer works. The new session and the signed-in
+account's name, username and phone are saved right after a successful sign-in. The watched chats, their actions,
+modes and every other key stay as they are; when you signed in with another account than before, `login` says so,
+because the watched chats are still the previous account's. When the saved session still works (checked within 30 s),
 it says so and changes nothing. Run it after "Session expired".
 
 ### Live
@@ -146,16 +150,20 @@ a terminal it prints the usage and exits 1. The first run of a chat fetches only
 
 `--chat <query>` (repeatable) adds any chat of the account, also one you do not watch: its id, `@username` or
 title (any case). A query that matches several chats prints them with their ids and exits 1; give the id then.
+Users, basic groups and channels have separate id sequences, so one bare id can name a user and a channel. Such a
+match prints the marked id of each (`-100<id>` for a channel, `-<id>` for a basic group, the bare id for a user);
+give that one, as `--chat=-100<id>`. `history.db` keeps a chat's messages under its bare id, so of two chats that
+share it only the first one downloaded is stored: a `download` of the other one exits 1 and names the conflict.
 `--dialogs <kinds>` adds every chat of these kinds: `all`, or a comma list of `private`, `bot`, `saved` (Saved
 Messages), `group` and `channel`. Both read the full dialog list (no 200 cap) and work without watched chats.
-Each dialog list read stores every chat with its access hash in the `peers` table. An exact numeric id with such a
-row skips the dialog list: one message-count call checks the stored peer instead (about 2 s against about 4 s for a
+Each dialog list read stores every chat with its access hash in the `peers` table, keyed by the marked id. An exact
+numeric id with one such row (or a marked id) skips the dialog list: one message-count call checks the stored peer instead (about 2 s against about 4 s for a
 whole `--chat` run, measured on one bot chat). A title, a username or `--dialogs` still read the dialog list. When
 Telegram refuses the stored peer (`PEER_ID_INVALID`, `CHANNEL_INVALID`, `CHAT_ID_INVALID` and the like, for
 example after a login with another account), the run prints one info line and reads the dialog list once.
 Every download records the chat's title, type and username in the `chats` table, and the sender of each message it
 reads in the `peers` table (name, username and access hash). After a group or channel download, it asks Telegram
-again for one message of each sender that the `peers` table does not know yet (100 per call; an older message of the
+again for one message of each sender that the `peers` table has no name for yet (100 per call; an older message of the
 sender when Telegram no longer returns the newest one) and prints `<chat>: <n> sender names learned`. A sender
 whose messages Telegram no longer returns stays unknown.
 
@@ -171,17 +179,21 @@ one line per chat at the end, `<chat>: done, <new> new, <total> in range, <first
 The start and the done line also go to the day log (`~/.genesis-tools/logs/<date>.log`). Telegram's own flood-wait
 lines ("Sleeping for 28s on flood wait") show between them. A flood wait that GramJS does not sleep through itself
 prints one line, `Flood wait: Telegram asks for <n> s; waiting <m> s before retry <k> of 5`; the wait doubles on each
-retry, and each retry goes on below the messages the run already stored.
+retry, and each retry goes on below the lowest message id the run already stored, so `--limit` counts only new
+messages. `--limit` takes a whole number above 0; anything else exits with an error before the run starts.
 
 `--full` downloads the whole history of each chat. It means a `--since` at the start of time, so it cannot go with
 `--since`. A range download records the range it holds after each stored batch, so a run that stops (Ctrl-C, a
-network error, a killed process) resumes on the next run and fetches only the part it does not hold yet. A second
-`--full` run of a finished chat reports 0 new.
+network error, a killed process) resumes on the next run and fetches only the part it does not hold yet, below the
+lowest message id it stored (several messages can share one second). A second `--full` run of a finished chat reports
+0 new.
 
 `--takeout` (opt-in) fetches the history through a Telegram takeout session, which Telegram meant for data exports.
 Telegram shows the account a data-export request, and it allows a takeout only from a login that is old enough:
 when it refuses, the command prints how many hours to wait and exits 1. The takeout ends with the run. A takeout run
-stores no service messages (joins, pins, calls).
+stores no service messages (joins, pins, calls). As Telegram asks of a takeout, it reads the history per message
+range (`messages.getSplitRanges`, each page wrapped in `invokeWithMessagesRange`), newest range first, and a chat
+counts as read only after every range.
 
 ```bash
 tools telegram history download \
@@ -223,14 +235,16 @@ fills that table. A query that matches several chats prints them with their ids 
 `--all` writes one file per chat that has messages in the range into the folder `-o <dir>` (it creates the folder),
 named `<chatId>-<slug of title>.<ext>`, and an `index.json`:
 `{ version: 1, exportedAt, format, since, until, chats: [{ chatId, title, chatType, username, messages, first, last, file }] }`.
-A chat that the `chats` table does not know yet gets its id as title and file name, and `chatType: null`.
+A chat that the `chats` table does not know yet gets its id as title and file name, and `chatType: null`. Each chat is
+read and written 2000 messages at a time into `<file>.part`, renamed when the chat is complete.
 
 The `md` format writes `# <title>`, one `## YYYY-MM-DD` heading per day in local time, then one line per message:
 `- HH:MM **You**: <text>` or `- HH:MM **<title>**: <text>`. Media shows as `_[<media>]_`, and a deleted message
 ends with `~~deleted~~`. In a group or a channel, an incoming message names its sender instead of the title:
 `- HH:MM **<sender name>**: <text>`, or `**user <sender id>**` when the `peers` table has no name for the sender (a
 `download` of the chat fills it). The name is the one the sender has today, not the one at the time of the message.
-The `json`, `csv` and `txt` formats do not change.
+Text from Telegram (the title, names, message texts, media descriptions) is Markdown-escaped, so `<token>` or `*`
+in a message renders as written. The `json`, `csv` and `txt` formats do not change.
 
 `--since` and `--until` also take an ISO date-time with an offset, for an exact local time:
 
@@ -257,11 +271,12 @@ contact it prints one table row per chat and a summary.
 - `--text` matches a substring, and deleted messages are left out.
 - `--limit` keeps the newest n results.
 - When you give a date and no `--local-only`, `query` first fetches the parts of that range the database does not
-  hold, with the same batch and done lines on stderr as `download`. Without a date it reads the database only,
+  hold, with the same batch and done lines on stderr as `download`, at most `--limit` messages per missing part.
+  Without a date it reads the database only,
   but it still connects to Telegram unless you pass `--local-only`.
 
-**`attachments list`** with `--from <chat>` (required: a watched contact, or any chat found the same way as
-`attachments fetch`; a chat that is not watched needs a connection to read the dialog list or check its stored peer), `--since <date>`, `--until <date>`,
+**`attachments list`** with `--from <chat>` (required: a watched contact, or a chat that `history.db` stores, by its
+id, `@username` or title; it reads the database only, never connects and writes nothing), `--since <date>`, `--until <date>`,
 `--message-id <id>`. It lists what the database knows: kind, file name, index and whether the file is downloaded
 (`dl`) or not (`--`). Attachments are indexed by `download`, by `query` with a date, and by the sync when
 `watch` starts. `listen` and the live messages in `watch` do not index them. Run `history download <contact>`
@@ -273,7 +288,7 @@ title, from the full dialog list (an id with a stored peer skips the list, as in
 matches several chats prints them with their ids and exits 1. A file already downloaded is not fetched again.
 
 With `--message-id`: `--attachment-index <n>` (default 0) and `--output <path>`. It prints the path, the size and
-the SHA-256.
+the SHA-256. These two flags go with `--message-id` only; with `--all` they are refused.
 
 With `--all`, it walks the attachments that the database has indexed for the chat (`history download` indexes them)
 and downloads them one by one:
@@ -282,7 +297,11 @@ and downloads them one by one:
   `animation` (a GIF), `voice`, `audio`, `sticker` and `document`.
 - `--max-size <MB>` skips larger files. A file whose size the index does not know (usually a photo) is fetched.
 - `--since <date>` and `--until <date>` (YYYY-MM-DD or an ISO date-time) limit the message dates.
-- `--output-dir <dir>` sets the folder (default: `chats/<chat id>/attachments/`).
+- `--output-dir <dir>` sets the folder, and the files there are named `<chat id>-<message id>-<index><ext>`, so one
+  folder can hold several chats (default: `chats/<chat id>/attachments/` with `<message id>-<index><ext>`).
+
+A file is written to `<name>.part` as it arrives and renamed when it is complete, so a failed download leaves no
+partial file under the final name.
 
 The messages of the files are looked up in batches of 100, one Telegram call per batch, and 3 files download at a
 time. A flood wait that GramJS does
