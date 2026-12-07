@@ -39,6 +39,7 @@ export const PROJECTS: Project[] = [
     { name: "claude-history-dashboard", tsconfig: "src/claude-history-dashboard/tsconfig.json" },
     { name: "spotify-ui", tsconfig: "src/spotify/ui/tsconfig.json" },
     { name: "monitor-ui", tsconfig: "src/monitor/ui/tsconfig.json" },
+    { name: "work-ui", tsconfig: "src/work/ui/tsconfig.json" },
     { name: "clarity-ui", tsconfig: "src/clarity/ui/tsconfig.json" },
     { name: "dev-dashboard-ui", tsconfig: "src/dev-dashboard/ui/tsconfig.json" },
 ];
