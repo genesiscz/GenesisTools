@@ -203,8 +203,13 @@ export interface BuiltinView {
 
 export const BUILTIN_VIEWS: readonly BuiltinView[] = [
     { id: "my-active", name: "My active", search: () => ({ state: ["active"], worker: "me" }) },
+    { id: "waits-for-me", name: "Waits for me", search: () => ({ state: ["fixed"] }) },
     { id: "spotted", name: "Spotted", search: () => ({ state: ["spotted"] }) },
-    { id: "open-epics", name: "Open epics", search: () => ({ type: ["epic"], state: ["open", "active", "reopened"] }) },
+    {
+        id: "open-epics",
+        name: "Open epics",
+        search: () => ({ type: ["epic"], state: ["open", "active", "fixed", "reopened"] }),
+    },
     { id: "due-this-week", name: "Due this week", search: (today) => dueRange("this-week", today) },
     {
         id: "recently-changed",

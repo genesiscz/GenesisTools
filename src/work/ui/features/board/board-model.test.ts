@@ -134,6 +134,11 @@ describe("columnIds", () => {
         ]);
     });
 
+    test("the fixed column shows only while an item waits for the owner", () => {
+        expect(columnIds("state", new Set(["open"]))).not.toContain("fixed");
+        expect(columnIds("state", new Set(["fixed"])).slice(2, 5)).toEqual(["active", "fixed", "done"]);
+    });
+
     test("workers sort by name and nobody comes last", () => {
         expect(columnIds("worker", new Set(["bob", NO_VALUE, "alice"]))).toEqual(["alice", "bob", NO_VALUE]);
     });
@@ -149,6 +154,9 @@ describe("stateVerbFor", () => {
         expect(stateVerbFor("done", "reopened")).toBe("reopen");
         expect(stateVerbFor("reopened", "open")).toBe("accept");
         expect(stateVerbFor("open", "spotted")).toBeNull();
+        expect(stateVerbFor("fixed", "done")).toBe("confirm");
+        expect(stateVerbFor("fixed", "reopened")).toBe("reopen");
+        expect(stateVerbFor("active", "fixed")).toBeNull();
     });
 
     test("reads the group of the URL, with the state board for the list's parent heads", () => {

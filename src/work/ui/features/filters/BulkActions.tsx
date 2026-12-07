@@ -56,6 +56,7 @@ export function BulkActions({ project }: { project: string }) {
     const selected = useSelection();
     const accept = useStateVerb("accept", project);
     const claim = useStateVerb("claim", project);
+    const confirm = useStateVerb("confirm", project);
     const drop = useStateVerb("drop", project);
     const edit = useWorkWrite("edit");
     const [running, setRunning] = useState<BulkVerb | undefined>();
@@ -106,6 +107,8 @@ export function BulkActions({ project }: { project: string }) {
         attempt(verb, async ({ refs, keep }) => {
             if (verb === "accept") {
                 keep(await accept.mutateAsync({ params: { refs } }));
+            } else if (verb === "confirm") {
+                keep(await confirm.mutateAsync({ params: { refs } }));
             } else if (verb === "drop") {
                 keep(await drop.mutateAsync({ params: { refs, why } }));
             } else {

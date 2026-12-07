@@ -2,7 +2,7 @@
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { severityFace, typeFace } from "@app/work/ui/lib/vocab";
-import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_TYPES, isDerivedTag, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
@@ -206,17 +206,20 @@ function TagEditor({ tags, save }: { tags: string[]; save: (patch: EditPatch) =>
                         key={tag}
                         className="inline-flex items-center gap-1 rounded border border-[var(--work-hairline)] px-1.5 text-xs"
                         data-tag={tag}
+                        title={isDerivedTag(tag) ? "The store sets this tag from the state" : undefined}
                     >
                         {tag}
-                        <button
-                            type="button"
-                            className="text-muted-foreground hover:text-foreground"
-                            aria-label={`Remove the tag ${tag}`}
-                            disabled={busy}
-                            onClick={() => void write(tags.filter((entry) => entry !== tag))}
-                        >
-                            <X className="size-3" />
-                        </button>
+                        {!isDerivedTag(tag) && (
+                            <button
+                                type="button"
+                                className="text-muted-foreground hover:text-foreground"
+                                aria-label={`Remove the tag ${tag}`}
+                                disabled={busy}
+                                onClick={() => void write(tags.filter((entry) => entry !== tag))}
+                            >
+                                <X className="size-3" />
+                            </button>
+                        )}
                     </span>
                 ))}
                 <form

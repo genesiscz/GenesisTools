@@ -17,6 +17,7 @@ import { Inbox } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import {
     acceptableRefs,
+    confirmableRefs,
     TRIAGE_GROUP_FACE,
     type TriageRow,
     type TriageSection,
@@ -50,10 +51,11 @@ function count(n: number, one: string, many: string): string {
     return `${n} ${n === 1 ? one : many}`;
 }
 
-/** What nobody owns in one project, in the four groups of `triage`, with bulk accept and bulk drop. */
+/** What nobody owns in one project and what waits for the owner, in the groups of `triage`, with bulk verbs. */
 export function TriagePage({ project }: TriagePageProps) {
     const triage = useQuery(workQuery("triage", { project }, { project }));
     const accept = useStateVerb("accept", project);
+    const confirm = useStateVerb("confirm", project);
     const drop = useStateVerb("drop", project);
     const selected = useSelection();
     const [dropOpen, setDropOpen] = useState(false);
@@ -85,36 +87,45 @@ export function TriagePage({ project }: TriagePageProps) {
         return [...selected].filter((ref) => present.has(ref));
     }, [selected, ordered]);
     const toAccept = useMemo(() => acceptableRefs(rows, new Set(chosen)), [rows, chosen]);
-    const busy = accept.isPending || drop.isPending;
+    const toConfirm = useMemo(() => confirmableRefs(rows, new Set(chosen)), [rows, chosen]);
+    const busy = accept.isPending || confirm.isPending || drop.isPending;
     const canDrop = !drop.isPending && why.trim().length > 0 && chosen.length > 0;
     const pendingRefs = new Set<string>(
         accept.isPending
             ? (accept.variables?.params.refs ?? [])
-            : drop.isPending
-              ? (drop.variables?.params.refs ?? [])
-              : []
+            : confirm.isPending
+              ? (confirm.variables?.params.refs ?? [])
+              : drop.isPending
+                ? (drop.variables?.params.refs ?? [])
+                : []
     );
 
-    const onAccept = (): void => {
-        const refs = toAccept;
+    /** A verb that takes the refs alone: the rows leave the page, and the line under the head says what happened. */
+    const settle = async (
+        write: (refs: string[]) => Promise<{ receipt?: { changes: readonly number[] } }>,
+        refs: string[],
+        done: string
+    ): Promise<void> => {
         setFailure(null);
         setReceipt(null);
-        accept.mutate(
-            { params: { refs } },
-            {
-                onSuccess: (reply) => {
-                    setGone((was) => new Set([...was, ...refs]));
-                    selection.clear();
-                    setReceipt(
-                        reply.receipt !== undefined && reply.receipt.changes.length === 0
-                            ? "The store changed nothing."
-                            : `Accepted ${count(refs.length, "item", "items")}.`
-                    );
-                },
-                onError: (error) => setFailure(failureText(error)),
-            }
-        );
+
+        try {
+            const reply = await write(refs);
+            setGone((was) => new Set([...was, ...refs]));
+            selection.clear();
+            setReceipt(
+                reply.receipt !== undefined && reply.receipt.changes.length === 0
+                    ? "The store changed nothing."
+                    : `${done} ${count(refs.length, "item", "items")}.`
+            );
+        } catch (error) {
+            setFailure(failureText(error));
+        }
     };
+
+    const onAccept = (): void => void settle((refs) => accept.mutateAsync({ params: { refs } }), toAccept, "Accepted");
+    const onConfirm = (): void =>
+        void settle((refs) => confirm.mutateAsync({ params: { refs } }), toConfirm, "Confirmed");
 
     const onDrop = (): void => {
         const refs = chosen;
@@ -159,7 +170,8 @@ export function TriagePage({ project }: TriagePageProps) {
                     <Link to="/p/$project" params={{ project }} className="text-foreground hover:underline">
                         {project}
                     </Link>
-                    . Accept turns a spotted item into open work; drop closes it with a reason.
+                    . Accept turns a spotted item into open work; confirm closes an item an agent fixed; drop closes it
+                    with a reason.
                 </p>
             </header>
             {failure !== null && (
@@ -215,6 +227,22 @@ export function TriagePage({ project }: TriagePageProps) {
                     </Button>
                 }
             >
+                {counts["awaits-owner"] > 0 && (
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || toConfirm.length === 0}
+                        reason={toConfirm.length === 0 ? "Only an item that waits for you can be confirmed" : undefined}
+                        onClick={onConfirm}
+                        data-bulk-confirm
+                    >
+                        {confirm.isPending
+                            ? "Confirming"
+                            : toConfirm.length === chosen.length
+                              ? "Confirm"
+                              : `Confirm ${toConfirm.length}`}
+                    </Button>
+                )}
                 <Button
                     variant="ghost"
                     size="sm"

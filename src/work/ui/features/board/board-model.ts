@@ -59,10 +59,13 @@ interface GroupSpec {
     order: readonly string[];
     /** A column of `order` stays when no item is in it, so it can take a drop. */
     keepEmpty: boolean;
+    /** Values no drop leads into: such a column shows only while an item is in it. */
+    onlyPresent?: readonly string[];
 }
 
 const GROUP_SPECS: Record<BoardGroup, GroupSpec> = {
-    state: { valueOf: (node) => node.state, order: ITEM_STATES, keepEmpty: true },
+    // Only an agent's finish makes an item fixed, so an empty Fixed column could take no drop.
+    state: { valueOf: (node) => node.state, order: ITEM_STATES, keepEmpty: true, onlyPresent: ["fixed"] },
     type: { valueOf: (node) => node.type, order: ITEM_TYPES, keepEmpty: false },
     severity: { valueOf: (node) => node.severity ?? NO_VALUE, order: [...SEVERITIES, NO_VALUE], keepEmpty: true },
     worker: { valueOf: (node) => node.worker ?? NO_VALUE, order: [NO_VALUE], keepEmpty: true },
@@ -78,7 +81,9 @@ export function columnOf(node: OutlineNode, group: BoardGroup): string {
  */
 export function columnIds(group: BoardGroup, present: ReadonlySet<string>): string[] {
     const spec = GROUP_SPECS[group];
-    const kept = spec.order.filter((value) => spec.keepEmpty || present.has(value));
+    const kept = spec.order.filter(
+        (value) => present.has(value) || (spec.keepEmpty && spec.onlyPresent?.includes(value) !== true)
+    );
     const extra = [...present].filter((value) => !spec.order.includes(value)).sort();
     const last = kept.includes(NO_VALUE) ? [NO_VALUE] : [];
     return [...kept.filter((value) => value !== NO_VALUE), ...extra, ...last];
@@ -192,6 +197,11 @@ const VERB_INTO: Partial<Record<string, StateVerb>> = {
 export function stateVerbFor(from: string, to: string): StateVerb | null {
     if (to === "open") {
         return from === "active" ? "release" : "accept";
+    }
+
+    // A fixed item waits for the owner: into done it is the confirm, which keeps the agent's proof.
+    if (from === "fixed" && to === "done") {
+        return "confirm";
     }
 
     return VERB_INTO[to] ?? null;

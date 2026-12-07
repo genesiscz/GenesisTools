@@ -4,10 +4,16 @@
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-export const BULK_VERBS = ["accept", "claim", "tag", "drop"] as const;
+export const BULK_VERBS = ["accept", "claim", "confirm", "tag", "drop"] as const;
 export type BulkVerb = (typeof BULK_VERBS)[number];
 
-export const BULK_VERB_LABEL: Record<BulkVerb, string> = { accept: "Accept", claim: "Claim", tag: "Tag", drop: "Drop" };
+export const BULK_VERB_LABEL: Record<BulkVerb, string> = {
+    accept: "Accept",
+    claim: "Claim",
+    confirm: "Confirm",
+    tag: "Tag",
+    drop: "Drop",
+};
 
 const handlers = new Set<(verb: BulkVerb) => void>();
 const watchers = new Set<() => void>();
