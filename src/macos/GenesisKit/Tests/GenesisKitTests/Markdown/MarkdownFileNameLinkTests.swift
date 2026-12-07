@@ -36,6 +36,78 @@ final class MarkdownFileNameLinkTests: XCTestCase {
         XCTAssertEqual(names, ["UpgradePlan.md", "deploy.sh", "main.py", "lib.rs", "archive.zip", "clip.mov"])
     }
 
+    private func namesByPattern(in text: String) -> [String] {
+        let ns = text as NSString
+        var names: [String] = []
+        for match in MarkdownMedia.bareFileNamePattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let name = ns.substring(with: match.range)
+            if !names.contains(name) { names.append(name) }
+            if names.count == 200 { break }
+        }
+        return names
+    }
+
+    /// The scan replaced the pattern for speed; the pattern stays the definition of a bare file name.
+    func testTheScanFindsWhatThePatternFinds() {
+        let text = """
+        Plan.md a.md.py Plan.md.bak x.mdx a.md-x -lead.md .hidden.md notes/Inner.md http://site.md/x user@host.md
+        ~tilde.md Účet.md 名前.sh a_b-c.d.zip UPPER.MD e.Py end.mov. (paren.rs) "quoted.pl" emoji😀name.md a..md a.-md
+        x.md:12 y.md/next tab\tsep.cc 1.tf _u.ps v1.2.so path.to.ml! ａ.md ٣.sh ½.md Ⅳ.md a\u{301}.md md .md a.md. b.md,
+        c.md;d.md e.md—f.md [g.md](h.md) <i.md> j.md\\k.md l.md?m n.md#o p.md=q.md r.zipper s.mov2 t.so_ u.tf-
+        """
+        XCTAssertEqual(MarkdownMedia.bareFileNames(in: text), namesByPattern(in: text))
+        XCTAssertEqual(MarkdownMedia.bareFileNames(in: ""), [])
+        XCTAssertEqual(MarkdownMedia.bareFileNames(in: "last.md"), ["last.md"])
+    }
+
+    /// MARKDOWN_SCAN_CORPUS=<folder>: the scan against the pattern on every note under a real folder (read only).
+    func testTheScanAgreesWithThePatternOnACorpus() throws {
+        guard let root = ProcessInfo.processInfo.environment["MARKDOWN_SCAN_CORPUS"] else {
+            throw XCTSkip("set MARKDOWN_SCAN_CORPUS to a folder of notes")
+        }
+        var notes = 0
+        var differ: [String] = []
+        let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil)
+        while let url = walker?.nextObject() as? URL {
+            guard url.pathExtension == "md", let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            notes += 1
+            if MarkdownMedia.bareFileNames(in: text) != namesByPattern(in: text) { differ.append(url.path) }
+            let old = Self.splitByLines(text)
+            let new = MarkdownFrontmatter.split(text)
+            if old.yaml != new.yaml || old.body != new.body { differ.append("frontmatter: \(url.path)") }
+        }
+        print("scan corpus: \(notes) notes, \(differ.count) differ")
+        XCTAssertGreaterThan(notes, 0)
+        XCTAssertEqual(differ, [])
+    }
+
+    /// `MarkdownFrontmatter.split` as it was written before it stopped splitting the whole text into lines.
+    static func splitByLines(_ markdown: String) -> (yaml: String?, body: String) {
+        let lines = markdown.components(separatedBy: "\n")
+        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---", lines.count > 1 else { return (nil, markdown) }
+        guard let end = (1..<lines.count).first(where: { lines[$0].trimmingCharacters(in: .whitespaces) == "---" }) else {
+            return (nil, markdown)
+        }
+        return (lines[1..<end].joined(separator: "\n"), lines[(end + 1)...].joined(separator: "\n"))
+    }
+
+    func testTheFrontmatterSplitKeepsItsLineRules() {
+        let notes = [
+            "---\na: 1\n---\nbody", "---\n---\n", "---\n---", "---\na: 1\n---", " --- \nk: v\n\t---\t\nbody\nmore",
+            "---\r\na: 1\r\n---\r\nbody", "---", "---\n", "", "no\n---\nx\n---\n", "---\na\n----\nb\n---\nc",
+            "---\n\n---\n\nbody", "\u{00A0}---\nk: v\n---\nb", "---\nk: v\n\u{3000}---\nb", "---\nnever closed\n",
+            "---\ntags: [čez]\n---\n# Účet\n\ntext\n", "--- x\na\n---\n", "---\n- item\n-- \n---\nb",
+        ]
+        for note in notes {
+            let old = Self.splitByLines(note)
+            let new = MarkdownFrontmatter.split(note)
+            XCTAssertEqual(new.yaml, old.yaml, "yaml of \(note.debugDescription)")
+            XCTAssertEqual(new.body, old.body, "body of \(note.debugDescription)")
+            let offset = old.yaml.map { $0.components(separatedBy: "\n").count + 2 } ?? 0
+            XCTAssertEqual(MarkdownFrontmatter.bodyLineOffset(in: note), offset, "offset of \(note.debugDescription)")
+        }
+    }
+
     func testTheRegistryMarksOnlyNamesThatOpenSomething() {
         let registry = MarkdownMediaRegistry()
         let map = registry.update(markdown: "UpgradePlan.md, Missing.md and deploy.sh",

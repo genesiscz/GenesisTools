@@ -1,0 +1,121 @@
+//
+//  MarkdownPrewarm.swift
+//  GenesisKit
+//
+//  The tab that ⌘W shows next, rendered before the reader asks for it. A moment after a switch settles, the note
+//  that a close of the selected tab would show is drawn into a page nobody sees; when it is done the page goes to
+//  `MarkdownWebKept`, and the close (or a click on that tab) takes it from there and shows it at once.
+//
+//  Measured on 2026-12-07 (24 vault tabs, Mac under load): ⌘W onto a note that was not kept waited 80 to 200 ms for
+//  its render (380 ms for a 1.1 MB note); onto a kept page it waits 13 to 40 ms. Without this, only a tab the reader
+//  left a moment ago is kept, and the tab ⌘W lands on is usually not one of those.
+//
+//  The hidden page shows the note's text with this window's theme and width and has no verbs: its links, its scroll
+//  and its section reach nobody. The real pane gives it its own when it takes the page.
+//
+
+import SwiftUI
+
+@MainActor
+final class MarkdownPrewarm: ObservableObject {
+    /// The note being drawn out of sight; nil most of the time.
+    @Published private(set) var doc: MarkdownDocument?
+    private var generation = 0
+
+    /// How long after a switch the next tab is drawn: after the switch's own work, before a reader who reads the
+    /// tab's first lines closes it.
+    static let delay: TimeInterval = 0.6
+
+    /// Asks again after every switch and close: `pick` names the note to draw (nil: none), a moment from now.
+    func schedule(after delay: TimeInterval = MarkdownPrewarm.delay, _ pick: @escaping @MainActor () -> MarkdownDocument?) {
+        generation += 1
+        let ticket = generation
+        if doc != nil { doc = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.generation == ticket else { return }
+            let next = pick()
+            if next != nil { RenderProbe.hit("md.prewarm") }
+            self.doc = next
+        }
+    }
+
+    /// The hidden page has its text: it leaves, and `MarkdownWebKept` holds it.
+    func finished(_ id: String) {
+        guard doc?.id == id else { return }
+        doc = nil
+    }
+
+    func cancel() {
+        generation += 1
+        if doc != nil { doc = nil }
+    }
+}
+
+extension MarkdownDocumentsModel {
+    /// The note a close of the selected tab would show, when drawing it ahead is worth it: the web renderer with a
+    /// page on screen, a text file of a sane size, and no page kept for it yet.
+    func prewarmTarget() -> MarkdownDocument? {
+        guard configuration.prewarmNextTab, configuration.keptPages > 0, MarkdownWebKept.enabled,
+              renderer == .web, mode == .preview || mode == .split,
+              let selectedId, let position = docs.firstIndex(where: { $0.id == selectedId }), docs.count > 1
+        else { return nil }
+        // `forceClose` shows the tab that moves into the closed one's place, or the one before the last.
+        let target = position + 1 < docs.count ? docs[position + 1] : docs[position - 1]
+        guard !target.missing, !target.binary, target.byteSize <= 4_000_000 else { return nil }
+        let native = DocumentPreview.presentation(for: target.url) == .markdown
+        guard !MarkdownWebKept.shared.has(keptPageKey(for: target, native: native)) else { return nil }
+        return target
+    }
+}
+
+/// The hidden page of `MarkdownPrewarm`, behind the pane and of its size, so the page lays out at the width it
+/// will show at.
+struct MarkdownPrewarmHost: View {
+    @ObservedObject var prewarm: MarkdownPrewarm
+    let model: MarkdownDocumentsModel
+
+    var body: some View {
+        if let doc = prewarm.doc {
+            MarkdownPrewarmPage(doc: doc, model: model)
+                .environment(\.genRenderReady, GenRenderReady(token: "prewarm-\(doc.id)") { [weak prewarm] in
+                    // One turn later: the signal comes from inside the page's own update.
+                    DispatchQueue.main.async { prewarm?.finished(doc.id) }
+                })
+                .id(doc.id)
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct MarkdownPrewarmPage: View {
+    let doc: MarkdownDocument
+    let model: MarkdownDocumentsModel
+
+    var body: some View {
+        let _ = RenderProbe.hit("md.prewarmPage")
+        // What decides the page's text and layout is the pane's own (`MarkdownDocumentPane.previewView`): a
+        // difference only costs the render this was meant to save, because the pane's update sends what differs.
+        let native = DocumentPreview.presentation(for: doc.url) == .markdown
+        let text = doc.displayText
+        MarkdownWebView(
+            markdown: native ? text : DocumentPreview.markdown(for: doc.url, text: text),
+            scrollTarget: nil,
+            highlightQuery: nil,
+            highlightToken: 0,
+            onWikilink: { _ in },
+            onActiveSection: { _ in },
+            zoom: model.zoom,
+            cssVariables: model.theme.cssVariables,
+            articleWidth: model.mode == .split || model.articleWidth <= 0 ? nil : model.articleWidth,
+            columnResizable: model.mode != .split,
+            restoreScroll: model.scrollOffset(for: doc.id, pane: .preview),
+            lineNumbers: !native && DocumentPreview.presentation(for: doc.url) != .table,
+            keepKey: model.keptPageKeyWhileOpen(for: doc, native: native),
+            documentURL: doc.url,
+            vaultRoot: GenesisKit.host?.markdownVaultRoot,
+            tasks: .preview
+        )
+    }
+}

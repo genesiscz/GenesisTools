@@ -904,6 +904,7 @@ final class MarkdownDocumentsModel: ObservableObject {
             if revisionView != nil { revisionView = nil }
             if revisionCompare != nil { revisionCompare = nil }
             selectedId = id
+            switchAsked = id.map { ($0, CFAbsoluteTimeGetCurrent()) }
         }
         if scrollTarget != nil { scrollTarget = nil }
         if lineTarget != nil { lineTarget = nil }
@@ -915,6 +916,40 @@ final class MarkdownDocumentsModel: ObservableObject {
             search()
         }
         persistTabs()
+        prewarm.schedule { [weak self] in self?.prewarmTarget() }
+    }
+
+    /// This window's pages in `MarkdownWebKept` carry this prefix, so two windows never trade pages.
+    private let keptScope = UUID().uuidString
+
+    func keptPageKey(for doc: MarkdownDocument, native: Bool) -> String {
+        "\(keptScope)/\(doc.id)/\(native ? "note" : "file")"
+    }
+
+    /// The key for a page of `doc`, asked when the page comes and when it leaves: nil once the tab is closed.
+    func keptPageKeyWhileOpen(for doc: MarkdownDocument, native: Bool) -> () -> String? {
+        let key = keptPageKey(for: doc, native: native)
+        let id = doc.id
+        return { [weak self] in
+            guard let self, self.docs.contains(where: { $0.id == id }) else { return nil }
+            return key
+        }
+    }
+
+    /// Draws the tab that ⌘W shows next, out of sight (`MarkdownPrewarm`).
+    let prewarm = MarkdownPrewarm()
+
+    /// The tab the reader asked for last (a click, ⌘W on the tab before it) and when, until its page is on screen.
+    private var switchAsked: (id: String, at: CFAbsoluteTime)?
+
+    /// The pane of `id` has its content on screen (`GenRenderSwap`'s ready). For the tab the reader asked for, the
+    /// wait from the switch to this moment goes to the perf log (`markdown.tab.shown`): it is what a reader feels,
+    /// and most of it is the page's render, which no main-thread span sees.
+    func tabShown(_ id: String) {
+        guard let asked = switchAsked, asked.id == id else { return }
+        switchAsked = nil
+        RenderProbe.hit("md.tab.shown")
+        PerfLog.since("markdown.tab.shown", asked.at)
     }
 
     /// Next Tab / Previous Tab (`MarkdownKeymap`, ⇧⌘ with the two keys right of P): wrapping at the ends, in the
@@ -1126,6 +1161,7 @@ final class MarkdownDocumentsModel: ObservableObject {
         }
         let position = docs.firstIndex { $0.id == doc.id }
         docs.removeAll { $0.id == doc.id }
+        MarkdownWebKept.shared.drop(prefix: "\(keptScope)/\(doc.id)/")
         if selectedId == doc.id {
             // The tab that moved into the closed one's place, or the one before it when the closed tab
             // was the last: as in a browser. `docs.last` jumped from the first tab to the far end.
