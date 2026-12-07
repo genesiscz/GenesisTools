@@ -31,6 +31,7 @@ import { loadClonesConfig } from "@app/macos/lib/clones/store";
 import { TARGET_KIND_VALUES } from "@app/macos/lib/clones/targets";
 import { isInteractive, parseVariadic, suggestCommand } from "@genesiscz/utils/cli";
 import { printLn } from "@genesiscz/utils/cli/stdout";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatBytes } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { CloneUnsupportedError } from "@genesiscz/utils/macos/apfs";
@@ -215,9 +216,9 @@ export function createOptimizeCommand(): Command {
                     });
                     console.error("optimize --rollback requires confirmation. In non-interactive mode pass --yes.");
                     console.error(
-                        suggestCommand("tools macos clones optimize", {
+                        suggestCommand(toolCommand("macos", "clones", "optimize"), {
                             add: ["--rollback", "--process", opts.process, "--yes"],
-                            subcommand: ["macos", "clones", "optimize"],
+                            subcommand: ["clones", "optimize"],
                         })
                     );
                     process.exit(1);
@@ -264,10 +265,10 @@ export function createOptimizeCommand(): Command {
                     await invalidArguments(opts, message);
                     console.error(message);
                     console.error(
-                        suggestCommand("tools macos clones", {
+                        suggestCommand(toolCommand("macos", "clones", "optimize"), {
                             remove: ["--include"],
                             add: ["--targets", kindInInclude],
-                            subcommand: ["macos", "clones", "optimize"],
+                            subcommand: ["clones", "optimize"],
                         })
                     );
                     process.exit(1);
@@ -281,10 +282,10 @@ export function createOptimizeCommand(): Command {
                     await invalidArguments(opts, message);
                     console.error(message);
                     console.error(
-                        suggestCommand("tools macos clones", {
+                        suggestCommand(toolCommand("macos", "clones", "optimize"), {
                             remove: ["--node-modules"],
                             add: ["--targets", "node_modules"],
-                            subcommand: ["macos", "clones", "optimize"],
+                            subcommand: ["clones", "optimize"],
                         })
                     );
                     process.exit(1);
@@ -297,7 +298,7 @@ export function createOptimizeCommand(): Command {
                     fallback: ["gitignored"],
                     flag: "--targets",
                     values: TARGET_KIND_VALUES,
-                    subcommand: ["macos", "clones", "optimize"],
+                    subcommand: ["clones", "optimize"],
                 });
                 if (resolvedTargets === null) {
                     await invalidArguments(opts, "Invalid --targets selection");
@@ -463,9 +464,9 @@ export function createOptimizeCommand(): Command {
                         });
                         console.error("optimize --apply requires confirmation. In non-interactive mode pass --yes.");
                         console.error(
-                            suggestCommand("tools macos clones optimize", {
+                            suggestCommand(toolCommand("macos", "clones", "optimize"), {
                                 add: ["--apply", "--yes"],
-                                subcommand: ["macos", "clones", "optimize"],
+                                subcommand: ["clones", "optimize"],
                             })
                         );
                         process.exit(1);

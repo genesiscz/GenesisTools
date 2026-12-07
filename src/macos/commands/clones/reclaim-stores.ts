@@ -4,6 +4,7 @@ import { resolveFormat } from "@app/macos/lib/clones/render/index";
 import { reportUnreferencedStore } from "@app/macos/lib/clones/store-report";
 import { suggestCommand } from "@genesiscz/utils/cli";
 import { printLn } from "@genesiscz/utils/cli/stdout";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatBytes } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { createBoxTable } from "@genesiscz/utils/table";
@@ -30,9 +31,9 @@ export function createStoresCommand(): Command {
             if (minBytes === null) {
                 console.error(`--min-size must be a positive size (${BYTE_SIZE_FORMS}), got "${opts.minSize}".`);
                 console.error(
-                    suggestCommand("tools macos clones", {
+                    suggestCommand(toolCommand("macos", "clones", "reclaim", "stores"), {
                         add: ["--min-size", "1MB"],
-                        subcommand: ["macos", "clones", "reclaim", "stores"],
+                        subcommand: ["clones", "reclaim", "stores"],
                     })
                 );
                 process.exitCode = 1;

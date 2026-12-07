@@ -121,7 +121,7 @@ function emitInvalidArguments(opts: ReclaimOpts, subcommand: string[], message: 
         format: opts.json ? "json" : opts.format,
         kind: "invalid-arguments",
         message,
-        command: subcommand.slice(2).join(" "),
+        command: subcommand.slice(1).join(" "),
     });
 }
 
@@ -135,14 +135,16 @@ async function reportSelectorError(error: SelectorError, opts: ReclaimOpts, subc
     await emitInvalidArguments(opts, subcommand, message);
     if (error.kind === "no-dirs") {
         console.error(message);
-        console.error(suggestCommand("tools macos clones", { add: ["--dir", process.cwd()], subcommand }));
+        console.error(
+            suggestCommand(toolCommand("macos", ...subcommand), { add: ["--dir", process.cwd()], subcommand })
+        );
         process.exitCode = 2;
         return;
     }
 
     if (error.kind === "unknown-keep-partners") {
         console.error(
-            suggestEnumFlag("tools macos clones", "--keep-partners", KEEP_PARTNER_IDS, {
+            suggestEnumFlag(toolCommand("macos", ...subcommand), "--keep-partners", KEEP_PARTNER_IDS, {
                 subcommand,
                 given: error.given[0],
             })
@@ -152,12 +154,12 @@ async function reportSelectorError(error: SelectorError, opts: ReclaimOpts, subc
     }
 
     console.error(message);
-    console.error(suggestCommand("tools macos clones", { add: ["--min-real", "10MB"], subcommand }));
+    console.error(suggestCommand(toolCommand("macos", ...subcommand), { add: ["--min-real", "10MB"], subcommand }));
     process.exitCode = 1;
 }
 
 async function selectorFrom(dirsArg: string[], opts: ReclaimOpts, verb: string[]): Promise<ReclaimSelector | null> {
-    const subcommand = ["macos", "clones", "reclaim", ...verb];
+    const subcommand = ["clones", "reclaim", ...verb];
     const dirs = [...dirsArg, ...opts.dir];
     if (dirs.length === 0) {
         await reportSelectorError({ kind: "no-dirs" }, opts, subcommand);
@@ -205,7 +207,7 @@ async function selectorFrom(dirsArg: string[], opts: ReclaimOpts, verb: string[]
     if (unknownStore !== undefined) {
         await emitInvalidArguments(opts, subcommand, `Unknown --rewrite-stores: ${unknownStore}`);
         console.error(
-            suggestEnumFlag("tools macos clones", "--rewrite-stores", REWRITABLE_STORE_IDS, {
+            suggestEnumFlag(toolCommand("macos", ...subcommand), "--rewrite-stores", REWRITABLE_STORE_IDS, {
                 subcommand,
                 given: unknownStore,
             })
@@ -388,10 +390,10 @@ async function runPlan({
             if (result.error.candidates.length > 0) {
                 console.error(`Repositories found: ${result.error.candidates.join(", ")}`);
                 console.error(
-                    suggestCommand("tools macos clones", {
+                    suggestCommand(toolCommand("macos", "clones", "reclaim", ...verb), {
                         remove: ["--worktrees-of"],
                         add: ["--worktrees-of", result.error.candidates[0]],
-                        subcommand: ["macos", "clones", "reclaim", ...verb],
+                        subcommand: ["clones", "reclaim", ...verb],
                     })
                 );
             }
@@ -506,9 +508,9 @@ async function applyPlan(plan: ReclaimPlan, opts: ReclaimOpts, verb: string[]): 
         });
         console.error("reclaim apply requires confirmation. In non-interactive mode pass --yes.");
         console.error(
-            suggestCommand("tools macos clones", {
+            suggestCommand(toolCommand("macos", "clones", "reclaim", ...verb), {
                 add: ["--yes"],
-                subcommand: ["macos", "clones", "reclaim", ...verb],
+                subcommand: ["clones", "reclaim", ...verb],
             })
         );
         return 1;
