@@ -10,6 +10,7 @@ import type { SerializedMessage } from "./TelegramMessage";
 import { TelegramMessage } from "./TelegramMessage";
 import type { TGClient } from "./TGClient";
 import type { TakeoutHandle } from "./takeout";
+import type { SyncSegmentRow } from "./types";
 
 const BATCH_SIZE = 100;
 const INITIAL_SYNC_LIMIT = 100;
@@ -36,8 +37,14 @@ interface SyncOptions {
 
 /** Where one range fetch stands; it survives a flood-wait retry, so the retry resumes below what is stored. */
 interface RangeRun {
-    /** Fetch messages older than this (Unix seconds). */
+    /** Fetch messages older than this (Unix seconds), when belowId is not known. */
     top: number;
+    /**
+     * Fetch messages with a lower id than this: the lowest message stored at the top of the gap. The second at the top
+     * may hold more messages than one fetch took, and a date offset would read the stored ones again (and spend the
+     * limit on them), so the fetch goes on below the stored id instead.
+     */
+    belowId?: number;
     fetched: number;
     synced: number;
     attachmentsIndexed: number;
@@ -52,6 +59,28 @@ export interface SyncResult {
     segments: number;
 }
 
+/** A limit must be a whole number above 0: NaN would fetch nothing and still record the range as synced. */
+function assertUsableLimit(limit: number | undefined): void {
+    if (limit !== undefined && !(Number.isSafeInteger(limit) && limit > 0)) {
+        throw new RangeError(`The message limit must be a whole number above 0, got ${limit}`);
+    }
+}
+
+/**
+ * The lowest message id stored at the top second of a gap, from the segments that start right there (a capped or
+ * stopped fetch records [oldest second + 1, top] with the lowest id it stored). undefined when no segment starts there.
+ */
+function continuationBelow(
+    segments: Array<Pick<SyncSegmentRow, "from_date_unix" | "from_msg_id">>,
+    gapTop: number
+): number | undefined {
+    const ids = segments
+        .filter((segment) => segment.from_date_unix === gapTop && segment.from_msg_id > 0)
+        .map((segment) => segment.from_msg_id);
+
+    return ids.length > 0 ? Math.min(...ids) : undefined;
+}
+
 export class ConversationSyncService {
     /** The sender entities of the messages fetched since the last stored batch, by peer_id. */
     private pendingPeers = new Map<string, PeerInput>();
@@ -62,6 +91,7 @@ export class ConversationSyncService {
     ) {}
 
     async syncLatest(chatId: string, options?: SyncOptions): Promise<SyncResult> {
+        assertUsableLimit(options?.limit);
         const lastSyncedId = this.store.getLastSyncedId(chatId);
         let synced = 0;
         let attachmentsIndexed = 0;
@@ -141,6 +171,7 @@ export class ConversationSyncService {
     }
 
     async syncRange(chatId: string, since: Date, until: Date, options?: SyncOptions): Promise<SyncResult> {
+        assertUsableLimit(options?.limit);
         const sinceUnix = Math.floor(since.getTime() / 1000);
         const untilUnix = Math.floor(until.getTime() / 1000);
 
@@ -160,7 +191,8 @@ export class ConversationSyncService {
         let totalSegments = 0;
 
         for (const gap of gaps) {
-            const result = await this.syncDateRange(chatId, gap.from, gap.to, options);
+            const belowId = continuationBelow(segments, gap.to);
+            const result = await this.syncDateRange({ chatId, fromUnix: gap.from, toUnix: gap.to, belowId, options });
             totalSynced += result.synced;
             totalAttachments += result.attachmentsIndexed;
             totalSegments += result.segments;
@@ -173,14 +205,22 @@ export class ConversationSyncService {
      * Fetches one gap of a range sync, newest first. A flood wait that GramJS does not sleep through itself is
      * retried with backoff, and the retry resumes below what is stored already.
      */
-    private async syncDateRange(
-        chatId: string,
-        fromUnix: number,
-        toUnix: number,
-        options?: SyncOptions
-    ): Promise<SyncResult> {
+    private async syncDateRange({
+        chatId,
+        fromUnix,
+        toUnix,
+        belowId,
+        options,
+    }: {
+        chatId: string;
+        fromUnix: number;
+        toUnix: number;
+        belowId: number | undefined;
+        options?: SyncOptions;
+    }): Promise<SyncResult> {
         const run: RangeRun = {
             top: toUnix,
+            belowId,
             fetched: 0,
             synced: 0,
             attachmentsIndexed: 0,
@@ -236,7 +276,10 @@ export class ConversationSyncService {
         }
 
         const batch: SerializedMessage[] = [];
-        const iterOptions = { offsetDate: run.top, limit: remaining, takeout: options?.takeout };
+        const iterOptions =
+            run.belowId === undefined
+                ? { offsetDate: run.top, limit: remaining, takeout: options?.takeout }
+                : { maxId: run.belowId, limit: remaining, takeout: options?.takeout };
 
         try {
             for await (const rawMsg of this.client.getMessages(options?.peer ?? chatId, iterOptions)) {
@@ -308,6 +351,7 @@ export class ConversationSyncService {
         }
 
         run.top = Math.min(run.top, coveredFrom);
+        run.belowId = run.lowestMsgId;
     }
 
     private storeBatch(chatId: string, batch: SerializedMessage[], options?: SyncOptions): number {

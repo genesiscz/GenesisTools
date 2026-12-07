@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
+import { parsePositiveInt } from "@genesiscz/utils/cli/parse";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { parseDate } from "@genesiscz/utils/date";
@@ -148,7 +149,7 @@ function registerDownloadCommand(history: Command): void {
         .description("Download conversation history to local SQLite database")
         .option("--since <date>", "Start date (YYYY-MM-DD)")
         .option("--until <date>", "End date (YYYY-MM-DD)")
-        .option("--limit <n>", "Max messages to download", parseInt)
+        .option("--limit <n>", "Max messages to download", parsePositiveInt("--limit"))
         .option("--all", "Download all configured contacts")
         .option(
             "--chat <query>",
@@ -485,7 +486,7 @@ function registerSearchCommand(history: Command): void {
         .option("--until <date>", "End date (YYYY-MM-DD)")
         .option("--semantic", "Use semantic (vector) search instead of keyword")
         .option("--hybrid", "Use hybrid search (keyword + semantic combined)")
-        .option("--limit <n>", "Max results (default: 20)", parseInt)
+        .option("--limit <n>", "Max results (default: 20)", parsePositiveInt("--limit"))
         .action(
             async (
                 contactName: string,
@@ -822,7 +823,7 @@ function registerQueryCommand(history: Command): void {
         .option("--sender <who>", "Filter by sender: me, them, any", "any")
         .option("--text <pattern>", "Text pattern to search")
         .option("--local-only", "Don't fetch from Telegram, only search local DB")
-        .option("--limit <n>", "Max results", parseInt)
+        .option("--limit <n>", "Max results", parsePositiveInt("--limit"))
         .action(
             async (opts: {
                 from: string;

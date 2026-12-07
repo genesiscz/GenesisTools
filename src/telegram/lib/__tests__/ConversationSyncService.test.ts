@@ -33,9 +33,10 @@ interface ScriptedOptions {
     maxId?: number;
 }
 
-/** Yields the scripted messages like iterMessages: newest first, below offsetDate, above minId. */
+/** Yields the scripted messages like iterMessages: newest first, below offsetDate, below maxId, above minId. */
 class ScriptedClient extends TGClient {
     readonly offsetDates: Array<number | undefined> = [];
+    readonly maxIds: Array<number | undefined> = [];
 
     /** failures: one per call, in order; each throws after that many yielded messages. */
     constructor(
@@ -47,6 +48,7 @@ class ScriptedClient extends TGClient {
 
     override async *getMessages(_userId: string, options: ScriptedOptions = {}): AsyncGenerator<Api.Message> {
         this.offsetDates.push(options.offsetDate);
+        this.maxIds.push(options.maxId);
         const failure = this.failures.shift();
         let yielded = 0;
 
@@ -56,6 +58,10 @@ class ScriptedClient extends TGClient {
             }
 
             if (options.minId !== undefined && message.id <= options.minId) {
+                continue;
+            }
+
+            if (options.maxId !== undefined && message.id >= options.maxId) {
                 continue;
             }
 
@@ -166,7 +172,7 @@ describe("ConversationSyncService batches", () => {
         const rerunClient = new ScriptedClient(messages);
         const result = await new ConversationSyncService(rerunClient, store).syncRange(CHAT_ID, since, until);
 
-        expect(rerunClient.offsetDates).toEqual([oldestStored + 1]);
+        expect([rerunClient.offsetDates, rerunClient.maxIds]).toEqual([[undefined], [151]]);
         expect(result.synced).toBe(150);
         expect(store.countMessages(CHAT_ID, { includeDeleted: true })).toBe(400);
         expect(SyncRangePlanner.plan(store.getSyncSegments(CHAT_ID), sinceUnix, untilUnix)).toEqual([]);
@@ -184,6 +190,61 @@ describe("ConversationSyncService batches", () => {
         );
 
         expect(result.synced).toBe(300);
-        expect(client.offsetDates).toEqual([untilUnix, NEWEST_DATE - 149 * 60 + 1]);
+        expect([client.offsetDates, client.maxIds]).toEqual([
+            [untilUnix, undefined],
+            [undefined, 151],
+        ]);
+    });
+
+    it("spends the limit of a flood-wait retry on new messages only", async () => {
+        const messages = inventMessages(300);
+        const client = new ScriptedClient(messages, [{ after: 150, message: "FLOOD_WAIT_0" }]);
+
+        const result = await new ConversationSyncService(client, store).syncRange(
+            CHAT_ID,
+            new Date((NEWEST_DATE - 86_400) * 1000),
+            new Date((NEWEST_DATE + 60) * 1000),
+            { limit: 200 }
+        );
+
+        expect(result.synced).toBe(200);
+        expect(store.countMessages(CHAT_ID, { includeDeleted: true })).toBe(200);
+    });
+
+    it("goes on below the stored messages of a second that a capped run split, so a rerun with the same limit progresses", async () => {
+        const sameSecond = [3, 2, 1].map(
+            (id) =>
+                new Api.Message({
+                    id,
+                    peerId: new Api.PeerUser({ userId: bigInt(CHAT_ID) }),
+                    date: NEWEST_DATE,
+                    message: `invented message ${id}`,
+                })
+        );
+        const since = new Date((NEWEST_DATE - 86_400) * 1000);
+        const until = new Date((NEWEST_DATE + 60) * 1000);
+
+        await new ConversationSyncService(new ScriptedClient(sameSecond), store).syncRange(CHAT_ID, since, until, {
+            limit: 2,
+        });
+        const rerun = await new ConversationSyncService(new ScriptedClient(sameSecond), store).syncRange(
+            CHAT_ID,
+            since,
+            until,
+            { limit: 2 }
+        );
+
+        expect(rerun.synced).toBe(1);
+        expect(store.countMessages(CHAT_ID, { includeDeleted: true })).toBe(3);
+    });
+
+    it("refuses a limit that is not a whole number above 0 before it fetches or records anything", async () => {
+        const client = new ScriptedClient(inventMessages(5));
+        const service = new ConversationSyncService(client, store);
+
+        await expect(
+            service.syncRange(CHAT_ID, new Date(0), new Date((NEWEST_DATE + 60) * 1000), { limit: Number.NaN })
+        ).rejects.toThrow("whole number above 0");
+        expect([client.offsetDates.length, store.getSyncSegments(CHAT_ID).length]).toEqual([0, 0]);
     });
 });
