@@ -28,6 +28,7 @@ import {
     SquareCheck,
     StickyNote,
     TriangleAlert,
+    UserRoundCheck,
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -43,6 +44,7 @@ const STATES: Record<ItemState, VocabFace> = {
     spotted: { label: "Spotted", tone: "muted", icon: CircleDashed },
     open: { label: "Open", tone: "neutral", icon: Circle },
     active: { label: "Active", tone: "progress", icon: CircleDot },
+    fixed: { label: "Fixed", tone: "info", icon: UserRoundCheck },
     done: { label: "Done", tone: "success", icon: CircleCheck },
     dropped: { label: "Dropped", tone: "muted", icon: CircleSlash },
     reopened: { label: "Reopened", tone: "warn", icon: RotateCcw },

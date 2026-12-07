@@ -1,6 +1,7 @@
 /** The state of an item and the verbs its state allows. A refused verb shows the store's words. */
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { type StateVerb, useStateVerb } from "@app/work/ui/lib/hooks";
+import { verbLabel } from "@app/work/ui/lib/verbs";
 import { stateFace } from "@app/work/ui/lib/vocab";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Input } from "@ui/vitrinka/atoms/input";
@@ -8,15 +9,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popo
 import { useState } from "react";
 import { allowedVerbs } from "./model";
 import { InlineError } from "./parts";
-
-const VERB_LABEL: Record<StateVerb, string> = {
-    accept: "Accept",
-    claim: "Claim",
-    release: "Release",
-    finish: "Finish",
-    drop: "Drop",
-    reopen: "Reopen",
-};
 
 /** The verbs that need words from the person: the proof of a finish, the reason of a drop or a reopen. */
 const ASKS: Partial<Record<StateVerb, { label: string; placeholder: string }>> = {
@@ -28,6 +20,7 @@ const ASKS: Partial<Record<StateVerb, { label: string; placeholder: string }>> =
 function verbParams(verb: StateVerb, ref: string, said: string) {
     switch (verb) {
         case "accept":
+        case "confirm":
             return { refs: [ref] };
         case "drop":
             return { refs: [ref], why: said };
@@ -53,13 +46,25 @@ export function StateControl({ itemRef, state, project }: { itemRef: string; sta
             {verbs.length === 0 ? (
                 <span className="text-xs text-muted-foreground">No verb leaves this state.</span>
             ) : (
-                verbs.map((verb) => <VerbButton key={verb} verb={verb} itemRef={itemRef} project={project} />)
+                verbs.map((verb) => (
+                    <VerbButton key={verb} verb={verb} state={state} itemRef={itemRef} project={project} />
+                ))
             )}
         </div>
     );
 }
 
-function VerbButton({ verb, itemRef, project }: { verb: StateVerb; itemRef: string; project: string }) {
+function VerbButton({
+    verb,
+    state,
+    itemRef,
+    project,
+}: {
+    verb: StateVerb;
+    state: string;
+    itemRef: string;
+    project: string;
+}) {
     const write = useStateVerb(verb, project);
     const ask = ASKS[verb];
     const [open, setOpen] = useState(false);
@@ -80,7 +85,7 @@ function VerbButton({ verb, itemRef, project }: { verb: StateVerb; itemRef: stri
         return (
             <span className="inline-flex flex-col">
                 <Button size="sm" variant="secondary" disabled={write.isPending} onClick={() => void run()}>
-                    {VERB_LABEL[verb]}
+                    {verbLabel(verb, state)}
                 </Button>
                 <InlineError error={write.error} />
             </span>
@@ -91,7 +96,7 @@ function VerbButton({ verb, itemRef, project }: { verb: StateVerb; itemRef: stri
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
                 <Button size="sm" variant={verb === "drop" ? "ghost" : "secondary"} aria-expanded={open}>
-                    {VERB_LABEL[verb]}
+                    {verbLabel(verb, state)}
                 </Button>
             </PopoverTrigger>
             <PopoverContent className="flex w-80 flex-col gap-2 p-3">
@@ -119,7 +124,7 @@ function VerbButton({ verb, itemRef, project }: { verb: StateVerb; itemRef: stri
                             variant={verb === "drop" ? "danger" : "primary"}
                             disabled={said.trim().length === 0 || write.isPending}
                         >
-                            {VERB_LABEL[verb]}
+                            {verbLabel(verb, state)}
                         </Button>
                     </div>
                     <InlineError error={write.error} />

@@ -40,6 +40,7 @@ describe("item detail model", () => {
         expect(allowedVerbs("open")).toEqual(["claim", "finish", "drop"]);
         expect(allowedVerbs("active")).toEqual(["release", "finish", "drop"]);
         expect(allowedVerbs("done")).toEqual(["reopen"]);
+        expect(allowedVerbs("fixed")).toEqual(["confirm", "drop", "reopen"]);
         expect(allowedVerbs("a-new-state")).toEqual([]);
     });
 

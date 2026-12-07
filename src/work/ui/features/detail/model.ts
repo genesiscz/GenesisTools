@@ -2,32 +2,12 @@
  * The pure part of the item detail: which verbs a state allows, how one change of the log reads, how the references
  * group, and where a dragged child lands. The panel draws these; nothing here reads the store.
  */
-import type { StateVerb } from "@app/work/ui/lib/hooks";
 import { typedTags } from "@app/work/ui/lib/tags";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import type { Actor, ItemFields, Pointer, Reference } from "@genesiscz/utils/work/model/item";
 import { isOneOf, LINK_KINDS, type LinkKind, REF_KINDS, type RefKind } from "@genesiscz/utils/work/model/vocab";
 
-/**
- * The states each verb starts from. A copy of the store's TRANSITIONS (src/utils/work/store/decide.ts), because the
- * browser must not load the store. The store still judges every write, so a stale copy shows a refusal, never a
- * wrong state.
- */
-const VERB_FROM: Record<StateVerb, readonly string[]> = {
-    accept: ["spotted"],
-    claim: ["open", "reopened"],
-    release: ["active"],
-    finish: ["spotted", "open", "active", "reopened"],
-    drop: ["spotted", "open", "active", "reopened"],
-    reopen: ["done", "dropped"],
-};
-
-export const VERB_ORDER: readonly StateVerb[] = ["accept", "claim", "release", "finish", "drop", "reopen"];
-
-/** The verbs the state of an item allows, in the order the control shows them. */
-export function allowedVerbs(state: string): StateVerb[] {
-    return VERB_ORDER.filter((verb) => VERB_FROM[verb].includes(state));
-}
+export { allowedVerbs, VERB_ORDER } from "@app/work/ui/lib/verbs";
 
 type Who = Pick<Actor, "kind" | "harness" | "sessionId" | "sessionTitle">;
 

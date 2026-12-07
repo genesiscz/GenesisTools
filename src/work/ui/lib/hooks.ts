@@ -13,10 +13,10 @@ import {
 } from "@app/work/ui/lib/api";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import type { WorkSearch } from "@app/work/ui/lib/search";
+import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
-import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     keepPreviousData,
@@ -146,17 +146,7 @@ export function useMove(project: string) {
     });
 }
 
-/** The state an item has after each verb of the store's transition table. */
-export const VERB_STATE = {
-    accept: "open",
-    claim: "active",
-    release: "open",
-    finish: "done",
-    drop: "dropped",
-    reopen: "reopened",
-} as const satisfies Partial<Record<WorkMethodName, ItemState>>;
-
-export type StateVerb = keyof typeof VERB_STATE;
+export { type StateVerb, VERB_STATE };
 
 function refsOf(params: { ref: string } | { refs: string[] }): string[] {
     return "refs" in params ? params.refs : [params.ref];
