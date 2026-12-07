@@ -77,6 +77,39 @@ every level as a flat list, `list --top` only the tops, and `show` prints the pa
 move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
 `YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one.
 
+## The dashboard
+
+`tools work dashboard up` starts the web project manager on http://127.0.0.1:3078 (`down`, `restart`, `status`,
+`open`, `logs`, `dev`, `install` and `uninstall` work as for every dashboard; `WORK_UI_PORT` moves the port). It
+has no store of its own: every read and write goes through the method table above, as the owner at the surface
+`web`, and a change that the CLI or an agent makes shows in an open tab within about a second.
+
+- **Overview** (`/`): for each project what needs the owner: the triage counts, the open epics with their progress,
+  the active items and the last changes.
+- **Workspace** (`/p/<project>`): one outline in four views. Tree and list are a grid with windowed rows, columns
+  you choose, inline edits, quick add and a drag that re-parents or ranks. The board groups by state, type,
+  severity or worker, with swimlanes by top-level parent; a drop into another state column runs the store's verb
+  (accept, claim, release, finish with its proof and commits, drop with its reason and an undo, reopen), and a move
+  the store refuses shows the store's own words. The timeline draws an item with a start and a due day as a bar and
+  one with only a due day as a marker; a drag writes the days and can be undone from its note.
+- **Filters**: the filter is the address (state, type, severity, tag, worker, for, parent, text, closed, due range),
+  so a filtered address opened in another tab shows the same rows. Named views are kept in the browser. The epics of
+  the open project are a tree in the sidebar; a pick scopes the workspace to that epic.
+- **Selection**: the bar at the foot accepts, claims, tags and drops the selected items. `.` or Cmd K opens the
+  command menu, `?` lists the keys.
+- **Item detail** (a side panel, a dialog or a page of its own, by setting): the path, the state with the verbs it
+  allows, every property with an edit in place, the text and the acceptance, the children, the references, the
+  commits, the outside copies and one timeline of comments, work log and changes.
+- **Triage** (`/p/<project>/triage`): the four groups of `tools work triage` with a bulk accept and a bulk drop.
+- **Settings** (`/settings`): theme, component colours, density, the default view, where the detail opens, how many
+  tree levels are open, closed items, the board card fields, the grid columns and the note for a change made
+  elsewhere. They are kept in the browser.
+
+The code is `src/work/ui/` (routes, `lib/` for the client data layer, one folder per feature) and the web door
+`src/work/lib/server/http.ts`. To work on it against a store that is not the live one, set `GENESIS_TOOLS_HOME` to
+a scratch HOME folder before `./tools work dashboard dev`; the store is then
+`$GENESIS_TOOLS_HOME/.genesis-tools/work/work.db`. The decisions are in `docs/adr/0053` to `0056`.
+
 ## Batch
 
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
