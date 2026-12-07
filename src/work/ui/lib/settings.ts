@@ -49,7 +49,9 @@ const settingsSchema = z.object({
     toastOnRemoteChange: z.boolean().catch(true),
     /** Ask before an item is dropped. */
     confirmDrop: z.boolean().catch(true),
-    boardCardFields: z.array(z.enum(BOARD_CARD_FIELDS)).catch(["type", "ref", "severity", "worker"]),
+    boardCardFields: z
+        .array(z.enum(BOARD_CARD_FIELDS))
+        .catch(["type", "ref", "severity", "worker", "parent", "progress"]),
     /** The visible grid columns, in order. */
     gridColumns: z
         .array(z.enum(GRID_COLUMNS))

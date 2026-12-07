@@ -209,9 +209,10 @@
     display: none;
 }
 
+/* The same face as the label of a sidebar group ("Projects"), so the two heads read as one list of sections. */
 .work-side-label {
     padding: 0.5rem 0.5rem 0.25rem;
-    font-size: 0.75rem;
-    font-weight: 500;
-    color: color-mix(in oklch, var(--sidebar-foreground) 50%, transparent);
+    font-size: 10px;
+    font-weight: 600;
+    color: color-mix(in oklch, var(--sidebar-primary) 70%, transparent);
 }

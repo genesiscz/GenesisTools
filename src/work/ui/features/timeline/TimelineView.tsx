@@ -12,6 +12,7 @@ import { patchOutline } from "@app/work/ui/lib/outline";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { TimelineChart, type TimelineChartHandle } from "./TimelineChart";
 import styles from "./timeline.module.css";
 import {
@@ -23,6 +24,7 @@ import {
     markOf,
     type PlanDates,
     spanDates,
+    spanLabel,
     TIMELINE_ZOOMS,
     type TimelineRow,
     type TimelineZoom,
@@ -150,6 +152,7 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
     const commit = (row: TimelineRow, span: DaySpan): void => {
         const ref = row.node.ref;
         const dates = spanDates(range.origin, span);
+        const before = { start: row.node.start ?? null, due: row.node.due ?? null };
         drops.current += 1;
         const token = drops.current;
         setFailure(undefined);
@@ -160,6 +163,30 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
             call: { project },
             optimistic: (cached) => patchOutline(cached, [ref], dates),
         })
+            .then(() => {
+                // A drag is easy to make by mistake, so the note that confirms it also takes it back.
+                toast(`${row.node.title}: ${spanLabel(range.origin, span)}`, {
+                    id: `work-dates-${ref}`,
+                    duration: 6000,
+                    action: {
+                        label: "Undo",
+                        onClick: () => {
+                            edit.mutateAsync({
+                                params: { ref, ...before },
+                                call: { project },
+                                optimistic: (cached) =>
+                                    patchOutline(cached, [ref], {
+                                        start: before.start ?? undefined,
+                                        due: before.due ?? undefined,
+                                    }),
+                            }).catch((error: unknown) => {
+                                console.debug("timeline: the store refused the undo of new dates for", ref, error);
+                                setFailure(refusal(error));
+                            });
+                        },
+                    },
+                });
+            })
             .catch((error: unknown) => {
                 // The cached rows are already back; the person reads the store's reason in the bar above.
                 console.debug("timeline: the store refused new dates for", ref, error);
