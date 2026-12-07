@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { type ExportIndex, exportAllChats } from "../bulk-export";
 import { TelegramHistoryStore } from "../TelegramHistoryStore";
 import type { SerializedMessage } from "../TelegramMessage";
@@ -183,5 +184,34 @@ describe("exportAllChats", () => {
         expect(secondGeneration).not.toBe(firstGeneration);
         expect(readdirSync(dir).sort()).toEqual([secondGeneration, "index.json"].sort());
         expect(readFileSync(join(dir, second.chats[0].file), "utf8").split("\n")).toHaveLength(2);
+    });
+
+    it("publishes over a previous index of an unexpected shape and removes only the folders it validly names", async () => {
+        store.insertMessages("101", [invented(1, "2026-03-01T10:00:00Z")]);
+        const first = await exportAllChats(store, { dir, format: "txt" });
+        const firstGeneration = first.chats[0].file.split("/")[0];
+        writeFileSync(
+            join(dir, "index.json"),
+            SafeJSON.stringify({
+                chats: [{}, { file: 7 }, { file: "../outside/x.txt" }, { file: `${firstGeneration}/101.txt` }],
+            })
+        );
+
+        const second = await exportAllChats(store, { dir, format: "txt" });
+
+        expect(readdirSync(dir).sort()).toEqual([second.chats[0].file.split("/")[0], "index.json"].sort());
+        expect(existsSync(join(root, "outside"))).toBe(false);
+    });
+
+    it("publishes over an unparsable previous index and leaves its folders alone", async () => {
+        store.insertMessages("101", [invented(1, "2026-03-01T10:00:00Z")]);
+        const first = await exportAllChats(store, { dir, format: "txt" });
+        writeFileSync(join(dir, "index.json"), "{ not json");
+
+        const second = await exportAllChats(store, { dir, format: "txt" });
+
+        expect(readdirSync(dir).sort()).toEqual(
+            [first.chats[0].file.split("/")[0], second.chats[0].file.split("/")[0], "index.json"].sort()
+        );
     });
 });

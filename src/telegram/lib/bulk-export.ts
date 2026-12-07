@@ -45,17 +45,44 @@ export interface ExportAllOptions {
     until?: Date;
 }
 
-/** The generation folders an index names: the first path part of each entry's file. */
-function generationsOf(index: ExportIndex | null): Set<string> {
-    return new Set((index?.chats ?? []).flatMap((chat) => (chat.file.includes("/") ? [chat.file.split("/")[0]] : [])));
-}
+/** A generation folder name that exportAllChats writes; only such a folder is ever removed. */
+const GENERATION_FOLDER = /^chats-[0-9]+-[0-9a-f]+$/;
 
-async function readIndex(dir: string): Promise<ExportIndex | null> {
+/**
+ * The generation folders the previous index names, read and checked before the new export is published: only an entry
+ * whose file is "<generation folder>/<name>" counts, and any other shape is ignored. No index (a first export) is an
+ * empty set; an index that cannot be read or parsed is logged with its path and is an empty set too, so nothing is
+ * removed on its say.
+ */
+async function previousGenerations(dir: string): Promise<Set<string>> {
+    const path = join(dir, "index.json");
+    let parsed: unknown;
+
     try {
-        return SafeJSON.parse(await readFile(join(dir, "index.json"), "utf8")) as ExportIndex;
-    } catch {
-        return null;
+        parsed = SafeJSON.parse(await readFile(path, "utf8"));
+    } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+            logger.warn(
+                `telegram export: the previous index ${path} is unreadable, so no previous folder is removed: ${err}`
+            );
+        }
+
+        return new Set();
     }
+
+    const chats = typeof parsed === "object" && parsed !== null && "chats" in parsed ? parsed.chats : undefined;
+    const generations = new Set<string>();
+
+    for (const chat of Array.isArray(chats) ? chats : []) {
+        const file: unknown = typeof chat === "object" && chat !== null && "file" in chat ? chat.file : undefined;
+        const parts = typeof file === "string" ? file.split("/") : [];
+
+        if (parts.length === 2 && GENERATION_FOLDER.test(parts[0]) && parts[1].length > 0) {
+            generations.add(parts[0]);
+        }
+    }
+
+    return generations;
 }
 
 /**
@@ -71,7 +98,7 @@ async function readIndex(dir: string): Promise<ExportIndex | null> {
  */
 export async function exportAllChats(store: TelegramHistoryStore, options: ExportAllOptions): Promise<ExportIndex> {
     await mkdir(options.dir, { recursive: true });
-    const previous = await readIndex(options.dir);
+    const previous = await previousGenerations(options.dir);
     const generation = `chats-${formatLocalIso(new Date())
         .replace(/[^0-9]/g, "")
         .slice(0, 14)}-${randomUUID().slice(0, 8)}`;
@@ -115,8 +142,8 @@ export async function exportAllChats(store: TelegramHistoryStore, options: Expor
         throw err;
     }
 
-    for (const old of generationsOf(previous)) {
-        if (old !== generation && /^chats-[0-9]+-[0-9a-f]+$/.test(old)) {
+    for (const old of previous) {
+        if (old !== generation) {
             await rm(join(options.dir, old), { recursive: true, force: true }).catch((err) =>
                 logger.warn(`telegram export: could not remove the previous folder ${join(options.dir, old)}: ${err}`)
             );
