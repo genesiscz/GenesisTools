@@ -383,3 +383,33 @@ export function spanLabel(origin: number, span: DaySpan): string {
 
     return `${first} to ${dayLabel(origin + span.start + span.len - 1)}, ${span.len} days`;
 }
+
+/** The rows a view draws, by index; `last` is inclusive and -1 when there is no row. */
+export interface RowWindow {
+    first: number;
+    last: number;
+}
+
+/** How many rows are drawn before the row height is measured. */
+const UNMEASURED_ROWS = 60;
+
+/** The rows inside a frame of `viewHeight` scrolled to `scrollTop`, with `overscan` rows on each side. */
+export function rowWindow(
+    scrollTop: number,
+    viewHeight: number,
+    rowHeight: number,
+    count: number,
+    overscan = 12
+): RowWindow {
+    if (count === 0) {
+        return { first: 0, last: -1 };
+    }
+
+    if (rowHeight <= 0) {
+        return { first: 0, last: Math.min(count, UNMEASURED_ROWS) - 1 };
+    }
+
+    const last = Math.min(count - 1, Math.ceil((scrollTop + viewHeight) / rowHeight) + overscan);
+    const first = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
+    return { first: Math.min(first, last), last };
+}
