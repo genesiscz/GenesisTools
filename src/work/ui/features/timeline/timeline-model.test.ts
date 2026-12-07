@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import {
     buildRows,
+    datedNodes,
     dayOf,
     dragSpan,
     isoOf,
@@ -148,5 +149,21 @@ describe("drag", () => {
         expect(spanDates(origin, { start: 15, len: 0 })).toEqual({ due: "2026-12-22" });
         expect(spanLabel(origin, { start: 1, len: 5 })).toBe("Dec 8 to Dec 12, 5 days");
         expect(spanLabel(origin, { start: 15, len: 0 })).toBe("Due Dec 22");
+    });
+});
+
+describe("datedNodes", () => {
+    test("keeps a dated item and the path to it, and drops the rest", () => {
+        const at = (ref: string, key: string, extra: Partial<OutlineNode> = {}): OutlineNode =>
+            ({ ref, key, depth: key.split(">").length - 1, ...extra }) as OutlineNode;
+        const nodes = [
+            at("e1", "e1"),
+            at("f1", "e1>f1"),
+            at("t1", "e1>f1>t1", { due: "2026-12-10" }),
+            at("t2", "e1>f1>t2"),
+            at("e2", "e2"),
+        ];
+
+        expect(datedNodes(nodes).map((node) => node.ref)).toEqual(["e1", "f1", "t1"]);
     });
 });

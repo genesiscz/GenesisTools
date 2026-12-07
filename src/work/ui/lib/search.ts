@@ -44,6 +44,8 @@ export const workSearchSchema = z.object({
     lanes: z.enum(["none", "parent"]).optional().catch(undefined),
     /** Timeline: the scale. */
     zoom: z.enum(WORK_ZOOMS).optional().catch(undefined),
+    /** Timeline: only the items with a day, and the path to each. */
+    dated: z.boolean().optional().catch(undefined),
     /** A column name; a leading "-" sorts down. */
     sort: text,
     /** The item whose detail is open. */

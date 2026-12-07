@@ -135,6 +135,29 @@ function WorkShell({ children }: { children: ReactNode }) {
     const search = parseWorkSearch(rawSearch);
     const navGroups: SidebarNavGroup[] = [
         { label: "", theme: "neutral", items: [{ title: "Overview", url: "/", icon: LayoutDashboard }] },
+        // The epics of the open project sit above the list of projects, so they stay in view beside 20 projects.
+        ...(project === undefined
+            ? []
+            : [
+                  {
+                      label: "",
+                      theme: "neutral" as const,
+                      items: [],
+                      content: (
+                          <EpicTree
+                              project={project}
+                              current={search.under}
+                              onPick={(under) => {
+                                  void navigate({
+                                      to: "/p/$project",
+                                      params: { project },
+                                      search: { ...search, under },
+                                  });
+                              }}
+                          />
+                      ),
+                  },
+              ]),
         {
             label: "Projects",
             theme: "primary",
@@ -162,17 +185,7 @@ function WorkShell({ children }: { children: ReactNode }) {
                             <span className="work-row-title">Settings</span>
                         </Link>
                     )}
-                >
-                    {project !== undefined && (
-                        <EpicTree
-                            project={project}
-                            current={search.under}
-                            onPick={(under) => {
-                                void navigate({ to: "/p/$project", params: { project }, search: { ...search, under } });
-                            }}
-                        />
-                    )}
-                </AppSidebar>
+                />
             }
         >
             {children}

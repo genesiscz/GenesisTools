@@ -28,7 +28,9 @@
 }
 
 /* The search field keeps its label for screen readers only: the bar has no room for a visible one. */
+/* The field's frame is the same hairline as the buttons beside it; hover and focus still raise it. */
 .query {
+    --arc-border-strong: var(--arc-border);
     width: 12rem;
     flex: none;
 }
