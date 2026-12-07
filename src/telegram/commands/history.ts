@@ -844,7 +844,11 @@ function registerQueryCommand(history: Command): void {
         .option("--sender <who>", "Filter by sender: me, them, any", "any")
         .option("--text <pattern>", "Text pattern to search")
         .option("--local-only", "Don't fetch from Telegram, only search local DB")
-        .option("--limit <n>", "Max results", parsePositiveInt("--limit"))
+        .option(
+            "--limit <n>",
+            "Max results (the newest n). Without --sender or --text it also caps the Telegram refresh of the range; with a filter the refresh fetches the whole range",
+            parsePositiveInt("--limit")
+        )
         .action(
             async (opts: {
                 from: string;
@@ -905,7 +909,9 @@ function registerQueryCommand(history: Command): void {
                                 title: contact.displayName,
                                 since: since ?? new Date(0),
                                 until: until ?? new Date(),
-                                limit: opts.limit,
+                                // The newest n of the range are the newest n results only without a filter; with one,
+                                // a match may be older than the newest n messages, so the refresh reads the whole range.
+                                limit: opts.sender === "any" && !opts.text ? opts.limit : undefined,
                             });
                         }
                     }
