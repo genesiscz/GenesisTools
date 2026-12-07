@@ -18,7 +18,7 @@ enum HubDefaults {
         scratch.removePersistentDomain(forName: scratchSuite)
         // `featureSettings.appearance.`: General → Theme, which the hub's Native style follows
         // (`--set featureSettings.appearance.theme=gradient` renders one theme without changing the live one).
-        let prefixes = ["panel.", "hub.", "groups.", "sessionTranscript.", "featureSettings.appearance."]
+        let prefixes = ["panel.", "hub.", "groups.", "sessionTranscript.", "featureSettings.appearance.", "genesiskit.work."]
         for (key, value) in UserDefaults.standard.dictionaryRepresentation()
         where prefixes.contains(where: key.hasPrefix) {
             scratch.set(value, forKey: key)
