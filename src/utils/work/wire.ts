@@ -24,16 +24,6 @@ export const itemRowSchema = z.object({
     children: z.number().int().optional(),
 });
 
-/** A list row; with `fields` the caller picks columns, so each one is optional on the wire. */
-export const listRowSchema = itemRowSchema
-    .extend({
-        rank: z.string().optional(),
-        due: z.string().optional(),
-        tags: z.array(z.string()).optional(),
-        updated: z.string().optional(),
-    })
-    .partial();
-
 const pairingRowSchema = z.object({
     connector: z.string(),
     displayName: z.string().optional(),
@@ -43,6 +33,20 @@ const pairingRowSchema = z.object({
     driftDirection: z.enum(["local", "remote"]).optional(),
     note: z.string().optional(),
 });
+
+/**
+ * A list row; with `fields` the caller picks columns, so each one is optional on the wire. `updated` comes with
+ * order updated, `pairings` with a pairing filter.
+ */
+export const listRowSchema = itemRowSchema
+    .extend({
+        rank: z.string().optional(),
+        due: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        updated: z.string().optional(),
+        pairings: z.array(pairingRowSchema).optional(),
+    })
+    .partial();
 
 export type PairingRow = z.infer<typeof pairingRowSchema>;
 const pairings = z.array(pairingRowSchema).optional();

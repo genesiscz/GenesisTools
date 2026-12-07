@@ -4,7 +4,7 @@
  */
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
-import { SYNCED_FACTS } from "./connectors/types";
+import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
 import {
@@ -50,7 +50,10 @@ export const workMethods = {
             type: z.array(type).optional(),
             tag: z.string().optional(),
             severity: z.array(severity).optional(),
-            worker: z.string().optional().describe("the last worker: me, or a session id"),
+            worker: z
+                .string()
+                .optional()
+                .describe("the last worker: me (for an owner: every item an owner worked last), or a session id"),
             fields: z
                 .array(z.string())
                 .optional()
@@ -62,10 +65,24 @@ export const workMethods = {
                 .string()
                 .min(1)
                 .optional()
-                .describe("start after this item ref in creation order; incompatible with under"),
+                .describe(
+                    "start after this item ref in creation order; incompatible with under and with order updated"
+                ),
+            order: z
+                .enum(["created", "updated"])
+                .optional()
+                .describe(
+                    "created (default): oldest first, paged by after; updated: the last change first, each row with updated"
+                ),
+            pairing: z
+                .array(z.enum(PAIRING_STATES))
+                .optional()
+                .describe(
+                    "only items with a connector pairing in one of these states; each row carries those pairings"
+                ),
         }),
         result: z.array(listRowSchema),
-        resultName: `${reply}, data: { ref, state, type, severity?, worker?, title, project, slot? }[]`,
+        resultName: `${reply}, data: { ref, state, type, severity?, worker?, title, project, slot?, updated?, pairings? }[]`,
         effect: "read",
         doc: "List items, one short row each, no bodies.",
     }),
@@ -106,7 +123,10 @@ export const workMethods = {
             type: z.array(type).optional(),
             tag: z.string().optional(),
             severity: z.array(severity).optional(),
-            worker: z.string().optional().describe("the last worker: me, or a session id"),
+            worker: z
+                .string()
+                .optional()
+                .describe("the last worker: me (for an owner: every item an owner worked last), or a session id"),
             q: z.string().optional().describe("words of the title or the body, or a part of a ref"),
             closed: z.boolean().optional().describe("also done and dropped items"),
             limit: z.number().int().positive().max(20000).optional(),

@@ -4041,6 +4041,8 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "order": "created",
+      "pairing": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -4094,6 +4096,10 @@
       ],
       "limit": 1,
       "after": "fixture",
+      "order": "created",
+      "pairing": [
+        "in-sync"
+      ],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -4124,7 +4130,8 @@
             "rank": "fixture",
             "due": "fixture",
             "tags": [],
-            "updated": "fixture"
+            "updated": "fixture",
+            "pairings": []
           }
         ],
         "diagnostics": [
@@ -4184,6 +4191,8 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "order": "created",
+      "pairing": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -4216,7 +4225,18 @@
             "tags": [
               "fixture"
             ],
-            "updated": "fixture"
+            "updated": "fixture",
+            "pairings": [
+              {
+                "connector": "fixture",
+                "displayName": "fixture",
+                "enabled": true,
+                "remoteKey": "fixture",
+                "state": "in-sync",
+                "driftDirection": "local",
+                "note": "fixture"
+              }
+            ]
           }
         ],
         "diagnostics": [],
@@ -4255,6 +4275,8 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "order": "created",
+      "pairing": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -4286,6 +4308,8 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "order": "created",
+      "pairing": [],
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -4327,6 +4351,8 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "order": "created",
+      "pairing": [],
       "call": {
         "request": "fixture",
         "dryRun": true,

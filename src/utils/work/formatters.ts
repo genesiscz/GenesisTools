@@ -11,11 +11,12 @@ import {
     type TableShape,
 } from "@genesiscz/utils/output/formatter";
 import type { Reply } from "@genesiscz/utils/output/reply";
-import { escapeTerminalControls } from "@genesiscz/utils/string";
+import { clipOneLine, escapeTerminalControls } from "@genesiscz/utils/string";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
 import type { Change } from "./model/change";
+import type { RowPairings } from "./pairing-rows";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
 import type { WriteData } from "./service";
@@ -36,7 +37,15 @@ export function rowLine(row: ItemRow): string {
     return (row.slot ? [row.slot, ...cells] : cells).join("  ");
 }
 
-function isItemRow(row: ItemRow | Record<string, unknown>): row is ItemRow {
+/** The pairings a `list --pairing` row carries, one indented line each. */
+function pairingLines(row: RowPairings): string[] {
+    return (row.pairings ?? []).map(
+        (pairing) =>
+            `    ${pairing.connector} ${pairing.remoteKey}  ${pairing.state}${pairing.note ? `: ${clipOneLine(escapeTerminalControls(pairing.note), 160)}` : ""}`
+    );
+}
+
+function isItemRow(row: ListResult[number]): row is ItemRow & RowPairings {
     return (
         typeof row.ref === "string" &&
         typeof row.state === "string" &&
@@ -301,7 +310,9 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: (rows) =>
                 rows.length === 0
                     ? ["(no items)"]
-                    : rows.map((row) => (isItemRow(row) ? rowLine(row) : SafeJSON.stringify(row))),
+                    : rows.flatMap((row) =>
+                          isItemRow(row) ? [rowLine(row), ...pairingLines(row)] : [SafeJSON.stringify(row)]
+                      ),
             table: (rows) => ({
                 columns:
                     rows.length > 0 && !isItemRow(rows[0])

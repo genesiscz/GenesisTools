@@ -3,6 +3,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { workMethods } from "./api";
 import { originFor, type Pairing } from "./connectors/types";
+import { workFormatters } from "./formatters";
 import { callWork, type WorkSession } from "./handlers";
 import { mirrorSessionTodos } from "./legacy/session-todos";
 import type { Actor } from "./model/item";
@@ -64,6 +65,17 @@ function recordPairing(
         origin: { via: "connector", id: row.connector },
         payload: { pairing },
     });
+}
+
+function sessionOf(ctx: WorkContext): WorkSession {
+    return {
+        ctx,
+        call: {},
+        alive: async () => null,
+        context: async () => {
+            throw new Error("A read of the store should not need session context");
+        },
+    };
 }
 
 describe("the wire schemas of the read methods match what the handlers return", () => {
@@ -219,6 +231,109 @@ describe("the wire schemas of the read methods match what the handlers return", 
             const plainRow = rows.find((row) => row.ref === unpaired);
             expect(plainRow).toBeDefined();
             expect(plainRow).not.toHaveProperty("pairings");
+
+            // The overview's read: every failed or drifted pairing, also of a closed item in no tree.
+            const closed = await create({ verb: "spot", title: "closed and failing", type: "bug", fields: {} });
+            data(await write(c, { verb: "finish", ref: closed, proof: "p", commits: ["abc1234"] }));
+            recordPairing(c, {
+                item: closed,
+                connector: "tracker",
+                remoteKey: "BG-5",
+                state: "failed",
+                note: "temporarily unavailable",
+            });
+            const failing = workMethods.list.result.parse(
+                data(await callWork("list", { pairing: ["failed", "drift"] }, session))
+            );
+            expect(
+                failing.map((row) => [
+                    row.ref,
+                    row.state,
+                    row.pairings?.map((pairing) => `${pairing.connector} ${pairing.remoteKey} ${pairing.state}`),
+                ])
+            ).toEqual([
+                [bug, "spotted", ["tracker BG-3 drift"]],
+                [task, "open", ["tracker TK-2 drift"]],
+                [closed, "done", ["tracker BG-5 failed"]],
+            ]);
+            expect(failing.at(-1)).toMatchObject({
+                title: "closed and failing",
+                pairings: [{ displayName: "Issue desk", enabled: true, note: "temporarily unavailable" }],
+            });
+            const text = workFormatters().list.text(failing, { tty: false, width: 120 });
+            expect(text).toContain("    tracker BG-5  failed: temporarily unavailable");
+        } finally {
+            db.close();
+        }
+    });
+
+    test("list orders by the last change, newest first, each row with updated; the after cursor is refused with it", async () => {
+        const db = openWorkDb(":memory:");
+        try {
+            const c = ctx(db);
+            const session = sessionOf(c);
+            const create = async (title: string) =>
+                data(await write(c, { verb: "spot", title, type: "bug", fields: {} })).items[0].id;
+            const first = await create("first");
+            const second = await create("second");
+            const third = await create("third");
+            const stamps: [string, string][] = [
+                [first, "2026-01-03T00:00:00.000Z"],
+                [second, "2026-01-01T00:00:00.000Z"],
+                [third, "2026-01-02T00:00:00.000Z"],
+            ];
+
+            for (const [id, ts] of stamps) {
+                db.run("UPDATE items SET updated_ts = ? WHERE id = ?", [ts, id]);
+            }
+
+            const rows = workMethods.list.result.parse(
+                data(await callWork("list", { order: "updated", limit: 2 }, session))
+            );
+            expect(rows.map((row) => [row.ref, row.updated])).toEqual([
+                [first, "2026-01-03T00:00:00.000Z"],
+                [third, "2026-01-02T00:00:00.000Z"],
+            ]);
+            expect(rows[0]).toMatchObject({ project: "App", state: "spotted", type: "bug", title: "first" });
+            const created = workMethods.list.result.parse(data(await callWork("list", {}, session)));
+            expect(created.map((row) => row.ref)).toEqual([first, second, third]);
+
+            const paged = await callWork("list", { order: "updated", after: first }, session);
+            expect(paged.ok ? "ok" : paged.diagnostics[0].code).toBe("INCOMPATIBLE_FILTERS");
+        } finally {
+            db.close();
+        }
+    });
+
+    test("worker me is this session for an agent, and every item an owner worked last for an owner at a surface", async () => {
+        const db = openWorkDb(":memory:");
+        try {
+            const agent = ctx(db);
+            const owner: WorkContext = {
+                ...agent,
+                actor: { ...agent.actor, kind: "owner", harness: "hub", sessionId: null },
+            };
+            const create = async (title: string) =>
+                data(await write(agent, { verb: "spot", title, type: "bug", fields: {} })).items[0].id;
+            const agents = await create("the agent's");
+            const owners = data(await write(agent, { verb: "add", title: "the owner's", type: "task" })).items[0].id;
+            await create("nobody's");
+            data(await write(agent, { verb: "finish", ref: agents, proof: "p", commits: ["abc1234"] }));
+            data(await write(owner, { verb: "claim", ref: owners }));
+
+            const mine = async (c: WorkContext, state?: ("active" | "done")[]) =>
+                workMethods.list.result
+                    .parse(data(await callWork("list", { worker: "me", ...(state ? { state } : {}) }, sessionOf(c))))
+                    .map((row) => row.ref);
+            expect(await mine(owner)).toEqual([owners]);
+            expect(await mine(owner, ["active"])).toEqual([owners]);
+            expect(await mine(agent)).toEqual([agents]);
+            expect(await mine(agent, ["active"])).toEqual([]);
+
+            const outline = workMethods.outline.result.parse(
+                data(await callWork("outline", { worker: "me", closed: true }, sessionOf(owner)))
+            );
+            expect(outline.nodes.filter((node) => node.match).map((node) => node.ref)).toEqual([owners]);
         } finally {
             db.close();
         }

@@ -22,7 +22,7 @@ import {
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
-import type { Item } from "./model/item";
+import type { Actor, Item } from "./model/item";
 import { ITEM_TYPES, type ItemType, isOpenState, OPEN_STATES, type Severity } from "./model/vocab";
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
 import { pairingsForRows, type RowPairings } from "./pairing-rows";
@@ -59,7 +59,7 @@ import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from
 import type { WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
-import { selectItems } from "./store/view";
+import { type ListFilter, selectItems } from "./store/view";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
 
 export interface CallOptions {
@@ -132,7 +132,7 @@ export interface ConfigResult {
     rows: ConfigRow[];
 }
 
-export type ListResult = (ItemRow | Record<string, unknown>)[];
+export type ListResult = ((ItemRow & RowPairings) | Record<string, unknown>)[];
 
 export interface WorkResults {
     list: ListResult;
@@ -203,6 +203,20 @@ function strip<T extends Record<string, unknown>>(value: T): T {
 /** The columns of `list --fields` that a plain row does not carry; each kind is read only when a caller asks for it. */
 const FAMILY_COLUMNS = ["parent", "children"];
 const ITEM_COLUMNS = ["rank", "due", "tags", "updated"];
+/** The row of `list --order updated` without `--fields`: the plain row and when the item changed last. */
+const UPDATED_LIST_COLUMNS = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "updated"];
+
+/**
+ * The worker filter of list and outline. "me" is this session. An owner at the hub or the widget has no session, so
+ * "me" for an owner is every item whose last worker was an owner, at any surface.
+ */
+function workerFilter(worker: string | undefined, actor: Actor): Pick<ListFilter, "workerSession" | "workerKind"> {
+    if (worker !== "me") {
+        return worker === undefined ? {} : { workerSession: worker };
+    }
+
+    return actor.kind === "owner" ? { workerKind: "owner" } : { workerSession: actor.sessionId ?? "-" };
+}
 
 function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly string[]): Record<string, unknown>[] {
     const refs = rows.map((row) => row.ref);
@@ -391,7 +405,16 @@ export const workHandlers: WorkHandlers = {
                 ),
             ]);
         }
-        const workerSession = p.worker === "me" ? (session.ctx.actor.sessionId ?? "-") : p.worker;
+
+        if (p.after !== undefined && p.order === "updated") {
+            return failReply("list", [
+                errorDiagnostic(
+                    "INCOMPATIBLE_FILTERS",
+                    "The after cursor pages by creation order; with order updated, ask for a limit instead."
+                ),
+            ]);
+        }
+
         const result = listItems(
             session.ctx.db,
             strip({
@@ -402,9 +425,11 @@ export const workHandlers: WorkHandlers = {
                 types: p.type,
                 severities: p.severity,
                 tag: p.tag,
-                workerSession,
+                ...workerFilter(p.worker, session.ctx.actor),
+                pairingStates: p.pairing,
                 limit: p.limit,
                 after: p.after,
+                order: p.order === "updated" ? ("updated" as const) : undefined,
                 deep: p.deep,
                 top: p.top,
                 q: p.q,
@@ -415,9 +440,28 @@ export const workHandlers: WorkHandlers = {
             return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
         }
 
-        const fields = p.fields;
+        const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);
         const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
-        return okReply("list", rows);
+
+        if (p.pairing === undefined) {
+            return okReply("list", rows);
+        }
+
+        // A row carries only the pairings in the asked states, the ones the filter matched it by.
+        const asked = new Set<string>(p.pairing);
+        const withPairings = await pairingsForRows(
+            session.ctx,
+            result.rows.map((row) => row.ref)
+        );
+        return okReply(
+            "list",
+            rows.map((row, index) => {
+                const pairings = withPairings(result.rows[index]).pairings?.filter((pairing) =>
+                    asked.has(pairing.state)
+                );
+                return pairings !== undefined && pairings.length > 0 ? { ...row, pairings } : row;
+            })
+        );
     },
 
     async projects(_p, session) {
@@ -502,7 +546,6 @@ export const workHandlers: WorkHandlers = {
     },
 
     async outline(p, session) {
-        const workerSession = p.worker === "me" ? (session.ctx.actor.sessionId ?? "-") : p.worker;
         const result = outline(
             session.ctx.db,
             strip({
@@ -513,7 +556,7 @@ export const workHandlers: WorkHandlers = {
                 types: p.type,
                 severities: p.severity,
                 tag: p.tag,
-                workerSession,
+                ...workerFilter(p.worker, session.ctx.actor),
                 q: p.q,
                 closed: p.closed,
                 limit: p.limit,

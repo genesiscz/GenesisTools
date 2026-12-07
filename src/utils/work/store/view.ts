@@ -146,12 +146,19 @@ export interface ListFilter {
     tag?: string;
     ids?: string[];
     workerSession?: string;
+    /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
+    workerKind?: "owner";
+    /** Only items with a connector pairing in one of these states. */
+    pairingStates?: string[];
     limit?: number;
     after?: string;
     /** Words of the title or the body (each one a prefix), or a part of a ref. */
     q?: string;
-    /** "manual": the order of siblings (`SIBLING_ORDER`). Absent: by creation, which the `after` cursor needs. */
-    order?: "manual";
+    /**
+     * "manual": the order of siblings (`SIBLING_ORDER`). "updated": the last change first. Absent: by creation, the only
+     * order the `after` cursor pages.
+     */
+    order?: "manual" | "updated";
 }
 
 /** The WHERE parts of a filter: everything but the page (`after`, `limit`) and the order. */
@@ -187,6 +194,17 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         params.push(filter.workerSession);
     }
 
+    if (filter.workerKind !== undefined) {
+        clauses.push("json_extract(worker, '$.kind') = ?");
+        params.push(filter.workerKind);
+    }
+
+    if (filter.pairingStates !== undefined && filter.pairingStates.length > 0) {
+        const marks = filter.pairingStates.map(() => "?").join(", ");
+        clauses.push(`EXISTS (SELECT 1 FROM pairings p WHERE p.item = items.id AND p.state IN (${marks}))`);
+        params.push(...filter.pairingStates);
+    }
+
     const text = filter.q?.trim() ?? "";
 
     if (text.length > 0) {
@@ -207,6 +225,9 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
     return { clauses, params };
 }
 
+/** The ORDER BY of each list order. The `after` cursor pages only by creation. */
+const ORDER_BY = { created: "created_ts, id", manual: SIBLING_ORDER, updated: "updated_ts DESC, id DESC" } as const;
+
 /** One indexed query; rows carry no relations. */
 export function selectItems(db: Database, filter: ListFilter): Item[] {
     const { clauses, params } = filterClauses(filter);
@@ -220,7 +241,7 @@ export function selectItems(db: Database, filter: ListFilter): Item[] {
     const requested = filter.limit ?? 500;
     const limit = Number.isFinite(requested) ? Math.max(0, Math.min(5000, Math.trunc(requested))) : 500;
     params.push(limit);
-    const order = filter.order === "manual" && filter.after === undefined ? SIBLING_ORDER : "created_ts, id";
+    const order = filter.after === undefined ? ORDER_BY[filter.order ?? "created"] : ORDER_BY.created;
     return db
         .query<ItemRow, (string | number)[]>(`SELECT * FROM items${where} ORDER BY ${order} LIMIT ?`)
         .all(...params)

@@ -44,7 +44,8 @@ tools work facets [--project <p>] [--root <ref>]
 tools work link|unlink <ref> <related|duplicate-of|recheck-of|follow-up-of|blocks> <ref>
 tools work list [--project <p>] [--under <ref> [--deep]] [--top] [--q "<text>"] [--spotted-in <handoff>]
      [--state <s,…>] [--type <t,…>]
-     [--tag <t>] [--severity <l,…>] [--worker <me|session>] [--fields …] [--json]
+     [--tag <t>] [--severity <l,…>] [--worker <me|session>] [--order created|updated]
+     [--pairing <failed,drift,…>] [--fields …] [--json]
 tools work show <ref> [--section body|log|refs|context]      tools work dump <ref> --out <file>
 tools work triage [--project <p>]
 tools work accept <ref,…> [--type] [--severity]      tools work drop <ref,…> --why "<text>"
@@ -57,6 +58,11 @@ tools work comment <ref> "<text>"
 
 Also: `tree`, `context`, `config` (`config set <path> <json>`), `claim`, `release`, `comment`, `batch`, and the admin
 commands `dump`, `migrate backfill`, `doctor --parity`.
+
+`list --worker me` is this session. For the owner (the hub, the widget, a terminal outside an agent) it is every item
+whose last worker was an owner. `list --order updated` gives the last changes first, each row with `updated`; the
+`--after` cursor pages only by creation. `list --pairing failed,drift` gives only the items with a connector pairing in
+one of those states, each row with those pairings.
 
 Every write takes `--request-id <id>` (a repeat returns the stored reply), `--dry-run` (writes nothing),
 `--owner-said "<words>"` (records the words in the journal) and `--override "<why>"` (does a write that a role rule
