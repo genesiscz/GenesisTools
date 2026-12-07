@@ -34,7 +34,7 @@ function node(ref: string, depth: number, above: string | null, extra: Partial<O
         match: true,
         tags: [],
         updatedTs: "2026-12-07T12:00:00.000Z",
-        ...(above !== null ? { parent: above } : {}),
+
         ...extra,
     };
 }
@@ -158,6 +158,8 @@ describe("drops", () => {
         expect(dropMove(c, e, "into", true)).toEqual({ ref: "w_c", parent: "w_e", after: "w_b" });
         expect(dropMove(c, e, "after", true)).toEqual({ ref: "w_c", parent: "w_e", before: "w_a" });
         expect(dropMove(b, e, "before", false)).toEqual({ ref: "w_b", parent: null, before: "w_e" });
+        // Two roots: the outline does not know a root's parent, so the move keeps it.
+        expect(dropMove(find(items, "w_c"), e, "before", false)).toEqual({ ref: "w_c", before: "w_e" });
     });
 
     test("a drop onto itself or a row under it is refused", () => {
