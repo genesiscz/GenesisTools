@@ -3,6 +3,7 @@ import { logger } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
 import pc from "picocolors";
+import { typedPeerOfContact } from "../lib/dialogs";
 import { registerHandler } from "../lib/handler";
 import { TelegramHistoryStore } from "../lib/TelegramHistoryStore";
 import { TelegramMessage } from "../lib/TelegramMessage";
@@ -24,7 +25,15 @@ async function syncAndLoadHistory(
             // Fetch recent messages from Telegram API and persist to DB
             const fetched = [];
 
-            for await (const rawMsg of client.getMessages(contact.userId, { limit: DEFAULTS.historyFetchLimit })) {
+            const peer = await typedPeerOfContact(client, store, contact);
+
+            if (!peer) {
+                throw new Error(
+                    `the dialog list has no ${contact.chatType} with id ${contact.userId}, so there is no typed peer`
+                );
+            }
+
+            for await (const rawMsg of client.getMessages(peer, { limit: DEFAULTS.historyFetchLimit })) {
                 fetched.push(new TelegramMessage(rawMsg));
             }
 

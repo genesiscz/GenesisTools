@@ -1,10 +1,12 @@
 import { AssistantEngine } from "@app/telegram/lib/AssistantEngine";
+import { targetFromContact } from "@app/telegram/lib/dialogs";
 import { StyleProfileEngine } from "@app/telegram/lib/StyleProfileEngine";
 import { SuggestionEngine } from "@app/telegram/lib/SuggestionEngine";
 import type { TelegramHistoryStore } from "@app/telegram/lib/TelegramHistoryStore";
 import type { TelegramMessage } from "@app/telegram/lib/TelegramMessage";
 import type { TGClient } from "@app/telegram/lib/TGClient";
 import type { TelegramContactV2 } from "@app/telegram/lib/types";
+import type { EntityLike } from "telegram/define";
 
 export interface WatchMessage {
     id: number;
@@ -125,8 +127,21 @@ export class WatchSession {
         this._autoSuggestCallback = callback;
     }
 
+    /** The typed peer to send to: a user's id, a group's or a channel's input peer; never a bare group id. */
+    private peerOfCurrentContact(): EntityLike {
+        const peer = targetFromContact(this._currentContact, this.store)?.peer;
+
+        if (!peer) {
+            throw new Error(
+                `${this._currentContact.displayName}: no typed peer for ${this._currentContact.chatType} ${this._currentContact.userId}; run telegram history chats to store it`
+            );
+        }
+
+        return peer;
+    }
+
     async sendMessage(text: string): Promise<void> {
-        const sent = await this.client.sendMessage(this._currentContact.userId, text);
+        const sent = await this.client.sendMessage(this.peerOfCurrentContact(), text);
         this.store.insertMessages(this.store.chatIdOfContact(this._currentContact), [
             {
                 id: sent.id,
@@ -327,7 +342,7 @@ export class WatchSession {
         const original = this._pendingSuggestions[index];
         const edited = pickParts.length > 1 ? pickParts.slice(1).join(" ") : original;
 
-        const sent = await this.client.sendMessage(this._currentContact.userId, edited);
+        const sent = await this.client.sendMessage(this.peerOfCurrentContact(), edited);
 
         this.store.insertMessages(this.store.chatIdOfContact(this._currentContact), [
             {

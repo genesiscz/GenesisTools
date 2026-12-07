@@ -6,7 +6,7 @@ import bigInt from "big-integer";
 import { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
 import { Dialog } from "telegram/tl/custom/dialog";
-import { resolveChatTargets } from "../dialogs";
+import { resolveChatTargets, typedPeerOfContact } from "../dialogs";
 import { TelegramHistoryStore } from "../TelegramHistoryStore";
 import { TGClient } from "../TGClient";
 
@@ -214,5 +214,73 @@ describe("resolveChatTargets", () => {
             "invented network failure"
         );
         expect(client.dialogReads).toBe(0);
+    });
+});
+
+/** A dialog list that holds a user and a basic group with the same bare id. */
+class SharedIdClient extends TGClient {
+    dialogReads = 0;
+
+    constructor(private readonly id: number) {
+        super(1, "0".repeat(32));
+    }
+
+    override async getMe(): Promise<Api.User> {
+        return new Api.User({ id: bigInt(1), self: true, firstName: "Invented self", accessHash: bigInt(1) });
+    }
+
+    override async getDialogs(): Promise<Dialog[]> {
+        this.dialogReads++;
+        const user = new Api.User({ id: bigInt(this.id), firstName: "Invented Ada", accessHash: bigInt(55) });
+        const group = new Api.Chat({
+            id: bigInt(this.id),
+            title: "Invented basic group",
+            photo: new Api.ChatPhotoEmpty(),
+            participantsCount: 3,
+            date: 1_700_000_000,
+            version: 1,
+        });
+        const dialog = (peer: Api.TypePeer, entities: Map<string, Api.User | Api.Chat>) =>
+            new Dialog(
+                this.raw,
+                new Api.Dialog({
+                    peer,
+                    topMessage: 1,
+                    readInboxMaxId: 0,
+                    readOutboxMaxId: 0,
+                    unreadCount: 0,
+                    unreadMentionsCount: 0,
+                    unreadReactionsCount: 0,
+                    notifySettings: new Api.PeerNotifySettings({}),
+                }),
+                entities,
+                new Api.Message({ id: 1, peerId: peer, date: 1_700_000_000, message: "" })
+            );
+
+        return [
+            dialog(new Api.PeerUser({ userId: user.id }), new Map([[user.id.toString(), user]])),
+            dialog(new Api.PeerChat({ chatId: group.id }), new Map([[`-${group.id.toString()}`, group]])),
+        ];
+    }
+}
+
+describe("typedPeerOfContact", () => {
+    it("reads the dialog list once and asks Telegram for a watched basic group with its typed peer, not the user's id", async () => {
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+        const client = new SharedIdClient(21);
+
+        const group = await typedPeerOfContact(client, store, {
+            userId: "21",
+            displayName: "Invented",
+            chatType: "group",
+        });
+        const user = await typedPeerOfContact(client, store, { userId: "21", displayName: "Invented Ada" });
+
+        expect(group).toBeInstanceOf(Api.InputPeerChat);
+        expect(store.chatIdOfContact({ userId: "21", chatType: "group" })).toBe("-21");
+        expect(user).toBe("21");
+        expect(client.dialogReads).toBe(1);
+        store.close();
     });
 });

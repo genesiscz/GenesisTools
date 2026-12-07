@@ -7,6 +7,7 @@ import type { Command } from "commander";
 import { render } from "ink";
 import type { NewMessageEvent } from "telegram/events";
 import { ConversationSyncService } from "../lib/ConversationSyncService";
+import { typedPeerOfContact } from "../lib/dialogs";
 import { TelegramHistoryStore } from "../lib/TelegramHistoryStore";
 import { TelegramMessage } from "../lib/TelegramMessage";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
@@ -139,10 +140,17 @@ export function registerWatchCommand(program: Command): void {
 
                 const syncSpinner = p.spinner();
                 syncSpinner.start("Syncing latest messages...");
-                const syncResult = await syncService.syncLatest(store.chatIdOfContact(contact), {
-                    peer: contact.userId,
-                });
-                syncSpinner.stop(`Synced ${syncResult.synced} new messages`);
+                const peer = await typedPeerOfContact(client, store, contact);
+
+                if (peer) {
+                    const syncResult = await syncService.syncLatest(store.chatIdOfContact(contact), { peer });
+                    syncSpinner.stop(`Synced ${syncResult.synced} new messages`);
+                } else {
+                    // A bare id could name a user with the same id; without the typed peer nothing is fetched.
+                    syncSpinner.stop(
+                        `Not synced: the dialog list has no ${contact.chatType} with id ${contact.userId}. Check it with ${toolCommand("telegram history chats")}.`
+                    );
+                }
 
                 session = new WatchSession(client, store, myName, contact, data.contacts);
                 await session.loadHistory();

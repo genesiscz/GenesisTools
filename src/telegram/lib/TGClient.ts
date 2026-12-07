@@ -177,9 +177,10 @@ export class TGClient {
 
     private static readonly ENTITY_NOT_FOUND = "Could not find the input entity";
 
-    async sendMessage(userId: string, text: string, username?: string): Promise<Api.Message> {
+    /** peer: a user's id, or the typed input peer of a group or a channel (a bare id would name a user). */
+    async sendMessage(peer: EntityLike, text: string, username?: string): Promise<Api.Message> {
         try {
-            return await this.client.sendMessage(userId, { message: text });
+            return await this.client.sendMessage(peer, { message: text });
         } catch (err) {
             if (username && String(err).includes(TGClient.ENTITY_NOT_FOUND)) {
                 return this.client.sendMessage(username, { message: text });
@@ -189,11 +190,11 @@ export class TGClient {
         }
     }
 
-    async sendTyping(userId: string, username?: string): Promise<void> {
+    async sendTyping(target: EntityLike, username?: string): Promise<void> {
         let peer: Api.TypeInputPeer;
 
         try {
-            peer = await this.client.getInputEntity(userId);
+            peer = await this.client.getInputEntity(target);
         } catch (err) {
             if (username && String(err).includes(TGClient.ENTITY_NOT_FOUND)) {
                 peer = await this.client.getInputEntity(username);
@@ -210,7 +211,7 @@ export class TGClient {
         );
     }
 
-    startTypingLoop(userId: string, username?: string): StopHandle {
+    startTypingLoop(target: EntityLike, username?: string): StopHandle {
         let stopped = false;
 
         const tick = async () => {
@@ -219,7 +220,7 @@ export class TGClient {
             }
 
             try {
-                await this.sendTyping(userId, username);
+                await this.sendTyping(target, username);
             } catch {
                 // ignore typing errors
             }

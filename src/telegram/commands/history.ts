@@ -32,6 +32,7 @@ import {
     parseDialogKinds,
     resolveChatTargets,
     targetFromContact,
+    typedPeerOfContact,
 } from "../lib/dialogs";
 import { downloadChat, embedMessages, syncChatWithReport } from "../lib/download";
 import { type ExportFormat, VALID_EXPORT_FORMATS } from "../lib/export";
@@ -1074,11 +1075,20 @@ function registerQueryCommand(history: Command): void {
                         }
 
                         if (since || until) {
+                            const peer = await typedPeerOfContact(client, store, contact);
+
+                            if (!peer) {
+                                fail(
+                                    `${contact.displayName}: the dialog list has no chat with id ${contact.userId} of its type, so there is no typed peer to ask Telegram with. Check it with ${toolCommand("telegram history chats")}, or use --local-only.`
+                                );
+                                return;
+                            }
+
                             await syncChatWithReport({
                                 client,
                                 store,
                                 chatId: store.chatIdOfContact(contact),
-                                peer: contact.userId,
+                                peer,
                                 title: contact.displayName,
                                 since: since ?? new Date(0),
                                 until: until ?? new Date(),

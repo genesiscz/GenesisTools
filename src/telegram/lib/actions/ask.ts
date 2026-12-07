@@ -9,7 +9,7 @@ const contactChats = new Map<string, AIChat>();
 
 export const handleAsk: ActionHandler = async (message, contact, client, conversationHistory) => {
     const start = performance.now();
-    const typing = client.startTypingLoop(contact.userId, contact.username);
+    const typing = client.startTypingLoop(message.chatPeer, contact.username);
 
     try {
         // Get or create AIChat instance — cache key includes config so changes are detected
@@ -74,7 +74,7 @@ export const handleAsk: ActionHandler = async (message, contact, client, convers
 
         await Bun.sleep(contact.randomDelay);
 
-        const sentMessage = await client.sendMessage(contact.userId, response.content, contact.username);
+        const sentMessage = await client.sendMessage(message.chatPeer, response.content, contact.username);
 
         return {
             action: "ask",

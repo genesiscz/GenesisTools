@@ -304,3 +304,20 @@ export function contactNeedsDialogList(contact: WatchedChat, store: TelegramHist
         targetFromContact(contact, store) === null
     );
 }
+
+/**
+ * The peer to ask Telegram with for a watched contact: a user's id, or a group's or a channel's typed input peer
+ * (targetFromContact). When the store has no typed row yet, it reads the dialog list once, which stores it. null when the
+ * dialog list has no such chat either; the caller then refuses, never falls back to the bare id.
+ */
+export async function typedPeerOfContact(
+    client: TGClient,
+    store: TelegramHistoryStore,
+    contact: WatchedChat
+): Promise<EntityLike | null> {
+    if (contactNeedsDialogList(contact, store)) {
+        await listChatTargets(client, new Set(ALL_DIALOG_KINDS), store);
+    }
+
+    return targetFromContact(contact, store)?.peer ?? null;
+}
