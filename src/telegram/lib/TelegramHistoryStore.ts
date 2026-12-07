@@ -84,43 +84,6 @@ export function markedChatIdFromLocalData(evidence: LocalChatEvidence): { chatId
     return { chatId: supergroup, guessed: true };
 }
 
-/**
- * The peer types that a V3 peers table (keyed by the bare id, with kind but no peer_type) proves, by bare id, in the
- * V4 peer_type words. kind user is a user, and kind channel a broadcast channel (an MTProto channel). kind group with an
- * access hash is a supergroup (an MTProto channel; a basic group has no hash). kind group without one proves nothing,
- * since V3 also stored a supergroup without its hash, so such a group stays for V5 to decide or guess. Empty when the
- * table is missing or already has the V4 shape.
- */
-export function legacyPeerEvidence(db: Database): Map<string, Set<string>> {
-    const evidence = new Map<string, Set<string>>();
-    const columns = (db.query("PRAGMA table_info(peers)").all() as Array<{ name: string }>).map((c) => c.name);
-
-    if (!columns.includes("peer_id") || !columns.includes("kind") || columns.includes("peer_key")) {
-        return evidence;
-    }
-
-    const rows = db.query("SELECT peer_id, kind, access_hash FROM peers").all() as Array<{
-        peer_id: string;
-        kind: string;
-        access_hash: string | null;
-    }>;
-
-    for (const row of rows) {
-        const type =
-            row.kind === "user"
-                ? "user"
-                : row.kind === "channel" || (row.kind === "group" && row.access_hash)
-                  ? "channel"
-                  : null;
-
-        if (type) {
-            evidence.set(row.peer_id, (evidence.get(row.peer_id) ?? new Set()).add(type));
-        }
-    }
-
-    return evidence;
-}
-
 /** MessageRow with index signature so it satisfies Record<string, unknown> for SearchEngine */
 type IndexableMessageRow = MessageRow & Record<string, unknown>;
 
@@ -388,13 +351,12 @@ export class TelegramHistoryStore {
             db.run(`CREATE INDEX IF NOT EXISTS idx_suggestion_edits_chat ON suggestion_edits(chat_id)`);
         }
 
-        let legacyPeerTypes = new Map<string, Set<string>>();
-
         if (currentVersion < 4) {
-            // V3 keyed peers by the bare id, which users, groups and channels share. The table is a cache that the next
-            // dialog list and download fill again, so V4 drops it instead of guessing the type of each old row. What a
-            // V3 row proves is kept for V5 first (legacyPeerEvidence).
-            legacyPeerTypes = legacyPeerEvidence(db);
+            // V3 keyed peers by the bare id, which users, groups and channels share, so a V3 row cannot say which of
+            // them a stored history belongs to: it may be a sender or a dialog of another type with the same id, and its
+            // access hash may be another peer's (the V3 upsert kept a stored hash when the new row had none). The table
+            // is a cache that the next dialog list and download fill again, so V4 drops it and V5 decides from chats
+            // rows and messages alone, with the logged supergroup guess of decision 60 where they do not decide.
             db.run("DROP TABLE IF EXISTS peers");
             db.run(`CREATE TABLE peers (
                     peer_key TEXT PRIMARY KEY,
@@ -412,7 +374,7 @@ export class TelegramHistoryStore {
         }
 
         if (currentVersion < 5) {
-            this.rekeyChatsByMarkedId(db, legacyPeerTypes);
+            this.rekeyChatsByMarkedId(db);
         }
     }
 
@@ -421,15 +383,13 @@ export class TelegramHistoryStore {
      * basic group and a channel that share a bare id are three chats. It reads local rows only, never Telegram, and logs
      * each group it had to guess.
      */
-    private rekeyChatsByMarkedId(db: Database, legacyPeerTypes: ReadonlyMap<string, ReadonlySet<string>>): void {
+    private rekeyChatsByMarkedId(db: Database): void {
         const chatTypes = new Map(
             (
                 db.query("SELECT chat_id, chat_type FROM chats").all() as Array<{ chat_id: string; chat_type: string }>
             ).map((row) => [row.chat_id, row.chat_type])
         );
-        const peerTypes = new Map<string, Set<string>>(
-            [...legacyPeerTypes].map(([peerId, types]) => [peerId, new Set(types)])
-        );
+        const peerTypes = new Map<string, Set<string>>();
 
         for (const row of db.query("SELECT peer_id, peer_type FROM peers").all() as Array<{
             peer_id: string;
