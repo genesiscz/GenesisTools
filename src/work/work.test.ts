@@ -785,6 +785,43 @@ describe("the tracker connector", () => {
         expect(calls).toEqual([{ kind: "task", id: "13" }]);
     });
 
+    test("pull --tree pages the children of a task whose read lists the full 200 through the list door", async () => {
+        const childIds = Array.from({ length: 202 }, (_, index) => 11 + index);
+        const calls: { tool: string; args?: Record<string, unknown> }[] = [];
+        const call = async (_server: string, tool: string, args?: Record<string, unknown>) => {
+            calls.push({ tool, args });
+
+            if (tool === "list") {
+                const first = args?.cursor === undefined;
+                const page = first ? childIds.slice(0, 200) : childIds.slice(200);
+                const body = { tasks: page.map((id) => ({ id })), ...(first ? { nextCursor: "page-2" } : {}) };
+                return { content: [{ type: "text", text: SafeJSON.stringify(body) }] };
+            }
+
+            const id = Number(args?.id);
+            const task =
+                id === 10
+                    ? {
+                          id,
+                          title: "epic",
+                          status: "todo",
+                          children: childIds.slice(0, 200).map((child) => ({ id: child })),
+                      }
+                    : { id, title: `child ${id}`, status: "todo", parentId: 10, children: [] };
+            return { content: [{ type: "text", text: SafeJSON.stringify(task) }] };
+        };
+        const settings = trackerSettings.parse({ server: "tracker", project: "demo" });
+
+        const read = await readTasks(call, settings, { remoteKeys: ["10"], tree: true });
+
+        expect(read).toHaveLength(203);
+        expect(read.at(-1)).toMatchObject({ remoteKey: "212", parentKey: "10" });
+        expect(calls.filter(({ tool }) => tool === "list").map(({ args }) => args)).toEqual([
+            { kind: "task", project: "demo", parent: 10, lens: "all", limit: 200 },
+            { kind: "task", project: "demo", parent: 10, lens: "all", limit: 200, cursor: "page-2" },
+        ]);
+    });
+
     test("the links follow the item: a missing one is made, a dropped one this side made is deleted, a hand-made one stays", async () => {
         const calls: { tool: string; args?: Record<string, unknown> }[] = [];
         const call = async (_server: string, tool: string, args?: Record<string, unknown>) => {
