@@ -84,6 +84,14 @@ export function markedChatIdFromLocalData(evidence: LocalChatEvidence): { chatId
     return { chatId: supergroup, guessed: true };
 }
 
+/** The V5 record of bare chat ids it could not type; created on use, so a V5 database from before it gets it too. */
+function ensureUnresolvedChatsTable(db: Database): void {
+    db.run(`CREATE TABLE IF NOT EXISTS unresolved_chats (
+        chat_id TEXT PRIMARY KEY,
+        recorded_at_unix INTEGER NOT NULL
+    )`);
+}
+
 /** MessageRow with index signature so it satisfies Record<string, unknown> for SearchEngine */
 type IndexableMessageRow = MessageRow & Record<string, unknown>;
 
@@ -422,17 +430,32 @@ export class TelegramHistoryStore {
             db.prepare(`UPDATE ${table} SET chat_id = ? WHERE chat_id = ?`)
         );
         const guessed: string[] = [];
+        const unresolved: string[] = [];
         let moved = 0;
+        ensureUnresolvedChatsTable(db);
+        const recordUnresolved = db.prepare(
+            "INSERT OR IGNORE INTO unresolved_chats (chat_id, recorded_at_unix) VALUES (?, ?)"
+        );
 
         for (const bareId of bareIds) {
+            const chatType = chatTypes.get(bareId);
+            const types = peerTypes.get(bareId) ?? new Set<string>();
             const target = markedChatIdFromLocalData({
                 bareId,
-                chatType: chatTypes.get(bareId),
-                peerTypes: peerTypes.get(bareId) ?? new Set(),
+                chatType,
+                peerTypes: types,
                 selfSenders: selfSenders.get(bareId) ?? new Set(),
             });
 
             if (target.chatId === bareId) {
+                if (chatType === undefined && !types.has("user")) {
+                    // No chats row and nothing that names a type: a user's chat or a group's or channel's history that a
+                    // watch stored without metadata. The rows stay; the next dialog list read settles the id
+                    // (reconcileUnresolvedChats).
+                    recordUnresolved.run(bareId, Math.floor(Date.now() / 1000));
+                    unresolved.push(bareId);
+                }
+
                 continue;
             }
 
@@ -454,6 +477,65 @@ export class TelegramHistoryStore {
                 `telegram: history.db V5 stored ${guessed.length} group(s) as supergroups because no local row named their type; a basic group among them needs its rows moved to -<id>: ${guessed.join(", ")}`
             );
         }
+
+        if (unresolved.length > 0) {
+            logger.warn(
+                `telegram: history.db V5 kept ${unresolved.length} chat(s) without a chats row or a type under their bare id and recorded them as unresolved; the next dialog list read moves a group or a channel among them to its marked id: ${unresolved.join(", ")}`
+            );
+        }
+    }
+
+    /** The bare chat ids the V5 migration could not type (no chats row, no evidence); their rows wait under the bare id. */
+    listUnresolvedChats(): string[] {
+        const db = this.getDb();
+        ensureUnresolvedChatsTable(db);
+        return (
+            db.query("SELECT chat_id FROM unresolved_chats ORDER BY chat_id").all() as Array<{ chat_id: string }>
+        ).map((row) => row.chat_id);
+    }
+
+    /**
+     * Settles each unresolved bare id from the peers rows a dialog list stored. Only a user row: the rows are the user's,
+     * and the record goes. Exactly one group or channel row and no user row: the rows move to its marked id; a message or
+     * attachment that the marked id already holds stays there once (the same message), and the bare copy goes. Anything
+     * else (no row, or rows of both kinds) stays recorded. Returns "<bare id> -> <marked id>" for each move.
+     */
+    reconcileUnresolvedChats(): string[] {
+        const db = this.getDb();
+        const moves: string[] = [];
+
+        for (const chatId of this.listUnresolvedChats()) {
+            const rows = this.getPeersById(chatId);
+            const users = rows.filter((row) => row.kind === "user");
+            const others = rows.filter((row) => row.kind !== "user");
+
+            if (users.length > 0 && others.length === 0) {
+                db.run("DELETE FROM unresolved_chats WHERE chat_id = ?", [chatId]);
+                continue;
+            }
+
+            if (users.length > 0 || others.length !== 1) {
+                continue;
+            }
+
+            const marked = others[0].peer_key;
+            db.transaction(() => {
+                for (const table of CHAT_KEYED_TABLES) {
+                    db.run(`UPDATE OR IGNORE ${table} SET chat_id = ? WHERE chat_id = ?`, [marked, chatId]);
+                    db.run(`DELETE FROM ${table} WHERE chat_id = ?`, [chatId]);
+                }
+
+                db.run("DELETE FROM unresolved_chats WHERE chat_id = ?", [chatId]);
+            })();
+            moves.push(`${chatId} -> ${marked}`);
+        }
+
+        if (moves.length > 0) {
+            this.contactChatIds.clear();
+            logger.warn(`telegram: moved ${moves.length} unresolved chat(s) to their marked id: ${moves.join(", ")}`);
+        }
+
+        return moves;
     }
 
     // ── Insert ────────────────────────────────────────────────────────

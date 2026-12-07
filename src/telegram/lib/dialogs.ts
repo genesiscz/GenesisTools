@@ -175,6 +175,8 @@ export async function listChatTargets(
     }
 
     store.upsertPeers(peers);
+    // A history that the V5 migration kept under a bare id without a type moves to its group's or channel's id now.
+    store.reconcileUnresolvedChats();
     logger.debug(`telegram: ${dialogs.length} dialogs listed, ${targets.size} of kinds ${[...kinds].join(",")}`);
     return [...targets.values()];
 }

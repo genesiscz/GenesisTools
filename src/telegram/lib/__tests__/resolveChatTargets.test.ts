@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -194,6 +195,16 @@ describe("resolveChatTargets", () => {
             [`-100${CHAT_ID}`, CHAT_ID, "channel"],
         ]);
         expect(marked.targets[0].peer).toBeInstanceOf(Api.InputPeerChannel);
+    });
+
+    it("settles an unresolved bare id when the dialog list shows it is a user's", async () => {
+        const db = (store as unknown as { db: Database }).db;
+        store.listUnresolvedChats();
+        db.run("INSERT INTO unresolved_chats (chat_id, recorded_at_unix) VALUES (?, 0)", [CHAT_ID]);
+
+        await resolveChatTargets(new DialogClient([inventedUser(CHAT_ID, 123)]), store, [CHAT_ID], undefined);
+
+        expect(store.listUnresolvedChats()).toEqual([]);
     });
 
     it("throws an error that is not a refusal of the peer", async () => {

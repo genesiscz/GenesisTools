@@ -198,6 +198,58 @@ describe("TelegramHistoryStore migrations", () => {
         ]);
     });
 
+    it("records a typeless bare-id history as unresolved, and a later dialog read moves it to its channel's id", () => {
+        store.open(dbPath);
+        const current = (store as unknown as { db: Database }).db;
+        const insert = current.prepare(
+            "INSERT INTO messages (chat_id, id, sender_id, text, is_outgoing, date_unix, date_iso) VALUES (?, ?, ?, 'invented', 0, 1767225601, '2026-01-01T00:00:01.000Z')"
+        );
+        insert.run("7101", 1, "5001");
+        insert.run("7101", 2, "5002");
+        insert.run("7102", 1, "7102");
+        current.run(
+            "INSERT INTO sync_segments (chat_id, from_date_unix, to_date_unix, from_msg_id, to_msg_id, synced_at) VALUES ('7101', 1, 2, 1, 2, 'x')"
+        );
+        current.run("PRAGMA user_version = 4");
+        store.close();
+
+        store = new TelegramHistoryStore();
+        store.open(dbPath);
+        expect(store.listUnresolvedChats()).toEqual(["7101", "7102"]);
+        expect(store.countMessages("7101", {})).toBe(2);
+
+        store.upsertPeers([
+            {
+                peer_key: "-1007101",
+                peer_id: "7101",
+                peer_type: "channel",
+                kind: "group",
+                display_name: "Invented supergroup",
+                username: null,
+                access_hash: "5",
+            },
+            {
+                peer_key: "7102",
+                peer_id: "7102",
+                peer_type: "user",
+                kind: "user",
+                display_name: "Invented Ada",
+                username: null,
+                access_hash: "6",
+            },
+        ]);
+        expect(store.reconcileUnresolvedChats()).toEqual(["7101 -> -1007101"]);
+
+        const db = (store as unknown as { db: Database }).db;
+        expect(store.listUnresolvedChats()).toEqual([]);
+        expect([
+            store.countMessages("7101", {}),
+            store.countMessages("-1007101", {}),
+            store.countMessages("7102", {}),
+        ]).toEqual([0, 2, 1]);
+        expect(db.query("SELECT chat_id FROM sync_segments").all()).toEqual([{ chat_id: "-1007101" }]);
+    });
+
     describe("V5: chats move to their marked id", () => {
         function msg(id: number, senderId: string) {
             return {
