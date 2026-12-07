@@ -1,0 +1,115 @@
+import { describe, expect, test } from "bun:test";
+import { SafeJSON } from "@genesiscz/utils/json";
+import type { Reply } from "@genesiscz/utils/output/reply";
+import type { Item } from "@genesiscz/utils/work/model/item";
+import { openWorkDb } from "@genesiscz/utils/work/store/db";
+import { createWorkFeed } from "@genesiscz/utils/work/store/feed";
+import { selectChanges } from "@genesiscz/utils/work/store/rows";
+import type { OutlineResult } from "@genesiscz/utils/work/tree";
+import { createWorkHttpHandler } from "./http";
+
+const ORIGIN = "http://127.0.0.1:3078";
+const PROJECT = "WebDoorTest";
+const feed = createWorkFeed({ watch: false, safetyMs: 3_600_000 });
+const handler = createWorkHttpHandler({ allowedOrigins: [ORIGIN, "http://localhost:3078"], feed });
+
+interface Ask {
+    origin?: string | null;
+    surface?: boolean;
+    call?: Record<string, unknown>;
+}
+
+async function post(method: string, params: Record<string, unknown>, ask: Ask = {}): Promise<Response> {
+    const origin = ask.origin === undefined ? ORIGIN : ask.origin;
+    const response = await handler(
+        new Request(`${ORIGIN}/api/work/call/${method}`, {
+            method: "POST",
+            headers: {
+                "content-type": "application/json",
+                ...(origin !== null ? { origin } : {}),
+                ...(ask.surface === false ? {} : { "x-work-surface": "web" }),
+            },
+            body: SafeJSON.stringify({ params, call: { project: PROJECT, ...ask.call } }, { strict: true }),
+        })
+    );
+
+    if (response === null) {
+        throw new Error("the handler did not take the path");
+    }
+
+    return response;
+}
+
+async function data<T>(response: Response): Promise<T> {
+    expect(response.status).toBe(200);
+    const reply = (await response.json()) as Reply<T>;
+
+    if (!reply.ok) {
+        throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+    }
+
+    return reply.data;
+}
+
+describe("the web door", () => {
+    test("a write with the dashboard's origin and the surface header is the owner's at the surface web; a read sees it", async () => {
+        const made = await data<{ items: Item[] }>(await post("add", { title: "from the web", type: "epic" }));
+        const id = made.items[0].id;
+        const child = await data<{ items: Item[] }>(await post("add", { title: "below", type: "task", parent: id }));
+        const out = await data<OutlineResult>(await post("outline", { root: id }, { origin: null, surface: false }));
+        expect(out.nodes.map((node) => node.ref)).toEqual([id, child.items[0].id]);
+
+        const db = openWorkDb();
+
+        try {
+            expect(selectChanges(db, id)[0].actor).toMatchObject({ kind: "owner", harness: "web", project: PROJECT });
+        } finally {
+            db.close();
+        }
+    });
+
+    test("a write is refused without the header, without an origin and from another origin; a read from another origin too", async () => {
+        const params = { title: "never made", type: "task" };
+        expect((await post("add", params, { surface: false })).status).toBe(403);
+        expect((await post("add", params, { origin: null })).status).toBe(403);
+        expect((await post("add", params, { origin: "https://example.com" })).status).toBe(403);
+        expect((await post("list", {}, { origin: "https://example.com" })).status).toBe(403);
+        const listed = await data<{ title: string }[]>(await post("list", { project: PROJECT, q: "never" }));
+        expect(listed).toEqual([]);
+    });
+
+    test("a foreign host name, an unknown method, bad params and a path of another door", async () => {
+        const rebound = await handler(new Request("http://evil.example:3078/api/work/healthz"));
+        expect(rebound?.status).toBe(403);
+        expect((await post("nope", {})).status).toBe(400);
+        const bad = await post("add", { title: "", type: "no-such-type" });
+        expect(bad.status).toBe(400);
+        expect(await bad.json()).toMatchObject({ error: "params" });
+        expect(await handler(new Request(`${ORIGIN}/api/other`))).toBeNull();
+        expect((await handler(new Request(`${ORIGIN}/api/work/call/list`)))?.status).toBe(405);
+        const health = await handler(new Request(`${ORIGIN}/api/work/healthz`));
+        expect(await health?.json()).toMatchObject({ ok: true });
+    });
+
+    test("the events stream says hello, then reports a write with its item and its request id", async () => {
+        const abort = new AbortController();
+        const response = await handler(new Request(`${ORIGIN}/api/work/events`, { signal: abort.signal }));
+        expect(response?.headers.get("content-type")).toBe("text/event-stream");
+        const reader = response?.body?.getReader();
+        const decoder = new TextDecoder();
+        const next = async (): Promise<string> => decoder.decode((await reader?.read())?.value);
+
+        expect(await next()).toStartWith("event: hello\ndata: {");
+        const made = await data<{ items: Item[] }>(
+            await post("add", { title: "heard by the tab", type: "task" }, { call: { request: "web-req-1" } })
+        );
+        feed.check();
+        const event = await next();
+        expect(event).toStartWith("event: changed\n");
+        expect(SafeJSON.parse(event.split("data: ")[1], { strict: true })).toMatchObject({
+            items: [made.items[0].id],
+            requests: ["web-req-1"],
+        });
+        abort.abort();
+    });
+});
