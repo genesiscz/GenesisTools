@@ -161,7 +161,10 @@
   --t-h2: 650 18px/24px var(--sans);
   --t-h3: 600 16px/24px var(--sans);
   --t-id: 500 12px/16px var(--mono);
-  --t-kicker: 700 11px/16px var(--mono);
+  /* The small head of a group, a lane and a menu. Native: the body face, no tracking. The vitrinka look sets its
+     own mono kicker again below. */
+  --t-kicker: 500 12px/16px var(--sans);
+  --t-kicker-track: 0;
   --t-meta: 400 13px/20px var(--sans);
   --t-read: 400 15px/24px var(--sans);
   --t-task: 600 20px/28px var(--sans);
@@ -418,6 +421,8 @@
 /* Look "vitrinka", dark (style.css:23-73, app.css:70-135). */
 [data-look="vitrinka"],
 [data-look="vitrinka"] :is(.light, .wow, .cyberpunk, .gold-bento) {
+  --t-kicker: 700 11px/16px var(--mono);
+  --t-kicker-track: .14em;
   --bg: #141213;
   --bg-sb: #0f0e0f;
   --surface: #1d1a1b;

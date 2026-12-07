@@ -184,4 +184,4 @@ export const QUIET_FIELD =
  *  letter-spaced, the faint ink — a section head, a column head, the task
  *  detail's DESCRIPTION. Here so the kit Section and ui/dom section() read
  *  ONE string (kit/atoms/text re-exports it). */
-export const KICKER_FACE = "[font:var(--t-kicker)] tracking-[.14em] text-faint";
+export const KICKER_FACE = "[font:var(--t-kicker)] tracking-[var(--t-kicker-track)] text-faint";
