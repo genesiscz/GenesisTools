@@ -8,11 +8,11 @@ checklist.md or motion.md as well.
   its `@FocusState`, but on macOS the default focus interaction counts as `.activate`, and an activate focus exists
   only with all-controls keyboard navigation on (Apple, `FocusInteractions.activate`). That setting is off on a new
   Mac, so the assignment did nothing. Unit tests passed, because they call the model, not the keys. Fix:
-  `.focusable(interactions: .edit)`, which a click focuses (the hub Work list and the notify grid,
-  `e27789d6f4`). Rule: test a keyboard path with real key events on a real window, with the system keyboard
+  `.focusable(interactions: .edit)`, which a click focuses by Apple's documentation (the hub Work list and the
+  notify grid, `e27789d6f4`; not yet seen working on the real window, because the check stopped when the owner used
+  the Mac). Rule: test a keyboard path with real key events on a real window, with the system keyboard
   navigation setting as a new Mac has it. Send the key to the process (`tools control hotkey --to-pid`) and send
   one control key (Cmd F) first, so "the key never arrived" and "the view has no focus" are told apart.
-
 
 - 2026-11-19 — **Hiding a form emptied its answers and deleted its staged picture.** The client used absence from
   a filtered, capped inbox response as its signal to discard the draft. Keep the draft and pending imports by form
