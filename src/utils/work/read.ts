@@ -11,6 +11,7 @@ import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
 import { type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
 import { ancestorsOf, descendantIds, type Rollup, rollupOf, rootIds } from "./tree";
+import type { PairingRow } from "./wire";
 
 export { type ItemRow, toRow, workerLabel } from "./row";
 
@@ -176,6 +177,8 @@ export interface ShowResult {
     children: ItemRow[];
     /** The counts of everything below it; absent when nothing is. */
     rollup?: Rollup;
+    /** Its outside copies, one per connector; absent when it has none. Only the `show` method reads them. */
+    pairings?: PairingRow[];
 }
 
 export function showItem(db: Database, ref: string): ShowResult | null {

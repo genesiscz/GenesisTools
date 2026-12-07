@@ -225,6 +225,13 @@ export const workMethods = {
             parent: z.string().nullable().optional().describe("the new parent; --no-parent takes the item out"),
             for: z.string().optional(),
             title: z.string().optional(),
+            body: z.string().nullable().optional().describe("the text, markdown; --no-body clears it"),
+            acceptance: z
+                .string()
+                .nullable()
+                .optional()
+                .describe("what done means, markdown; --no-acceptance clears it"),
+            tags: z.array(z.string()).optional().describe("the whole new list of tags, comma-separated on the CLI"),
             ...fieldParams,
             start: planParams.start.nullable().describe("the day the work starts, YYYY-MM-DD; --no-start clears it"),
             due: planParams.due.nullable().describe("the day it is due, YYYY-MM-DD; --no-due clears it"),
@@ -234,7 +241,7 @@ export const workMethods = {
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Change the type, severity, parent, owner, title, dates or fields of an item.",
+        doc: "Change the type, severity, parent, owner, title, text, acceptance, tags, dates or fields of an item.",
     }),
     move: defineMethod({
         name: "move",
