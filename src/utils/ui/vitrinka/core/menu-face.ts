@@ -49,7 +49,7 @@ export function menuButtonRow(danger?: boolean): string {
 export const MENU_BUTTON_ROW = /* @__PURE__ */ menuButtonRow();
 
 /** A group's label over its rows: the kicker, faint. */
-export const MENU_LABEL = "px-3 pb-1 pt-2 [font:var(--t-kicker)] tracking-[.14em] text-faint";
+export const MENU_LABEL = "px-3 pb-1 pt-2 [font:var(--t-kicker)] tracking-[var(--t-kicker-track)] text-faint";
 
 /** The hairline between groups. */
 export const MENU_SEPARATOR = "my-1 h-px bg-hairline";
