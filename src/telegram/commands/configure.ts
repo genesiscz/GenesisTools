@@ -3,8 +3,9 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
 import pc from "picocolors";
-import type { Api } from "telegram";
 import type { Dialog } from "telegram/tl/custom/dialog";
+import { classifyDialog, type DialogKind } from "../lib/dialogs";
+import { buildFreshConfig, runAuthFlow, saveSignedInSession } from "../lib/session";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
 import { TGClient } from "../lib/TGClient";
 import type {
@@ -16,16 +17,6 @@ import type {
     WatchConfig,
 } from "../lib/types";
 import { DEFAULT_MODE_CONFIG, DEFAULT_STYLE_PROFILE, DEFAULT_WATCH_CONFIG, DEFAULTS } from "../lib/types";
-
-function isUser(entity: unknown): entity is Api.User {
-    return (
-        entity !== null &&
-        entity !== undefined &&
-        typeof entity === "object" &&
-        "className" in entity &&
-        (entity as { className: string }).className === "User"
-    );
-}
 
 async function promptCredentials(
     existing: TelegramConfigDataV2 | null
@@ -65,61 +56,8 @@ async function promptCredentials(
     return { apiId: Number(apiId), apiHash: apiHash as string };
 }
 
-async function runAuthFlow(client: TGClient): Promise<boolean> {
-    p.note(
-        "You'll enter your phone number and a verification code.\nThis connects as YOUR user account (not a bot).",
-        "Telegram Authentication"
-    );
-
-    try {
-        await client.startWithAuth({
-            phoneNumber: async () => {
-                const phone = await p.text({
-                    message: "Phone number (with country code):",
-                    placeholder: "+420123456789",
-                    cancel: "back",
-                });
-
-                if (p.isCancel(phone)) {
-                    throw new Error("Cancelled");
-                }
-
-                return phone as string;
-            },
-            phoneCode: async () => {
-                const code = await p.text({
-                    message: "Verification code (check Telegram):",
-                    placeholder: "12345",
-                    cancel: "back",
-                });
-
-                if (p.isCancel(code)) {
-                    throw new Error("Cancelled");
-                }
-
-                return code as string;
-            },
-            password: async () => {
-                const pass = await p.password({
-                    message: "2FA password (if enabled):",
-                    cancel: "back",
-                });
-
-                if (p.isCancel(pass)) {
-                    throw new Error("Cancelled");
-                }
-
-                return pass as string;
-            },
-        });
-
-        p.log.success("Authenticated successfully!");
-        return true;
-    } catch (err) {
-        p.log.error(`Authentication failed: ${err}`);
-        return false;
-    }
-}
+/** configure offers people, groups and channels; bots and Saved Messages stay out of the watched list. */
+const CONFIGURE_KINDS = new Set<DialogKind>(["private", "group", "channel"]);
 
 interface DialogOption {
     dialog: Dialog;
@@ -130,29 +68,6 @@ interface DialogOption {
     hint: string;
 }
 
-function classifyDialog(d: Dialog): { chatType: ChatType; entityId: string; dialogKey: string } | null {
-    if (!d.entity) {
-        return null;
-    }
-
-    if (d.isUser && isUser(d.entity) && !d.entity.bot && !d.entity.self) {
-        const entityId = d.entity.id.toString();
-        return { chatType: "user", entityId, dialogKey: `user:${entityId}` };
-    }
-
-    if (d.isGroup && d.entity.id) {
-        const entityId = d.entity.id.toString();
-        return { chatType: "group", entityId, dialogKey: `group:${entityId}` };
-    }
-
-    if (d.isChannel && d.entity.id) {
-        const entityId = d.entity.id.toString();
-        return { chatType: "channel", entityId, dialogKey: `channel:${entityId}` };
-    }
-
-    return null;
-}
-
 async function fetchDialogOptions(client: TGClient): Promise<DialogOption[]> {
     const spinner = p.spinner();
     spinner.start("Fetching your recent chats...");
@@ -160,25 +75,25 @@ async function fetchDialogOptions(client: TGClient): Promise<DialogOption[]> {
 
     try {
         const dialogs = await client.getDialogs(200);
+        const me = await client.getMe();
+        const selfId = me.id.toString();
 
         for (const d of dialogs) {
-            const classified = classifyDialog(d);
+            const target = classifyDialog(d, selfId);
 
-            if (!classified) {
+            if (!target || !CONFIGURE_KINDS.has(target.kind)) {
                 continue;
             }
 
-            const entity = d.entity as { username?: string; phone?: string; id: { toString(): string } };
-            const username = "username" in entity ? entity.username : undefined;
-            const typePrefix = classified.chatType === "user" ? "U" : classified.chatType === "group" ? "G" : "C";
-            const label = `[${typePrefix}] ${d.title || classified.entityId}`;
-            const hint = username ? `@${username}` : "";
+            const typePrefix = target.chatType === "user" ? "U" : target.chatType === "group" ? "G" : "C";
+            const label = `[${typePrefix}] ${target.title}`;
+            const hint = target.username ? `@${target.username}` : "";
 
             options.push({
                 dialog: d,
-                chatType: classified.chatType,
-                entityId: classified.entityId,
-                dialogKey: classified.dialogKey,
+                chatType: target.chatType,
+                entityId: target.chatId,
+                dialogKey: `${target.chatType}:${target.chatId}`,
                 label,
                 hint,
             });
@@ -465,9 +380,19 @@ export function registerConfigureCommand(program: Command): void {
                 const ok = await runAuthFlow(client);
 
                 if (!ok) {
+                    await client.disconnect();
+                    process.exitCode = 1;
                     p.outro("Please try again.");
                     return;
                 }
+
+                await saveSignedInSession(toolConfig, {
+                    apiId: creds.apiId,
+                    apiHash: creds.apiHash,
+                    session: client.getSessionString(),
+                    me: await client.getMe(),
+                });
+                p.log.success("Session saved. A cancel from here on keeps the sign-in.");
             }
 
             const me = await client.getMe();
@@ -477,25 +402,9 @@ export function registerConfigureCommand(program: Command): void {
 
             if (dialogOptions.length === 0) {
                 p.log.warn("No chats found.");
-                const emptyConfig: TelegramConfigDataV2 = {
-                    version: 2,
-                    apiId: effectiveApiId,
-                    apiHash: effectiveApiHash,
-                    session,
-                    me: {
-                        firstName: me.firstName || "",
-                        username: me.username ?? undefined,
-                        phone: me.phone ?? undefined,
-                    },
-                    contacts: [],
-                    globalDefaults: {
-                        modes: { ...DEFAULT_MODE_CONFIG },
-                        watch: { ...DEFAULT_WATCH_CONFIG },
-                        styleProfile: { ...DEFAULT_STYLE_PROFILE },
-                    },
-                    configuredAt: new Date().toISOString(),
-                };
-                await toolConfig.save(emptyConfig);
+                await toolConfig.save(
+                    buildFreshConfig({ apiId: effectiveApiId, apiHash: effectiveApiHash, session, me })
+                );
                 await client.disconnect();
                 p.outro("Configuration saved (no contacts to watch).");
                 return;

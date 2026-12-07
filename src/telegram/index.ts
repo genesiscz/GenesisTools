@@ -4,6 +4,7 @@ import { registerConfigureCommand } from "./commands/configure";
 import { registerContactsCommand } from "./commands/contacts";
 import { registerHistoryCommand } from "./commands/history";
 import { registerListenCommand } from "./commands/listen";
+import { registerLoginCommand } from "./commands/login";
 import { registerWatchCommand } from "./commands/watch";
 
 const program = new Command();
@@ -14,6 +15,7 @@ program
     .showHelpAfterError(true);
 
 registerConfigureCommand(program);
+registerLoginCommand(program);
 registerListenCommand(program);
 registerContactsCommand(program);
 registerHistoryCommand(program);

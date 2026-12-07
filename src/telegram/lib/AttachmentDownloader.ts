@@ -2,10 +2,23 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import type { Api } from "telegram";
+import type { EntityLike } from "telegram/define";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
 
 const ATTACHMENTS_BASE = toolDataDir("telegram", "chats");
+
+export interface DownloadOptions {
+    /** The file to write; wins over outputDir. */
+    outputPath?: string;
+    /** The folder for <messageId>-<index><ext>; default: chats/<chatId>/attachments. */
+    outputDir?: string;
+    /** The chat's peer for GramJS; default: the chat id. A chat outside the watched list needs its dialog entity. */
+    peer?: EntityLike;
+    /** The message, when the caller looked it up already (fetchMessages); then download skips its own lookup. */
+    message?: Api.Message;
+}
 
 export class AttachmentDownloader {
     constructor(
@@ -13,11 +26,17 @@ export class AttachmentDownloader {
         private store: TelegramHistoryStore
     ) {}
 
+    /** The messages with these ids, keyed by id, in one Telegram lookup. A missing id is not in the map. */
+    async fetchMessages(peer: EntityLike, ids: number[]): Promise<Map<number, Api.Message>> {
+        const messages = await this.client.getMessagesByIds(peer, ids);
+        return new Map(messages.map((message) => [message.id, message]));
+    }
+
     async download(
         chatId: string,
         messageId: number,
         attachmentIndex: number,
-        outputPath?: string
+        options: DownloadOptions = {}
     ): Promise<{ path: string; size: number; sha256: string }> {
         const attachments = this.store.getAttachments(chatId, messageId);
         const attachment = attachments.find((a) => a.attachment_index === attachmentIndex);
@@ -34,16 +53,18 @@ export class AttachmentDownloader {
             };
         }
 
-        let targetMessage: import("telegram").Api.Message | null = null;
+        let targetMessage: Api.Message | null = options.message ?? null;
 
-        for await (const msg of this.client.getMessages(chatId, {
-            minId: messageId - 1,
-            maxId: messageId + 1,
-            limit: 3,
-        })) {
-            if (msg.id === messageId) {
-                targetMessage = msg;
-                break;
+        if (!targetMessage) {
+            for await (const msg of this.client.getMessages(options.peer ?? chatId, {
+                minId: messageId - 1,
+                maxId: messageId + 1,
+                limit: 3,
+            })) {
+                if (msg.id === messageId) {
+                    targetMessage = msg;
+                    break;
+                }
             }
         }
 
@@ -51,14 +72,18 @@ export class AttachmentDownloader {
             throw new Error(`Message ${messageId} not found or has no media`);
         }
 
-        const dir = outputPath ? resolve(dirname(outputPath)) : resolve(ATTACHMENTS_BASE, chatId, "attachments");
+        const dir = options.outputPath
+            ? resolve(dirname(options.outputPath))
+            : resolve(options.outputDir ?? resolve(ATTACHMENTS_BASE, chatId, "attachments"));
 
         if (!existsSync(dir)) {
             mkdirSync(dir, { recursive: true });
         }
 
         const ext = this.guessExtension(attachment.mime_type, attachment.file_name);
-        const fileName = outputPath ? resolve(outputPath) : resolve(dir, `${messageId}-${attachmentIndex}${ext}`);
+        const fileName = options.outputPath
+            ? resolve(options.outputPath)
+            : resolve(dir, `${messageId}-${attachmentIndex}${ext}`);
 
         const buffer = (await this.client.raw.downloadMedia(targetMessage.media, {})) as Buffer;
 

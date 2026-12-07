@@ -42,6 +42,7 @@ Global flags: `-v, --verbose` (verbose logging), `--readme` (print this file), `
 | Command | What it does |
 |---------|--------------|
 | `configure` | Wizard: sign in, pick chats, set actions and AI modes per chat |
+| `login` | Sign in again; keeps the watched chats and their settings |
 | `contacts` | List the watched chats with their actions; remove one |
 
 `configure` takes no flags. It runs these steps:
@@ -49,7 +50,8 @@ Global flags: `-v, --verbose` (verbose logging), `--readme` (print this file), `
 1. If a saved session still works, it skips the sign-in. Otherwise it asks for the API ID and API hash. Both are
    pre-filled with a built-in pair, so you can press Enter. Your own pair comes from https://my.telegram.org/apps.
 2. It asks for your phone number with the country code, the code Telegram sends you, and your 2FA password if
-   you have one.
+   you have one. The new session is saved to `config.json` right after a successful sign-in, so a cancel in a
+   later step keeps the login.
 3. It loads your 200 most recent chats (people, groups and channels; bots and Saved Messages are left out) and
    lets you tick the ones to watch. Chats you watch already are ticked.
 4. For each chat it asks:
@@ -64,6 +66,10 @@ The chats you tick replace the saved list, so a chat you untick is dropped. The 
 recent chats. A watched chat that is no longer among them is not shown, so a rerun of `configure` removes it.
 `contacts` takes no flags either; its only edit is removing one chat, so use it to drop one chat without a full
 rerun.
+
+`login` takes no flags and needs a terminal. It runs only the sign-in steps (1 and 2) and saves the new session.
+The watched chats, their actions, modes and every other key stay as they are. When the saved session still works,
+it says so and changes nothing. Run it after "Session expired".
 
 ### Live
 
@@ -122,6 +128,7 @@ All of these are `tools telegram history <command>`.
 
 | Command | What it does |
 |---------|--------------|
+| `chats` | List every chat of the account from Telegram, with its id and stored count |
 | `download [contact]` | Copy messages from Telegram into the database |
 | `embed [contact]` | Make semantic embeddings for stored messages |
 | `search <contact> <query>` | Keyword, semantic or hybrid search |
@@ -129,13 +136,62 @@ All of these are `tools telegram history <command>`.
 | `stats [contact]` | Message counts and date ranges |
 | `query` | Filter by date, sender and text; fetches missing ranges |
 | `attachments list` | List the attachments of a chat |
-| `attachments fetch` | Download one attachment |
+| `attachments fetch` | Download one attachment, or every attachment of a chat with `--all` |
 
 **`download [contact]`** with `--since <date>`, `--until <date>` (YYYY-MM-DD), `--limit <n>`, `--all` (every
-watched chat). With no contact and no `--all`, it asks which chat. The first run of a chat fetches only the newest
-100 messages (or `--limit`). Later runs fetch only the messages after the last one stored. To backfill older
-messages, give `--since`: the tool then fetches only the date ranges the database does not hold yet. At the end it
-asks whether to make embeddings now, so run it in a terminal.
+watched chat), `--full`, `--takeout`, `--embed` / `--no-embed`. With no contact and no `--all`, it asks which chat in a terminal; without
+a terminal it prints the usage and exits 1. The first run of a chat fetches only the newest 100 messages (or
+`--limit`). Later runs fetch only the messages after the last one stored. To backfill older messages, give
+`--since`: the tool then fetches only the date ranges the database does not hold yet.
+
+`--chat <query>` (repeatable) adds any chat of the account, also one you do not watch: its id, `@username` or
+title (any case). A query that matches several chats prints them with their ids and exits 1; give the id then.
+`--dialogs <kinds>` adds every chat of these kinds: `all`, or a comma list of `private`, `bot`, `saved` (Saved
+Messages), `group` and `channel`. Both read the full dialog list (no 200 cap) and work without watched chats.
+Each dialog list read stores every chat with its access hash in the `peers` table. An exact numeric id with such a
+row skips the dialog list: one message-count call checks the stored peer instead (about 2 s against about 4 s for a
+whole `--chat` run, measured on one bot chat). A title, a username or `--dialogs` still read the dialog list. When
+Telegram refuses the stored peer (`PEER_ID_INVALID`, `CHANNEL_INVALID`, `CHAT_ID_INVALID` and the like, for
+example after a login with another account), the run prints one info line and reads the dialog list once.
+Every download records the chat's title, type and username in the `chats` table, and the sender of each message it
+reads in the `peers` table (name, username and access hash). After a group or channel download, it asks Telegram
+again for one message of each sender that the `peers` table does not know yet (100 per call; an older message of the
+sender when Telegram no longer returns the newest one) and prints `<chat>: <n> sender names learned`. A sender
+whose messages Telegram no longer returns stays unknown.
+
+```bash
+tools telegram history download \
+    --chat @example_bot \
+    --since 2026-11-01 \
+    --no-embed
+```
+
+While it runs, it prints one stderr line per stored batch of 100, `<chat>: <n> stored, back to <local date>`, and
+one line per chat at the end, `<chat>: done, <new> new, <total> in range, <first>..<last> (local time), <s> s`.
+The start and the done line also go to the day log (`~/.genesis-tools/logs/<date>.log`). Telegram's own flood-wait
+lines ("Sleeping for 28s on flood wait") show between them. A flood wait that GramJS does not sleep through itself
+prints one line, `Flood wait: Telegram asks for <n> s; waiting <m> s before retry <k> of 5`; the wait doubles on each
+retry, and each retry goes on below the messages the run already stored.
+
+`--full` downloads the whole history of each chat. It means a `--since` at the start of time, so it cannot go with
+`--since`. A range download records the range it holds after each stored batch, so a run that stops (Ctrl-C, a
+network error, a killed process) resumes on the next run and fetches only the part it does not hold yet. A second
+`--full` run of a finished chat reports 0 new.
+
+`--takeout` (opt-in) fetches the history through a Telegram takeout session, which Telegram meant for data exports.
+Telegram shows the account a data-export request, and it allows a takeout only from a login that is old enough:
+when it refuses, the command prints how many hours to wait and exits 1. The takeout ends with the run. A takeout run
+stores no service messages (joins, pins, calls).
+
+```bash
+tools telegram history download \
+    --chat @example_bot \
+    --full \
+    --no-embed
+```
+
+At the end, `--embed` makes the embeddings and `--no-embed` skips them. With neither flag it asks in a terminal;
+without a terminal it skips them and prints the `history embed` command to run.
 
 A `--until` date in YYYY-MM-DD form means 00:00 UTC at the start of that day, and the range ends there. This is
 true for `download`, `search`, `export`, `query` and `attachments list`. To include a whole day, give the next
@@ -147,15 +203,43 @@ tools telegram history download alice \
     --until 2025-07-01
 ```
 
+**`chats`** with `--dialogs <kinds>` (default `all`) and `--json`. It lists every chat from Telegram: kind, id,
+title, `@username` and how many of its messages the database holds, and records them in the `chats` table.
+`--json` prints an array of `{ chatId, kind, chatType, title, username, stored }` on stdout.
+
 **`embed [contact]`** with `--all`. It embeds every stored message that has no embedding yet. Messages shorter
-than 3 characters and messages in an unsupported language are skipped.
+than 3 characters and messages in an unsupported language are skipped. With no contact and no `--all` it asks in
+a terminal; without a terminal it prints the usage and exits 1.
 
 **`search <contact> <query>`** with `--since <date>`, `--until <date>` (YYYY-MM-DD), `--semantic` (vector
 search), `--hybrid` (keyword and vector results merged), `--limit <n>` (default 20). Plain keyword search uses the
 SQLite full-text index. If the query cannot be embedded, it falls back to keyword search.
 
-**`export <contact>`** with `--format <fmt>` (required: `json`, `csv` or `txt`), `--since <date>`,
-`--until <date>`, `-o, --output <path>` (default: stdout). It reads the database only.
+**`export [chat]`** with `--format <fmt>` (required: `json`, `csv`, `txt` or `md`), `--all`, `--since <date>`,
+`--until <date>`, `-o, --output <path>` (default: stdout). It reads the database only. The chat is a watched contact
+(name, `@username` or id) or any chat in the `chats` table (its id, `@username` or title, any case); `history chats`
+fills that table. A query that matches several chats prints them with their ids and exits 1.
+
+`--all` writes one file per chat that has messages in the range into the folder `-o <dir>` (it creates the folder),
+named `<chatId>-<slug of title>.<ext>`, and an `index.json`:
+`{ version: 1, exportedAt, format, since, until, chats: [{ chatId, title, chatType, username, messages, first, last, file }] }`.
+A chat that the `chats` table does not know yet gets its id as title and file name, and `chatType: null`.
+
+The `md` format writes `# <title>`, one `## YYYY-MM-DD` heading per day in local time, then one line per message:
+`- HH:MM **You**: <text>` or `- HH:MM **<title>**: <text>`. Media shows as `_[<media>]_`, and a deleted message
+ends with `~~deleted~~`. In a group or a channel, an incoming message names its sender instead of the title:
+`- HH:MM **<sender name>**: <text>`, or `**user <sender id>**` when the `peers` table has no name for the sender (a
+`download` of the chat fills it). The name is the one the sender has today, not the one at the time of the message.
+The `json`, `csv` and `txt` formats do not change.
+
+`--since` and `--until` also take an ISO date-time with an offset, for an exact local time:
+
+```bash
+tools telegram history export --all \
+    --format md \
+    --since 2026-11-01T08:00:00+01:00 \
+    -o ~/telegram-export
+```
 
 ```bash
 tools telegram history export alice \
@@ -173,24 +257,51 @@ contact it prints one table row per chat and a summary.
 - `--text` matches a substring, and deleted messages are left out.
 - `--limit` keeps the newest n results.
 - When you give a date and no `--local-only`, `query` first fetches the parts of that range the database does not
-  hold. Without a date it reads the database only, but it still connects to Telegram unless you pass
-  `--local-only`.
+  hold, with the same batch and done lines on stderr as `download`. Without a date it reads the database only,
+  but it still connects to Telegram unless you pass `--local-only`.
 
-**`attachments list`** with `--from <contact>` (required), `--since <date>`, `--until <date>`,
+**`attachments list`** with `--from <chat>` (required: a watched contact, or any chat found the same way as
+`attachments fetch`; a chat that is not watched needs a connection to read the dialog list or check its stored peer), `--since <date>`, `--until <date>`,
 `--message-id <id>`. It lists what the database knows: kind, file name, index and whether the file is downloaded
 (`dl`) or not (`--`). Attachments are indexed by `download`, by `query` with a date, and by the sync when
 `watch` starts. `listen` and the live messages in `watch` do not index them. Run `history download <contact>`
 before you fetch an attachment that came in during `listen`, or `fetch` fails with "Attachment not found".
 
-**`attachments fetch`** with `--from <contact>` (required), `--message-id <id>` (required),
-`--attachment-index <n>` (default 0), `--output <path>`. It prints the path, the size and the SHA-256. A file
-already downloaded is not fetched again.
+**`attachments fetch`** with `--from <chat>` (required) and either `--message-id <id>` (one attachment) or `--all`
+(every attachment of the chat). The chat is a watched contact or any chat of the account: its id, `@username` or
+title, from the full dialog list (an id with a stored peer skips the list, as in `download --chat`). A query that
+matches several chats prints them with their ids and exits 1. A file already downloaded is not fetched again.
+
+With `--message-id`: `--attachment-index <n>` (default 0) and `--output <path>`. It prints the path, the size and
+the SHA-256.
+
+With `--all`, it walks the attachments that the database has indexed for the chat (`history download` indexes them)
+and downloads them one by one:
+
+- `--kinds <list>` keeps only these kinds, a comma list of `photo`, `video`, `video_note` (a round video),
+  `animation` (a GIF), `voice`, `audio`, `sticker` and `document`.
+- `--max-size <MB>` skips larger files. A file whose size the index does not know (usually a photo) is fetched.
+- `--since <date>` and `--until <date>` (YYYY-MM-DD or an ISO date-time) limit the message dates.
+- `--output-dir <dir>` sets the folder (default: `chats/<chat id>/attachments/`).
+
+The messages of the files are looked up in batches of 100, one Telegram call per batch, and 3 files download at a
+time. A flood wait that GramJS does
+not sleep through itself is waited out and retried up to 3 times per step, with the same `Flood wait:` line as
+`download`. A failed file prints one warning line and the run goes on. The run ends with one line on stdout,
+`<chat>: <n> fetched, <n> skipped, <n> failed, <size>`, and exits 1 when a file failed.
 
 ```bash
 tools telegram history attachments fetch \
     --from alice \
     --message-id 4242 \
     --attachment-index 0
+
+tools telegram history attachments fetch \
+    --from @example_bot \
+    --all \
+    --kinds photo,video \
+    --max-size 5 \
+    --output-dir ~/telegram-media
 ```
 
 ## How it works
@@ -203,7 +314,8 @@ data lives under `~/.genesis-tools/telegram/`. With `GENESIS_TOOLS_HOME` set, it
 ~/.genesis-tools/telegram/
   config.json                    API ID and hash, session string, watched chats (mode 600)
   history.db                     SQLite: messages, full-text index, embeddings, edits,
-                                 attachments, synced date ranges, suggestion corrections
+                                 attachments, synced date ranges, suggestion corrections,
+                                 names and access hashes of senders and chats (peers)
   ai-sessions/                   saved AI chats for auto-replies and /ask
   chats/<chat id>/attachments/   files from `history attachments fetch`
 ```
@@ -271,35 +383,39 @@ then under `$GENESIS_TOOLS_HOME/.genesis-tools/telegram/`.
 
 ## For agents
 
-- There is no `--json` flag. For machine-readable output use `history export <contact> --format json`: a JSON
+- `history chats --json` prints the chat list as JSON. For messages use `history export <contact> --format json`: a JSON
   array of `messages` rows (`id`, `chat_id`, `sender_id`, `text`, `media_desc`, `is_outgoing`, `date_unix`,
   `date_iso`, `edited_date_unix`, `is_deleted`, `deleted_at_iso`, `reply_to_msg_id`), on stdout or in `-o`.
   Export keeps messages marked deleted (`is_deleted` is 1); `query` leaves them out. A range with no messages
   prints the warning "No messages found in the specified range." on stdout instead of `[]`, and exits 0.
 - `history query` prints one line per message, `<local date> → <text>` for sent and `<local date> ← <text>` for
   received, then `<n> message(s) found`. Use `--local-only` to keep it offline.
-- `configure`, `contacts` and `watch` need a terminal. `watch` without one prints "this view needs an interactive
-  terminal" and exits 1. `download` and `embed` ask for a chat when you give none, and `download` always ends with
-  a yes/no question.
+- `configure`, `login`, `contacts` and `watch` need a terminal. `watch` and `login` without one say so and exit 1.
+- Without a terminal no `history` command asks anything: `download` and `embed` with no chat print the usage and
+  exit 1, and `download` with neither `--embed` nor `--no-embed` skips the embeddings and prints the command.
+  Pass `--no-embed` (or `--embed`) to make a run fully unattended.
+- Progress goes to stderr: one line per stored batch and one done line per chat (see `download`). stdout carries
+  only the result (`query` lines, `export` output).
 - Exit codes for `listen` and `watch`: they exit 1 when the tool is not configured, when no contacts are
   configured, or when the session expired.
 - Exit codes for the `history` commands:
-  - They print the error and exit 0 for an unknown contact, an invalid `--format` value, no config, or a missing
-    or expired session.
-  - `query` also exits 0 for a date it cannot read (`Invalid --since date`). `attachments list` ignores such a
-    date.
-  - A Telegram error during the `download` sync prints "Sync error" and the run still exits 0.
+  - They print the error and exit 1 for no config, a missing session ("Not configured"), an expired session
+    ("Session expired. Run: tools telegram login"), an unknown contact, an invalid `--format` value, no watched
+    contacts, and a date `query` cannot read. The client disconnects before the exit, so the process ends at once.
+  - A Telegram error during the `download` sync logs "<chat>: sync error: <message>", goes on with the next chat,
+    and the run exits 1.
   - They exit 1 with `ERROR: <message>` on stderr for a date that `download`, `search` or `export` cannot read,
     an attachment that is not indexed, or a Telegram error during `query` or `attachments fetch`.
-  - A missing required option (`--format`, `--from`, `--message-id`) is a usage error and exits 1.
-  - Check the output, not only the exit code.
+  - A missing required option (`--format`, `--from`) is a usage error and exits 1, and so is `attachments fetch`
+    with neither `--message-id` nor `--all`.
+  - `attachments list` ignores a date it cannot read. A range with no messages is not an error (exit 0).
 - There is no MCP server, node-repl toolset or plugin skill for this tool.
 
 ## Troubleshooting
 
 - **"Not configured. Run: tools telegram configure"**: there is no config or no session. Run `configure`.
 - **"Session expired"**: Telegram no longer accepts the saved session, for example after you ended it in the list
-  of active sessions. Run `configure` again to sign in.
+  of active sessions. Run `login` to sign in again; it keeps the watched chats.
 - **`Contact "x" not found`** from a `history` command: the name must match a chat from `configure` by display
   name, user ID or username (`@alice` works too). The message lists the names it knows.
 - **`watch alice` opens the chat picker**: `watch` found no match. It accepts `alice` but not `@alice`.
