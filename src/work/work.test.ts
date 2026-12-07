@@ -5,17 +5,19 @@ import { executeHandoffActions, getHandoff, type HandoffDeps, postHandoff } from
 import { byFor, freshEnv, type TestEnv } from "@app/handoff/test-utils";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import { workMethods } from "@genesiscz/utils/work/api";
 import { originFor } from "@genesiscz/utils/work/connectors/types";
 import { callWork, type WorkSession } from "@genesiscz/utils/work/handlers";
 import { parityOf } from "@genesiscz/utils/work/legacy/shadow";
 import { type Actor, asItemId, type Item } from "@genesiscz/utils/work/model/item";
 import type { SessionDelivery } from "@genesiscz/utils/work/ports";
-import { listItems, showItem } from "@genesiscz/utils/work/read";
+import { listItems, type ShowResult, showItem } from "@genesiscz/utils/work/read";
 import { reopen } from "@genesiscz/utils/work/reopen";
 import { projectRuleLoader, setWorkConfigValue } from "@genesiscz/utils/work/rules/load";
 import { type WorkContext, write } from "@genesiscz/utils/work/service";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { journalHead } from "@genesiscz/utils/work/store/rows";
+import type { Facets, OutlineResult } from "@genesiscz/utils/work/tree";
 import { legacyHandoffs } from "./adapters";
 import { ownerAtSurface } from "./adapters/actor";
 import { openLegacySource } from "./adapters/legacy-source";
@@ -233,7 +235,9 @@ describe("doors", () => {
         expect(Object.keys(group.entries).sort()).toEqual([
             "work_config",
             "work_context",
+            "work_facets",
             "work_list",
+            "work_outline",
             "work_projects",
             "work_reopen",
             "work_show",
@@ -261,6 +265,82 @@ describe("doors", () => {
             (p: Record<string, unknown>) => Promise<{ ok: boolean; verb: string }>
         >;
         expect(await work.list({ limit: 1 })).toMatchObject({ ok: true, verb: "list" });
+    });
+});
+
+describe("the tree through the doors (Tools Work Web P3)", () => {
+    function session(): WorkSession {
+        return {
+            ctx: ctx(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+        const reply = await callWork(method, params, session());
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    test("add, move, edit, outline, list, show and facets read and write one tree", async () => {
+        const made = async (title: string, more: Record<string, unknown> = {}) =>
+            (await call<{ items: Item[] }>("add", { title, type: "task", ...more })).items[0].id as string;
+        const epic = await made("epic", { type: "epic" });
+        const a = await made("a", { parent: epic, due: "2026-12-24", estimate: 2 });
+        const b = await made("b", { parent: a });
+        const c = await made("c", { parent: epic });
+        const refs = async () => (await call<OutlineResult>("outline", { root: epic })).nodes.map((node) => node.ref);
+
+        const first = await call<OutlineResult>("outline", { root: epic });
+        expect(first.nodes.map((node) => [node.ref, node.depth])).toEqual([
+            [epic, 0],
+            [a, 1],
+            [b, 2],
+            [c, 1],
+        ]);
+        expect(first.nodes[1]).toMatchObject({ due: "2026-12-24", estimate: 2, rollup: { total: 1, open: 1 } });
+        expect(workMethods.outline.result.parse(first)).toEqual(first);
+
+        await call("move", { ref: c, before: a });
+        expect(await refs()).toEqual([epic, c, a, b]);
+        const cycle = await callWork("move", { ref: epic, parent: b }, session());
+        expect(cycle.ok).toBe(false);
+        expect(cycle.diagnostics[0].code).toBe("PARENT_CYCLE");
+
+        await call("move", { ref: b, parent: null });
+        await call("edit", { ref: a, parent: null, due: null });
+        const shown = await call<ShowResult>("show", { ref: a });
+        expect(shown.ancestors).toEqual([]);
+        expect(shown.item.fields).toEqual({ estimate: 2 });
+        await call("edit", { ref: b, parent: a });
+        expect((await call<ShowResult>("show", { ref: b })).ancestors.map((row) => row.ref)).toEqual([a]);
+        expect((await call<ShowResult>("show", { ref: a })).children.map((row) => row.ref)).toEqual([b]);
+
+        const rows = async (params: Record<string, unknown>) =>
+            (await call<{ ref: string }[]>("list", params)).map((row) => row.ref);
+        expect(await rows({ under: epic, deep: true })).toEqual([c]);
+        expect(await rows({ under: a, deep: true })).toEqual([b]);
+        expect(await rows({ top: true, project: "TestProj" })).toEqual([epic, a]);
+        expect(await rows({ q: "epic" })).toEqual([epic]);
+        expect(
+            await call<unknown[]>("list", { under: epic, fields: ["ref", "parent", "children", "due", "tags"] })
+        ).toEqual([{ ref: c, parent: epic, children: 0, tags: [] }]);
+
+        const counted = await call<Facets>("facets", { project: "TestProj" });
+        expect(counted).toMatchObject({ types: { epic: 1, task: 3 }, states: { open: 4 } });
+        expect(workMethods.facets.result.parse(counted)).toEqual(counted);
+
+        const bad = await callWork("add", { title: "x", type: "task", due: "24.12." }, session());
+        expect(bad.ok).toBe(false);
+        expect(bad.diagnostics[0]).toMatchObject({ code: "INVALID_DATE", field: "due" });
     });
 });
 
