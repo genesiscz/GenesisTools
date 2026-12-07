@@ -18,6 +18,7 @@ import {
     resolveTarget,
     rmCallerFromRuntime,
 } from "@genesiscz/utils/rm";
+import { type JoinTracksInput, joinTracks } from "@genesiscz/utils/video/join-tracks";
 import { z } from "zod";
 import {
     fetchPlaylist,
@@ -25,6 +26,8 @@ import {
     PlaylistHttpError,
     type ResolvedMedia,
     resolveMedia,
+    resolveSplitTracks,
+    type SplitTracks,
     type StreamSource,
     safeUrl,
 } from "./source";
@@ -34,6 +37,10 @@ const SEGMENT_ATTEMPTS = 4;
 /** Consecutive 404/410 answers for the playlist that mean the stream is over. */
 const GONE_POLLS = 3;
 const SEGMENT_FILE = /^seg-(\d+)\.[a-z0-9]+$/i;
+const TRACK_KINDS = ["video", "audio"] as const;
+type TrackKind = (typeof TRACK_KINDS)[number];
+/** When two tracks report at once, the busiest phase wins. */
+const PHASE_ORDER: StreamProgress["phase"][] = ["retrying", "downloading", "probing", "waiting", "stitching"];
 /** How long ffmpeg may take to finish a remux after its whole input arrived. */
 const REMUX_EXIT_TIMEOUT_MS = 10 * 60_000;
 
@@ -473,6 +480,8 @@ export interface StreamDownloadOptions {
     keepParts?: boolean;
     /** Where a complete download's parts folder goes; returns the trash batch. Tests pass a spy. */
     discardParts?: (partsDir: string) => string | null;
+    /** Joins the two tracks of a stream whose audio is a separate playlist. Tests pass a spy. */
+    joinTracks?: (input: JoinTracksInput) => Promise<unknown>;
     backfill: boolean;
     stitchOnly: boolean;
     signal: AbortSignal;
@@ -529,6 +538,12 @@ export async function downloadStream(options: StreamDownloadOptions): Promise<St
             ...extra,
         });
 
+    const tracksOnDisk = (await readState(partsDirFor(trackOutput(partsDir, "video")))) !== null;
+
+    if (options.stitchOnly && tracksOnDisk && source) {
+        return downloadSplitStream({ options, source, quality: saved?.quality ?? "best", partsDir, split: {} });
+    }
+
     if (options.stitchOnly) {
         report("stitching");
         const stitched = await stitch({ partsDir, output, signal });
@@ -548,6 +563,12 @@ export async function downloadStream(options: StreamDownloadOptions): Promise<St
     }
 
     const quality = options.quality ?? saved?.quality ?? "best";
+    const split = await detectSplitTracks({ source, quality, partsDir, signal });
+
+    if (split) {
+        return downloadSplitStream({ options, source, quality, partsDir, split });
+    }
+
     let resolved: ResolvedMedia | null = null;
 
     try {
@@ -821,12 +842,149 @@ export async function downloadStream(options: StreamDownloadOptions): Promise<St
     return result;
 }
 
+function trackOutput(partsDir: string, kind: TrackKind): string {
+    return join(partsDir, `${kind}.ts`);
+}
+
+/**
+ * The two tracks when the stream keeps its audio in a separate playlist. A rerun whose master playlist is gone still
+ * resumes tracks already on disk from their own state (`{}`). Null for a one-track stream, and also when the master
+ * cannot be read and no track is on disk, so `resolveMedia` reports that failure as before.
+ */
+async function detectSplitTracks({
+    source,
+    quality,
+    partsDir,
+    signal,
+}: {
+    source: StreamSource;
+    quality: string;
+    partsDir: string;
+    signal: AbortSignal;
+}): Promise<Partial<SplitTracks> | null> {
+    const resumable = (await readState(partsDirFor(trackOutput(partsDir, "video")))) !== null;
+
+    try {
+        return (await resolveSplitTracks({ source, quality, signal })) ?? (resumable ? {} : null);
+    } catch (error) {
+        logger.debug({ error, resumable }, "Could not read the playlist to look for a separate audio track");
+        return resumable ? {} : null;
+    }
+}
+
+function mergeProgress(latest: Map<TrackKind, StreamProgress>): StreamProgress {
+    const all = [...latest.values()];
+    const sum = (pick: (progress: StreamProgress) => number) => all.reduce((total, p) => total + pick(p), 0);
+    return {
+        phase: PHASE_ORDER.find((phase) => all.some((progress) => progress.phase === phase)) ?? "probing",
+        downloaded: sum((p) => p.downloaded),
+        queued: sum((p) => p.queued),
+        gone: sum((p) => p.gone),
+        bytes: sum((p) => p.bytes),
+        newestSequence: latest.get("video")?.newestSequence ?? null,
+    };
+}
+
+/** One result for both tracks: the video's numbering, and every missing or failed number of either track. */
+function mergeTrackResults({
+    output,
+    partsDir,
+    video,
+    audio,
+}: {
+    output: string;
+    partsDir: string;
+    video: StreamDownloadResult;
+    audio: StreamDownloadResult;
+}): StreamDownloadResult {
+    const union = (a: number[], b: number[]) => [...new Set([...a, ...b])].sort((x, y) => x - y);
+    return {
+        output: video.output && audio.output ? output : null,
+        partsDir,
+        segments: video.segments,
+        firstSequence: video.firstSequence,
+        lastSequence: video.lastSequence,
+        gaps: union(video.gaps, audio.gaps),
+        gone: union(video.gone, audio.gone),
+        failed: union(video.failed, audio.failed),
+        downloadedThisRun: video.downloadedThisRun + audio.downloadedThisRun,
+        bytesThisRun: video.bytesThisRun + audio.bytesThisRun,
+        ended: video.ended && audio.ended,
+        aborted: video.aborted || audio.aborted,
+    };
+}
+
+/**
+ * Downloads the video and the audio playlist at the same time, each as a stream of its own inside this download's
+ * parts folder (with its own state, so each resumes alone), then joins them into the output without re-encoding.
+ */
+async function downloadSplitStream({
+    options,
+    source,
+    quality,
+    partsDir,
+    split,
+}: {
+    options: StreamDownloadOptions;
+    source: StreamSource;
+    quality: string;
+    partsDir: string;
+    split: Partial<SplitTracks>;
+}): Promise<StreamDownloadResult> {
+    await writeState(partsDir, {
+        version: 1,
+        source,
+        mediaUrl: source.playlistUrl,
+        template: null,
+        gone: [],
+        ended: false,
+        quality,
+        updatedAt: "",
+    });
+    const latest = new Map<TrackKind, StreamProgress>();
+    const [video, audio] = await Promise.all(
+        TRACK_KINDS.map((kind) =>
+            downloadStream({
+                ...options,
+                output: trackOutput(partsDir, kind),
+                source: split[kind],
+                quality,
+                keepParts: true,
+                onProgress: (progress) => {
+                    latest.set(kind, progress);
+                    options.onProgress?.(mergeProgress(latest));
+                },
+            })
+        )
+    );
+    const result = mergeTrackResults({ output: options.output, partsDir, video, audio });
+
+    if (!result.output || result.aborted || result.failed.length > 0) {
+        return { ...result, output: null };
+    }
+
+    options.onProgress?.({ ...mergeProgress(latest), phase: "stitching" });
+    await (options.joinTracks ?? joinTracks)({
+        video: trackOutput(partsDir, "video"),
+        audio: trackOutput(partsDir, "audio"),
+        output: options.output,
+        signal: options.signal,
+    });
+    const complete = result.ended && result.gaps.length === 0 && result.gone.length === 0;
+
+    if (complete && !options.keepParts) {
+        result.partsTrashBatch = (options.discardParts ?? discardParts)(partsDir);
+    }
+
+    return result;
+}
+
 /**
  * Moves a finished download's parts folder to the `tools rm` trash, where `tools rm restore <batch>` brings it back
  * during the grace time. The folder is this tool's own work data, so it needs no approval. A failed move keeps the
  * folder and only logs it.
  */
-function discardParts(partsDir: string): string | null {
+export function discardParts(partsDir: string): string | null {
     try {
         const config = loadRmConfig();
         const caller = rmCallerFromRuntime();
