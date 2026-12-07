@@ -37,6 +37,7 @@ import type { CaptureBlockersStatus, StreamReason } from "@genesiscz/utils/scree
 import { AUDIO_SOURCES, type AudioState, type RecorderSettings } from "@genesiscz/utils/screen-recorder/control";
 import { PolicyDisplays } from "@genesiscz/utils/screen-recorder/display-choice";
 import type { FrameOutput, KeptFrame } from "@genesiscz/utils/screen-recorder/frame-output";
+import { joinWarnings } from "@genesiscz/utils/screen-recorder/live";
 import type { FrameRecording, NeverCaptureSetup } from "@genesiscz/utils/screen-recorder/recording";
 import type { PieceTarget } from "@genesiscz/utils/screen-recorder/targets";
 import type { CaptureBlocker, CaptureResult } from "@genesiscz/utils/screen-recorder/types";
@@ -349,7 +350,7 @@ export class MeetingRun {
 
         if (start.note) {
             this.note(start.note);
-            this.state.warning = this.notes.join("; ");
+            this.state.warning = joinWarnings(this.notes);
         }
 
         this.saveState();
@@ -367,7 +368,7 @@ export class MeetingRun {
             this.note(
                 `Never-capture windows: ${appsOnDisplays(status.apps)}. The frames stay on the capture stream there, so the screen is slower while it records: ${this.streamText(why)}`
             );
-            this.state.warning = this.notes.join("; ");
+            this.state.warning = joinWarnings(this.notes);
         }
 
         this.saveState();
@@ -398,7 +399,7 @@ export class MeetingRun {
         }
 
         if (failures.length > 0) {
-            this.state.warning = this.notes.join("; ");
+            this.state.warning = joinWarnings(this.notes);
             this.saveState();
         }
     }
@@ -735,7 +736,7 @@ export class MeetingRun {
             );
         }
 
-        state.warning = this.notes.length > 0 ? this.notes.join("; ") : undefined;
+        state.warning = joinWarnings(this.notes);
         this.recordingRecord.closeSpan(state.stopReason);
         this.saveState();
         if (

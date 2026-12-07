@@ -693,6 +693,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             frames: entry.frames,
             ...(entry.lastFrameAt ? { lastFrameAt: entry.lastFrameAt } : {}),
             ...(entry.warning ? { warning: entry.warning } : {}),
+            ...(entry.warnings?.length ? { warnings: entry.warnings } : {}),
             ...(entry.folder ? { folder: entry.folder } : {}),
             ...(this.blockers ? { captureBlockers: this.blockers } : {}),
         };
@@ -1265,7 +1266,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
 
         this.soundNotes.push(warning);
         log.warn({ id: this.config.live.id, warning }, "recording sound warning");
-        this.update({ warning });
+        this.update({ warnings: [...this.soundNotes] });
         this.config.hooks.onAudioWarning?.(warning);
     }
 
