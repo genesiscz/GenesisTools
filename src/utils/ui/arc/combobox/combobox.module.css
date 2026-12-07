@@ -1,0 +1,29 @@
+/* Installed from the Arc registry (https://uiarc.dev, MIT, see LICENSE in src/utils/ui/arc) by scripts/ui/arc-add.ts. A reinstall overwrites local edits. */
+.field { position: relative; display: grid; gap: var(--arc-space-2); min-width: 0; }
+.field label { font-size: var(--arc-text-sm); font-weight: 500; }
+.control { position: relative; z-index: 2; display: flex; min-height: var(--arc-control-height-md); align-items: center; gap: var(--arc-space-2); border: 1px solid var(--arc-border); border-radius: var(--arc-radius-control); padding: 0 var(--arc-space-3); background: var(--arc-surface); color: var(--arc-foreground); transition: border-color var(--arc-duration-fast) var(--arc-ease-standard), background-color var(--arc-duration-fast) var(--arc-ease-standard), box-shadow var(--arc-duration-fast) var(--arc-ease-standard); }
+@media (hover: hover) and (pointer: fine) { .control:hover:not(.disabled) { border-color: var(--arc-border-strong); background: var(--arc-surface-muted); } }
+.control:focus-within { border-color: var(--arc-accent); box-shadow: 0 0 0 3px var(--arc-focus-ring); }
+.control.open { border-color: var(--arc-border-strong); background: var(--arc-surface-muted); }
+.control.disabled { opacity: .5; cursor: not-allowed; }
+.searchIcon { flex: 0 0 auto; color: var(--arc-text-muted); }
+.control input { width: 100%; min-width: 0; border: 0; outline: 0; padding: 0; background: transparent; color: var(--arc-foreground); font: inherit; font-size: var(--arc-text-field); }
+.control input:focus-visible { outline: none; }
+.control input::placeholder { color: var(--arc-text-muted); }
+.chevron { flex: 0 0 auto; color: var(--arc-text-muted); transition: transform var(--arc-duration-spring) var(--arc-ease-spring); }
+.open .chevron { transform: rotate(180deg); }
+.clear { display: grid; width: 22px; height: 22px; flex: 0 0 auto; place-items: center; border: 0; border-radius: var(--arc-radius-control); background: transparent; color: var(--arc-text-muted); cursor: pointer; transition: background-color var(--arc-duration-fast) var(--arc-ease-standard), color var(--arc-duration-fast) var(--arc-ease-standard); }
+@media (hover: hover) and (pointer: fine) { .clear:hover { background: var(--arc-surface-muted); color: var(--arc-foreground); } }
+.clear:focus-visible { --arc-focus-outline-offset: 1px; }
+.hint { color: var(--arc-text-muted); font-size: var(--arc-text-xs); }
+.popover { position: absolute; z-index: 80; top: calc(100% + 8px); right: 0; left: 0; overflow: hidden; transform-origin: top center; border: 1px solid var(--arc-border); border-radius: var(--arc-radius-panel); padding: 5px; background: var(--arc-surface-raised); color: var(--arc-foreground); box-shadow: var(--arc-shadow-floating); will-change: transform, opacity; }
+.autoHeight { overflow: hidden; }
+.listbox { max-height: min(300px, 40vh); overflow-y: auto; overscroll-behavior: contain; }
+/* Arrow keys move the highlight often, so it changes almost instantly. */
+.option { display: flex; min-height: 36px; align-items: center; justify-content: space-between; gap: var(--arc-space-3); border-radius: calc(var(--arc-radius-panel) - 5px); padding: 0 12px; color: var(--arc-foreground); font-size: var(--arc-text-sm); cursor: pointer; outline: none; user-select: none; transition: background-color 80ms var(--arc-ease-standard), color 80ms var(--arc-ease-standard); }
+.option > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.option[data-active="true"] { background: var(--arc-surface-muted); }
+.option[data-disabled="true"] { opacity: .42; cursor: not-allowed; }
+.check { flex: 0 0 auto; color: var(--arc-foreground); }
+.empty { padding: var(--arc-space-3); color: var(--arc-text-muted); font-size: var(--arc-text-sm); }
+@media (prefers-reduced-motion: reduce) { .control, .chevron, .clear, .option { transition: none; } }
