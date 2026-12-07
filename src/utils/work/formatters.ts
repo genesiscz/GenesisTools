@@ -227,6 +227,7 @@ function triageText(rows: TriageRow[], ctx: FormatContext): string[] {
                 row.spottedIn ? `${row.spottedIn.ref} (${row.spottedIn.state}) ${row.spottedIn.title}` : undefined,
             ],
             ["spotted by", row.spottedBy],
+            ["fixed by", row.group === "awaits-owner" ? row.worker : undefined],
         ];
 
         for (const [label, value] of details) {
@@ -435,6 +436,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         claim: writeFormatter,
         release: writeFormatter,
         finish: writeFormatter,
+        confirm: writeFormatter,
         drop: writeFormatter,
         comment: writeFormatter,
         log: writeFormatter,

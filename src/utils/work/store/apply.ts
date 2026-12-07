@@ -13,6 +13,7 @@ import type {
     UnpairedPayload,
 } from "../model/payloads";
 import { rankBetween } from "../model/rank";
+import { tagsForState } from "../model/vocab";
 import { selectItem, selectLastRank } from "./rows";
 
 function json(value: unknown): string {
@@ -54,7 +55,7 @@ function applyCreated(db: Database, change: NewChange): void {
             p.acceptance ?? null,
             p.severity ?? null,
             p.for ?? null,
-            json(p.tags),
+            json(tagsForState(p.tags, p.state)),
             json(p.fields),
             json(change.actor),
             change.ts,
@@ -94,7 +95,8 @@ function applyEdited(db: Database, change: NewChange): void {
     }
 
     if (set.tags !== undefined) {
-        db.run("UPDATE items SET tags = ? WHERE id = ?", [json(set.tags), change.item]);
+        // A tag that a state gives follows the state, also against a list that names it or leaves it out.
+        db.run("UPDATE items SET tags = ? WHERE id = ?", [json(tagsForState(set.tags, item.state)), change.item]);
     }
 
     if (set.fields !== undefined) {
@@ -106,13 +108,19 @@ function applyEdited(db: Database, change: NewChange): void {
 
 function applyMoved(db: Database, change: NewChange): void {
     const p = change.payload as MovedPayload;
-    db.run("UPDATE items SET state = ?, closed_ts = ? WHERE id = ?", [
+    const tags = selectItem(db, change.item)?.tags ?? [];
+    db.run("UPDATE items SET state = ?, closed_ts = ?, tags = ? WHERE id = ?", [
         p.to,
         CLOSED.has(p.to) ? change.ts : null,
+        json(tagsForState(tags, p.to)),
         change.item,
     ]);
 
-    if (p.to === "done" && change.actor.kind !== "legacy") {
+    // The session that did the work is the worker: a finish that waits for the owner names the agent, and the
+    // owner's confirm of it keeps that agent.
+    const finished = p.to === "fixed" || (p.to === "done" && p.from !== "fixed");
+
+    if (finished && change.actor.kind !== "legacy") {
         db.run("UPDATE items SET worker = ? WHERE id = ?", [json(stampOf(change.actor)), change.item]);
     }
 }

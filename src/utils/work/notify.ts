@@ -38,8 +38,15 @@ function rank(severity: Severity | undefined): number {
     return severity === undefined ? Number.POSITIVE_INFINITY : SEVERITIES.indexOf(severity);
 }
 
-/** The defaults of decision 3: two new kinds are one inbox line; every other new kind shows in the tree only. */
+/**
+ * The defaults of decision 3: two new kinds are one inbox line; every other new kind shows in the tree only. An item
+ * that waits for the owner's confirm is an inbox line too, because nothing else closes it.
+ */
 export function defaultNotify(q: NotifyQuestion): NotifyLevel {
+    if (q.action === "fixed") {
+        return "inbox";
+    }
+
     if (q.action === "reopen-undelivered" && rank(q.severity) <= rank("high")) {
         return "inbox";
     }
@@ -111,15 +118,17 @@ export function notifyActionOf(change: Change): NotifyAction | null {
                 return "accepted";
             }
 
-            return moved.to === "done"
-                ? "finished"
-                : moved.to === "dropped"
-                  ? "dropped"
-                  : moved.to === "reopened"
-                    ? "reopened"
-                    : moved.to === "active"
-                      ? "claimed"
-                      : null;
+            return moved.to === "fixed"
+                ? "fixed"
+                : moved.to === "done"
+                  ? "finished"
+                  : moved.to === "dropped"
+                    ? "dropped"
+                    : moved.to === "reopened"
+                      ? "reopened"
+                      : moved.to === "active"
+                        ? "claimed"
+                        : null;
         }
         case "delivered":
             return (change.payload as DeliveredPayload).receipt.outcome === "nobody-alive"
@@ -168,6 +177,7 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     spotted: "spotted",
     accepted: "accepted",
     claimed: "claimed",
+    fixed: "is fixed and waits for the owner's confirm",
     finished: "finished",
     reopened: "reopened",
     "reopen-undelivered": "reopened, and no session took the message",

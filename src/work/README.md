@@ -9,7 +9,7 @@ adapters of its ports.
 - `~/.genesis-tools/work/work.db` (SQLite, WAL). Rows are the truth; `applyChange` is the only writer of item rows
   and writes a journal entry (`changes`) in the same transaction.
 - An item has a type (`epic, handoff, feature, bug, incident, task, test, cleanup, check, idea, risk, limit, todo`)
-  and a state (`spotted, open, active, done, dropped, reopened`).
+  and a state (`spotted, open, active, fixed, done, dropped, reopened`).
 - References: `parent` (at most one, the plan tree), `member` (a handoff holds an item in a slot such as `t5`),
   `related`, `duplicate-of`, `recheck-of`, `follow-up-of`, `blocks`, `spotted-in`.
 - Ids: a new item is `w_` plus 8 characters. A task born in a handoff keeps `h_x:t5` for good. Every command takes
@@ -49,7 +49,7 @@ tools work show <ref> [--section body|log|refs|context]      tools work dump <re
 tools work triage [--project <p>]
 tools work accept <ref,…> [--type] [--severity]      tools work drop <ref,…> --why "<text>"
 tools work handoff "<title>" --from <ref,…> [--target <agent>]
-tools work finish <ref> --proof "<text>" [--commits <sha,…>]
+tools work finish <ref> --proof "<text>" [--commits <sha,…>]      tools work confirm <ref,…>
 tools work log <ref> --result <fixed|partly|failed|limit> [--note "<text>"] [--measured "<number, unit, target>"]
 tools work reopen <ref> --why "<text>" [--deliver never]
 tools work comment <ref> "<text>"
@@ -115,7 +115,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -130,7 +130,8 @@ Each write checks a role rule of the item's type. By default anyone may spot, co
 Finish, edit and drop of an epic or a note (idea, risk, limit) need a lead or the owner, and nobody may claim a note.
 Accept needs the poster, a lead or the owner, and an idea needs the owner. A handoff has its own rules.
 
-A refused write answers `ROLE_REFUSED`. When an override is allowed, repeat it with `--override "<why>"` (MCP and
+A refused write answers `ROLE_REFUSED`; a refused finish with no override waits for the owner instead (next
+section). When an override is allowed, repeat it with `--override "<why>"` (MCP and
 the node REPL: `override`). By default anyone may override a refused `finish` or `drop`, and nobody may override
 any other verb. A rule that names nobody is never overridden, and neither is an item held in a handoff slot.
 
@@ -145,6 +146,24 @@ Each change of an overridden write carries two stamp facts: `role-override` (the
 (the rule and the roles the session held). The actor of the change says who did it. `tools work show <ref> --section
 log` ends that log line with `[override: <why>; <rule>]`, and `--section context` prints the stamp.
 
+## Fixed, waits for the owner
+
+A finish that the role rule refuses, with no `--override`, moves the item to the state `fixed` and keeps the proof
+and the commits; the reply warns `AWAITS_OWNER`. A fixed item counts as open, carries the tag `awaits-owner` (the
+store adds and removes it with the state, and leaves out a typed copy), shows in `tools work triage` under
+`awaits-owner`, and is one inbox line by default (notify action `fixed`).
+
+- The owner closes it with `tools work confirm <ref,…>`: each fixed item becomes done, the journal keeps the
+  agent's proof, and the agent stays its worker.
+- The owner rejects it with `tools work reopen <ref> --why "<text>"`: it becomes reopened and the reason goes to the
+  agent. Drop and the owner's own finish also leave the state.
+- `tools work list --state fixed` and `tools work list --tag awaits-owner` list them.
+- The poster may close its own find at once while nobody accepted it (spotted), when the finish names a commit
+  (`--commits <sha>`). A project rule for finish turns this off.
+- An agent that spots an idea, a risk or a limit gets the warning `OWNER_CLOSES`: use bug, task or cleanup for work
+  an agent will do. An item in a handoff slot keeps the plain refusal, and `--override "<why>"` closes the item at
+  once, as before.
+
 ## One method table, four doors
 
 `workApi` (`src/utils/work/api.ts`) lists every method once. `toCliCommands` makes the commands above from it, the
@@ -157,7 +176,8 @@ MCP group `work` (enabled by default, `src/work/mcp/genesis-tools.ts`) serves `w
   (a native subagent shares its session; a delegated T3 child finds its parent thread's session). With none it
   warns `CONTEXT_MISSING`.
 - `triage` is the dangling check: spotted and not judged; spotted during a handoff that is finished; reopened with no
-  live worker; active with a worker that is not alive. Each row carries its context and its next actions.
+  live worker; active with a worker that is not alive; fixed and waiting for the owner's confirm. Each row carries its
+  context and its next actions.
 - `reopen` moves the item, sends the reason to the last finisher (else the last claimer) with the key
   `work-reopen:<item>:<seq>`, and records the receipt: `delivered`, `queued`, `nobody-alive` or `unknown`. An unknown
   outcome is never sent again.

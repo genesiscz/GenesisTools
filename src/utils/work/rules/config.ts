@@ -33,6 +33,7 @@ export const NOTIFY_ACTIONS = [
     "spotted",
     "accepted",
     "claimed",
+    "fixed",
     "finished",
     "reopened",
     "reopen-undelivered",

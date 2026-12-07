@@ -6,7 +6,7 @@ import { asItemId, mergeFields } from "../model/item";
 import type { CreatedPayload, ItemPatch } from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
 import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity } from "../model/vocab";
-import { isOpenState } from "../model/vocab";
+import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
 import type { DeliveryReceipt, LegacyAction } from "../ports";
 import { RULE_FIELDS, type RuleField, type WriteVerb } from "../rules/config";
 import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
@@ -60,6 +60,7 @@ export type WorkCommand =
     | { verb: "accept"; refs: string[]; type?: ItemType; severity?: Severity }
     | { verb: "drop"; refs: string[]; why: string }
     | { verb: "finish"; ref: string; proof: string; commits?: string[] }
+    | { verb: "confirm"; refs: string[] }
     | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string }
     | { verb: "comment"; ref: string; text: string }
     | { verb: "claim" | "release"; ref: string }
@@ -89,6 +90,8 @@ export interface WriteEnv {
     override?: string;
     /** The role rules the override passed in this write; `decide` sets it from the guard, `base` stamps it. */
     overrides?: ReadonlyMap<ItemId, readonly ContextStampFact[]>;
+    /** The finishes the role rule refused with no override asked for; `decide` sets it from the guard. */
+    waits?: ReadonlyMap<ItemId, OwnerWait>;
 }
 
 /** One role rule that an override passed: the item, the verb, the roles the rule needs and the roles the caller held. */
@@ -98,6 +101,13 @@ export interface OverrideUse {
     needs: Role[];
     held: Role[];
     why: string;
+}
+
+/** A finish that the role rule refused while no override was asked for: the item waits for the owner as `fixed`. */
+export interface OwnerWait {
+    item: ItemId;
+    needs: Role[];
+    held: Role[];
 }
 
 export type Decision =
@@ -122,9 +132,9 @@ const TRANSITIONS: Record<
     accept: { spotted: "open" },
     claim: { open: "active", reopened: "active" },
     release: { active: "open" },
-    finish: { open: "done", active: "done", reopened: "done", spotted: "done" },
-    drop: { spotted: "dropped", open: "dropped", active: "dropped", reopened: "dropped" },
-    reopen: { done: "reopened", dropped: "reopened" },
+    finish: { open: "done", active: "done", reopened: "done", spotted: "done", fixed: "done" },
+    drop: { spotted: "dropped", open: "dropped", active: "dropped", reopened: "dropped", fixed: "dropped" },
+    reopen: { done: "reopened", dropped: "reopened", fixed: "reopened" },
 };
 
 function fail(code: string, message: string, field?: string): Decision {
@@ -428,6 +438,16 @@ function decideSpot(cmd: Extract<WorkCommand, { verb: "spot" }>, view: StoreView
     diagnostics.push(...checked.warnings);
     next.push(...checked.next);
 
+    // An agent's finish of a type it may not close waits for the owner, so say it when the agent files one.
+    if (env.actor.kind === "agent" && !allows(rules.mayWrite(cmd.type, "finish").value, ["poster", "worker"])) {
+        diagnostics.push(
+            warningDiagnostic(
+                "OWNER_CLOSES",
+                `Only the owner (or a lead) closes items of type ${cmd.type}: when an agent finishes ${id}, it waits for the owner's confirm. Use bug, task or cleanup for work an agent will do.`
+            )
+        );
+    }
+
     return { ok: true, changes, legacy: [], items: [id], diagnostics, next };
 }
 
@@ -444,7 +464,7 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         state: "open",
         project: cmd.project ?? env.project,
         title,
-        tags: cmd.tags ?? [],
+        tags: tagsForState(cmd.tags ?? [], "open"),
         fields: cleanFields(cmd.fields ?? {}),
         ...(cmd.body !== undefined ? { body: cmd.body } : {}),
         ...(cmd.acceptance !== undefined ? { acceptance: cmd.acceptance } : {}),
@@ -617,8 +637,22 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
         set[key] = next;
     }
 
+    const notes: Diagnostic[] = [];
+
     if (cmd.tags !== undefined) {
-        const tags = [...new Set(cmd.tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0))];
+        const typed = [...new Set(cmd.tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0))];
+        // A tag that a state gives is the store's: it stays while the item is in that state and is never typed.
+        const tags = tagsForState(typed, item.state);
+        const stray = typed.filter((tag) => isDerivedTag(tag) && !tags.includes(tag));
+
+        if (stray.length > 0) {
+            notes.push(
+                infoDiagnostic(
+                    "TAG_DERIVED",
+                    `The store sets ${stray.join(", ")} from the state, and ${item.id} is ${item.state}; it was left out.`
+                )
+            );
+        }
 
         if (tags.length !== item.tags.length || tags.some((tag, i) => tag !== item.tags[i])) {
             set.tags = tags;
@@ -668,7 +702,7 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
     }
 
     const noop = changes.length === 0 && legacy.length === 0;
-    return { ok: true, changes, legacy, items: [item.id], diagnostics: [], next: [], ...(noop ? { noop } : {}) };
+    return { ok: true, changes, legacy, items: [item.id], diagnostics: notes, next: [], ...(noop ? { noop } : {}) };
 }
 
 /** The changes that put an item under a parent, or take it out (`null`). A cycle through a parent or a handoff is refused. */
@@ -1053,7 +1087,23 @@ function decideFinish(cmd: Extract<WorkCommand, { verb: "finish" }>, view: Store
         };
     }
 
-    const to = TRANSITIONS.finish[item.state];
+    const wait = env.waits?.get(item.id);
+
+    if (wait !== undefined && item.state === "fixed") {
+        return {
+            ok: true,
+            changes: [],
+            legacy: [],
+            items: [item.id],
+            diagnostics: [infoDiagnostic("NOOP", `${item.id} waits for the owner's confirm already.`)],
+            next: [],
+            noop: true,
+        };
+    }
+
+    const allowed = TRANSITIONS.finish[item.state];
+    // A finish that the role rule refused parks the item for the owner instead of closing it.
+    const to = allowed !== undefined && wait !== undefined ? "fixed" : allowed;
 
     if (to === undefined) {
         return {
@@ -1098,7 +1148,74 @@ function decideFinish(cmd: Extract<WorkCommand, { verb: "finish" }>, view: Store
         );
     }
 
+    if (wait !== undefined) {
+        const held = wait.held.length > 0 ? wait.held.join(", ") : "none of these";
+        return {
+            ok: true,
+            changes,
+            legacy,
+            items: [item.id],
+            diagnostics: [
+                warningDiagnostic(
+                    "AWAITS_OWNER",
+                    `${item.id} is fixed and waits for the owner's confirm: finish of type ${item.type} needs ${wait.needs.join(" or ")}; this session is ${held}. The proof and the commits are kept.`
+                ),
+            ],
+            next: [
+                {
+                    do: "ask the owner",
+                    ask: `${item.id} (${item.title}) is fixed. Confirm it, or reopen it with the reason?`,
+                },
+            ],
+        };
+    }
+
     return { ok: true, changes, legacy, items: [item.id], diagnostics: [], next: [] };
+}
+
+/** The owner closes items that wait for it: each fixed item becomes done, and the journal keeps the agent's proof. */
+function decideConfirm(cmd: Extract<WorkCommand, { verb: "confirm" }>, view: StoreView, env: WriteEnv): Decision {
+    const changes: NewChange[] = [];
+    const items: ItemId[] = [];
+    const diagnostics: Diagnostic[] = [];
+
+    for (const ref of cmd.refs) {
+        const resolved = view.resolve(ref);
+
+        if (resolved === null) {
+            return notFound(ref);
+        }
+
+        const item = resolved.item;
+
+        if (items.includes(item.id)) {
+            continue;
+        }
+
+        items.push(item.id);
+
+        if (item.state !== "fixed") {
+            diagnostics.push(
+                infoDiagnostic(
+                    "NOOP",
+                    `${item.id} is ${item.state}; confirm closes only an item that waits for the owner (fixed).`
+                )
+            );
+            continue;
+        }
+
+        changes.push(move(env, item, "done"));
+    }
+
+    return {
+        ok: true,
+        changes,
+        legacy: [],
+        items,
+        diagnostics,
+        next: [],
+        ...(changes.length === 0 ? { noop: true } : {}),
+    };
 }
 
 function decideLog(cmd: Extract<WorkCommand, { verb: "log" }>, view: StoreView, env: WriteEnv): Decision {
@@ -1259,7 +1376,10 @@ function decideReopen(cmd: Extract<WorkCommand, { verb: "reopen" }>, view: Store
         return {
             ok: false,
             diagnostics: [
-                errorDiagnostic("BAD_TRANSITION", `${item.id} is ${item.state}; only a done or dropped item reopens.`),
+                errorDiagnostic(
+                    "BAD_TRANSITION",
+                    `${item.id} is ${item.state}; only a done, dropped or fixed item reopens.`
+                ),
             ],
             next: [
                 { do: "comment on it instead", call: { method: "comment", params: { ref: item.id, text: cmd.why } } },
@@ -1328,6 +1448,23 @@ function decideDelivered(cmd: Extract<WorkCommand, { verb: "delivered" }>, view:
  * "Move to my handoff" (P5 decision 5): each item becomes one more task of an open handoff, through the old store's
  * `add_tasks` with the item named, so the fold adds the member reference. Nothing moves; a spotted item is accepted.
  */
+/**
+ * A closed item goes into no handoff, and neither does one that waits for the owner: the old log owns a member's
+ * finish and has no place for the wait.
+ */
+function intoHandoffRefusal(item: Item): Decision | null {
+    if (item.state === "fixed") {
+        return fail(
+            "BAD_TRANSITION",
+            `${item.id} waits for the owner's confirm; confirm or reopen it before it goes into a handoff.`
+        );
+    }
+
+    return isOpenState(item.state)
+        ? null
+        : fail("BAD_TRANSITION", `${item.id} is ${item.state}; reopen it before it goes into a handoff.`);
+}
+
 function decideAddMember(cmd: Extract<WorkCommand, { verb: "add-member" }>, view: StoreView, env: WriteEnv): Decision {
     const target = view.resolve(cmd.to);
 
@@ -1368,8 +1505,10 @@ function decideAddMember(cmd: Extract<WorkCommand, { verb: "add-member" }>, view
             return fail("NOT_WORK", `${item.id} is a handoff; a handoff holds work items.`);
         }
 
-        if (!isOpenState(item.state)) {
-            return fail("BAD_TRANSITION", `${item.id} is ${item.state}; reopen it before it goes into a handoff.`);
+        const closed = intoHandoffRefusal(item);
+
+        if (closed !== null) {
+            return closed;
         }
 
         if (members.has(item.id) || items.includes(item.id)) {
@@ -1435,9 +1574,10 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
         }
 
         const item = resolved.item;
+        const closed = intoHandoffRefusal(item);
 
-        if (!isOpenState(item.state)) {
-            return fail("BAD_TRANSITION", `${item.id} is ${item.state}; reopen it before it goes into a handoff.`);
+        if (closed !== null) {
+            return closed;
         }
 
         if (item.type === "handoff") {
@@ -1477,7 +1617,7 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
     return { ok: true, changes, legacy, items, diagnostics: [], next: [] };
 }
 
-type GuardResult = { refused: Decision } | { uses: OverrideUse[] };
+type GuardResult = { refused: Decision } | { uses: OverrideUse[]; waits: OwnerWait[] };
 
 type OverrideVerdict = { kind: "use" } | { kind: "offer" } | { kind: "refuse"; reason: string } | { kind: "none" };
 
@@ -1510,27 +1650,33 @@ function overrideVerdict(input: {
     return input.given ? { kind: "use" } : { kind: "offer" };
 }
 
-/** The role check of each write (P3), with the role rules an override passed. */
+/** The role check of each write (P3), with the role rules an override passed and the finishes that wait. */
 function guard(command: WorkCommand, view: StoreView, env: WriteEnv): GuardResult {
     const uses: OverrideUse[] = [];
-    const refused = guardRoles({ command, view, env, uses });
-    return refused !== null ? { refused } : { uses };
+    const waits: OwnerWait[] = [];
+    const refused = guardRoles({ command, view, env, uses, waits });
+    return refused !== null ? { refused } : { uses, waits };
 }
 
 /**
  * The rule of the item's type, against the roles the rows give the caller. A refused write that an override lets
- * through adds its rule to `uses`.
+ * through adds its rule to `uses`; a refused finish with no override asked for adds the item to `waits`.
  */
 function guardRoles(input: {
     command: WorkCommand;
     view: StoreView;
     env: WriteEnv;
     uses: OverrideUse[];
+    waits: OwnerWait[];
 }): Decision | null {
-    const { command, view, env, uses } = input;
+    const { command, view, env, uses, waits } = input;
     const ask = { lineage: env.lineage, ownerKind: env.actor.kind === "owner", sessionId: env.actor.sessionId };
     const why = env.override?.trim() ?? "";
-    const check = (ref: string, verb: WriteVerb, workerMay = false): Decision | null => {
+    const check = (
+        ref: string,
+        verb: WriteVerb,
+        leniency: { workerMay?: boolean; posterMay?: boolean; waitsForOwner?: boolean; asked?: WorkVerb } = {}
+    ): Decision | null => {
         const resolved = view.resolve(ref);
 
         if (resolved === null) {
@@ -1546,8 +1692,22 @@ function guardRoles(input: {
         }
 
         const roles = rolesOf(view, item, ask);
+        // The built-in rules let a worker defer and a poster close its own unjudged find; a project rule says no more.
+        const builtIn = resolvedRule.from === "default";
 
-        if (allows(rule, roles) || (workerMay && resolvedRule.from === "default" && roles.includes("worker"))) {
+        if (
+            allows(rule, roles) ||
+            (builtIn && leniency.workerMay === true && roles.includes("worker")) ||
+            (builtIn && leniency.posterMay === true && roles.includes("poster"))
+        ) {
+            return null;
+        }
+
+        const inHandoff = item.type === "handoff" || slotsOf(view, resolved).length > 0;
+
+        // With no override asked for, a refused finish parks the item for the owner instead of failing.
+        if (leniency.waitsForOwner === true && why === "" && rule.length > 0 && !inHandoff) {
+            waits.push({ item: item.id, needs: [...rule], held: roles });
             return null;
         }
 
@@ -1555,7 +1715,7 @@ function guardRoles(input: {
             given: why !== "",
             rule,
             allowed: allows(rulesFor(env, item.project).mayOverride(item.type, verb).value, roles),
-            inHandoff: item.type === "handoff" || slotsOf(view, resolved).length > 0,
+            inHandoff,
             verb,
             type: item.type,
         });
@@ -1566,7 +1726,9 @@ function guardRoles(input: {
         }
 
         const needs = rule.length === 0 ? "nobody" : rule.join(" or ");
-        const refusal = `${verb} of ${item.id} (type ${item.type}) needs ${needs}; this session is ${roles.length > 0 ? roles.join(", ") : "none of these"}.`;
+        // A verb that another verb's rule judges (confirm by finish) is named as the caller asked for it.
+        const said = leniency.asked ?? verb;
+        const refusal = `${said} of ${item.id} (type ${item.type}) needs ${needs}; this session is ${roles.length > 0 ? roles.join(", ") : "none of these"}.`;
         const hint =
             verdict.kind === "offer"
                 ? ` Repeat with --override "<why this session does it>" (MCP: override) to do it anyway; the journal keeps who did it and why.`
@@ -1578,9 +1740,9 @@ function guardRoles(input: {
             diagnostics: [errorDiagnostic("ROLE_REFUSED", `${refusal}${hint}`)],
             next: [
                 ...(verdict.kind === "offer"
-                    ? [{ do: `repeat the ${verb} with --override "<why this session does it>" (MCP: override)` }]
+                    ? [{ do: `repeat the ${said} with --override "<why this session does it>" (MCP: override)` }]
                     : []),
-                { do: "ask the owner", ask: `May this session ${verb} ${item.id} (${item.title})?` },
+                { do: "ask the owner", ask: `May this session ${said} ${item.id} (${item.title})?` },
             ],
         };
     };
@@ -1637,7 +1799,7 @@ function guardRoles(input: {
                 command.tags === undefined &&
                 command.during === undefined &&
                 Object.keys(command.fields ?? {}).every((key) => key === "why" || key === "userSees" || key === "cost");
-            return check(command.ref, "edit", onlyDeferral);
+            return check(command.ref, "edit", { workerMay: onlyDeferral });
         }
         case "link":
         case "unlink":
@@ -1670,8 +1832,15 @@ function guardRoles(input: {
         case "move":
             // A place in the order and a place under a parent are references, not edits of the item.
             return check(command.ref, "reference");
-        case "finish":
-            return check(command.ref, "finish");
+        case "finish": {
+            // The poster may close its own find for real while the owner never accepted it, when it names a commit.
+            const spotted = view.resolve(command.ref)?.item.state === "spotted";
+            const named = (command.commits ?? []).some((commit) => commit.trim() !== "");
+            return check(command.ref, "finish", { posterMay: spotted && named, waitsForOwner: true });
+        }
+        case "confirm":
+            // A confirm closes a finish, so the finish rule judges it.
+            return first(command.refs.map((ref) => check(ref, "finish", { asked: "confirm" })));
         case "log":
             return check(command.ref, "log");
         case "comment":
@@ -1692,7 +1861,11 @@ export function decide(command: WorkCommand, view: StoreView, env: WriteEnv): De
         return guarded.refused;
     }
 
-    const decision = decideVerb(command, view, { ...env, overrides: overrideFacts(guarded.uses) });
+    const decision = decideVerb(command, view, {
+        ...env,
+        overrides: overrideFacts(guarded.uses),
+        waits: new Map(guarded.waits.map((wait) => [wait.item, wait])),
+    });
 
     if (!decision.ok || decision.noop === true || env.override === undefined || env.override.trim() === "") {
         return decision;
@@ -1734,6 +1907,8 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideDrop(command, view, env);
         case "finish":
             return decideFinish(command, view, env);
+        case "confirm":
+            return decideConfirm(command, view, env);
         case "log":
             return decideLog(command, view, env);
         case "comment":
