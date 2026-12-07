@@ -62,12 +62,14 @@ function refusal(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-export function TimelineView({ project, search, onOpenItem }: TimelineViewProps) {
+export function TimelineView({ project, search, onSearchChange, onOpenItem }: TimelineViewProps) {
     const outline = useOutline(project, search);
     const edit = useWorkWrite("edit");
     const chart = useRef<TimelineChartHandle>(null);
     const drops = useRef(0);
-    const [zoom, setZoom] = useState<TimelineZoom>("week");
+    // The scale is part of the URL, so a reload and a shared link keep it.
+    const zoom: TimelineZoom = search.zoom ?? "week";
+    const setZoom = (next: TimelineZoom): void => onSearchChange({ zoom: next });
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
     const [pending, setPending] = useState<ReadonlyMap<string, PendingDates>>(() => new Map());
     const [failure, setFailure] = useState<string>();
