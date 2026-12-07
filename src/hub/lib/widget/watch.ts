@@ -4,7 +4,13 @@ import { dirname, join, resolve, sep } from "node:path";
 import { decisionFiles } from "@app/question/lib/decisions/read";
 import { logDir } from "@app/question/lib/log-store";
 import { sessionMessageQueueRoot } from "@genesiscz/utils/agent-sessions/message-queue";
-import { createWatcher, type WatcherSubscription, watchPath } from "@genesiscz/utils/fs/watcher";
+import {
+    createWatcher,
+    DEFAULT_IGNORE_PATTERNS,
+    SQLITE_LOCK_FILE_IGNORE_GLOBS,
+    type WatcherSubscription,
+    watchPath,
+} from "@genesiscz/utils/fs/watcher";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { nativeInboxState } from "@genesiscz/utils/macos/native-inbox";
@@ -474,13 +480,14 @@ export async function watchWidget({
                         inboxSubscriptions.push(
                             await watchInbox(sourceDirectory, requestRefresh, {
                                 debounceMs: 100,
+                                // This process opens qa.db and work.db: the watch must never open and close their
+                                // lock-bearing files, so it ignores them and reads a write from the -wal file.
+                                ignorePatterns: [...DEFAULT_IGNORE_PATTERNS, ...SQLITE_LOCK_FILE_IGNORE_GLOBS],
                                 filter: (event) =>
                                     event.path === paths.config ||
-                                    event.path === paths.database ||
                                     event.path === `${paths.database}-wal` ||
                                     event.path === paths.decisions ||
-                                    (paths.work !== null &&
-                                        (event.path === paths.work || event.path === `${paths.work}-wal`)) ||
+                                    (paths.work !== null && event.path === `${paths.work}-wal`) ||
                                     (dirname(event.path) === paths.answerLog && event.path.endsWith(".jsonl")),
                             })
                         );
