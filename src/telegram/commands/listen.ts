@@ -38,7 +38,10 @@ async function syncAndLoadHistory(
             }
 
             // Read back from DB for context (chronological order, last N)
-            const messages = store.getByDateRange(store.chatIdOfContact(contact)).slice(-DEFAULTS.historyFetchLimit);
+            const messages = store.queryMessages(store.chatIdOfContact(contact), {
+                limit: DEFAULTS.historyFetchLimit,
+                includeDeleted: true,
+            });
             const lines: string[] = [];
 
             for (const msg of messages) {
