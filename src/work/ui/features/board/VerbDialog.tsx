@@ -3,6 +3,7 @@
  * refuses an empty one, so the verb waits until something is typed; a refusal of the store shows under the field
  * in its own words.
  */
+import { Input } from "@ui/arc/input/input";
 import { Textarea } from "@ui/arc/textarea/textarea";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
@@ -57,17 +58,25 @@ export interface VerbDialogProps {
     /** The store's refusal of the last try, in its own words. */
     error: string | null;
     onCancel: () => void;
-    onSubmit: (text: string) => void;
+    /** `commits` is empty for every verb but a finish that names some. */
+    onSubmit: (text: string, commits: string[]) => void;
+}
+
+/** Commit ids as a person types them: with commas or spaces between them. */
+function typedCommits(typed: string): string[] {
+    return typed.split(/[\s,]+/).filter((sha) => sha.length > 0);
 }
 
 export function VerbDialog({ ask, busy, error, onCancel, onSubmit }: VerbDialogProps) {
     const [text, setText] = useState("");
+    const [commits, setCommits] = useState("");
     const askRef = ask?.ref;
 
     // A new ask starts empty; the words of the last one never carry over to another item.
     useEffect(() => {
         if (askRef !== undefined) {
             setText("");
+            setCommits("");
         }
     }, [askRef]);
 
@@ -81,7 +90,7 @@ export function VerbDialog({ ask, busy, error, onCancel, onSubmit }: VerbDialogP
         event.preventDefault();
 
         if (ready) {
-            onSubmit(text.trim());
+            onSubmit(text.trim(), ask.verb === "finish" ? typedCommits(commits) : []);
         }
     };
 
@@ -113,6 +122,15 @@ export function VerbDialog({ ask, busy, error, onCancel, onSubmit }: VerbDialogP
                             }
                         }}
                     />
+                    {ask.verb === "finish" && (
+                        <Input
+                            label="Commits, when there are some"
+                            value={commits}
+                            placeholder="4e7a3bcd28, 9f1c2ab07d"
+                            disabled={busy}
+                            onChange={(event) => setCommits(event.target.value)}
+                        />
+                    )}
                 </ModalBody>
                 <ModalFooter hint="Cmd or Ctrl and Enter">
                     <Button variant="quiet" onClick={onCancel} disabled={busy}>

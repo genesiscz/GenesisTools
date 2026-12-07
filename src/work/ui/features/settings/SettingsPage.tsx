@@ -69,10 +69,7 @@ const TREE_LEVELS = ["0", "1", "2", "3", "4", "5", "6", "7", "8"] as const;
  * Settings that no view reads yet. They are stored and survive a reload; the line says so until a view reads
  * them, and the package that wires one removes it here.
  */
-const NOT_READ_YET: ReadonlySet<keyof WorkUiSettings> = new Set<keyof WorkUiSettings>([
-    "showClosed",
-    "toastOnRemoteChange",
-]);
+const NOT_READ_YET: ReadonlySet<keyof WorkUiSettings> = new Set<keyof WorkUiSettings>([]);
 
 function isOneOf<T extends string>(list: readonly T[], value: string): value is T {
     return (list as readonly string[]).includes(value);
@@ -206,7 +203,7 @@ function SettingsGroups() {
                 <Setting
                     name="showClosed"
                     label="Show closed items"
-                    detail="Done and dropped items show when the address does not say."
+                    detail="Done and dropped items show when the address does not say. The filter chip hides them again."
                 >
                     <Switch
                         aria-label="Show closed items"

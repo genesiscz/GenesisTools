@@ -7,6 +7,7 @@ import { isOwnRequest } from "@app/work/ui/lib/api";
 import { workKeys } from "@app/work/ui/lib/hooks";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkChange } from "@genesiscz/utils/work/store/feed";
+import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import { type Query, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
@@ -56,6 +57,22 @@ function parseEvent<T>(event: Event): T | null {
         console.debug("[work] an event that is not JSON", error);
         return null;
     }
+}
+
+/** How many of the changed items a loaded outline holds: the ones a person may be looking at. */
+export function changedOnScreen(client: QueryClient, items: readonly string[]): number {
+    const changed = new Set(items);
+    const seen = new Set<string>();
+
+    for (const [, outline] of client.getQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") })) {
+        for (const node of outline?.nodes ?? []) {
+            if (changed.has(node.ref)) {
+                seen.add(node.ref);
+            }
+        }
+    }
+
+    return seen.size;
 }
 
 export interface LiveWorkOptions {

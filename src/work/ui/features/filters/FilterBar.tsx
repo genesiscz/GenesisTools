@@ -6,6 +6,7 @@ import { chipRemoval, clearChips, filterChips, isFilterChipId } from "@app/work/
 import { SavedViews } from "@app/work/ui/features/filters/SavedViews";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useWorkKeys } from "@app/work/ui/lib/keys";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { FilterToolbar } from "@ui/arc/filter-toolbar/filter-toolbar";
 import { SearchField } from "@ui/arc/search-field/search-field";
 import { type RefObject, useEffect, useRef, useState } from "react";
@@ -20,6 +21,7 @@ const QUERY_SETTLE_MS = 250;
  */
 export function FilterBar({ project, search, onSearchChange }: FilterBarProps) {
     const queryInput = useRef<HTMLInputElement>(null);
+    const { settings } = useWorkSettings();
     const { specs, underName } = useFilterFields(project, search);
     const chips = filterChips(search, { under: underName });
 
@@ -47,7 +49,9 @@ export function FilterBar({ project, search, onSearchChange }: FilterBarProps) {
                     filters={chips}
                     onRemove={(id) => {
                         if (isFilterChipId(id)) {
-                            onSearchChange(chipRemoval(id));
+                            // Where the setting shows closed items, the address must say "hide them".
+                            const hide = id === "closed" && settings.showClosed;
+                            onSearchChange(hide ? { closed: false } : chipRemoval(id));
                         }
                     }}
                     onClearAll={() => onSearchChange(clearChips())}

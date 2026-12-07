@@ -73,11 +73,12 @@ const QUIET_DROP_WHY = "Dropped on the board while confirm before a drop is off.
 const DROP_ACTIONS: Record<string, UndoAction> = { drop: { label: "Drop", done: "dropped" } };
 const ITEM_NOUN = ["item", "items"] as const;
 
-const PARAMS: { [V in StateVerb]: (ref: string, text: string) => WorkInput<V> } = {
+const PARAMS: { [V in StateVerb]: (ref: string, text: string, commits?: string[]) => WorkInput<V> } = {
     accept: (ref) => ({ refs: [ref] }),
     claim: (ref) => ({ ref }),
     release: (ref) => ({ ref }),
-    finish: (ref, text) => ({ ref, proof: text }),
+    finish: (ref, text, commits) =>
+        commits === undefined || commits.length === 0 ? { ref, proof: text } : { ref, proof: text, commits },
     drop: (ref, text) => ({ refs: [ref], why: text }),
     reopen: (ref, text) => ({ ref, why: text }),
 };
@@ -188,8 +189,8 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         reopen: (params) => reopen.mutateAsync({ params }),
     };
 
-    function runVerb<V extends StateVerb>(verb: V, ref: string, text: string): Promise<WorkOk<V>> {
-        return run[verb](PARAMS[verb](ref, text));
+    function runVerb<V extends StateVerb>(verb: V, ref: string, text: string, commits?: string[]): Promise<WorkOk<V>> {
+        return run[verb](PARAMS[verb](ref, text, commits));
     }
 
     /** Asks the store whether the verb would change the item, without writing. A no-op is a refusal. */
@@ -267,9 +268,10 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         verb: V,
         node: OutlineNode,
         text: string,
-        slot: Slot
+        slot: Slot,
+        commits?: string[]
     ): Promise<void> {
-        const reply = await runVerb(verb, node.ref, text);
+        const reply = await runVerb(verb, node.ref, text, commits);
 
         if (changedNothing(reply)) {
             throw new BoardRefusal(
@@ -379,14 +381,14 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         return group === "state" ? stateMove(node, drag.to, slot) : fieldMove(node, drag.to, slot);
     };
 
-    const submitAsk = (text: string): void => {
+    const submitAsk = (text: string, commits: string[]): void => {
         if (ask === null) {
             return;
         }
 
         setAskBusy(true);
         setAskError(null);
-        verbThenRank(ask.verb, ask.node, text, ask.slot).then(
+        verbThenRank(ask.verb, ask.node, text, ask.slot, commits).then(
             () => {
                 setAskBusy(false);
                 setAsk(null);
