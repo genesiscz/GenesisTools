@@ -1,13 +1,26 @@
 /**
  * The table model of the grid: the TanStack features it uses, the columns with their sort and group values, and the
  * cell faces. Type, ref and title stand in the kit row's lead slots; every other column is a trailing cell, placed on
- * the kit's template by the kit's own name for a cell of that width.
+ * the kit's template by the kit's own name for a cell of that width, or as a named field cell whose width the grid
+ * sets (`--grid-col-<id>`).
  */
 
-import type { GridColumn, GridItem } from "@app/work/ui/features/grid/rows";
+import { useGridContext } from "@app/work/ui/features/grid/context";
+import { EditCell } from "@app/work/ui/features/grid/EditCell";
+import {
+    daysSince,
+    dueBucket,
+    type GridColumn,
+    type GridItem,
+    isStale,
+    parentOf,
+    STALE_DAYS,
+    updatedBucket,
+} from "@app/work/ui/features/grid/rows";
 import { StateControl } from "@app/work/ui/features/grid/StateControl";
+import { formatDate } from "@app/work/ui/lib/dates";
 import { GRID_COLUMNS } from "@app/work/ui/lib/settings";
-import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ITEM_STATES, isOpenState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -26,7 +39,7 @@ import {
     tableFeatures,
 } from "@tanstack/react-table";
 import { Age } from "@ui/vitrinka/collection/values";
-import { type TaskColumn, TaskLabel } from "@ui/vitrinka/domain/task-row";
+import type { TaskColumn } from "@ui/vitrinka/domain/task-row";
 
 export const gridFeatures = tableFeatures({
     rowExpandingFeature,
@@ -48,6 +61,7 @@ export const LEAD_COLUMNS: readonly GridColumn[] = ["type", "ref", "title"];
 /**
  * The kit cell each trailing column stands in. The kit names its cell widths by its own words, so "pri" holds the
  * severity, "assignee" the worker and "reporter" who the item is for: the widths fit, the words in the cells are ours.
+ * A column the kit has no word for is a field cell.
  */
 export const KIT_CELL: Partial<Record<GridColumn, TaskColumn>> = {
     state: "state",
@@ -58,21 +72,32 @@ export const KIT_CELL: Partial<Record<GridColumn, TaskColumn>> = {
     progress: "progress",
     due: "due",
     updated: "updated",
+    created: "created",
+    start: "field:start",
+    estimate: "field:estimate",
+    hours: "field:hours",
+    stateSince: "field:stateSince",
+    parent: "field:parent",
+    project: "field:project",
 };
 
-/** The grid column of a TanStack column id, or undefined for the hidden parent column. */
+/** The grid column of a TanStack column id. */
 export function gridColumnOf(id: string): GridColumn | undefined {
     return GRID_COLUMNS.find((name) => name === id);
 }
 
-/** The kit cell a TanStack column stands in, or undefined for a lead column and the parent column. */
+/** The kit cell a TanStack column stands in, or undefined for a lead column. */
 export function kitCellOf(id: string): TaskColumn | undefined {
     const name = gridColumnOf(id);
     return name === undefined ? undefined : KIT_CELL[name];
 }
 
-/** The kit's width variable of each trailing cell, for the least width of a row. */
+/**
+ * The width variable of each column. The kit's own cells read the kit's names; a field cell and the title read ours.
+ * A dragged width sets the variable on the grid's root, so no row paints again.
+ */
 export const CELL_WIDTH: Partial<Record<GridColumn, string>> = {
+    title: "--grid-col-title",
     state: "--row-col-state",
     severity: "--row-col-pri",
     worker: "--row-col-assignee",
@@ -81,16 +106,41 @@ export const CELL_WIDTH: Partial<Record<GridColumn, string>> = {
     progress: "--row-col-progress",
     due: "--row-col-due",
     updated: "--row-col-stamp",
+    created: "--grid-col-created",
+    start: "--grid-col-start",
+    estimate: "--grid-col-estimate",
+    hours: "--grid-col-hours",
+    stateSince: "--grid-col-stateSince",
+    parent: "--grid-col-parent",
+    project: "--grid-col-project",
 };
 
 /**
- * The cell widths of the grid, set on its root over the kit's. Measured on the 1,404 rows of GenesisTools: the widest
- * state with its glyph is 97 px, a worker 148 px, a severity 70 px, a count, a day or an age 52 px. With the kit's
- * widths the title kept about 240 px of a 1,160 px row; the title takes what these leave.
+ * The default width of each trailing column, in px. Measured on the 1,404 rows of GenesisTools: the widest state with
+ * its glyph is 97 px, a worker 148 px, a severity 70 px, a count, a day or an age 52 px.
  */
-export const CELL_FIT =
-    "[--row-col-state:6.25rem] [--row-col-pri:4.5rem] [--row-col-assignee:9.25rem] [--row-col-reporter:9.25rem] [--row-col-labels:8rem] [--row-col-progress:3.5rem] [--row-col-due:3.5rem] [--row-col-stamp:3.5rem]";
+export const DEFAULT_WIDTH: Partial<Record<GridColumn, number>> = {
+    state: 100,
+    severity: 72,
+    worker: 148,
+    for: 148,
+    tags: 160,
+    progress: 64,
+    due: 64,
+    updated: 64,
+    created: 64,
+    start: 64,
+    estimate: 56,
+    hours: 56,
+    stateSince: 72,
+    parent: 180,
+    project: 104,
+};
 
+/** The least width of the title, in px: below it the cells scroll sideways instead. */
+export const TITLE_MIN_PX = 240;
+
+/** One name for each column, in the head, the Columns menu and the Settings page (W1-15). */
 export const COLUMN_LABEL: Record<GridColumn, string> = {
     type: "Type",
     ref: "Ref",
@@ -100,32 +150,58 @@ export const COLUMN_LABEL: Record<GridColumn, string> = {
     worker: "Worker",
     for: "For",
     tags: "Tags",
-    // The kit's progress cell is narrow: "Closed" fits over "3/5".
-    progress: "Closed",
+    // Closed of all below: "Done 2/15". The detail's "Closed" is a date, so this column has another name.
+    progress: "Done",
     due: "Due",
     updated: "Updated",
+    created: "Created",
+    start: "Start",
+    estimate: "Estimate",
+    hours: "Hours",
+    stateSince: "In state",
+    parent: "Parent",
+    project: "Project",
 };
 
-/** The column the list groups by parent. It is never shown: the group head names the parent. */
-export const PARENT_COLUMN = "parent";
+/** What each column shows, for the Columns menu and the Settings page. */
+export const COLUMN_DETAIL: Record<GridColumn, string> = {
+    type: "The item's type as a glyph.",
+    ref: "The item's id; a click copies it.",
+    title: "The item's name. It always shows.",
+    state: "Its state, with the verbs that change it.",
+    severity: "How bad it is. A click changes it.",
+    worker: "Who works on it now.",
+    for: "Who it is for. A click changes it.",
+    tags: "Its tags. A click changes them.",
+    progress: "Items below it that are done or dropped, of all below it.",
+    due: "The day it is due. A click changes it.",
+    updated: "When anything about it last changed.",
+    created: "When it was added.",
+    start: "The day the work starts.",
+    estimate: "Its own estimate in hours. A click changes it.",
+    hours: "Estimated hours of it and everything below it.",
+    stateSince: "How long it is in its state; a stale one is marked.",
+    parent: "The item it hangs under.",
+    project: "The project it belongs to.",
+};
 
 /** How many of the item's rows below it are closed, out of all of them. */
 function closedOf(node: OutlineNode): number {
     return node.rollup.total - node.rollup.open;
 }
 
-const DAY = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
-
-function dayLabel(day: string): string {
-    const date = new Date(`${day}T00:00:00`);
-    return Number.isNaN(date.getTime()) ? day : DAY.format(date);
+/** True for the synthetic top row of one project in the grid across projects. */
+export function isProjectNode(node: OutlineNode): boolean {
+    return node.type === "project";
 }
 
-function today(): string {
-    const now = new Date();
-    const month = String(now.getMonth() + 1).padStart(2, "0");
-    const date = String(now.getDate()).padStart(2, "0");
-    return `${now.getFullYear()}-${month}-${date}`;
+/**
+ * The worker as a person reads it. The store writes "<harness> <session>"; the owner claims from the dashboard or a
+ * terminal with no session, which the store writes as "web ?" (W1-13). The detail says "Owner · web" for the same.
+ */
+export function workerText(worker: string): string {
+    const owner = /^(\S+) \?$/.exec(worker);
+    return owner === null ? worker : `Owner · ${owner[1]}`;
 }
 
 export function TypeGlyph({ type }: { type: string }) {
@@ -140,7 +216,7 @@ export function TypeGlyph({ type }: { type: string }) {
     );
 }
 
-function SeverityCell({ severity }: { severity: string | undefined }) {
+export function SeverityFace({ severity }: { severity: string | undefined }) {
     const face = severityFace(severity);
 
     if (face === undefined) {
@@ -156,28 +232,103 @@ function SeverityCell({ severity }: { severity: string | undefined }) {
     );
 }
 
-function TextCell({ text }: { text: string | undefined }) {
+function TextCell({ text, title }: { text: string | undefined; title?: string }) {
     return text === undefined ? null : (
-        <span className="min-w-0 truncate" title={text}>
+        <span className="min-w-0 truncate" title={title ?? text}>
             {text}
         </span>
     );
 }
 
-function DueCell({ node }: { node: OutlineNode }) {
-    if (node.due === undefined) {
+function DayCell({ day, late = false }: { day: string | undefined; late?: boolean }) {
+    if (day === undefined) {
         return null;
     }
 
-    const late = node.due < today() && isOpenState(node.state);
     return (
-        <time dateTime={node.due} className={cn(late && "work-tone-warn")}>
-            {dayLabel(node.due)}
+        <time dateTime={day} className={cn(late && "work-tone-warn")} title={formatDate(day, "day")}>
+            {formatDate(day, "day")}
         </time>
     );
 }
 
+function hoursText(hours: number): string {
+    return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
+}
+
+/** The parent's title, from the rows the grid holds. */
+function ParentCell({ node }: { node: OutlineNode }) {
+    const { titles } = useGridContext();
+    const parent = parentOf(node);
+
+    if (parent === undefined || parent.startsWith("project:")) {
+        return null;
+    }
+
+    const title = titles.get(parent) ?? parent;
+    return <TextCell text={title} title={`${title} (${parent})`} />;
+}
+
+/** "4 d" in the state, marked when the item stayed longer than its state allows (M3-14). */
+function StateSinceCell({ node }: { node: OutlineNode }) {
+    const days = daysSince(node.stateSinceTs);
+    const stale = isOpenState(node.state) && isStale(node);
+    const limit = STALE_DAYS[node.state];
+    const words = `${stateFace(node.state).label} since ${formatDate(node.stateSinceTs, "day")}${
+        stale && limit !== undefined ? `, longer than the ${limit} days it should` : ""
+    }`;
+
+    return (
+        <span className={cn("tabular-nums", stale && "work-tone-warn font-medium")} title={words}>
+            {days === 0 ? "today" : `${days} d`}
+            <span className="sr-only">{stale ? ", stale" : ""}</span>
+        </span>
+    );
+}
+
+function ProgressCell({ node }: { node: OutlineNode }) {
+    const { rollup } = node;
+
+    if (rollup.total === 0) {
+        return null;
+    }
+
+    const closed = closedOf(node);
+    return (
+        <span
+            className="tabular-nums"
+            title={`${closed} of ${rollup.total} below are done or dropped; ${rollup.open} are open`}
+        >
+            {closed}/{rollup.total}
+        </span>
+    );
+}
+
+function HoursCell({ node }: { node: OutlineNode }) {
+    const hours = node.hours;
+
+    if (hours === undefined || hours.estimate === 0) {
+        return null;
+    }
+
+    const spent = hours.spent === undefined ? "No hours are logged yet." : `${hoursText(hours.spent)} logged.`;
+    return (
+        <span
+            className="tabular-nums"
+            title={`${hoursText(hours.estimate)} estimated for it and everything below it. ${spent}`}
+        >
+            {hoursText(hours.estimate)}
+        </span>
+    );
+}
+
 const column = createColumnHelper<GridFeatures, GridItem>();
+
+/** The group of the parent column, by ref; empty for none. */
+function parentGroup(item: GridItem): string {
+    const parent = parentOf(item.node);
+    return parent === undefined || parent.startsWith("project:") ? "" : parent;
+}
 
 export const gridColumns = column.columns([
     column.accessor((item) => item.node.type, {
@@ -204,23 +355,28 @@ export const gridColumns = column.columns([
         header: COLUMN_LABEL.state,
         sortFn: "basic",
         getGroupingValue: (item) => item.node.state,
-        cell: ({ row }) => <StateControl node={row.original.node} />,
+        cell: ({ row }) => (isProjectNode(row.original.node) ? null : <StateControl node={row.original.node} />),
     }),
     column.accessor((item) => (item.node.severity === undefined ? undefined : SEVERITIES.indexOf(item.node.severity)), {
         id: "severity",
         header: COLUMN_LABEL.severity,
         sortFn: "basic",
+        // SEVERITIES runs critical first, so "high to low" is the index going up.
+        invertSorting: true,
         sortUndefined: "last",
         getGroupingValue: (item) => item.node.severity ?? "",
-        cell: ({ row }) => <SeverityCell severity={row.original.node.severity} />,
+        cell: ({ row }) => <EditCell field="severity" node={row.original.node} />,
     }),
-    column.accessor((item) => item.node.worker, {
+    column.accessor((item) => (item.node.worker === undefined ? undefined : workerText(item.node.worker)), {
         id: "worker",
         header: COLUMN_LABEL.worker,
         sortFn: "text",
         sortUndefined: "last",
-        getGroupingValue: (item) => item.node.worker ?? "",
-        cell: ({ row }) => <TextCell text={row.original.node.worker} />,
+        getGroupingValue: (item) => (item.node.worker === undefined ? "" : workerText(item.node.worker)),
+        cell: ({ row }) => {
+            const { worker } = row.original.node;
+            return worker === undefined ? null : <TextCell text={workerText(worker)} title={worker} />;
+        },
     }),
     column.accessor((item) => item.node.for, {
         id: "for",
@@ -228,25 +384,16 @@ export const gridColumns = column.columns([
         sortFn: "text",
         sortUndefined: "last",
         enableGrouping: false,
-        cell: ({ row }) => <TextCell text={row.original.node.for} />,
+        cell: ({ row }) => <EditCell field="for" node={row.original.node} />,
     }),
-    column.accessor((item) => (item.node.tags.length === 0 ? undefined : item.node.tags.join(", ")), {
+    column.accessor((item) => (item.node.tags.length === 0 ? undefined : item.node.tags.join(", ").toLowerCase()), {
         id: "tags",
         header: COLUMN_LABEL.tags,
         sortFn: "text",
         sortUndefined: "last",
-        enableGrouping: false,
-        // Inline words with a gap, in one line that ends in an ellipsis; the whole list is the title.
-        cell: ({ row }) => {
-            const { tags } = row.original.node;
-            return tags.length === 0 ? null : (
-                <span className="block min-w-0 truncate [&>*+*]:ms-2" title={tags.join(", ")}>
-                    {tags.map((tag) => (
-                        <TaskLabel key={tag}>{tag}</TaskLabel>
-                    ))}
-                </span>
-            );
-        },
+        // One group per first tag: an item shows once, under its first tag.
+        getGroupingValue: (item) => item.node.tags[0]?.toLowerCase() ?? "",
+        cell: ({ row }) => <EditCell field="tags" node={row.original.node} />,
     }),
     column.accessor(
         (item) => (item.node.rollup.total === 0 ? undefined : closedOf(item.node) / item.node.rollup.total),
@@ -256,14 +403,7 @@ export const gridColumns = column.columns([
             sortFn: "basic",
             sortUndefined: "last",
             enableGrouping: false,
-            cell: ({ row }) => {
-                const { rollup } = row.original.node;
-                return rollup.total === 0 ? null : (
-                    <span title={`${closedOf(row.original.node)} of ${rollup.total} below are closed`}>
-                        {closedOf(row.original.node)}/{rollup.total}
-                    </span>
-                );
-            },
+            cell: ({ row }) => <ProgressCell node={row.original.node} />,
         }
     ),
     column.accessor((item) => item.node.due, {
@@ -271,20 +411,118 @@ export const gridColumns = column.columns([
         header: COLUMN_LABEL.due,
         sortFn: "text",
         sortUndefined: "last",
-        enableGrouping: false,
-        cell: ({ row }) => <DueCell node={row.original.node} />,
+        getGroupingValue: (item) => dueBucket(item.node.due, isOpenState(item.node.state)),
+        cell: ({ row }) => <EditCell field="due" node={row.original.node} />,
     }),
     column.accessor((item) => item.node.updatedTs, {
         id: "updated",
         header: COLUMN_LABEL.updated,
         sortFn: "text",
-        enableGrouping: false,
+        getGroupingValue: (item) => updatedBucket(item.node.updatedTs),
         cell: ({ row }) => <Age at={row.original.node.updatedTs} />,
     }),
-    column.accessor((item) => item.node.parent ?? "", {
-        id: PARENT_COLUMN,
-        header: "Parent",
-        enableSorting: false,
-        enableHiding: false,
+    column.accessor((item) => item.node.createdTs, {
+        id: "created",
+        header: COLUMN_LABEL.created,
+        sortFn: "text",
+        enableGrouping: false,
+        cell: ({ row }) => (
+            <span title={formatDate(row.original.node.createdTs, "dayTime")}>
+                <Age at={row.original.node.createdTs} />
+            </span>
+        ),
+    }),
+    column.accessor((item) => item.node.start, {
+        id: "start",
+        header: COLUMN_LABEL.start,
+        sortFn: "text",
+        sortUndefined: "last",
+        enableGrouping: false,
+        cell: ({ row }) => <DayCell day={row.original.node.start} />,
+    }),
+    column.accessor((item) => item.node.estimate, {
+        id: "estimate",
+        header: COLUMN_LABEL.estimate,
+        sortFn: "basic",
+        sortUndefined: "last",
+        enableGrouping: false,
+        cell: ({ row }) => <EditCell field="estimate" node={row.original.node} />,
+    }),
+    column.accessor(
+        (item) =>
+            item.node.hours === undefined || item.node.hours.estimate === 0 ? undefined : item.node.hours.estimate,
+        {
+            id: "hours",
+            header: COLUMN_LABEL.hours,
+            sortFn: "basic",
+            sortUndefined: "last",
+            enableGrouping: false,
+            cell: ({ row }) => <HoursCell node={row.original.node} />,
+        }
+    ),
+    column.accessor((item) => item.node.stateSinceTs, {
+        id: "stateSince",
+        header: COLUMN_LABEL.stateSince,
+        sortFn: "text",
+        enableGrouping: false,
+        cell: ({ row }) => (isProjectNode(row.original.node) ? null : <StateSinceCell node={row.original.node} />),
+    }),
+    column.accessor((item) => parentGroup(item), {
+        id: "parent",
+        header: COLUMN_LABEL.parent,
+        sortFn: "text",
+        getGroupingValue: (item) => parentGroup(item),
+        cell: ({ row }) => <ParentCell node={row.original.node} />,
+    }),
+    column.accessor((item) => item.node.project, {
+        id: "project",
+        header: COLUMN_LABEL.project,
+        sortFn: "text",
+        getGroupingValue: (item) => item.node.project,
+        cell: ({ row }) => <TextCell text={row.original.node.project} />,
     }),
 ]);
+
+/** The words of a group head: the value as the column shows it. */
+export function groupWords(columnId: string, value: unknown, titles: ReadonlyMap<string, string>): string {
+    const text = typeof value === "string" ? value : "";
+
+    switch (columnId) {
+        case "state":
+            return stateFace(text).label;
+        case "type":
+            return typeFace(text).label;
+        case "severity":
+            return severityFace(text === "" ? undefined : text)?.label ?? "No severity";
+        case "worker":
+            return text === "" ? "Nobody works on it" : text;
+        case "parent":
+            return text === "" ? "No parent" : (titles.get(text) ?? text);
+        case "tags":
+            return text === "" ? "No tag" : text;
+        case "due":
+            return DUE_GROUP[text] ?? "No due day";
+        case "updated":
+            return UPDATED_GROUP[text] ?? text;
+        case "project":
+            return text === "" ? "No project" : text;
+        default: {
+            const name = gridColumnOf(columnId);
+            return text === "" ? `No ${name === undefined ? "value" : COLUMN_LABEL[name].toLowerCase()}` : text;
+        }
+    }
+}
+
+const DUE_GROUP: Record<string, string> = {
+    overdue: "Overdue",
+    past: "Due before today, closed",
+    today: "Due today",
+    week: "Due this week",
+    later: "Due later",
+};
+
+const UPDATED_GROUP: Record<string, string> = {
+    today: "Changed today",
+    week: "Changed this week",
+    older: "Changed earlier",
+};

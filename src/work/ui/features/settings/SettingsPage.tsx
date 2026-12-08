@@ -1,24 +1,36 @@
 import { LoadingRows } from "@app/work/ui/components/notes";
-import { parseWorkSearch, WORK_VIEWS, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
+import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
+import { COLUMN_ORDER_HELP, ColumnList, GROUP_LABEL } from "@app/work/ui/features/grid/GridToolbar";
+import { ALL_PROJECTS_SCOPE } from "@app/work/ui/features/grid/GridView";
+import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@app/work/ui/features/grid/rows";
+import { workQuery } from "@app/work/ui/lib/hooks";
+import { parseWorkSearch, WORK_GROUPS, WORK_VIEWS, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
 import {
     BOARD_CARD_FIELDS,
     DETAIL_PLACEMENTS,
-    GRID_COLUMNS,
+    parseSettingsDoc,
     type SavedView,
+    type SettingsScope,
     useWorkSettings,
+    type WebSettings,
+    type WebSettingsDoc,
     WORK_DENSITIES,
     WORK_LOOKS,
     WORK_SETTINGS_DEFAULTS,
     type WorkUiSettings,
+    workSettingsStore,
 } from "@app/work/ui/lib/settings";
+import { pushUndo } from "@app/work/ui/lib/undo";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
 import SegmentedControl from "@genesiscz/utils/ui/arc/segmented-control/segmented-control";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
 import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
 import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
+import { useQuery } from "@tanstack/react-query";
 import { ClientOnly, defaultParseSearch, Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 
 const THEME_LABEL: Record<DashboardThemeName, string> = {
     native: "Native",
@@ -26,7 +38,8 @@ const THEME_LABEL: Record<DashboardThemeName, string> = {
     "gold-bento": "Gold bento",
 };
 
-const LOOK_LABEL: Record<WorkUiSettings["look"], string> = { native: "Theme colours", vitrinka: "Vitrinka" };
+// The words say what the choice does (W3-44): the kit's own palette, not a name a person has to know.
+const LOOK_LABEL: Record<WorkUiSettings["look"], string> = { native: "Follow the theme", vitrinka: "Kit palette" };
 const DENSITY_LABEL: Record<WorkUiSettings["density"], string> = { compact: "Compact", comfortable: "Comfortable" };
 const VIEW_LABEL: Record<WorkView, string> = { tree: "Tree", list: "List", board: "Board", timeline: "Timeline" };
 const PLACEMENT_LABEL: Record<WorkUiSettings["detailPlacement"], string> = {
@@ -46,38 +59,36 @@ const CARD_FIELD_LABEL: Record<(typeof BOARD_CARD_FIELDS)[number], string> = {
     progress: "Progress",
 };
 
-const COLUMN_LABEL: Record<(typeof GRID_COLUMNS)[number], string> = {
-    type: "Type",
-    ref: "Ref",
-    title: "Title",
-    state: "State",
-    severity: "Severity",
-    worker: "Worker",
-    for: "For",
-    tags: "Tags",
-    progress: "Progress",
-    due: "Due",
-    updated: "Updated",
-};
-
 /** The grid always shows the title, so it is not one of the choices. */
-const COLUMN_CHOICES = GRID_COLUMNS.filter((column) => column !== "title");
+const TREE_LEVELS = ["0", "1", "2", "all"] as const;
+const TREE_LEVEL_LABEL: Record<(typeof TREE_LEVELS)[number], string> = {
+    "0": "Tops only",
+    "1": "1 level",
+    "2": "2 levels",
+    all: "All",
+};
+/** "All" keeps the deepest level a read returns open. */
+const ALL_LEVELS = 8;
 
-const TREE_LEVELS = ["0", "1", "2", "3", "4", "5", "6", "7", "8"] as const;
-
-/**
- * Settings that no view reads yet. They are stored and survive a reload; the line says so until a view reads
- * them, and the package that wires one removes it here.
- */
-const NOT_READ_YET: ReadonlySet<keyof WorkUiSettings> = new Set<keyof WorkUiSettings>([]);
+/** The sort keys the Settings page offers as a page's default. */
+const SORT_CHOICES = [
+    "severity",
+    "due",
+    "updated",
+    "created",
+    "start",
+    "estimate",
+    "state",
+    "title",
+    "project",
+] as const;
 
 function isOneOf<T extends string>(list: readonly T[], value: string): value is T {
     return (list as readonly string[]).includes(value);
 }
 
 /**
- * The picked values in the order the setting keeps: the ones that stay keep their place (the grid reorders its
- * columns itself), a new one goes to the end.
+ * The picked values in the order the setting keeps: the ones that stay keep their place, a new one goes to the end.
  */
 function keepOrder<T extends string>(current: readonly T[], picked: readonly string[], list: readonly T[]): T[] {
     const kept = current.filter((value) => picked.includes(value));
@@ -85,26 +96,128 @@ function keepOrder<T extends string>(current: readonly T[], picked: readonly str
     return [...kept, ...added];
 }
 
-/** Every setting of the dashboard, each with what it changes. They live in this browser. */
+/** The whole settings document as the store holds it, for export and for an undo of a reset. */
+function useSettingsDoc(): { doc: WebSettingsDoc; source: "local" | "server" } {
+    const store = workSettingsStore();
+    const state = useSyncExternalStore(store.subscribe, store.get, store.get);
+    return { doc: state.doc, source: state.source };
+}
+
+/** Writes a whole document: the global settings, then each project's overrides. */
+async function writeDoc(doc: WebSettingsDoc): Promise<void> {
+    const store = workSettingsStore();
+    await store.update(doc.global, "global");
+
+    for (const [project, overrides] of Object.entries(doc.projects)) {
+        await store.update(overrides, "project", project);
+    }
+}
+
+/** Every setting of the dashboard, each with what it changes. They live in the work store on this machine. */
 export function SettingsPage() {
-    const { settings, updateSettings } = useWorkSettings();
+    const { doc, source } = useSettingsDoc();
+    const [confirming, setConfirming] = useState(false);
+    const [importNote, setImportNote] = useState<string>();
+    const fileRef = useRef<HTMLInputElement>(null);
+
+    const reset = (): void => {
+        const before = doc;
+        setConfirming(false);
+        void workSettingsStore().update({ ...WORK_SETTINGS_DEFAULTS, savedViews: doc.global.savedViews }, "global");
+        // A reset can be taken back (W2-47); the saved views stay either way.
+        pushUndo({
+            label: "Settings reset to the defaults; saved views kept",
+            undo: () => writeDoc(before),
+        });
+    };
+
+    const exportDoc = (): void => {
+        const blob = new Blob([SafeJSON.stringify({ key: "web.settings", value: doc }, null, 2)], {
+            type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "work-web-settings.json";
+        link.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const importDoc = async (file: File): Promise<void> => {
+        try {
+            const raw: unknown = SafeJSON.parse(await file.text());
+            const value = typeof raw === "object" && raw !== null && "value" in raw ? raw.value : raw;
+            const next = parseSettingsDoc(value);
+            const before = doc;
+            await writeDoc(next);
+            pushUndo({ label: `Settings read from ${file.name}`, undo: () => writeDoc(before) });
+            setImportNote(`Read from ${file.name}.`);
+        } catch (error) {
+            console.debug("[work] the settings file could not be read", error);
+            setImportNote(`${file.name} is not a settings file this dashboard wrote.`);
+        }
+    };
 
     return (
         <div className="flex flex-col pb-12" data-settings>
-            <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
+            <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
                 <h1 className="text-base font-medium">Settings</h1>
-                <p className="text-[0.8125rem] text-muted-foreground">Kept in this browser. A change shows at once.</p>
-                <Button
-                    variant="quiet"
-                    size="sm"
-                    className="ml-auto"
-                    onClick={() => updateSettings({ ...WORK_SETTINGS_DEFAULTS, savedViews: settings.savedViews })}
-                >
-                    Reset to defaults
-                </Button>
+                <p className="text-[0.8125rem] text-muted-foreground" data-settings-source={source}>
+                    {source === "server"
+                        ? "Kept in the work store on this machine, so every browser and a cleared profile get them too."
+                        : "Kept in this browser until the work store answers; the first change copies them there."}{" "}
+                    A change shows at once.
+                </p>
+                <span className="ml-auto flex flex-wrap items-center gap-1">
+                    <Button variant="quiet" size="sm" onClick={exportDoc}>
+                        Export
+                    </Button>
+                    <Button variant="quiet" size="sm" onClick={() => fileRef.current?.click()}>
+                        Import
+                    </Button>
+                    <input
+                        ref={fileRef}
+                        type="file"
+                        accept="application/json,.json"
+                        className="hidden"
+                        aria-label="Settings file to import"
+                        onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+
+                            if (file !== undefined) {
+                                void importDoc(file);
+                            }
+                        }}
+                    />
+                    {confirming ? (
+                        <span
+                            className="flex items-center gap-1 text-[0.8125rem]"
+                            role="group"
+                            aria-label="Reset to defaults"
+                        >
+                            <span>Reset every setting? Saved views stay.</span>
+                            <Button variant="quiet" size="sm" onClick={() => setConfirming(false)}>
+                                Keep them
+                            </Button>
+                            <Button variant="danger" size="sm" onClick={reset}>
+                                Reset
+                            </Button>
+                        </span>
+                    ) : (
+                        <Button variant="quiet" size="sm" onClick={() => setConfirming(true)}>
+                            Reset to defaults
+                        </Button>
+                    )}
+                </span>
+                {importNote !== undefined && (
+                    <p className="w-full text-[0.75rem] text-muted-foreground" role="status">
+                        {importNote}
+                    </p>
+                )}
             </header>
-            {/* The settings live in this browser and the server renders the defaults. A control whose only
-                difference is an attribute (the checked segment) is not patched by hydration, so the controls
+            {/* The settings live in the store and the browser, and the server renders the defaults. A control whose
+                only difference is an attribute (the checked segment) is not patched by hydration, so the controls
                 render in the browser only. */}
             <ClientOnly fallback={<LoadingRows />}>
                 <SettingsGroups />
@@ -113,9 +226,29 @@ export function SettingsPage() {
     );
 }
 
+/** The scope the grid settings are written to: every project, one project, or the page across projects. */
+const EVERYWHERE = "";
+
 function SettingsGroups() {
     const { settings, updateSettings } = useWorkSettings();
     const theme = useDashboardTheme("work");
+    const projects = useQuery(workQuery("projects", {}));
+    const { doc } = useSettingsDoc();
+    const [scope, setScope] = useState(EVERYWHERE);
+    const scoped = useWorkSettings(scope === EVERYWHERE ? undefined : scope);
+    const scopedSettings = scoped.settings;
+    const own = scope === EVERYWHERE ? undefined : doc.projects[scope];
+    const writeScoped = (patch: Partial<WebSettings>): void => {
+        const where: SettingsScope = scope === EVERYWHERE ? "global" : "project";
+        scoped[1](patch, where);
+    };
+    const states = columnStates(scopedSettings.columns, scopedSettings.gridColumns, WORK_SETTINGS_DEFAULTS.columns);
+    const sortKeys = sortingOf(scopedSettings.sort.join(","));
+    const scopeOptions = [
+        { value: EVERYWHERE, label: "Every project" },
+        { value: ALL_PROJECTS_SCOPE, label: "The all-projects page" },
+        ...(projects.data ?? []).map((name) => ({ value: name, label: name })),
+    ];
 
     return (
         <>
@@ -135,28 +268,15 @@ function SettingsGroups() {
                 </Setting>
                 <Setting
                     name="look"
-                    label="Component colours"
-                    detail="The board, rows and bars take the theme's colours, or keep vitrinka's own palette."
+                    label="Component palette"
+                    detail="The rows, cards and bars follow the theme's colours, or use the component kit's own palette with its monospace lane heads."
                 >
                     <Choice
-                        label="Component colours"
+                        label="Component palette"
                         list={WORK_LOOKS}
                         labels={LOOK_LABEL}
                         value={settings.look}
                         onChange={(look) => updateSettings({ look })}
-                    />
-                </Setting>
-                <Setting
-                    name="density"
-                    label="Density"
-                    detail="Row height: 32 px when compact, 40 px when comfortable."
-                >
-                    <Choice
-                        label="Density"
-                        list={WORK_DENSITIES}
-                        labels={DENSITY_LABEL}
-                        value={settings.density}
-                        onChange={(density) => updateSettings({ density })}
                     />
                 </Setting>
             </Group>
@@ -191,13 +311,20 @@ function SettingsGroups() {
                 <Setting
                     name="treeOpenLevels"
                     label="Tree opens"
-                    detail="How many levels of the tree are open when a project loads. 0 shows the tops only."
+                    detail="How many levels of the tree are open when a project loads."
                 >
                     <Choice
                         label="Tree opens"
                         list={TREE_LEVELS}
-                        value={TREE_LEVELS.find((level) => level === String(settings.treeOpenLevels)) ?? "2"}
-                        onChange={(level) => updateSettings({ treeOpenLevels: Number(level) })}
+                        labels={TREE_LEVEL_LABEL}
+                        value={
+                            settings.treeOpenLevels >= 3
+                                ? "all"
+                                : (TREE_LEVELS.find((level) => level === String(settings.treeOpenLevels)) ?? "2")
+                        }
+                        onChange={(level) =>
+                            updateSettings({ treeOpenLevels: level === "all" ? ALL_LEVELS : Number(level) })
+                        }
                     />
                 </Setting>
                 <Setting
@@ -213,7 +340,185 @@ function SettingsGroups() {
                 </Setting>
             </Group>
 
-            <Group title="Board and grid">
+            <Group title="Grid">
+                <Setting
+                    name="projects"
+                    label="Settings for"
+                    detail="The grid settings below hold for every project, or only for one project or the all-projects page, over the ones for every project."
+                >
+                    <select
+                        aria-label="Settings for"
+                        className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+                        value={scope}
+                        onChange={(event) => setScope(event.currentTarget.value)}
+                    >
+                        {scopeOptions.map((option) => (
+                            <option key={option.value} value={option.value}>
+                                {option.label}
+                            </option>
+                        ))}
+                    </select>
+                </Setting>
+                {own !== undefined && Object.keys(own).length > 0 && (
+                    <p className="flex items-center gap-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-2 text-[0.75rem] text-muted-foreground">
+                        This scope has its own {Object.keys(own).join(", ")}.
+                        <button
+                            type="button"
+                            className="work-link"
+                            onClick={() => {
+                                // Writing the global values over the own ones makes the scope follow them again.
+                                const back: Partial<WebSettings> = {};
+
+                                for (const key of Object.keys(own) as (keyof WebSettings)[]) {
+                                    Object.assign(back, { [key]: doc.global[key] });
+                                }
+
+                                writeScoped(back);
+                            }}
+                        >
+                            Follow the settings for every project again
+                        </button>
+                    </p>
+                )}
+                <Setting name="columns" label="Columns" detail={COLUMN_ORDER_HELP} wide>
+                    <div className="max-w-md rounded-md border border-[var(--work-hairline)] p-1">
+                        <ColumnList
+                            states={states}
+                            onChange={(next) => writeScoped({ columns: next, gridColumns: shownColumns(next) })}
+                        />
+                    </div>
+                </Setting>
+                <Setting name="sort" label="Default sort" detail={WORK_SETTING_DETAILS_SORT} wide>
+                    <div className="flex flex-wrap items-center gap-1">
+                        {sortKeys.map((key, at) => (
+                            <span
+                                key={key.id}
+                                className="work-count inline-flex items-center gap-1 rounded-sm border border-[var(--work-hairline)] px-1.5 py-0.5"
+                            >
+                                {at + 1}. {COLUMN_LABEL[key.id]}, {sortWords(key.id, key.desc)}
+                                <button
+                                    type="button"
+                                    className="work-link px-1"
+                                    aria-label={`Turn ${COLUMN_LABEL[key.id]} the other way`}
+                                    onClick={() =>
+                                        writeScoped({
+                                            sort: (
+                                                sortParam(
+                                                    sortKeys.map((one) =>
+                                                        one.id === key.id ? { ...one, desc: !one.desc } : one
+                                                    )
+                                                ) ?? ""
+                                            )
+                                                .split(",")
+                                                .filter(Boolean),
+                                        })
+                                    }
+                                >
+                                    Turn
+                                </button>
+                                <button
+                                    type="button"
+                                    className="work-link px-1"
+                                    aria-label={`Remove ${COLUMN_LABEL[key.id]} from the sort`}
+                                    onClick={() =>
+                                        writeScoped({
+                                            sort: scopedSettings.sort.filter(
+                                                (word) => word.replace(/^-/, "") !== key.id
+                                            ),
+                                        })
+                                    }
+                                >
+                                    Remove
+                                </button>
+                            </span>
+                        ))}
+                        <select
+                            aria-label="Add a sort key"
+                            className="h-7 rounded-md border border-input bg-background px-1.5 text-xs"
+                            value=""
+                            onChange={(event) => {
+                                const id = event.currentTarget.value;
+
+                                if (id !== "") {
+                                    writeScoped({ sort: [...scopedSettings.sort, id] });
+                                }
+                            }}
+                        >
+                            <option value="">{sortKeys.length === 0 ? "Manual order. Sort by…" : "Then by…"}</option>
+                            {SORT_CHOICES.filter((id) => !sortKeys.some((key) => key.id === id)).map((id) => (
+                                <option key={id} value={id}>
+                                    {COLUMN_LABEL[id]}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                </Setting>
+                <Setting
+                    name="groupBy"
+                    label="Group the list by"
+                    detail="Up to two levels of group heads in the list; the bar over the list changes the same setting."
+                    wide
+                >
+                    <div className="flex flex-wrap items-center gap-2">
+                        {[0, 1].map((level) => (
+                            <select
+                                key={level}
+                                aria-label={level === 0 ? "Group by" : "Then by"}
+                                className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+                                disabled={level === 1 && scopedSettings.groupBy[0] === undefined}
+                                value={scopedSettings.groupBy[level] ?? ""}
+                                onChange={(event) => {
+                                    const value = event.currentTarget.value;
+                                    const next = [...scopedSettings.groupBy];
+
+                                    if (value === "") {
+                                        next.splice(level);
+                                    } else {
+                                        next[level] = value;
+                                    }
+
+                                    writeScoped({
+                                        groupBy: next.filter((name, at) => next.indexOf(name) === at).slice(0, 2),
+                                    });
+                                }}
+                            >
+                                <option value="">{level === 0 ? "No groups" : "No second level"}</option>
+                                {WORK_GROUPS.map((name) => (
+                                    <option key={name} value={name}>
+                                        {GROUP_LABEL[name]}
+                                    </option>
+                                ))}
+                            </select>
+                        ))}
+                    </div>
+                </Setting>
+                <Setting
+                    name="density"
+                    label="Density"
+                    detail="Row height: 32 px when compact, 40 px when comfortable."
+                >
+                    <Choice
+                        label="Density"
+                        list={WORK_DENSITIES}
+                        labels={DENSITY_LABEL}
+                        value={scopedSettings.density}
+                        onChange={(density) => writeScoped({ density })}
+                    />
+                </Setting>
+                <Setting
+                    name="hideContainers"
+                    label="Work items only in the list"
+                    detail="Hide epics, features and handoffs in the list, so it holds what someone can pick up."
+                >
+                    <Switch
+                        aria-label="Work items only in the list"
+                        checked={scopedSettings.hideContainers}
+                        onCheckedChange={(hideContainers) => writeScoped({ hideContainers })}
+                    />
+                </Setting>
+            </Group>
+
+            <Group title="Board">
                 <Setting
                     name="boardCardFields"
                     label="Board card fields"
@@ -227,23 +532,6 @@ function SettingsGroups() {
                         onValueChange={(picked) =>
                             updateSettings({
                                 boardCardFields: keepOrder(settings.boardCardFields, picked, BOARD_CARD_FIELDS),
-                            })
-                        }
-                    />
-                </Setting>
-                <Setting
-                    name="gridColumns"
-                    label="Grid columns"
-                    detail="The columns of the tree and the list. The title always shows; drag a column head to reorder."
-                    wide
-                >
-                    <ChipGroup
-                        label="Grid columns"
-                        options={COLUMN_CHOICES.map((value) => ({ value, label: COLUMN_LABEL[value] }))}
-                        value={settings.gridColumns}
-                        onValueChange={(picked) =>
-                            updateSettings({
-                                gridColumns: keepOrder(settings.gridColumns, [...picked, "title"], GRID_COLUMNS),
                             })
                         }
                     />
@@ -286,6 +574,11 @@ function SettingsGroups() {
         </>
     );
 }
+
+const WORK_SETTING_DETAILS_SORT =
+    "How the list sorts when its address names no sort; the first key first. A click on a column head sorts the list for the moment, Shift adds a key.";
+
+const NOT_READ_YET: ReadonlySet<keyof WorkUiSettings> = new Set<keyof WorkUiSettings>([]);
 
 interface ChoiceProps<T extends string> {
     label: string;

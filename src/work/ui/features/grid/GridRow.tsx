@@ -1,31 +1,32 @@
 /**
- * The rows of the grid on the kit's row face: an item row (drag, drop, tick, inline title edit), the quick add row
- * and a group head of the list. Each one carries `data-index`, so the window measures its real height.
+ * The rows of the grid on the kit's row face: an item row (a grip to drag, drop, tick, inline title edit, a title
+ * that is a real link, the verbs on hover), a project row on the page across projects, the quick add row and a group
+ * head of the list. Each one carries `data-index`, so the window measures its real height.
  */
+
+import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
-import {
-    COLUMN_LABEL,
-    type GridFeatures,
-    gridColumnOf,
-    kitCellOf,
-    PARENT_COLUMN,
-    TypeGlyph,
-} from "@app/work/ui/features/grid/columns";
+import { type GridFeatures, groupWords, isProjectNode, kitCellOf, TypeGlyph } from "@app/work/ui/features/grid/columns";
 import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/features/grid/rows";
-import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
+import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from "@genesiscz/utils/ui/components/dropdown-menu";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ITEM_TYPES, type ItemType } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { Link } from "@tanstack/react-router";
 import { flexRender, type Row } from "@tanstack/react-table";
 import { type TaskColumn, TaskRow } from "@ui/vitrinka/domain/task-row";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Ellipsis, FolderKanban, GripVertical, Plus } from "lucide-react";
 import {
     type KeyboardEvent,
     type MouseEvent,
@@ -36,6 +37,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { toast } from "sonner";
 
 /** How far one level of the tree steps the title in. */
 const INDENT_REM = 1;
@@ -52,6 +54,8 @@ const DROP_CLASS: Record<DropZone, string> = {
 
 const CARET_CLASS =
     "flex size-4 shrink-0 items-center justify-center rounded-sm text-vk-muted-foreground hover:bg-[var(--work-wash-strong)] hover:text-vk-foreground";
+
+export type RowVerb = "add-child" | "add-below" | "add-more" | "move" | "copy-link" | `type:${ItemType}`;
 
 export interface ItemRowProps {
     row: Row<GridFeatures, GridItem>;
@@ -78,10 +82,11 @@ export interface ItemRowProps {
     onOpen: (ref: string) => void;
     onFocusRow: (index: number) => void;
     onTick: (item: GridItem, tick: Tick) => void;
-    /** A press with Shift, Cmd or Ctrl: the grid extends or toggles the selection. */
+    /** A press with Shift, Cmd or Ctrl outside the title link: the grid extends or toggles the selection. */
     onPick: (item: GridItem, event: MouseEvent<HTMLElement>) => void;
     onEditDone: (item: GridItem, title: string | undefined) => void;
     onDive: (ref: string) => void;
+    onVerb: (item: GridItem, verb: RowVerb) => void;
 }
 
 function TitleEditor({ title, onDone }: { title: string; onDone: (title: string | undefined) => void }) {
@@ -119,11 +124,115 @@ function TitleEditor({ title, onDone }: { title: string; onDone: (title: string 
     );
 }
 
-/** The ref of a row. A task under its handoff in the tree shows its slot, with the whole ref as its title. */
+/**
+ * The ref of a row, as a button that copies it (W3-15): a double click selects nothing and opens nothing. A task under
+ * its handoff in the tree shows its slot, with the whole ref as its title.
+ */
 function RefCell({ node, mode }: { node: OutlineNode; mode: "tree" | "list" }) {
     const label = refLabel(node, mode);
-    return label === node.ref ? label : <span title={node.ref}>{label}</span>;
+
+    return (
+        <button
+            type="button"
+            className="-mx-0.5 rounded-sm px-0.5 hover:bg-[var(--work-wash)] hover:text-vk-foreground"
+            title={`${node.ref}. Click to copy it.`}
+            aria-label={`Copy ${node.ref}`}
+            onClick={(event) => {
+                event.stopPropagation();
+                void copyText(node.ref, `Copied ${node.ref}`);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+        >
+            {label}
+        </button>
+    );
 }
+
+async function copyText(text: string, note: string): Promise<void> {
+    try {
+        await navigator.clipboard.writeText(text);
+        toast(note);
+    } catch (error) {
+        console.debug("[work] the clipboard refused", error);
+        toast.error("The browser did not allow the copy.");
+    }
+}
+
+/** The address of an item's own page, for a new tab and "Copy link address" (W3-4). */
+function itemHref(ref: string): string {
+    return `/item/${encodeURIComponent(ref)}`;
+}
+
+function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, verb: RowVerb) => void }) {
+    const [open, setOpen] = useState(false);
+    const { node } = item;
+
+    return (
+        <span className="work-row-verbs ms-auto ps-2" data-open={open || undefined}>
+            <button
+                type="button"
+                className={VERB_CLASS}
+                aria-label={`Add an item under ${node.title}`}
+                title="Add an item under this one"
+                onClick={(event) => {
+                    event.stopPropagation();
+                    onVerb(item, "add-child");
+                }}
+            >
+                <Plus className="size-3.5" />
+            </button>
+            <DropdownMenu open={open} onOpenChange={setOpen}>
+                <DropdownMenuTrigger asChild>
+                    <button
+                        type="button"
+                        className={VERB_CLASS}
+                        aria-label={`More for ${node.title}`}
+                        title="More"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <Ellipsis className="size-3.5" />
+                    </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => onVerb(item, "add-below")}>Add an item below</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => onVerb(item, "add-child")}>Add an item under it</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => onVerb(item, "add-more")}>
+                        Add under it with every field…
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    {node.via !== "member" && (
+                        <DropdownMenuItem onSelect={() => onVerb(item, "move")}>
+                            Move to another parent…
+                        </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>Change the type</DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                            {ITEM_TYPES.map((type) => (
+                                <DropdownMenuItem
+                                    key={type}
+                                    disabled={type === node.type}
+                                    onSelect={() => onVerb(item, `type:${type}`)}
+                                >
+                                    <TypeGlyph type={type} />
+                                    {typeFace(type).label}
+                                </DropdownMenuItem>
+                            ))}
+                        </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => onVerb(item, "copy-link")}>Copy the link</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => window.open(itemHref(node.ref), "_blank", "noopener")}>
+                        Open in a new tab
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
+        </span>
+    );
+}
+
+const VERB_CLASS =
+    "flex size-6 items-center justify-center rounded-sm text-vk-muted-foreground hover:bg-[var(--work-wash-strong)] hover:text-vk-foreground focus-visible:outline-2 focus-visible:outline-vk-accent";
 
 export const ItemRow = memo(function ItemRow({
     row,
@@ -148,9 +257,11 @@ export const ItemRow = memo(function ItemRow({
     onPick,
     onEditDone,
     onDive,
+    onVerb,
 }: ItemRowProps) {
     const item = row.original;
     const { node } = item;
+    const project = isProjectNode(node);
     const own = useRef<HTMLDivElement | null>(null);
     const drag = useDraggable({ id: node.key, disabled: !canDrag || editing });
     const { setNodeRef: setDragRef } = drag;
@@ -185,22 +296,47 @@ export const ItemRow = memo(function ItemRow({
 
     const title = editing ? (
         <TitleEditor title={node.title} onDone={(next) => onEditDone(item, next)} />
+    ) : project ? (
+        <Link
+            to="/p/$project"
+            params={{ project: node.project }}
+            className={cn(TITLE_CLASS, "text-vk-foreground")}
+            title={`Open ${node.project}`}
+            data-row-link=""
+            onFocus={() => onFocusRow(index)}
+        >
+            {node.title}
+        </Link>
     ) : (
-        <button
-            type="button"
+        // A real link: Cmd-click and a middle click open the item's page in a new tab, the browser's menu copies its
+        // address; a plain click opens it beside the grid.
+        <a
+            href={itemHref(node.ref)}
             data-task-id={node.ref}
+            data-row-link=""
             className={cn(TITLE_CLASS, node.match ? "text-vk-foreground" : "text-vk-muted-foreground")}
             aria-current={current ? "true" : undefined}
+            title={node.title}
             onFocus={() => onFocusRow(index)}
             onClick={(event) => {
-                if (!event.defaultPrevented) {
-                    onFocusRow(index);
-                    onOpen(node.ref);
+                if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                ) {
+                    return;
                 }
+
+                event.preventDefault();
+                onFocusRow(index);
+                onOpen(node.ref);
             }}
         >
             {node.title}
-        </button>
+        </a>
     );
 
     const data: Record<`data-${string}`, string | number | undefined> = {
@@ -208,6 +344,7 @@ export const ItemRow = memo(function ItemRow({
         "data-key": node.key,
         "data-match": String(node.match),
         "data-drop": dropZone,
+        "data-project-row": project ? "true" : undefined,
     };
 
     if (tick === "some") {
@@ -217,15 +354,36 @@ export const ItemRow = memo(function ItemRow({
 
     return (
         <TaskRow
-            task={{ key: node.ref, title: node.title, stateWord: stateFace(node.state).label }}
-            lead={showState ? false : <StateGlyph state={node.state} />}
-            type={showType ? <TypeGlyph type={node.type} /> : null}
-            keyCell={showRef ? <RefCell node={node} mode={mode} /> : ""}
+            task={{ key: node.ref, title: node.title, stateWord: project ? "Project" : stateFace(node.state).label }}
+            lead={showState || project ? false : <StateGlyph state={node.state} />}
+            type={
+                showType ? (
+                    project ? (
+                        <FolderKanban className="size-3.5 text-vk-muted-foreground" />
+                    ) : (
+                        <TypeGlyph type={node.type} />
+                    )
+                ) : null
+            }
+            keyCell={showRef && !project ? <RefCell node={node} mode={mode} /> : ""}
             title={
                 <span
                     className="flex min-w-0 flex-1 items-center gap-1"
                     style={mode === "tree" ? { paddingInlineStart: `${node.depth * INDENT_REM}rem` } : undefined}
                 >
+                    {canDrag && !editing ? (
+                        <span
+                            className="work-row-grip flex size-4 shrink-0 items-center justify-center text-vk-muted-foreground"
+                            aria-label={`Drag ${node.title} to another place`}
+                            title="Drag to move it. Alt and an arrow move it too."
+                            {...drag.attributes}
+                            {...drag.listeners}
+                        >
+                            <GripVertical className="size-3.5" />
+                        </span>
+                    ) : (
+                        mode === "tree" && <span aria-hidden="true" className="size-4 shrink-0" />
+                    )}
                     {mode === "tree" &&
                         (canExpand ? (
                             <button
@@ -243,6 +401,7 @@ export const ItemRow = memo(function ItemRow({
                             <span aria-hidden="true" className="size-4 shrink-0" />
                         ))}
                     {title}
+                    {!project && <BlockedBadge blockedBy={node.blockedBy} />}
                     {deeper && (
                         <button
                             type="button"
@@ -253,29 +412,43 @@ export const ItemRow = memo(function ItemRow({
                             {node.children} below
                         </button>
                     )}
+                    {project ? (
+                        <span className="work-count shrink-0 ps-2">
+                            {node.rollup.open} open of {node.rollup.total}
+                        </span>
+                    ) : (
+                        !editing && <RowVerbs item={item} onVerb={onVerb} />
+                    )}
                 </span>
             }
             cells={trailing}
-            onOpen={() => onOpen(node.ref)}
+            onOpen={project ? undefined : () => onOpen(node.ref)}
             selected={current}
             focused={focused}
             checked={tick === "all"}
-            select={{
-                checked: tick === "all",
-                onChange: () => onTick(item, tick),
-                label: `Select ${node.title}`,
-            }}
+            select={
+                project
+                    ? undefined
+                    : {
+                          checked: tick === "all",
+                          onChange: () => onTick(item, tick),
+                          label: `Select ${node.title}`,
+                      }
+            }
             className={cn(
-                !node.match && "opacity-60",
+                !node.match && !project && "opacity-60",
+                project && "font-medium",
                 drag.isDragging && "opacity-40",
                 dropZone && DROP_CLASS[dropZone]
             )}
             data={data}
             rowRef={rowRef}
             rowProps={{
-                ...(canDrag && !editing ? drag.listeners : {}),
                 onClickCapture: (event: MouseEvent<HTMLDivElement>) => {
-                    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+                    // A modified click on the title link is the browser's (a new tab); anywhere else it selects.
+                    const onLink = event.target instanceof Element && event.target.closest("[data-row-link]") !== null;
+
+                    if (!onLink && !project && (event.shiftKey || event.metaKey || event.ctrlKey)) {
                         event.preventDefault();
                         event.stopPropagation();
                         onPick(item, event);
@@ -385,31 +558,25 @@ export interface GroupRowProps {
     measure: (el: Element | null) => void;
 }
 
-function groupLabel(columnId: string, value: unknown, titles: ReadonlyMap<string, string>): string {
-    const text = typeof value === "string" ? value : "";
+/** The sum of the estimates in a group, for its head (M2-14). */
+function groupHours(row: Row<GridFeatures, GridItem>): number {
+    let hours = 0;
 
-    switch (columnId) {
-        case "state":
-            return stateFace(text).label;
-        case "type":
-            return typeFace(text).label;
-        case "severity":
-            return severityFace(text === "" ? undefined : text)?.label ?? "No severity";
-        case "worker":
-            return text === "" ? "Nobody works on it" : text;
-        case PARENT_COLUMN:
-            return text === "" ? "No parent" : (titles.get(text) ?? text);
-        default: {
-            const name = gridColumnOf(columnId);
-            return text === "" ? `No ${name === undefined ? "value" : COLUMN_LABEL[name].toLowerCase()}` : text;
+    for (const leaf of row.getLeafRows()) {
+        if (!leaf.getIsGrouped()) {
+            hours += leaf.original.node.estimate ?? 0;
         }
     }
+
+    return hours;
 }
 
-/** The head of one group of the list: its name and how many rows it holds; a press folds it. */
+/** The head of one group of the list: its name, how many rows it holds and their estimate; a press folds it. */
 export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
     const expanded = row.getIsExpanded();
-    const label = groupLabel(row.groupingColumnId ?? "", row.groupingValue, titles);
+    const label = groupWords(row.groupingColumnId ?? "", row.groupingValue, titles);
+    const count = row.getLeafRows().filter((leaf) => !leaf.getIsGrouped()).length;
+    const hours = groupHours(row);
 
     return (
         <div
@@ -417,6 +584,7 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
             role="row"
             data-index={index}
             className="kit-row relative -mx-2 flex min-h-[var(--row-list)] items-center gap-2 px-2"
+            style={{ paddingInlineStart: `calc(${row.depth * INDENT_REM}rem + 0.5rem)` }}
         >
             <button
                 type="button"
@@ -427,7 +595,12 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
                 <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
                 <span className="truncate">{label}</span>
             </button>
-            <span className="work-count">{row.subRows.length}</span>
+            <span className="work-count">{count}</span>
+            {hours > 0 && (
+                <span className="work-count" title="The estimates of the items in this group">
+                    {hours} h
+                </span>
+            )}
         </div>
     );
 }
