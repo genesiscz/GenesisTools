@@ -254,9 +254,10 @@ export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US
         <div ref={trackRef}><AnimatePresence>
           {groups.map(group => <DaySection key={group.day} id={`${id}-${group.day}`} fresh={!initialDays.has(group.day)} reduced={reduced}>
             <div className={styles.day} role="heading" aria-level={headingLevel} id={`${id}-${group.day}`}>
-              <span>{group.label}</span>
+              {/* One reading for the eye and the ear: "Today, 4 updates". The comma is read, the gap is seen. */}
+              <span>{group.label}<span className={styles.srOnly}>,</span></span>
               <span className={styles.count} aria-hidden="true"><RollingCount value={group.rows.length} reduced={reduced} /> {group.rows.length === 1 ? "update" : "updates"}</span>
-              <span className={styles.srOnly}>{`, ${group.rows.length} ${group.rows.length === 1 ? "update" : "updates"}`}</span>
+              <span className={styles.srOnly}>{`${group.rows.length} ${group.rows.length === 1 ? "update" : "updates"}`}</span>
             </div>
             <ol className={styles.list}>
               <AnimatePresence>
