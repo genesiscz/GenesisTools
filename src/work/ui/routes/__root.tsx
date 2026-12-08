@@ -4,6 +4,7 @@ import { workQuery } from "@app/work/ui/lib/hooks";
 import { changedOnScreen, type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
 import { parseWorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
+import { useUndoKeys } from "@app/work/ui/lib/undo";
 import appCss from "@app/work/ui/styles.css?url";
 import { AppShell, AppSidebar, type SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
@@ -116,7 +117,8 @@ function WorkShell({ children }: { children: ReactNode }) {
     const project = projectOf(pathname);
     const projects = useQuery(workQuery("projects", {}));
     const client = useQueryClient();
-    const { settings } = useWorkSettings();
+    const { settings } = useWorkSettings(project);
+    useUndoKeys();
     const live = useLiveWork({
         onRemoteChange: (change) => {
             const count = settings.toastOnRemoteChange ? changedOnScreen(client, change.items) : 0;

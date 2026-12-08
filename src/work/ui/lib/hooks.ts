@@ -5,6 +5,7 @@
  */
 import {
     callWork,
+    callWorkLoose,
     newRequestId,
     unwrapWork,
     WorkCallError,
@@ -13,6 +14,7 @@ import {
 } from "@app/work/ui/lib/api";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import type { WorkSearch } from "@app/work/ui/lib/search";
+import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
 import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
@@ -52,6 +54,11 @@ export interface WorkWrite<M extends WorkMethodName> {
     call?: WorkCallOptions;
     /** What the cached outlines show until the reply is here. A refused write puts the old rows back. */
     optimistic?: (outline: OutlineResult) => OutlineResult;
+    /**
+     * The hooks put a write that the store can take back on the undo stack, with a note. False leaves it off (a
+     * view with its own undo); a string replaces the note's words.
+     */
+    undo?: false | string;
 }
 
 function taken<M extends WorkMethodName>(method: M, reply: Reply<WorkResults[M]>): WorkOk<M> {
@@ -102,6 +109,260 @@ export async function writeWork<M extends WorkMethodName>(
     }
 }
 
+/** The params of a write as a plain record, for the undo planner that reads them by name. */
+function recordOf(value: unknown): Record<string, unknown> {
+    return typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value)) : {};
+}
+
+/**
+ * A write by method name, for an undo or a redo: the planner builds its params from the store's own values, so the
+ * method table's types cannot check them here; the store still judges every param. Every work query goes stale after.
+ */
+export async function writeWorkLoose(
+    client: QueryClient,
+    method: string,
+    params: Record<string, unknown>,
+    call: WorkCallOptions = {}
+): Promise<void> {
+    try {
+        unwrapWork(method, await callWorkLoose(method, params, { ...call, request: call.request ?? newRequestId() }));
+    } finally {
+        void client.invalidateQueries({ queryKey: workKeys.all });
+    }
+}
+
+const FIELD_LABEL: Record<string, string> = {
+    title: "Title",
+    type: "Type",
+    severity: "Severity",
+    for: "For",
+    body: "Text",
+    acceptance: "Acceptance",
+    tags: "Tags",
+    start: "Start",
+    due: "Due",
+    estimate: "Estimate",
+    parent: "Parent",
+    where: "Where",
+    why: "Why",
+    userSees: "What a user sees",
+    cost: "Cost",
+};
+
+/** The value each edited key had before, or undefined when one of them cannot be put back. */
+export function editInverse(
+    shown: WorkResults["show"],
+    params: Record<string, unknown>
+): Record<string, unknown> | undefined {
+    const item = shown.item;
+    const fields = recordOf(item.fields);
+    const before: Record<string, unknown> = {};
+
+    for (const key of Object.keys(params)) {
+        if (key === "ref") {
+            continue;
+        }
+
+        if (key === "title" || key === "type") {
+            before[key] = item[key];
+        } else if (key === "tags") {
+            before.tags = [...item.tags];
+        } else if (key === "body" || key === "acceptance") {
+            before[key] = item[key] ?? null;
+        } else if (key === "start" || key === "due" || key === "estimate") {
+            before[key] = fields[key] ?? null;
+        } else if (key === "parent") {
+            before.parent = shown.ancestors.at(-1)?.ref ?? null;
+        } else if (key === "severity" || key === "for") {
+            // These cannot be cleared, so an item that had none cannot get its "none" back.
+            if (item[key] === undefined) {
+                return undefined;
+            }
+
+            before[key] = item[key];
+        } else if (key === "where" || key === "why" || key === "userSees" || key === "cost") {
+            if (fields[key] === undefined) {
+                return undefined;
+            }
+
+            before[key] = fields[key];
+        } else {
+            return undefined;
+        }
+    }
+
+    return before;
+}
+
+function editLabel(title: string, params: Record<string, unknown>): string {
+    const keys = Object.keys(params).filter((key) => key !== "ref");
+    const only = keys.length === 1 ? keys[0] : undefined;
+
+    if (only !== undefined && only !== "body" && only !== "acceptance" && only !== "tags") {
+        const value = params[only];
+        const shown = value === null || value === undefined ? "none" : String(value);
+        return `${FIELD_LABEL[only] ?? only} of "${title}" set to ${shown}`;
+    }
+
+    return only !== undefined ? `${FIELD_LABEL[only] ?? only} of "${title}" changed` : `"${title}" edited`;
+}
+
+/** The title and the place of a node in the cached outlines: its parent and the siblings around it. */
+function placeInCache(
+    client: QueryClient,
+    ref: string
+): { title: string; parent: string | null; above?: string; below?: string } | undefined {
+    for (const [, outline] of client.getQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") })) {
+        const nodes = outline?.nodes ?? [];
+        const at = nodes.findIndex((node) => node.ref === ref);
+        const node = nodes[at];
+
+        if (node === undefined) {
+            continue;
+        }
+
+        const parent = node.parent ?? null;
+        const siblings = nodes.filter((other) => (other.parent ?? null) === parent && other.depth === node.depth);
+        const index = siblings.findIndex((other) => other.ref === ref);
+        return { title: node.title, parent, above: siblings[index - 1]?.ref, below: siblings[index + 1]?.ref };
+    }
+
+    return undefined;
+}
+
+const UNDO_WHY = "Undone in the dashboard.";
+
+function refsParam(params: Record<string, unknown>): string[] {
+    if (Array.isArray(params.refs)) {
+        return params.refs.filter((ref): ref is string => typeof ref === "string");
+    }
+
+    return typeof params.ref === "string" ? [params.ref] : [];
+}
+
+function countLabel(verb: string, refs: string[], title: string | undefined): string {
+    return refs.length === 1 && title !== undefined ? `${verb} "${title}"` : `${verb} ${refs.length} items`;
+}
+
+/**
+ * What takes a write back, read before the write: the old values of an edit, the old place of a move, the inverse
+ * verb of a state change. Undefined for a write the store has no inverse for (a comment, an accept, a reopen).
+ */
+export async function planUndo(
+    client: QueryClient,
+    method: string,
+    rawParams: unknown,
+    call: WorkCallOptions
+): Promise<((reply: { data: unknown }) => UndoEntry | undefined) | undefined> {
+    const params = recordOf(rawParams);
+    const write = (name: string, next: Record<string, unknown>) => () => writeWorkLoose(client, name, next, call);
+    const redo = write(method, params);
+    const ref = typeof params.ref === "string" ? params.ref : undefined;
+
+    if (method === "edit" && ref !== undefined) {
+        const shown = unwrapWork("show", await callWork("show", { ref }, call));
+        const before = editInverse(shown, params);
+        return before === undefined
+            ? undefined
+            : () => ({ label: editLabel(shown.item.title, params), undo: write("edit", { ref, ...before }), redo });
+    }
+
+    if (method === "move" && ref !== undefined) {
+        const place = placeInCache(client, ref);
+
+        if (place === undefined) {
+            return undefined;
+        }
+
+        const back = {
+            ref,
+            parent: place.parent,
+            ...(place.above !== undefined
+                ? { after: place.above }
+                : place.below !== undefined
+                  ? { before: place.below }
+                  : {}),
+        };
+        return () => ({ label: `Moved "${place.title}"`, undo: write("move", back), redo });
+    }
+
+    if ((method === "link" || method === "unlink") && ref !== undefined) {
+        const other = method === "link" ? "unlink" : "link";
+        const word = method === "link" ? "Linked" : "Unlinked";
+        return () => ({ label: `${word} ${ref} and ${String(params.to)}`, undo: write(other, params), redo });
+    }
+
+    const refs = refsParam(params);
+    const title = refs.length === 1 && refs[0] !== undefined ? placeInCache(client, refs[0])?.title : undefined;
+
+    if (method === "claim" && ref !== undefined) {
+        return () => ({ label: countLabel("Claimed", refs, title), undo: write("release", { ref }), redo });
+    }
+
+    if (method === "release" && ref !== undefined) {
+        return () => ({ label: countLabel("Released", refs, title), undo: write("claim", { ref }), redo });
+    }
+
+    if (method === "finish" || method === "confirm" || method === "drop") {
+        const word = { finish: "Finished", confirm: "Confirmed", drop: "Dropped" }[method];
+        // The store has no way back to the old state: a reopen is the inverse it has, so the item comes back reopened.
+        const undo = async () => {
+            await Promise.all(refs.map((one) => write("reopen", { ref: one, why: UNDO_WHY, deliver: "never" })()));
+        };
+        return () => ({ label: countLabel(word, refs, title), undo, redo });
+    }
+
+    if (method === "add") {
+        return (reply) => {
+            const added = recordOf(reply.data).items;
+            const first = Array.isArray(added) ? recordOf(added[0]) : {};
+            const id = typeof first.id === "string" ? first.id : undefined;
+            const name = typeof first.title === "string" ? first.title : "the new item";
+
+            // There is no delete: the undo of a create drops the item with a reason.
+            return id === undefined
+                ? undefined
+                : {
+                      label: `Created "${name}"`,
+                      undo: write("drop", {
+                          refs: [id],
+                          why: "Created by mistake; undone in the dashboard (dropped, not deleted).",
+                      }),
+                  };
+        };
+    }
+
+    return undefined;
+}
+
+/** Writes, then records the write on the undo stack when it can be taken back and the caller did not opt out. */
+async function writeWithUndo<M extends WorkMethodName>(
+    client: QueryClient,
+    method: M,
+    write: WorkWrite<M>
+): Promise<WorkOk<M>> {
+    const wanted = write.undo !== false && write.call?.dryRun !== true;
+    let plan: Awaited<ReturnType<typeof planUndo>>;
+
+    if (wanted) {
+        try {
+            plan = await planUndo(client, method, write.params, write.call ?? {});
+        } catch (error) {
+            // A failed read of the old values costs the undo, never the write.
+            console.debug("[work] no undo for this write", method, error);
+        }
+    }
+
+    const reply = await writeWork(client, method, write);
+    const entry = reply.data !== null && reply.ok ? plan?.(reply) : undefined;
+
+    if (entry !== undefined) {
+        pushUndo(typeof write.undo === "string" ? { ...entry, label: write.undo } : entry);
+    }
+
+    return reply;
+}
+
 /** The tree of a project for the URL's search. The rows of the last search stay while the next one loads. */
 export function useOutline(project: string, search: WorkSearch) {
     const { for: forWhom, dueFrom, dueTo } = search;
@@ -130,7 +391,7 @@ export function useFacets(project: string, root?: string) {
 /** Any write method. Pass `optimistic` when the outline can show the effect before the reply. */
 export function useWorkWrite<M extends WorkMethodName>(method: M) {
     const client = useQueryClient();
-    return useMutation({ mutationFn: (write: WorkWrite<M>) => writeWork(client, method, write) });
+    return useMutation({ mutationFn: (write: WorkWrite<M>) => writeWithUndo(client, method, write) });
 }
 
 /** A move in the tree or the order. The cached outlines show it at once. */
@@ -138,7 +399,7 @@ export function useMove(project: string) {
     const client = useQueryClient();
     return useMutation({
         mutationFn: (move: OutlineMove) =>
-            writeWork(client, "move", {
+            writeWithUndo(client, "move", {
                 params: move,
                 call: { project },
                 optimistic: (outline) => moveInOutline(outline, move),
@@ -156,10 +417,11 @@ function refsOf(params: { ref: string } | { refs: string[] }): string[] {
 export function useStateVerb<V extends StateVerb>(verb: V, project: string) {
     const client = useQueryClient();
     return useMutation({
-        mutationFn: (write: { params: WorkInput<V>; call?: WorkCallOptions }) =>
-            writeWork<V>(client, verb, {
+        mutationFn: (write: { params: WorkInput<V>; call?: WorkCallOptions; undo?: false | string }) =>
+            writeWithUndo<V>(client, verb, {
                 params: write.params,
                 call: { project, ...write.call },
+                undo: write.undo,
                 optimistic: (outline) => patchOutline(outline, refsOf(write.params), { state: VERB_STATE[verb] }),
             }),
     });
