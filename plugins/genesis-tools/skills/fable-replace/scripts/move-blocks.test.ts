@@ -2938,6 +2938,66 @@ describe("a block ends at its closing character, and code after it on the line i
     });
 });
 
+describe("a replace with imports=fix drops the target imports only the old declaration used", () => {
+    const setupDir = (): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-replace-cleanup-"));
+        writeFileSync(join(dir, "src.ts"), 'export function build(): string {\n    return "new";\n}\n');
+        writeFileSync(
+            join(dir, "a.ts"),
+            [
+                'import { join, resolve } from "node:path";',
+                'import fs from "node:fs";',
+                "",
+                "export function build(): string {",
+                '    return join("a", "b") + String(fs.existsSync("x"));',
+                "}",
+                "",
+                'export const root = resolve(".");',
+                "",
+            ].join("\n")
+        );
+        return dir;
+    };
+    const replace = (dir: string, imports?: "fix"): Promise<unknown> =>
+        run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "src.ts",
+                    to: "a.ts",
+                    symbol: "build",
+                    mode: "copy",
+                    at: { replace: { symbol: "build" } },
+                    ...(imports === undefined ? {} : { imports }),
+                },
+            ],
+        });
+
+    test("join and the default fs go, resolve stays", async () => {
+        const dir = setupDir();
+        await replace(dir, "fix");
+        expect(readFileSync(join(dir, "a.ts"), "utf8")).toBe(
+            [
+                'import { resolve } from "node:path";',
+                "",
+                "export function build(): string {",
+                '    return "new";',
+                "}",
+                "",
+                'export const root = resolve(".");',
+                "",
+            ].join("\n")
+        );
+    });
+
+    test("without imports=fix the imports stay", async () => {
+        const dir = setupDir();
+        await replace(dir);
+        expect(readFileSync(join(dir, "a.ts"), "utf8")).toContain('import { join, resolve } from "node:path";');
+    });
+});
+
 describe("the copy marker's refusals", () => {
     const dir = mkdtempSync(join(tmpdir(), "fr-copy-spec-"));
     writeFileSync(join(dir, "src.ts"), "export const a = 1;\n");

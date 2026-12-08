@@ -1974,6 +1974,42 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
         }
     }
 
+    // A replace swaps out a declaration: the target's imports only it used go, the way a cut cleans its source.
+    for (const targetAbs of new Set(fixing.filter((m) => m.replacedText !== undefined).map((m) => m.toAbs))) {
+        const target = planFor(targetAbs);
+        const into = moves.filter((m) => m.toAbs === targetAbs);
+        let after = target.text;
+        for (const move of into.filter((m) => m.replacedText !== undefined)) {
+            after = after.replace(move.replacedText ?? "", () => move.blockText);
+        }
+
+        const appended = into.filter((m) => m.replacedText === undefined).map((m) => m.blockText);
+        const usedBefore = reader.uses(target.text, targetAbs);
+        const usedAfter = reader.uses([after, ...appended].join("\n"), targetAbs);
+        const gone = (name: string): boolean => usedBefore(name) && !usedAfter(name);
+        for (const [index, statement] of target.statements.entries()) {
+            if (statement.keyword !== "import" || target.removed.has(index) || target.bare.has(index)) {
+                continue;
+            }
+
+            const all = target.named.get(index) ?? statement.named ?? [];
+            const named = all.filter((entry) => !gone(entry.local));
+            const heads = [statement.defaultName, statement.namespace].filter(
+                (name): name is string => name !== undefined
+            );
+            const headsGone = heads.filter(gone);
+            if (named.length === all.length && headsGone.length === 0) {
+                continue;
+            }
+
+            if (named.length === 0 && headsGone.length === heads.length) {
+                dropOrBare(target, index);
+            } else if (named.length !== all.length) {
+                target.named.set(index, named);
+            }
+        }
+    }
+
     const edits: FileEdit[] = [];
     for (const plan of plans.values()) {
         const ops = planOps(plan, "imports=fix");
