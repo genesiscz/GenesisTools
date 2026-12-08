@@ -1,5 +1,4 @@
 import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
-import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import {
@@ -22,6 +21,7 @@ import { runMonitor } from "./monitor";
 import { renderCheck, renderRules, renderStatus } from "./render";
 import { runRulesEditor } from "./rules-editor";
 import { DEFAULT_SAMPLE_EVERY, disableSampler, enableSampler, SAMPLE_TASK_NAME, samplerStatus } from "./sampler";
+import { scopeFlag } from "./scope-flag";
 
 const { log, out } = logger.scoped("power");
 
@@ -76,16 +76,6 @@ function wantsJson(command: Command): boolean {
 
 function collect(value: string, previous: string[]): string[] {
     return [...previous, value];
-}
-
-function scopeFlag(subcommand: string, given: unknown) {
-    return pickEnumFlag({
-        tool: toolCommand(`macos battery ${subcommand}`),
-        subcommand: ["battery", subcommand],
-        flag: "--scope",
-        given,
-        values: PAUSE_SCOPES,
-    });
 }
 
 function createRulesCommand(): Command {
