@@ -11,6 +11,7 @@ import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
 import { type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
 import { ancestorsOf, descendantIds, type Rollup, rollupOf, rootIds } from "./tree";
+import { isWatching } from "./watch";
 import type { PairingRow } from "./wire";
 
 export { type ItemRow, toRow, workerLabel } from "./row";
@@ -179,9 +180,63 @@ export interface ShowResult {
     rollup?: Rollup;
     /** Its outside copies, one per connector; absent when it has none. Only the `show` method reads them. */
     pairings?: PairingRow[];
+    /** Whether the reader watches it. */
+    watching: boolean;
 }
 
-export function showItem(db: Database, ref: string): ShowResult | null {
+/** A comment's payload as `show` gives it: its id, its newest text, and when it was edited or that it was deleted. */
+export interface ShownComment {
+    id: string;
+    text?: string;
+    edited?: string;
+    deleted?: boolean;
+}
+
+/**
+ * The log as a reader sees it: each comment carries its id and its newest text, a deleted one loses its text, and the
+ * edit and delete changes fold into the comment they changed. The journal keeps every one of them.
+ */
+export function foldComments(log: Change[]): Change[] {
+    const comments = new Map<number, ShownComment>();
+
+    for (const change of log) {
+        const payload = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
+        const text = Reflect.get(payload, "text");
+
+        if (change.kind === "commented") {
+            comments.set(change.seq, { id: String(change.seq), ...(typeof text === "string" ? { text } : {}) });
+            continue;
+        }
+
+        const target = comments.get(Number(Reflect.get(payload, "comment")));
+
+        if (target === undefined) {
+            continue;
+        }
+
+        if (change.kind === "comment-edited" && typeof text === "string") {
+            target.text = text;
+            target.edited = change.ts;
+        }
+
+        if (change.kind === "comment-deleted") {
+            delete target.text;
+            target.deleted = true;
+        }
+    }
+
+    return log.flatMap((change) => {
+        if (change.kind === "comment-edited" || change.kind === "comment-deleted") {
+            return [];
+        }
+
+        const comment = change.kind === "commented" ? comments.get(change.seq) : undefined;
+        return [comment === undefined ? change : { ...change, payload: comment }];
+    });
+}
+
+/** One item with its context; `watcher` (see `watcherOf`) sets `watching`. */
+export function showItem(db: Database, ref: string, watcher?: string): ShowResult | null {
     const view = sqlView(db);
     const resolved = view.resolve(ref);
 
@@ -202,9 +257,10 @@ export function showItem(db: Database, ref: string): ShowResult | null {
         item,
         refs: { out, in: view.refsTo(item.id) },
         pointers: view.pointers(item.id),
-        log: view.changes(item.id),
+        log: foldComments(view.changes(item.id)),
         ancestors: ancestorsOf(db, item.id),
         children,
+        watching: watcher !== undefined && isWatching(db, item.id, watcher),
     };
     const rollup = rollupOf(db, [item.id]).get(item.id);
 

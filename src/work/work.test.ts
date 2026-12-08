@@ -248,6 +248,7 @@ describe("doors", () => {
             "work_tree",
             "work_triage",
             "work_uiGet",
+            "work_watching",
             "work_write",
         ]);
         const spotted = await group.entries.work_spot.handler({
@@ -528,6 +529,90 @@ describe("write params and guards (UX round P2)", () => {
         expect(
             log.filter((change) => SafeJSON.stringify(change.payload).includes("Login still takes 4 s"))
         ).toHaveLength(1);
+    });
+});
+
+describe("comments and watches (UX round P5)", () => {
+    const other: Actor = { ...actor, sessionId: "sess-b", sessionTitle: "session b" };
+    const owner: Actor = { ...actor, kind: "owner", harness: "web", sessionId: null, sessionTitle: null };
+
+    function session(who: Actor = actor): WorkSession {
+        return {
+            ctx: { ...ctx(), actor: who },
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>, who: Actor = actor): Promise<T> {
+        const reply = await callWork(method, params, session(who));
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    async function commented(): Promise<{ ref: string; comment: string }> {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "talked about" })).items[0];
+        await call("comment", { ref: made.id, text: "first words" });
+        const shown = await call<ShowResult>("show", { ref: made.id });
+        const entry = shown.log.find((change) => change.kind === "commented");
+        return { ref: made.id, comment: String(Reflect.get(Object(entry?.payload), "id")) };
+    }
+
+    test("the writer edits its own comment; show gives the new text, the journal keeps the old", async () => {
+        const { ref, comment } = await commented();
+        await call("commentEdit", { ref, comment, text: "better words" });
+
+        const shown = await call<ShowResult>("show", { ref });
+        const comments = shown.log.filter((change) => change.kind.startsWith("comment"));
+        expect(comments).toHaveLength(1);
+        expect(comments[0].payload).toMatchObject({ id: comment, text: "better words", edited: expect.any(String) });
+        const kept = db
+            .query<{ payload: string }, []>("SELECT payload FROM changes WHERE kind = 'comment-edited'")
+            .get();
+        expect(SafeJSON.parse(kept?.payload ?? "null")).toMatchObject({
+            text: "better words",
+            previous: "first words",
+        });
+    });
+
+    test("another session may not edit or delete the comment; the owner may delete it", async () => {
+        const { ref, comment } = await commented();
+
+        for (const [method, extra] of [
+            ["commentEdit", { text: "not mine" }],
+            ["commentDelete", {}],
+        ] as const) {
+            const refused = await callWork(method, { ref, comment, ...extra }, session(other));
+            expect(refused).toMatchObject({ ok: false, diagnostics: [{ code: "NOT_YOUR_COMMENT" }] });
+        }
+
+        await call("commentDelete", { ref, comment }, owner);
+        const shown = await call<ShowResult>("show", { ref });
+        const entry = shown.log.find((change) => change.kind === "commented");
+        expect(entry?.payload).toEqual({ id: comment, deleted: true });
+        expect(await callWork("commentEdit", { ref, comment, text: "again" }, session())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "COMMENT_DELETED" }],
+        });
+    });
+
+    test("watch, watching and show agree per watcher; off stops it", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "epic", title: "watched" })).items[0];
+        expect(await call<unknown>("watch", { ref: made.id })).toEqual({ item: made.id, watching: true });
+        expect(await call<unknown>("watching", {})).toEqual({ items: [made.id] });
+        expect((await call<ShowResult>("show", { ref: made.id })).watching).toBe(true);
+        expect((await call<ShowResult>("show", { ref: made.id }, owner)).watching).toBe(false);
+        expect(await call<unknown>("watching", { who: "owner" })).toEqual({ items: [] });
+
+        await call("watch", { ref: made.id, on: false });
+        expect(await call<unknown>("watching", {})).toEqual({ items: [] });
     });
 });
 

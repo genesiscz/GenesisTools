@@ -76,6 +76,9 @@ export type WorkCommand =
     | { verb: "confirm"; refs: string[]; ifRev?: number }
     | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string }
     | { verb: "comment"; ref: string; text: string }
+    /** `comment` is the comment's id (the seq of its change). */
+    | { verb: "comment-edit"; ref: string; comment: string; text: string }
+    | { verb: "comment-delete"; ref: string; comment: string }
     | { verb: "claim" | "release"; ref: string; ifRev?: number }
     | { verb: "add-member"; refs: string[]; to: string }
     | { verb: "reopen"; ref: string; why: string; ifRev?: number }
@@ -1322,6 +1325,88 @@ function decideLog(cmd: Extract<WorkCommand, { verb: "log" }>, view: StoreView, 
     return { ok: true, changes, legacy: [], items: [resolved.item.id], diagnostics, next: [] };
 }
 
+/** The same writer: the owner on any surface, else the same session (and the same subagent of it). */
+function sameAuthor(a: Actor, b: Actor): boolean {
+    if (a.kind === "owner" || b.kind === "owner") {
+        return a.kind === b.kind;
+    }
+
+    return a.sessionId !== null && a.sessionId === b.sessionId && a.subagentId === b.subagentId;
+}
+
+/**
+ * An edit or a delete of one comment. Only its own writer or the owner may do it. The comment's change stays in the
+ * journal; the new change keeps the text it replaces, and `show` folds both into the comment.
+ */
+function decideCommentEdit(
+    cmd: Extract<WorkCommand, { verb: "comment-edit" | "comment-delete" }>,
+    view: StoreView,
+    env: WriteEnv
+): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const id = resolved.item.id;
+    const seq = Number(cmd.comment);
+    const log = view.changes(id);
+    const comment = log.find((change) => change.kind === "commented" && change.seq === seq);
+
+    if (comment === undefined) {
+        return fail(
+            "NOT_FOUND",
+            `${id} has no comment ${cmd.comment}; \`tools work show ${id}\` lists them.`,
+            "comment"
+        );
+    }
+
+    let current = commentText(comment.payload);
+
+    for (const change of log) {
+        if (change.seq <= seq || commentOf(change.payload) !== seq) {
+            continue;
+        }
+
+        if (change.kind === "comment-deleted") {
+            return fail("COMMENT_DELETED", `Comment ${cmd.comment} on ${id} was deleted.`, "comment");
+        }
+
+        if (change.kind === "comment-edited") {
+            current = commentText(change.payload);
+        }
+    }
+
+    if (env.actor.kind !== "owner" && !sameAuthor(comment.actor, env.actor)) {
+        return fail(
+            "NOT_YOUR_COMMENT",
+            `Comment ${cmd.comment} on ${id} is another writer's; only its writer or the owner may change it.`,
+            "comment"
+        );
+    }
+
+    const change: NewChange =
+        cmd.verb === "comment-delete"
+            ? { ...base(env, id), kind: "comment-deleted", payload: { comment: seq, previous: current } }
+            : {
+                  ...base(env, id),
+                  kind: "comment-edited",
+                  payload: { comment: seq, text: cmd.text, previous: current },
+              };
+    return { ok: true, changes: [change], legacy: [], items: [id], diagnostics: [], next: [] };
+}
+
+function commentText(payload: unknown): string {
+    const text = payload !== null && typeof payload === "object" ? Reflect.get(payload, "text") : undefined;
+    return typeof text === "string" ? text : "";
+}
+
+function commentOf(payload: unknown): number | undefined {
+    const comment = payload !== null && typeof payload === "object" ? Reflect.get(payload, "comment") : undefined;
+    return typeof comment === "number" ? comment : undefined;
+}
+
 function decideComment(cmd: Extract<WorkCommand, { verb: "comment" }>, view: StoreView, env: WriteEnv): Decision {
     const resolved = view.resolve(cmd.ref);
 
@@ -1947,6 +2032,9 @@ function guardRoles(input: {
             return check(command.ref, "reopen");
         case "retag":
             return first(command.refs.map((ref) => check(ref, "edit")));
+        case "comment-edit":
+        case "comment-delete":
+            return check(command.ref, "comment");
     }
 }
 
@@ -1977,6 +2065,8 @@ function fieldsOfChange(change: Change): string[] {
         case "unlinked":
             return [read("kind") === "parent" ? "parent" : "links"];
         case "commented":
+        case "comment-edited":
+        case "comment-deleted":
             return ["comments"];
         case "logged":
             return ["log"];
@@ -2119,6 +2209,9 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideAddMember(command, view, env);
         case "retag":
             return decideRetag(command, view, env);
+        case "comment-edit":
+        case "comment-delete":
+            return decideCommentEdit(command, view, env);
     }
 }
 

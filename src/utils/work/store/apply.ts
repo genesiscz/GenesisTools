@@ -241,6 +241,8 @@ export function applyChange(db: Database, change: NewChange): Change {
             db.run("UPDATE items SET rank = ? WHERE id = ?", [(change.payload as RankedPayload).rank, change.item]);
             break;
         case "commented":
+        case "comment-edited":
+        case "comment-deleted":
         case "logged":
         case "delivered":
             break;
