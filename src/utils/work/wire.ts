@@ -161,6 +161,7 @@ export function replySchemaOf(data: z.ZodType) {
                 severity: z.enum(["error", "warning", "info"]),
                 message: z.string(),
                 field: z.string().optional(),
+                data: z.unknown().optional(),
             })
         ),
         next: z.array(nextActionSchema),

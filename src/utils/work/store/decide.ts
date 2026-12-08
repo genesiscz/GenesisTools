@@ -1,6 +1,6 @@
 import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
-import type { ContextStamp, ContextStampFact, NewChange } from "../model/change";
+import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
 import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId } from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
 import type { CreatedPayload, ItemPatch } from "../model/payloads";
@@ -28,6 +28,7 @@ export type WorkCommand =
           verb: "add";
           title: string;
           type: ItemType;
+          severity?: Severity;
           body?: string;
           acceptance?: string;
           parent?: string;
@@ -41,7 +42,8 @@ export type WorkCommand =
           verb: "edit";
           ref: string;
           type?: ItemType;
-          severity?: Severity;
+          /** `null` clears it. */
+          severity?: Severity | null;
           /** `null` takes the item out of its parent. */
           parent?: string | null;
           for?: string;
@@ -55,18 +57,28 @@ export type WorkCommand =
           fields?: ItemFieldsPatch;
           /** Pair a spotted item with the task or handoff it was seen in (replaces an earlier pairing). */
           during?: string;
+          ifRev?: number;
       }
-    | { verb: "move"; ref: string; parent?: string | null; before?: string; after?: string }
+    | {
+          verb: "move";
+          ref: string;
+          parent?: string | null;
+          before?: string;
+          after?: string;
+          /** Moves the item and its whole subtree to this project. */
+          project?: string;
+          ifRev?: number;
+      }
     | { verb: "link" | "unlink"; ref: string; kind: LinkKind; to: string }
-    | { verb: "accept"; refs: string[]; type?: ItemType; severity?: Severity }
-    | { verb: "drop"; refs: string[]; why: string }
-    | { verb: "finish"; ref: string; proof: string; commits?: string[] }
-    | { verb: "confirm"; refs: string[] }
+    | { verb: "accept"; refs: string[]; type?: ItemType; severity?: Severity; ifRev?: number }
+    | { verb: "drop"; refs: string[]; why: string; ifRev?: number }
+    | { verb: "finish"; ref: string; proof: string; commits?: string[]; ifRev?: number }
+    | { verb: "confirm"; refs: string[]; ifRev?: number }
     | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string }
     | { verb: "comment"; ref: string; text: string }
-    | { verb: "claim" | "release"; ref: string }
+    | { verb: "claim" | "release"; ref: string; ifRev?: number }
     | { verb: "add-member"; refs: string[]; to: string }
-    | { verb: "reopen"; ref: string; why: string }
+    | { verb: "reopen"; ref: string; why: string; ifRev?: number }
     | { verb: "delivered"; ref: string; key: string; receipt: DeliveryReceipt }
     | { verb: "handoff"; title: string; from: string[]; target?: string; body?: string }
     /** A rename (`to`) or a delete (`null`) of one tag on these items, in any spelling: one edit per item. */
@@ -469,6 +481,7 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         title,
         tags: tagsForState(cmd.tags ?? [], "open"),
         fields: cleanFields(cmd.fields ?? {}),
+        ...(cmd.severity !== undefined ? { severity: cmd.severity } : {}),
         ...(cmd.body !== undefined ? { body: cmd.body } : {}),
         ...(cmd.acceptance !== undefined ? { acceptance: cmd.acceptance } : {}),
         ...(cmd.for !== undefined ? { for: cmd.for } : {}),
@@ -482,6 +495,7 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
                 ...(cmd.body !== undefined ? { body: cmd.body } : {}),
                 ...(cmd.acceptance !== undefined ? { acceptance: cmd.acceptance } : {}),
                 ...(cmd.for !== undefined ? { for: cmd.for } : {}),
+                ...(cmd.severity !== undefined ? { severity: cmd.severity } : {}),
             },
             payload.fields
         ),
@@ -578,7 +592,7 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
         set.type = cmd.type;
     }
 
-    if (cmd.severity !== undefined && cmd.severity !== item.severity) {
+    if (cmd.severity !== undefined && (cmd.severity ?? undefined) !== item.severity) {
         set.severity = cmd.severity;
     }
 
@@ -820,6 +834,30 @@ function spreadAround(
         .map((entry) => ({ ...base(env, entry.id), kind: "ranked", payload: { rank: entry.rank } }));
 }
 
+/** The item and every item below it through parent references, the item first. */
+function subtreeOf(view: StoreView, id: ItemId): ItemId[] {
+    const out: ItemId[] = [];
+    const seen = new Set<string>();
+    const queue: ItemId[] = [id];
+
+    for (let cursor = queue.shift(); cursor !== undefined; cursor = queue.shift()) {
+        if (seen.has(cursor)) {
+            continue;
+        }
+
+        seen.add(cursor);
+        out.push(cursor);
+
+        for (const ref of view.refsTo(cursor)) {
+            if (ref.kind === "parent") {
+                queue.push(ref.from);
+            }
+        }
+    }
+
+    return out;
+}
+
 /**
  * Re-parents an item and gives it a place in the one manual order. `after` and `before` name the items it sits
  * between; with one of them the other bound is that item's nearest neighbour in the whole order.
@@ -833,6 +871,27 @@ function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView
 
     const item = resolved.item;
     const changes: NewChange[] = [];
+
+    if (cmd.project !== undefined && cmd.project.trim() !== item.project) {
+        if (item.type === "handoff" || slotsOf(view, resolved).length > 0) {
+            return fail("LEGACY_OWNED", "An item held in a handoff moves with its handoff, not alone.", "project");
+        }
+
+        const project = cmd.project.trim();
+        const parent = view.parentOf(item.id);
+        const parentProject = parent === null ? null : view.item(parent)?.project;
+
+        // The moved top leaves a parent of the old project, unless the same move names a new parent.
+        if (cmd.parent === undefined && parent !== null && parentProject !== project) {
+            changes.push({ ...base(env, item.id), kind: "unlinked", payload: { kind: "parent", to: parent } });
+        }
+
+        for (const id of subtreeOf(view, item.id)) {
+            if (view.item(id)?.project !== project) {
+                changes.push({ ...base(env, id), kind: "edited", payload: { set: { project } } });
+            }
+        }
+    }
 
     if (cmd.parent !== undefined) {
         const placed = placeUnder(view, env, item, cmd.parent);
@@ -1413,10 +1472,8 @@ function decideReopen(cmd: Extract<WorkCommand, { verb: "reopen" }>, view: Store
 
     return {
         ok: true,
-        changes: [
-            { ...base(env, item.id), kind: "commented", payload: { text: `reopened: ${cmd.why}` } },
-            move(env, item, to, { why: cmd.why }),
-        ],
+        // The move carries the reason; a comment with the same words would show it twice in the log (W2-23).
+        changes: [move(env, item, to, { why: cmd.why })],
         legacy: [],
         items: [item.id],
         diagnostics: [],
@@ -1867,8 +1924,9 @@ function guardRoles(input: {
                 ),
             ]);
         case "move":
-            // A place in the order and a place under a parent are references, not edits of the item.
-            return check(command.ref, "reference");
+            // A place in the order and a place under a parent are references, not edits of the item; a move to another
+            // project changes the item, so the edit rule judges it.
+            return check(command.ref, command.project !== undefined ? "edit" : "reference");
         case "finish": {
             // The poster may close its own find for real while the owner never accepted it, when it names a commit.
             const spotted = view.resolve(command.ref)?.item.state === "spotted";
@@ -1892,8 +1950,104 @@ function guardRoles(input: {
     }
 }
 
+/** The fields a change touched, for the reply of a refused stale write. */
+function fieldsOfChange(change: Change): string[] {
+    const payload = change.payload;
+    const read = (key: string): unknown =>
+        payload !== null && typeof payload === "object" ? Reflect.get(payload, key) : undefined;
+
+    switch (change.kind) {
+        case "edited": {
+            const set = read("set");
+
+            if (set === null || typeof set !== "object") {
+                return [];
+            }
+
+            return Object.entries(set).flatMap(([key, value]) =>
+                key === "fields" && value !== null && typeof value === "object" ? Object.keys(value) : [key]
+            );
+        }
+        case "moved":
+            return ["state"];
+        case "claimed":
+        case "released":
+            return ["worker"];
+        case "linked":
+        case "unlinked":
+            return [read("kind") === "parent" ? "parent" : "links"];
+        case "commented":
+            return ["comments"];
+        case "logged":
+            return ["log"];
+        default:
+            return [change.kind];
+    }
+}
+
+/**
+ * A write that names the revision it read (`ifRev`) is refused when the item changed since: the reply carries the
+ * current revision, who changed it last, when, and which fields the later changes touched. Nothing is written.
+ */
+function revConflict(command: WorkCommand, view: StoreView): Decision | null {
+    if (!("ifRev" in command) || command.ifRev === undefined) {
+        return null;
+    }
+
+    const refs = "ref" in command ? [command.ref] : "refs" in command ? command.refs : [];
+
+    if (refs.length !== 1) {
+        return fail("BAD_PARAMS", "ifRev names the revision of one item; give one ref with it.", "ifRev");
+    }
+
+    const item = view.resolve(refs[0])?.item;
+
+    if (item === undefined || item.rev === command.ifRev) {
+        return null;
+    }
+
+    // Every change but a create and a rank raises the revision by one, so the newest ones are the ones after ifRev.
+    const later = view
+        .changes(item.id)
+        .filter((change) => change.kind !== "created" && change.kind !== "ranked")
+        .slice(-Math.max(item.rev - command.ifRev, 0));
+    const last = later.at(-1);
+    const by =
+        last === undefined
+            ? undefined
+            : last.actor.kind === "owner"
+              ? "the owner"
+              : (last.actor.sessionTitle ?? last.actor.harness);
+    const data = {
+        rev: item.rev,
+        ...(by !== undefined ? { changedBy: by } : {}),
+        ...(last !== undefined ? { changedTs: last.ts } : {}),
+        fields: [...new Set(later.flatMap(fieldsOfChange))],
+    };
+    return {
+        ok: false,
+        diagnostics: [
+            {
+                ...errorDiagnostic(
+                    "REV_CONFLICT",
+                    `${item.id} is at revision ${item.rev}, not ${command.ifRev}${by !== undefined ? `; ${by} changed it` : ""}. Read it again; nothing was written.`,
+                    "ifRev"
+                ),
+                data,
+            },
+        ],
+        next: [{ do: "read the item again", call: { method: "show", params: { ref: item.id } } }],
+    };
+}
+
 /** Pure. The one judge of every write: transitions, field rules, the parent rule, the routing to the old log. */
 export function decide(command: WorkCommand, view: StoreView, env: WriteEnv): Decision {
+    const conflict = revConflict(command, view);
+
+    if (conflict !== null) {
+        return conflict;
+    }
+
     const guarded = guard(command, view, env);
 
     if ("refused" in guarded) {
