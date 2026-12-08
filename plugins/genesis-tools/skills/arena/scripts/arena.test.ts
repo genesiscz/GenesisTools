@@ -16,6 +16,7 @@ import {
     advise,
     anchorStarts,
     cacheBreaks,
+    codeBlocks,
     mainUsage,
     pendingPeers,
     readCalls,
@@ -664,5 +665,29 @@ describe("pendingPeers", () => {
             { seat: 2, has: "blind-done" },
             { seat: 3, has: undefined },
         ]);
+    });
+});
+
+describe("codeBlocks", () => {
+    test("finds marked blocks with 1-based lines without the markers, the target and a stable hash", () => {
+        const text = [
+            'import x from "y";',
+            "// @arena-block defineCmsList -> packages/cms/web/src/list/defineCmsList.ts",
+            "export const defineCmsList = () => 1;",
+            "export type A = 1;",
+            "// @arena-end",
+            "const probe = 2;",
+            "// @arena-block CmsCell",
+            "export type CmsCell = string;",
+            "// @arena-end",
+        ].join("\n");
+        const blocks = codeBlocks(text);
+
+        expect(blocks.map((b) => [b.name, b.target, b.start, b.end])).toEqual([
+            ["defineCmsList", "packages/cms/web/src/list/defineCmsList.ts", 3, 4],
+            ["CmsCell", undefined, 8, 8],
+        ]);
+        expect(blocks[0].sha256).toBe(codeBlocks(text)[0].sha256);
+        expect(blocks[0].sha256).toHaveLength(64);
     });
 });

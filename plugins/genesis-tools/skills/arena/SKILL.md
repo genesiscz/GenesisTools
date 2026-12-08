@@ -76,6 +76,33 @@ applies them for you:
    each resume after the snapshot is warm (Martin, 2026-12-08: "every 4 minutes it should wakeup
    until the second one is rdy").
 
+## Code the seats write: one place, marked blocks, lifted without retyping
+
+Martin, 2026-12-08, after seats wrote probe files such as `arena-seat1/peer2p.ts` into ad hoc scratch folders:
+"they have pre-defined place where they do these ... they will cp / log it for you so you can easily take the
+parts and implement it right away when the arena settles".
+
+- **One folder per seat:** `<dir>/code/seat-<n>/` (`init` creates it with `probes/`). Probes, compile
+  checks of a peer's code and throwaway files go into `probes/`, named `<row id>-<what>.ts` (`L3-flat-row.ts`),
+  so a round entry cites its evidence by path. Nothing goes to `/tmp` or a folder the seat invents.
+- **One compiled design file:** `<dir>/code/seat-<n>/final.ts` holds every code block of section 3, and it
+  compiles (`tsc-rs --noEmit` with a `tsconfig.json` in the same folder that points at the real code).
+  Each block a builder will need sits between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
+- **The seat file cites, it does not copy:** section 3 shows signatures and short excerpts, and names each full
+  block as `code/seat-<n>/final.ts#<name>`. This keeps a seat file small (round 1 of the CmsDocumentsTable
+  arena had seat files of 150 KB, mostly repeated code), so a fresh seat or a peer reads it cheaply.
+- **The log for the orchestrator:** `arena.ts blocks --seat <n> [--json]` lists each marked block with its
+  lines, its target path and the sha256 of its text. The master names the winning blocks by
+  `seat-<n>/<name>`; the build lifts them with fable-replace, never by retyping:
+  - with a `copy` op (fable-replace, when built): `copies: [{ from: final.ts, lines, sha256, to, at }]`;
+  - until then: copy `final.ts` into the build's scratch once, and `move` each block out of that copy with
+    `lines=<a>-<b>` (a move from a throwaway copy is a copy).
+  - A sha256 that no longer matches means the seat changed the block after the master: read it again.
+- **Read by section, never whole:** `rg -n '^## |^### ' <file>` first, then the line range. A peer's
+  `final.ts` is read by block (`arena.ts blocks --seat <k> --json`, then the range).
+- **Compile once, cite the command:** a claim about types names the probe file and the command with its exit
+  code; a peer reruns that file instead of writing its own copy.
+
 ## Phases
 
 Keep a todo list with one entry per phase. Brief templates for every phase are in

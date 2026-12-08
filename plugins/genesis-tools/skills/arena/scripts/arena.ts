@@ -13,6 +13,7 @@
  *   arena.ts status   --dir <d> --topic <T>
  *   arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max 170]
  *   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds 240]
+ *   arena.ts blocks   --dir <d> --topic <T> --seat <n> [--file <path>] [--json]
  *
  * The event log (<T>.track.jsonl) is the only state this script owns. A seat is a number; a role that is
  * not a seat (a judge) is a word; the orchestrator's own session is the `session` event. `advise` answers
@@ -113,6 +114,7 @@ const USAGE = `usage:
   arena.ts status   --dir <d> --topic <T>
   arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max ${WAIT_MAX_SECONDS}]
   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds ${WARM_SECONDS}]
+  arena.ts blocks   --dir <d> --topic <T> --seat <n> [--file <path>] [--json]
 `;
 
 function fail(message: string, code = 2): never {
@@ -203,6 +205,7 @@ function paths(dir: string, topic: string) {
         rounds: join(dir, "rounds"),
         seat: (n: number) => join(dir, `${topic}.${n}.arena.md`),
         snapshot: (n: number, round: number) => join(dir, "rounds", `${topic}.${n}.r${round}.md`),
+        code: (n: number) => join(dir, "code", `seat-${n}`),
     };
 }
 
@@ -320,6 +323,7 @@ function cmdInit(flags: Map<string, string>): void {
 
     for (const [i, seat] of seats.entries()) {
         writeIfMissing(p.seat(i + 1), seatFile(topic, i + 1, seat.model, seat.effort, caseName));
+        mkdirSync(join(p.code(i + 1), "probes"), { recursive: true });
     }
 
     const now = new Date().toISOString();
@@ -1000,6 +1004,71 @@ function cmdWait(flags: Map<string, string>): void {
     const list = pending.map((s) => `seat ${s.seat} has ${opts.key}: ${s.has ?? "(none)"}`).join(", ");
     process.stdout.write(`waiting: ${list}. Run the same command again now.\n`);
     process.exit(3);
+}
+
+export interface CodeBlock {
+    name: string;
+    target: string | undefined;
+    start: number;
+    end: number;
+    sha256: string;
+}
+
+/** Blocks between `// @arena-block <name> [-> <repo path>]` and `// @arena-end`; the lines are 1-based and exclude the markers. */
+export function codeBlocks(text: string): CodeBlock[] {
+    const lines = text.split("\n");
+    const blocks: CodeBlock[] = [];
+    let open: { name: string; target: string | undefined; start: number } | undefined;
+
+    for (const [i, line] of lines.entries()) {
+        const begin = /^\s*\/\/\s*@arena-block\s+(\S+)(?:\s*->\s*(\S+))?\s*$/.exec(line);
+
+        if (begin) {
+            if (open) {
+                fail(`block "${open.name}" (line ${open.start - 1}) has no @arena-end before line ${i + 1}`, 1);
+            }
+
+            open = { name: begin[1], target: begin[2], start: i + 2 };
+            continue;
+        }
+
+        if (/^\s*\/\/\s*@arena-end\s*$/.test(line) && open) {
+            const body = lines.slice(open.start - 1, i).join("\n");
+            const sha256 = new Bun.CryptoHasher("sha256").update(body).digest("hex");
+            blocks.push({ name: open.name, target: open.target, start: open.start, end: i, sha256 });
+            open = undefined;
+        }
+    }
+
+    if (open) {
+        fail(`block "${open.name}" (line ${open.start - 1}) has no @arena-end`, 1);
+    }
+
+    return blocks;
+}
+
+function cmdBlocks(flags: Map<string, string>): void {
+    const dir = need(flags, "dir");
+    const topic = need(flags, "topic");
+    const seat = Number(need(flags, "seat"));
+    const p = paths(dir, topic);
+    const file = flags.get("file") ?? join(p.code(seat), "final.ts");
+
+    if (!existsSync(file)) {
+        fail(`${file} is missing; a seat keeps its compiled design there`, 1);
+    }
+
+    const blocks = codeBlocks(readFileSync(file, "utf8"));
+
+    if (flags.has("json")) {
+        process.stdout.write(`${JSON.stringify({ file, blocks }, null, 2)}\n`);
+        return;
+    }
+
+    const rows = blocks.map(
+        (b) => `  ${b.name}  L${b.start}-L${b.end}  sha256=${b.sha256.slice(0, 16)}  -> ${b.target ?? "(no target)"}`
+    );
+    process.stdout.write(`${file}\n${rows.join("\n") || "  (no @arena-block markers)"}\n`);
 }
 
 function cmdStatus(flags: Map<string, string>): void {
@@ -1711,6 +1780,7 @@ if (import.meta.main) {
         snapshot: cmdSnapshot,
         status: cmdStatus,
         wait: cmdWait,
+        blocks: cmdBlocks,
         usage: cmdUsage,
     };
     const run = commands[command];

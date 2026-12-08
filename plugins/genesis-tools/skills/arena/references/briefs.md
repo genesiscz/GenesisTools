@@ -30,6 +30,10 @@ the real output.
 > If the case tempts you to special-case something, say how the general design covers it instead.
 > Set `status: grounded`. Report in at most five lines.
 >
+> Your code folder is `<dir>/code/seat-<n>/`: probes in `probes/` named `<row id>-<what>.ts`, and the compiled
+> design in `final.ts` with each block between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
+> In the seat file, show signatures and cite full blocks as `code/seat-<n>/final.ts#<name>`; do not paste them.
+>
 > If you finish before the other seats, do not end your turn. Set the field below in your own
 > frontmatter first (the command refuses with exit 4 until you do), then run
 > `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until status=grounded` and run it again
@@ -52,6 +56,10 @@ the real output.
 > Changing your mind is the point when the evidence is better; holding a position needs new
 > evidence, not repetition. Set `round: <R>`. Report in at most five lines: what you changed, and
 > which rows you still dispute.
+>
+> Your code folder is `<dir>/code/seat-<n>/`: probes in `probes/` named `<row id>-<what>.ts`, and the compiled
+> design in `final.ts` with each block between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
+> In the seat file, show signatures and cite full blocks as `code/seat-<n>/final.ts#<name>`; do not paste them.
 >
 > If you finish before the other seats, do not end your turn. Set the field below in your own
 > frontmatter first (the command refuses with exit 4 until you do), then run
