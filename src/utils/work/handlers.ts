@@ -13,6 +13,7 @@ import {
     warningDiagnostic,
 } from "@genesiscz/utils/output/reply";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
+import { type ChangesResult, changesFeed } from "./changes";
 import {
     noteStandingDrift,
     type PullReport,
@@ -157,6 +158,7 @@ export type ListResult = ((ItemRow & RowPairings) | Record<string, unknown>)[];
 export interface WorkResults {
     list: ListResult;
     projects: string[];
+    changes: ChangesResult;
     show: ShowResult;
     tree: TreeResult;
     outline: OutlineResult;
@@ -228,7 +230,7 @@ function strip<T extends Record<string, unknown>>(value: T): T {
 
 /** The columns of `list --fields` that a plain row does not carry; each kind is read only when a caller asks for it. */
 const FAMILY_COLUMNS = ["parent", "children"];
-const ITEM_COLUMNS = ["rank", "due", "tags", "updated"];
+const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created"];
 /** The row of `list --order updated` without `--fields`: the plain row and when the item changed last. */
 const UPDATED_LIST_COLUMNS = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "updated"];
 
@@ -236,13 +238,69 @@ const UPDATED_LIST_COLUMNS = ["ref", "state", "type", "severity", "worker", "tit
  * The worker filter of list and outline. "me" is this session. An owner at the hub or the widget has no session, so
  * "me" for an owner is every item whose last worker was an owner, at any surface.
  */
-function workerFilter(worker: string | undefined, actor: Actor): Pick<ListFilter, "workerSession" | "workerKind"> {
-    if (worker !== "me") {
-        return worker === undefined ? {} : { workerSession: worker };
+function workerFilter(worker: string | string[] | undefined, actor: Actor): Pick<ListFilter, "workers"> {
+    const values = listOf(worker);
+
+    if (values === undefined) {
+        return {};
     }
 
-    return actor.kind === "owner" ? { workerKind: "owner" } : { workerSession: actor.sessionId ?? "-" };
+    return {
+        workers: values.map((value) => {
+            if (value === "none") {
+                return { none: true };
+            }
+
+            if (value !== "me") {
+                return { session: value };
+            }
+
+            return actor.kind === "owner" ? { kind: "owner" as const } : { session: actor.sessionId ?? "-" };
+        }),
+    };
 }
+
+/** One value or a comma list, or an array of them, as a list; absent stays absent. */
+function listOf(value: string | string[] | undefined): string[] | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+
+    return (Array.isArray(value) ? value : [value])
+        .flatMap((entry) => entry.split(","))
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+}
+
+/** The filters list and outline share, from the method table's params to the store's filter. */
+function readFilterOf(
+    p: {
+        projects?: string[];
+        tag?: string | string[];
+        tagMode?: "any" | "all";
+        notTag?: string[];
+        worker?: string | string[];
+        ready?: boolean;
+        blocked?: boolean;
+        createdAfter?: string;
+        createdBefore?: string;
+    },
+    actor: Actor
+): Partial<ListFilter> {
+    return strip({
+        projects: p.projects,
+        tags: listOf(p.tag),
+        tagMode: p.tagMode,
+        notTags: p.notTag,
+        ...workerFilter(p.worker, actor),
+        ready: p.ready,
+        blocked: p.blocked,
+        createdAfter: p.createdAfter,
+        createdBefore: p.createdBefore,
+    });
+}
+
+const LIST_ORDER = { created: undefined, updated: "updated", rank: "manual", due: "due" } as const;
 
 function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly string[]): Record<string, unknown>[] {
     const refs = rows.map((row) => row.ref);
@@ -257,7 +315,13 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
             ...row,
             ...family?.get(row.ref),
             ...(item !== undefined
-                ? { rank: item.rank, due: item.fields.due, tags: item.tags, updated: item.updatedTs }
+                ? {
+                      rank: item.rank,
+                      due: item.fields.due,
+                      tags: item.tags,
+                      updated: item.updatedTs,
+                      created: item.createdTs,
+                  }
                 : {}),
         };
         return Object.fromEntries(fields.map((field) => [field, all[field]]));
@@ -551,12 +615,11 @@ export const workHandlers: WorkHandlers = {
                 states: p.state,
                 types: p.type,
                 severities: p.severity,
-                tag: p.tag,
-                ...workerFilter(p.worker, session.ctx.actor),
+                ...readFilterOf(p, session.ctx.actor),
                 pairingStates: p.pairing,
                 limit: p.limit,
                 after: p.after,
-                order: p.order === "updated" ? ("updated" as const) : undefined,
+                order: p.order === undefined ? undefined : LIST_ORDER[p.order],
                 deep: p.deep,
                 top: p.top,
                 q: p.q,
@@ -676,16 +739,18 @@ export const workHandlers: WorkHandlers = {
         const result = outline(
             session.ctx.db,
             strip({
-                project: p.root === undefined ? (p.project ?? session.ctx.project) : p.project,
+                project: p.project,
+                // No project, no projects and no root: every project.
+                all: p.all ?? (p.project === undefined && p.projects === undefined && p.root === undefined),
                 root: p.root,
                 depth: p.depth,
                 states: p.state,
                 types: p.type,
                 severities: p.severity,
-                tag: p.tag,
-                ...workerFilter(p.worker, session.ctx.actor),
+                ...readFilterOf(p, session.ctx.actor),
                 q: p.q,
                 closed: p.closed,
+                order: p.order,
                 limit: p.limit,
             })
         );
@@ -697,11 +762,38 @@ export const workHandlers: WorkHandlers = {
     async facets(p, session) {
         const result = facets(
             session.ctx.db,
-            strip({ project: p.root === undefined ? (p.project ?? session.ctx.project) : undefined, root: p.root })
+            strip({
+                project: p.root === undefined ? p.project : undefined,
+                projects: p.projects,
+                all: p.all,
+                root: p.root,
+            })
         );
         return "missing" in result
             ? failReply("facets", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)])
             : okReply("facets", result);
+    },
+
+    async changes(p, session) {
+        const item = p.item === undefined ? undefined : (sqlView(session.ctx.db).resolve(p.item)?.item.id ?? p.item);
+        // The CLI gives every value as text: a number there is a seq.
+        const since = typeof p.since === "string" && /^\d+$/.test(p.since) ? Number(p.since) : p.since;
+        return okReply(
+            "changes",
+            changesFeed(
+                session.ctx.db,
+                strip({
+                    project: p.project,
+                    projects: p.projects,
+                    item,
+                    actor: p.actor,
+                    kinds: p.kinds,
+                    since,
+                    before: p.before,
+                    limit: p.limit,
+                })
+            )
+        );
     },
 
     async triage(p, session) {

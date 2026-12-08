@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Change } from "../model/change";
 import type { Claim, Item, ItemId, Pointer, Reference } from "../model/item";
+import { OPEN_STATES } from "../model/vocab";
 import {
     type ItemRow,
     rowToItem,
@@ -138,12 +139,37 @@ export function sqlView(db: Database): StoreView {
     return view;
 }
 
+/** One way an item's last worker matches: a session, an owner at any surface, or nobody. */
+export interface WorkerMatch {
+    session?: string;
+    kind?: "owner";
+    none?: boolean;
+}
+
 export interface ListFilter {
     project?: string;
+    /** Any of these projects. */
+    projects?: string[];
     states?: string[];
     types?: string[];
     severities?: string[];
+    /** One tag, without case. */
     tag?: string;
+    /** Tags without case: any of them (default), or all with `tagMode` all. */
+    tags?: string[];
+    tagMode?: "any" | "all";
+    /** None of these tags. */
+    notTags?: string[];
+    /** Any of these workers. */
+    workers?: WorkerMatch[];
+    /** Open or reopened, unclaimed, not blocked by an open item, and no open item below it; false: the others. */
+    ready?: boolean;
+    /** An open item blocks it (a "blocks" link from it); false: none does. */
+    blocked?: boolean;
+    /** Created at or after this time or day (ISO). */
+    createdAfter?: string;
+    /** Created before this time or day (ISO). */
+    createdBefore?: string;
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
@@ -158,8 +184,21 @@ export interface ListFilter {
      * "manual": the order of siblings (`SIBLING_ORDER`). "updated": the last change first. Absent: by creation, the only
      * order the `after` cursor pages.
      */
-    order?: "manual" | "updated";
+    order?: "manual" | "updated" | "due";
 }
+
+const OPEN_SQL = OPEN_STATES.map((state) => `'${state}'`).join(", ");
+/** An open item blocks it. */
+const BLOCKED_SQL = `EXISTS (SELECT 1 FROM refs b JOIN items s ON s.id = b.from_id
+    WHERE b.kind = 'blocks' AND b.to_id = items.id AND s.state IN (${OPEN_SQL}))`;
+/** Open or reopened, unclaimed, not blocked, and no open child or member. */
+const READY_SQL = `(items.state IN ('open', 'reopened')
+    AND NOT ${BLOCKED_SQL}
+    AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.item = items.id AND c.active = 1)
+    AND NOT EXISTS (SELECT 1 FROM refs k JOIN items d ON d.id = k.from_id
+        WHERE k.kind = 'parent' AND k.to_id = items.id AND d.state IN (${OPEN_SQL}))
+    AND NOT EXISTS (SELECT 1 FROM refs m JOIN items d ON d.id = m.to_id
+        WHERE m.kind = 'member' AND m.from_id = items.id AND d.state IN (${OPEN_SQL})))`;
 
 /** The WHERE parts of a filter: everything but the page (`after`, `limit`) and the order. */
 export function filterClauses(filter: ListFilter): { clauses: string[]; params: (string | number)[] } {
@@ -179,14 +218,71 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         params.push(filter.project);
     }
 
+    inList("project", filter.projects);
+
     inList("state", filter.states);
     inList("type", filter.types);
     inList("severity", filter.severities);
     inList("id", filter.ids);
 
-    if (filter.tag !== undefined) {
-        clauses.push("EXISTS (SELECT 1 FROM json_each(items.tags) WHERE json_each.value = ?)");
-        params.push(filter.tag);
+    const lower = (tags: readonly string[]) => tags.map((tag) => tag.trim().toLowerCase()).filter((tag) => tag !== "");
+    const tagIn = (values: readonly string[]) =>
+        `EXISTS (SELECT 1 FROM json_each(items.tags) WHERE lower(json_each.value) IN (${values.map(() => "?").join(", ")}))`;
+    const tags = lower([...(filter.tag !== undefined ? [filter.tag] : []), ...(filter.tags ?? [])]);
+
+    if (tags.length > 0 && filter.tagMode === "all") {
+        for (const tag of tags) {
+            clauses.push(tagIn([tag]));
+            params.push(tag);
+        }
+    } else if (tags.length > 0) {
+        clauses.push(tagIn(tags));
+        params.push(...tags);
+    }
+
+    const notTags = lower(filter.notTags ?? []);
+
+    if (notTags.length > 0) {
+        clauses.push(`NOT ${tagIn(notTags)}`);
+        params.push(...notTags);
+    }
+
+    if (filter.workers !== undefined && filter.workers.length > 0) {
+        const any: string[] = [];
+
+        for (const worker of filter.workers) {
+            if (worker.none === true) {
+                any.push("worker IS NULL");
+            } else if (worker.kind !== undefined) {
+                any.push("json_extract(worker, '$.kind') = ?");
+                params.push(worker.kind);
+            } else if (worker.session !== undefined) {
+                any.push("json_extract(worker, '$.sessionId') = ?");
+                params.push(worker.session);
+            }
+        }
+
+        if (any.length > 0) {
+            clauses.push(`(${any.join(" OR ")})`);
+        }
+    }
+
+    if (filter.blocked !== undefined) {
+        clauses.push(filter.blocked ? BLOCKED_SQL : `NOT ${BLOCKED_SQL}`);
+    }
+
+    if (filter.ready !== undefined) {
+        clauses.push(filter.ready ? READY_SQL : `NOT ${READY_SQL}`);
+    }
+
+    if (filter.createdAfter !== undefined) {
+        clauses.push("created_ts >= ?");
+        params.push(filter.createdAfter);
+    }
+
+    if (filter.createdBefore !== undefined) {
+        clauses.push("created_ts < ?");
+        params.push(filter.createdBefore);
     }
 
     if (filter.workerSession !== undefined) {
@@ -226,7 +322,12 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
 }
 
 /** The ORDER BY of each list order. The `after` cursor pages only by creation. */
-const ORDER_BY = { created: "created_ts, id", manual: SIBLING_ORDER, updated: "updated_ts DESC, id DESC" } as const;
+const ORDER_BY = {
+    created: "created_ts, id",
+    manual: SIBLING_ORDER,
+    updated: "updated_ts DESC, id DESC",
+    due: "json_extract(fields, '$.due') IS NULL, json_extract(fields, '$.due'), created_ts, id",
+} as const;
 
 /** One indexed query; rows carry no relations. */
 export function selectItems(db: Database, filter: ListFilter): Item[] {

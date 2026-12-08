@@ -6,7 +6,7 @@ import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { ItemId, WorkerStamp } from "./model/item";
 import { asItemId } from "./model/item";
-import type { ItemState } from "./model/vocab";
+import type { ItemState, ItemType } from "./model/vocab";
 import { isOpenState, OPEN_STATES } from "./model/vocab";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow } from "./store/rows";
@@ -19,7 +19,16 @@ export interface Rollup {
     states: Partial<Record<ItemState, number>>;
 }
 
-export interface OutlineNode extends ItemRow {
+/** The hours of a node: its own estimate plus the estimates below it; `spent` and `left` only when the log has hours. */
+export interface OutlineHours {
+    estimate: number;
+    spent?: number;
+    left?: number;
+}
+
+export interface OutlineNode extends Omit<ItemRow, "type"> {
+    /** An item's type; "project" for the synthetic top of one project in an outline across projects. */
+    type: ItemType | "project";
     /** Unique in one result: the refs from the root down, joined with ">". */
     key: string;
     /** The ref of the node above it in this outline. */
@@ -41,9 +50,25 @@ export interface OutlineNode extends ItemRow {
     due?: string;
     estimate?: number;
     updatedTs: string;
+    createdTs: string;
+    /** When it entered its state: its newest state change, else its creation. */
+    stateSinceTs: string;
+    /** Open items that block it (a "blocks" link from them). */
+    blockedBy: number;
+    /** Open items it blocks. */
+    blocks: number;
+    /** Open or reopened, unclaimed, not blocked, and no open item below it. */
+    ready: boolean;
+    hours?: OutlineHours;
 }
 
+export type OutlineOrder = "rank" | "created" | "updated" | "due";
+
 export interface OutlineQuery extends Omit<ListFilter, "after" | "order"> {
+    /** Every project, each under one synthetic node of type "project"; also when no project is named. */
+    all?: boolean;
+    /** The order of siblings; the manual order (rank) when absent. A handoff's slots keep their order. */
+    order?: OutlineOrder;
     /** Only this item and what is below it. */
     root?: string;
     /** How many levels come back; 8 when absent, 32 at most. */
@@ -61,6 +86,7 @@ export interface OutlineResult {
 }
 
 export interface Facets {
+    projects: Record<string, number>;
     states: Record<string, number>;
     types: Record<string, number>;
     severities: Record<string, number>;
@@ -79,6 +105,9 @@ interface Slim {
     project: string;
     rank: string | null;
     created_ts: string;
+    updated_ts: string;
+    due: string | null;
+    estimate: number | null;
 }
 
 interface Edge {
@@ -119,7 +148,12 @@ function bySibling(a: Slim, b: Slim): number {
 function loadGraph(db: Database): Graph {
     const items = new Map<string, Slim>();
 
-    for (const row of db.query<Slim, []>("SELECT id, state, project, rank, created_ts FROM items").all()) {
+    for (const row of db
+        .query<Slim, []>(
+            `SELECT id, state, project, rank, created_ts, updated_ts, json_extract(fields, '$.due') AS due,
+                    json_extract(fields, '$.estimate') AS estimate FROM items`
+        )
+        .all()) {
         items.set(row.id, row);
     }
 
@@ -264,7 +298,7 @@ function clamp(value: number | undefined, fallback: number, range: { min: number
 
 /** The ids that pass the filter of an outline. The project is not part of it: it picks the tops. */
 function matchIds(db: Database, query: OutlineQuery): Set<string> {
-    const { clauses, params } = filterClauses({ ...query, project: undefined });
+    const { clauses, params } = filterClauses({ ...query, project: undefined, projects: undefined, order: undefined });
 
     if (query.states === undefined && query.closed !== true) {
         clauses.push(`state IN (${OPEN_STATES.map(() => "?").join(", ")})`);
@@ -292,9 +326,113 @@ function selectStored(db: Database, ids: readonly string[]): Map<string, StoredI
     return new Map(rows.map((row) => [row.id, row]));
 }
 
+/** The sibling order of an outline; `undefined` keeps the manual order the graph was sorted in. */
+function siblingOrder(order: OutlineOrder | undefined): ((a: Slim, b: Slim) => number) | undefined {
+    switch (order) {
+        case "created":
+            return (a, b) => (a.created_ts < b.created_ts ? -1 : a.created_ts > b.created_ts ? 1 : bySibling(a, b));
+        case "updated":
+            return (a, b) => (a.updated_ts > b.updated_ts ? -1 : a.updated_ts < b.updated_ts ? 1 : bySibling(a, b));
+        case "due":
+            return (a, b) => {
+                if (a.due === b.due) {
+                    return bySibling(a, b);
+                }
+
+                if (a.due === null || b.due === null) {
+                    return a.due === null ? 1 : -1;
+                }
+
+                return a.due < b.due ? -1 : 1;
+            };
+        default:
+            return undefined;
+    }
+}
+
+/** The key of the synthetic node of one project in an outline across projects. */
+export function projectNodeKey(project: string): string {
+    return `project:${project}`;
+}
+
+interface NodeFacts {
+    stateSince: Map<string, string>;
+    blockedBy: Map<string, number>;
+    blocks: Map<string, number>;
+    claimed: Set<string>;
+}
+
+/** The per-node facts of an outline, read for all placed ids in one pass each. */
+function nodeFacts(db: Database, ids: readonly string[]): NodeFacts {
+    const list = SafeJSON.stringify([...new Set(ids)], { strict: true });
+    const open = OPEN_STATES.map((state) => `'${state}'`).join(", ");
+    const stateSince = new Map(
+        db
+            .query<{ item: string; ts: string }, [string]>(
+                `SELECT item, MAX(ts) AS ts FROM changes
+                 WHERE kind IN ('moved', 'claimed', 'released') AND item IN (SELECT value FROM json_each(?))
+                 GROUP BY item`
+            )
+            .all(list)
+            .map((row) => [row.item, row.ts])
+    );
+    const blockedBy = new Map<string, number>();
+    const blocks = new Map<string, number>();
+    const links = db
+        .query<{ blocker: string; blocked: string; blockerOpen: number; blockedOpen: number }, [string, string]>(
+            `SELECT b.from_id AS blocker, b.to_id AS blocked,
+                    s.state IN (${open}) AS blockerOpen, t.state IN (${open}) AS blockedOpen
+             FROM refs b JOIN items s ON s.id = b.from_id JOIN items t ON t.id = b.to_id
+             WHERE b.kind = 'blocks'
+               AND (b.to_id IN (SELECT value FROM json_each(?)) OR b.from_id IN (SELECT value FROM json_each(?)))`
+        )
+        .all(list, list);
+
+    for (const link of links) {
+        if (link.blockerOpen === 1) {
+            blockedBy.set(link.blocked, (blockedBy.get(link.blocked) ?? 0) + 1);
+        }
+
+        if (link.blockedOpen === 1) {
+            blocks.set(link.blocker, (blocks.get(link.blocker) ?? 0) + 1);
+        }
+    }
+
+    const claimed = new Set(
+        db
+            .query<{ item: string }, [string]>(
+                "SELECT DISTINCT item FROM claims WHERE active = 1 AND item IN (SELECT value FROM json_each(?))"
+            )
+            .all(list)
+            .map((row) => row.item)
+    );
+    return { stateSince, blockedBy, blocks, claimed };
+}
+
+function hoursIn(graph: Graph, ids: Iterable<string>): OutlineHours | undefined {
+    let estimate = 0;
+    let any = false;
+
+    for (const id of ids) {
+        const hours = graph.items.get(id)?.estimate;
+
+        if (typeof hours === "number") {
+            estimate += hours;
+            any = true;
+        }
+    }
+
+    return any ? { estimate } : undefined;
+}
+
 export function outline(db: Database, query: OutlineQuery): OutlineResult | { missing: string } {
     const graph = loadGraph(db);
-    let roots: string[];
+    // Every project (or the named ones), each under its own node. The method table asks for it when no project is named.
+    const across =
+        query.root === undefined &&
+        query.project === undefined &&
+        (query.all === true || (query.projects !== undefined && query.projects.length > 0));
+    let tops: { project: string | null; roots: string[] }[];
 
     if (query.root !== undefined) {
         const resolved = sqlView(db).resolve(query.root);
@@ -303,9 +441,15 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             return { missing: query.root };
         }
 
-        roots = [resolved.item.id];
+        tops = [{ project: null, roots: [resolved.item.id] }];
+    } else if (!across) {
+        tops = [{ project: null, roots: rootsIn(graph, query.project) }];
     } else {
-        roots = rootsIn(graph, query.project);
+        const names =
+            query.projects !== undefined && query.projects.length > 0 && query.all !== true
+                ? [...new Set(query.projects)]
+                : [...new Set([...graph.items.values()].map((item) => item.project))].sort();
+        tops = names.map((project) => ({ project, roots: rootsIn(graph, project) }));
     }
 
     const matched = matchIds(db, query);
@@ -331,20 +475,36 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
 
         return keep;
     };
-    const levels = clamp(query.depth, DEFAULT_DEPTH, { min: 1, max: MAX_DEPTH });
+    const order = siblingOrder(query.order);
+    const sorted = (edges: readonly Edge[]): readonly Edge[] => {
+        if (order === undefined) {
+            return edges;
+        }
+
+        // The slots of a handoff keep their order; the children under it follow the asked order.
+        const members = edges.filter((edge) => edge.via === "member");
+        const children = edges
+            .filter((edge) => edge.via !== "member")
+            .sort((a, b) => order(graph.items.get(a.below) as Slim, graph.items.get(b.below) as Slim));
+        return [...members, ...children];
+    };
+    const levels = clamp(query.depth, DEFAULT_DEPTH, { min: 1, max: MAX_DEPTH }) + (across ? 1 : 0);
     const limit = clamp(query.limit, DEFAULT_LIMIT, { min: 0, max: MAX_LIMIT });
     const placed: Placed[] = [];
+    const projectNodes = new Map<number, { project: string; roots: number }>();
+    let items = 0;
     let truncated = false;
     const visit = (at: { id: string; via: OutlineNode["via"]; slot: string | null }, trail: string[]): void => {
         if (truncated || !keeps(at.id)) {
             return;
         }
 
-        if (placed.length >= limit) {
+        if (items >= limit) {
             truncated = true;
             return;
         }
 
+        items++;
         const path = [...trail, at.id];
         placed.push({
             id: at.id,
@@ -359,7 +519,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             return;
         }
 
-        for (const edge of graph.below.get(at.id) ?? []) {
+        for (const edge of sorted(graph.below.get(at.id) ?? [])) {
             // A loop of references ends here: no item is below itself.
             if (!path.includes(edge.below)) {
                 visit({ id: edge.below, via: edge.via, slot: edge.slot }, path);
@@ -367,17 +527,53 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         }
     };
 
-    for (const id of roots) {
-        visit({ id, via: "root", slot: null }, []);
+    for (const top of tops) {
+        const roots =
+            order === undefined
+                ? top.roots
+                : [...top.roots].sort((a, b) => order(graph.items.get(a) as Slim, graph.items.get(b) as Slim));
+        const at = placed.length;
+        const trail = top.project === null ? [] : [projectNodeKey(top.project)];
+
+        if (top.project !== null) {
+            // A placeholder that keeps the project's place; it is filled below when the project kept a row.
+            placed.push({ id: projectNodeKey(top.project), key: "", above: null, via: "root", slot: null, depth: 0 });
+        }
+
+        const before = placed.length;
+
+        for (const id of roots) {
+            visit({ id, via: "root", slot: null }, trail);
+        }
+
+        if (top.project === null) {
+            continue;
+        }
+
+        if (placed.length === before) {
+            placed.splice(at, 1);
+            continue;
+        }
+
+        projectNodes.set(at, {
+            project: top.project,
+            roots: placed.slice(before).filter((node) => node.depth === 1).length,
+        });
     }
 
-    const stored = selectStored(
-        db,
-        placed.map((node) => node.id)
-    );
+    const itemIds = placed.filter((_, index) => !projectNodes.has(index)).map((node) => node.id);
+    const stored = selectStored(db, itemIds);
+    const facts = nodeFacts(db, itemIds);
     const nodes: OutlineNode[] = [];
 
-    for (const node of placed) {
+    for (const [index, node] of placed.entries()) {
+        const project = projectNodes.get(index);
+
+        if (project !== undefined) {
+            nodes.push(projectNode(graph, project));
+            continue;
+        }
+
         const row = stored.get(node.id);
 
         if (row === undefined) {
@@ -385,6 +581,13 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         }
 
         const item = rowToItem(row);
+        const below = descendants(node.id);
+        const blockedBy = facts.blockedBy.get(node.id) ?? 0;
+        const openBelow = (graph.below.get(node.id) ?? []).some((edge) => {
+            const state = graph.items.get(edge.below)?.state;
+            return state !== undefined && isOpenState(state);
+        });
+        const hours = hoursIn(graph, [node.id, ...below]);
         nodes.push({
             ...toRow(item, node.slot ?? undefined),
             key: node.key,
@@ -392,7 +595,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             via: node.via,
             depth: node.depth,
             children: graph.below.get(node.id)?.length ?? 0,
-            rollup: rollupIn(graph, descendants(node.id)),
+            rollup: rollupIn(graph, below),
             match: matched.has(node.id),
             ...(item.rank !== undefined ? { rank: item.rank } : {}),
             tags: item.tags,
@@ -401,10 +604,60 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             ...(item.fields.due !== undefined ? { due: item.fields.due } : {}),
             ...(item.fields.estimate !== undefined ? { estimate: item.fields.estimate } : {}),
             updatedTs: item.updatedTs,
+            createdTs: item.createdTs,
+            stateSinceTs: facts.stateSince.get(node.id) ?? item.createdTs,
+            blockedBy,
+            blocks: facts.blocks.get(node.id) ?? 0,
+            ready:
+                (item.state === "open" || item.state === "reopened") &&
+                !facts.claimed.has(node.id) &&
+                blockedBy === 0 &&
+                !openBelow,
+            ...(hours !== undefined ? { hours } : {}),
         });
     }
 
     return { ...(query.project !== undefined ? { project: query.project } : {}), nodes, truncated };
+}
+
+/** The synthetic top of one project: its counts over every item of the project, open and closed. */
+function projectNode(graph: Graph, entry: { project: string; roots: number }): OutlineNode {
+    const ids = [...graph.items.values()].filter((item) => item.project === entry.project);
+    const key = projectNodeKey(entry.project);
+    const created = ids.reduce(
+        (min, item) => (item.created_ts < min ? item.created_ts : min),
+        ids[0]?.created_ts ?? ""
+    );
+    const updated = ids.reduce((max, item) => (item.updated_ts > max ? item.updated_ts : max), "");
+    const hours = hoursIn(
+        graph,
+        ids.map((item) => item.id)
+    );
+    return {
+        ref: key,
+        state: "open",
+        type: "project",
+        title: entry.project,
+        project: entry.project,
+        key,
+        above: null,
+        via: "root",
+        depth: 0,
+        children: entry.roots,
+        rollup: rollupIn(
+            graph,
+            ids.map((item) => item.id)
+        ),
+        match: false,
+        tags: [],
+        updatedTs: updated,
+        createdTs: created,
+        stateSinceTs: created,
+        blockedBy: 0,
+        blocks: 0,
+        ready: false,
+        ...(hours !== undefined ? { hours } : {}),
+    };
 }
 
 /** The tops of the tree of one project, or of the whole store, in the manual order. */
@@ -498,7 +751,10 @@ export function familyOf(db: Database, ids: readonly string[]): Map<string, { pa
 }
 
 /** What the items of a project, or the items from one item down, count per state, type, severity, tag and worker. */
-export function facets(db: Database, query: Pick<OutlineQuery, "project" | "root">): Facets | { missing: string } {
+export function facets(
+    db: Database,
+    query: Pick<OutlineQuery, "project" | "projects" | "all" | "root">
+): Facets | { missing: string } {
     let where = "";
     const params: string[] = [];
 
@@ -514,21 +770,35 @@ export function facets(db: Database, query: Pick<OutlineQuery, "project" | "root
     } else if (query.project !== undefined) {
         where = " WHERE project = ?";
         params.push(query.project);
+    } else if (query.projects !== undefined && query.projects.length > 0 && query.all !== true) {
+        where = " WHERE project IN (SELECT value FROM json_each(?))";
+        params.push(SafeJSON.stringify(query.projects, { strict: true }));
     }
 
     const rows = db
-        .query<{ state: string; type: string; severity: string | null; tags: string; worker: string | null }, string[]>(
-            `SELECT state, type, severity, tags, worker FROM items${where}`
-        )
+        .query<
+            {
+                project: string;
+                state: string;
+                type: string;
+                severity: string | null;
+                tags: string;
+                worker: string | null;
+            },
+            string[]
+        >(`SELECT project, state, type, severity, tags, worker FROM items${where}`)
         .all(...params);
-    const result: Facets = { states: {}, types: {}, severities: {}, tags: [], workers: [] };
+    const result: Facets = { projects: {}, states: {}, types: {}, severities: {}, tags: [], workers: [] };
+    // Tags count without case: one entry per name, spelled as most items spell it.
     const tags = new Map<string, number>();
+    const spellings = new Map<string, Map<string, number>>();
     const workers = new Map<string, number>();
     const count = (into: Record<string, number>, key: string) => {
         into[key] = (into[key] ?? 0) + 1;
     };
 
     for (const row of rows) {
+        count(result.projects, row.project);
         count(result.states, row.state);
         count(result.types, row.type);
 
@@ -536,8 +806,19 @@ export function facets(db: Database, query: Pick<OutlineQuery, "project" | "root
             count(result.severities, row.severity);
         }
 
+        const seen = new Set<string>();
+
         for (const tag of SafeJSON.parse(row.tags, { strict: true }) as string[]) {
-            tags.set(tag, (tags.get(tag) ?? 0) + 1);
+            const key = tag.toLowerCase();
+
+            if (seen.has(key)) {
+                continue;
+            }
+
+            seen.add(key);
+            const forms = spellings.get(key) ?? new Map<string, number>();
+            forms.set(tag, (forms.get(tag) ?? 0) + 1);
+            spellings.set(key, forms);
         }
 
         const worker =
@@ -550,6 +831,22 @@ export function facets(db: Database, query: Pick<OutlineQuery, "project" | "root
 
     const ranked = (counts: Map<string, number>) =>
         [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([name, n]) => ({ name, count: n }));
+    const registry = new Map(
+        db
+            .query<{ name: string }, []>("SELECT name FROM tags WHERE scope = ''")
+            .all()
+            .map((row) => [row.name.toLowerCase(), row.name])
+    );
+
+    for (const [key, forms] of spellings) {
+        const name = registry.get(key) ?? [...forms].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+        // Each item added one spelling per name, so the sum counts items.
+        tags.set(
+            name,
+            [...forms.values()].reduce((sum, n) => sum + n, 0)
+        );
+    }
+
     result.tags = ranked(tags).map(({ name, count: n }) => ({ tag: name, count: n }));
     result.workers = ranked(workers).map(({ name, count: n }) => ({ worker: name, count: n }));
     return result;
