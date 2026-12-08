@@ -12,7 +12,18 @@ export type WorkView = (typeof WORK_VIEWS)[number];
 export const WORK_ZOOMS = ["day", "week", "month"] as const;
 export type WorkZoom = (typeof WORK_ZOOMS)[number];
 
-export const WORK_GROUPS = ["state", "type", "severity", "worker", "parent"] as const;
+/** The board reads the first five; the list also groups by project, tag, due day and last change. */
+export const WORK_GROUPS = [
+    "state",
+    "type",
+    "severity",
+    "worker",
+    "parent",
+    "project",
+    "tag",
+    "due",
+    "updated",
+] as const;
 export type WorkGroup = (typeof WORK_GROUPS)[number];
 
 const text = z.string().min(1).optional().catch(undefined);
@@ -40,13 +51,17 @@ export const workSearchSchema = z.object({
     dueTo: day,
     /** List: the group heads. Board: the columns. */
     group: z.enum(WORK_GROUPS).optional().catch(undefined),
+    /** List: the second level of group heads, inside each group of `group`. */
+    thenBy: z.enum(WORK_GROUPS).optional().catch(undefined),
+    /** All projects: only these projects. Absent: every project. */
+    projects: z.array(z.string().min(1)).optional().catch(undefined),
     /** Board: one lane per top-level parent. */
     lanes: z.enum(["none", "parent"]).optional().catch(undefined),
     /** Timeline: the scale. */
     zoom: z.enum(WORK_ZOOMS).optional().catch(undefined),
     /** Timeline: only the items with a day, and the path to each. */
     dated: z.boolean().optional().catch(undefined),
-    /** A column name; a leading "-" sorts down. */
+    /** Column names joined by commas, first key first; a leading "-" sorts that key down ("-severity,due"). */
     sort: text,
     /** The item whose detail is open. */
     item: text,

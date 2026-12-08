@@ -31,6 +31,13 @@ export const GRID_COLUMNS = [
     "progress",
     "due",
     "updated",
+    "created",
+    "start",
+    "estimate",
+    "hours",
+    "stateSince",
+    "parent",
+    "project",
 ] as const;
 
 // Severity and due are a click away under Columns: few items have one, and the title needs the width.
@@ -120,7 +127,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     toastOnRemoteChange: "A short note when another session or the CLI changes an item on screen.",
     confirmDrop: "Ask for a reason before an item is dropped.",
     boardCardFields: "The fields a board card shows.",
-    gridColumns: "The columns of the grid, in order.",
+    gridColumns: "The shown grid columns, in order (kept beside columns for older readers).",
     savedViews: "Your saved filters and views.",
     columns: "Every grid column with its order, whether it shows, and its width.",
     sort: "How the grid sorts; empty keeps the manual order.",

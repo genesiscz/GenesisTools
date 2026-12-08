@@ -29,7 +29,7 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from "@ui/vitrinka/atoms/dropdown-menu";
-import { FolderKanban, LayoutDashboard, Palette, Settings } from "lucide-react";
+import { FolderKanban, Layers3, LayoutDashboard, Palette, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useMemo } from "react";
 import { Toaster, toast } from "sonner";
 
@@ -136,6 +136,10 @@ function placeOf(pathname: string, project: string | undefined): string {
 
     if (pathname.startsWith("/item/")) {
         return "Item";
+    }
+
+    if (pathname === "/all") {
+        return "All projects";
     }
 
     return "Overview";
@@ -371,7 +375,11 @@ function WorkShell({ children }: { children: ReactNode }) {
         {
             label: "Projects",
             theme: "primary",
-            items: (projects.data ?? []).map((name) => ({ title: name, url: projectUrl(name), icon: FolderKanban })),
+            // Every project in one grid comes first (M2-1).
+            items: [
+                { title: "All projects", url: "/all", icon: Layers3 },
+                ...(projects.data ?? []).map((name) => ({ title: name, url: projectUrl(name), icon: FolderKanban })),
+            ],
         },
     ];
     const onSettings = pathname.startsWith("/settings");

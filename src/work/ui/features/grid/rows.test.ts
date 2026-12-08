@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { bulkApplies, planEdits } from "@app/work/ui/features/filters/bulk";
 import {
+    columnStates,
     dropMove,
     expandedOf,
     filterKey,
@@ -8,6 +10,7 @@ import {
     movedColumns,
     nextOverrides,
     nextSort,
+    parentOf,
     refChars,
     refLabel,
     sortingOf,
@@ -17,6 +20,10 @@ import {
     toggledColumns,
     toggledSelection,
     treeItems,
+    withMoved,
+    withStep,
+    withVisible,
+    withWidth,
     zoneAt,
 } from "@app/work/ui/features/grid/rows";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -236,5 +243,100 @@ describe("sort and columns", () => {
         expect(toggledColumns(["title"], "due", true)).toEqual(["title", "due"]);
         expect(movedColumns(["state", "due", "updated"], "due", -1)).toEqual(["due", "state", "updated"]);
         expect(movedColumns(["state", "due"], "state", -1)).toEqual(["state", "due"]);
+    });
+});
+
+describe("sort by several keys", () => {
+    test("a plain press sorts by one column, Shift adds and turns a key", () => {
+        expect(nextSort(undefined, "updated")).toBe("-updated");
+        expect(nextSort("-severity,due", "due")).toBe("due");
+        expect(nextSort("-severity", "due", true)).toBe("-severity,due");
+        expect(nextSort("-severity,due", "due", true)).toBe("-severity,-due");
+        expect(nextSort("-severity,-due", "due", true)).toBe("-severity");
+        expect(sortingOf("-severity,due")).toEqual([
+            { id: "severity", desc: true },
+            { id: "due", desc: false },
+        ]);
+    });
+});
+
+describe("column states", () => {
+    const defaults = [
+        { id: "type", visible: true },
+        { id: "title", visible: true },
+        { id: "due", visible: false },
+    ];
+
+    test("an older store's shown list is read, new columns come hidden, the title always shows", () => {
+        const states = columnStates(defaults, ["title", "due"], defaults);
+        expect(states.slice(0, 3)).toEqual([
+            { id: "title", visible: true },
+            { id: "due", visible: true },
+            { id: "type", visible: false },
+        ]);
+        expect(states.find((column) => column.id === "created")).toEqual({ id: "created", visible: false });
+        expect(columnStates([{ id: "title", visible: false }], [], defaults)[0]).toEqual({
+            id: "title",
+            visible: true,
+        });
+    });
+
+    test("show, move, step and size keep every other column as it was", () => {
+        const states = columnStates(defaults, ["type", "title"], defaults).slice(0, 3);
+        expect(withVisible(states, "due", true)[2]).toEqual({ id: "due", visible: true });
+        expect(withVisible(states, "title", false)[1]).toEqual({ id: "title", visible: true });
+        expect(withMoved(states, "due", "type").map((column) => column.id)).toEqual(["due", "type", "title"]);
+        expect(withStep(withVisible(states, "due", true), "due", -1).map((column) => column.id)).toEqual([
+            "type",
+            "due",
+            "title",
+        ]);
+        expect(withWidth(states, "type", 5)[0]).toEqual({ id: "type", visible: true, width: 40 });
+        expect(withWidth(withWidth(states, "type", 120), "type", undefined)[0]).toEqual({ id: "type", visible: true });
+    });
+});
+
+describe("bulk edits", () => {
+    const items = [
+        node("w_a", 1, "w_e", { severity: "high" }),
+        node("w_b", 1, "w_e", { severity: "low", due: "2026-12-10" }),
+        node("w_c", 0, null),
+    ];
+
+    test("a parent comes from the row placed under it", () => {
+        expect(parentOf(items[0])).toBe("w_e");
+        expect(parentOf(items[2])).toBeUndefined();
+    });
+
+    test("only the items that change get a step, each with the value that takes it back", () => {
+        const steps = planEdits({ field: "severity", value: "high" }, items);
+        expect(steps.map((step) => [step.params, step.inverse])).toEqual([
+            [
+                { ref: "w_b", severity: "high" },
+                { ref: "w_b", severity: "low" },
+            ],
+            [
+                { ref: "w_c", severity: "high" },
+                { ref: "w_c", severity: null },
+            ],
+        ]);
+    });
+
+    test("a shift moves only the dates an item has", () => {
+        expect(planEdits({ field: "shift", days: 3 }, items)).toEqual([
+            {
+                ref: "w_b",
+                project: "demo",
+                params: { ref: "w_b", due: "2026-12-13" },
+                inverse: { ref: "w_b", due: "2026-12-10" },
+            },
+        ]);
+    });
+
+    test("a state verb applies only where the state allows it", () => {
+        expect(bulkApplies("finish", items[0])).toBe(
+            bulkApplies("finish", { state: "open", type: "task", via: "parent" })
+        );
+        expect(bulkApplies("reopen", { state: "open", type: "task", via: "parent" })).toBe(false);
     });
 });

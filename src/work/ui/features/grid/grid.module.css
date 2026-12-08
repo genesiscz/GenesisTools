@@ -1,0 +1,144 @@
+/*
+ * The grid's own geometry on top of the kit row: a title column of a set width (so opening the detail beside the
+ * grid scrolls the cells instead of moving them, W1-12), a width variable per column (a dragged edge sets it on the
+ * root), only the title held while the cells scroll sideways (W2-8), a scrollbar that shows (W3-51), and the phone
+ * layout (M2-28).
+ */
+.grid {
+    --grid-col-title: minmax(15rem, 1fr);
+    --grid-col-created: 4rem;
+    --grid-col-start: 4rem;
+    --grid-col-estimate: 3.5rem;
+    --grid-col-hours: 3.5rem;
+    --grid-col-stateSince: 4.5rem;
+    --grid-col-parent: 11.25rem;
+    --grid-col-project: 6.5rem;
+}
+
+.grid :global(.kit-task) {
+    grid-template-columns: var(--row-col-type) var(--row-col-key) var(--grid-col-title) auto;
+}
+
+.grid :global(.kit-cell[data-cell="created"]) { width: var(--grid-col-created); }
+.grid :global(.kit-cell[data-cell="field:start"]) { width: var(--grid-col-start); font: var(--t-id); color: var(--text-3); }
+.grid :global(.kit-cell[data-cell="field:estimate"]) { width: var(--grid-col-estimate); font: var(--t-id); color: var(--text-3); }
+.grid :global(.kit-cell[data-cell="field:hours"]) { width: var(--grid-col-hours); font: var(--t-id); color: var(--text-3); }
+.grid :global(.kit-cell[data-cell="field:stateSince"]) { width: var(--grid-col-stateSince); font: var(--t-id); color: var(--text-3); }
+.grid :global(.kit-cell[data-cell="field:parent"]) { width: var(--grid-col-parent); }
+.grid :global(.kit-cell[data-cell="field:project"]) { width: var(--grid-col-project); }
+
+/* Only the title holds while the cells pass under it; the glyph and the ref scroll with the cells. */
+.grid :global(.kit-tasks[data-pin] .kit-task > :is(.kit-task-type, .kit-task-key)) {
+    position: static;
+    box-shadow: none;
+}
+.grid :global(.kit-tasks[data-pin] .kit-task > .kit-task-title) {
+    inset-inline-start: 0;
+}
+
+/* The selection box keeps its own place: the type glyph never gives way to it on the open row (W1-18). */
+.grid :global(.kit-task[data-selected]:not([data-checked]):not(:hover):not(:focus-within) .kit-lead-pick) {
+    opacity: 0;
+}
+.grid :global(.kit-task[data-selected]:not([data-checked]):not(:hover):not(:focus-within) .kit-task-type > :not(.kit-lead-pick)) {
+    opacity: 1;
+}
+
+/* The edge of a head that drags the column's width. */
+.grid :global(.work-col-edge) {
+    position: absolute;
+    inset-block: 0.25rem;
+    inset-inline-end: -0.3125rem;
+    width: 0.5rem;
+    cursor: col-resize;
+    z-index: 3;
+    border-radius: 2px;
+    touch-action: none;
+}
+.grid :global(.work-col-edge::after) {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(50% - 0.5px);
+    width: 1px;
+    background: var(--work-hairline, var(--hairline));
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+.grid :global(.kit-task-head:hover .work-col-edge::after) { opacity: 1; }
+.grid :global(.work-col-edge:hover::after),
+.grid :global(.work-col-edge:focus-visible::after) {
+    opacity: 1;
+    width: 2px;
+    background: var(--primary);
+}
+.grid :global(.work-col-edge:focus-visible) { outline: none; }
+
+/* Where a dragged head lands. */
+.grid :global(.work-drop-before) { box-shadow: inset 2px 0 0 0 var(--primary); }
+.grid :global(.work-drop-after) { box-shadow: inset -2px 0 0 0 var(--primary); }
+
+.grid :global(.work-head-pick) {
+    width: 0.875rem;
+    height: 0.875rem;
+    accent-color: var(--primary);
+}
+
+/* The row's grip: the only place a drag of a tree row starts (W2-5). It shows on hover and focus. */
+.grid :global(.work-row-grip) {
+    opacity: 0;
+    cursor: grab;
+    touch-action: none;
+}
+.grid :global(.kit-task:hover .work-row-grip),
+.grid :global(.work-row-grip:focus-visible) {
+    opacity: 1;
+}
+.grid :global(.work-row-grip:active) { cursor: grabbing; }
+
+/* The row's verbs: add under it and the menu (M1-27), on hover and focus only. */
+.grid :global(.work-row-verbs) {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.125rem;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+.grid :global(.kit-task:hover .work-row-verbs),
+.grid :global(.kit-task:focus-within .work-row-verbs),
+.grid :global(.work-row-verbs[data-open]) {
+    opacity: 1;
+}
+
+/* A scrollbar that shows, so a column past the edge is never a secret (W3-51). */
+.scroller {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
+}
+.scroller::-webkit-scrollbar { height: 10px; width: 10px; }
+.scroller::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+}
+.scroller::-webkit-scrollbar-track { background: transparent; }
+
+/* A phone: the type, the title and the state only, and the title takes the width (M2-28). */
+@media (max-width: 720px) {
+    .grid :global(.kit-task) {
+        grid-template-columns: var(--row-col-type) 0 minmax(0, 1fr) auto;
+    }
+    .grid :global(.kit-task > .kit-task-key) { visibility: hidden; }
+    .grid :global(.kit-cell:not([data-cell="state"])) { display: none; }
+    .grid :global(.work-col-edge) { display: none; }
+    .wide { min-width: 0 !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .grid :global(.work-row-verbs),
+    .grid :global(.work-col-edge::after) {
+        transition: none;
+    }
+}
