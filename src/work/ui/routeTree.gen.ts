@@ -10,8 +10,11 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AllRouteImport } from './routes/all'
+import { Route as MeRouteImport } from './routes/me'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as WorkersRouteImport } from './routes/workers'
 import { Route as ItemRefRouteImport } from './routes/item.$ref'
 import { Route as ApiWorkSplatRouteImport } from './routes/api/work.$'
 import { Route as PProjectIndexRouteImport } from './routes/p.$project.index'
@@ -22,14 +25,29 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ActivityRoute = ActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AllRoute = AllRouteImport.update({
   id: '/all',
   path: '/all',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MeRoute = MeRouteImport.update({
+  id: '/me',
+  path: '/me',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WorkersRoute = WorkersRouteImport.update({
+  id: '/workers',
+  path: '/workers',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ItemRefRoute = ItemRefRouteImport.update({
@@ -55,8 +73,11 @@ const PProjectTriageRoute = PProjectTriageRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/me': typeof MeRoute
   '/settings': typeof SettingsRoute
+  '/workers': typeof WorkersRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
@@ -64,8 +85,11 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/me': typeof MeRoute
   '/settings': typeof SettingsRoute
+  '/workers': typeof WorkersRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
@@ -74,8 +98,11 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/me': typeof MeRoute
   '/settings': typeof SettingsRoute
+  '/workers': typeof WorkersRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
@@ -85,8 +112,11 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/activity'
     | '/all'
+    | '/me'
     | '/settings'
+    | '/workers'
     | '/item/$ref'
     | '/api/work/$'
     | '/p/$project/triage'
@@ -94,8 +124,11 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/activity'
     | '/all'
+    | '/me'
     | '/settings'
+    | '/workers'
     | '/item/$ref'
     | '/api/work/$'
     | '/p/$project/triage'
@@ -103,8 +136,11 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/activity'
     | '/all'
+    | '/me'
     | '/settings'
+    | '/workers'
     | '/item/$ref'
     | '/api/work/$'
     | '/p/$project/triage'
@@ -113,8 +149,11 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ActivityRoute: typeof ActivityRoute
   AllRoute: typeof AllRoute
+  MeRoute: typeof MeRoute
   SettingsRoute: typeof SettingsRoute
+  WorkersRoute: typeof WorkersRoute
   ItemRefRoute: typeof ItemRefRoute
   ApiWorkSplatRoute: typeof ApiWorkSplatRoute
   PProjectTriageRoute: typeof PProjectTriageRoute
@@ -130,6 +169,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/activity': {
+      id: '/activity'
+      path: '/activity'
+      fullPath: '/activity'
+      preLoaderRoute: typeof ActivityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/all': {
       id: '/all'
       path: '/all'
@@ -137,11 +183,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AllRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/me': {
+      id: '/me'
+      path: '/me'
+      fullPath: '/me'
+      preLoaderRoute: typeof MeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+      parentRoute: typeof rootRouteImport
+    }
+    '/workers': {
+      id: '/workers'
+      path: '/workers'
+      fullPath: '/workers'
+      preLoaderRoute: typeof WorkersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/item/$ref': {
@@ -177,8 +239,11 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ActivityRoute: ActivityRoute,
   AllRoute: AllRoute,
+  MeRoute: MeRoute,
   SettingsRoute: SettingsRoute,
+  WorkersRoute: WorkersRoute,
   ItemRefRoute: ItemRefRoute,
   ApiWorkSplatRoute: ApiWorkSplatRoute,
   PProjectTriageRoute: PProjectTriageRoute,
