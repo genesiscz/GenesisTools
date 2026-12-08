@@ -13,6 +13,7 @@ export type PowerRequest =
     | { kind: "split"; ref: string }
     | { kind: "convert"; ref: string; to?: string }
     | { kind: "handoff"; refs: string[]; mode: "new" | "add" }
+    | { kind: "merge"; refs: string[] }
     | { kind: "spot"; project?: string; title?: string };
 
 let current: PowerRequest | null = null;
