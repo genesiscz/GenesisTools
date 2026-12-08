@@ -234,6 +234,10 @@ skill loaded. Keep the quotes: an install path can contain spaces.
 | `<<< move … at=after` / `at=before` (body is the anchor) | place it against an anchor in the target instead of appending |
 | `<<< move … imports=fix` | also carry the imports (TS/JS, Swift, PHP): the target gains what the block uses, the source drops what only the block used, every importer of a moved export is re-pointed |
 | `<<< move … imports=fix visibility=widen` | also export (TS) or widen access (Swift) of what must cross the cut |
+| `<<< copy to=<path> symbol=<name>` / `lines=<first>-<last>` (empty body) | paste that block into `<path>` and leave this file untouched (a seat's scratch file, a spike, another worktree) |
+| `<<< copy … sha256=<hex>` | refuse the batch when the located block no longer hashes to this (8 or more hex characters of the block's sha256; a dry run prints it) |
+| `<<< copy … at=replace` (body is the target declaration's name) | swap that declaration of the target, doc comment included, for the block |
+| `<<< copy … imports=fix` | the target gains the imports the block uses (TS/JS only); nothing in the source changes |
 
 Per-file post-conditions go between `@@` and the first op: `expect: text` (must be present
 afterwards), `absent: text` (must be gone), `absent-in-change: text` (must not be in a line
@@ -473,7 +477,7 @@ From the CLI, a move is one marker:
 From a script, `moves` names a block by `symbol`, `lines` or `between`. The CLI marker takes only
 `symbol=` and `lines=`: a `between` anchor is free text with spaces, so it cannot be a marker
 modifier, and `between=` fails as an unknown modifier.
-`at=` takes `before` or `after`, and the body is then the anchor. There is no `start`, because
+`at=` takes `before` or `after`, and the body is then the anchor (`at=replace` is for a copy or move that swaps a target declaration; the body is its name). There is no `start`, because
 the engine has no prepend op.
 
 ```ts
@@ -513,6 +517,31 @@ What it does for you:
 - One blank line following the block comes with it, so repeated moves do not leave a widening gap.
 - Moves run in the **same transaction** as `edits`: one backup, all-or-nothing, the same post-edit
   syntax check, the same report.
+
+### Copying a block
+
+A `copy` is a move without the cut: the block is pasted byte for byte and the source file is never
+touched, so it takes a block out of a scratch file, a spike or another worktree's file without
+retyping it. It goes through the same locate, paste, backup and syntax check as a move.
+
+```
+@@ /tmp/cc/proj/session/seat1/Parser.scratch.ts
+<<< copy to=src/parser.ts symbol=parseHeader sha256=3b4db72634fd
+>>>
+```
+
+- Dry-run first. The report names each copy as `copy <name> (<from>:<first>-<last>, sha256 <12 hex>)`.
+  Put that hash into `sha256=` (or `sha256` in a script `moves` entry with `mode: "copy"`): a line range
+  that moved since you read the file then refuses the whole batch (exit 2) and names the block's
+  first line, instead of pasting the wrong lines. A script may use `expectStart` (the block must start
+  with this text) as a cheaper guard. The guards also work on a plain `move`.
+- `at=replace` takes the target declaration's name as the body and swaps it, doc comment included. A
+  script writes `at: { replace: { symbol } }` or `{ replace: { between: { start, end } } }`. The target
+  must exist.
+- `imports=fix` on a copy only adds the target's imports (TS/JS). It never edits the source or an
+  importer, and `visibility=widen` is refused with a copy. Swift and PHP copies use ordinary ops for imports.
+- The `genesis_replace` MCP tool takes the same markers through its `spec` door; there is no separate key.
+- A copy never crosses git refs: read that ref's file into a scratch folder first.
 
 It refuses rather than guesses: an unknown symbol, a symbol declared more than once in the file, a
 line range outside the file, a marker that never appears, or `from` equal to `to` all fail
