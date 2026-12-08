@@ -17,6 +17,7 @@ import {
     anchorStarts,
     cacheBreaks,
     mainUsage,
+    pendingPeers,
     readCalls,
     readTrack,
     readTranscript,
@@ -630,5 +631,38 @@ describe("cli", () => {
         expect(run.exitCode).toBe(0);
         expect(out).toMatch(/^\| seat 1 \| [^|]+ \| 1 \| 1 \| 0 \| 1k \| 100 \| n\/a \|/m);
         expect(out).toContain("cost n/a");
+    });
+});
+
+describe("pendingPeers", () => {
+    const dir = mkdtempSync(join(tmpdir(), "arena-wait-"));
+    const seatAt = (n: number, front: string) => {
+        const file = join(dir, `T.${n}.arena.md`);
+        writeFileSync(file, `---\nseat: ${n}\n${front}\n---\n\n## 1. Blind draft\n`);
+        return file;
+    };
+
+    test("a numeric value counts as reached at or above it, and the asking seat is skipped", () => {
+        const files = new Map([
+            [1, seatAt(1, "round: 0")],
+            [2, seatAt(2, "round: 1")],
+            [3, seatAt(3, "round: 2")],
+        ]);
+
+        expect(pendingPeers({ files, seat: 1, key: "round", value: "1" })).toEqual([]);
+        expect(pendingPeers({ files, seat: 2, key: "round", value: "1" })).toEqual([{ seat: 1, has: "0" }]);
+    });
+
+    test("a text value must match exactly, and a missing file or field is pending", () => {
+        const files = new Map([
+            [1, seatAt(1, "status: grounded")],
+            [2, seatAt(2, "status: blind-done")],
+            [3, join(dir, "missing.md")],
+        ]);
+
+        expect(pendingPeers({ files, seat: 1, key: "status", value: "grounded" })).toEqual([
+            { seat: 2, has: "blind-done" },
+            { seat: 3, has: undefined },
+        ]);
     });
 });

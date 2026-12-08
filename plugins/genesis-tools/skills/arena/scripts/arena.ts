@@ -11,6 +11,7 @@
  *   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds 240] [--fresh-start 66000]
  *   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
  *   arena.ts status   --dir <d> --topic <T>
+ *   arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max 170]
  *   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds 240]
  *
  * The event log (<T>.track.jsonl) is the only state this script owns. A seat is a number; a role that is
@@ -92,6 +93,9 @@ interface CacheBreak {
 const WARM_SECONDS = 240;
 /** The default prompt-cache lifetime, used to classify a cache break as expiry. */
 const CACHE_TTL_SECONDS = 300;
+/** Under the 180 s after which Claude Code moves a subagent's foreground command to the background. */
+const WAIT_MAX_SECONDS = 170;
+const WAIT_STEP_MS = 5000;
 const ANCHOR_MS = 120_000;
 const MAIN = "main";
 const ARENA = "arena";
@@ -107,6 +111,7 @@ const USAGE = `usage:
   arena.ts advise   --dir <d> --topic <T> --seat <n> [--warm-seconds ${WARM_SECONDS}] [--fresh-start 66000]
   arena.ts snapshot --dir <d> --topic <T> --round <R> [--force]
   arena.ts status   --dir <d> --topic <T>
+  arena.ts wait     --dir <d> --topic <T> --seat <n> --until <field>=<value> [--max ${WAIT_MAX_SECONDS}]
   arena.ts usage    --dir <d> --topic <T> [--json] [--write] [--record] [--warm-seconds ${WARM_SECONDS}]
 `;
 
@@ -917,6 +922,77 @@ function snapshotRounds(p: ReturnType<typeof paths>, topic: string): number[] {
     return [...new Set(rounds)].sort((a, b) => a - b);
 }
 
+/** A frontmatter field of a seat file, or undefined when the file or the field is missing. */
+export function frontmatterField(file: string, key: string): string | undefined {
+    if (!existsSync(file)) {
+        return undefined;
+    }
+
+    const match = /^---\n([\s\S]*?)\n---/.exec(readFileSync(file, "utf8"));
+    const line = match?.[1].split("\n").find((l) => l.startsWith(`${key}:`));
+
+    return line?.slice(key.length + 1).trim();
+}
+
+/** Peers whose seat file does not show `key: value` yet; a numeric value counts as reached at or above it. */
+export function pendingPeers(opts: { files: Map<number, string>; seat: number; key: string; value: string }): {
+    seat: number;
+    has: string | undefined;
+}[] {
+    const target = Number(opts.value);
+    const numeric = opts.value.trim() !== "" && Number.isFinite(target);
+    const pending: { seat: number; has: string | undefined }[] = [];
+
+    for (const [n, file] of opts.files) {
+        if (n === opts.seat) {
+            continue;
+        }
+
+        const has = frontmatterField(file, opts.key);
+        const reached = numeric ? Number(has) >= target : has === opts.value;
+
+        if (!reached) {
+            pending.push({ seat: n, has });
+        }
+    }
+
+    return pending;
+}
+
+function cmdWait(flags: Map<string, string>): void {
+    const dir = need(flags, "dir");
+    const topic = need(flags, "topic");
+    const seat = Number(need(flags, "seat"));
+    const until = need(flags, "until");
+    const eq = until.indexOf("=");
+
+    if (eq <= 0) {
+        fail("--until must be <field>=<value>, e.g. round=1 or status=grounded");
+    }
+
+    const maxSeconds = Math.min(positiveNumber(flags, "max", WAIT_MAX_SECONDS), WARM_SECONDS);
+    const p = paths(dir, topic);
+    const seats = seatNumbers(readTrack(p.track));
+    const files = new Map(seats.map((n) => [n, p.seat(n)] as [number, string]));
+    const opts = { files, seat, key: until.slice(0, eq), value: until.slice(eq + 1) };
+    const deadline = Date.now() + maxSeconds * 1000;
+    let pending = pendingPeers(opts);
+
+    while (pending.length > 0 && Date.now() < deadline) {
+        Bun.sleepSync(Math.min(WAIT_STEP_MS, Math.max(0, deadline - Date.now())));
+        pending = pendingPeers(opts);
+    }
+
+    if (pending.length === 0) {
+        process.stdout.write(`ready: every other seat shows ${until}\n`);
+        return;
+    }
+
+    const list = pending.map((s) => `seat ${s.seat} has ${opts.key}: ${s.has ?? "(none)"}`).join(", ");
+    process.stdout.write(`waiting: ${list}. Run the same command again now.\n`);
+    process.exit(3);
+}
+
 function cmdStatus(flags: Map<string, string>): void {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
@@ -1625,6 +1701,7 @@ if (import.meta.main) {
         advise: cmdAdvise,
         snapshot: cmdSnapshot,
         status: cmdStatus,
+        wait: cmdWait,
         usage: cmdUsage,
     };
     const run = commands[command];

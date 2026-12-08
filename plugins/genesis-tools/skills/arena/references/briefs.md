@@ -29,6 +29,12 @@ the real output.
 > Say what the case changed in your design and why, what it confirmed, and which parts stay general.
 > If the case tempts you to special-case something, say how the general design covers it instead.
 > Set `status: grounded`. Report in at most five lines.
+>
+> If you finish before the other seats, do not end your turn. Run
+> `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until status=grounded` and run it again
+> each time it exits 3. It returns within 170 s, so your context stays in the prompt cache while
+> you wait. When it exits 0, end your turn with your report. After 30 minutes of waiting, end your
+> turn anyway and name the seat you waited for.
 
 ## Phase 3: review round R (resume, or fresh when `advise` says so)
 
@@ -45,6 +51,12 @@ the real output.
 > Changing your mind is the point when the evidence is better; holding a position needs new
 > evidence, not repetition. Set `round: <R>`. Report in at most five lines: what you changed, and
 > which rows you still dispute.
+>
+> If you finish before the other seats, do not end your turn. Run
+> `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until round=<R>` and run it again
+> each time it exits 3. It returns within 170 s, so your context stays in the prompt cache while
+> you wait. When it exits 0, end your turn with your report. After 30 minutes of waiting, end your
+> turn anyway and name the seat you waited for.
 
 ## Fresh seat (replaces a cold resume)
 
