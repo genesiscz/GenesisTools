@@ -130,3 +130,21 @@ describe("registerTask overwrite", () => {
         });
     });
 });
+
+describe("registerTask power rule", () => {
+    test("seeds the rule of daemon.<task> and keeps a rule the user already set", async () => {
+        const { registerTask } = await import("./register");
+        const { getTask } = await import("./config");
+        const { createPowerStore } = await import("@genesiscz/utils/power");
+        const store = createPowerStore();
+        const rule = { holdWhen: [{ batteryBelow: 50 }] };
+
+        await registerTask({ name: "reg-power", command: "true", every: "every 1 hour", overwrite: true, power: rule });
+        expect(store.read().policy.tooling.gates["daemon.reg-power"]).toEqual(rule);
+        expect((await getTask("reg-power"))?.power).toBeUndefined();
+
+        await store.apply([{ op: "set-gate", key: "daemon.reg-power", rule: { preset: "off" } }], "test");
+        await registerTask({ name: "reg-power", command: "true", every: "every 1 hour", overwrite: true, power: rule });
+        expect(store.read().policy.tooling.gates["daemon.reg-power"]).toEqual({ preset: "off" });
+    });
+});

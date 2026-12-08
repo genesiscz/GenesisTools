@@ -200,7 +200,17 @@ export async function runTask(
     const cwd = createRunWorkingDir(task.name, runId);
 
     try {
-        return await runInWorkingDir({ task, attempt, argv, cwd, inherited, logFile, runId, startMs, timeoutMs });
+        return await runInWorkingDir({
+            task,
+            attempt,
+            argv,
+            cwd,
+            inherited: { ...inherited, ...context.env },
+            logFile,
+            runId,
+            startMs,
+            timeoutMs,
+        });
     } finally {
         releaseRunWorkingDir(cwd, task.name);
     }
