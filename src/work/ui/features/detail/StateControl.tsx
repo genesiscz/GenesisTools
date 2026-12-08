@@ -1,23 +1,22 @@
 /** The state of an item and the verbs its state allows. A refused verb shows the store's words. */
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { VerbDialog } from "@app/work/ui/features/board/VerbDialog";
 import { type StateVerb, useStateVerb } from "@app/work/ui/lib/hooks";
 import { verbLabel } from "@app/work/ui/lib/verbs";
 import { stateFace } from "@app/work/ui/lib/vocab";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { Input } from "@ui/vitrinka/atoms/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { useState } from "react";
 import { allowedVerbs } from "./model";
 import { InlineError } from "./parts";
 
 /** The verbs that need words from the person: the proof of a finish, the reason of a drop or a reopen. */
-const ASKS: Partial<Record<StateVerb, { label: string; placeholder: string }>> = {
-    finish: { label: "Proof", placeholder: "The command, where it ran, the commit" },
-    drop: { label: "Why", placeholder: "Why nobody will do it" },
-    reopen: { label: "Why", placeholder: "What is still wrong, with the evidence" },
-};
+type TextVerb = "finish" | "drop" | "reopen";
 
-function verbParams(verb: StateVerb, ref: string, said: string) {
+function asksWords(verb: StateVerb): verb is TextVerb {
+    return verb === "finish" || verb === "drop" || verb === "reopen";
+}
+
+function verbParams(verb: StateVerb, ref: string, said: string, commits: string[]) {
     switch (verb) {
         case "accept":
         case "confirm":
@@ -25,7 +24,7 @@ function verbParams(verb: StateVerb, ref: string, said: string) {
         case "drop":
             return { refs: [ref], why: said };
         case "finish":
-            return { ref, proof: said };
+            return commits.length > 0 ? { ref, proof: said, commits } : { ref, proof: said };
         case "reopen":
             return { ref, why: said };
         case "claim":
@@ -34,7 +33,17 @@ function verbParams(verb: StateVerb, ref: string, said: string) {
     }
 }
 
-export function StateControl({ itemRef, state, project }: { itemRef: string; state: string; project: string }) {
+export function StateControl({
+    itemRef,
+    title,
+    state,
+    project,
+}: {
+    itemRef: string;
+    title: string;
+    state: string;
+    project: string;
+}) {
     const verbs = allowedVerbs(state);
 
     return (
@@ -47,44 +56,54 @@ export function StateControl({ itemRef, state, project }: { itemRef: string; sta
                 <span className="text-xs text-muted-foreground">No verb leaves this state.</span>
             ) : (
                 verbs.map((verb) => (
-                    <VerbButton key={verb} verb={verb} state={state} itemRef={itemRef} project={project} />
+                    <VerbButton
+                        key={verb}
+                        verb={verb}
+                        state={state}
+                        itemRef={itemRef}
+                        title={title}
+                        project={project}
+                    />
                 ))
             )}
         </div>
     );
 }
 
+function messageOf(error: unknown): string | null {
+    return error === null || error === undefined ? null : error instanceof Error ? error.message : String(error);
+}
+
 function VerbButton({
     verb,
     state,
     itemRef,
+    title,
     project,
 }: {
     verb: StateVerb;
     state: string;
     itemRef: string;
+    title: string;
     project: string;
 }) {
     const write = useStateVerb(verb, project);
-    const ask = ASKS[verb];
     const [open, setOpen] = useState(false);
-    const [said, setSaid] = useState("");
 
-    const run = async (): Promise<void> => {
+    const run = async (said: string, commits: string[]): Promise<void> => {
         try {
-            await write.mutateAsync({ params: verbParams(verb, itemRef, said.trim()) });
+            await write.mutateAsync({ params: verbParams(verb, itemRef, said, commits) });
             setOpen(false);
-            setSaid("");
         } catch (error) {
-            // The mutation keeps the error; the control shows its words below.
+            // The mutation keeps the error; the control shows its words.
             console.debug("[work detail] the store refused", verb, error);
         }
     };
 
-    if (ask === undefined) {
+    if (!asksWords(verb)) {
         return (
             <span className="inline-flex flex-col">
-                <Button size="sm" variant="secondary" disabled={write.isPending} onClick={() => void run()}>
+                <Button size="sm" variant="secondary" disabled={write.isPending} onClick={() => void run("", [])}>
                     {verbLabel(verb, state)}
                 </Button>
                 <InlineError error={write.error} />
@@ -93,43 +112,27 @@ function VerbButton({
     }
 
     return (
-        <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-                <Button size="sm" variant={verb === "drop" ? "ghost" : "secondary"} aria-expanded={open}>
-                    {verbLabel(verb, state)}
-                </Button>
-            </PopoverTrigger>
-            <PopoverContent className="flex w-80 flex-col gap-2 p-3">
-                <form
-                    className="flex flex-col gap-2"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        void run();
-                    }}
-                >
-                    <label className="text-xs text-muted-foreground" htmlFor={`verb-${verb}`}>
-                        {ask.label}
-                    </label>
-                    <Input
-                        id={`verb-${verb}`}
-                        size="sm"
-                        value={said}
-                        placeholder={ask.placeholder}
-                        onChange={(event) => setSaid(event.target.value)}
-                    />
-                    <div className="flex justify-end">
-                        <Button
-                            type="submit"
-                            size="sm"
-                            variant={verb === "drop" ? "danger" : "primary"}
-                            disabled={said.trim().length === 0 || write.isPending}
-                        >
-                            {verbLabel(verb, state)}
-                        </Button>
-                    </div>
-                    <InlineError error={write.error} />
-                </form>
-            </PopoverContent>
-        </Popover>
+        <>
+            <Button
+                size="sm"
+                variant={verb === "drop" ? "ghost" : "secondary"}
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                onClick={() => {
+                    write.reset();
+                    setOpen(true);
+                }}
+            >
+                {verbLabel(verb, state)}
+            </Button>
+            {/* The same dialog the board asks with: a heading that names the item, Cancel, and Cmd Enter in every field. */}
+            <VerbDialog
+                ask={open ? { verb, ref: itemRef, title } : null}
+                busy={write.isPending}
+                error={messageOf(write.error)}
+                onCancel={() => setOpen(false)}
+                onSubmit={(said, commits) => void run(said, commits)}
+            />
+        </>
     );
 }
