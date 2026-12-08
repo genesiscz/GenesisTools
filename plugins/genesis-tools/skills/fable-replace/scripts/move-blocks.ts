@@ -18,7 +18,7 @@ import { lineStartOffsets } from "./internal";
 import { planImportFixes } from "./move-imports";
 import { phpPreamble } from "./move-imports-php";
 import { MoveError, type PlannedMove } from "./move-imports-shared";
-import type { FileEdit, Op } from "./types";
+import type { FileEdit, Op, PastedBlock } from "./types";
 
 /**
  * Where the moved block lands in the target file. There is no "start": the top of a file is its
@@ -794,7 +794,22 @@ function expandOne({
         edits.push({
             file: move.to,
             ...(targetIsNew ? { createWith: createWith ?? "" } : {}),
-            ops: [pasteOp({ anchor, replaced, block, label, startsFile, target: readAbs(toAbs) })],
+            ops: [
+                pasteOp({
+                    anchor,
+                    replaced,
+                    block,
+                    label,
+                    startsFile,
+                    target: readAbs(toAbs),
+                    pasted: {
+                        mode: copy ? "copy" : "cut",
+                        from: move.from,
+                        lines: [block.start + 1, block.end + 1],
+                        sha256: hash,
+                    },
+                }),
+            ],
             expectAfter: [landmark(block.text)],
         });
     }
@@ -826,13 +841,15 @@ interface PasteParams {
     label: string;
     startsFile: boolean;
     target: string | undefined;
+    /** Where the block came from, reported on the op's result. */
+    pasted: PastedBlock;
 }
 
 /** The one op that puts the block into the target. */
-function pasteOp({ anchor, replaced, block, label, startsFile, target }: PasteParams): Op {
+function pasteOp({ anchor, replaced, block, label, startsFile, target, pasted }: PasteParams): Op {
     if (replaced !== undefined) {
         // The located block starts a line; a copy of its text inside a string or a comment line does not.
-        return { find: replaced.text, replace: block.text, wholeLines: true, label: `${label}: replace` };
+        return { find: replaced.text, replace: block.text, wholeLines: true, label: `${label}: replace`, pasted };
     }
 
     if (anchor === "end") {
@@ -840,11 +857,18 @@ function pasteOp({ anchor, replaced, block, label, startsFile, target }: PastePa
             kind: "append",
             text: startsFile ? `${block.text}\n` : `\n${block.text}\n`,
             label: `${label}: paste`,
+            pasted,
         };
     }
 
     if ("after" in anchor) {
-        return { kind: "insertAfter", anchor: anchor.after, text: `\n${block.text}\n`, label: `${label}: paste` };
+        return {
+            kind: "insertAfter",
+            anchor: anchor.after,
+            text: `\n${block.text}\n`,
+            label: `${label}: paste`,
+            pasted,
+        };
     }
 
     if ("before" in anchor) {
@@ -853,6 +877,7 @@ function pasteOp({ anchor, replaced, block, label, startsFile, target }: PastePa
             anchor: beforeAnchor(target, anchor.before),
             text: `${block.text}\n\n`,
             label: `${label}: paste`,
+            pasted,
         };
     }
 

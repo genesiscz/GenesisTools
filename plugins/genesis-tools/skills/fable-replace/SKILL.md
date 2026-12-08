@@ -530,7 +530,9 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
 >>>
 ```
 
-- Dry-run first. The report names each copy as `copy <name> (<from>:<first>-<last>, sha256 <12 hex>)`.
+- Dry-run first. The report names each copy as `copy <name> (<from>:<first>-<last>, sha256 <12 hex>)`, and
+  the paste op's result (and its `--json` / MCP report entry) carries the same pin as a field:
+  `pasted: { mode, from, lines: [first, last], sha256 }`, the full hash. A move's paste carries it too, `mode: "cut"`.
   Put that hash into `sha256=` (or `sha256` in a script `moves` entry with `mode: "copy"`): a line range
   that moved since you read the file then refuses the whole batch (exit 2) and names the block's
   first line, instead of pasting the wrong lines. The hash covers the block's lines joined by a newline,

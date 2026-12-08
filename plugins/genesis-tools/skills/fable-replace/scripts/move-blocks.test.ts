@@ -2083,6 +2083,35 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
         expect(desc).toContain(sha(block).slice(0, 12));
     });
 
+    test("the paste op's result carries the pin as a field: mode, from, lines and the full sha256", async () => {
+        const dir = setup();
+        const block = SOURCE.split("\n").slice(2, 6).join("\n");
+        const copied = await run({
+            cwd: dir,
+            verbose: false,
+            dryRun: true,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "double", mode: "copy", label: "own label" }],
+        });
+
+        expect(copied.files[0].ops[0].pasted).toEqual({
+            mode: "copy",
+            from: "src.ts",
+            lines: [3, 6],
+            sha256: sha(block),
+        });
+
+        const moved = await run({
+            cwd: dir,
+            verbose: false,
+            dryRun: true,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "walk", at: { replace: { symbol: "double" } } }],
+        });
+        const paste = moved.files.find((file) => file.file === "dst.ts")?.ops[0];
+        const cut = moved.files.find((file) => file.file === "src.ts")?.ops[0];
+        expect(paste?.pasted).toMatchObject({ mode: "cut", from: "src.ts", lines: [8, 10] });
+        expect(cut?.pasted).toBeUndefined();
+    });
+
     test("by lines with a sha256 guard: a matching hash lands, a prefix of 8 is enough", async () => {
         const dir = setup();
         const block = SOURCE.split("\n").slice(7, 10).join("\n");

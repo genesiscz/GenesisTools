@@ -437,10 +437,12 @@ describe("a copy marker through the spec door", () => {
         const dry = await cli(["--json", "--dry", "--cwd", cwd], { cwd: base, stdin: spec("symbol=add") });
 
         expect(dry.status).toBe(0);
-        const desc = reportOf(dry).files[0].ops[0].desc;
-        expect(desc).toContain("copy add (src.ts:3-6, sha256 ");
-        const hash = /sha256 ([0-9a-f]{12})/.exec(desc)?.[1] ?? "";
-        expect(hash).toHaveLength(12);
+        const op = reportOf(dry).files[0].ops[0];
+        expect(op.desc).toContain("copy add (src.ts:3-6, sha256 ");
+        // The JSON report carries the pin as a field, so a caller never parses the description.
+        expect(op.pasted).toMatchObject({ mode: "copy", from: "src.ts", lines: [3, 6] });
+        const hash = op.pasted?.sha256.slice(0, 12) ?? "";
+        expect(op.desc).toContain(hash);
 
         const real = await cli(["--json", "--cwd", cwd], { cwd: base, stdin: spec(`lines=3-6 sha256=${hash}`) });
         expect(real.status).toBe(0);

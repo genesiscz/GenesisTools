@@ -360,6 +360,7 @@ const opResultToJson = (op: OpResult): RunReportJson["files"][number]["ops"][num
         reason: op.reason,
         lines: op.lines,
         currentSha256: op.currentSha256,
+        pasted: op.pasted,
     });
 };
 
