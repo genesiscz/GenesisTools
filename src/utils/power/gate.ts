@@ -1,5 +1,6 @@
 import { outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { env } from "@genesiscz/utils/env";
+import { macosBatteryRulesCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { logger } from "@genesiscz/utils/logger";
 import { type PowerSignalName, type PowerSnapshot, readPowerSignals } from "@genesiscz/utils/macos/power";
 import type { Dims } from "@genesiscz/utils/metrics";
@@ -61,7 +62,7 @@ function warnProblemsOnce(inputs: PowerInputs): void {
     out.printlnErr(
         `warning: power: ${inputs.problems.length} power rule entries were ignored (${inputs.problems
             .map((problem) => `${problem.path}: ${problem.message}`)
-            .join("; ")}). tools macos battery rules shows them.`
+            .join("; ")}). ${macosBatteryRulesCommand()} shows them.`
     );
 }
 

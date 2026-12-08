@@ -1,3 +1,4 @@
+import { macosBatteryRulesCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import type { Domain, HoldAction } from "./types";
 
 interface MemberDef {
@@ -284,7 +285,7 @@ export function checkGateKey(key: string): GateKeyCheck {
 
     const info = gateInfo(key);
     if (!info) {
-        return { ok: false, message: `"${key}" is not a gate (tools macos battery rules --json lists them)` };
+        return { ok: false, message: `"${key}" is not a gate (${macosBatteryRulesCommand()} --json lists them)` };
     }
 
     if (info.ungated !== null) {
