@@ -390,6 +390,26 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [search.item, entries]);
 
+    // The open item leaves the rows when it changes elsewhere (dropped or finished in another session, W2-18): say so,
+    // so the row does not vanish without a word. The drawer stays open on the item.
+    const hadOpen = useRef(false);
+    useEffect(() => {
+        if (search.item === undefined || outline.data === undefined) {
+            hadOpen.current = false;
+            return;
+        }
+
+        const here = nodes.some((node) => node.ref === search.item);
+
+        if (hadOpen.current && !here) {
+            toast(`${search.item} is no longer in this list: it changed elsewhere, and the filter hides it now.`, {
+                id: `work-left-${search.item}`,
+            });
+        }
+
+        hadOpen.current = here;
+    }, [search.item, nodes, outline.data]);
+
     const context = useMemo<GridContextValue>(
         () => ({ project, allProjects, titles, reportError: (error) => setWriteError(error) }),
         [project, allProjects, titles]
@@ -489,7 +509,21 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         }
     }, [nodes.length, scrollKey]);
     const keepScroll = useRef<number | undefined>(undefined);
+    const lastScroll = useRef<number | undefined>(undefined);
+    // Leaving the grid (an item on its own page, W3-6) keeps the place, also within the pause of the scroll write.
+    useEffect(() => {
+        return () => {
+            window.clearTimeout(keepScroll.current);
+
+            // A detached scroller reads 0, so the last place read while it was on screen is written.
+            if (lastScroll.current !== undefined) {
+                sessionWrite(scrollKey, String(lastScroll.current));
+            }
+        };
+    }, [scrollKey]);
     const onScroll = (): void => {
+        lastScroll.current = scrollRef.current?.scrollTop;
+
         if (keepScroll.current !== undefined) {
             return;
         }
