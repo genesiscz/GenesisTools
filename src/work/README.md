@@ -35,7 +35,7 @@ tools work doctor --parity      # a pure read: 0 differences expected
 tools work spot "<title>" --type <type> [--where <path:line>] [--why "<text>"] [--user-sees "<text>"]
      [--severity <level>] [--cost "<text>"] [--existed-before] [--production] [--during <ref>]
 tools work add "<title>" --type <type> [--parent <ref>] [--under <handoff>] [--for <who>]
-     [--start <day>] [--due <day>] [--estimate <hours>]
+     [--start <day>] [--due <day>] [--estimate <hours>] [--tags <t,…>]
 tools work edit <ref> [--type] [--severity] [--parent | --no-parent] [--for] [--title] [--where] [--why]
      [--user-sees] [--during] [--start | --no-start] [--due | --no-due] [--estimate | --no-estimate]
 tools work move <ref> [--parent <ref> | --no-parent] [--before <ref>] [--after <ref>]
@@ -54,6 +54,8 @@ tools work finish <ref> --proof "<text>" [--commits <sha,…>]      tools work c
 tools work log <ref> --result <fixed|partly|failed|limit> [--note "<text>"] [--measured "<number, unit, target>"]
 tools work reopen <ref> --why "<text>" [--deliver never]
 tools work comment <ref> "<text>"
+tools work tags [--all] [--q <part>] [--project <p>]      tools work tag-set <name> [--saved] [--color <c>]
+tools work tag-rename <from> <to> [--project <p>]      tools work tag-delete <name> [--project <p>]
 ```
 
 Also: `tree`, `context`, `config` (`config set <path> <json>`), `claim`, `release`, `comment`, `batch`, and the admin
@@ -82,6 +84,17 @@ every level as a flat list, `list --top` only the tops, and `show` prints the pa
 (`--before <ref>`, `--after <ref>`). The order is one for the whole store, so the tree and a board column agree. A
 move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
 `YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one.
+
+## Tags
+
+A tag is a word on an item; tags compare without case everywhere. The registry (`tools work tags`) adds facts about
+the word: saved or ad hoc, a colour, a note, and a scope (every project, or one). `tags` lists the saved tags,
+`--q <part>` every tag that holds the part (saved first, then by use), `--all` every tag; each row counts its items
+and its open items and names the other spellings in use. `tag-set <name> [--saved] [--color <c>] [--note <t>]
+[--scope <project>]` changes the registry only. `tag-rename <from> <to> [--project <p>]` rewrites every item that
+carries the tag, in any spelling, in one write; a name that exists merges the two. `tag-delete <name>` removes it
+from every item and from the registry. `add --tags` and `edit --tags` write a known tag in its registry spelling.
+The tag a state gives (`awaits-owner`) is the store's and is not in the registry. ADR 0057.
 
 ## The dashboard
 
@@ -123,7 +136,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run

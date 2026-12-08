@@ -1,7 +1,7 @@
 import type { Migration } from "@genesiscz/utils/database/migrations";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ranksFor } from "../model/rank";
-import { ITEM_STATES, isOneOf, tagsForState } from "../model/vocab";
+import { ITEM_STATES, isDerivedTag, isOneOf, tagsForState } from "../model/vocab";
 
 /** The scope of the work store's migrations in `_migrations`. */
 export const WORK_SCHEMA_SCOPE = "work";
@@ -177,6 +177,53 @@ export const WORK_MIGRATIONS: Migration[] = [
                 if (next.length !== parsed.length || next.some((tag, index) => tag !== parsed[index])) {
                     update.run(SafeJSON.stringify(next, { strict: true }), row.id);
                 }
+            }
+        },
+    },
+    {
+        id: "2026-12-work-v5-tags",
+        description:
+            "the tag registry: saved, colour, note and scope of a tag word; one unsaved row per tag in use, spelled as most items spell it",
+        apply(db) {
+            db.run(`CREATE TABLE tags (
+                scope TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL COLLATE NOCASE,
+                saved INTEGER NOT NULL DEFAULT 0,
+                color TEXT,
+                note TEXT,
+                created_ts TEXT NOT NULL,
+                updated_ts TEXT NOT NULL,
+                PRIMARY KEY (scope, name)
+            )`);
+            // Items are not rewritten: each keeps the spelling it was given until a rename or a merge.
+            const rows = db
+                .query<{ tag: string; n: number }, []>(
+                    `SELECT j.value AS tag, COUNT(*) AS n FROM items, json_each(items.tags) AS j
+                     WHERE json_valid(items.tags) AND typeof(j.value) = 'text' GROUP BY j.value`
+                )
+                .all();
+            const best = new Map<string, { tag: string; n: number }>();
+
+            for (const row of rows) {
+                const key = row.tag.trim().toLowerCase();
+                const held = best.get(key);
+
+                if (key === "" || isDerivedTag(row.tag)) {
+                    continue;
+                }
+
+                if (held === undefined || row.n > held.n || (row.n === held.n && row.tag < held.tag)) {
+                    best.set(key, row);
+                }
+            }
+
+            const now = new Date().toISOString();
+            const insert = db.prepare(
+                "INSERT OR IGNORE INTO tags (scope, name, saved, created_ts, updated_ts) VALUES ('', ?, 0, ?, ?)"
+            );
+
+            for (const { tag } of best.values()) {
+                insert.run(tag, now, now);
             }
         },
     },

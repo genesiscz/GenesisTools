@@ -243,6 +243,7 @@ describe("doors", () => {
             "work_reopen",
             "work_show",
             "work_spot",
+            "work_tags",
             "work_tree",
             "work_triage",
             "work_write",

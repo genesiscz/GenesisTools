@@ -2,7 +2,15 @@
  * The handler of each method of `workApi`. Every door calls these: the CLI, the MCP tools, the REPL and the actions
  * area. A handler returns a `Reply`; it never prints.
  */
-import { errorDiagnostic, failReply, infoDiagnostic, okReply, type Reply } from "@genesiscz/utils/output/reply";
+import {
+    type Diagnostic,
+    errorDiagnostic,
+    failReply,
+    infoDiagnostic,
+    okReply,
+    type Reply,
+    type ReplyReceipt,
+} from "@genesiscz/utils/output/reply";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import {
     noteStandingDrift,
@@ -23,7 +31,7 @@ import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
 import type { Actor, Item } from "./model/item";
-import { ITEM_TYPES, type ItemType, isOpenState, OPEN_STATES, type Severity } from "./model/vocab";
+import { ITEM_TYPES, type ItemType, isDerivedTag, isOpenState, OPEN_STATES, type Severity } from "./model/vocab";
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
 import { pairingsForRows, type RowPairings } from "./pairing-rows";
 import {
@@ -59,7 +67,18 @@ import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from
 import type { WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
-import { type ListFilter, selectItems } from "./store/view";
+import { type ListFilter, selectItems, sqlView } from "./store/view";
+import {
+    canonicalTags,
+    deleteFromRegistry,
+    findTag,
+    listTags,
+    renameInRegistry,
+    setTag,
+    type TagRow,
+    taggedItems,
+    tagKey,
+} from "./tags";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
 
 export interface CallOptions {
@@ -166,6 +185,10 @@ export interface WorkResults {
     unpair: { removed: boolean };
     pull: PullReport;
     sync: SyncReport;
+    tags: { tags: TagRow[] };
+    tagSet: { tag: TagRow };
+    tagRename: { items: number; merged: boolean };
+    tagDelete: { items: number };
     batch: Reply<unknown>[];
 }
 
@@ -393,6 +416,74 @@ function rulesForConfig(session: WorkSession, project: string): Promise<LoadedRu
     return session.loadRules
         ? session.loadRules(location)
         : loadWorkRules({ ...location, configPath: session.configPath });
+}
+
+/** A tag that a state gives is the store's: it has no registry row, and a rename or a delete never touches it. */
+function tagRefusal(verb: string, name: string, field: string): Reply<never> | null {
+    if (name === "") {
+        return failReply(verb, [errorDiagnostic("FIELD_REQUIRED", "A tag name is required.", field)]);
+    }
+
+    return isDerivedTag(name)
+        ? failReply(verb, [
+              errorDiagnostic("TAG_DERIVED", `The store sets ${name} from the state; it cannot be changed.`, field),
+          ])
+        : null;
+}
+
+function nowOf(session: WorkSession): string {
+    return session.ctx.now?.() ?? new Date().toISOString();
+}
+
+/** One write lock around a registry change; a dry run rolls it back after reading the result. */
+function inTransaction<T>(db: WorkContext["db"], dryRun: boolean, body: () => T): T {
+    db.run("BEGIN IMMEDIATE");
+
+    try {
+        const result = body();
+        db.run(dryRun ? "ROLLBACK" : "COMMIT");
+        return result;
+    } catch (error) {
+        db.run("ROLLBACK");
+        throw error;
+    }
+}
+
+/** The items side of a tag rename or delete: one write of one edit per item that carries the tag in any spelling. */
+async function retagItems(
+    session: WorkSession,
+    input: { verb: string; from: string; to: string | null; project?: string }
+): Promise<
+    | { ok: true; items: number; extra: { diagnostics?: Diagnostic[]; receipt?: ReplyReceipt; dryRun?: boolean } }
+    | { ok: false; reply: Reply<never> }
+> {
+    const refs = taggedItems(session.ctx.db, input.from, input.project);
+
+    if (refs.length === 0) {
+        return { ok: true, items: 0, extra: session.call.dryRun === true ? { dryRun: true } : {} };
+    }
+
+    const reply = await run(session, { verb: "retag", refs, from: input.from, to: input.to });
+
+    if (!reply.ok) {
+        return { ok: false, reply: failReply(input.verb, reply.diagnostics, reply.next) };
+    }
+
+    return {
+        ok: true,
+        items: reply.data.items.length,
+        extra: strip({ diagnostics: reply.diagnostics, receipt: reply.receipt, dryRun: reply.dryRun }),
+    };
+}
+
+/** The tags of an add or an edit in the registry's spelling, one per case-insensitive name. */
+function tagsOf(session: WorkSession, tags: string[] | undefined, ref?: string): string[] | undefined {
+    if (tags === undefined) {
+        return undefined;
+    }
+
+    const project = ref === undefined ? session.ctx.project : sqlView(session.ctx.db).resolve(ref)?.item.project;
+    return canonicalTags(session.ctx.db, tags, project);
 }
 
 export const workHandlers: WorkHandlers = {
@@ -690,6 +781,7 @@ export const workHandlers: WorkHandlers = {
                 for: p.for,
                 body: p.body,
                 acceptance: p.acceptance,
+                tags: tagsOf(session, p.tags),
                 fields: Object.keys(plan).length > 0 ? plan : undefined,
             })
         );
@@ -714,7 +806,7 @@ export const workHandlers: WorkHandlers = {
                 title: p.title,
                 body: p.body,
                 acceptance: p.acceptance,
-                tags: p.tags,
+                tags: tagsOf(session, p.tags, p.ref),
                 during: p.during,
                 fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
             })
@@ -1044,6 +1136,92 @@ export const workHandlers: WorkHandlers = {
 
     async addMember(p, session) {
         return run(session, { verb: "add-member", refs: p.refs, to: p.to });
+    },
+
+    async tags(p, session) {
+        return okReply("tags", {
+            tags: listTags(session.ctx.db, strip({ project: p.project, q: p.q, all: p.all, limit: p.limit })),
+        });
+    },
+
+    async tagSet(p, session) {
+        const name = p.name.trim();
+        const refused = tagRefusal("tagSet", name, "name");
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const db = session.ctx.db;
+        const scope = p.scope?.trim() ?? "";
+        const dryRun = session.call.dryRun === true;
+        const tag = inTransaction(db, dryRun, () => {
+            setTag(db, strip({ name, scope, saved: p.saved, color: p.color, note: p.note }), nowOf(session));
+            return findTag(db, name, scope === "" ? undefined : scope);
+        });
+
+        return tag === null
+            ? failReply("tagSet", [errorDiagnostic("NOT_FOUND", `No tag ${name}.`, "name")])
+            : okReply("tagSet", { tag }, dryRun ? { dryRun } : {});
+    },
+
+    async tagRename(p, session) {
+        const from = p.from.trim();
+        const to = p.to.trim();
+        const refused = tagRefusal("tagRename", from, "from") ?? tagRefusal("tagRename", to, "to");
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const db = session.ctx.db;
+        const source = findTag(db, from, p.project);
+
+        if (source === null) {
+            return failReply("tagRename", [errorDiagnostic("NOT_FOUND", `No tag ${from}.`, "from")]);
+        }
+
+        // A name that exists in any spelling merges, and the merge keeps that tag's spelling.
+        const target = tagKey(from) === tagKey(to) ? null : findTag(db, to, p.project);
+        const name = target?.name ?? to;
+        const retag = await retagItems(session, { verb: "tagRename", from, to: name, project: p.project });
+
+        if (!retag.ok) {
+            return retag.reply;
+        }
+
+        if (session.call.dryRun !== true) {
+            renameInRegistry(db, strip({ from, to: name, project: p.project, now: nowOf(session) }));
+        }
+
+        return okReply("tagRename", { items: retag.items, merged: target !== null }, retag.extra);
+    },
+
+    async tagDelete(p, session) {
+        const name = p.name.trim();
+        const refused = tagRefusal("tagDelete", name, "name");
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const db = session.ctx.db;
+
+        if (findTag(db, name, p.project) === null) {
+            return failReply("tagDelete", [errorDiagnostic("NOT_FOUND", `No tag ${name}.`, "name")]);
+        }
+
+        const retag = await retagItems(session, { verb: "tagDelete", from: name, to: null, project: p.project });
+
+        if (!retag.ok) {
+            return retag.reply;
+        }
+
+        if (session.call.dryRun !== true) {
+            deleteFromRegistry(db, strip({ name, project: p.project }));
+        }
+
+        return okReply("tagDelete", { items: retag.items }, retag.extra);
     },
 
     async batch(p, session) {
