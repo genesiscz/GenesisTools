@@ -57,6 +57,8 @@ interface BackupManifest {
     entries: BackupManifestEntry[];
     /** Absent in a manifest written before git moves existed, which reads the same as an empty list. */
     gitMoves?: GitMove[];
+    /** Folders the sweep made for a new file: `leaf` up to `top`. A rollback removes the ones left empty. */
+    createdDirs?: { top: string; leaf: string }[];
 }
 
 const MANIFEST_NAME = "fable-replace-manifest.json";
@@ -155,6 +157,40 @@ export const recordPostWriteHashes = (dir: string): void => {
         }
     }
     updateManifest(manifestPath, manifest);
+};
+
+/**
+ * Record the folders a sweep made for a new file (`top` is what `fs.mkdirSync(leaf, { recursive: true })` returned),
+ * so `rollback()` removes them again when they are empty. Call it after `writeBackup` (the manifest must exist).
+ */
+export const recordCreatedDirs = (backupDir: string, dirs: { top: string; leaf: string }): void => {
+    const manifestPath = path.join(backupDir, MANIFEST_NAME);
+    if (!fs.existsSync(manifestPath)) {
+        return;
+    }
+
+    const manifest = parseJson(fs.readFileSync(manifestPath, "utf8")) as BackupManifest;
+    manifest.createdDirs = [...(manifest.createdDirs ?? []), dirs];
+    updateManifest(manifestPath, manifest);
+};
+
+/** Remove the folders a sweep made, deepest first, each only while it is empty. */
+const removeCreatedDirs = (dirs: { top: string; leaf: string }[]): void => {
+    for (const { top, leaf } of [...dirs].reverse()) {
+        let dir = path.resolve(leaf);
+        const stop = path.resolve(top);
+        while (dir === stop || dir.startsWith(`${stop}${path.sep}`)) {
+            try {
+                fs.rmdirSync(dir);
+                console.log(`↩ removed the folder it made: ${dir}`);
+            } catch {
+                // Not empty (another file lives there) or gone already: the folders above it stay too.
+                break;
+            }
+
+            dir = path.dirname(dir);
+        }
+    }
 };
 
 /**
@@ -407,6 +443,7 @@ export const rollback = ({ backupDir, force = false, only }: RollbackParams): Ro
 
         report.restored.push(entry.original);
     }
+    removeCreatedDirs(manifest.createdDirs ?? []);
     console.log(
         `Rollback complete: ${report.restored.length} restored, ${report.drifted.length} skipped as changed, ${report.failed.length} FAILED, from ${backupDir}`
     );

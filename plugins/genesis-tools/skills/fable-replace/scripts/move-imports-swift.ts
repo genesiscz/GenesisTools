@@ -20,13 +20,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { scanComments } from "./comments";
 import {
+    displayPath,
     listProjectFiles,
     literalOpSpec,
     MoveError,
     markerWith,
     type PlanImportFixesParams,
     type PlannedMove,
-    toPosix,
     usesName,
     warnWithFix,
     withFix,
@@ -580,7 +580,7 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         return [];
     }
 
-    const display = (abs: string): string => toPosix(path.relative(cwd, abs));
+    const display = (abs: string): string => displayPath(cwd, abs);
     const plans = new Map<string, SwiftFilePlan>();
     const planFor = (abs: string): SwiftFilePlan => {
         let plan = plans.get(abs);
@@ -598,6 +598,129 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         replace: decl.withAccess(access),
         label: `imports=fix: ${access === "" ? "internal" : access} ${name}`,
     });
+
+    /**
+     * What copied code names from its source must be reachable from the target. A private name is not, unless the
+     * target declares its own: refused, with the copy that brings it. Across modules, or with a module unknown, the
+     * other names are a warning (a member reached through self cannot be told apart). Inside one module a copied
+     * declaration that is not private is declared twice.
+     */
+    const checkCopies = (
+        copies: PlannedMove[],
+        context: {
+            sourceAbs: string;
+            sourceModule: SwiftModule | null;
+            targetModule: SwiftModule | null;
+            remainingDecls: Map<string, SwiftDeclaration>;
+            target: SwiftFilePlan;
+        }
+    ): void => {
+        const { sourceAbs, sourceModule, targetModule, remainingDecls, target } = context;
+        const copiedRaw = copies.map((move) => move.blockText).join("\n");
+        const copied = maskSwift(copiedRaw);
+        const copiedTop = swiftDeclarations(copied, copiedRaw);
+        const copiedDeclares = new Set(
+            [
+                ...copied.matchAll(
+                    /\b(?:func|var|let|case|class|struct|enum|actor|protocol|typealias)\s+([A-Za-z_]\w*)/g
+                ),
+            ].map((match) => match[1])
+        );
+        // The target's own declarations, without the ones a replace swaps out.
+        let ownText = target.text;
+        for (const move of moves.filter((m) => m.toAbs === target.abs && m.replacedText !== undefined)) {
+            ownText = ownText.replace(move.replacedText ?? "", "");
+        }
+
+        const targetDecls = swiftDeclarations(maskSwift(ownText), ownText);
+        const reached = [...remainingDecls].filter(
+            ([name]) => !copiedDeclares.has(name) && !targetDecls.has(name) && usesName(copied, name)
+        );
+        const copyMarker = (name: string): string => `<<< copy to=${copies[0].to} symbol=${name} imports=fix\n>>>`;
+        const hidden = reached.filter(([, decl]) => isPrivate(decl.access));
+        if (hidden.length > 0) {
+            throw new MoveError(
+                withFix(
+                    `copy: the copied code uses ${hidden.map(([name]) => name).join(", ")}, which is ${hidden[0][1].access} to ${display(sourceAbs)}`,
+                    {
+                        why: "copy it along:",
+                        spec: `@@ ${display(sourceAbs)}\n${hidden.map(([name]) => copyMarker(name)).join("\n")}`,
+                    }
+                ),
+                copies[0].index
+            );
+        }
+
+        const oneModule = sourceModule !== null && targetModule !== null && sameModule(sourceModule, targetModule);
+        if (!oneModule && reached.length > 0) {
+            const names = reached.map(([name]) => name).join(", ");
+            warnWithFix(params, {
+                abs: target.abs,
+                needles: [],
+                message: `imports=fix: the copied code names ${names}, declared in ${display(sourceAbs)}, which ${display(target.abs)} may not see; if ${reached.length === 1 ? "it is" : "they are"} not a member reached through self, the build fails`,
+                fix: {
+                    why: `if the build names ${reached.length === 1 ? "it" : "them"}, copy ${reached.length === 1 ? "it" : "them"} along:`,
+                    spec: `@@ ${display(sourceAbs)}\n${reached.map(([name]) => copyMarker(name)).join("\n")}`,
+                },
+            });
+        }
+
+        // Any other file of the target's module that declares a copied name (the source among them) clashes with it.
+        if (targetModule !== null) {
+            const moduleFiles = swiftFiles.filter(
+                (file) => file !== target.abs && file.startsWith(`${targetModule.dir}${path.sep}`)
+            );
+            const twice: string[] = [];
+            for (const [name, decl] of copiedTop) {
+                if (isPrivate(decl.access) || targetDecls.has(name)) {
+                    continue;
+                }
+
+                const other = moduleFiles.find((file) => {
+                    const theirs = swiftDeclarations(maskedOf(file), read(file) ?? "").get(name);
+                    return theirs !== undefined && !isPrivate(theirs.access);
+                });
+                if (other !== undefined) {
+                    twice.push(`${name} (${display(other)})`);
+                }
+            }
+
+            if (twice.length > 0) {
+                warnWithFix(params, {
+                    abs: target.abs,
+                    needles: [],
+                    message: `imports=fix: ${twice.join(", ")} is now declared twice in module ${targetModule.name}, and the build fails with an invalid redeclaration`,
+                    fix: { why: "make one of them private, or replace the other one instead of adding a copy." },
+                });
+            }
+        }
+    };
+
+    /** A module whose files gain `import <dependency>` must list it in Package.swift, or the import does not resolve. */
+    const warnDependency = (module: SwiftModule, dependency: string): void => {
+        const key = `${module.packageFile}\u0000${module.name}\u0000${dependency}`;
+        if (module.dependencies.includes(dependency) || dependencyWarned.has(key)) {
+            return;
+        }
+
+        dependencyWarned.add(key);
+        const packageText = fs.readFileSync(module.packageFile, "utf8");
+        const declared = packageText.match(new RegExp(`name:\\s*"${module.name}"\\s*,\\s*dependencies:\\s*\\[`))?.[0];
+        warnWithFix(params, {
+            abs: module.packageFile,
+            needles: declared === undefined ? [] : [declared],
+            message: `imports=fix: target ${module.name} does not list ${dependency} in its dependencies, so its new \`import ${dependency}\` will not resolve`,
+            fix:
+                declared === undefined
+                    ? {
+                          why: `add ${dependency} to the dependencies of target ${module.name} in ${display(module.packageFile)} (as a .product if it lives in another package).`,
+                      }
+                    : {
+                          why: "add it to the target's dependencies:",
+                          spec: literalOpSpec(display(module.packageFile), declared, `${declared}"${dependency}", `),
+                      },
+        });
+    };
 
     const blockEdits = new Map<PlannedMove, Map<number, string>>();
     // One remaining declaration can be widened for moves to several targets; its op goes in once.
@@ -628,8 +751,11 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         const sourceModule = swiftModuleOf(sourceAbs);
 
         for (const targetAbs of [...new Set(fixing.filter((m) => m.fromAbs === sourceAbs).map((m) => m.toAbs))]) {
-            const toTarget = fixing.filter((m) => m.fromAbs === sourceAbs && m.toAbs === targetAbs);
-            const first = toTarget[0];
+            const intoTarget = fixing.filter((m) => m.fromAbs === sourceAbs && m.toAbs === targetAbs);
+            // A copy leaves its source whole: it brings imports, and nothing it names is widened or followed.
+            const copies = intoTarget.filter((m) => m.copy);
+            const toTarget = intoTarget.filter((m) => !m.copy);
+            const first = toTarget[0] ?? intoTarget[0];
             const widen = toTarget.some((move) => move.widen);
             const blocksRaw = toTarget.map((move) => move.blockText).join("\n");
             const blocks = maskSwift(blocksRaw);
@@ -664,6 +790,14 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
 
                 // As written: `@testable`, `@preconcurrency` and `import struct …` keep their meaning.
                 target.newImports.set(imported.key, { ...imported, line: imported.line.trim() });
+                // A module of the same package that the target's module does not depend on cannot be imported there.
+                if (
+                    targetModule !== null &&
+                    imported.module !== targetModule.name &&
+                    readPackage(targetModule.packageFile).some((module) => module.name === imported.module)
+                ) {
+                    warnDependency(targetModule, imported.module);
+                }
             }
 
             for (const block of conditional) {
@@ -683,10 +817,18 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                         why: "if the moved code needs it, copy the whole block into the target:",
                         spec:
                             lastImport === undefined
-                                ? `@@ ${display(targetAbs)}\n<<< before\n${anchor}\n===\n${block}\n>>>`
+                                ? literalOpSpec(display(targetAbs), anchor, `${block}\n\n${anchor}`)
                                 : `@@ ${display(targetAbs)}\n<<< after\n${lastImport.line}\n===\n${block}\n>>>`,
                     },
                 });
+            }
+
+            if (copies.length > 0) {
+                checkCopies(copies, { sourceAbs, sourceModule, targetModule, remainingDecls, target });
+            }
+
+            if (toTarget.length === 0) {
+                continue;
             }
 
             if (!crossing) {
@@ -954,37 +1096,8 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                 }
             }
 
-            for (const [key, module] of userModules) {
-                if (
-                    module.dependencies.includes(targetModule.name) ||
-                    dependencyWarned.has(`${key}\u0000${targetModule.name}`)
-                ) {
-                    continue;
-                }
-
-                dependencyWarned.add(`${key}\u0000${targetModule.name}`);
-                const packageText = fs.readFileSync(module.packageFile, "utf8");
-                const declared = packageText.match(
-                    new RegExp(`name:\\s*"${module.name}"\\s*,\\s*dependencies:\\s*\\[`)
-                )?.[0];
-                warnWithFix(params, {
-                    abs: module.packageFile,
-                    needles: declared === undefined ? [] : [declared],
-                    message: `imports=fix: target ${module.name} does not list ${targetModule.name} in its dependencies, so its new \`import ${targetModule.name}\` will not resolve`,
-                    fix:
-                        declared === undefined
-                            ? {
-                                  why: `add ${targetModule.name} to the dependencies of target ${module.name} in ${display(module.packageFile)} (as a .product if it lives in another package).`,
-                              }
-                            : {
-                                  why: "add it to the target's dependencies:",
-                                  spec: literalOpSpec(
-                                      display(module.packageFile),
-                                      declared,
-                                      `${declared}"${targetModule.name}", `
-                                  ),
-                              },
-                });
+            for (const module of userModules.values()) {
+                warnDependency(module, targetModule.name);
             }
         }
     }

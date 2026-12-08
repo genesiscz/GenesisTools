@@ -43,7 +43,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseJson } from "./json";
-import { cutFor, declarationSpan, expandMoves, type MoveSpec } from "./move-blocks";
+import { codeAfter, cutFor, declarationSpan, expandMoves, type MoveSpec } from "./move-blocks";
 import { MoveError } from "./move-imports-shared";
 import { mergeFileEdits } from "./sweep-many-files";
 import type { FileEdit, Op } from "./types";
@@ -402,7 +402,7 @@ const buildOp = (
             );
         }
 
-        let span: { docStart: number; attrStart: number; declared: number; end: number };
+        let span: ReturnType<typeof declarationSpan>;
         try {
             span = declarationSpan(source, name, section.file);
         } catch (error) {
@@ -415,6 +415,15 @@ const buildOp = (
         }
 
         const lines = source.split("\n");
+        // A delete takes whole lines: code after the declaration on its last line would go with it.
+        const shared = mods.doc === undefined ? codeAfter(lines[span.end], span.endColumn) : undefined;
+        if (shared !== undefined) {
+            fail(
+                line,
+                `delete: ${name} shares its last line (${span.end + 1}) with \`${shared}\`; put that on its own line first`
+            );
+        }
+
         const end = mods.doc === undefined ? span.end : span.attrStart - 1;
         const text = lines.slice(span.docStart, end + 1).join("\n");
         section.ops.push({

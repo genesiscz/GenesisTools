@@ -3161,9 +3161,14 @@ console.log("review round 6 (PR #371)");
     } catch (err) {
         message = err instanceof Error ? err.message : String(err);
     }
+    // Pre-flight refuses two paths of one file now; before, the second write met the first one's bytes and the
+    // changed-on-disk guard refused it with "Re-run the sweep", which failed the same way every time.
     check(
-        "a delete refuses a file whose bytes changed after planning (a hard link the earlier write altered) and the recovery keeps it",
-        message.includes("refusing to delete") && fs.existsSync(hlB) && read("hl-a.ts") === "const hl = 1;\n",
+        "a batch that names one file by two paths (a hard link) is refused in pre-flight, and nothing is written",
+        message.includes("is the same file as") &&
+            message.includes("hl-a.ts (a hard link") &&
+            fs.existsSync(hlB) &&
+            read("hl-a.ts") === "const hl = 1;\n",
         message
     );
 }
