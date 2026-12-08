@@ -7,8 +7,10 @@
 
 import { type UndoAction, UndoToast, type UndoToastHandle } from "@app/work/ui/arc-pro/undo-toast/undo-toast";
 import { ErrorNote } from "@app/work/ui/components/notes";
+import { CreateAction } from "@app/work/ui/features/create";
 import { WorkCallError, type WorkInput } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
+import { type CreatePrefill, openCreate } from "@app/work/ui/lib/create";
 import { type StateVerb, useOutline, useStateVerb, useWorkWrite, type WorkOk, writeWork } from "@app/work/ui/lib/hooks";
 import { moveInOutline, patchOutline } from "@app/work/ui/lib/outline";
 import type { WorkSearch } from "@app/work/ui/lib/search";
@@ -26,7 +28,7 @@ import {
     KanbanSkeleton,
 } from "@ui/vitrinka/collection/kanban";
 import { EmptyState } from "@ui/vitrinka/layout/empty-state";
-import { CircleAlert, LayoutGrid, X } from "lucide-react";
+import { CircleAlert, LayoutGrid, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BoardCardGhost, BoardCardView } from "./BoardCard";
 import {
@@ -132,6 +134,40 @@ function isFiltered(search: WorkSearch): boolean {
         search.dueFrom,
         search.dueTo,
     ].some((value) => value !== undefined);
+}
+
+/** What a column's + fills in: the column's own value (a type, a severity, the Active state). Undefined: no +. */
+function columnPrefill(
+    group: BoardGroup,
+    id: string,
+    project: string,
+    under: string | undefined
+): CreatePrefill | undefined {
+    const place: CreatePrefill = { project, parent: under };
+
+    switch (group) {
+        case "state":
+            return id === "open" ? place : id === "active" ? { ...place, state: "active" } : undefined;
+        case "type":
+            return isItemType(id) ? { ...place, type: id } : undefined;
+        case "severity":
+            return id === NO_VALUE ? place : isSeverity(id) ? { ...place, severity: id } : undefined;
+        case "worker":
+            return id === NO_VALUE ? place : undefined;
+    }
+}
+
+function LaneAdd({ title, prefill }: { title: string; prefill: CreatePrefill }) {
+    return (
+        <IconButton
+            aria-label={`New item in ${title}`}
+            tip={`New item in ${title}`}
+            icon={<Plus />}
+            size="sm"
+            data-e2e="work-lane-add"
+            onClick={() => openCreate(prefill)}
+        />
+    );
 }
 
 function localDay(): string {
@@ -460,28 +496,34 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
             return [];
         }
 
-        return board.columns.map((column) => ({
-            id: column.id,
-            title: COLUMN_TITLE[group](column.id),
-            dot: group === "state" ? STATE_DOT[column.id] : undefined,
-            items: column.cards,
-            count: String(column.cards.length),
-            folded: folded.has(column.id),
-            headOnly: board.count === 0,
-            tail:
-                column.cards.length > 0 ? undefined : (
-                    <LaneTail
-                        closedHidden={
-                            group === "state" &&
-                            search.closed !== true &&
-                            (column.id === "done" || column.id === "dropped")
-                        }
-                        onShowClosed={showClosed}
-                    />
-                ),
-            attrs: { "data-column": column.id },
-        }));
-    }, [board, group, folded, search.closed, showClosed]);
+        return board.columns.map((column) => {
+            const title = COLUMN_TITLE[group](column.id);
+            const prefill = columnPrefill(group, column.id, project, search.under);
+
+            return {
+                id: column.id,
+                title,
+                action: prefill === undefined ? undefined : <LaneAdd title={title} prefill={prefill} />,
+                dot: group === "state" ? STATE_DOT[column.id] : undefined,
+                items: column.cards,
+                count: String(column.cards.length),
+                folded: folded.has(column.id),
+                headOnly: board.count === 0,
+                tail:
+                    column.cards.length > 0 ? undefined : (
+                        <LaneTail
+                            closedHidden={
+                                group === "state" &&
+                                search.closed !== true &&
+                                (column.id === "done" || column.id === "dropped")
+                            }
+                            onShowClosed={showClosed}
+                        />
+                    ),
+                attrs: { "data-column": column.id },
+            };
+        });
+    }, [board, group, folded, search.closed, showClosed, project, search.under]);
     const bands = useMemo((): KanbanBand<BoardCard>[] | null => {
         if (board?.bands == null) {
             return null;
@@ -531,7 +573,14 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                     fresh={board.count === 0}
                     data-board=""
                 >
-                    {board.count === 0 ? <BoardEmpty under={search.under} filtered={isFiltered(search)} /> : null}
+                    {board.count === 0 ? (
+                        <BoardEmpty
+                            project={project}
+                            under={search.under}
+                            filtered={isFiltered(search)}
+                            onClear={() => onSearchChange(CLEAR_FILTERS)}
+                        />
+                    ) : null}
                 </Kanban>
             </div>
             <VerbDialog ask={ask} busy={askBusy} error={askError} onCancel={() => setAsk(null)} onSubmit={submitAsk} />
@@ -568,21 +617,42 @@ function LaneTail({ closedHidden, onShowClosed }: { closedHidden: boolean; onSho
     );
 }
 
-function BoardEmpty({ under, filtered }: { under: string | undefined; filtered: boolean }) {
-    const command =
-        under === undefined
-            ? 'tools work add "Title" --type task'
-            : `tools work add "Title" --type task --parent ${under}`;
+/** Every filter of the address, cleared; the view, the grouping and the scope stay. */
+const CLEAR_FILTERS: Partial<WorkSearch> = {
+    state: undefined,
+    type: undefined,
+    severity: undefined,
+    tag: undefined,
+    worker: undefined,
+    for: undefined,
+    q: undefined,
+    dueFrom: undefined,
+    dueTo: undefined,
+};
 
+function BoardEmpty({
+    project,
+    under,
+    filtered,
+    onClear,
+}: {
+    project: string;
+    under: string | undefined;
+    filtered: boolean;
+    onClear: () => void;
+}) {
     return (
         <EmptyState
             glyph={<LayoutGrid />}
             title={filtered ? "No item matches this filter" : "Nothing on this board yet"}
-            hint={
-                <>
-                    Add an item with <code className="work-ref">{command}</code>
-                    {filtered ? ", or clear the filter." : "."}
-                </>
+            hint={filtered ? "Clear the filter, or add an item here." : "The first item starts the board."}
+            action={<CreateAction label="New item" prefill={{ project, parent: under }} />}
+            secondary={
+                filtered ? (
+                    <button type="button" className="work-link px-1" onClick={onClear}>
+                        Clear the filter
+                    </button>
+                ) : undefined
             }
         />
     );
