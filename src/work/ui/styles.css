@@ -216,3 +216,147 @@
     font-weight: 600;
     color: color-mix(in oklch, var(--sidebar-primary) 70%, transparent);
 }
+
+/* The Settings link of the sidebar footer, and any row that is the page on screen. */
+.work-row[aria-current="page"] {
+    background: var(--work-wash-strong);
+    color: var(--sidebar-primary, var(--primary));
+}
+
+/* The epic the workspace shows: the same mark as the open project in the sidebar (W1-8). */
+.work-side-tree [role="treeitem"][aria-selected="true"] {
+    background: color-mix(in oklch, var(--sidebar-primary, var(--primary)) 15%, transparent);
+    color: var(--sidebar-primary, var(--primary));
+    box-shadow: inset 2px 0 0 var(--sidebar-primary, var(--primary));
+}
+
+/* The three looks (W1-2, W2-3). Native stays the quiet one. Cyberpunk lines the rows with its cyan, marks the
+   current row with a lit edge and sets refs in its accent; the shell adds its grid and scan lines. Gold bento is
+   warm and soft: champagne washes, rounded rows, wider breathing room. Every value is a theme token. */
+.cyberpunk {
+    --work-hairline: color-mix(in oklch, var(--secondary) 22%, transparent);
+    --work-wash: color-mix(in oklch, var(--secondary) 7%, transparent);
+    --work-wash-strong: color-mix(in oklch, var(--secondary) 15%, transparent);
+}
+
+.cyberpunk .work-row[aria-current="true"],
+.cyberpunk .work-row[aria-selected="true"] {
+    box-shadow:
+        inset 2px 0 0 var(--secondary),
+        inset 0 0 12px color-mix(in oklch, var(--secondary) 12%, transparent);
+}
+
+.cyberpunk .work-ref,
+.cyberpunk .work-count {
+    color: color-mix(in oklch, var(--secondary) 65%, var(--muted-foreground));
+}
+
+.cyberpunk .work-bar {
+    background: color-mix(in oklch, var(--background) 80%, var(--secondary) 4%);
+    border-bottom-color: color-mix(in oklch, var(--secondary) 35%, transparent);
+}
+
+.gold-bento {
+    --work-hairline: color-mix(in oklch, var(--primary) 10%, transparent);
+    --work-wash: color-mix(in oklch, var(--primary) 6%, transparent);
+    --work-wash-strong: color-mix(in oklch, var(--primary) 13%, transparent);
+}
+
+.gold-bento .work-row {
+    border-bottom-color: transparent;
+    border-radius: 0.5rem;
+}
+
+.gold-bento .work-rows,
+.gold-bento .work-bar {
+    padding-inline: 0.25rem;
+}
+
+.gold-bento .work-bar {
+    background: var(--card);
+    border-bottom-color: var(--work-hairline);
+}
+
+.gold-bento .work-ref,
+.gold-bento .work-count {
+    color: color-mix(in oklch, var(--primary) 55%, var(--muted-foreground));
+}
+
+/* The kit's own tokens per look: Cyberpunk turns the lines, the raised surfaces and the accent to its cyan, Gold
+   bento raises its surfaces warm and rounds the rows. Native keeps the theme's values. */
+.cyberpunk {
+    --hairline: color-mix(in oklab, var(--secondary) 28%, var(--background));
+    --hairline-2: color-mix(in oklab, var(--secondary) 42%, var(--background));
+    --surface: color-mix(in oklab, var(--secondary) 7%, var(--card));
+    --bg-sb: color-mix(in oklab, var(--secondary) 5%, var(--sidebar));
+    --vk-accent: var(--secondary);
+    --vk-accent-ink: var(--secondary);
+    --vk-on-accent: var(--secondary-foreground);
+    --sidebar: color-mix(in oklab, var(--secondary) 6%, var(--background));
+    --sidebar-border: color-mix(in oklab, var(--secondary) 30%, var(--background));
+    --sidebar-primary: var(--secondary);
+}
+
+.cyberpunk .kit-row {
+    border-bottom: 1px solid var(--work-hairline);
+}
+
+.cyberpunk .work-page {
+    background: color-mix(in oklab, var(--secondary) 3%, var(--background));
+}
+
+.cyberpunk .kit-row[aria-selected="true"],
+.cyberpunk .kit-row[data-selected] {
+    box-shadow: inset 2px 0 0 var(--secondary);
+}
+
+.gold-bento {
+    --hairline: color-mix(in oklab, var(--primary) 14%, var(--background));
+    --surface: color-mix(in oklab, var(--primary) 5%, var(--card));
+}
+
+.gold-bento .kit-row {
+    border-radius: 0.5rem;
+}
+
+.gold-bento .kit-row:hover {
+    background: var(--work-wash);
+}
+
+.gold-bento {
+    --sidebar: var(--card);
+}
+
+/* Narrow windows (W1-7, W2-1, W2-2, M2-28). Under 1000 px the sidebar is an icon rail (the shell folds it), the
+   toolbar keeps one line and scrolls sideways, and the detail lies over the view instead of squeezing it. */
+@media (max-width: 999px) {
+    .work-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .work-bar > * {
+        flex: none;
+    }
+
+    .work-body {
+        position: relative;
+    }
+
+    .work-detail {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-end: 0;
+        z-index: 20;
+        width: min(30rem, 92%);
+        box-shadow: -12px 0 32px -12px color-mix(in oklch, var(--background) 30%, black 70%);
+    }
+}
+
+/* A phone: the detail takes the whole width. */
+@media (max-width: 719px) {
+    .work-detail {
+        width: 100%;
+    }
+}

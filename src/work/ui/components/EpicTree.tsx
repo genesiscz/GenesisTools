@@ -9,6 +9,11 @@ interface Branch extends TreeNode {
     children: Branch[];
 }
 
+/** The type shows by the row's place under "Epics", so a title's "Epic:" prefix only cuts the name (W1-9). */
+function shortTitle(title: string): string {
+    return title.replace(/^epic:\s*/i, "") || title;
+}
+
 /** The pre-order epic outline as nested tree nodes. A node's id is its outline key, which is unique in one result. */
 function nest(nodes: readonly OutlineNode[]): Branch[] {
     const roots: Branch[] = [];
@@ -17,7 +22,7 @@ function nest(nodes: readonly OutlineNode[]): Branch[] {
     for (const node of nodes) {
         const branch: Branch = {
             id: node.key,
-            label: node.title,
+            label: shortTitle(node.title),
             lead: <StateGlyph state={node.state} />,
             end:
                 node.rollup.total > 0 ? (
