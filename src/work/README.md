@@ -52,9 +52,10 @@ tools work list [--project <p>] [--under <ref> [--deep]] [--top] [--q "<text>"] 
 tools work show <ref> [--section body|log|refs|context]      tools work dump <ref> --out <file>
 tools work triage [--project <p>]
 tools work accept <ref,…> [--type] [--severity]      tools work drop <ref,…> --why "<text>"
+tools work unaccept <ref,…>      (takes back an accept that nothing followed: open becomes spotted again)
 tools work handoff "<title>" --from <ref,…> [--target <agent>]
 tools work finish <ref> --proof "<text>" [--commits <sha,…>]      tools work confirm <ref,…>
-tools work log <ref> --result <fixed|partly|failed|limit> [--note "<text>"] [--measured "<number, unit, target>"]
+tools work log <ref> --result <fixed|partly|failed|limit> [--note "<text>"] [--measured "<number, unit, target>"] [--hours <h>]
 tools work reopen <ref> --why "<text>" [--deliver never]
 tools work comment <ref> "<text>"      tools work comment-edit <ref> <id> "<text>"      tools work comment-delete <ref> <id>
 tools work watch <ref> [--off]      tools work watching [--who me|owner|<session>]
@@ -102,7 +103,7 @@ move changes no revision and no update time, and a connector does not send it. `
 `outline` with no `--project` (or with `--all` or `--projects a,b`) gives every project, each under one node of type
 `project` (ref `project:<name>`) with the counts of the whole project. Every node carries `createdTs`, `stateSinceTs`
 (when it entered its state), `blockedBy` and `blocks` (open items on the other end of a `blocks` link), `ready` (open
-or reopened, unclaimed, not blocked, no open item below it) and `hours` (its estimate plus the estimates below it).
+or reopened, unclaimed, not blocked, no open item below it) and `hours` (its estimate plus the estimates below it; `spent` and `left` once a `log --hours` names hours).
 `list` and `outline` take `--tag a,b` (any; `--tag-mode all`), `--not-tag`, `--worker me,none,<session>`,
 `--ready`, `--blocked`, `--created-after` and `--created-before`; `outline --order created|updated|due` and
 `list --order rank|due` sort by another key. Tags match without case. `changes` reads the journal newest first, one
@@ -178,7 +179,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run

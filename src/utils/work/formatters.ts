@@ -426,6 +426,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         link: writeFormatter,
         unlink: writeFormatter,
         accept: writeFormatter,
+        unaccept: writeFormatter,
         claim: writeFormatter,
         release: writeFormatter,
         finish: writeFormatter,
