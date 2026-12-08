@@ -1,9 +1,21 @@
-import { BULK_VERB_LABEL, BULK_VERBS, type BulkVerb, useBulkHandler } from "@app/work/ui/features/filters/bulk";
+import { DateField, ItemPicker, PersonPicker } from "@app/work/ui/components/pickers";
+import {
+    BULK_VERB_DETAIL,
+    BULK_VERB_LABEL,
+    type BulkVerb,
+    bulkApplies,
+    type FieldEdit,
+    planEdits,
+    STATE_BULK_VERBS,
+    type StateBulkVerb,
+    useBulkHandler,
+} from "@app/work/ui/features/filters/bulk";
 import { WorkCallError } from "@app/work/ui/lib/api";
-import { useFacets, useStateVerb, useWorkWrite } from "@app/work/ui/lib/hooks";
+import { useFacets, useStateVerb, useWorkWrite, workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { retag, type TagMode, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
-import { type Tone, toneClass } from "@app/work/ui/lib/vocab";
+import { pushUndo } from "@app/work/ui/lib/undo";
+import { severityFace, type Tone, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import {
     Dialog,
     DialogContent,
@@ -12,12 +24,22 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@genesiscz/utils/ui/components/dialog";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@genesiscz/utils/ui/components/dropdown-menu";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/arc/button/button";
 import { Input } from "@ui/arc/input/input";
 import { BulkBar } from "@ui/vitrinka/collection/bulk-bar";
 import { kitButtonClass } from "@ui/vitrinka/core/control-variants";
-import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 interface BulkNote {
     about: ReadonlySet<string>;
@@ -26,17 +48,20 @@ interface BulkNote {
 }
 
 /** A verb that asks a question before it runs. */
-type Asking = Extract<BulkVerb, "drop" | "tag">;
+type Asking = Exclude<BulkVerb, "accept" | "claim" | "confirm">;
 
 interface BulkWork {
     refs: string[];
     /** Keeps the notes the store sent with a write it took. */
     keep: (reply: { diagnostics: readonly { message: string }[] }) => void;
-    /** A note of the bar itself, for a run that changed nothing. */
+    /** A note of the bar itself: what ran and what was left out. */
     say: (text: string) => void;
 }
 
 const TAG_SUGGESTIONS = 12;
+
+/** The field verbs, in the order of the "Set" menu. */
+const SET_VERBS = ["severity", "type", "due", "shift", "estimate", "for", "move"] as const;
 
 /** The store's own words for a refused write; never text of ours. */
 export function refusalText(error: unknown): string {
@@ -47,16 +72,61 @@ export function refusalText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+/** The selected items as the cached outlines hold them, by ref. A ref no outline holds is left out. */
+export function nodesFromCache(client: QueryClient, refs: Iterable<string>): Map<string, OutlineNode> {
+    const wanted = new Set(refs);
+    const found = new Map<string, OutlineNode>();
+
+    for (const [, data] of client.getQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") })) {
+        for (const node of data?.nodes ?? []) {
+            if (wanted.has(node.ref) && !found.has(node.ref)) {
+                found.set(node.ref, node);
+            }
+        }
+    }
+
+    return found;
+}
+
+function items(count: number): string {
+    return count === 1 ? "1 item" : `${count} items`;
+}
+
+/** "Severity high", "Due Dec 20", the change in words, for the result note and the undo note. */
+function editWords(edit: FieldEdit): string {
+    switch (edit.field) {
+        case "severity":
+            return edit.value === null
+                ? "Severity cleared"
+                : `Severity ${severityFace(edit.value)?.label ?? edit.value}`;
+        case "type":
+            return `Type ${typeFace(edit.value).label}`;
+        case "due":
+            return edit.value === null ? "Due day cleared" : `Due ${edit.value}`;
+        case "estimate":
+            return edit.value === null ? "Estimate cleared" : `Estimate ${edit.value} h`;
+        case "for":
+            return edit.value === "" ? "Owner cleared" : `For ${edit.value}`;
+        case "parent":
+            return edit.value === null ? "Taken out of its parent" : `Moved under ${edit.value}`;
+        default:
+            return `Dates shifted by ${edit.days} ${Math.abs(edit.days) === 1 ? "day" : "days"}`;
+    }
+}
+
 /**
- * What the selection can do, at the foot of the workspace while rows are selected: accept, claim, tag (which asks
- * for the tags) and drop (which asks why). A refused write keeps the selection and shows the store's diagnostics in
- * the bar.
+ * What the selection can do, at the foot of the workspace while rows are selected: the state verbs (each acts on the
+ * items it applies to and says how many it left out), tag, and a "Set" menu for every field the store edits. A field
+ * edit is one undo entry for the whole selection.
  */
 export function BulkActions({ project }: { project: string }) {
+    const client = useQueryClient();
     const selected = useSelection();
     const accept = useStateVerb("accept", project);
     const claim = useStateVerb("claim", project);
     const confirm = useStateVerb("confirm", project);
+    const finish = useStateVerb("finish", project);
+    const reopen = useStateVerb("reopen", project);
     const drop = useStateVerb("drop", project);
     const edit = useWorkWrite("edit");
     const [running, setRunning] = useState<BulkVerb | undefined>();
@@ -64,6 +134,9 @@ export function BulkActions({ project }: { project: string }) {
     const [note, setNote] = useState<BulkNote | undefined>();
     const [asking, setAsking] = useState<Asking | undefined>();
     const shownNote = note !== undefined && note.about === selected ? note : undefined;
+    // The selected items as the grid shows them, to know what each verb can act on.
+    const nodes = useMemo(() => [...nodesFromCache(client, selected).values()], [client, selected]);
+    const applies = (verb: BulkVerb): OutlineNode[] => nodes.filter((node) => bulkApplies(verb, node));
 
     const attempt = async (verb: BulkVerb, work: (bulk: BulkWork) => Promise<void>): Promise<void> => {
         const refs = [...selection.get()];
@@ -73,6 +146,7 @@ export function BulkActions({ project }: { project: string }) {
         }
 
         const notes: string[] = [];
+        const says: string[] = [];
 
         setRunning(verb);
         setNote(undefined);
@@ -84,38 +158,113 @@ export function BulkActions({ project }: { project: string }) {
                     notes.push(...reply.diagnostics.map((diagnostic) => diagnostic.message));
                 },
                 say: (text) => {
-                    notes.push(text);
+                    says.push(text);
                 },
             });
 
-            // A write the store took with a note ("w_1 is active; accept changes only a spotted item.") keeps the
-            // selection, so the note stays readable beside the items it is about.
-            if (notes.length === 0) {
+            // A write the store took with a note keeps the selection, so the note stays readable beside the items it
+            // is about. A plain success clears the selection and says what ran in the undo note.
+            if (notes.length === 0 && says.length === 0) {
                 selection.clear();
             } else {
-                setNote({ about: selection.get(), text: notes.join(" "), tone: "muted" });
+                setNote({ about: selection.get(), text: [...says, ...notes].join(" "), tone: "muted" });
             }
         } catch (error) {
             console.debug(`[work] the store refused a bulk ${verb}`, error);
-            setNote({ about: selection.get(), text: refusalText(error), tone: "danger" });
+            setNote({ about: selection.get(), text: [...says, refusalText(error)].join(" "), tone: "danger" });
         } finally {
             setRunning(undefined);
         }
     };
 
-    const run = (verb: Exclude<BulkVerb, "tag">, why = ""): Promise<void> =>
-        attempt(verb, async ({ refs, keep }) => {
+    const runState = (verb: StateBulkVerb, words = ""): Promise<void> =>
+        attempt(verb, async ({ refs, keep, say }) => {
+            const known = nodesFromCache(client, refs);
+            // An item the grid does not hold is sent anyway: the store judges it.
+            const fit = refs.filter((ref) => {
+                const node = known.get(ref);
+                return node === undefined || bulkApplies(verb, node);
+            });
+            const left = refs.length - fit.length;
+
+            if (fit.length === 0) {
+                say(
+                    `None of the selected items can be ${BULK_VERB_LABEL[verb].toLowerCase()}ed: ${BULK_VERB_DETAIL[verb]}`
+                );
+                return;
+            }
+
             if (verb === "accept") {
-                keep(await accept.mutateAsync({ params: { refs } }));
+                keep(await accept.mutateAsync({ params: { refs: fit } }));
             } else if (verb === "confirm") {
-                keep(await confirm.mutateAsync({ params: { refs } }));
+                keep(await confirm.mutateAsync({ params: { refs: fit } }));
             } else if (verb === "drop") {
-                keep(await drop.mutateAsync({ params: { refs, why } }));
+                keep(await drop.mutateAsync({ params: { refs: fit, why: words } }));
             } else {
-                // The store claims one item per call; the first refusal stops the rest.
-                for (const ref of refs) {
-                    keep(await claim.mutateAsync({ params: { ref } }));
+                // The store takes these one item per call; the first refusal stops the rest.
+                for (const ref of fit) {
+                    if (verb === "claim") {
+                        keep(await claim.mutateAsync({ params: { ref } }));
+                    } else if (verb === "finish") {
+                        keep(await finish.mutateAsync({ params: { ref, proof: words } }));
+                    } else {
+                        keep(await reopen.mutateAsync({ params: { ref, why: words } }));
+                    }
                 }
+            }
+
+            if (left > 0) {
+                say(`${BULK_VERB_LABEL[verb]}: ${items(fit.length)} done, ${items(left)} left as they were.`);
+            }
+        });
+
+    const runEdit = (verb: BulkVerb, change: FieldEdit): Promise<void> =>
+        attempt(verb, async ({ refs, keep, say }) => {
+            const known = nodesFromCache(client, refs);
+            const steps = planEdits(change, [...known.values()]);
+            const words = editWords(change);
+
+            if (steps.length === 0) {
+                say(`${words}: every selected item has it already.`);
+                return;
+            }
+
+            const done: typeof steps = [];
+
+            try {
+                for (const step of steps) {
+                    keep(
+                        await edit.mutateAsync({
+                            params: step.params as never,
+                            call: { project: step.project },
+                            undo: false,
+                        })
+                    );
+                    done.push(step);
+                }
+            } finally {
+                if (done.length > 0) {
+                    // One undo for the whole selection (W2-34, M1-7): each item gets its own old value back.
+                    pushUndo({
+                        label: `${words} on ${items(done.length)}`,
+                        undo: async () => {
+                            for (const step of done) {
+                                await writeWorkLoose(client, "edit", step.inverse, { project: step.project });
+                            }
+                        },
+                        redo: async () => {
+                            for (const step of done) {
+                                await writeWorkLoose(client, "edit", step.params, { project: step.project });
+                            }
+                        },
+                    });
+                }
+            }
+
+            const same = refs.length - steps.length;
+
+            if (same > 0) {
+                say(`${words} on ${items(done.length)}; ${items(same)} had it already or could not take it.`);
             }
         });
 
@@ -140,15 +289,43 @@ export function BulkActions({ project }: { project: string }) {
         });
 
     const ask = (verb: BulkVerb): void => {
-        if (verb === "drop" || verb === "tag") {
-            setAsking(verb);
+        if (verb === "accept" || verb === "claim" || verb === "confirm") {
+            void runState(verb);
             return;
         }
 
-        void run(verb);
+        setAsking(verb);
     };
 
     useBulkHandler(ask);
+
+    const stateButton = (verb: StateBulkVerb): ReactNode => {
+        const fit = applies(verb).length;
+        const all = nodes.length;
+        // Only the items the grid does not hold are unknown; a verb none of the known ones takes is off (W2-33).
+        const off = all > 0 && fit === 0 && all === selected.size;
+        const count = fit > 0 && fit < selected.size ? ` ${fit}` : "";
+        const why = off
+            ? `${BULK_VERB_DETAIL[verb]} None of the selected items is in a state it starts from.`
+            : fit < selected.size && fit > 0
+              ? `${BULK_VERB_DETAIL[verb]} It acts on ${items(fit)} of the ${selected.size}; the rest stay as they are.`
+              : BULK_VERB_DETAIL[verb];
+
+        return (
+            <button
+                key={verb}
+                type="button"
+                data-verb={verb}
+                className={kitButtonClass({ variant: "ghost", size: "sm" })}
+                disabled={running !== undefined || off}
+                title={why}
+                aria-label={`${BULK_VERB_LABEL[verb]}${count}. ${why}`}
+                onClick={() => ask(verb)}
+            >
+                {running === verb ? `${BULK_VERB_LABEL[verb]}…` : `${BULK_VERB_LABEL[verb]}${count}`}
+            </button>
+        );
+    };
 
     return (
         <>
@@ -159,32 +336,52 @@ export function BulkActions({ project }: { project: string }) {
                 data-e2e="work-bulk-bar"
                 verbs={
                     shownNote === undefined ? undefined : (
-                        <span role="alert" className={cn("max-w-96 text-xs", toneClass(shownNote.tone))}>
+                        <span role="alert" className={cn("line-clamp-2 max-w-96 text-xs", toneClass(shownNote.tone))}>
                             {shownNote.text}
                         </span>
                     )
                 }
             >
-                {BULK_VERBS.map((verb) => (
-                    <button
-                        key={verb}
-                        type="button"
-                        data-verb={verb}
-                        className={kitButtonClass({ variant: "ghost", size: "sm" })}
-                        disabled={running !== undefined}
-                        onClick={() => ask(verb)}
-                    >
-                        {running === verb ? `${BULK_VERB_LABEL[verb]}…` : BULK_VERB_LABEL[verb]}
-                    </button>
-                ))}
+                {STATE_BULK_VERBS.map((verb) => stateButton(verb))}
+                <button
+                    type="button"
+                    data-verb="tag"
+                    className={kitButtonClass({ variant: "ghost", size: "sm" })}
+                    disabled={running !== undefined}
+                    title={BULK_VERB_DETAIL.tag}
+                    onClick={() => ask("tag")}
+                >
+                    {running === "tag" ? "Tag…" : "Tag"}
+                </button>
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <button
+                            type="button"
+                            data-verb="set"
+                            className={kitButtonClass({ variant: "ghost", size: "sm" })}
+                            disabled={running !== undefined}
+                            title="Change one field on every selected item"
+                        >
+                            Set
+                            <ChevronDown className="size-3" />
+                        </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" side="top">
+                        {SET_VERBS.map((verb) => (
+                            <DropdownMenuItem key={verb} title={BULK_VERB_DETAIL[verb]} onSelect={() => ask(verb)}>
+                                {BULK_VERB_LABEL[verb]}…
+                            </DropdownMenuItem>
+                        ))}
+                    </DropdownMenuContent>
+                </DropdownMenu>
             </BulkBar>
-            <DropDialog
-                open={asking === "drop"}
-                count={selected.size}
-                onOpenChange={(open) => setAsking(open ? "drop" : undefined)}
-                onDrop={(why) => {
+            <WordsDialog
+                verb={asking === "drop" || asking === "finish" || asking === "reopen" ? asking : undefined}
+                count={asking === undefined ? 0 : applies(asking).length || selected.size}
+                onClose={() => setAsking(undefined)}
+                onRun={(verb, words) => {
                     setAsking(undefined);
-                    void run("drop", why);
+                    void runState(verb, words);
                 }}
             />
             <TagDialog
@@ -197,7 +394,313 @@ export function BulkActions({ project }: { project: string }) {
                     void tag(tags, mode);
                 }}
             />
+            <SetDialog
+                verb={
+                    asking !== undefined && (SET_VERBS as readonly string[]).includes(asking)
+                        ? (asking as (typeof SET_VERBS)[number])
+                        : undefined
+                }
+                nodes={nodes}
+                count={selected.size}
+                project={project}
+                onClose={() => setAsking(undefined)}
+                onRun={(verb, change) => {
+                    setAsking(undefined);
+                    void runEdit(verb, change);
+                }}
+            />
         </>
+    );
+}
+
+const WORDS: Record<
+    "drop" | "finish" | "reopen",
+    { title: string; detail: string; label: string; placeholder: string; run: string }
+> = {
+    drop: {
+        title: "Drop",
+        detail: "Nobody will do them. The reason goes into the log of each item.",
+        label: "Why",
+        placeholder: "Done another way",
+        run: "Drop",
+    },
+    finish: {
+        title: "Finish",
+        detail: "They close as done. The proof goes into the log of each item.",
+        label: "Proof: the command, where it ran, the commit",
+        placeholder: "bun run test on the Mac, commit 1a2b3c",
+        run: "Finish",
+    },
+    reopen: {
+        title: "Reopen",
+        detail: "They open again. The reason goes into the log of each item.",
+        label: "What is still wrong",
+        placeholder: "The fix does not cover the narrow screen",
+        run: "Reopen",
+    },
+};
+
+/** A verb that needs words: a drop asks why, a finish asks for the proof, a reopen asks what is still wrong. */
+function WordsDialog({
+    verb,
+    count,
+    onClose,
+    onRun,
+}: {
+    verb: "drop" | "finish" | "reopen" | undefined;
+    count: number;
+    onClose: () => void;
+    onRun: (verb: "drop" | "finish" | "reopen", words: string) => void;
+}) {
+    const [words, setWords] = useState("");
+    const text = words.trim();
+    const face = verb === undefined ? undefined : WORDS[verb];
+
+    useEffect(() => {
+        if (verb !== undefined) {
+            setWords("");
+        }
+    }, [verb]);
+
+    return (
+        <Dialog open={verb !== undefined} onOpenChange={(open) => !open && onClose()}>
+            <DialogContent
+                className="sm:max-w-md"
+                // Escape closes this question only; without the mark the bulk bar would read it and clear the selection.
+                onEscapeKeyDown={(event) => {
+                    event.preventDefault();
+                    onClose();
+                }}
+            >
+                {face !== undefined && verb !== undefined && (
+                    <form
+                        className="flex flex-col gap-4"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+
+                            if (text.length > 0) {
+                                onRun(verb, text);
+                            }
+                        }}
+                    >
+                        <DialogHeader>
+                            <DialogTitle>
+                                {face.title} {items(count)}
+                            </DialogTitle>
+                            <DialogDescription>{face.detail}</DialogDescription>
+                        </DialogHeader>
+                        <Input
+                            label={face.label}
+                            value={words}
+                            onChange={(event) => setWords(event.target.value)}
+                            placeholder={face.placeholder}
+                            autoFocus
+                            data-e2e={`work-${verb}-words`}
+                        />
+                        <DialogFooter>
+                            <Button type="button" variant="ghost" onClick={onClose}>
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                variant={verb === "drop" ? "danger" : undefined}
+                                disabled={text.length === 0}
+                            >
+                                {face.run}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                )}
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+/** One field for every selected item, with how many it changes before it runs (M1-7). */
+function SetDialog({
+    verb,
+    nodes,
+    count,
+    project,
+    onClose,
+    onRun,
+}: {
+    verb: (typeof SET_VERBS)[number] | undefined;
+    nodes: readonly OutlineNode[];
+    count: number;
+    project: string;
+    onClose: () => void;
+    onRun: (verb: BulkVerb, change: FieldEdit) => void;
+}) {
+    const [change, setChange] = useState<FieldEdit | undefined>();
+    const [typed, setTyped] = useState("");
+
+    useEffect(() => {
+        setChange(undefined);
+        setTyped("");
+    }, [verb]);
+
+    const steps = change === undefined ? [] : planEdits(change, nodes);
+    const unknown = count - nodes.length;
+    const preview =
+        change === undefined
+            ? undefined
+            : `It changes ${items(steps.length)} of the ${count}${count - steps.length - unknown > 0 ? `; ${items(count - steps.length - unknown)} have it already` : ""}${unknown > 0 ? `; ${items(unknown)} are not on screen and are left out` : ""}.`;
+
+    const body = (): ReactNode => {
+        switch (verb) {
+            case "severity":
+                return (
+                    <div className="flex flex-wrap gap-1">
+                        {[...SEVERITIES, null].map((value) => (
+                            <button
+                                key={value ?? "none"}
+                                type="button"
+                                aria-pressed={change?.field === "severity" && change.value === value}
+                                className={cn(
+                                    kitButtonClass({ variant: "ghost", size: "sm" }),
+                                    change?.field === "severity" &&
+                                        change.value === value &&
+                                        "bg-[var(--work-wash-strong)]"
+                                )}
+                                onClick={() => setChange({ field: "severity", value })}
+                            >
+                                {value === null ? "No severity" : (severityFace(value)?.label ?? value)}
+                            </button>
+                        ))}
+                    </div>
+                );
+            case "type":
+                return (
+                    <div className="flex flex-wrap gap-1">
+                        {ITEM_TYPES.map((value) => (
+                            <button
+                                key={value}
+                                type="button"
+                                aria-pressed={change?.field === "type" && change.value === value}
+                                className={cn(
+                                    kitButtonClass({ variant: "ghost", size: "sm" }),
+                                    change?.field === "type" && change.value === value && "bg-[var(--work-wash-strong)]"
+                                )}
+                                onClick={() => setChange({ field: "type", value })}
+                            >
+                                {typeFace(value).label}
+                            </button>
+                        ))}
+                    </div>
+                );
+            case "due":
+                return (
+                    <DateField
+                        value={change?.field === "due" ? (change.value ?? undefined) : undefined}
+                        onChange={(value) => setChange({ field: "due", value })}
+                    />
+                );
+            case "shift":
+            case "estimate":
+                return (
+                    <Input
+                        label={verb === "shift" ? "Days (a minus moves them earlier)" : "Hours (empty clears it)"}
+                        value={typed}
+                        inputMode="decimal"
+                        autoFocus
+                        onChange={(event) => {
+                            const next = event.target.value;
+                            setTyped(next);
+                            const number = Number(next.trim().replace(",", "."));
+
+                            if (verb === "shift") {
+                                setChange(
+                                    Number.isInteger(number) && next.trim() !== ""
+                                        ? { field: "shift", days: number }
+                                        : undefined
+                                );
+                            } else {
+                                setChange(
+                                    next.trim() === ""
+                                        ? { field: "estimate", value: null }
+                                        : Number.isFinite(number) && number >= 0
+                                          ? { field: "estimate", value: number }
+                                          : undefined
+                                );
+                            }
+                        }}
+                    />
+                );
+            case "for":
+                return (
+                    <PersonPicker
+                        project={project || undefined}
+                        value={change?.field === "for" ? change.value : undefined}
+                        onChange={(value) => setChange({ field: "for", value: value ?? "" })}
+                    />
+                );
+            case "move":
+                return (
+                    <ItemPicker
+                        project={project || undefined}
+                        allProjects={project === ""}
+                        exclude={nodes.map((node) => node.ref)}
+                        label="The new parent"
+                        onPick={(ref) => setChange({ field: "parent", value: ref })}
+                    />
+                );
+            default:
+                return null;
+        }
+    };
+
+    return (
+        <Dialog open={verb !== undefined} onOpenChange={(open) => !open && onClose()}>
+            <DialogContent
+                className="sm:max-w-md"
+                onEscapeKeyDown={(event) => {
+                    event.preventDefault();
+                    onClose();
+                }}
+            >
+                {verb !== undefined && (
+                    <form
+                        className="flex flex-col gap-4"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+
+                            if (change !== undefined && steps.length > 0) {
+                                onRun(verb, change);
+                            }
+                        }}
+                    >
+                        <DialogHeader>
+                            <DialogTitle>
+                                {BULK_VERB_LABEL[verb]}: {items(count)}
+                            </DialogTitle>
+                            <DialogDescription>{BULK_VERB_DETAIL[verb]} Cmd Z takes it back.</DialogDescription>
+                        </DialogHeader>
+                        {body()}
+                        {change?.field === "parent" && (
+                            <p className="text-xs text-muted-foreground">Parent: {change.value}</p>
+                        )}
+                        {preview !== undefined && (
+                            <p className="text-xs text-muted-foreground" aria-live="polite">
+                                {preview}
+                            </p>
+                        )}
+                        <DialogFooter>
+                            <Button type="button" variant="ghost" onClick={onClose}>
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={change === undefined || steps.length === 0}
+                                data-e2e="work-bulk-set"
+                            >
+                                {change === undefined ? "Apply" : `Apply to ${items(steps.length)}`}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                )}
+            </DialogContent>
+        </Dialog>
     );
 }
 
@@ -289,72 +792,6 @@ function TagDialog({ open, count, project, onOpenChange, onTag }: TagDialogProps
                         </Button>
                         <Button type="submit" disabled={tags.length === 0} data-e2e="work-tag-add">
                             Add
-                        </Button>
-                    </DialogFooter>
-                </form>
-            </DialogContent>
-        </Dialog>
-    );
-}
-
-interface DropDialogProps {
-    open: boolean;
-    count: number;
-    onOpenChange: (open: boolean) => void;
-    onDrop: (why: string) => void;
-}
-
-/** A drop needs a reason: the store keeps it in each item's log. */
-function DropDialog({ open, count, onOpenChange, onDrop }: DropDialogProps) {
-    const [why, setWhy] = useState("");
-    const reason = why.trim();
-
-    useEffect(() => {
-        if (open) {
-            setWhy("");
-        }
-    }, [open]);
-
-    return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent
-                className="sm:max-w-md"
-                // Escape closes this question only; without the mark the bulk bar would read it and clear the selection.
-                onEscapeKeyDown={(event) => {
-                    event.preventDefault();
-                    onOpenChange(false);
-                }}
-            >
-                <form
-                    className="flex flex-col gap-4"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-
-                        if (reason.length > 0) {
-                            onDrop(reason);
-                        }
-                    }}
-                >
-                    <DialogHeader>
-                        <DialogTitle>{count === 1 ? "Drop 1 item" : `Drop ${count} items`}</DialogTitle>
-                        <DialogDescription>
-                            Nobody will do them. The reason goes into the log of each item.
-                        </DialogDescription>
-                    </DialogHeader>
-                    <Input
-                        label="Why"
-                        value={why}
-                        onChange={(event) => setWhy(event.target.value)}
-                        placeholder="Done another way"
-                        autoFocus
-                        data-e2e="work-drop-why"
-                    />
-                    <DialogFooter>
-                        <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" variant="danger" disabled={reason.length === 0}>
-                            Drop
                         </Button>
                     </DialogFooter>
                 </form>

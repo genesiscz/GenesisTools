@@ -46,8 +46,9 @@ function VerbRun<V extends StateVerb>({
     words: string;
     onDone: () => void;
 }) {
-    const { project, reportError } = useGridContext();
-    const run = useStateVerb(verb, project);
+    const { reportError } = useGridContext();
+    // On the page across projects each row writes to its own project.
+    const run = useStateVerb(verb, node.project);
 
     return (
         <button
@@ -118,7 +119,14 @@ export function StateControl({ node }: { node: OutlineNode }) {
                     <span className="truncate">{face.label}</span>
                 </button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-64 p-1">
+            {/* Beside the cell, so the menu never covers its own row or the states under it (W1-16). */}
+            <PopoverContent side="right" align="start" sideOffset={6} className="w-64 p-1">
+                <p className="flex items-center gap-1.5 px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
+                    <StateGlyph state={node.state} />
+                    <span>
+                        {face.label} now.{verbs.length > 0 ? " Change it to:" : ""}
+                    </span>
+                </p>
                 {asking !== undefined && <VerbWords verb={asking} node={node} onDone={close} />}
                 {asking === undefined &&
                     verbs.map((verb) =>
