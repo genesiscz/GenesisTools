@@ -31,6 +31,8 @@ interface AppShellProps {
     compact?: boolean;
     /** Classes of the content area. Default `p-6`; a full-bleed app passes `p-0`. */
     mainClassName?: string;
+    /** The element of the top bar's title. Default "h1"; an app whose pages carry their own h1 passes "p". */
+    titleTag?: "h1" | "p";
     children: React.ReactNode;
 }
 
@@ -47,6 +49,7 @@ export function AppShell({
     scanLinesEffect,
     compact,
     mainClassName,
+    titleTag: TitleTag = "h1",
     children,
 }: AppShellProps) {
     return (
@@ -75,7 +78,9 @@ export function AppShell({
                         <Separator orientation="vertical" className="h-6 bg-amber-500/20 shrink-0" />
                         {title && (
                             <div className="flex flex-col justify-center leading-tight">
-                                <h1 className="text-sm font-semibold tracking-tight gradient-text">{title}</h1>
+                                <TitleTag className="text-sm font-semibold tracking-tight gradient-text">
+                                    {title}
+                                </TitleTag>
                                 {description && <p className="text-[10px] text-muted-foreground">{description}</p>}
                             </div>
                         )}
@@ -90,7 +95,8 @@ export function AppShell({
                         </div>
                     </header>
 
-                    <main className={cn("flex-1", mainClassName ?? "p-6")}>{children}</main>
+                    {/* SidebarInset is the page's one main landmark; the content area is a plain box in it. */}
+                    <div className={cn("flex-1", mainClassName ?? "p-6")}>{children}</div>
                 </SidebarInset>
             </SidebarProvider>
         </ThemeProvider>

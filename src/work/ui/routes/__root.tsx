@@ -1,13 +1,15 @@
 import { EpicTree } from "@app/work/ui/components/EpicTree";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
-import { workQuery } from "@app/work/ui/lib/hooks";
+import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { changedOnScreen, type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
-import { parseWorkSearch } from "@app/work/ui/lib/search";
+import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
 import { useUndoKeys } from "@app/work/ui/lib/undo";
 import appCss from "@app/work/ui/styles.css?url";
-import { AppShell, AppSidebar, type SidebarNavGroup } from "@genesiscz/utils/ui/custom";
-import { useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { AppShell, AppSidebar, type SidebarLinkComponent, type SidebarNavGroup } from "@genesiscz/utils/ui/custom";
+import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
+import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     createRootRoute,
@@ -18,26 +20,44 @@ import {
     useNavigate,
     useRouterState,
 } from "@tanstack/react-router";
-import { FolderKanban, LayoutDashboard, Settings } from "lucide-react";
-import type { ReactNode } from "react";
+import { useSidebar } from "@ui/components/sidebar";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
+    DropdownMenuTrigger,
+} from "@ui/vitrinka/atoms/dropdown-menu";
+import { FolderKanban, LayoutDashboard, Palette, Settings } from "lucide-react";
+import { type ReactNode, useEffect, useMemo } from "react";
 import { Toaster, toast } from "sonner";
 
 export const Route = createRootRoute({
-    notFoundComponent: () => <p className="work-note">No page at this address.</p>,
+    notFoundComponent: () => (
+        <div className="work-note">
+            <h1 className="text-base font-medium text-foreground">No page at this address</h1>
+            <Link to="/" className="work-link self-start px-0">
+                Go to the overview
+            </Link>
+        </div>
+    ),
     head: () => ({
         meta: [
-            { title: "Work · GenesisTools" },
+            { title: "Work" },
             { charSet: "utf-8" },
             { name: "viewport", content: "width=device-width, initial-scale=1" },
             { name: "description", content: "Project manager over the work store: tree, list, board and timeline" },
         ],
-        links: [{ rel: "stylesheet", href: appCss }],
+        links: [
+            { rel: "stylesheet", href: appCss },
+            { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+        ],
     }),
     shellComponent: RootDocument,
     component: RootComponent,
     // The server sends the document shell only, and every route below inherits that. Each view reads its data in
-    // the browser and the settings live in localStorage, so a page the server drew from the default settings never
-    // matched the browser's first render (a hydration error for each stored setting that changes the layout).
+    // the browser and the settings live in the browser and the store, so a page the server drew from the default
+    // settings never matched the browser's first render (a hydration error for each setting that changes the layout).
     ssr: false,
 });
 
@@ -64,8 +84,10 @@ function RootDocument({ children }: { children: ReactNode }) {
 }
 
 function RootComponent() {
+    const pathname = useRouterState({ select: (state) => state.location.pathname });
+
     return (
-        <WorkSettingsProvider>
+        <WorkSettingsProvider project={projectOf(pathname)}>
             <WorkShell>
                 <Outlet />
             </WorkShell>
@@ -93,7 +115,16 @@ function projectOf(pathname: string): string | undefined {
     }
 }
 
-function titleOf(pathname: string, project: string | undefined): string {
+/** The ref of the item on screen: its own page, or the detail beside a view. */
+function itemOf(pathname: string, search: WorkSearch): string | undefined {
+    const page = /^\/item\/([^/]+)/.exec(pathname)?.[1];
+    return page !== undefined ? decodeURIComponent(page) : search.item;
+}
+
+const VIEW_LABEL: Record<string, string> = { tree: "Tree", list: "List", board: "Board", timeline: "Timeline" };
+
+/** The words of the top bar: the place, never a second heading (each page has its own h1). */
+function placeOf(pathname: string, project: string | undefined): string {
     if (project !== undefined) {
         return pathname.endsWith("/triage") ? `${project} · Triage` : project;
     }
@@ -107,6 +138,157 @@ function titleOf(pathname: string, project: string | undefined): string {
     }
 
     return "Overview";
+}
+
+/**
+ * The tab's title, most specific first, so four open tabs read apart: "Fix login · atlas-web · Work",
+ * "atlas-web · Board · Work", "Settings · Work".
+ */
+function documentTitle(parts: { place: string; project?: string; view?: string; item?: string; missing: boolean }) {
+    if (parts.missing && parts.project !== undefined) {
+        return `No project ${parts.project} · Work`;
+    }
+
+    if (parts.item !== undefined) {
+        return [parts.item, parts.project, "Work"].filter(Boolean).join(" · ");
+    }
+
+    if (parts.project !== undefined && parts.view !== undefined && !parts.place.endsWith("Triage")) {
+        return `${parts.project} · ${parts.view} · Work`;
+    }
+
+    return `${parts.place} · Work`;
+}
+
+/** The last place (view, filter, sort, epic) of each project in this browser, so its sidebar link returns there. */
+const LAST_PLACE_KEY = "gt-work-last-place";
+
+function readLastPlaces(): Record<string, Record<string, unknown>> {
+    if (typeof localStorage === "undefined") {
+        return {};
+    }
+
+    try {
+        const raw: unknown = SafeJSON.parse(localStorage.getItem(LAST_PLACE_KEY) ?? "{}");
+        return typeof raw === "object" && raw !== null ? Object.fromEntries(Object.entries(raw)) : {};
+    } catch (error) {
+        console.debug("[work] unreadable last places", error);
+        return {};
+    }
+}
+
+function keepLastPlace(project: string, search: Record<string, unknown>): void {
+    // The open item is not a place: coming back to a project opens its view, never an old detail.
+    const { item: _item, ...place } = search;
+    const places = readLastPlaces();
+    places[project] = place;
+
+    try {
+        localStorage.setItem(LAST_PLACE_KEY, SafeJSON.stringify(places));
+    } catch (error) {
+        console.debug("[work] the last place was not kept", error);
+    }
+}
+
+/**
+ * The sidebar's links. A project link goes back to that project's last place; the link of the project on screen
+ * goes to its plain view, which is the reset.
+ */
+function sidebarLink(current: string | undefined): SidebarLinkComponent {
+    return function WorkSidebarLink({ to, className, children }) {
+        const project = projectOf(to);
+        const place = project !== undefined && project !== current ? readLastPlaces()[project] : undefined;
+
+        return (
+            <Link to={to} search={place} className={className}>
+                {children}
+            </Link>
+        );
+    };
+}
+
+const THEME_LABEL: Record<DashboardThemeName, string> = {
+    native: "Native",
+    cyberpunk: "Cyberpunk",
+    "gold-bento": "Gold bento",
+};
+
+/** The look of the dashboard: the current one by name, and all three, with the names the Settings page uses. */
+function ThemeMenu() {
+    const { theme, setTheme } = useDashboardTheme("work");
+
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger
+                aria-label={`Look: ${THEME_LABEL[theme]}`}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background/40 px-2.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+            >
+                <Palette aria-hidden="true" className="size-3.5" />
+                <span className="hidden sm:inline">{THEME_LABEL[theme]}</span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-40">
+                <DropdownMenuRadioGroup
+                    value={theme}
+                    onValueChange={(value) => {
+                        const picked = DASHBOARD_THEMES.find((name) => name === value);
+
+                        if (picked !== undefined) {
+                            setTheme(picked);
+                        }
+                    }}
+                >
+                    {DASHBOARD_THEMES.map((name) => (
+                        <DropdownMenuRadioItem key={name} value={name}>
+                            {THEME_LABEL[name]}
+                        </DropdownMenuRadioItem>
+                    ))}
+                </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+}
+
+/** Below 1000 px the sidebar folds to its icon rail, and opens again above it; a hand toggle in between stays. */
+const NARROW = "(max-width: 999px)";
+
+function SidebarFold() {
+    const { setOpen } = useSidebar();
+
+    useEffect(() => {
+        const query = window.matchMedia(NARROW);
+        const apply = (): void => setOpen(!query.matches);
+
+        if (query.matches) {
+            apply();
+        }
+
+        query.addEventListener("change", apply);
+        return () => query.removeEventListener("change", apply);
+    }, [setOpen]);
+
+    return null;
+}
+
+function UnknownProject({ project, projects }: { project: string; projects: readonly string[] }) {
+    return (
+        <div className="work-note">
+            <h1 className="text-base font-medium text-foreground">No project named {project}</h1>
+            <p>
+                A project starts with its first item, for example <code>tools work add --project {project}</code>.
+            </p>
+            {projects.length > 0 && (
+                <ul className="flex flex-wrap gap-x-3 gap-y-1">
+                    {projects.map((name) => (
+                        <li key={name}>
+                            <Link to="/p/$project" params={{ project: name }} className="work-link px-0">
+                                {name}
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
 }
 
 const LIVE_LABEL: Record<LiveStatus, string> = { connecting: "Connecting", live: "Live", offline: "Offline" };
@@ -135,10 +317,33 @@ function WorkShell({ children }: { children: ReactNode }) {
     const navigate = useNavigate();
     const rawSearch = useRouterState({ select: (state) => state.location.search });
     const search = parseWorkSearch(rawSearch);
+    const missing = project !== undefined && projects.data !== undefined && !projects.data.includes(project);
+    const onProjectView = project !== undefined && !missing && !pathname.endsWith("/triage");
+    const itemRef = itemOf(pathname, search);
+    const item = useItem(itemRef);
+    const place = placeOf(pathname, project);
+    const searchKey = SafeJSON.stringify(rawSearch);
+
+    useEffect(() => {
+        if (onProjectView && project !== undefined) {
+            keepLastPlace(project, Object.fromEntries(Object.entries(SafeJSON.parse(searchKey) ?? {})));
+        }
+    }, [onProjectView, project, searchKey]);
+
+    useEffect(() => {
+        document.title = documentTitle({
+            place,
+            project: project ?? item.data?.item.project,
+            view: VIEW_LABEL[search.view ?? settings.defaultView],
+            item: itemRef === undefined ? undefined : item.data?.item.title,
+            missing,
+        });
+    }, [place, project, search.view, settings.defaultView, itemRef, item.data, missing]);
+
     const navGroups: SidebarNavGroup[] = [
         { label: "", theme: "neutral", items: [{ title: "Overview", url: "/", icon: LayoutDashboard }] },
         // The epics of the open project sit above the list of projects, so they stay in view beside 20 projects.
-        ...(project === undefined
+        ...(project === undefined || missing
             ? []
             : [
                   {
@@ -150,10 +355,11 @@ function WorkShell({ children }: { children: ReactNode }) {
                               project={project}
                               current={search.under}
                               onPick={(under) => {
+                                  // The open item belongs to the old scope: an epic pick closes it (W1-8).
                                   void navigate({
                                       to: "/p/$project",
                                       params: { project },
-                                      search: { ...search, under },
+                                      search: { ...search, under, item: undefined },
                                   });
                               }}
                           />
@@ -166,23 +372,32 @@ function WorkShell({ children }: { children: ReactNode }) {
             items: (projects.data ?? []).map((name) => ({ title: name, url: projectUrl(name), icon: FolderKanban })),
         },
     ];
+    const onSettings = pathname.startsWith("/settings");
+    const linkComponent = useMemo(() => sidebarLink(project), [project]);
 
     return (
         <AppShell
             compact
             mainClassName="min-w-0 p-0"
             themeClass={theme.className || undefined}
-            themeKey="work"
-            title={titleOf(pathname, project)}
+            titleTag="p"
+            title={place}
             statusLabel={LIVE_LABEL[live]}
+            scanLinesEffect={theme.theme === "cyberpunk"}
+            glowVariant={theme.theme === "gold-bento" ? "rich" : "subtle"}
+            headerEnd={<ThemeMenu />}
             sidebar={
                 <AppSidebar
                     brand={{ initial: "W", name: "Work", tagline: "Items, epics and handoffs", to: "/" }}
                     navGroups={navGroups}
                     activePath={project !== undefined ? projectUrl(project) : pathname}
-                    LinkComponent={Link}
+                    LinkComponent={linkComponent}
                     renderFooter={() => (
-                        <Link to="/settings" className="work-row rounded-md border-0">
+                        <Link
+                            to="/settings"
+                            className="work-row work-side-link rounded-md border-0"
+                            aria-current={onSettings ? "page" : undefined}
+                        >
                             <Settings className="size-3.5 text-muted-foreground" />
                             <span className="work-row-title">Settings</span>
                         </Link>
@@ -190,7 +405,13 @@ function WorkShell({ children }: { children: ReactNode }) {
                 />
             }
         >
-            {children}
+            <SidebarFold />
+            {onProjectView && <h1 className="sr-only">{place}</h1>}
+            {missing && project !== undefined ? (
+                <UnknownProject project={project} projects={projects.data ?? []} />
+            ) : (
+                children
+            )}
             <CommandMenu project={project} />
             <Toaster
                 theme="dark"
