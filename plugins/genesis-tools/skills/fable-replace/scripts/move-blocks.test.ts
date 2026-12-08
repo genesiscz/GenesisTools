@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -2015,5 +2016,305 @@ describe("PR #443 review: TypeScript", () => {
                 : 'import type { Item, Row } from "./types";\n'
         );
         expect(read(dir, "a.ts")).not.toContain("Row");
+    });
+});
+
+describe("copy mode: a block pasted byte for byte while the source stays untouched", () => {
+    const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+    const SOURCE = [
+        'import { join } from "node:path";',
+        "",
+        "/** Doubles a number. */",
+        "export function double(n: number): number {",
+        "    return n * 2;",
+        "}",
+        "",
+        "export function walk(n: number): number {",
+        "    return n <= 0 ? 0 : n + walk(n - 1);",
+        "}",
+        "",
+        'export const joined = join("a", "b");',
+        "",
+    ].join("\n");
+    const TARGET = [
+        "// target",
+        "",
+        "/** Old doc. */",
+        "export function double(n: number): number {",
+        "    return n + n;",
+        "}",
+        "",
+        "export const tail = 1;",
+        "",
+    ].join("\n");
+    const setup = (): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-copy-"));
+        writeFileSync(join(dir, "src.ts"), SOURCE);
+        writeFileSync(join(dir, "dst.ts"), TARGET);
+        return dir;
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+
+    test("by symbol: the doc comment comes along and the source is byte-identical afterwards", async () => {
+        const dir = setup();
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "walk", mode: "copy" }],
+        });
+
+        expect(read(dir, "src.ts")).toBe(SOURCE);
+        expect(read(dir, "dst.ts")).toContain("export function walk(n: number): number {\n    return n <= 0");
+        expect(report.files.map((file) => file.file)).toEqual(["dst.ts"]);
+    });
+
+    test("the report says where the lines were and what they hash to", async () => {
+        const dir = setup();
+        const block = SOURCE.split("\n").slice(2, 6).join("\n");
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            dryRun: true,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "double", mode: "copy", at: "end" }],
+        });
+        const desc = report.files[0].ops[0].desc;
+
+        expect(desc).toContain("src.ts:3-6");
+        expect(desc).toContain(sha(block).slice(0, 12));
+    });
+
+    test("by lines with a sha256 guard: a matching hash lands, a prefix of 8 is enough", async () => {
+        const dir = setup();
+        const block = SOURCE.split("\n").slice(7, 10).join("\n");
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", lines: [8, 10], mode: "copy", sha256: sha(block).slice(0, 8) }],
+        });
+
+        expect(read(dir, "dst.ts")).toContain(block);
+        expect(read(dir, "src.ts")).toBe(SOURCE);
+    });
+
+    test("a stale line range refuses the batch, names the first line, and writes nothing", async () => {
+        const dir = setup();
+        const stale = sha(SOURCE.split("\n").slice(7, 10).join("\n"));
+        // The file gained a line above the range after the caller read it.
+        writeFileSync(join(dir, "src.ts"), `// new\n${SOURCE}`);
+        const failure = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", lines: [8, 10], mode: "copy", sha256: stale }],
+        }).catch((err: unknown) => err);
+
+        expect(failure).toMatchObject({ code: 2 });
+        expect(String(failure)).toContain("the file changed since it was read");
+        expect(String(failure)).toContain("The block starts with: export function walk");
+        expect(read(dir, "dst.ts")).toBe(TARGET);
+    });
+
+    test("expectStart is the cheaper guard", async () => {
+        const dir = setup();
+        const failure = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "dst.ts", lines: [8, 10], mode: "copy", expectStart: "export function nope" },
+            ],
+        }).catch((err: unknown) => err);
+
+        expect(String(failure)).toContain("do not start with the expected text");
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "dst.ts", lines: [8, 10], mode: "copy", expectStart: "export function walk" },
+            ],
+        });
+        expect(read(dir, "dst.ts")).toContain("export function walk");
+    });
+
+    test("a guard also protects a cut move", async () => {
+        const dir = setup();
+        const failure = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "walk", sha256: "00000000" }],
+        }).catch((err: unknown) => err);
+
+        expect(failure).toMatchObject({ code: 2 });
+        expect(read(dir, "src.ts")).toBe(SOURCE);
+    });
+
+    test("by between markers", async () => {
+        const dir = setup();
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "src.ts",
+                    to: "dst.ts",
+                    between: { start: "/** Doubles", end: "}" },
+                    mode: "copy",
+                },
+            ],
+        });
+
+        expect(read(dir, "dst.ts")).toContain(
+            "/** Doubles a number. */\nexport function double(n: number): number {\n    return n * 2;\n}"
+        );
+        expect(read(dir, "src.ts")).toBe(SOURCE);
+    });
+
+    test("at replace swaps a target declaration, doc comment included, for the block", async () => {
+        const dir = setup();
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "dst.ts", symbol: "double", mode: "copy", at: { replace: { symbol: "double" } } },
+            ],
+        });
+
+        expect(read(dir, "dst.ts")).toBe(
+            [
+                "// target",
+                "",
+                "/** Doubles a number. */",
+                "export function double(n: number): number {",
+                "    return n * 2;",
+                "}",
+                "",
+                "export const tail = 1;",
+                "",
+            ].join("\n")
+        );
+        expect(read(dir, "src.ts")).toBe(SOURCE);
+    });
+
+    test("at replace by between swaps exactly the span", async () => {
+        const dir = setup();
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "src.ts",
+                    to: "dst.ts",
+                    symbol: "joined",
+                    mode: "copy",
+                    at: { replace: { between: { start: "/** Old doc", end: "}" } } },
+                },
+            ],
+        });
+
+        expect(read(dir, "dst.ts")).toContain('export const joined = join("a", "b");');
+        expect(read(dir, "dst.ts")).not.toContain("Old doc");
+        expect(read(dir, "dst.ts")).toContain("export const tail");
+    });
+
+    test("at replace refuses a target symbol that is not there, or a target that does not exist", async () => {
+        const dir = setup();
+        const missing = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "dst.ts", symbol: "walk", mode: "copy", at: { replace: { symbol: "nope" } } },
+            ],
+        }).catch((err: unknown) => err);
+        const noFile = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "new.ts", symbol: "walk", mode: "copy", at: { replace: { symbol: "walk" } } },
+            ],
+        }).catch((err: unknown) => err);
+
+        expect(String(missing)).toContain("no declaration of nope in dst.ts");
+        expect(String(noFile)).toContain("no anchor");
+        expect(read(dir, "dst.ts")).toBe(TARGET);
+    });
+
+    test("a cut move can replace a target declaration too", async () => {
+        const dir = setup();
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "double", at: { replace: { symbol: "double" } } }],
+        });
+
+        expect(read(dir, "src.ts")).not.toContain("export function double");
+        expect(read(dir, "dst.ts")).toContain("return n * 2;");
+        expect(read(dir, "dst.ts")).not.toContain("n + n");
+    });
+
+    test("imports=fix on a copy adds the target's imports, edits nothing else, and never self-imports", async () => {
+        const dir = setup();
+        writeFileSync(join(dir, "dst.ts"), "export const tail = 1;\n");
+        const other = join(dir, "user.ts");
+        writeFileSync(other, 'import { walk, joined } from "./src";\n\nexport const u = [walk, joined];\n');
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "joined", mode: "copy", imports: "fix" }],
+        });
+
+        expect(read(dir, "src.ts")).toBe(SOURCE);
+        expect(readFileSync(other, "utf8")).toContain('import { walk, joined } from "./src";');
+        expect(read(dir, "dst.ts")).toContain('import { join } from "node:path";');
+        expect(read(dir, "dst.ts")).toContain('export const joined = join("a", "b");');
+
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "walk", mode: "copy", imports: "fix" }],
+        });
+        expect(read(dir, "dst.ts")).not.toContain('from "./src"');
+        expect(read(dir, "src.ts")).toBe(SOURCE);
+    });
+
+    test("a copy with imports=fix does not need imports=fix on the cuts that leave the same source", async () => {
+        const dir = setup();
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "dst.ts", symbol: "joined", mode: "copy", imports: "fix" },
+                { from: "src.ts", to: "dst.ts", symbol: "double" },
+            ],
+        });
+
+        expect(read(dir, "src.ts")).not.toContain("export function double");
+        expect(read(dir, "src.ts")).toContain("export function walk");
+    });
+
+    test("visibility=widen on a copy is refused, because a copy never edits its source", async () => {
+        const dir = setup();
+        const failure = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "dst.ts", symbol: "walk", mode: "copy", imports: "fix", visibility: "widen" },
+            ],
+        }).catch((err: unknown) => err);
+
+        expect(String(failure)).toContain("a copy never edits its source");
+        expect(read(dir, "dst.ts")).toBe(TARGET);
+    });
+
+    test("imports=fix on a Swift copy is refused with the marker that works", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-copy-swift-"));
+        writeFileSync(join(dir, "A.swift"), "func hello() {}\n");
+        writeFileSync(join(dir, "B.swift"), "func other() {}\n");
+        const failure = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "A.swift", to: "B.swift", symbol: "hello", mode: "copy", imports: "fix" }],
+        }).catch((err: unknown) => err);
+
+        expect(String(failure)).toContain("TypeScript/JavaScript only");
+        expect(String(failure)).toContain("<<< copy to=B.swift symbol=hello");
+        expect(readFileSync(join(dir, "B.swift"), "utf8")).toBe("func other() {}\n");
     });
 });

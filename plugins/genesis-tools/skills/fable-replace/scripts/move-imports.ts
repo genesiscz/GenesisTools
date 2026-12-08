@@ -18,7 +18,8 @@ export const planImportFixes = (params: PlanImportFixesParams): FileEdit[] => {
 
     for (const move of params.moves) {
         // One source is planned as a whole: a binding is unused only once EVERY block has left.
-        if (!move.fixImports && fixing.some((fix) => fix.fromAbs === move.fromAbs)) {
+        // A copy leaves its source whole, so it never has to share the source's plan with a cut.
+        if (!move.copy && !move.fixImports && fixing.some((fix) => !fix.copy && fix.fromAbs === move.fromAbs)) {
             throw new MoveError(
                 withFix(`move: imports=fix must be on every move out of ${move.from} in one batch, or on none`, {
                     why: "add imports=fix to this marker too:",
@@ -31,6 +32,16 @@ export const planImportFixes = (params: PlanImportFixesParams): FileEdit[] => {
 
     for (const move of fixing) {
         const language = importLanguage(move.fromAbs);
+        if (move.copy && language !== null && language !== "ts") {
+            throw new MoveError(
+                withFix(`copy: imports=fix on a copy knows TypeScript/JavaScript only, not ${move.from}`, {
+                    why: "drop imports=fix from this marker and add the target's imports in ordinary ops:",
+                    spec: move.marker.replace(" imports=fix", ""),
+                }),
+                move.index
+            );
+        }
+
         if (language === null) {
             throw new MoveError(
                 withFix(`move: imports=fix knows TypeScript/JavaScript, Swift and PHP, not ${move.from}`, {

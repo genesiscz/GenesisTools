@@ -22,6 +22,8 @@ export interface PlannedMove {
     startLine: number;
     endLine: number;
     cutText: string;
+    /** A copy: the block stays in the source, so nothing leaves it and no importer follows. */
+    copy: boolean;
     fixImports: boolean;
     /** `visibility=widen`: the planner may export (TS) or widen access (Swift) to make the split compile. */
     widen: boolean;

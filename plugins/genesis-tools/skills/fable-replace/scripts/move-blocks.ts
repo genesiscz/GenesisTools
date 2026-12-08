@@ -11,6 +11,7 @@
  * and the same report.
  */
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { planImportFixes } from "./move-imports";
@@ -21,8 +22,14 @@ import type { FileEdit, Op } from "./types";
 /**
  * Where the moved block lands in the target file. There is no "start": the top of a file is its
  * imports, so a block pasted there is wrong more often than right. Anchor on the first line instead.
+ * `replace` swaps a declaration (or a `between` span) of the target for the block, doc comment
+ * included, so the old text never has to be typed out to delete it.
  */
-export type MoveAnchor = "end" | { after: string } | { before: string };
+export type MoveAnchor =
+    | "end"
+    | { after: string }
+    | { before: string }
+    | { replace: { symbol: string } | { between: { start: string; end: string } } };
 
 export interface MoveSpec {
     /** File the block is cut from. */
@@ -40,6 +47,16 @@ export interface MoveSpec {
     between?: { start: string; end: string };
     /** Default `end`. */
     at?: MoveAnchor;
+    /** `cut` (default): the block leaves `from`. `copy`: `from` is never touched. */
+    mode?: "cut" | "copy";
+    /**
+     * Guard: the located text must still hash to this (sha256 of the lines joined by "\n", a hex
+     * prefix of 8 or more characters is enough), so a line range read before the file changed
+     * refuses the batch instead of pasting the wrong lines.
+     */
+    sha256?: string;
+    /** Guard: the located text must still start with this (a cheaper check for a hand-written spec). */
+    expectStart?: string;
     /** Content for `to` when it does not exist yet; the block is appended to it. */
     createWith?: string;
     label?: string;
@@ -618,22 +635,40 @@ function expandOne({ move, index, cwd, readAbs, created, cutLines, edits }: Expa
         throw new Error(`move: ${move.from} does not exist`);
     }
 
+    const copy = move.mode === "copy";
+    if (copy && move.visibility === "widen") {
+        throw new Error(
+            "copy: visibility=widen edits the source to export what the block reaches, and a copy never edits its source"
+        );
+    }
+
     const block = locateBlock(source, move);
-    const label = move.label ?? `move ${move.symbol ?? `${block.start + 1}..${block.end + 1}`}`;
+    const hash = guardBlock(block, move);
+    const where = `${move.symbol ?? `${block.start + 1}..${block.end + 1}`}`;
+    // A copy's label carries what the caller needs to pin it: where the lines were and what they hash to.
+    const label =
+        move.label ??
+        (copy
+            ? `copy ${where} (${move.from}:${block.start + 1}-${block.end + 1}, sha256 ${hash.slice(0, 12)})`
+            : `move ${where}`);
     // Take one blank line with the block when it is followed by one, so a move does not leave a
     // widening gap behind every time something is lifted out.
     // The cut always takes the block's own line terminator, or an empty line stays where it was.
-    const taken = cutLines.get(fromAbs) ?? new Set<number>();
-    cutLines.set(fromAbs, taken);
-    const cut = cutFor(source, block, taken);
-    // Cut by CONTENT, not by line number. The block text was just read from the file, so it is
-    // exact; if the file moved under us between locating and applying, this MISSes and the
-    // batch fails instead of cutting whatever now sits at those lines.
-    edits.push({
-        file: move.from,
-        ops: [{ find: cut, replace: "", label: `${label}: cut` }],
-        absentAfter: [block.text],
-    });
+    // A copy has no cut: the source never enters the batch, so it stays byte for byte as it was.
+    let cut = "";
+    if (!copy) {
+        const taken = cutLines.get(fromAbs) ?? new Set<number>();
+        cutLines.set(fromAbs, taken);
+        cut = cutFor(source, block, taken);
+        // Cut by CONTENT, not by line number. The block text was just read from the file, so it is
+        // exact; if the file moved under us between locating and applying, this MISSes and the
+        // batch fails instead of cutting whatever now sits at those lines.
+        edits.push({
+            file: move.from,
+            ops: [{ find: cut, replace: "", label: `${label}: cut` }],
+            absentAfter: [block.text],
+        });
+    }
 
     const anchor = move.at ?? "end";
     // A target that does not exist yet is created by its first move, so a split into a new
@@ -651,22 +686,21 @@ function expandOne({ move, index, cwd, readAbs, created, cutLines, edits }: Expa
         created.set(toAbs, createWith ?? "");
     }
 
-    const paste: Op =
-        anchor === "end"
-            ? { kind: "append", text: startsFile ? `${block.text}\n` : `\n${block.text}\n`, label: `${label}: paste` }
-            : "after" in anchor
-              ? {
-                    kind: "insertAfter",
-                    anchor: anchor.after,
-                    text: `\n${block.text}\n`,
-                    label: `${label}: paste`,
-                }
-              : {
-                    kind: "insertBefore",
-                    anchor: beforeAnchor(readAbs(toAbs), anchor.before),
-                    text: `${block.text}\n\n`,
-                    label: `${label}: paste`,
-                };
+    let replaced: LocatedBlock | undefined;
+    if (typeof anchor === "object" && "replace" in anchor) {
+        const targetSource = created.has(toAbs) ? undefined : readAbs(toAbs);
+        if (targetSource === undefined) {
+            throw new Error(`move: ${move.to} does not exist yet, so there is nothing to replace in it`);
+        }
+
+        replaced = locateBlock(targetSource, {
+            from: move.to,
+            to: move.from,
+            ...("symbol" in anchor.replace ? { symbol: anchor.replace.symbol } : { between: anchor.replace.between }),
+        });
+    }
+
+    const paste = pasteOp({ anchor, replaced, block, label, startsFile, target: readAbs(toAbs) });
     edits.push({
         file: move.to,
         ...(targetIsNew ? { createWith: createWith ?? "" } : {}),
@@ -684,11 +718,76 @@ function expandOne({ move, index, cwd, readAbs, created, cutLines, edits }: Expa
         startLine: block.start + 1,
         endLine: block.end + 1,
         cutText: cut,
+        copy,
         fixImports: move.imports === "fix",
         widen: move.visibility === "widen",
         marker: markerFor(move),
         label,
     };
+}
+
+interface PasteParams {
+    anchor: MoveAnchor;
+    /** The target block `at: { replace }` swaps out. */
+    replaced: LocatedBlock | undefined;
+    block: LocatedBlock;
+    label: string;
+    startsFile: boolean;
+    target: string | undefined;
+}
+
+/** The one op that puts the block into the target. */
+function pasteOp({ anchor, replaced, block, label, startsFile, target }: PasteParams): Op {
+    if (replaced !== undefined) {
+        return { find: replaced.text, replace: block.text, label: `${label}: replace` };
+    }
+
+    if (anchor === "end") {
+        return {
+            kind: "append",
+            text: startsFile ? `${block.text}\n` : `\n${block.text}\n`,
+            label: `${label}: paste`,
+        };
+    }
+
+    if ("after" in anchor) {
+        return { kind: "insertAfter", anchor: anchor.after, text: `\n${block.text}\n`, label: `${label}: paste` };
+    }
+
+    if ("before" in anchor) {
+        return {
+            kind: "insertBefore",
+            anchor: beforeAnchor(target, anchor.before),
+            text: `${block.text}\n\n`,
+            label: `${label}: paste`,
+        };
+    }
+
+    throw new Error("move: a replace anchor needs a located target block");
+}
+
+/**
+ * Refuses a block that no longer is what the caller read: the lines moved, or the file changed
+ * since. Returns the full sha256 of the block, which a copy puts into its label.
+ */
+function guardBlock(block: LocatedBlock, move: MoveSpec): string {
+    const hash = createHash("sha256").update(block.text).digest("hex");
+    const first = (block.text.split("\n").find((line) => line.trim() !== "") ?? "").trim();
+    const what = `${move.mode === "copy" ? "copy" : "move"}: ${move.from} lines ${block.start + 1}-${block.end + 1}`;
+    if (move.sha256 !== undefined) {
+        const wanted = move.sha256.trim().toLowerCase();
+        if (wanted.length < 8 || !hash.startsWith(wanted)) {
+            throw new Error(
+                `${what} hash to ${hash.slice(0, 12)}, not ${wanted.slice(0, 12)}; the file changed since it was read. The block starts with: ${first}`
+            );
+        }
+    }
+
+    if (move.expectStart !== undefined && !block.text.startsWith(move.expectStart)) {
+        throw new Error(`${what} do not start with the expected text; the block starts with: ${first}`);
+    }
+
+    return hash;
 }
 
 /** The move as the spec marker that would produce it. */
@@ -699,7 +798,15 @@ function markerFor(move: MoveSpec): string {
             : move.lines !== undefined
               ? `lines=${move.lines[0]}-${move.lines[1]}`
               : "";
-    const at = move.at === undefined || move.at === "end" ? "" : "after" in move.at ? " at=after" : " at=before";
+    const at =
+        move.at === undefined || move.at === "end"
+            ? ""
+            : "after" in move.at
+              ? " at=after"
+              : "before" in move.at
+                ? " at=before"
+                : " at=replace";
+    const guard = move.sha256 === undefined ? "" : ` sha256=${move.sha256}`;
     const imports = move.imports === "fix" ? " imports=fix" : "";
-    return `<<< move to=${move.to} ${what}${at}${imports}${move.visibility === "widen" ? " visibility=widen" : ""}`;
+    return `<<< ${move.mode === "copy" ? "copy" : "move"} to=${move.to} ${what}${guard}${at}${imports}${move.visibility === "widen" ? " visibility=widen" : ""}`;
 }

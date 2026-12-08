@@ -1331,7 +1331,10 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
     /** What a binding means once the batch is applied: a moved declaration lives in its new file. */
     const settled = (binding: Binding): Binding => {
         const move = fixing.find(
-            (m) => m.fromAbs === binding.from && reader.declarations(m.blockText, m.fromAbs).names.has(binding.imported)
+            (m) =>
+                !m.copy &&
+                m.fromAbs === binding.from &&
+                reader.declarations(m.blockText, m.fromAbs).names.has(binding.imported)
         );
         return move === undefined ? binding : { from: move.toAbs, imported: binding.imported };
     };
@@ -1370,7 +1373,8 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
             }
 
             const declared = reader.declarations(move.blockText, move.fromAbs);
-            if (declared.exportDefault) {
+            // A copy re-points nothing, so an export default in it is only text to paste.
+            if (declared.exportDefault && !move.copy) {
                 throw new MoveError(
                     withFix(
                         `move: ${move.label} holds an export default, and imports=fix re-points named exports only`,
@@ -1381,6 +1385,11 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                     ),
                     move.index
                 );
+            }
+
+            // A copy leaves its declarations in the source: they are not "moved", so no importer follows.
+            if (move.copy) {
+                continue;
             }
 
             for (const [name, info] of declared.names) {
@@ -1467,6 +1476,12 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
             const blockUses = reader.uses(toTarget.map((move) => move.blockText).join("\n"), sourceAbs);
             const target = planFor(targetAbs);
             const localHere = new Set([...moved].filter(([, info]) => info.toAbs === targetAbs).map(([name]) => name));
+            // A copied declaration is local to the target too: the block must not import itself from the source.
+            for (const move of toTarget.filter((m) => m.copy)) {
+                for (const name of reader.declarations(move.blockText, move.fromAbs).names.keys()) {
+                    localHere.add(name);
+                }
+            }
             const where = (from: string): string => (path.isAbsolute(from) ? display(from) : from);
             const meaning = ({ from, imported }: Binding): string =>
                 imported === "*"
