@@ -181,7 +181,16 @@ export const phpDeclarations = (masked: string): PhpDeclaration[] => [
         name: m[2],
     })),
     ...[...masked.matchAll(/^function\s+&?\s*(\w+)/gm)].map((m) => ({ kind: "function", name: m[1] })),
+    ...[...masked.matchAll(/^const\s+(\w+)\s*=/gm)].map((m) => ({ kind: "const", name: m[1] })),
 ];
+
+/** The `use` kind that names a declaration: `use function`, `use const`, or a plain `use` for a class-like one. */
+const importKind = (declaration: PhpDeclaration): UseEntry["kind"] =>
+    declaration.kind === "function" ? "function" : declaration.kind === "const" ? "const" : "class";
+
+/** A constant named in code: not a member (`->X`, `::X`), not a call, not part of a longer or qualified name. */
+const constUsed = (masked: string, name: string): boolean =>
+    new RegExp(`(?<![\\w$>:\\\\])${name}(?![\\w(\\\\])`).test(masked);
 
 const KEYWORDS = new Set([
     "self",
@@ -483,11 +492,9 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
             const current = target.rewritten.get(index) ?? statement.entries;
             const kept = current.filter((entry) => {
                 const declaration = copied.find(
-                    (d) =>
-                        d.name.toLowerCase() === entry.alias.toLowerCase() &&
-                        (entry.kind === "function") === (d.kind === "function")
+                    (d) => d.name.toLowerCase() === entry.alias.toLowerCase() && importKind(d) === entry.kind
                 );
-                if (declaration === undefined || entry.kind === "const") {
+                if (declaration === undefined) {
                     return true;
                 }
 
@@ -518,7 +525,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
             warnWithFix(params, {
                 abs: target.abs,
                 needles: [],
-                message: `imports=fix: ${fqns} is now declared in both ${display(sourceAbs)} and ${display(target.abs)}, and PHP refuses a class declared twice once both files load`,
+                message: `imports=fix: ${fqns} is now declared in both ${display(sourceAbs)} and ${display(target.abs)}, and PHP refuses a name declared twice once both files load`,
                 fix: { why: "give the copy another namespace or name, or move the block instead of copying it." },
             });
         }
@@ -547,11 +554,10 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
             }
             return out.replace(/^namespace\s+[\w\\]+\s*;/m, (line) => " ".repeat(line.length));
         };
-        const originalRefs = classReferences(usesBlanked(source.masked, source.uses, source.text), source.text);
-        const remainingRefs = classReferences(
-            usesBlanked(remainingMasked, parseUses(remaining, remainingMasked), remaining),
-            remaining
-        );
+        const originalBlank = usesBlanked(source.masked, source.uses, source.text);
+        const remainingBlank = usesBlanked(remainingMasked, parseUses(remaining, remainingMasked), remaining);
+        const originalRefs = classReferences(originalBlank, source.text);
+        const remainingRefs = classReferences(remainingBlank, remaining);
         const remainingDecls = new Set(phpDeclarations(remainingMasked).map((d) => d.name.toLowerCase()));
         const aliasUsed = (refs: Set<string>, alias: string): boolean =>
             [...refs].some((ref) => ref.split("\\")[0].toLowerCase() === alias.toLowerCase());
@@ -566,7 +572,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                     ? !(aliasUsed(originalRefs, entry.alias) && !aliasUsed(remainingRefs, entry.alias))
                     : entry.kind === "function"
                       ? !(callsIn(source.masked, entry.alias) && !callsIn(remainingMasked, entry.alias))
-                      : true
+                      : !(constUsed(originalBlank, entry.alias) && !constUsed(remainingBlank, entry.alias))
             );
             if (kept.length !== statement.entries.length) {
                 source.rewritten.set(index, kept);
@@ -682,7 +688,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
 
             // PSR-4 loads `Ns\Class` from `Ns/Class.php`; a class in a file of another name never loads.
             const psr = psr4For(targetAbs);
-            for (const declaration of moved.filter((d) => d.kind !== "function")) {
+            for (const declaration of moved.filter((d) => importKind(d) === "class")) {
                 if (psr !== null && path.basename(targetAbs, ".php") !== declaration.name) {
                     const better = toPosix(path.join(path.dirname(declaration.move.to), `${declaration.name}.php`));
                     warnWithFix(params, {
@@ -752,7 +758,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 }
 
                 const entry: UseEntry = {
-                    kind: declaration.kind === "function" ? "function" : "class",
+                    kind: importKind(declaration),
                     fqn: newFqn,
                     alias: declaration.name,
                 };
@@ -777,7 +783,9 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 const stillUsed =
                     entry.kind === "class"
                         ? aliasUsed(remainingRefs, declaration.name)
-                        : callsIn(remainingMasked, declaration.name);
+                        : entry.kind === "function"
+                          ? callsIn(remainingMasked, declaration.name)
+                          : constUsed(remainingBlank, declaration.name);
                 if (stillUsed && !sourceAliases.has(declaration.name.toLowerCase())) {
                     source.added.push(entry);
                 }
@@ -831,7 +839,9 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                         ) &&
                         (entry.kind === "class"
                             ? aliasUsed(classReferences(plan.masked, plan.text), declaration.name)
-                            : callsIn(plan.masked, declaration.name));
+                            : entry.kind === "function"
+                              ? callsIn(plan.masked, declaration.name)
+                              : constUsed(usesBlanked(plan.masked, plan.uses, plan.text), declaration.name));
                     if (bareUser) {
                         plan.added.push(entry);
                     }
@@ -884,7 +894,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 ? [...side.refs].some((ref) => ref.split("\\")[0].toLowerCase() === entry.alias.toLowerCase())
                 : entry.kind === "function"
                   ? new RegExp(`(?<![\\w$>:\\\\])${entry.alias}\\s*\\(`, "i").test(side.masked)
-                  : true;
+                  : constUsed(side.masked, entry.alias);
         for (const [index, statement] of target.uses.entries()) {
             const current = target.rewritten.get(index) ?? statement.entries;
             const kept = current.filter((entry) => !(usedIn(before, entry) && !usedIn(later, entry)));

@@ -4,11 +4,39 @@
  * transaction as the cut and the paste.
  */
 
+import * as path from "node:path";
 import { planPhpImportFixes } from "./move-imports-php";
 import { importLanguage, MoveError, markerWith, type PlanImportFixesParams, withFix } from "./move-imports-shared";
 import { planSwiftImportFixes } from "./move-imports-swift";
 import { planTsImportFixes } from "./move-imports-ts";
-import type { FileEdit } from "./types";
+import type { FileEdit, Op } from "./types";
+
+/** Every `\n` a planner wrote becomes `\r\n` in a CRLF file, so an edited import block keeps one line ending. */
+const toCrlf = (text: string): string => text.replace(/\r?\n/g, "\r\n");
+const crlfOp = (op: Op): Op => {
+    switch (op.kind) {
+        case undefined:
+        case "replace":
+            return { ...op, find: toCrlf(op.find), replace: toCrlf(op.replace) };
+        case "regex": {
+            const { replace } = op;
+            return {
+                ...op,
+                replace:
+                    typeof replace === "string"
+                        ? toCrlf(replace)
+                        : (substring: string, ...args: unknown[]): string => toCrlf(replace(substring, ...args)),
+            };
+        }
+        case "insertBefore":
+        case "insertAfter":
+            return { ...op, anchor: toCrlf(op.anchor), text: toCrlf(op.text) };
+        case "append":
+            return { ...op, text: toCrlf(op.text) };
+        default:
+            return op;
+    }
+};
 
 export const planImportFixes = (params: PlanImportFixesParams): FileEdit[] => {
     const fixing = params.moves.filter((move) => move.fixImports);
@@ -61,9 +89,14 @@ export const planImportFixes = (params: PlanImportFixesParams): FileEdit[] => {
         ...params,
         moves: params.moves.filter((move) => importLanguage(move.fromAbs) === language),
     });
-    return [
+    const edits = [
         ...planTsImportFixes(forLanguage("ts")),
         ...planSwiftImportFixes(forLanguage("swift")),
         ...planPhpImportFixes(forLanguage("php")),
     ];
+    return edits.map((edit) =>
+        params.read(path.resolve(params.cwd, edit.file))?.includes("\r\n") === true
+            ? { ...edit, ops: edit.ops?.map(crlfOp) }
+            : edit
+    );
 };

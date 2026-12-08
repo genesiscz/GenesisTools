@@ -218,23 +218,33 @@ const blankStatements = (masked: string, statements: ImportStatement[]): string 
     return out;
 };
 
-/** A top-level line that runs nothing when the module loads: a declaration, an export, a bracket, a decorator, a directive. */
+/**
+ * A top-level line that runs nothing when the module loads: a declaration, an export of one or of a name, a bracket,
+ * a directive. A decorator runs when its class is defined, and `export default make()` runs `make`, so neither is here.
+ */
 const LOAD_FREE_LINE =
-    /^(?:(?:export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:async[ \t]+)?(?:const|let|var|function|class|interface|type|enum|namespace|module|global)(?=[ \t{*])|export[ \t]*(?:\{|\*|type[ \t]*\{|default\b|=)|[)}\]@;"'`])/;
+    /^(?:(?:export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:async[ \t]+)?(?:const|let|var|function|class|interface|type|enum|namespace|module|global)(?=[ \t{*])|export[ \t]*(?:\{|\*|type[ \t]*\{|=)|export[ \t]+default[ \t]+[\w$.]+[ \t]*;?[ \t]*$|[)}\];"'`])/;
 const STYLESHEET = /\.(?:css|scss|sass|less|styl|pcss)$/i;
 
 /**
- * Whether loading a module runs code: a line at depth 0 and column 0 that is not an import, a declaration (or an
- * export of one), a closing bracket, a decorator or a directive. `registerAll();` at the top makes it true;
- * `export const x = make();` counts as a declaration. Comments and literals are masked first.
+ * Whether loading a module runs code: a top-level statement that is not an import, a declaration (or an export of
+ * one), a closing bracket or a directive. `registerAll();` at the top makes it true, and so do a decorator,
+ * `export default make()` and a top-level `await`; `export const x = make();` counts as a declaration. A statement
+ * starts at depth 0, at column 0 or after a line that ended one (`;` or `}`), so an indented `.chain()` is not one.
+ * Comments and literals are masked first.
  */
 export const runsAtLoadText = (text: string): boolean => {
     const masked = maskNonCode(text);
     const body = blankStatements(masked, parseImports(text, masked));
     let depth = 0;
+    let ended = true;
     for (const line of body.split("\n")) {
-        if (depth === 0 && /^\S/.test(line) && !line.startsWith("#!") && !LOAD_FREE_LINE.test(line)) {
-            return true;
+        const code = line.trim();
+        if (depth === 0 && code !== "" && !code.startsWith("#!")) {
+            const starts = /^\S/.test(line) || ended;
+            if (starts && (!LOAD_FREE_LINE.test(code) || /\bawait\b/.test(code))) {
+                return true;
+            }
         }
 
         for (const char of line) {
@@ -243,6 +253,10 @@ export const runsAtLoadText = (text: string): boolean => {
             } else if (char === "}" || char === ")" || char === "]") {
                 depth = Math.max(0, depth - 1);
             }
+        }
+
+        if (code !== "") {
+            ended = depth === 0 && /[;}]$/.test(code);
         }
     }
 
@@ -737,6 +751,8 @@ interface FilePlan {
     removed: Set<number>;
     /** Statements whose bindings all left, kept as `import "<module>";` because the module runs code at load. */
     bare: Set<number>;
+    /** A default or namespace binding that leaves while the rest of its statement stays. */
+    droppedHeads: Map<number, Set<"default" | "namespace">>;
     additions: Addition[];
     /** Names the file binds at top level (imports and declarations), for skipping duplicates and refusing a clash. */
     bound: Map<string, Binding>;
@@ -1073,19 +1089,35 @@ const planOps = (plan: FilePlan, label: string): Op[] => {
         const bare = plan.bare.has(index);
         const removed = plan.removed.has(index);
         const extra = [...(before.get(index) ?? []), ...(after.get(index) ?? [])];
-        if (named === undefined && respecified === undefined && !removed && !bare && extra.length === 0) {
+        if (
+            named === undefined &&
+            respecified === undefined &&
+            !removed &&
+            !bare &&
+            !plan.droppedHeads.has(index) &&
+            extra.length === 0
+        ) {
             continue;
         }
 
         const specifier = respecified?.specifier ?? statement.specifier;
+        const dropped = plan.droppedHeads.get(index);
+        const head =
+            dropped === undefined
+                ? statement
+                : {
+                      ...statement,
+                      defaultName: dropped.has("default") ? undefined : statement.defaultName,
+                      namespace: dropped.has("namespace") ? undefined : statement.namespace,
+                  };
         const own = bare
             ? [`import ${statement.quote}${specifier}${statement.quote}${statement.semicolon ? ";" : ""}`]
             : removed
               ? []
               : [
-                    named === undefined
+                    named === undefined && dropped === undefined
                         ? withSpecifier(statement, specifier)
-                        : renderStatement(statement, named, specifier, {
+                        : renderStatement(head, named ?? statement.named, specifier, {
                               quote: statement.quote,
                               semicolon: statement.semicolon,
                               multiline: auto ? "auto" : statement.multiline,
@@ -1095,7 +1127,9 @@ const planOps = (plan: FilePlan, label: string): Op[] => {
                           }),
                 ];
         const parts = [...(before.get(index) ?? []), ...own, ...(after.get(index) ?? [])];
-        const eatsNewline = parts.length === 0 && plan.text[statement.end] === "\n";
+        // `\r\n` too: the dispatcher turns this `\n` into the CRLF file's own line break.
+        const eatsNewline =
+            parts.length === 0 && (plan.text[statement.end] === "\n" || plan.text.startsWith("\r\n", statement.end));
         ops.push({
             find: eatsNewline ? `${statement.text}\n` : statement.text,
             replace: parts.join("\n"),
@@ -1113,7 +1147,7 @@ const planOps = (plan: FilePlan, label: string): Op[] => {
                 const prefix = String(args[0]);
                 const whole = String(args[args.length - 1]);
                 const rest = whole.slice(prefix.length);
-                return `${prefix}${block}\n${rest.startsWith("\n") || rest.length === 0 ? "" : "\n"}`;
+                return `${prefix}${block}\n${/^\r?\n/.test(rest) || rest.length === 0 ? "" : "\n"}`;
             },
             expect: 1,
             label,
@@ -1122,10 +1156,19 @@ const planOps = (plan: FilePlan, label: string): Op[] => {
 
     // Every import went and none came: the blank line under the old block would open the file.
     // An optional op after all others, so it cannot collide with a cut that took a line already.
-    if (plan.statements.length > 0 && plan.removed.size === plan.statements.length && plan.additions.length === 0) {
+    // Only when an empty line sits under the last import: otherwise the op could never match, and its SKIP line in
+    // the report reads like a failure.
+    const lastEnd = Math.max(...plan.statements.map((statement) => statement.end));
+    if (
+        plan.statements.length > 0 &&
+        plan.removed.size === plan.statements.length &&
+        plan.bare.size === 0 &&
+        plan.additions.length === 0 &&
+        /^\r?\n[ \t]*\r?\n/.test(plan.text.slice(lastEnd))
+    ) {
         ops.push({
             kind: "regex",
-            find: /^\n+/g,
+            find: /^(?:\r?\n)+/g,
             replace: "",
             optional: true,
             label: `${label}: no empty line above the code`,
@@ -1355,6 +1398,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 respecified: new Map(),
                 removed: new Set(),
                 bare: new Set(),
+                droppedHeads: new Map(),
                 additions: [],
                 bound,
                 style: fileStyle(abs, text, statements),
@@ -1380,6 +1424,22 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
         }
 
         return known;
+    };
+    /** A default or namespace binding in `gone` leaves its statement; the other bindings stay. */
+    const dropHeads = (plan: FilePlan, index: number, gone: string[]): void => {
+        const statement = plan.statements[index];
+        const dropped = plan.droppedHeads.get(index) ?? new Set<"default" | "namespace">();
+        if (statement.defaultName !== undefined && gone.includes(statement.defaultName)) {
+            dropped.add("default");
+        }
+
+        if (statement.namespace !== undefined && gone.includes(statement.namespace)) {
+            dropped.add("namespace");
+        }
+
+        if (dropped.size > 0) {
+            plan.droppedHeads.set(index, dropped);
+        }
     };
     const dropOrBare = (plan: FilePlan, index: number): void => {
         const statement = plan.statements[index];
@@ -1540,8 +1600,8 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 continue;
             }
 
-            // A default or namespace binding only the blocks used stays: a spare binding fails a
-            // lint, never a build, and splitting `D, { a }` is not worth a rewrite.
+            // A default or namespace binding only the blocks used goes too; the rest of the statement stays.
+            dropHeads(source, index, headsGone);
             if (named.length !== all.length) {
                 source.named.set(index, named);
             }
@@ -2005,7 +2065,11 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
 
             if (named.length === 0 && headsGone.length === heads.length) {
                 dropOrBare(target, index);
-            } else if (named.length !== all.length) {
+                continue;
+            }
+
+            dropHeads(target, index, headsGone);
+            if (named.length !== all.length) {
                 target.named.set(index, named);
             }
         }

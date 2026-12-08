@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    linkSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { FableReplaceError } from "./internal";
@@ -2828,7 +2837,6 @@ describe("an import whose module runs code at load stays bare", () => {
             "    if: 1,",
             "});",
             "export default class Box {}",
-            "@sealed",
             "export class Sealed {}",
             "declare global {",
             "    interface Window { x: number }",
@@ -2846,6 +2854,13 @@ describe("an import whose module runs code at load stays bare", () => {
         expect(runsAtLoadText("if (process.env.X) {\n    setup();\n}\n")).toBe(true);
         expect(runsAtLoadText("module.exports = { a: 1 };\n")).toBe(true);
         expect(runsAtLoadText("export function f(): void {\n    sideEffect();\n}\n")).toBe(false);
+        // Second evaluation (E8): decorators, export default of a call, top-level await, an indented call.
+        expect(runsAtLoadText("@sealed\nexport class K {}\n")).toBe(true);
+        expect(runsAtLoadText("export default register();\n")).toBe(true);
+        expect(runsAtLoadText("export default Box;\n")).toBe(false);
+        expect(runsAtLoadText("export const cfg = await init();\n")).toBe(true);
+        expect(runsAtLoadText("export function f(): void {}\n  register();\n")).toBe(true);
+        expect(runsAtLoadText("export const o = make()\n    .chain();\n")).toBe(false);
     });
 
     test("a type import never stays bare", async () => {
@@ -3359,6 +3374,231 @@ describe("second evaluation: docs evaluator findings", () => {
             moves: [{ from: "seat/View.swift", to: "App/Main.swift", symbol: "paint", mode: "copy", imports: "fix" }],
         });
         expect((report.warnings ?? []).join("\n")).toContain("#endif\n    \n    func run() {}");
+    });
+});
+
+describe("second evaluation: engine evaluator findings", () => {
+    const put = (dir: string, files: Record<string, string>): void => {
+        for (const [file, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), content);
+        }
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+
+    test("E1: a declaration without ; ends with its line (Swift, and TypeScript without semicolons)", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e1-"));
+        put(dir, {
+            "a.swift": "var a: Int = 1\nvar b: Int = 2\nlet c = [\n    1,\n]\ntypealias T = Int\nfunc f() {}\n",
+            "a.ts": "export const n = 1\nexport const m = 2\nexport const arrow = () =>\n    n + m\nexport const re = /x/\n",
+        });
+        const edits = parseSpec({ text: "@@ a.swift\n<<< delete symbol=b\n>>>\n", cwd: dir });
+        await run({ cwd: dir, verbose: false, edits });
+        expect(read(dir, "a.swift")).toBe("var a: Int = 1\nlet c = [\n    1,\n]\ntypealias T = Int\nfunc f() {}\n");
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "a.ts", to: "b.ts", symbol: "arrow" },
+                { from: "a.ts", to: "b.ts", symbol: "re" },
+            ],
+        });
+        expect(read(dir, "a.ts")).toBe("export const n = 1\nexport const m = 2\n");
+        expect(read(dir, "b.ts")).toContain("export const arrow = () =>\n    n + m\n");
+        expect(read(dir, "b.ts")).toContain("export const re = /x/");
+    });
+
+    test("E2 and E3: a value goes on after its } (+ on the next line, as const, .bind, .a)", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e2-"));
+        put(dir, {
+            "a.ts": [
+                "export const sum = {",
+                "    a: 1,",
+                "}",
+                '    + "x";',
+                "export const w = { a: 1 } as const;",
+                "export const z = function () {",
+                "    return 1;",
+                "}.bind(null);",
+                "export const v = { a: 1 }.a;",
+                "export const keep = 1;",
+                "",
+            ].join("\n"),
+        });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: ["sum", "w", "z", "v"].map((symbol) => ({ from: "a.ts", to: "b.ts", symbol })),
+        });
+        expect(read(dir, "a.ts")).toBe("export const keep = 1;\n");
+        expect(read(dir, "b.ts")).toContain('}\n    + "x";');
+        expect(read(dir, "b.ts")).toContain("}.bind(null);");
+    });
+
+    test("E5: a default binding only the moved or replaced code used leaves a mixed import", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e5-"));
+        put(dir, {
+            "deps.ts": "export default function def(): number {\n    return 1;\n}\n\nexport const named = 2;\n",
+            "src.ts":
+                'import def, { named } from "./deps";\n\nexport function useDef(): number {\n    return def();\n}\n\nexport const n = named;\n',
+            "seat.ts": "export function build(): number {\n    return 3;\n}\n",
+            "dst.ts":
+                'import deflt, { named } from "./deps";\n\nexport function build(): number {\n    return deflt() + named;\n}\n\nexport const m = named;\n',
+        });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "moved.ts", symbol: "useDef", imports: "fix" },
+                {
+                    from: "seat.ts",
+                    to: "dst.ts",
+                    symbol: "build",
+                    mode: "copy",
+                    imports: "fix",
+                    at: { replace: { symbol: "build" } },
+                },
+            ],
+        });
+        expect(read(dir, "src.ts")).toStartWith('import { named } from "./deps";');
+        expect(read(dir, "dst.ts")).toStartWith('import { named } from "./deps";');
+    });
+
+    test("E6: PHP constants: a moved const is followed, and a use const only the moved code used goes", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e6-"));
+        put(dir, {
+            "composer.json": '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }\n',
+            "app/Fn/consts.php": "<?php\n\nnamespace App\\Fn;\n\nconst LIMIT = 10;\n\nconst OTHER = 1;\n",
+            "app/Http/User.php":
+                "<?php\n\nnamespace App\\Http;\n\nuse const App\\Fn\\LIMIT;\n\nfunction cap(): int\n{\n    return LIMIT;\n}\n",
+            "app/Fn/Sib.php": "<?php\n\nnamespace App\\Fn;\n\nfunction sib(): int\n{\n    return LIMIT;\n}\n",
+            "app/Http/Ctl.php":
+                "<?php\n\nnamespace App\\Http;\n\nuse const App\\Fn\\OTHER;\n\nfunction other(): int\n{\n    return OTHER;\n}\n\nfunction keep(): int\n{\n    return 1;\n}\n",
+        });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "app/Fn/consts.php", to: "app/Lib/consts.php", symbol: "LIMIT", imports: "fix" },
+                { from: "app/Http/Ctl.php", to: "app/Http/Other.php", symbol: "other", imports: "fix" },
+            ],
+            // The planner is under test; `php -l` on six files alone runs past the test timeout.
+            syntaxCheck: false,
+        });
+        expect(read(dir, "app/Http/User.php")).toContain("use const App\\Lib\\LIMIT;");
+        expect(read(dir, "app/Fn/Sib.php")).toContain("use const App\\Lib\\LIMIT;");
+        expect(read(dir, "app/Http/Ctl.php")).not.toContain("use const");
+        expect(read(dir, "app/Http/Other.php")).toContain("use const App\\Fn\\OTHER;");
+    });
+
+    test("E7: imports=fix keeps a CRLF file CRLF, with no stray blank line", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e7-"));
+        const crlf = (text: string): string => text.replace(/\n/g, "\r\n");
+        put(dir, {
+            "lib.ts": "export const x = 1;\n",
+            "a.ts": crlf(
+                'import { join } from "node:path";\nimport { x } from "./lib";\n\nexport function moved(): string {\n    return join("a", String(x));\n}\n\nexport const keep = 1;\n'
+            ),
+            "imp.ts": crlf('import { moved, keep } from "./a";\n\nexport const both = [moved, keep];\n'),
+        });
+        await run({ cwd: dir, verbose: false, moves: [{ from: "a.ts", to: "b.ts", symbol: "moved", imports: "fix" }] });
+        const a = read(dir, "a.ts");
+        const imp = read(dir, "imp.ts");
+        expect(a).toBe("export const keep = 1;\r\n");
+        expect(imp.replace(/\r\n/g, "")).not.toContain("\n");
+        expect(imp).toContain('import { moved } from "./b";\r\n');
+    });
+
+    test("E9: a Swift copy that brings an import of a package module the target's module does not depend on warns", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e9-"));
+        put(dir, {
+            "Package.swift": [
+                "// swift-tools-version: 5.9",
+                "import PackageDescription",
+                "",
+                "let package = Package(",
+                '    name: "Demo",',
+                "    targets: [",
+                '        .target(name: "App", path: "App"),',
+                '        .target(name: "Core", dependencies: [], path: "Core"),',
+                '        .target(name: "Tools", dependencies: ["App"], path: "Tools"),',
+                "    ]",
+                ")",
+                "",
+            ].join("\n"),
+            "App/Thing.swift": "public struct Thing {}\n",
+            "Tools/T.swift": "import App\n\nfunc helper() -> Int {\n    1\n}\n",
+            "Core/Other.swift": "func other() {}\n",
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "Tools/T.swift", to: "Core/Other.swift", symbol: "helper", mode: "copy", imports: "fix" }],
+        });
+        expect(read(dir, "Core/Other.swift")).toStartWith("import App\n");
+        expect((report.warnings ?? []).join("\n")).toContain(
+            "target Core does not list App in its dependencies, so its new `import App` will not resolve"
+        );
+    });
+
+    test("E10: a move that leaves no empty line under the imports reports no skipped op", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e10a-"));
+        put(dir, {
+            "lib.ts": "export const x = 1;\n",
+            "a.ts": 'import { x } from "./lib";\nexport function moved(): number {\n    return x;\n}\n\nexport const keep = 1;\n',
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "a.ts", to: "b.ts", symbol: "moved", imports: "fix" }],
+        });
+        const statuses = report.files.flatMap((f) => f.ops.map((op) => op.status));
+        expect(statuses).not.toContain("SKIP");
+        expect(read(dir, "a.ts")).toBe("export const keep = 1;\n");
+    });
+
+    test("E10: two moves that cut the same lines are refused as already cut", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e10b-"));
+        put(dir, { "a.ts": "export const one = 1;\nexport const two = 2;\n\nexport const three = 3;\n" });
+        const failure = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "a.ts", to: "b.ts", lines: [1, 2] },
+                { from: "a.ts", to: "c.ts", symbol: "two" },
+            ],
+        }).catch((error: unknown) => error);
+        expect(String(failure)).toContain("a.ts line 2 is already cut by an earlier move of this batch");
+        expect(read(dir, "a.ts")).toBe("export const one = 1;\nexport const two = 2;\n\nexport const three = 3;\n");
+    });
+
+    test("E10: a rollback removes the folder the failed batch made for a new file", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e10c-"));
+        put(dir, { "a.ts": "export const one = 1;\n", "ro.ts": "export const ro = 1;\n" });
+        chmodSync(join(dir, "ro.ts"), 0o444);
+        const failure = await run({
+            cwd: dir,
+            verbose: false,
+            backupDir: mkdtempSync(join(tmpdir(), "fr-e10c-bk-")),
+            edits: [
+                { file: "deep/new/x.ts", createWith: "export const x = 1;\n" },
+                { file: "ro.ts", ops: [{ find: "= 1", replace: "= 2" }] },
+            ],
+        }).catch((error: unknown) => error);
+        chmodSync(join(dir, "ro.ts"), 0o644);
+        expect(String(failure)).toContain("write failed");
+        expect(existsSync(join(dir, "deep"))).toBe(false);
+    });
+
+    test("E4: a declaration that starts mid-line is refused as such, not as missing", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e4-"));
+        put(dir, { "a.ts": "export const a = 1; export const b = 2;\n" });
+        const failure = String(
+            await run({ cwd: dir, verbose: false, moves: [{ from: "a.ts", to: "b.ts", symbol: "b" }] }).catch(
+                (err: unknown) => err
+            )
+        );
+        expect(failure).toContain("b in a.ts starts in the middle of line 1, after `export const a = 1;`");
     });
 });
 

@@ -696,6 +696,32 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         }
     };
 
+    /** A module whose files gain `import <dependency>` must list it in Package.swift, or the import does not resolve. */
+    const warnDependency = (module: SwiftModule, dependency: string): void => {
+        const key = `${module.packageFile}\u0000${module.name}\u0000${dependency}`;
+        if (module.dependencies.includes(dependency) || dependencyWarned.has(key)) {
+            return;
+        }
+
+        dependencyWarned.add(key);
+        const packageText = fs.readFileSync(module.packageFile, "utf8");
+        const declared = packageText.match(new RegExp(`name:\\s*"${module.name}"\\s*,\\s*dependencies:\\s*\\[`))?.[0];
+        warnWithFix(params, {
+            abs: module.packageFile,
+            needles: declared === undefined ? [] : [declared],
+            message: `imports=fix: target ${module.name} does not list ${dependency} in its dependencies, so its new \`import ${dependency}\` will not resolve`,
+            fix:
+                declared === undefined
+                    ? {
+                          why: `add ${dependency} to the dependencies of target ${module.name} in ${display(module.packageFile)} (as a .product if it lives in another package).`,
+                      }
+                    : {
+                          why: "add it to the target's dependencies:",
+                          spec: literalOpSpec(display(module.packageFile), declared, `${declared}"${dependency}", `),
+                      },
+        });
+    };
+
     const blockEdits = new Map<PlannedMove, Map<number, string>>();
     // One remaining declaration can be widened for moves to several targets; its op goes in once.
     const widened = new Set<string>();
@@ -764,6 +790,14 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
 
                 // As written: `@testable`, `@preconcurrency` and `import struct …` keep their meaning.
                 target.newImports.set(imported.key, { ...imported, line: imported.line.trim() });
+                // A module of the same package that the target's module does not depend on cannot be imported there.
+                if (
+                    targetModule !== null &&
+                    imported.module !== targetModule.name &&
+                    readPackage(targetModule.packageFile).some((module) => module.name === imported.module)
+                ) {
+                    warnDependency(targetModule, imported.module);
+                }
             }
 
             for (const block of conditional) {
@@ -1062,37 +1096,8 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                 }
             }
 
-            for (const [key, module] of userModules) {
-                if (
-                    module.dependencies.includes(targetModule.name) ||
-                    dependencyWarned.has(`${key}\u0000${targetModule.name}`)
-                ) {
-                    continue;
-                }
-
-                dependencyWarned.add(`${key}\u0000${targetModule.name}`);
-                const packageText = fs.readFileSync(module.packageFile, "utf8");
-                const declared = packageText.match(
-                    new RegExp(`name:\\s*"${module.name}"\\s*,\\s*dependencies:\\s*\\[`)
-                )?.[0];
-                warnWithFix(params, {
-                    abs: module.packageFile,
-                    needles: declared === undefined ? [] : [declared],
-                    message: `imports=fix: target ${module.name} does not list ${targetModule.name} in its dependencies, so its new \`import ${targetModule.name}\` will not resolve`,
-                    fix:
-                        declared === undefined
-                            ? {
-                                  why: `add ${targetModule.name} to the dependencies of target ${module.name} in ${display(module.packageFile)} (as a .product if it lives in another package).`,
-                              }
-                            : {
-                                  why: "add it to the target's dependencies:",
-                                  spec: literalOpSpec(
-                                      display(module.packageFile),
-                                      declared,
-                                      `${declared}"${targetModule.name}", `
-                                  ),
-                              },
-                });
+            for (const module of userModules.values()) {
+                warnDependency(module, targetModule.name);
             }
         }
     }

@@ -157,6 +157,10 @@ function regexLiteralEnd(line: string, at: number): number {
  * failure that makes an automated move untrustworthy.
  */
 export function blockEnd(lines: string[], from: number): { line: number; column: number } | null {
+    // A value (`const x = …`, `type T = …`, Swift `let`) can end at a line end, and its `}` can be followed by
+    // `.bind(null)`, `as const` or `+ "x"` on the next line; a block declaration ends at its closing `}`.
+    const value = VALUE_DECLARATION.test(lines[from] ?? "");
+    let lastCode: { line: number; column: number } | null = null;
     let depth = 0;
     let opened = false;
     let inBlockComment = false;
@@ -167,9 +171,16 @@ export function blockEnd(lines: string[], from: number): { line: number; column:
     for (let index = from; index < lines.length; index++) {
         const line = lines[index];
         let quote: string | null = null;
+        let lineCode = -1;
+        // Where a string, template or regex literal last closed: a line that ends there is not carried on by a `/`.
+        let literalEnd = -1;
         for (let i = 0; i < line.length; i++) {
             const char = line[i];
             const next = line[i + 1];
+            if (!inBlockComment && char.trim() !== "" && !(char === "/" && (next === "/" || next === "*"))) {
+                lineCode = i + 1;
+            }
+
             if (inBlockComment) {
                 if (char === "*" && next === "/") {
                     inBlockComment = false;
@@ -183,6 +194,7 @@ export function blockEnd(lines: string[], from: number): { line: number; column:
                     i++;
                 } else if (char === quote) {
                     quote = null;
+                    literalEnd = i + 1;
                 }
                 continue;
             }
@@ -192,6 +204,7 @@ export function blockEnd(lines: string[], from: number): { line: number; column:
                     i++;
                 } else if (char === "`") {
                     inTemplate = false;
+                    literalEnd = i + 1;
                 }
                 continue;
             }
@@ -237,6 +250,8 @@ export function blockEnd(lines: string[], from: number): { line: number; column:
                 const close = regexLiteralEnd(line, i);
                 if (close !== -1) {
                     i = close;
+                    lineCode = close + 1;
+                    literalEnd = close + 1;
                 }
 
                 continue;
@@ -269,15 +284,43 @@ export function blockEnd(lines: string[], from: number): { line: number; column:
 
             if (char === "}") {
                 depth--;
-                if (opened && depth <= 0) {
+                if (opened && depth <= 0 && !value) {
                     return { line: index, column: i + 1 };
                 }
+            }
+        }
+
+        if (lineCode === -1) {
+            continue;
+        }
+
+        lastCode = { line: index, column: lineCode };
+        // No `;`: Swift, or TypeScript without semicolons. The statement ends with its line unless the line or the
+        // next code line carries it on (`=`, `=>`, `.chain()`, `| "b"`, an Allman `{`).
+        const settled =
+            depth <= 0 && !inBlockComment && !inTemplate && !inMultilineString && quote === null && (value || !opened);
+        if (settled && (literalEnd === lineCode || !CONTINUES_AFTER.test(line.slice(0, lineCode).trimEnd()))) {
+            const following = lines.slice(index + 1).find((candidate) => !SKIPPED_LINE.test(candidate));
+            if (following === undefined || !CONTINUES_BEFORE.test(following.trimStart())) {
+                return lastCode;
             }
         }
     }
 
     return null;
 }
+
+/** A declaration whose value is an expression, so it may end without `;` and may go on after a `}`. */
+const VALUE_DECLARATION =
+    /^\s*(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:export|default|declare|public|private|protected|internal|fileprivate|open|final|static|readonly|nonisolated|lazy|weak|unowned|override|package)\s+)*(?:let|var|type|typealias|const(?!\s+enum\b))\b/;
+/** A line end that carries the statement on to the next line. `?` and `>` are left out: Swift's `String?`, `Map<K, V>`. */
+const CONTINUES_AFTER =
+    /(?:[=,+\-*/%&|:.([{<^~]|=>|->|\b(?:as|extends|satisfies|implements|in|of|new|typeof|keyof|await|return|throws|where))$/;
+/** A next line that goes on with the statement above it. */
+const CONTINUES_BEFORE =
+    /^(?:\.(?!\.\.)|\?\.|\?\?|\?|:(?!:)|=>|->|[+\-*/%&|^=<>{]|(?:as|satisfies|instanceof|extends|implements|where|throws|rethrows)\b)/;
+/** Lines the look-ahead skips: blank, comments, doc comment bodies, PHP attributes, Swift `#if`. */
+const SKIPPED_LINE = /^\s*(?:$|\/\/|\/\*|\*|#)/;
 
 /** The line where the block that starts at `from` closes, or -1. */
 export function blockEndLine(lines: string[], from: number): number {
@@ -418,6 +461,16 @@ export function declarationSpan(
     const pattern = DECLARATION(symbol);
     const matches = lines.map((line, index) => (pattern.test(line) ? index : -1)).filter((index) => index !== -1);
     if (matches.length === 0) {
+        // `export const a = 1; export const b = 2;`: b exists, but not at a line start, so a whole-line block cannot hold it alone.
+        const inside = new RegExp(pattern.source.replace(/^\^\\s\*/, "[;}][ \\t]*"), "u");
+        const at = lines.findIndex((line) => inside.test(line));
+        if (at !== -1) {
+            const before = lines[at].slice(0, lines[at].search(inside) + 1).trim();
+            throw new Error(
+                `${symbol} in ${file} starts in the middle of line ${at + 1}, after \`${before}\`; put it on its own line first, or name the block with lines=<first>-<last>`
+            );
+        }
+
         throw new Error(`no declaration of ${symbol} in ${file}`);
     }
 
@@ -732,6 +785,16 @@ function expandOne({
     if (!copy) {
         const taken = cutLines.get(fromAbs) ?? new Set<number>();
         cutLines.set(fromAbs, taken);
+        const sourceLines = source.split("\n");
+        const shared = Array.from({ length: block.end - block.start + 1 }, (_, i) => block.start + i).find(
+            (line) => taken.has(line) && sourceLines[line].trim() !== ""
+        );
+        if (shared !== undefined) {
+            throw new Error(
+                `move: ${move.from} line ${shared + 1} is already cut by an earlier move of this batch; a line can leave its file once, so drop one of the two moves or narrow its lines=`
+            );
+        }
+
         cut = cutFor(source, block, taken);
         // Cut by CONTENT, not by line number. The block text was just read from the file, so it is
         // exact; if the file moved under us between locating and applying, this MISSes and the

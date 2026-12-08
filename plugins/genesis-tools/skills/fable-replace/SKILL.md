@@ -553,8 +553,8 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
   - A PHP name the block uses bare, from the source's own namespace, gets a `use` line when its class is found (in
     the source, or by the target's PSR-4 map). Found nowhere, it is a warning: in the target it means another class.
   - A relative import of the source (`./types` beside a scratch file) is re-pointed at the source's
-    folder, so the target may import from outside the project. The run warns about every such import:
-    copy that file too, or point the import at the project's own module.
+    folder. When that path lands outside the project, the run warns: copy that file too, or point the
+    import at the project's own module.
 - `at=replace` with `imports=fix` also drops the target imports (TS/JS) and `use` entries (PHP) that only the
   old declaration used. Without `imports=fix` they stay, unused. Swift module imports always stay.
 - The `genesis_replace` MCP tool takes the same markers through its `spec` door; there is no separate key.
@@ -563,7 +563,8 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
 - A copy reads its source as it is before the batch: an edit of the source earlier in the same spec
   does not reach the copy, and a `sha256=` pins the pre-batch text. Copy in one run, edit in the next.
 - The hash covers the bytes as they are: a CRLF file hashes with its `\r` kept. The paste takes the
-  target's line endings, so a CRLF block lands as LF in an LF file.
+  target's line endings, so a CRLF block lands as LF in an LF file. The import edits of `imports=fix`
+  keep a CRLF file CRLF.
 - The run warns when the target already declares the copied symbol (add `at=replace`), or when one
   batch pastes the same block twice into one target.
 - A copy never crosses git refs: read that ref's file into a scratch folder first.
@@ -572,8 +573,12 @@ It refuses rather than guesses: an unknown symbol, a symbol declared more than o
 line range outside the file, a marker that never appears, or `from` equal to `to` all fail
 pre-flight with the reason. A declaration named by symbol that shares its last line with other code
 (`export const a = 1; export const b = 2;`) is refused too, for a move, a copy, a replace and
-`delete symbol=`: whole-line edits would take that code along. A block ends at its closing `}` or at
-its first `;` outside brackets, so a comment after it on the line is fine.
+`delete symbol=`: whole-line edits would take that code along. So is a declaration that starts in the
+middle of a line (`b` above), two moves that cut the same line, and a batch that names one file by
+two paths (a hard link or a symlink). A block ends at its closing `}` or at its first `;` outside
+brackets, so a comment after it on the line is fine. Without a `;` (Swift, TypeScript without
+semicolons) a declaration ends with its line, unless the line ends in an operator or the next line
+starts with one (`.then(…)`, `+ b`, `as const`): a value goes on after its `}` that way too.
 
 ### Splitting a file: `imports=fix`
 
@@ -592,8 +597,9 @@ module. With `imports=fix` (script: `imports: "fix"`) one spec does the whole sp
 - **The target** gains the imports its new code uses. A relative path is recomputed from the
   target's folder; a package or alias path is kept. A declaration that stays behind and is exported
   is imported back from the source.
-- **The source** drops each import binding that only the moved code used. A binding that was
-  already unused stays, so the diff holds only what the move caused. A moved export the remaining
+- **The source** drops each import binding that only the moved code used: a named one, a default or
+  namespace binding (`import D, { a }` keeps `{ a }`), and in PHP a `use function` or `use const`. A
+  binding that was already unused stays, so the diff holds only what the move caused. A moved export the remaining
   code still uses is imported from the target.
 - **Every importer** in the repository (`git ls-files`) follows its moved names. A statement whose
   every name moved keeps its line and changes only the module path. A mixed statement splits, and
@@ -614,8 +620,10 @@ the spec is no longer printed, so a clean run means every case was handled.
   them) or an `export default`; a declaration that must cross the cut but is not exported (fix:
   `visibility=widen`, or move it along); `imports=fix` on some moves out of a file but not all.
 - An import whose bindings all leave goes, unless its module runs code when it loads (a top-level
-  `register();`, `if (…) {…}`, `module.exports = …`, or a stylesheet): then it stays as `import "./register";`,
-  so the code still runs. A type import, a package and a module of declarations only are dropped.
+  `register();`, `if (…) {…}`, `module.exports = …`, a decorator, `export default make()`, a top-level
+  `await`, or a stylesheet): then it stays as `import "./register";`, so the code still runs. A type
+  import, a package and a module of declarations only are dropped. A declaration's initializer
+  (`export const x = make();`) does not count, so check such a module by hand.
 - Warned, with the op: a name reached through a namespace import (`U.moved`: a second namespace
   import plus a `regex` op), a string path in a call (`import("…")`, `jest.mock("…")`), two files
   that now import each other (moves into a third file).
@@ -630,7 +638,8 @@ import under `#if` is not copied: it is a warning whose op copies the whole `#if
 modules (read from `Package.swift`, custom `path:` included) every user of a moved declaration
 gains `import <Module>`, the moved API needs `public`, a struct built from outside gets a proposed
 `public init`, and every module that gains the import without depending on the target module is a
-warning with the `Package.swift` op. Moved code that names a declaration of a module the target
+warning with the `Package.swift` op. The same warning comes when the target gains a source import of
+another module of the package that the target's module does not depend on. Moved code that names a declaration of a module the target
 cannot see is a WARNING, not a refusal, with the moves that would fix it: an implicit `self`
 member reads the same as a top-level name, so only the compiler can tell. Run the build in
 `--verify`. Source imports stay: Swift does not fail on an unused import.
@@ -639,7 +648,8 @@ member reads the same as a top-level name, so only the compiler can tell. Run th
 ones it no longer needs. A class that changes namespace (PSR-4 from `composer.json`) is followed
 everywhere: `use` lines re-pointed, group `use A\{B, C}` split, same-namespace users given a `use`
 line, `\Old\Ns\Class` in code rewritten, and a class name in a string (a config) warned with its
-op. A new file starts with `<?php`, the source's `declare(strict_types=1)` and its PSR-4
+op. A moved `function` or top-level `const` is followed the same way through `use function` and
+`use const`. A new file starts with `<?php`, the source's `declare(strict_types=1)` and its PSR-4
 namespace; a class in a file of another name is warned (PSR-4 would not load it).
 
 **How it reads the code.** TypeScript and JavaScript go through the TypeScript compiler's parser
