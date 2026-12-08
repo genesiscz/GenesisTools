@@ -40,6 +40,8 @@ export interface BoardBand {
 
 export interface BoardModel {
     columns: BoardColumn[];
+    /** Items the board leaves out because they hold other work (CONTAINER_TYPES), when the options say so. */
+    hidden: number;
     /** Null when the board has no swimlanes. */
     bands: BoardBand[] | null;
     /** How many items the board shows. */
@@ -51,7 +53,12 @@ export interface BoardOptions {
     lanes: "none" | "parent";
     /** The item the board is opened under: it is not a card, and it is left out of every path. */
     root?: string;
+    /** Leave out the items that hold other work; they still name the paths and the swimlanes. */
+    hideContainers?: boolean;
 }
+
+/** The types that hold other work. In a state lane they stand beside their own tasks, so the board hides them unless asked (W1-22). */
+export const CONTAINER_TYPES: readonly string[] = ["epic", "feature", "handoff"];
 
 interface GroupSpec {
     valueOf: (node: OutlineNode) => string;
@@ -147,6 +154,7 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
 
     const cards: BoardCard[] = [];
     const seen = new Set<string>();
+    let hidden = 0;
 
     for (const node of outline.nodes) {
         if (!node.match || node.ref === options.root || seen.has(node.ref)) {
@@ -154,6 +162,12 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
         }
 
         seen.add(node.ref);
+
+        if (options.hideContainers === true && CONTAINER_TYPES.includes(node.type)) {
+            hidden++;
+            continue;
+        }
+
         const chain = ancestorsOf(node, byRef, options.root);
         const top = chain.at(-1);
         const band = top !== undefined ? top.ref : node.children > 0 ? node.ref : NO_VALUE;
@@ -168,7 +182,32 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
             .sort((a, b) => compareRank(a.node, b.node)),
     }));
 
-    return { columns, bands: options.lanes === "parent" ? bandsOf(cards, byRef, position) : null, count: cards.length };
+    return {
+        columns,
+        bands: options.lanes === "parent" ? bandsOf(cards, byRef, position) : null,
+        count: cards.length,
+        hidden,
+    };
+}
+
+/** The estimate of a column: the cards' own estimates in hours (a parent's rollup would count its children twice). */
+export function estimateOf(cards: readonly BoardCard[]): number {
+    return cards.reduce((sum, card) => sum + (card.node.estimate ?? 0), 0);
+}
+
+/** The words after a column's title: its count, the limit it has, the hours it holds, the closed items it hides. */
+export function columnCount(column: { cards: number; hours: number; limit?: number; hiddenClosed?: number }): string {
+    const parts = [column.limit === undefined ? String(column.cards) : `${column.cards}/${column.limit}`];
+
+    if (column.hours > 0) {
+        parts.push(`${Number.isInteger(column.hours) ? column.hours : Number(column.hours.toFixed(1))} h`);
+    }
+
+    if (column.hiddenClosed !== undefined && column.hiddenClosed > 0) {
+        parts.push(`${column.hiddenClosed} hidden`);
+    }
+
+    return parts.join(" · ");
 }
 
 /** The swimlanes in the order of their parents in the tree; the band of the items under nothing is last. */
