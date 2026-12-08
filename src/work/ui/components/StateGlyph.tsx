@@ -7,7 +7,12 @@ export function StateGlyph({ state, className }: { state: string; className?: st
     const Icon = face.icon;
 
     return (
-        <span className={cn("work-glyph", toneClass(face.tone), className)} title={face.label}>
+        <span
+            className={cn("work-glyph", toneClass(face.tone), className)}
+            title={face.label}
+            role="img"
+            aria-label={face.label}
+        >
             <Icon className="size-3.5" />
         </span>
     );
