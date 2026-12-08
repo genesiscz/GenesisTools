@@ -1,9 +1,29 @@
 import { withTimeout } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
-import { type PowerState, readPowerState } from "@genesiscz/utils/macos/power";
+import {
+    type PowerSignalName,
+    type PowerSignalReads,
+    type PowerSnapshot,
+    readPowerSignals,
+} from "@genesiscz/utils/macos/power";
 import { dispatchNotification } from "@genesiscz/utils/notifications";
+import {
+    createPowerStore,
+    decide,
+    decisionEnv,
+    emptySnapshot,
+    type GateCaller,
+    type GateOverrides,
+    type GateVerdict,
+    type HeldVerdict,
+    neededSignals,
+    type PowerInputs,
+    type PowerStore,
+    readOverrides,
+    reportHold,
+} from "@genesiscz/utils/power";
 import { wakefulSleep } from "@genesiscz/utils/wakeful";
-import { loadConfig } from "./config";
+import { daemonGateId, loadConfig } from "./config";
 import { computeNextRunAt, parseInterval } from "./interval";
 import { listRunsForTask } from "./log-reader";
 import { latestSlotAtOrBefore, missedRunOf, PRIORITY_RANK, planAfterRun, planDueRun, priorityOf } from "./missed-run";
@@ -20,9 +40,10 @@ export const EXIT_WEDGED = 86;
 export const EXIT_OWNERSHIP_LOST = 87;
 /** How long after the first SIGTERM/SIGINT the daemon force-exits if the loop never unwound. */
 export const HARD_EXIT_GRACE_MS = 20_000;
-/** A run held back by its battery minimum is tried again after this long. */
+/** A run held back by the power rules is tried again after this long. */
 export const POWER_RECHECK_MS = 15 * 60_000;
-const POWER_CHECK_TIMEOUT_MS = 10_000;
+/** Bound on one tick's power read (every signal the due tasks' rules need, read once). */
+export const POWER_CHECK_TIMEOUT_MS = 10_000;
 /** Watchdog sampling interval. */
 export const WATCHDOG_INTERVAL_MS = 60_000;
 /** Loop silence beyond this = wedged (the loop must tick at least every 60s by design). */
@@ -66,8 +87,12 @@ export type SchedulerResilienceOptions = {
     loadConfig?: LoadConfigFn;
     /** Test seam for the full-wake check an `on-wake` catch-up waits for. */
     fullWake?: () => Promise<boolean>;
-    /** Power-read seam: tests pass a fixed state instead of running `pmset`. */
-    powerState?: () => Promise<PowerState | null>;
+    /** Power-rules seam: tests pass fixed rules and pauses instead of reading the GenesisTools config. */
+    powerInputs?: () => PowerInputs;
+    /** Power-read seam: tests pass a fixed reading instead of running `ioreg` and `pmset`. */
+    readPowerSignals?: (names: PowerSignalName[]) => Promise<PowerSnapshot>;
+    /** Override seam (GT_POWER, CI, GT_POWER_DECIDED): tests pin it, so a run on CI still sees holds. */
+    powerOverrides?: () => GateOverrides;
 };
 
 /** Scheduler's scoped logger — exported for tests that spy on log calls. */
@@ -125,7 +150,15 @@ export async function runSchedulerLoop(
     const runTaskImpl = resilience.runTask ?? runTask;
     const loadConfigImpl = resilience.loadConfig ?? loadConfig;
     const fullWakeImpl = resilience.fullWake ?? isFullWake;
-    const powerStateImpl = resilience.powerState ?? readPowerState;
+    let powerStore: PowerStore | null = null;
+    const powerInputsImpl =
+        resilience.powerInputs ??
+        (() => {
+            powerStore ??= createPowerStore();
+            return powerStore.read();
+        });
+    const readPowerSignalsImpl = resilience.readPowerSignals ?? readPowerSignals;
+    const powerOverridesImpl = resilience.powerOverrides ?? readOverrides;
 
     // Jul 6 incident: the old `process.once` handler only flipped `running`,
     // so a loop wedged inside an await made the daemon unkillable by SIGTERM
@@ -239,17 +272,18 @@ export async function runSchedulerLoop(
                       )
                     : true;
 
-                // Read only while a task with a battery minimum is due, since the read costs a process spawn.
-                const power = waitsForPower(config.tasks, taskStates, now)
-                    ? await withTimeout(
-                          powerStateImpl(),
-                          POWER_CHECK_TIMEOUT_MS,
-                          new Error("the power check timed out")
-                      ).catch((err) => {
-                          log.warn({ err }, "[daemon] power read failed; tasks with a battery minimum run");
-                          return null;
-                      })
-                    : null;
+                // The rules are read while a task is due; the power only when a due task's rule needs it.
+                const due = dueTasks({ tasks: config.tasks, taskStates, activeRuns, now });
+                const power =
+                    due.length === 0
+                        ? null
+                        : await readTickPower({
+                              tasks: due,
+                              now,
+                              inputs: powerInputsImpl,
+                              overrides: powerOverridesImpl,
+                              readSignals: readPowerSignalsImpl,
+                          });
 
                 dispatchDueTasks({
                     tasks: config.tasks,
@@ -311,21 +345,117 @@ export async function runSchedulerLoop(
     }
 }
 
-/** An enabled task with a battery minimum is due now, so this tick has to read the power state. */
-function waitsForPower(tasks: DaemonTask[], taskStates: Map<string, TaskState>, now: Date): boolean {
-    return tasks.some((task) => {
-        const state = taskStates.get(task.name);
-        return (
-            task.enabled && task.power?.minBatteryPercent !== undefined && state !== undefined && now >= state.nextRunAt
-        );
-    });
+/** The enabled tasks due now that are not running, in start order (priority, stable within a priority). */
+export function dueTasks(input: {
+    tasks: DaemonTask[];
+    taskStates: Map<string, TaskState>;
+    activeRuns: Set<string>;
+    now: Date;
+}): DaemonTask[] {
+    return input.tasks
+        .filter((task) => {
+            const state = input.taskStates.get(task.name);
+            return (
+                task.enabled && !input.activeRuns.has(task.name) && state !== undefined && input.now >= state.nextRunAt
+            );
+        })
+        .sort((a, b) => PRIORITY_RANK[priorityOf(a)] - PRIORITY_RANK[priorityOf(b)]);
 }
 
-/** The task's battery minimum holds the run back: the Mac has a battery and its charge is under the minimum. */
-export function batteryHoldsBack(task: DaemonTask, power: PowerState | null): boolean {
-    const min = task.power?.minBatteryPercent;
-    const percent = power?.batteryPercent ?? null;
-    return min !== undefined && percent !== null && percent < min;
+/** One tick's power rules, overrides and reading, shared by every due task's decision. */
+export interface TickPower {
+    inputs: PowerInputs;
+    overrides: GateOverrides;
+    /** Only the signals a due task's rule needs; empty when no rule needs one. */
+    snapshot: PowerSnapshot;
+}
+
+let warnedPowerProblems = false;
+
+/**
+ * Reads the rules once, then every power signal the due tasks' rules need in one read with a deadline. A task
+ * without a rule (or with an open, paused or forced gate) needs no signal, so a tick where no due task has a rule
+ * spawns nothing. A failed or late read gives a reading whose signals failed: those rules let the run start.
+ */
+export async function readTickPower(input: {
+    tasks: readonly DaemonTask[];
+    now: Date;
+    inputs: () => PowerInputs;
+    overrides: () => GateOverrides;
+    readSignals: (names: PowerSignalName[]) => Promise<PowerSnapshot>;
+    timeoutMs?: number;
+}): Promise<TickPower> {
+    const inputs = input.inputs();
+    const overrides = input.overrides();
+    const at = input.now.getTime();
+    if (!warnedPowerProblems && inputs.problems.length > 0) {
+        warnedPowerProblems = true;
+        log.warn({ problems: inputs.problems }, "[daemon] power rules: some entries are ignored");
+    }
+
+    const names = new Set<PowerSignalName>();
+    for (const task of input.tasks) {
+        const plan = { gate: daemonGateId(task.name), legacy: task.power, inputs, overrides, now: at };
+        for (const name of neededSignals(plan)) {
+            names.add(name);
+        }
+    }
+
+    if (names.size === 0) {
+        return { inputs, overrides, snapshot: emptySnapshot(at) };
+    }
+
+    const timeoutMs = input.timeoutMs ?? POWER_CHECK_TIMEOUT_MS;
+    const snapshot = await withTimeout(
+        input.readSignals([...names]),
+        timeoutMs,
+        new Error(`the power read timed out after ${timeoutMs} ms`)
+    ).catch((err: unknown) => {
+        log.warn({ err, signals: [...names] }, "[daemon] power read failed; the rules that need it let runs start");
+        return failedSnapshot({ names, at, reason: err instanceof Error ? err.message : String(err) });
+    });
+    return { inputs, overrides, snapshot };
+}
+
+function failedSnapshot(input: { names: Iterable<PowerSignalName>; at: number; reason: string }): PowerSnapshot {
+    const signals: PowerSignalReads = {};
+    for (const name of input.names) {
+        signals[name] = { ok: false, reason: input.reason };
+    }
+
+    return { at: input.at, signals };
+}
+
+/** Defers a held run by POWER_RECHECK_MS and says the hold (stderr, day log, `gate.held`). Retries are untouched. */
+function holdRun(input: {
+    task: DaemonTask;
+    state: TaskState;
+    verdict: HeldVerdict;
+    now: Date;
+    onHold: (verdict: HeldVerdict, caller: GateCaller) => void;
+}): void {
+    const { task, state, verdict, now } = input;
+    // A daily task keeps its slot, so the run after it is planned from the regular time.
+    if (parseInterval(task.every).isTimeOfDay) {
+        state.slotAt = state.slotAt ?? state.nextRunAt;
+    }
+
+    state.nextRunAt = new Date(now.getTime() + POWER_RECHECK_MS);
+    input.onHold(verdict, {
+        where: `daemon task ${task.name}`,
+        command: task.command,
+        retryAt: state.nextRunAt.getTime(),
+    });
+    log.info(
+        {
+            task: task.name,
+            gate: verdict.gate,
+            reasons: verdict.hold.reasons,
+            origin: verdict.hold.rule.origin.kind,
+            until: state.nextRunAt.toISOString(),
+        },
+        "[daemon] run deferred by the power rules"
+    );
 }
 
 /** An enabled `on-wake` task is due now, so this tick has to know whether the Mac is fully awake. */
@@ -348,8 +478,10 @@ export function dispatchDueTasks(options: {
     runTask?: RunTaskFn;
     /** The Mac is fully awake, not in a DarkWake. Only an `on-wake` catch-up waits for it. Default: true. */
     fullWake?: boolean;
-    /** This tick's power state; null when it was not read or the read failed (no task is held back). */
-    power?: PowerState | null;
+    /** This tick's power rules and reading; null: no rule is applied and every due task starts. */
+    power?: TickPower | null;
+    /** Hold seam: tests capture the hold instead of printing it and recording `gate.held`. */
+    onHold?: (verdict: HeldVerdict, caller: GateCaller) => void;
 }): void {
     const {
         tasks,
@@ -361,15 +493,11 @@ export function dispatchDueTasks(options: {
         runTask: runTaskImpl = runTask,
         fullWake = true,
         power = null,
+        onHold = reportHold,
     } = options;
 
     // Several tasks due in one tick start in priority order (stable within a priority).
-    const due = tasks
-        .filter((task) => {
-            const state = taskStates.get(task.name);
-            return task.enabled && !activeRuns.has(task.name) && state !== undefined && now >= state.nextRunAt;
-        })
-        .sort((a, b) => PRIORITY_RANK[priorityOf(a)] - PRIORITY_RANK[priorityOf(b)]);
+    const due = dueTasks({ tasks, taskStates, activeRuns, now });
 
     for (const task of due) {
         const state = taskStates.get(task.name);
@@ -401,30 +529,23 @@ export function dispatchDueTasks(options: {
             continue;
         }
 
-        if (batteryHoldsBack(task, power)) {
-            // A daily task keeps its slot, so the run after it is planned from the regular time.
-            if (parseInterval(task.every).isTimeOfDay) {
-                state.slotAt = state.slotAt ?? state.nextRunAt;
-            }
+        const verdict = power === null ? null : decideTask({ task, power, now });
 
-            state.nextRunAt = new Date(now.getTime() + POWER_RECHECK_MS);
-            log.info(
-                {
-                    task: task.name,
-                    batteryPercent: power?.batteryPercent,
-                    minBatteryPercent: task.power?.minBatteryPercent,
-                    source: power?.source,
-                    until: state.nextRunAt.toISOString(),
-                },
-                "[daemon] run deferred: the battery is under the task's minimum"
-            );
+        if (verdict !== null && !verdict.run) {
+            holdRun({ task, state, verdict, now, onHold });
             continue;
         }
 
         activeRuns.add(task.name);
         state.running = true;
         const scheduledAt = state.nextRunAt;
-        const context: RunContext = { reason: plan.reason, priority: plan.priority, scheduledFor: plan.scheduledFor };
+        const context: RunContext = {
+            reason: plan.reason,
+            priority: plan.priority,
+            scheduledFor: plan.scheduledFor,
+            // The child and its nested gates (GenesisClaude jobs, checks) take this decision instead of asking again.
+            ...(verdict !== null ? { env: decisionEnv(verdict, now.getTime()) } : {}),
+        };
         let ok = false;
 
         executeTask(task, logsBaseDir, notify, runTaskImpl, { state, at: now.getTime() }, context)
@@ -464,6 +585,26 @@ export function dispatchDueTasks(options: {
                 }
             });
     }
+}
+
+/** The task's gate `daemon.<name>`: its rule, else the legacy `task.power` minimum, else the tooling default. */
+function decideTask(input: { task: DaemonTask; power: TickPower; now: Date }): GateVerdict {
+    const verdict = decide({
+        gate: daemonGateId(input.task.name),
+        legacy: input.task.power,
+        inputs: input.power.inputs,
+        snapshot: input.power.snapshot,
+        overrides: input.power.overrides,
+        now: input.now.getTime(),
+    });
+    if (verdict.run && verdict.why.kind === "power-unknown") {
+        log.warn(
+            { task: input.task.name, reasons: verdict.why.reasons },
+            "[daemon] could not read the power state; the run starts"
+        );
+    }
+
+    return verdict;
 }
 
 /** Runs a task with its retries; true when an attempt succeeded. */

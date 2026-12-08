@@ -2,6 +2,14 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
+import {
+    checkGateKey,
+    createPowerStore,
+    type GateId,
+    type GateKey,
+    type GateRule,
+    type PowerStore,
+} from "@genesiscz/utils/power";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { parseInterval } from "./interval";
@@ -153,7 +161,10 @@ export interface TaskPatch {
     notify?: boolean | "failure";
     priority?: TaskPriority | null;
     missedRun?: MissedRunPolicy | null;
-    /** Defer scheduled runs while the battery is under this percent; null removes the minimum. */
+    /**
+     * Writes the rule of the task's gate `daemon.<name>` in the power rules: N holds scheduled runs while the battery
+     * is under N percent; null sets the rule to the `off` preset (runs on any power, whatever the tooling default).
+     */
     minBatteryPercent?: number | null;
     description?: string;
     /** The shell command the task runs; replaces the old one whole. */
@@ -266,11 +277,8 @@ function applyPatch(task: DaemonTask, patch: TaskPatch): void {
     }
 
     if (patch.minBatteryPercent !== undefined) {
-        if (patch.minBatteryPercent === null) {
-            delete task.power;
-        } else {
-            task.power = { ...task.power, minBatteryPercent: patch.minBatteryPercent };
-        }
+        // The rule now lives in the power rules (`updateTask` wrote it); a legacy minimum would only confuse a reader.
+        delete task.power;
     }
 
     if (patch.description !== undefined) {
@@ -287,10 +295,26 @@ function applyPatch(task: DaemonTask, patch: TaskPatch): void {
  * config every tick, so a change takes effect on its next tick without a restart. Throws on an unknown task or an
  * invalid field, and then writes nothing.
  */
-export async function updateTask(name: string, patch: TaskPatch): Promise<DaemonTask> {
+export async function updateTask(
+    name: string,
+    patch: TaskPatch,
+    options: { store?: PowerStore } = {}
+): Promise<DaemonTask> {
     const errors = validateTaskPatch(patch);
     if (errors.length > 0) {
         throw new Error(errors.join("; "));
+    }
+
+    if (patch.minBatteryPercent !== undefined) {
+        const key = daemonGateKey(name);
+        if (!(await getTask(name))) {
+            throw new Error(`Task "${name}" not found`);
+        }
+
+        const rule: GateRule =
+            patch.minBatteryPercent === null ? { preset: "off" } : batteryMinimumRule(patch.minBatteryPercent);
+        await (options.store ?? createPowerStore()).apply([{ op: "set-gate", key, rule }], "tools daemon config set");
+        logger.info({ task: name, gate: key, rule }, "[daemon] task power rule set");
     }
 
     let updated: DaemonTask | undefined;
@@ -311,4 +335,87 @@ export async function updateTask(name: string, patch: TaskPatch): Promise<Daemon
 
     logger.info({ task: name, patch }, "[daemon] task updated");
     return updated;
+}
+
+/** The power gate of a daemon task. */
+export function daemonGateId(taskName: string): GateId {
+    return `daemon.${taskName}`;
+}
+
+/** The task's gate as a key the rules may hold; throws for a gate that is never held (`daemon.power-sample`). */
+function daemonGateKey(taskName: string): GateKey {
+    const check = checkGateKey(daemonGateId(taskName));
+    if (!check.ok) {
+        throw new Error(`Task "${taskName}" takes no power rule: ${check.message}`);
+    }
+
+    return check.key;
+}
+
+/** The rule a battery minimum of N stands for: hold while the battery is under N percent (on AC power too). */
+export function batteryMinimumRule(percent: number): GateRule {
+    return { holdWhen: [{ batteryBelow: percent }] };
+}
+
+export interface DaemonPowerMigration {
+    /** Tasks whose battery minimum was offered to the rules (`seed-gates` keeps a rule the gate already has). */
+    seeded: string[];
+    /** Tasks whose legacy `power` field was removed from the daemon config. */
+    removed: string[];
+}
+
+/**
+ * Moves every task's legacy `power.minBatteryPercent` into the power rules as the rule of `daemon.<name>`, then
+ * removes `task.power`. Two writes in two files: one `seed-gates` op (it never overwrites a rule the user set),
+ * then one `atomicConfigUpdate` that removes only a field still equal to what was seeded. A crash between them
+ * repeats harmlessly on the next run, and a run with nothing to move writes nothing. The daemon start and
+ * `tools daemon config set` call it; a diagnostic (`status`, the `config list` listing) never does.
+ */
+export async function migrateDaemonPower(options: { store?: PowerStore } = {}): Promise<DaemonPowerMigration> {
+    const config = await loadConfig();
+    const legacy = config.tasks.filter((task) => task.power !== undefined);
+    if (legacy.length === 0) {
+        return { seeded: [], removed: [] };
+    }
+
+    const rules: Array<{ key: GateKey; rule: GateRule }> = [];
+    const seeded: string[] = [];
+    const moved = new Map<string, number | undefined>();
+    for (const task of legacy) {
+        const min = task.power?.minBatteryPercent;
+        moved.set(task.name, min);
+        if (min === undefined) {
+            continue;
+        }
+
+        const check = checkGateKey(daemonGateId(task.name));
+        if (!check.ok) {
+            // Such a gate is never held, so the minimum already had no effect; it is dropped with the field.
+            logger.warn({ task: task.name, min, reason: check.message }, "[daemon] battery minimum dropped");
+            continue;
+        }
+
+        rules.push({ key: check.key, rule: batteryMinimumRule(min) });
+        seeded.push(task.name);
+    }
+
+    if (rules.length > 0) {
+        await (options.store ?? createPowerStore()).apply([{ op: "seed-gates", rules }], "tools daemon (migration)");
+    }
+
+    const removed: string[] = [];
+    await getStorage().atomicConfigUpdate<DaemonConfig>((raw) => {
+        for (const task of Array.isArray(raw.tasks) ? raw.tasks : []) {
+            if (
+                task.power !== undefined &&
+                moved.has(task.name) &&
+                task.power.minBatteryPercent === moved.get(task.name)
+            ) {
+                delete task.power;
+                removed.push(task.name);
+            }
+        }
+    });
+    logger.info({ seeded, removed }, "[daemon] task battery minimums moved into the power rules");
+    return { seeded, removed };
 }

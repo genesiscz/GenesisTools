@@ -100,7 +100,7 @@ export async function ensureClonesDaemonTasks(opts: { overwrite: boolean }): Pro
             retention: { maxAgeDays: 14, minRuns: 14 },
             // Heavy disk work: background QoS, so it never competes with the user (the daemon runs at Standard).
             priority: "low",
-            power: { minBatteryPercent: 50 },
+            power: { holdWhen: [{ batteryBelow: 50 }] },
             description: "Clone-aware dry-run scan of watched dirs; notify reclaimable",
         }));
     const prune =
@@ -115,7 +115,7 @@ export async function ensureClonesDaemonTasks(opts: { overwrite: boolean }): Pro
             retries: 1,
             retention: { maxAgeDays: 14, minRuns: 14 },
             priority: "low",
-            power: { minBatteryPercent: 50 },
+            power: { holdWhen: [{ batteryBelow: 50 }] },
             description: "Drop file-meta cache rows that are stale or whose paths are gone; VACUUM when it pays",
         }));
     log.info({ scan, prune, overwrite: opts.overwrite }, "clones daemon tasks ensured");
@@ -145,7 +145,7 @@ export async function ensureColdCompressTask(): Promise<boolean> {
         overwrite: false,
         notify: "failure",
         priority: "low",
-        power: { minBatteryPercent: 50 },
+        power: { holdWhen: [{ batteryBelow: 50 }] },
         retries: 0,
         timeoutMs: 30 * 60_000,
         description: "Transparent compression of old agent text; skips battery; enable only after approval",

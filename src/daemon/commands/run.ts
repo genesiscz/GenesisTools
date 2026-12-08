@@ -1,7 +1,8 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
+import { decisionEnv } from "@genesiscz/utils/power";
 import type { Command } from "commander";
-import { getLogsBaseDir, getTask } from "../lib/config";
+import { daemonGateId, getLogsBaseDir, getTask } from "../lib/config";
 import { priorityOf } from "../lib/missed-run";
 import { runTask } from "../lib/runner";
 
@@ -25,7 +26,14 @@ export function registerRunCommand(program: Command): void {
                 out.log.info(`Running ${name}: ${task.command}`);
             }
 
-            const result = await runTask(task, 1, getLogsBaseDir(), { reason: "manual", priority: priorityOf(task) });
+            // A run by hand is forced: no power rule holds it, and its children's gates take that decision.
+            const now = Date.now();
+            const env = decisionEnv({ gate: daemonGateId(name), run: true, why: { kind: "forced" } }, now);
+            const result = await runTask(task, 1, getLogsBaseDir(), {
+                reason: "manual",
+                priority: priorityOf(task),
+                env,
+            });
             const ok = result.exitCode === 0;
 
             if (opts.json) {

@@ -1,7 +1,8 @@
-import { ensureStorage, getTask, removeTask, upsertTask } from "./config";
+import { checkGateKey, createPowerStore, type GateRule } from "@genesiscz/utils/power";
+import { daemonGateId, ensureStorage, getTask, removeTask, upsertTask } from "./config";
 import { parseInterval } from "./interval";
 import { isValidTaskName } from "./run-log-name";
-import type { DaemonTask, RunLogRetention, TaskPowerPolicy, TaskPriority } from "./types";
+import type { DaemonTask, RunLogRetention, TaskPriority } from "./types";
 
 export const DEFAULT_RETENTION: RunLogRetention = { maxAgeDays: 14, minRuns: 50 };
 
@@ -20,8 +21,11 @@ export interface RegisterTaskOptions {
     retention?: RunLogRetention;
     /** The task's default priority. A priority already stored (set by the user) wins on re-registration. */
     priority?: TaskPriority;
-    /** The task's default power conditions. A policy already stored (set by the user) wins on re-registration. */
-    power?: TaskPowerPolicy;
+    /**
+     * The task's default power rule, seeded into the power rules as the rule of `daemon.<name>` (for example
+     * `{ holdWhen: [{ batteryBelow: 50 }] }`). A rule the gate already has (set by the user) wins.
+     */
+    power?: GateRule;
 }
 
 function validateTaskName(name: string): void {
@@ -36,6 +40,11 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
 
     if (opts.timeoutMs !== undefined && (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs <= 0)) {
         throw new Error(`Invalid timeoutMs "${String(opts.timeoutMs)}". Must be a finite number greater than 0.`);
+    }
+
+    const powerKey = opts.power ? checkGateKey(daemonGateId(opts.name)) : null;
+    if (powerKey !== null && !powerKey.ok) {
+        throw new Error(`Task "${opts.name}" takes no power rule: ${powerKey.message}`);
     }
 
     await ensureStorage();
@@ -63,10 +72,18 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
               ? { priority: opts.priority }
               : {}),
         ...(existing?.missedRun ? { missedRun: existing.missedRun } : {}),
-        ...(existing?.power ? { power: existing.power } : opts.power ? { power: opts.power } : {}),
+        // A legacy minimum stays until migrateDaemonPower moves it (the daemon start does).
+        ...(existing?.power ? { power: existing.power } : {}),
     };
 
     await upsertTask(task);
+    if (opts.power && powerKey?.ok) {
+        await createPowerStore().apply(
+            [{ op: "seed-gates", rules: [{ key: powerKey.key, rule: opts.power }] }],
+            `registerTask ${opts.name}`
+        );
+    }
+
     return true;
 }
 

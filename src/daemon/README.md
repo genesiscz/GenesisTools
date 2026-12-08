@@ -76,7 +76,7 @@ example between two launchd restarts in a crash loop), `--uninstall` does nothin
 | `--priority [high\|normal\|low]` | Child QoS and start order (see Priority below) |
 | `--missed-run [asap\|on-wake\|retry-at\|skip]` | Daily tasks: what a run missed while the Mac slept does |
 | `--retry-at <times>` | Comma-separated `HH:MM` times; implies `--missed-run retry-at` |
-| `--min-battery <percent>` | Defer a scheduled run 15 minutes at a time while the battery is under this percent, on AC power too (`off` removes it). A Mac without a battery, or a failed `pmset` read, runs it. `run` by hand ignores it |
+| `--min-battery <percent>` | Writes the power rule of the task's gate `daemon.<name>` (`{ holdWhen: [{ batteryBelow: N }] }` under `power.tooling.gates` in the GenesisTools config). A held scheduled run is deferred 15 minutes at a time, on AC power too, and the hold is said on stderr, in the day log and as metric `gate.held`. A hold never uses up the task's retries. `off` sets the rule to the `off` preset (runs on any power, whatever the tooling default). A Mac without a battery, or a failed power read, runs it. `run` by hand is forced: no rule holds it. Older configs kept the minimum as `task.power`; the daemon start and `config set` move it into the rules once |
 | `--description <text>` | A one-line description |
 | `--command <cmd>` | The shell command the task runs; replaces the old one whole |
 | `--json` | Print the updated task as JSON |
