@@ -126,3 +126,4 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0054 | [Order siblings with one rank per item in one key space](0054-work-item-rank.md) | Accepted | 2026-12-07 | P1 |
 | 0055 | [Place Arc components by their licence and theme them through renamed variables](0055-arc-placement-by-licence.md) | Accepted | 2026-12-07 | D3, D5, P6 |
 | 0056 | [Copy the vitrinka kit into the shared UI package and give it its look through tokens](0056-vitrinka-kit-snapshot.md) | Accepted | 2026-12-07 | D2, D4, P7 |
+| 0057 | [Keep a tag a word on the item and add a registry of facts about the word](0057-tag-registry.md) | Accepted | 2026-12-08 | UX round P1 |

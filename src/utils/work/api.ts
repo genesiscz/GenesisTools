@@ -13,6 +13,10 @@ import {
     facetsSchema,
     listRowSchema,
     outlineResultSchema,
+    tagDeleteResultSchema,
+    tagRenameResultSchema,
+    tagSetResultSchema,
+    tagsResultSchema,
     treeResultSchema,
     triageRowSchema,
 } from "./wire";
@@ -229,6 +233,10 @@ export const workMethods = {
             for: z.string().optional(),
             body: z.string().optional(),
             acceptance: z.string().optional(),
+            tags: z
+                .array(z.string())
+                .optional()
+                .describe("tags, comma-separated on the CLI; a known tag takes its registry spelling"),
             ...planParams,
         }),
         result: z.unknown(),
@@ -459,6 +467,56 @@ export const workMethods = {
         effect: "reversible",
         doc: "Make a handoff from items: one write accepts them and adds them as its tasks.",
     }),
+    tags: defineMethod({
+        name: "tags",
+        params: z.object({
+            project: z.string().optional().describe("only this project's tags and counts; default every project"),
+            q: z.string().optional().describe("a part of the name: every tag that holds it, saved ones first"),
+            all: z.boolean().optional().describe("every tag, saved and ad hoc"),
+            limit: z.number().int().positive().max(5000).optional(),
+        }),
+        result: tagsResultSchema,
+        resultName: `${reply}, data: { tags: { name, saved, scope, color?, note?, usages, open, variants, projects }[] }`,
+        effect: "read",
+        doc: "The tag registry: saved tags by default, every match with q, every tag with all; each with its usage counts. Tags compare case-insensitively.",
+    }),
+    tagSet: defineMethod({
+        name: "tagSet",
+        params: z.object({
+            name: z.string().min(1),
+            scope: z.string().optional().describe("a project name: that project only; default every project"),
+            saved: z.boolean().optional().describe("a saved tag shows in the default list and on top of the picker"),
+            color: z.string().nullable().optional().describe("a CSS colour; --no-color clears it"),
+            note: z.string().nullable().optional().describe("what the tag means; --no-note clears it"),
+        }),
+        result: tagSetResultSchema,
+        resultName: `${reply}, data: { tag: { name, saved, scope, color?, note?, usages, open, variants, projects } }`,
+        effect: "reversible",
+        doc: "Save a tag, or set its colour, note or spelling in the registry. Items are not changed.",
+    }),
+    tagRename: defineMethod({
+        name: "tagRename",
+        params: z.object({
+            from: z.string().min(1).describe("the tag in any spelling"),
+            to: z.string().min(1).describe("the new name; an existing tag merges"),
+            project: z.string().optional().describe("only the items and the registry row of this project"),
+        }),
+        result: tagRenameResultSchema,
+        resultName: `${reply}, data: { items, merged }`,
+        effect: "reversible",
+        doc: "Rename a tag on every item and in the registry, in one write of one edit per item. A name that exists merges the two.",
+    }),
+    tagDelete: defineMethod({
+        name: "tagDelete",
+        params: z.object({
+            name: z.string().min(1).describe("the tag in any spelling"),
+            project: z.string().optional().describe("only the items and the registry row of this project"),
+        }),
+        result: tagDeleteResultSchema,
+        resultName: `${reply}, data: { items }`,
+        effect: "reversible",
+        doc: "Remove a tag from every item and from the registry, in one write of one edit per item.",
+    }),
     batch: defineMethod({
         name: "batch",
         params: z.object({
@@ -514,4 +572,7 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     pair: ["ref", "connector", "key"],
     unpair: ["ref", "connector"],
     pull: ["connector", "keys"],
+    tagSet: ["name"],
+    tagRename: ["from", "to"],
+    tagDelete: ["name"],
 };

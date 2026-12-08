@@ -131,6 +131,23 @@ export const triageRowSchema = z.object({
     next: z.array(nextActionSchema),
 });
 
+export const tagRowSchema = z.object({
+    name: z.string(),
+    saved: z.boolean(),
+    scope: z.string(),
+    color: z.string().optional(),
+    note: z.string().optional(),
+    usages: z.number().int(),
+    open: z.number().int(),
+    variants: z.array(z.string()),
+    projects: z.array(z.string()),
+});
+
+export const tagsResultSchema = z.object({ tags: z.array(tagRowSchema) });
+export const tagSetResultSchema = z.object({ tag: tagRowSchema });
+export const tagRenameResultSchema = z.object({ items: z.number().int(), merged: z.boolean() });
+export const tagDeleteResultSchema = z.object({ items: z.number().int() });
+
 /** The reply envelope every door returns (`Reply<T>` in `src/utils/output/reply.ts`). */
 export function replySchemaOf(data: z.ZodType) {
     return z.object({

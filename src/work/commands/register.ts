@@ -167,6 +167,9 @@ export function registerWorkCommands(program: Command): void {
     commands.get("batch")?.addHelpText("after", batchHelp());
     // The spec's spelling (P5 decision 5); the method keeps the camel-case name every other door uses.
     commands.get("addMember")?.alias("add-member");
+    commands.get("tagSet")?.alias("tag-set");
+    commands.get("tagRename")?.alias("tag-rename");
+    commands.get("tagDelete")?.alias("tag-delete");
     commands
         .get("configSet")
         ?.alias("config-set")
