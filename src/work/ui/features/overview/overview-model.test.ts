@@ -32,6 +32,11 @@ function node(ref: string, above: string | null, extra: Partial<OutlineNode> = {
         match: true,
         tags: [],
         updatedTs: "2026-12-01T10:00:00.000Z",
+        createdTs: "2026-12-01T10:00:00.000Z",
+        stateSinceTs: "2026-12-01T10:00:00.000Z",
+        blockedBy: 0,
+        blocks: 0,
+        ready: false,
         ...extra,
     };
 }
