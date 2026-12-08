@@ -1,4 +1,5 @@
 import { EpicTree } from "@app/work/ui/components/EpicTree";
+import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { changedOnScreen, type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
@@ -273,9 +274,10 @@ function UnknownProject({ project, projects }: { project: string; projects: read
     return (
         <div className="work-note">
             <h1 className="text-base font-medium text-foreground">No project named {project}</h1>
-            <p>
-                A project starts with its first item, for example <code>tools work add --project {project}</code>.
-            </p>
+            <p>A project starts with its first item.</p>
+            <div className="flex">
+                <CreateAction label={`New item in ${project}`} prefill={{ project }} />
+            </div>
             {projects.length > 0 && (
                 <ul className="flex flex-wrap gap-x-3 gap-y-1">
                     {projects.map((name) => (
@@ -385,7 +387,12 @@ function WorkShell({ children }: { children: ReactNode }) {
             statusLabel={LIVE_LABEL[live]}
             scanLinesEffect={theme.theme === "cyberpunk"}
             glowVariant={theme.theme === "gold-bento" ? "rich" : "subtle"}
-            headerEnd={<ThemeMenu />}
+            headerEnd={
+                <div className="flex items-center gap-2">
+                    <NewItemButton project={missing ? undefined : project} />
+                    <ThemeMenu />
+                </div>
+            }
             sidebar={
                 <AppSidebar
                     brand={{ initial: "W", name: "Work", tagline: "Items, epics and handoffs", to: "/" }}
@@ -413,6 +420,11 @@ function WorkShell({ children }: { children: ReactNode }) {
                 children
             )}
             <CommandMenu project={project} />
+            <CreateHost
+                project={missing ? undefined : project}
+                item={itemRef}
+                itemTitle={itemRef === undefined ? undefined : item.data?.item.title}
+            />
             <Toaster
                 theme="dark"
                 position="bottom-right"

@@ -1,9 +1,9 @@
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { CreateAction } from "@app/work/ui/features/create";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatRelativeTime } from "@genesiscz/utils/format";
 import { Progress } from "@genesiscz/utils/ui/arc/progress/progress";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -93,13 +93,9 @@ export function OverviewPage() {
                 className="py-12"
                 glyph={<FolderKanban />}
                 title="No work yet"
-                hint={
-                    <>
-                        A project shows here once it holds an item. An agent adds one with{" "}
-                        <code className="work-ref">{toolCommand("work add")} "&lt;title&gt;"</code> or{" "}
-                        <code className="work-ref">{toolCommand("work spot")} "&lt;title&gt;"</code>.
-                    </>
-                }
+                hint="A project shows here once it holds an item. Name the project in the first item."
+                action={<CreateAction label="New item" prefill={{}} />}
+                secondary={<CreateAction label="New epic" prefill={{ type: "epic" }} />}
             />
         );
     }
@@ -258,8 +254,8 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
                     ))}
                     {issues.length > ISSUES_SHOWN && (
                         <p className="work-row text-muted-foreground">
-                            {issues.length - ISSUES_SHOWN} more:{" "}
-                            <code className="work-ref">{toolCommand("work sync")}</code> lists them
+                            {issues.length - ISSUES_SHOWN} more: <code className="work-ref">tools work sync</code> lists
+                            them
                         </p>
                     )}
                 </Column>

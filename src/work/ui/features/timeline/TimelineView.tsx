@@ -5,11 +5,11 @@
  * was dropped until the store answers, and goes back when the store refuses.
  */
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { CreateAction } from "@app/work/ui/features/create";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useOutline, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { patchOutline } from "@app/work/ui/lib/outline";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { useMemo, useRef, useState } from "react";
@@ -107,7 +107,7 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
         return <ErrorNote error={outline.error} />;
     }
 
-    const example = `--start ${isoOf(today)} --due ${isoOf(today + 4)}`;
+    const due = isoOf(today + 4);
 
     if (nodes.length === 0) {
         return (
@@ -125,12 +125,31 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                         </button>
                     </p>
                 ) : (
-                    <p>
-                        No item matches this view. Clear a filter, or add an item with dates:{" "}
-                        <span className="work-ref">
-                            {toolCommand("work add")} "&lt;title&gt;" --type task {example}
-                        </span>
-                    </p>
+                    <>
+                        <p>No item matches this view. Clear a filter, or add an item with a due day.</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <CreateAction label="New item" prefill={{ project, parent: search.under, due }} />
+                            <button
+                                type="button"
+                                className="work-link"
+                                onClick={() =>
+                                    onSearchChange({
+                                        state: undefined,
+                                        type: undefined,
+                                        severity: undefined,
+                                        tag: undefined,
+                                        worker: undefined,
+                                        for: undefined,
+                                        q: undefined,
+                                        dueFrom: undefined,
+                                        dueTo: undefined,
+                                    })
+                                }
+                            >
+                                Clear the filters
+                            </button>
+                        </div>
+                    </>
                 )}
             </div>
         );
@@ -242,10 +261,8 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
             </div>
             {bars + markers === 0 && (
                 <p className={styles.notice}>
-                    None of these items has a due day yet. A bar needs a start and a due day, a marker only a due day:{" "}
-                    <span className="work-ref">
-                        {toolCommand("work edit")} &lt;ref&gt; {example}
-                    </span>
+                    None of these items has a due day yet. A bar needs a start and a due day, a marker only a due day;
+                    open an item and set them in its detail.
                 </p>
             )}
             <div className={styles.chart}>
