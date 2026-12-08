@@ -272,6 +272,48 @@ tools macos swap --top 10
 tools macos sleep --after 45m
 ```
 
+### Battery and power rules
+
+`battery` shows what the Mac draws and runs the power rules: gates that hold expensive work (git hooks, test and
+typecheck runs, daemon tasks, GenesisClaude jobs) by configurable conditions. The shipped default holds nothing. Every
+hold prints one `warning: <gate> at <where> did not run …` sentence, goes into the day log and records `gate.held` in
+`tools metrics` (project GenesisTools).
+
+| Command | What it does |
+|---|---|
+| `battery [--json]` | Power now (source, percent, time left, wall, system and battery watts, adapter, lid, keep-awake apps, power mode, thermal), the rules' state, config problems, and the gates held right now |
+| `battery monitor [--every 5s] [--for 1h] [--record] [--json]` | One status line per read and one event line per transition (source, charging, lid, keep-awake, power mode, thermal, a battery threshold a preset uses). `--record` writes samples and `power.event` into metrics. Ctrl-C stops |
+| `battery sample` | One reading into metrics (`power.battery_percent`, `power.wall_w`, `power.system_w`, `power.battery_w`); quiet |
+| `battery sampler [on\|off] [--every 10m]` | Shows, registers or removes the daemon task `power-sample`, which runs `battery sample`. The rules never hold it |
+| `battery rules [--json]` | In a terminal: an editor for domain defaults, gates, presets, and a preview under an assumed power state. Elsewhere: presets, every gate with its rule and decision, and the commands that change them |
+| `battery rules set <target> <preset\|off\|inherit>` | The rule of `dev`, `tooling`, one gate (`pre-push.typecheck`) or a pattern (`pre-push.guard.*`). `off` never holds, `inherit` drops the entry |
+| `battery rules preset <name> --when <conditions> [--when …] [--description <text>]` | Create or replace a preset. Each `--when` is one AND-group; the groups are OR-ed |
+| `battery rules preset <name> --remove [--replace-with <preset>]` | Remove a preset; its users switch to `--replace-with` |
+| `battery check [gate] [--assume battery,40] [--json]` | What each gate (or one gate, pattern or family) decides now or under assumed power. Reads only, records nothing |
+| `battery gate <gate> --command <text> [--where <text>] [--json]` | The door for shells: exit 0 runs, 75 held (after the sentence), 2 for an unknown gate |
+| `battery pause [<duration>] [--scope all\|dev\|tooling] [--reason <text>]` | Every gate of the scope runs, for the duration or until `start` |
+| `battery start` / `battery resume` `[--scope …]` | End the pause (both verbs do the same) |
+
+- Conditions (`--when`, comma-separated): `on=battery|ac`, `below=<%>`, `adapter-below=<W>`, `draining`,
+  `lid-closed[=false]`, `keep-awake[=false]`, `keep-awake-by=<app|app>`, `low-power[=false]`, `hot`,
+  `system-above=<W>`, `wall-below=<W>`. `battery rules` prints the current list.
+- `--assume` takes `ac`, `battery`, a percent, `lid-closed`, `lid-open`, `low-power`, `hot`,
+  `keep-awake=<app|app>`, `adapter=<W>`, `wall=<W>`, `system=<W>`, laid over the real reading.
+- `GT_POWER=off <command>` runs one command with every gate open. With `CI` set every gate runs.
+- The rules live under `power` in `~/.genesis-tools/GenesisTools/config.json`; pauses in
+  `~/.genesis-tools/GenesisTools/power-state.json`.
+
+```bash
+tools macos battery
+tools macos battery rules set dev on-battery
+tools macos battery rules preset battery-under-90 --when on=battery,below=90
+tools macos battery rules set pre-push.biome off
+tools macos battery check --assume battery,40
+tools macos battery pause 2h --reason "release day"
+tools macos battery start
+tools macos battery monitor --record
+```
+
 ## How it works
 
 ### GenesisTools.app owns the privacy grants

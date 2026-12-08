@@ -41,6 +41,16 @@
  *
  *   tools macos swap [--limit n] [--top n] [--all] [--json]
  *
+ *   tools macos battery [--json]                 (power now, rules, what is held right now)
+ *   tools macos battery monitor [--every 5s] [--for 1h] [--record] [--json]
+ *   tools macos battery sample | sampler [on|off] [--every 10m]
+ *   tools macos battery rules [--json] | rules set <gate|pattern|dev|tooling> <preset|off|inherit>
+ *   tools macos battery rules preset <name> --when <conditions> [--when ...] | --remove [--replace-with <p>]
+ *   tools macos battery check [gate] [--assume battery,40] [--json]
+ *   tools macos battery gate <gate> --command <text> [--where <text>] [--json]
+ *   tools macos battery pause [<duration>] [--scope [all|dev|tooling]] [--reason <text>]
+ *   tools macos battery start | resume [--scope [all|dev|tooling]]
+ *
  *   tools macos eslogger [-e events | -c categories] [--filter-event expr] [-o file]
  *   tools macos eslogger --list-events
  *   tools macos eslogger --input recorded.jsonl [--filter-event expr]
