@@ -459,6 +459,16 @@
             "types": "./process-alive.ts",
             "default": "./process-alive.ts"
         },
+        "./power": {
+            "bun": "./power/index.ts",
+            "types": "./power/index.ts",
+            "default": "./power/index.ts"
+        },
+        "./power/api": {
+            "bun": "./power/api.ts",
+            "types": "./power/api.ts",
+            "default": "./power/api.ts"
+        },
         "./profile": {
             "bun": "./profile/index.ts",
             "types": "./profile/index.ts",
