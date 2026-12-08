@@ -22,6 +22,11 @@ export function workerLabel(worker: WorkerStamp | undefined): string | undefined
         return undefined;
     }
 
+    // The owner is a person at a surface, not a session: "Owner · web", as the detail names it, never "web ?" (W1-21).
+    if (worker.kind === "owner") {
+        return worker.harness.length > 0 ? `Owner · ${worker.harness}` : "Owner";
+    }
+
     const session = worker.sessionId ? worker.sessionId.slice(0, 8) : "?";
     return `${worker.harness} ${session}`;
 }

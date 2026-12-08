@@ -103,6 +103,15 @@ const settingsShape = {
     hideContainers: z.boolean().catch(false),
     /** An epic's start and due follow its children when it has none of its own. */
     deriveEpicDates: z.boolean().catch(false),
+    /** The board's own choices: epics and features in the state lanes, empty columns, a limit of items per column. */
+    board: z
+        .object({
+            showContainers: z.boolean().catch(false),
+            hideEmpty: z.boolean().catch(false),
+            /** Column id ("active") to the most items it should hold; a column without one has no limit. */
+            wip: z.record(z.string(), z.number().int().positive()).catch({}),
+        })
+        .catch({ showContainers: false, hideEmpty: false, wip: {} }),
     /** What raises a note in the dashboard. */
     notify: z.object({ watched: z.boolean(), mentions: z.boolean() }).catch({ watched: true, mentions: true }),
 };
@@ -135,6 +144,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     projects: "The projects the all-projects views show; none picked shows every project.",
     hideContainers: "Hide parent rows whose children are on screen anyway.",
     deriveEpicDates: "An epic without its own dates takes the earliest start and latest due of its children.",
+    board: "The board: epics and features in the lanes (hidden at first), empty columns, a limit per column.",
     notify: "Notes for changes to items you watch, and for mentions of you.",
 };
 

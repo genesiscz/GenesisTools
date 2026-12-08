@@ -15,6 +15,9 @@ import { type BoardCard, type BoardGroup, isLate, progressOf } from "./board-mod
 
 export type BoardCardField = (typeof BOARD_CARD_FIELDS)[number];
 
+/** A worker the store names as the owner ("Owner · web"): a person at a surface, not a session. */
+const OWNER_NAME = /^owner\b/i;
+
 export interface BoardCardFaceProps {
     card: BoardCard;
     fields: readonly BoardCardField[];
@@ -79,9 +82,21 @@ function facesOf({ card, fields, group, today }: BoardCardFaceProps) {
         title: node.title,
         tags: quiet,
         facts,
+        // The name itself, as in the list; the icon alone said nothing (W1-21). The owner is a person, not an agent.
         who:
             shows("worker") && node.worker !== undefined ? (
-                <ActorAvatar name={node.worker} kind="agent" size="xs" />
+                <span
+                    className="flex min-w-0 max-w-[14ch] items-center gap-1 text-[0.75rem] text-muted-foreground"
+                    title={node.worker}
+                >
+                    <ActorAvatar
+                        name={node.worker}
+                        kind={OWNER_NAME.test(node.worker) ? "human" : "agent"}
+                        size="xs"
+                        tip={false}
+                    />
+                    <span className="min-w-0 truncate">{node.worker}</span>
+                </span>
             ) : undefined,
     };
 }

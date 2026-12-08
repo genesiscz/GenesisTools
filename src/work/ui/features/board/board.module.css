@@ -1,0 +1,24 @@
+/*
+ * The board's lanes on top of the kit's: a sideways scrollbar that shows, so a lane past the edge (behind the
+ * detail, or past a narrow window) is never a secret (W1-19). Only the -webkit- parts draw it: a scrollbar-width or
+ * scrollbar-color other than auto (the page inherits a colour) turns them off, and macOS then draws an overlay bar
+ * of 0 px that shows only while scrolling.
+ */
+.lanes {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+}
+.lanes::-webkit-scrollbar { height: 10px; width: 10px; }
+.lanes::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+}
+.lanes::-webkit-scrollbar-track { background: transparent; }
+
+/* Without swimlanes the cards scroll in each lane's own list, under the head, so the head needs no ground of its own.
+   An opaque --bg drew a dark strip on themes whose page has a gradient (gold bento, W1-25). */
+.lanes:not(:global(.is-swim)) :global(.kit-lane-head) {
+    background: transparent;
+}
