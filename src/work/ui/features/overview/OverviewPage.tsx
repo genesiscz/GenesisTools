@@ -1,5 +1,6 @@
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { CreateAction } from "@app/work/ui/features/create";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
@@ -92,13 +93,9 @@ export function OverviewPage() {
                 className="py-12"
                 glyph={<FolderKanban />}
                 title="No work yet"
-                hint={
-                    <>
-                        A project shows here once it holds an item. An agent adds one with{" "}
-                        <code className="work-ref">tools work add "&lt;title&gt;"</code> or{" "}
-                        <code className="work-ref">tools work spot "&lt;title&gt;"</code>.
-                    </>
-                }
+                hint="A project shows here once it holds an item. Name the project in the first item."
+                action={<CreateAction label="New item" prefill={{}} />}
+                secondary={<CreateAction label="New epic" prefill={{ type: "epic" }} />}
             />
         );
     }

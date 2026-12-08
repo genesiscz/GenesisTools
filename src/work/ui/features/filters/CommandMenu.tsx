@@ -9,6 +9,7 @@ import {
     viewsFor,
 } from "@app/work/ui/features/filters/filters";
 import { KeyCaps, KeySheet } from "@app/work/ui/features/filters/KeySheet";
+import { useCommands } from "@app/work/ui/lib/commands";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { useWorkKeys, WORK_KEYS, type WorkKeyId } from "@app/work/ui/lib/keys";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
@@ -124,6 +125,7 @@ function Palette({ project, onDone, onShowKeys }: PaletteProps) {
     const { settings } = useWorkSettings();
     const selected = useSelection();
     const bulkReady = useBulkReady();
+    const registered = useCommands();
     const projects = useQuery(workQuery("projects", {}));
     const [query, setQuery] = useState("");
     const typed = useSettled(query.trim(), SEARCH_SETTLE_MS);
@@ -169,6 +171,19 @@ function Palette({ project, onDone, onShowKeys }: PaletteProps) {
     };
 
     const commands: PaletteCommand[] = [];
+
+    // The registry's commands first (New item, Undo): every view and the shell register what they can do now.
+    for (const command of registered) {
+        if (command.when?.() !== false) {
+            commands.push({
+                id: command.id,
+                group: command.group ?? "Commands",
+                label: command.title,
+                keys: command.keys?.[0],
+                run: command.run,
+            });
+        }
+    }
 
     if (selected.size > 0 && bulkReady) {
         for (const verb of BULK_VERBS) {
