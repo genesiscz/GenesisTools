@@ -12,6 +12,7 @@ import { ConvertDialog } from "./ConvertDialog";
 import { PROMOTE_CHILDREN } from "./convert";
 import { DuplicateDialog } from "./DuplicateDialog";
 import { HandoffDialog } from "./HandoffDialog";
+import { MergeDialog } from "./MergeDialog";
 import { closePower, openPower, type PowerRequest, usePowerRequest } from "./open";
 import { PasteDialog } from "./PasteDialog";
 import { SplitDialog } from "./SplitDialog";
@@ -144,6 +145,15 @@ export function PowerHost({ project, item, itemTitle }: PowerHostProps) {
             );
         }
 
+        if (selected.size >= 2) {
+            commands.push({
+                id: "power-merge",
+                title: `Mark the ${selected.size} selected items as duplicates`,
+                group: GROUP_ITEM,
+                run: () => openPower({ kind: "merge", refs: [...selected] }),
+            });
+        }
+
         return registerCommands(commands);
     }, [project, target, targetTitle, children, type, templateKey, selectionKey]);
 
@@ -169,6 +179,8 @@ function PowerDialog({ request, project }: { request: PowerRequest; project?: st
             return <ConvertDialog itemRef={request.ref} to={request.to} onClose={closePower} />;
         case "handoff":
             return <HandoffDialog refs={request.refs} mode={request.mode} onClose={closePower} />;
+        case "merge":
+            return <MergeDialog refs={request.refs} onClose={closePower} />;
         case "spot":
             return <SpotDialog project={request.project ?? project} title={request.title} onClose={closePower} />;
     }
