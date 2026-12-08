@@ -97,6 +97,7 @@ export const outlineNodeSchema = itemRowSchema.extend({
     blocks: z.number().int(),
     ready: z.boolean(),
     hours: z.object({ estimate: z.number(), spent: z.number().optional(), left: z.number().optional() }).optional(),
+    checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
 });
 
 export const outlineResultSchema = z.object({
@@ -137,6 +138,7 @@ export const triageRowSchema = z.object({
     spottedBy: z.string().optional(),
     spottedHarness: z.string().optional(),
     createdTs: z.string(),
+    checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
     worker: z.string().optional(),
     next: z.array(nextActionSchema),
 });
