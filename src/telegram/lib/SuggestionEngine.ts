@@ -47,7 +47,7 @@ export class SuggestionEngine {
         }
 
         const corrections = this.store
-            .getRecentSuggestionEdits(this.contact.userId, 10)
+            .getRecentSuggestionEdits(this.store.chatIdOfContact(this.contact), 10)
             .filter((e) => e.suggested_text !== e.sent_text)
             .map((e) => ({ suggested: e.suggested_text, sent: e.sent_text }));
 
@@ -79,7 +79,7 @@ export class SuggestionEngine {
     trackEdit(suggestedText: string, editedText: string, sentText: string, messageId: number | null): void {
         const config = this.getConfig();
         this.store.insertSuggestionEdit({
-            chatId: this.contact.userId,
+            chatId: this.store.chatIdOfContact(this.contact),
             messageId,
             suggestedText,
             editedText,

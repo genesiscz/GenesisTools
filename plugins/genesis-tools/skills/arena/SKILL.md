@@ -179,6 +179,12 @@ say which seats signed fresh in the report.
 Build what the master says, nothing more. A gap the master did not decide goes back to the master
 as a new row, not into the build as your own choice.
 
+Take code from a seat with `fable-replace`, never by retyping it. A seat's compiled block goes into
+the code as a `copy` (the seat's scratch file is never changed): dry-run
+`<<< copy to=<target> symbol=<name>`, read the printed `sha256`, then run again with
+`sha256=<hex>` so a block that changed since you read it refuses the batch. `at=replace` swaps a
+declaration the target already has. See "Copying a block" in the fable-replace skill.
+
 ### 6. Judge
 
 Give an agent that was not a seat the master, the ledger and the build, and track it as `--seat

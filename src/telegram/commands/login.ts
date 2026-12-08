@@ -1,14 +1,50 @@
+import { withTimeout } from "@genesiscz/utils/async";
 import { isInteractive } from "@genesiscz/utils/cli/is-interactive";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
 import pc from "picocolors";
-import { runAuthFlow, saveSignedInSession } from "../lib/session";
+import { connectWithDeadline, disconnectWithDeadline, runAuthFlow, saveSignedInSession } from "../lib/session";
 import { TelegramToolConfig } from "../lib/TelegramToolConfig";
 import { TGClient } from "../lib/TGClient";
 
+/** The whole saved-session check (connect and identity lookup) gets this long. */
+const SAVED_SESSION_DEADLINE_MS = 30_000;
+
 function describeUser(firstName: string | undefined, username: string | undefined): string {
     return `${pc.bold(firstName || "")}${username ? ` (@${username})` : ""}`;
+}
+
+/**
+ * Connects with the saved session and reads its identity, both within SAVED_SESSION_DEADLINE_MS. Returns the signed-in user's label when the session
+ * still works; null when it expired or the check failed, after one warning line, so login goes on to sign in again.
+ * The client is disconnected on every path.
+ */
+async function checkSavedSession(toolConfig: TelegramToolConfig): Promise<string | null> {
+    const current = TGClient.fromConfig(toolConfig);
+    const startedAt = Date.now();
+
+    try {
+        if (!(await connectWithDeadline(current, SAVED_SESSION_DEADLINE_MS))) {
+            p.log.warn("The saved session expired. Sign in again.");
+            return null;
+        }
+
+        const left = Math.max(1, SAVED_SESSION_DEADLINE_MS - (Date.now() - startedAt));
+        const me = await withTimeout(
+            current.getMe(),
+            left,
+            new Error(`Telegram did not confirm the account within ${SAVED_SESSION_DEADLINE_MS / 1000} s`)
+        );
+        return describeUser(me.firstName, me.username);
+    } catch (err) {
+        p.log.warn(
+            `Could not check the saved session (${err instanceof Error ? err.message : String(err)}). Sign in again.`
+        );
+        return null;
+    } finally {
+        await disconnectWithDeadline(current);
+    }
 }
 
 export function registerLoginCommand(program: Command): void {
@@ -30,18 +66,12 @@ export function registerLoginCommand(program: Command): void {
             const existing = await toolConfig.load();
 
             if (existing?.session) {
-                const current = TGClient.fromConfig(toolConfig);
-                const authorized = await current.connect();
+                const stillSignedIn = await checkSavedSession(toolConfig);
 
-                if (authorized) {
-                    const me = await current.getMe();
-                    await current.disconnect();
-                    p.outro(`The saved session still works: signed in as ${describeUser(me.firstName, me.username)}`);
+                if (stillSignedIn) {
+                    p.outro(`The saved session still works: signed in as ${stillSignedIn}`);
                     return;
                 }
-
-                await current.disconnect();
-                p.log.warn("The saved session expired. Sign in again.");
             }
 
             const apiId = toolConfig.getApiId();
@@ -58,7 +88,19 @@ export function registerLoginCommand(program: Command): void {
                 }
 
                 const me = await client.getMe();
-                await saveSignedInSession(toolConfig, { apiId, apiHash, session: client.getSessionString(), me });
+                const { accountChanged } = await saveSignedInSession(toolConfig, {
+                    apiId,
+                    apiHash,
+                    session: client.getSessionString(),
+                    me,
+                });
+
+                if (accountChanged) {
+                    p.log.warn(
+                        `This is another Telegram account than the saved one; the watched chats are still the previous account's. Pick this account's chats with: ${toolCommand("telegram configure")}`
+                    );
+                }
+
                 p.outro(`Session saved for ${describeUser(me.firstName, me.username)}. Watched chats are unchanged.`);
             } finally {
                 await client.disconnect();

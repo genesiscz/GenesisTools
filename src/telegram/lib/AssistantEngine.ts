@@ -95,7 +95,7 @@ export class AssistantEngine {
 
     buildTools() {
         const store = this.store;
-        const contactId = this.contact.userId;
+        const contactId = store.chatIdOfContact(this.contact);
 
         return {
             search_messages: {

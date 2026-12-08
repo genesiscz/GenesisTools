@@ -11,6 +11,7 @@ import type { ChatType } from "../lib/types";
 import { connectOrFail, fail } from "./history-shared";
 
 interface ChatListRow {
+    /** The marked id (user id, -chat id, -100channel id); --chat accepts it, and the bare id when only one chat has it. */
     chatId: string;
     kind: DialogKind;
     chatType: ChatType;
@@ -49,9 +50,9 @@ export function registerChatsCommand(history: Command): void {
             }
 
             const store = new TelegramHistoryStore();
-            store.open();
 
             try {
+                store.open();
                 const targets = await listChatTargets(client, kinds, store);
                 const storedCounts = new Map(store.getStats().map((stats) => [stats.chatId, stats.totalMessages]));
                 const rows: ChatListRow[] = [];

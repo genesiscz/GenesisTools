@@ -1117,8 +1117,9 @@ const importFreeRange = (move: PlannedMove, statements: ImportStatement[]): { wh
     const range = `lines=${move.startLine + first}-${move.endLine}`;
     return leading
         ? {
-              why: "start the range after the import lines; imports=fix carries the imports itself:",
-              spec: move.marker.replace(/symbol=\S+|lines=\S+/, range),
+              // A sha256 pins the old range, so the proposal drops it: dry-run the new range for its own hash.
+              why: "start the range after the import lines (imports=fix carries the imports itself), then dry-run it to pin its new sha256:",
+              spec: move.marker.replace(/symbol=\S+|lines=\S+/, range).replace(/ sha256=\S+/, ""),
           }
         : {
               why: `write a lines= range without the import lines (block lines ${move.startLine}-${move.endLine}); imports=fix carries the imports itself:`,
@@ -1292,7 +1293,15 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 }
             }
 
-            for (const name of reader.declarations(text, abs).names.keys()) {
+            // A declaration a move replaces is gone once the batch lands, so it binds nothing the block could clash with.
+            let declared = text;
+            for (const move of moves) {
+                if (move.toAbs === abs && move.replacedText !== undefined) {
+                    declared = declared.replace(move.replacedText, "");
+                }
+            }
+
+            for (const name of reader.declarations(declared, abs).names.keys()) {
                 bound.set(name, { from: abs, imported: name });
             }
 
@@ -1331,7 +1340,10 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
     /** What a binding means once the batch is applied: a moved declaration lives in its new file. */
     const settled = (binding: Binding): Binding => {
         const move = fixing.find(
-            (m) => m.fromAbs === binding.from && reader.declarations(m.blockText, m.fromAbs).names.has(binding.imported)
+            (m) =>
+                !m.copy &&
+                m.fromAbs === binding.from &&
+                reader.declarations(m.blockText, m.fromAbs).names.has(binding.imported)
         );
         return move === undefined ? binding : { from: move.toAbs, imported: binding.imported };
     };
@@ -1359,6 +1371,31 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
     const sources = [...new Set(fixing.map((move) => move.fromAbs))];
     for (const sourceAbs of sources) {
         const sourceMoves = fixing.filter((move) => move.fromAbs === sourceAbs);
+        // A cut without imports=fix leaves no trace in the plan, so a copied block that uses what it takes away
+        // would land without the import it needs. Refuse that pairing; independent copies and cuts stay allowed.
+        const unfixedCuts = moves.filter((m) => m.fromAbs === sourceAbs && !m.copy && !m.fixImports);
+        for (const copy of unfixedCuts.length === 0 ? [] : sourceMoves.filter((move) => move.copy)) {
+            const uses = reader.uses(copy.blockText, sourceAbs);
+            const own = reader.declarations(copy.blockText, sourceAbs).names;
+            for (const cut of unfixedCuts) {
+                const taken = [...reader.declarations(cut.blockText, sourceAbs).names.keys()].find(
+                    (name) => uses(name) && !own.has(name)
+                );
+                if (taken !== undefined) {
+                    throw new MoveError(
+                        withFix(
+                            `copy: the copied code uses ${taken}, which a move without imports=fix takes out of ${display(sourceAbs)} in this batch`,
+                            {
+                                why: "add imports=fix to that move, so the copy's import can follow it:",
+                                spec: markerWith(cut, "imports=fix"),
+                            }
+                        ),
+                        copy.index
+                    );
+                }
+            }
+        }
+
         const moved = new Map<string, DeclarationInfo & { toAbs: string; move: PlannedMove }>();
         for (const move of sourceMoves) {
             const inBlock = reader.imports(move.blockText, move.fromAbs);
@@ -1370,7 +1407,8 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
             }
 
             const declared = reader.declarations(move.blockText, move.fromAbs);
-            if (declared.exportDefault) {
+            // A copy re-points nothing, so an export default in it is only text to paste.
+            if (declared.exportDefault && !move.copy) {
                 throw new MoveError(
                     withFix(
                         `move: ${move.label} holds an export default, and imports=fix re-points named exports only`,
@@ -1383,11 +1421,18 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 );
             }
 
+            // A copy leaves its declarations in the source: they are not "moved", so no importer follows.
+            if (move.copy) {
+                continue;
+            }
+
             for (const [name, info] of declared.names) {
                 moved.set(name, { ...info, toAbs: move.toAbs, move });
             }
         }
         movedBySource.set(sourceAbs, moved);
+        // Only a cut with imports=fix may edit the source's imports; a copy with imports=fix leaves the source alone.
+        const cutsHere = sourceMoves.some((move) => !move.copy);
 
         const source = planFor(sourceAbs);
         let remainingText = source.text;
@@ -1402,7 +1447,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
 
         // The source: bindings only the blocks used go; moved exports it still uses come back in.
         for (const [index, statement] of source.statements.entries()) {
-            if (statement.keyword !== "import") {
+            if (statement.keyword !== "import" || !cutsHere) {
                 continue;
             }
 
@@ -1467,6 +1512,58 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
             const blockUses = reader.uses(toTarget.map((move) => move.blockText).join("\n"), sourceAbs);
             const target = planFor(targetAbs);
             const localHere = new Set([...moved].filter(([, info]) => info.toAbs === targetAbs).map(([name]) => name));
+            // A copied declaration is local to the target too: the block must not import itself from the source.
+            const copiedHere = new Set<string>();
+            for (const move of toTarget.filter((m) => m.copy)) {
+                for (const name of reader.declarations(move.blockText, move.fromAbs).names.keys()) {
+                    localHere.add(name);
+                    copiedHere.add(name);
+                }
+            }
+
+            // The target's own import of a name the copy now declares: from the source it is dropped (the copy
+            // replaces it); from anywhere else the two would clash, so the batch is refused.
+            for (const [index, statement] of target.statements.entries()) {
+                if (statement.keyword !== "import" || copiedHere.size === 0) {
+                    continue;
+                }
+
+                const fromSource = target.resolved[index] === sourceAbs;
+                const heads = [statement.defaultName, statement.namespace].filter(
+                    (name): name is string => name !== undefined && copiedHere.has(name)
+                );
+                const current = target.named.get(index) ?? statement.named ?? [];
+                const clashing = current.filter((entry) => copiedHere.has(entry.local));
+                const name = heads[0] ?? clashing[0]?.local;
+                if (name === undefined) {
+                    continue;
+                }
+
+                // `import { other as walk } from "./src"` names another export: dropping it would rebind walk.
+                const aliased = clashing.some((entry) => entry.imported !== entry.local);
+                if (heads.length > 0 || !fromSource || aliased) {
+                    throw new MoveError(
+                        withFix(
+                            `copy: ${display(targetAbs)} already imports ${name} ("${statement.specifier}"), and the copy declares ${name} there`,
+                            {
+                                why: `drop or rename that import of ${name} in ${display(targetAbs)} first, then copy again.`,
+                            }
+                        ),
+                        toTarget[0].index
+                    );
+                }
+
+                const kept = current.filter((entry) => !copiedHere.has(entry.local));
+                if (kept.length === 0 && statement.defaultName === undefined && statement.namespace === undefined) {
+                    target.removed.add(index);
+                } else {
+                    target.named.set(index, kept);
+                }
+
+                for (const entry of clashing) {
+                    target.bound.delete(entry.local);
+                }
+            }
             const where = (from: string): string => (path.isAbsolute(from) ? display(from) : from);
             const meaning = ({ from, imported }: Binding): string =>
                 imported === "*"
@@ -1587,6 +1684,20 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
             const reachBack = (name: string, fromAbs: string, info: DeclarationInfo, index: number): void => {
                 if (!info.exported) {
                     const first = toTarget[0];
+                    // A copy cannot widen (that edits its source), so its fix copies the helper along instead.
+                    if (first.copy && !toTarget.some((move) => move.widen)) {
+                        throw new MoveError(
+                            withFix(
+                                `copy: the copied code uses ${name}, which stays in ${display(fromAbs)} and is not exported`,
+                                {
+                                    why: `copy it along too, or export ${name} in ${display(fromAbs)} first:`,
+                                    spec: `<<< copy to=${first.to} symbol=${name} imports=fix`,
+                                }
+                            ),
+                            index
+                        );
+                    }
+
                     if (!toTarget.some((move) => move.widen)) {
                         throw new MoveError(
                             withFix(
@@ -1628,13 +1739,17 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
     }
 
     // Every importer of a moved export follows it.
-    const files = (projectFiles ?? listProjectFiles(cwd)).filter((file) => importLanguage(file) === "ts");
+    // Listed only once a source has an export to follow: a copy-only batch has none, and the listing runs git or
+    // walks the whole working tree.
+    let files: string[] | undefined;
     for (const sourceAbs of sources) {
         const moved = movedBySource.get(sourceAbs) ?? new Map();
         const exported = new Map([...moved].filter(([, info]) => info.exported));
         if (exported.size === 0) {
             continue;
         }
+
+        files ??= (projectFiles ?? listProjectFiles(cwd)).filter((file) => importLanguage(file) === "ts");
 
         // A cheap pre-filter before resolving every statement: an importer's specifier spells the
         // file's name or its folder's, unless an exact `paths` alias (`"@helpers"`) names it.
@@ -1790,6 +1905,31 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
         const ops = planOps(plan, "imports=fix");
         if (ops.length > 0) {
             edits.push({ file: plan.display, ops });
+        }
+    }
+
+    // A copy usually comes from outside the project (an arena seat's scratch file). An import it brings that points
+    // back out of the project compiles today and breaks when the scratch folder goes, so it is named.
+    const warnedOutside = new Set<string>();
+    for (const move of fixing.filter((m) => m.copy)) {
+        for (const addition of plans.get(move.toAbs)?.additions ?? []) {
+            const abs =
+                addition.resolvedAbs ??
+                (isRelative(addition.specifier) ? path.resolve(path.dirname(move.toAbs), addition.specifier) : null);
+            const key = `${move.toAbs}\0${addition.specifier}`;
+            if (abs === null || !path.relative(cwd, abs).startsWith("..") || warnedOutside.has(key)) {
+                continue;
+            }
+
+            warnedOutside.add(key);
+            warnWithFix(params, {
+                abs: move.toAbs,
+                needles: [],
+                message: `imports=fix: ${move.to} now imports "${addition.specifier}", which is outside the project (${toPosix(abs)})`,
+                fix: {
+                    why: "copy what it names into the project too, or change the import to the project's own module after the run.",
+                },
+            });
         }
     }
 

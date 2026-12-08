@@ -3,6 +3,7 @@ import bigInt from "big-integer";
 import { Api } from "telegram";
 import {
     ALL_DIALOG_KINDS,
+    addDistinctTargets,
     type ChatTarget,
     classifyDialog,
     type DialogLike,
@@ -10,6 +11,7 @@ import {
     parseDialogKinds,
     targetFromContact,
 } from "../dialogs";
+import { TelegramHistoryStore } from "../TelegramHistoryStore";
 
 const SELF_ID = "1000";
 
@@ -74,7 +76,14 @@ function channelDialog(
 }
 
 function target(overrides: Partial<ChatTarget> & Pick<ChatTarget, "chatId" | "title">): ChatTarget {
-    return { kind: "private", chatType: "user", username: null, peer: overrides.chatId, ...overrides };
+    return {
+        kind: "private",
+        chatType: "user",
+        username: null,
+        peer: overrides.chatId,
+        peerId: overrides.chatId,
+        ...overrides,
+    };
 }
 
 describe("classifyDialog", () => {
@@ -103,9 +112,21 @@ describe("classifyDialog", () => {
         const supergroup = classifyDialog(channelDialog(22, "Neighbours", { megagroup: true }), SELF_ID);
         const channel = classifyDialog(channelDialog(23, "News", { username: "news_example" }), SELF_ID);
 
-        expect(group).toMatchObject({ chatId: "21", kind: "group", chatType: "group", title: "Book club" });
-        expect(supergroup).toMatchObject({ chatId: "22", kind: "group", chatType: "group" });
-        expect(channel).toMatchObject({ chatId: "23", kind: "channel", chatType: "channel", username: "news_example" });
+        expect(group).toMatchObject({
+            chatId: "-21",
+            peerId: "21",
+            kind: "group",
+            chatType: "group",
+            title: "Book club",
+        });
+        expect(supergroup).toMatchObject({ chatId: "-10022", peerId: "22", kind: "group", chatType: "group" });
+        expect(channel).toMatchObject({
+            chatId: "-10023",
+            peerId: "23",
+            kind: "channel",
+            chatType: "channel",
+            username: "news_example",
+        });
         expect(channel?.peer).toBeInstanceOf(Api.Channel);
     });
 
@@ -156,24 +177,99 @@ describe("matchChatTarget", () => {
     });
 });
 
+describe("addDistinctTargets", () => {
+    it("keeps a user and a channel that share a bare id, and drops a repeat of a watched contact", () => {
+        const contact = target({ chatId: "5001", title: "Invented contact" });
+        const sameUser = classifyDialog(userDialog({ id: 5001, firstName: "Invented contact" }), SELF_ID);
+        const channel = classifyDialog(channelDialog(5001, "Invented news"), SELF_ID);
+        const group = classifyDialog(groupDialog(5001, "Invented basic group"), SELF_ID);
+
+        if (!sameUser || !channel || !group) {
+            throw new Error("an invented dialog was not classified");
+        }
+
+        const targets = addDistinctTargets([contact], [sameUser, channel, group, channel]);
+
+        expect(targets.map((each) => [each.chatId, each.peerId, each.chatType])).toEqual([
+            ["5001", "5001", "user"],
+            ["-1005001", "5001", "channel"],
+            ["-5001", "5001", "group"],
+        ]);
+    });
+});
+
 describe("targetFromContact", () => {
     it("keeps the userId string as the peer and maps chatType to a kind", () => {
-        const contact = targetFromContact({
-            userId: "31",
-            displayName: "Bob",
-            username: "bob",
-            actions: ["notify"],
-            replyDelayMin: 1,
-            replyDelayMax: 2,
-        });
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+        const contact = targetFromContact(
+            {
+                userId: "31",
+                displayName: "Bob",
+                username: "bob",
+            },
+            store
+        );
+        store.close();
 
         expect(contact).toEqual({
             chatId: "31",
+            peerId: "31",
             kind: "private",
             chatType: "user",
             title: "Bob",
             username: "bob",
             peer: "31",
         });
+    });
+});
+
+describe("targetFromContact with a basic group and a user that share an id", () => {
+    function storeWithPeers(): TelegramHistoryStore {
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+        store.upsertPeers([
+            {
+                peer_key: "21",
+                peer_id: "21",
+                peer_type: "user",
+                kind: "user",
+                display_name: "Invented Ada",
+                username: null,
+                access_hash: "77",
+            },
+            {
+                peer_key: "-21",
+                peer_id: "21",
+                peer_type: "chat",
+                kind: "group",
+                display_name: "Invented basic group",
+                username: null,
+                access_hash: null,
+            },
+        ]);
+        return store;
+    }
+
+    const base = { displayName: "Invented" };
+
+    it("sends Telegram the group's typed peer and stores it under -<id>, and the user's id for the user", () => {
+        const store = storeWithPeers();
+        const group = targetFromContact({ ...base, userId: "21", chatType: "group" }, store);
+        const user = targetFromContact({ ...base, userId: "21" }, store);
+        store.close();
+
+        expect(group?.chatId).toBe("-21");
+        expect(group?.peer).toBeInstanceOf(Api.InputPeerChat);
+        expect([user?.chatId, user?.peer]).toEqual(["21", "21"]);
+    });
+
+    it("gives no target to a group without a typed peers row, never the bare id", () => {
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+        const group = targetFromContact({ ...base, userId: "31", chatType: "group" }, store);
+        store.close();
+
+        expect(group).toBeNull();
     });
 });

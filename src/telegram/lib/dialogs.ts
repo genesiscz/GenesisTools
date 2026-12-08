@@ -2,18 +2,23 @@ import { logger } from "@genesiscz/utils/logger";
 import { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
 import type { Dialog } from "telegram/tl/custom/dialog";
-import { peerInputFromEntity, targetFromStoredPeer } from "./peers";
+import { inputPeerFromRow, peerInputFromEntity, targetFromStoredPeer } from "./peers";
 import type { PeerInput, TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
-import type { ChatType, ContactConfig, TelegramContactV2 } from "./types";
+import type { ChatType, ContactConfig } from "./types";
 
 export type DialogKind = "private" | "bot" | "saved" | "group" | "channel";
 
 export const ALL_DIALOG_KINDS: readonly DialogKind[] = ["private", "bot", "saved", "group", "channel"];
 
 export interface ChatTarget {
-    /** The id history.db stores (messages.chat_id, chats.chat_id): the entity id as a decimal string, as today. */
+    /**
+     * The id history.db stores (messages.chat_id, chats.chat_id, peers.peer_key): the marked id, a user's id, -<id> for
+     * a basic group, -100<id> for a channel or a supergroup. It names one chat where the bare id can name three.
+     */
     chatId: string;
+    /** The bare entity id, as Telegram and the watched-contacts config give it. */
+    peerId: string;
     kind: DialogKind;
     /** The chats.chat_type value. private, bot and saved store "user". */
     chatType: ChatType;
@@ -79,10 +84,12 @@ export function classifyDialog(dialog: DialogLike, selfId: string): ChatTarget |
         return null;
     }
 
-    const chatId = entity.id.toString();
+    const peerId = entity.id.toString();
+    const chatId = peerInputFromEntity(entity)?.peer_key ?? peerId;
 
     return {
         chatId,
+        peerId,
         kind,
         chatType: CHAT_TYPE_OF_KIND[kind],
         title: kind === "saved" ? SAVED_MESSAGES_TITLE : dialog.title || chatId,
@@ -122,6 +129,25 @@ export function parseDialogKinds(input: string): Set<DialogKind> {
     return kinds;
 }
 
+/** True when both targets are one chat: the same marked id. A user and a channel with the same bare id are two chats. */
+export function isSameChat(a: ChatTarget, b: ChatTarget): boolean {
+    return a.chatId === b.chatId;
+}
+
+/** Appends each target that is not one of targets already (isSameChat), in order, with set lookups only. */
+export function addDistinctTargets(targets: ChatTarget[], more: ChatTarget[]): ChatTarget[] {
+    const known = new Set(targets.map((target) => target.chatId));
+
+    for (const target of more) {
+        if (!known.has(target.chatId)) {
+            known.add(target.chatId);
+            targets.push(target);
+        }
+    }
+
+    return targets;
+}
+
 /** The whole dialog list (no 200 cap), filtered by kind. Every dialog goes into the peers table with its access hash. */
 export async function listChatTargets(
     client: TGClient,
@@ -149,6 +175,8 @@ export async function listChatTargets(
     }
 
     store.upsertPeers(peers);
+    // A history that the V5 migration kept under a bare id without a type moves to its group's or channel's id now.
+    store.reconcileUnresolvedChats();
     logger.debug(`telegram: ${dialogs.length} dialogs listed, ${targets.size} of kinds ${[...kinds].join(",")}`);
     return [...targets.values()];
 }
@@ -170,7 +198,7 @@ export async function resolveChatTargets(
     store: TelegramHistoryStore,
     queries: string[],
     kinds: Set<DialogKind> | undefined
-): Promise<{ targets: ChatTarget[]; failure: ChatQueryFailure | null }> {
+): Promise<{ targets: ChatTarget[]; failure: ChatQueryFailure | null; listed: boolean }> {
     const fromStore = new Map<string, ChatTarget>();
 
     if (!kinds) {
@@ -191,29 +219,32 @@ export async function resolveChatTargets(
         const stored = fromStore.get(query);
 
         if (stored) {
-            targets.push(stored);
+            addDistinctTargets(targets, [stored]);
             continue;
         }
 
         const matches = matchChatTarget(listed, query);
 
         if (matches.length !== 1) {
-            return { targets: [], failure: { query, matches } };
+            return { targets: [], failure: { query, matches }, listed: needsList };
         }
 
-        targets.push(matches[0]);
+        addDistinctTargets(targets, [matches[0]]);
     }
 
-    return { targets, failure: null };
+    return { targets, failure: null, listed: needsList };
 }
 
-/** Exact chatId, then @username or username, then title without case. Returns every match. */
-export function matchChatTarget<T extends Pick<ChatTarget, "chatId" | "title" | "username">>(
+/**
+ * The marked id (chatId) or the bare id (peerId, which a user, a group and a channel can share), then @username or
+ * username, then title without case. Returns every match.
+ */
+export function matchChatTarget<T extends Pick<ChatTarget, "chatId" | "title" | "username"> & { peerId?: string }>(
     targets: T[],
     query: string
 ): T[] {
     const trimmed = query.trim();
-    const byId = targets.filter((target) => target.chatId === trimmed);
+    const byId = targets.filter((target) => target.chatId === trimmed || target.peerId === trimmed);
 
     if (byId.length > 0) {
         return byId;
@@ -230,17 +261,65 @@ export function matchChatTarget<T extends Pick<ChatTarget, "chatId" | "title" | 
     return targets.filter((target) => target.title.toLowerCase() === lower);
 }
 
-/** A watched contact as a target: peer is its userId string, as the code passes today. */
-export function targetFromContact(contact: ContactConfig | TelegramContactV2): ChatTarget {
-    const chatType: ChatType = "chatType" in contact ? contact.chatType : "user";
+/** The fields of a watched contact (ContactConfig, TelegramContactV2) that a target needs; no chatType is a user. */
+export type WatchedChat = Pick<ContactConfig, "userId" | "displayName" | "username"> & { chatType?: ChatType };
+
+/**
+ * A watched contact as a target; chatId is chatIdOfContact. A user's peer is its id (a positive id names a user). A
+ * group or a channel gets the typed input peer of its stored peers row (of the same kind), never the bare id, which
+ * GramJS could resolve to a user with the same id; without such a row it returns null, and the caller reads the dialog
+ * list (which stores the row) or refuses the contact.
+ */
+export function targetFromContact(contact: WatchedChat, store: TelegramHistoryStore): ChatTarget | null {
+    const chatType: ChatType = contact.chatType ?? "user";
     const kind: DialogKind = chatType === "user" ? "private" : chatType;
+    const chatId = store.chatIdOfContact({ userId: contact.userId, chatType });
+    let peer: EntityLike = contact.userId;
+
+    if (chatType !== "user") {
+        const row = store.getPeerByKey(chatId);
+        const input = row?.kind === chatType ? inputPeerFromRow(row) : null;
+
+        if (!input) {
+            return null;
+        }
+
+        peer = input;
+    }
 
     return {
-        chatId: contact.userId,
+        chatId,
+        peerId: contact.userId,
         kind,
         chatType,
         title: contact.displayName,
         username: contact.username ?? null,
-        peer: contact.userId,
+        peer,
     };
+}
+
+/** True when a watched contact has no settled chat id or no typed peer yet; a dialog list read gives it both. */
+export function contactNeedsDialogList(contact: WatchedChat, store: TelegramHistoryStore): boolean {
+    const chatType: ChatType = contact.chatType ?? "user";
+    return (
+        !store.resolveContactChatId({ userId: contact.userId, chatType }).known ||
+        targetFromContact(contact, store) === null
+    );
+}
+
+/**
+ * The peer to ask Telegram with for a watched contact: a user's id, or a group's or a channel's typed input peer
+ * (targetFromContact). When the store has no typed row yet, it reads the dialog list once, which stores it. null when the
+ * dialog list has no such chat either; the caller then refuses, never falls back to the bare id.
+ */
+export async function typedPeerOfContact(
+    client: TGClient,
+    store: TelegramHistoryStore,
+    contact: WatchedChat
+): Promise<EntityLike | null> {
+    if (contactNeedsDialogList(contact, store)) {
+        await listChatTargets(client, new Set(ALL_DIALOG_KINDS), store);
+    }
+
+    return targetFromContact(contact, store)?.peer ?? null;
 }

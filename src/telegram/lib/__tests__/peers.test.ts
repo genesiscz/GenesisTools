@@ -3,14 +3,15 @@ import { existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import bigInt from "big-integer";
-import { Api } from "telegram";
+import { Api, utils } from "telegram";
 import type { EntityLike } from "telegram/define";
 import type { ChatTarget } from "../dialogs";
 import {
     backfillSenders,
+    bareIdOfChatKey,
     inputPeerFromRow,
-    peerIdFromSenderId,
     peerInputFromEntity,
+    peerKeyOf,
     senderNamesForExport,
 } from "../peers";
 import { type PeerRow, TelegramHistoryStore } from "../TelegramHistoryStore";
@@ -37,7 +38,9 @@ function channel(id: number, megagroup: boolean, min = false): Api.Channel {
 
 function row(fields: Partial<PeerRow>): PeerRow {
     return {
+        peer_key: "5001",
         peer_id: "5001",
+        peer_type: "user",
         kind: "user",
         display_name: "Invented",
         username: null,
@@ -89,19 +92,24 @@ class SenderClient extends TGClient {
     }
 }
 
-describe("peerIdFromSenderId", () => {
-    it("maps the marked forms of GramJS to the plain entity id", () => {
-        expect(peerIdFromSenderId("5001")).toBe("5001");
-        expect(peerIdFromSenderId("-1007000000001")).toBe("7000000001");
-        expect(peerIdFromSenderId("-4242")).toBe("4242");
-        expect(peerIdFromSenderId("not-a-number")).toBe("not-a-number");
+describe("peerKeyOf", () => {
+    it("gives the marked id of GramJS for each type, short channel ids included", () => {
+        const shortChannel = new Api.PeerChannel({ channelId: bigInt(123456789) });
+
+        expect(peerKeyOf("user", "5001")).toBe("5001");
+        expect(peerKeyOf("chat", "4242")).toBe("-4242");
+        expect(peerKeyOf("channel", "7000000001")).toBe("-1007000000001");
+        expect(peerKeyOf("channel", "123456789")).toBe(utils.getPeerId(shortChannel));
+        expect(peerKeyOf("channel", "123456789")).toBe("-100123456789");
     });
 });
 
 describe("peerInputFromEntity", () => {
     it("reads a user, a basic group and both kinds of channel", () => {
         expect(peerInputFromEntity(inventedUser(5001, { lastName: "Person", username: "invented_one" }))).toEqual({
+            peer_key: "5001",
             peer_id: "5001",
+            peer_type: "user",
             kind: "user",
             display_name: "Invented5001 Person",
             username: "invented_one",
@@ -119,13 +127,20 @@ describe("peerInputFromEntity", () => {
                 })
             )
         ).toEqual({
+            peer_key: "-4242",
             peer_id: "4242",
+            peer_type: "chat",
             kind: "group",
             display_name: "Invented group",
             username: null,
             access_hash: null,
         });
-        expect(peerInputFromEntity(channel(7001, true))).toMatchObject({ kind: "group", access_hash: "55" });
+        expect(peerInputFromEntity(channel(7001, true))).toMatchObject({
+            peer_key: "-1007001",
+            peer_type: "channel",
+            kind: "group",
+            access_hash: "55",
+        });
         expect(peerInputFromEntity(channel(7002, false))).toMatchObject({ kind: "channel", access_hash: "55" });
     });
 
@@ -138,14 +153,19 @@ describe("peerInputFromEntity", () => {
 });
 
 describe("inputPeerFromRow", () => {
-    it("builds the input peer of each kind, and null when a needed hash is missing", () => {
+    it("builds the input peer of each MTProto type, and null when a needed hash is missing", () => {
         expect(inputPeerFromRow(row({ access_hash: "77" }))).toBeInstanceOf(Api.InputPeerUser);
         expect(inputPeerFromRow(row({}))).toBeNull();
-        expect(inputPeerFromRow(row({ kind: "group" }))).toBeInstanceOf(Api.InputPeerChat);
-        expect(inputPeerFromRow(row({ kind: "group", access_hash: "55" }))).toBeInstanceOf(Api.InputPeerChannel);
-        expect(inputPeerFromRow(row({ kind: "channel" }))).toBeNull();
+        expect(inputPeerFromRow(row({ peer_type: "chat", kind: "group" }))).toBeInstanceOf(Api.InputPeerChat);
+        expect(inputPeerFromRow(row({ peer_type: "channel", kind: "group", access_hash: "55" }))).toBeInstanceOf(
+            Api.InputPeerChannel
+        );
+        expect(inputPeerFromRow(row({ peer_type: "channel", kind: "group" }))).toBeNull();
+        expect(inputPeerFromRow(row({ peer_type: "channel", kind: "channel" }))).toBeNull();
 
-        const channelPeer = inputPeerFromRow(row({ peer_id: "7001", kind: "channel", access_hash: "55" }));
+        const channelPeer = inputPeerFromRow(
+            row({ peer_id: "7001", peer_type: "channel", kind: "channel", access_hash: "55" })
+        );
         expect(channelPeer).toBeInstanceOf(Api.InputPeerChannel);
         expect(channelPeer instanceof Api.InputPeerChannel && channelPeer.channelId.toString()).toBe("7001");
     });
@@ -181,6 +201,7 @@ describe("backfillSenders and senderNamesForExport", () => {
         const client = new SenderClient(senders);
         const target: ChatTarget = {
             chatId: GROUP_ID,
+            peerId: GROUP_ID,
             kind: "group",
             chatType: "group",
             title: "Invented group",
@@ -200,6 +221,7 @@ describe("backfillSenders and senderNamesForExport", () => {
         const client = new SenderClient(new Map([[300, inventedUser(20001)]]));
         const target: ChatTarget = {
             chatId: GROUP_ID,
+            peerId: GROUP_ID,
             kind: "group",
             chatType: "group",
             title: "Invented group",
@@ -214,13 +236,44 @@ describe("backfillSenders and senderNamesForExport", () => {
         expect(store.getUnknownSenders(GROUP_ID)).toEqual([{ senderId: "20002", messageId: 302 }]);
     });
 
+    it("does not count a sender whose entity has no name, and asks for it again next time", async () => {
+        store.insertMessages(GROUP_ID, [message(400, "30001")]);
+        const nameless = inventedUser(30001, { firstName: undefined, username: undefined });
+        const client = new SenderClient(new Map([[400, nameless]]));
+        const target: ChatTarget = {
+            chatId: GROUP_ID,
+            peerId: GROUP_ID,
+            kind: "group",
+            chatType: "group",
+            title: "Invented group",
+            username: null,
+            peer: GROUP_ID,
+        };
+
+        const learned = await backfillSenders(client, store, target);
+
+        expect(learned).toBe(0);
+        expect(store.getPeerByKey("30001")?.access_hash).toBe("77");
+        expect(store.getUnknownSenders(GROUP_ID)).toEqual([{ senderId: "30001", messageId: 400 }]);
+    });
+
     it("maps sender ids to names for a group, and gives nothing for a private chat", () => {
         store.upsertChat({ chat_id: GROUP_ID, chat_type: "group", title: "Invented group", username: null });
         store.upsertChat({ chat_id: "5001", chat_type: "user", title: "Invented person", username: null });
         store.upsertPeers([
-            { peer_id: "5001", kind: "user", display_name: "Invented Ada", username: null, access_hash: null },
             {
-                peer_id: "7000000001",
+                peer_key: "5001",
+                peer_id: "5001",
+                peer_type: "user",
+                kind: "user",
+                display_name: "Invented Ada",
+                username: null,
+                access_hash: null,
+            },
+            {
+                peer_key: "-100123456789",
+                peer_id: "123456789",
+                peer_type: "channel",
                 kind: "channel",
                 display_name: "Invented channel",
                 username: null,
@@ -229,7 +282,7 @@ describe("backfillSenders and senderNamesForExport", () => {
         ]);
         const rows = [
             { sender_id: "5001" },
-            { sender_id: "-1007000000001" },
+            { sender_id: "-100123456789" },
             { sender_id: "5003" },
             { sender_id: null },
         ];
@@ -237,10 +290,38 @@ describe("backfillSenders and senderNamesForExport", () => {
         expect(senderNamesForExport(store, GROUP_ID, rows)).toEqual(
             new Map([
                 ["5001", "Invented Ada"],
-                ["-1007000000001", "Invented channel"],
+                ["-100123456789", "Invented channel"],
             ])
         );
         expect(senderNamesForExport(store, "5001", rows)).toBeUndefined();
         expect(senderNamesForExport(store, "6001", rows)).toBeUndefined();
+    });
+});
+
+describe("bareIdOfChatKey", () => {
+    it("derives the bare id of a migrated chat without a peers row from its key and type", () => {
+        const store = new TelegramHistoryStore();
+        store.open(":memory:");
+
+        expect([
+            bareIdOfChatKey(store, "5001", "user"),
+            bareIdOfChatKey(store, "-1005001", "channel"),
+            bareIdOfChatKey(store, "-1001234567890", "group"),
+            bareIdOfChatKey(store, "-1005005", "group"),
+            bareIdOfChatKey(store, "-5001", "group"),
+        ]).toEqual(["5001", "5001", undefined, undefined, "5001"]);
+        store.upsertPeers([
+            {
+                peer_key: "-1005005",
+                peer_id: "5005",
+                peer_type: "channel",
+                kind: "group",
+                display_name: "Invented supergroup",
+                username: null,
+                access_hash: "12",
+            },
+        ]);
+        expect(bareIdOfChatKey(store, "-1005005", "group")).toBe("5005");
+        store.close();
     });
 });

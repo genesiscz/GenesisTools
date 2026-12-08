@@ -722,7 +722,10 @@ export const GENESIS_REPLACE_DESCRIPTION =
     '{ "kind": "regex", "find": { "source": "foo([0-9]+)", "flags": "g" }, "replace": "bar$1" }; a whole-file rewrite ' +
     'is { "kind": "rewrite", "content": "…", "expectSha256": "<sha256>" }: dry-run it without expectSha256, then send ' +
     "that report's sha256Before for the file as expectSha256, because a real run without it is refused), spec " +
-    "(FRSPEC text, the heredoc format of the fable-replace skill), or renameModule ({ file, symbol, to, roots } " +
+    "(FRSPEC text, the heredoc format of the fable-replace skill; its <<< move and <<< copy to=<path> symbol=<name> | " +
+    "lines=<a>-<b> markers take a block from another file by name, and copy leaves that file untouched, takes " +
+    "sha256=<8+ hex of the block, printed by a dry run> as a guard and at=replace to swap a target declaration), or " +
+    "renameModule ({ file, symbol, to, roots } " +
     "renames a type or function and its file, staged as a git rename, and rewrites the imports in the files under " +
     "roots; a file that declares its own symbol of that name is skipped unless includeShadowed), or editsFile / " +
     "specFile / renameModuleFile (an absolute path to a file that holds that input). Every op must match " +

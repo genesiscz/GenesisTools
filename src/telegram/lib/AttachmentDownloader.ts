@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import type { Api } from "telegram";
 import type { EntityLike } from "telegram/define";
+import { writeStaged } from "./staged-file";
 import type { TelegramHistoryStore } from "./TelegramHistoryStore";
 import type { TGClient } from "./TGClient";
 
@@ -12,7 +13,7 @@ const ATTACHMENTS_BASE = toolDataDir("telegram", "chats");
 export interface DownloadOptions {
     /** The file to write; wins over outputDir. */
     outputPath?: string;
-    /** The folder for <messageId>-<index><ext>; default: chats/<chatId>/attachments. */
+    /** The folder for <chatId>-<messageId>-<index><ext>; default: chats/<chatId>/attachments with <messageId>-<index><ext>. */
     outputDir?: string;
     /** The chat's peer for GramJS; default: the chat id. A chat outside the watched list needs its dialog entity. */
     peer?: EntityLike;
@@ -81,23 +82,53 @@ export class AttachmentDownloader {
         }
 
         const ext = this.guessExtension(attachment.mime_type, attachment.file_name);
-        const fileName = options.outputPath
-            ? resolve(options.outputPath)
-            : resolve(dir, `${messageId}-${attachmentIndex}${ext}`);
+        // A shared --output-dir holds files of several chats, and message ids repeat across chats.
+        const baseName = options.outputDir
+            ? `${chatId}-${messageId}-${attachmentIndex}${ext}`
+            : `${messageId}-${attachmentIndex}${ext}`;
+        const fileName = options.outputPath ? resolve(options.outputPath) : resolve(dir, baseName);
+        const { size, sha256 } = await this.streamMediaToFile(targetMessage.media, fileName);
 
-        const buffer = (await this.client.raw.downloadMedia(targetMessage.media, {})) as Buffer;
+        this.store.markAttachmentDownloaded(chatId, messageId, attachmentIndex, fileName, sha256);
 
-        if (!buffer) {
-            throw new Error("Download returned empty buffer");
-        }
+        return { path: fileName, size, sha256 };
+    }
 
-        await Bun.write(fileName, buffer);
+    /**
+     * Streams the media into a staging file of its own (writeStaged) chunk by chunk, hashing each chunk once it is fully
+     * written, and renames it to fileName only after the whole file arrived. So a large file never sits in memory
+     * whole, and a failed download, close or rename leaves no file behind.
+     */
+    private async streamMediaToFile(
+        media: Api.TypeMessageMedia,
+        fileName: string
+    ): Promise<{ size: number; sha256: string }> {
+        const hash = createHash("sha256");
+        let size = 0;
 
-        const hash = createHash("sha256").update(buffer).digest("hex");
+        await writeStaged(fileName, async (file) => {
+            const append = async (chunk: Buffer): Promise<void> => {
+                await file.write(chunk);
+                hash.update(chunk);
+                size += chunk.length;
+            };
 
-        this.store.markAttachmentDownloaded(chatId, messageId, attachmentIndex, fileName, hash);
+            // GramJS writes each chunk through write() and awaits it; writeStaged closes the file.
+            const returned = await this.client.raw.downloadMedia(media, {
+                outputFile: { write: append, close: () => undefined },
+            });
 
-        return { path: fileName, size: buffer.length, sha256: hash };
+            // A media kind that GramJS does not download in chunks (a contact card) comes back as one Buffer.
+            if (size === 0 && Buffer.isBuffer(returned)) {
+                await append(returned);
+            }
+
+            if (size === 0) {
+                throw new Error("Download returned an empty file");
+            }
+        });
+
+        return { size, sha256: hash.digest("hex") };
     }
 
     private guessExtension(mimeType: string | null, fileName: string | null): string {

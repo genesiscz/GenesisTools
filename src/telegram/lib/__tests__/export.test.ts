@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { formatLocalDate, formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { type ExportRow, formatMessages } from "../export";
+import { csvCell, type ExportRow, formatMessages } from "../export";
 
 function row(id: number, iso: string, fields: Partial<ExportRow> = {}): ExportRow {
     const date = new Date(iso);
@@ -81,9 +81,40 @@ describe("formatMessages md", () => {
         expect(labels).toEqual(["Invented Ada", "Invented Bob", "user 5003", "You", "Invented Group"]);
     });
 
-    it("keeps the json output a plain array of the rows", () => {
-        const rows = [row(1, "2026-03-10T12:00:00Z", { text: "invented" })];
+    it("keeps the json output a plain array of the rows, the same text as one stringify", () => {
+        const rows = [
+            row(1, "2026-03-10T12:00:00Z", { text: "invented" }),
+            row(2, "2026-03-10T12:01:00Z", { text: "invented\ntwo lines" }),
+        ];
 
         expect(SafeJSON.parse(formatMessages(rows, "json", "Invented Person"))).toEqual(rows);
+        expect(formatMessages(rows, "json", "Invented Person")).toBe(SafeJSON.stringify(rows, null, 2));
+        expect(formatMessages([], "json", "Invented Person")).toBe("[]");
+    });
+
+    it("escapes Markdown in the title, the sender names, the text and the media description", () => {
+        const at = "2026-03-10T12:00:00Z";
+        const md = formatMessages(
+            [row(1, at, { sender_id: "5001", text: "Use <token> *here*", media_desc: "file_a.pdf" })],
+            "md",
+            "Invented [Group]",
+            new Map([["5001", "Ada_B"]])
+        );
+
+        expect(md.split("\n")[0]).toBe("# Invented \\[Group\\]");
+        expect(md).toContain(`**Ada\\_B**: Use \\<token\\> \\*here\\* _[file\\_a\\.pdf]_`);
+    });
+});
+
+describe("csvCell", () => {
+    it("prefixes a value a spreadsheet would read as a formula and doubles quotes", () => {
+        expect(["=SUM(A1)", "+1", "-2", "@cmd", "\tx", 'plain "quoted"'].map(csvCell)).toEqual([
+            "'=SUM(A1)",
+            "'+1",
+            "'-2",
+            "'@cmd",
+            "'\tx",
+            'plain ""quoted""',
+        ]);
     });
 });

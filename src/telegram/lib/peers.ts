@@ -6,9 +6,6 @@ import type { PeerInput, PeerRow, TelegramHistoryStore } from "./TelegramHistory
 import type { TGClient } from "./TGClient";
 import type { MessageRow } from "./types";
 
-/** GramJS marks a channel id as -(10^12 + id) and a basic group id as -id. */
-const CHANNEL_MARK = 1_000_000_000_000;
-
 /** Telegram's answers when a stored peer does not work for this account: another account's hash, or a chat that is gone. */
 const REFUSED_PEER_TEXTS = [
     "Could not find the input entity",
@@ -18,6 +15,9 @@ const REFUSED_PEER_TEXTS = [
     "USER_ID_INVALID",
     "CHAT_ID_INVALID",
 ];
+
+/** The MTProto peer type: users, basic groups (chat) and channels (supergroups too) have separate id sequences. */
+export type PeerType = "user" | "chat" | "channel";
 
 const DIALOG_KIND_OF_PEER: Record<PeerRow["kind"], DialogKind> = {
     user: "private",
@@ -32,18 +32,16 @@ const BACKFILL_BATCH = 100;
 const BACKFILL_ROUNDS = 3;
 
 /**
- * The peers.peer_id of a messages.sender_id. GramJS stores a sender in the marked form: a user as its id, a basic
- * group as -id and a channel as -(10^12 + id). peer_id is the plain entity id, the chats.chat_id form.
+ * The peers.peer_key of a peer: the marked id GramJS gives it (utils.getPeerId), which is also the messages.sender_id
+ * form. A user is its id, a basic group -id, and a channel "-100" followed by its id. Users, basic groups and channels
+ * have separate id sequences, so the bare id alone can name two peers; the marked id names one.
  */
-export function peerIdFromSenderId(senderId: string): string {
-    const marked = Number(senderId);
-
-    if (!Number.isSafeInteger(marked) || marked >= 0) {
-        return senderId;
+export function peerKeyOf(type: PeerType, id: string): string {
+    if (type === "user") {
+        return id;
     }
 
-    const unmarked = -marked;
-    return String(unmarked < CHANNEL_MARK ? unmarked : unmarked - CHANNEL_MARK);
+    return type === "chat" ? `-${id}` : `-100${id}`;
 }
 
 function userDisplayName(user: Api.User): string {
@@ -60,7 +58,9 @@ function usableHash(entity: Api.User | Api.Channel): string | null {
 export function peerInputFromEntity(entity: unknown): PeerInput | null {
     if (entity instanceof Api.User) {
         return {
+            peer_key: peerKeyOf("user", entity.id.toString()),
             peer_id: entity.id.toString(),
+            peer_type: "user",
             kind: "user",
             display_name: userDisplayName(entity),
             username: entity.username ?? null,
@@ -70,7 +70,9 @@ export function peerInputFromEntity(entity: unknown): PeerInput | null {
 
     if (entity instanceof Api.Chat) {
         return {
+            peer_key: peerKeyOf("chat", entity.id.toString()),
             peer_id: entity.id.toString(),
+            peer_type: "chat",
             kind: "group",
             display_name: entity.title,
             username: null,
@@ -80,7 +82,9 @@ export function peerInputFromEntity(entity: unknown): PeerInput | null {
 
     if (entity instanceof Api.Channel) {
         return {
+            peer_key: peerKeyOf("channel", entity.id.toString()),
             peer_id: entity.id.toString(),
+            peer_type: "channel",
             kind: entity.megagroup ? "group" : "channel",
             display_name: entity.title,
             username: entity.username ?? null,
@@ -92,13 +96,14 @@ export function peerInputFromEntity(entity: unknown): PeerInput | null {
 }
 
 /**
- * The input peer GramJS needs, built without a dialog list read. A group without a hash is a basic group, which needs
- * none. Returns null when the kind needs a hash and none is stored.
+ * The input peer GramJS needs, built without a dialog list read, by the stored MTProto type: a basic group needs no
+ * hash. Returns null when a user or a channel (a supergroup too) has no stored hash; the caller then reads the dialog
+ * list, never guesses another type.
  */
 export function inputPeerFromRow(row: PeerRow): Api.TypeInputPeer | null {
     const id = bigInt(row.peer_id);
 
-    if (row.kind === "group" && !row.access_hash) {
+    if (row.peer_type === "chat") {
         return new Api.InputPeerChat({ chatId: id });
     }
 
@@ -108,7 +113,7 @@ export function inputPeerFromRow(row: PeerRow): Api.TypeInputPeer | null {
 
     const accessHash = bigInt(row.access_hash);
 
-    if (row.kind === "user") {
+    if (row.peer_type === "user") {
         return new Api.InputPeerUser({ userId: id, accessHash });
     }
 
@@ -121,28 +126,39 @@ export function isRefusedPeerError(err: unknown): boolean {
     return REFUSED_PEER_TEXTS.some((refusal) => text.includes(refusal));
 }
 
+/** The one stored peer of an id query: a marked id (-100…, -…) names one peer, a bare id one only when no other type has it. */
+function storedPeerOf(store: TelegramHistoryStore, query: string): PeerRow | null {
+    if (/^-\d+$/.test(query)) {
+        return store.getPeerByKey(query);
+    }
+
+    if (!/^\d+$/.test(query)) {
+        return null;
+    }
+
+    const rows = store.getPeersById(query);
+    return rows.length === 1 ? rows[0] : null;
+}
+
 /**
- * The chat of an exact numeric id from its peers row, without the dialog list. One messages.Search call (the message
- * count) checks the stored peer first. Returns null when the query is not a numeric id or has no usable row, and when
- * Telegram refuses the stored peer (one info line; the caller then reads the dialog list).
+ * The chat of an exact numeric id from its peers row, without the dialog list. The id is a bare id, or the marked id
+ * (-100… for a channel, -… for a basic group) when users, groups and channels share the bare id. One messages.Search
+ * call (the message count) checks the stored peer first. Returns null when the query is not an id, has no usable row or
+ * several (the dialog list then names them), and when Telegram refuses the stored peer (one info line).
  */
 export async function targetFromStoredPeer(
     client: TGClient,
     store: TelegramHistoryStore,
     query: string
 ): Promise<ChatTarget | null> {
-    const chatId = query.trim();
-
-    if (!/^\d+$/.test(chatId)) {
-        return null;
-    }
-
-    const row = store.getPeer(chatId);
+    const row = storedPeerOf(store, query.trim());
     const peer = row ? inputPeerFromRow(row) : null;
 
     if (!row || !peer) {
         return null;
     }
+
+    const chatId = row.peer_key;
 
     try {
         await client.getMessageCount(peer);
@@ -161,6 +177,7 @@ export async function targetFromStoredPeer(
     const chat = store.getChat(chatId);
     return {
         chatId,
+        peerId: row.peer_id,
         kind: DIALOG_KIND_OF_PEER[row.kind],
         chatType: row.kind,
         title: chat?.title || row.display_name || chatId,
@@ -198,10 +215,10 @@ export async function backfillSenders(
                 return peer ? [peer] : [];
             });
             store.upsertPeers(peers);
-            const named = new Set(peers.map((peer) => peer.peer_id));
+            const named = new Set(peers.filter((peer) => peer.display_name !== "").map((peer) => peer.peer_key));
 
             for (const sender of chunk) {
-                if (named.has(peerIdFromSenderId(sender.senderId))) {
+                if (named.has(sender.senderId)) {
                     learned++;
                 } else {
                     missed.push(sender);
@@ -216,6 +233,12 @@ export async function backfillSenders(
     return learned;
 }
 
+/** True for a group or a channel, whose md export names each sender; a private chat keeps the one-title form. */
+export function exportNamesSenders(store: TelegramHistoryStore, chatId: string): boolean {
+    const chatType = store.getChat(chatId)?.chat_type;
+    return chatType === "group" || chatType === "channel";
+}
+
 /**
  * For the md export of a group or a channel: messages.sender_id to the display name, for each sender with a named peers
  * row. undefined for a private chat or a chat without a chats row, so its export keeps the one-title form.
@@ -225,23 +248,38 @@ export function senderNamesForExport(
     chatId: string,
     rows: Pick<MessageRow, "sender_id">[]
 ): Map<string, string> | undefined {
-    const chatType = store.getChat(chatId)?.chat_type;
-
-    if (chatType !== "group" && chatType !== "channel") {
+    if (!exportNamesSenders(store, chatId)) {
         return undefined;
     }
 
     const senderIds = [...new Set(rows.flatMap((row) => (row.sender_id ? [row.sender_id] : [])))];
-    const names = store.getPeerNames(senderIds.map(peerIdFromSenderId));
-    const bySender = new Map<string, string>();
+    return store.getPeerNames(senderIds);
+}
 
-    for (const senderId of senderIds) {
-        const name = names.get(peerIdFromSenderId(senderId));
+/**
+ * The bare id of a chats.chat_id (a marked id): its peers row's peer_id when there is one; else a user's id is its
+ * key, a channel's is the key without "-100", and a basic group's "-<id>" is the key without "-". A group key that
+ * starts with "-100" and has no peers row reads two ways (the supergroup -100<id> or the basic group -<100…>), so it
+ * gets no bare id (undefined) and is selected by its marked id, title or username only.
+ */
+export function bareIdOfChatKey(store: TelegramHistoryStore, chatId: string, chatType: string): string | undefined {
+    const peer = store.getPeerByKey(chatId);
 
-        if (name) {
-            bySender.set(senderId, name);
-        }
+    if (peer) {
+        return peer.peer_id;
     }
 
-    return bySender;
+    if (chatType === "user" || !chatId.startsWith("-")) {
+        return chatId;
+    }
+
+    if (chatType === "channel") {
+        return chatId.slice(4);
+    }
+
+    if (chatId.startsWith("-100")) {
+        return undefined;
+    }
+
+    return chatId.slice(1);
 }

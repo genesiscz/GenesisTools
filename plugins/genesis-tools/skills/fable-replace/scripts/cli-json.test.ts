@@ -425,3 +425,53 @@ describe("a git fixture: --find, --rename-module, --rollback and an untracked gi
         expect(await git("status", "--porcelain")).toBe("?? kept.ts");
     });
 });
+describe("a copy marker through the spec door", () => {
+    const SRC =
+        "export const keep = 1;\n\n/** Adds. */\nexport function add(a: number, b: number): number {\n    return a + b;\n}\n";
+    const spec = (extra: string): string => `@@ src.ts\n<<< copy to=dst.ts ${extra}\n>>>\n`;
+
+    test("a dry run prints the located lines and hash, a real run pastes and leaves the source alone", async () => {
+        put("copy/src.ts", SRC);
+        put("copy/dst.ts", "export const other = 2;\n");
+        const cwd = path.join(base, "copy");
+        const dry = await cli(["--json", "--dry", "--cwd", cwd], { cwd: base, stdin: spec("symbol=add") });
+
+        expect(dry.status).toBe(0);
+        const desc = reportOf(dry).files[0].ops[0].desc;
+        expect(desc).toContain("copy add (src.ts:3-6, sha256 ");
+        const hash = /sha256 ([0-9a-f]{12})/.exec(desc)?.[1] ?? "";
+        expect(hash).toHaveLength(12);
+
+        const real = await cli(["--json", "--cwd", cwd], { cwd: base, stdin: spec(`lines=3-6 sha256=${hash}`) });
+        expect(real.status).toBe(0);
+        expect(read("copy/src.ts")).toBe(SRC);
+        expect(read("copy/dst.ts")).toContain("/** Adds. */\nexport function add(a: number, b: number): number {");
+    });
+
+    test("a stale sha256 refuses the run with exit 2 and writes nothing", async () => {
+        put("copy2/src.ts", `// shifted\n${SRC}`);
+        put("copy2/dst.ts", "export const other = 2;\n");
+        const child = await cli(["--json", "--cwd", path.join(base, "copy2")], {
+            cwd: base,
+            stdin: spec("lines=3-6 sha256=0123456789ab"),
+        });
+
+        expect(child.status).toBe(2);
+        expect(child.stdout).toContain("the file changed since it was read");
+        expect(read("copy2/dst.ts")).toBe("export const other = 2;\n");
+    });
+
+    test("at=replace takes the target declaration from the body", async () => {
+        put("copy3/src.ts", SRC);
+        put("copy3/dst.ts", "/** Old. */\nexport function add(): number {\n    return 0;\n}\n");
+        const child = await cli(["--json", "--cwd", path.join(base, "copy3")], {
+            cwd: base,
+            stdin: "@@ src.ts\n<<< copy to=dst.ts symbol=add at=replace\nadd\n>>>\n",
+        });
+
+        expect(child.status).toBe(0);
+        expect(read("copy3/dst.ts")).toBe(
+            "/** Adds. */\nexport function add(a: number, b: number): number {\n    return a + b;\n}\n"
+        );
+    });
+});

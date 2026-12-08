@@ -112,11 +112,17 @@ spec (git-marker shaped, no escaping, heredoc-friendly; pick a delimiter that ca
   <<< create  (whole file content) create a new file; refuses an existing one
   <<< move to=<path> symbol=<name> | lines=<a>-<b>   (empty body) cut the block here, paste it there;
                                    a target that does not exist is created. at=after|before puts it
-                                   against the body as anchor. imports=fix: the target gains the imports
+                                   against the body as anchor; at=replace and sha256= work as for copy
+                                   below. imports=fix: the target gains the imports
                                    the block uses, this file drops the ones only the block used, and
                                    every importer of a moved export is re-pointed (TS/JS, Swift, PHP).
                                    visibility=widen also exports or widens what must cross the cut.
                                    Every refusal and warning prints the spec text that fixes it.
+  <<< copy to=<path> symbol=<name> | lines=<a>-<b>   (empty body) the same paste, but this file is never
+                                   touched. sha256=<hex> (8+ hex characters of the block's sha256, printed
+                                   by a dry run) refuses the batch when the lines are not the ones you read.
+                                   at=replace (body = the target's declaration name) swaps that declaration
+                                   of the target for the block. imports=fix (TS/JS) only adds imports.
 
 Bodies are raw, line for line. Only a line that is exactly === or >>> is special inside a block:
 write such a line as \\=== or \\>>>. Ops apply in order, each sees the previous op's output.

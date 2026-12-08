@@ -48,6 +48,10 @@ describe("TGClient.getMessages with a takeout", () => {
         Object.assign(client.raw, {
             getInputEntity: async () => INPUT_PEER,
             invoke: async (request: Api.InvokeWithTakeout) => {
+                if (request.query instanceof Api.messages.GetSplitRanges) {
+                    return [];
+                }
+
                 requests.push(request);
                 return pages.shift();
             },
@@ -73,6 +77,72 @@ describe("TGClient.getMessages with a takeout", () => {
     });
 });
 
+describe("TGClient.getMessages with a takeout and split ranges", () => {
+    it("reads each range newest first through InvokeWithMessagesRange, each until its empty page", async () => {
+        const client = new TGClient(1, "0".repeat(32));
+        const older = new Api.MessageRange({ minId: 1, maxId: 5 });
+        const newer = new Api.MessageRange({ minId: 6, maxId: 10 });
+        const pagesByRange = new Map<number, Api.messages.Messages[]>([
+            [10, [page([invented(9), invented(8)]), page([])]],
+            [5, [page([invented(3), invented(2)]), page([])]],
+        ]);
+        const asked: Array<[number, number]> = [];
+        Object.assign(client.raw, {
+            getInputEntity: async () => INPUT_PEER,
+            invoke: async (request: Api.InvokeWithTakeout) => {
+                if (request.query instanceof Api.messages.GetSplitRanges) {
+                    return [older, newer];
+                }
+
+                if (!(request.query instanceof Api.InvokeWithMessagesRange)) {
+                    throw new Error("a takeout page without its message range");
+                }
+
+                const getHistory = request.query.query;
+                asked.push([
+                    request.query.range.maxId,
+                    getHistory instanceof Api.messages.GetHistory ? getHistory.offsetId : -1,
+                ]);
+                return pagesByRange.get(request.query.range.maxId)?.shift();
+            },
+        });
+
+        const ids = await collectIds(client.getMessages("4242", { takeout: { id: bigInt(77) } }));
+
+        expect(ids).toEqual([9, 8, 3, 2]);
+        expect(asked).toEqual([
+            [10, 0],
+            [10, 8],
+            [5, 0],
+            [5, 2],
+        ]);
+    });
+
+    it("skips a range that holds no message below maxId", async () => {
+        const client = new TGClient(1, "0".repeat(32));
+        const ranges = [new Api.MessageRange({ minId: 1, maxId: 5 }), new Api.MessageRange({ minId: 6, maxId: 10 })];
+        const asked: number[] = [];
+        Object.assign(client.raw, {
+            getInputEntity: async () => INPUT_PEER,
+            invoke: async (request: Api.InvokeWithTakeout) => {
+                if (request.query instanceof Api.messages.GetSplitRanges) {
+                    return ranges;
+                }
+
+                if (request.query instanceof Api.InvokeWithMessagesRange) {
+                    asked.push(request.query.range.maxId);
+                }
+
+                return page([]);
+            },
+        });
+
+        await collectIds(client.getMessages("4242", { takeout: { id: bigInt(77) }, maxId: 6 }));
+
+        expect(asked).toEqual([5]);
+    });
+});
+
 describe("TGClient.disconnect", () => {
     it("clears the GramJS release timers and closes the media connections before it destroys the client", async () => {
         const client = new TGClient(1, "0".repeat(32));
@@ -93,6 +163,24 @@ describe("TGClient.disconnect", () => {
         await client.disconnect();
 
         expect([timers.size, cleaned, destroyed]).toEqual([0, [2], true]);
+    });
+
+    it("destroys the client even when a media connection fails to close, then throws that error", async () => {
+        const client = new TGClient(1, "0".repeat(32));
+        let destroyed = false;
+        Object.assign(client.raw, {
+            _exportedSenderReleaseTimeouts: new Map(),
+            _exportedSenderPromises: new Map([[4, Promise.resolve(undefined)]]),
+            _cleanupExportedSender: async () => {
+                throw new Error("invented cleanup failure");
+            },
+            destroy: async () => {
+                destroyed = true;
+            },
+        });
+
+        await expect(client.disconnect()).rejects.toThrow("invented cleanup failure");
+        expect(destroyed).toBe(true);
     });
 });
 
@@ -126,5 +214,34 @@ describe("TGClient.getMessages without a takeout", () => {
             { limit: 3000, offsetId: 1001, offsetDate: undefined },
         ]);
         expect(offsetIdKeys).toEqual([false, true, true]);
+    });
+
+    it("passes maxId only on the first call, and no key with an undefined value", async () => {
+        const client = new TGClient(1, "0".repeat(32));
+        const all = Array.from({ length: 4000 }, (_, index) => invented(4000 - index));
+        const keys: string[][] = [];
+        Object.assign(client.raw, {
+            iterMessages: (_peer: unknown, params: { limit?: number; offsetId?: number; maxId?: number }) => {
+                keys.push(Object.keys(params).sort());
+                const below = params.offsetId ?? params.maxId ?? Number.POSITIVE_INFINITY;
+                const start = all.findIndex((message) => message.id < below);
+                const chunk = all.slice(start, start + (params.limit ?? all.length));
+
+                return (async function* () {
+                    yield* chunk;
+                })();
+            },
+        });
+
+        const withMaxId = await collectIds(client.getMessages("4242", { maxId: 3901, limit: 3500 }));
+        const plainKeys = keys.splice(0);
+        await collectIds(client.getMessages("4242", { limit: 10 }));
+
+        expect([withMaxId.length, withMaxId[0], withMaxId.at(-1)]).toEqual([3500, 3900, 401]);
+        expect(plainKeys).toEqual([
+            ["limit", "maxId"],
+            ["limit", "offsetId"],
+        ]);
+        expect(keys).toEqual([["limit"]]);
     });
 });

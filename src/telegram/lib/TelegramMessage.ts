@@ -7,6 +7,11 @@ export class TelegramMessage {
         return this.message.id;
     }
 
+    /** The typed peer of the chat the message is in (PeerUser, PeerChat or PeerChannel). */
+    get chatPeer(): Api.TypePeer {
+        return this.message.peerId;
+    }
+
     get text(): string {
         return this.message.text ?? "";
     }
