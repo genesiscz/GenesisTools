@@ -611,12 +611,19 @@ export function daysSince(ts: string, now: Date = new Date()): number {
     return Number.isNaN(at) ? 0 : Math.max(0, Math.floor((now.getTime() - at) / 86_400_000));
 }
 
-/** The days an item may stay in a state before the grid marks it as stale (M3-14). Other states never go stale. */
+/**
+ * The days an item may stay in a state before the grid marks it as stale (M3-14), when the settings name none (their
+ * `staleDays` has the same defaults). Other states never go stale.
+ */
 export const STALE_DAYS: Partial<Record<string, number>> = { active: 3, fixed: 7, reopened: 2 };
 
 /** True when an item has stayed in its state longer than that state allows. */
-export function isStale(node: Pick<OutlineNode, "state" | "stateSinceTs">, now: Date = new Date()): boolean {
-    const limit = STALE_DAYS[node.state];
+export function isStale(
+    node: Pick<OutlineNode, "state" | "stateSinceTs">,
+    now: Date = new Date(),
+    limits: Partial<Record<string, number>> = STALE_DAYS
+): boolean {
+    const limit = limits[node.state];
     return limit !== undefined && daysSince(node.stateSinceTs, now) > limit;
 }
 
