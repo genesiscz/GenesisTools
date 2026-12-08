@@ -217,6 +217,37 @@ const blankStatements = (masked: string, statements: ImportStatement[]): string 
     return out;
 };
 
+/** A top-level line that runs nothing when the module loads: a declaration, an export, a bracket, a decorator, a directive. */
+const LOAD_FREE_LINE =
+    /^(?:(?:export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:async[ \t]+)?(?:const|let|var|function|class|interface|type|enum|namespace|module|global)(?=[ \t{*])|export[ \t]*(?:\{|\*|type[ \t]*\{|default\b|=)|[)}\]@;"'`])/;
+const STYLESHEET = /\.(?:css|scss|sass|less|styl|pcss)$/i;
+
+/**
+ * Whether loading a module runs code: a line at depth 0 and column 0 that is not an import, a declaration (or an
+ * export of one), a closing bracket, a decorator or a directive. `registerAll();` at the top makes it true;
+ * `export const x = make();` counts as a declaration. Comments and literals are masked first.
+ */
+export const runsAtLoadText = (text: string): boolean => {
+    const masked = maskNonCode(text);
+    const body = blankStatements(masked, parseImports(text, masked));
+    let depth = 0;
+    for (const line of body.split("\n")) {
+        if (depth === 0 && /^\S/.test(line) && !line.startsWith("#!") && !LOAD_FREE_LINE.test(line)) {
+            return true;
+        }
+
+        for (const char of line) {
+            if (char === "{" || char === "(" || char === "[") {
+                depth++;
+            } else if (char === "}" || char === ")" || char === "]") {
+                depth = Math.max(0, depth - 1);
+            }
+        }
+    }
+
+    return false;
+};
+
 export interface DeclarationInfo {
     exported: boolean;
     /** An interface or type alias, which an import must name with `type`. */
@@ -703,6 +734,8 @@ interface FilePlan {
     /** Statement index → its new module, when every name it imports follows a move. */
     respecified: Map<number, { specifier: string; abs: string }>;
     removed: Set<number>;
+    /** Statements whose bindings all left, kept as `import "<module>";` because the module runs code at load. */
+    bare: Set<number>;
     additions: Addition[];
     /** Names the file binds at top level (imports and declarations), for skipping duplicates and refusing a clash. */
     bound: Map<string, Binding>;
@@ -955,7 +988,10 @@ const addTo = (plan: FilePlan, addition: Addition): void => {
                 willResolveTo(plan, index) === addition.resolvedAbs
         );
         if (joinable !== -1) {
-            const current = plan.named.get(joinable) ?? plan.statements[joinable].named ?? [];
+            // A statement kept bare gets its first binding back, so the module is still imported once.
+            const current = plan.bare.delete(joinable)
+                ? []
+                : (plan.named.get(joinable) ?? plan.statements[joinable].named ?? []);
             plan.named.set(joinable, mergeNamed(current, addition.named));
             return;
         }
@@ -1033,27 +1069,30 @@ const planOps = (plan: FilePlan, label: string): Op[] => {
     for (const [index, statement] of plan.statements.entries()) {
         const named = plan.named.get(index);
         const respecified = plan.respecified.get(index);
+        const bare = plan.bare.has(index);
         const removed = plan.removed.has(index);
         const extra = [...(before.get(index) ?? []), ...(after.get(index) ?? [])];
-        if (named === undefined && respecified === undefined && !removed && extra.length === 0) {
+        if (named === undefined && respecified === undefined && !removed && !bare && extra.length === 0) {
             continue;
         }
 
         const specifier = respecified?.specifier ?? statement.specifier;
-        const own = removed
-            ? []
-            : [
-                  named === undefined
-                      ? withSpecifier(statement, specifier)
-                      : renderStatement(statement, named, specifier, {
-                            quote: statement.quote,
-                            semicolon: statement.semicolon,
-                            multiline: auto ? "auto" : statement.multiline,
-                            ...(style.width === undefined ? {} : { width: style.width }),
-                            indent: statement.multiline ? statement.indent : style.indent,
-                            trailingComma: statement.multiline ? statement.trailingComma : style.trailingComma,
-                        }),
-              ];
+        const own = bare
+            ? [`import ${statement.quote}${specifier}${statement.quote}${statement.semicolon ? ";" : ""}`]
+            : removed
+              ? []
+              : [
+                    named === undefined
+                        ? withSpecifier(statement, specifier)
+                        : renderStatement(statement, named, specifier, {
+                              quote: statement.quote,
+                              semicolon: statement.semicolon,
+                              multiline: auto ? "auto" : statement.multiline,
+                              ...(style.width === undefined ? {} : { width: style.width }),
+                              indent: statement.multiline ? statement.indent : style.indent,
+                              trailingComma: statement.multiline ? statement.trailingComma : style.trailingComma,
+                          }),
+                ];
         const parts = [...(before.get(index) ?? []), ...own, ...(after.get(index) ?? [])];
         const eatsNewline = parts.length === 0 && plan.text[statement.end] === "\n";
         ops.push({
@@ -1314,6 +1353,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 named: new Map(),
                 respecified: new Map(),
                 removed: new Set(),
+                bare: new Set(),
                 additions: [],
                 bound,
                 style: fileStyle(abs, text, statements),
@@ -1323,6 +1363,38 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
         }
 
         return plan;
+    };
+
+    // An import whose bindings all leave goes, unless its module runs code at load: then it stays bare.
+    const loadCache = new Map<string, boolean>();
+    const runsAtLoad = (moduleAbs: string | null, specifier: string): boolean => {
+        if (moduleAbs === null) {
+            return isRelative(specifier) && STYLESHEET.test(specifier);
+        }
+
+        let known = loadCache.get(moduleAbs);
+        if (known === undefined) {
+            known = !moduleAbs.endsWith(".d.ts") && runsAtLoadText(read(moduleAbs) ?? "");
+            loadCache.set(moduleAbs, known);
+        }
+
+        return known;
+    };
+    const dropOrBare = (plan: FilePlan, index: number): void => {
+        const statement = plan.statements[index];
+        const named = statement.named ?? [];
+        const typesOnly =
+            statement.typeOnly ||
+            (statement.defaultName === undefined &&
+                statement.namespace === undefined &&
+                named.length > 0 &&
+                named.every((entry) => /^type\s/.test(entry.raw.trim())));
+        if (!typesOnly && runsAtLoad(plan.resolved[index], statement.specifier)) {
+            plan.bare.add(index);
+            plan.named.delete(index);
+        } else {
+            plan.removed.add(index);
+        }
     };
 
     // One declaration can bind several names (`const { a, b } = x`); it gets one `export`.
@@ -1463,7 +1535,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
             }
 
             if (named.length === 0 && headsGone.length === heads.length) {
-                source.removed.add(index);
+                dropOrBare(source, index);
                 continue;
             }
 
@@ -1555,7 +1627,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
 
                 const kept = current.filter((entry) => !copiedHere.has(entry.local));
                 if (kept.length === 0 && statement.defaultName === undefined && statement.namespace === undefined) {
-                    target.removed.add(index);
+                    dropOrBare(target, index);
                 } else {
                     target.named.set(index, kept);
                 }
@@ -1866,7 +1938,9 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                     destinations.size === 1 &&
                     only !== undefined &&
                     only !== file &&
-                    !plan.named.has(index);
+                    !plan.named.has(index) &&
+                    // A module that runs code at load must still be imported: the line stays bare beside the new one.
+                    (statement.typeOnly || !runsAtLoad(plan.resolved[index], statement.specifier));
                 if (whole) {
                     // Every name follows one move: swap the module path in place, so the line keeps
                     // its position and its bytes, which is the diff a person would write.
@@ -1875,7 +1949,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
                 }
 
                 if (kept.length === 0 && statement.defaultName === undefined && statement.namespace === undefined) {
-                    plan.removed.add(index);
+                    dropOrBare(plan, index);
                 } else {
                     plan.named.set(index, kept);
                 }

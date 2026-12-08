@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { FableReplaceError } from "./internal";
 import { blockEndLine, docCommentStart, expandMoves, locateBlock } from "./move-blocks";
-import { selectTsReader } from "./move-imports-ts";
+import { runsAtLoadText, selectTsReader } from "./move-imports-ts";
 import { parseSpec } from "./spec";
 import { externalParseError, run } from "./sweep-many-files";
 
@@ -2758,6 +2758,122 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
         expect(String(failure)).toContain("TypeScript/JavaScript only");
         expect(String(failure)).toContain("<<< copy to=B.swift symbol=hello");
         expect(readFileSync(join(dir, "B.swift"), "utf8")).toBe("func other() {}\n");
+    });
+});
+
+describe("an import whose module runs code at load stays bare", () => {
+    const REGISTER =
+        'export const registry: string[] = [];\n\nexport function add(name: string): void {\n    registry.push(name);\n}\n\nadd("boot");\n';
+    const PLAIN =
+        "export const registry: string[] = [];\n\nexport function add(name: string): void {\n    registry.push(name);\n}\n";
+    const setup = (lib: string): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-bare-"));
+        writeFileSync(join(dir, "register.ts"), lib);
+        writeFileSync(
+            join(dir, "src.ts"),
+            'import { add } from "./register";\n\nexport function boot(): void {\n    add("x");\n}\n\nexport const keep = 1;\n'
+        );
+        return dir;
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+
+    test('a move that takes the source\'s last binding of a module with a top-level call keeps import "./register"', async () => {
+        const dir = setup(REGISTER);
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "boot.ts", symbol: "boot", imports: "fix" }],
+        });
+        expect(read(dir, "src.ts")).toBe('import "./register";\n\nexport const keep = 1;\n');
+        expect(read(dir, "boot.ts")).toContain('import { add } from "./register";');
+    });
+
+    test("the same move drops the line when the module only declares", async () => {
+        const dir = setup(PLAIN);
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "boot.ts", symbol: "boot", imports: "fix" }],
+        });
+        expect(read(dir, "src.ts")).toBe("export const keep = 1;\n");
+    });
+
+    test("an importer re-pointed away from a module with load-time code keeps it bare", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-bare-importer-"));
+        writeFileSync(
+            join(dir, "lib.ts"),
+            'export function hello(): string {\n    return "hi";\n}\n\nconsole.log("lib loaded");\n'
+        );
+        writeFileSync(join(dir, "user.ts"), 'import { hello } from "./lib";\n\nexport const u = hello();\n');
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "lib.ts", to: "hello.ts", symbol: "hello", imports: "fix" }],
+        });
+        const user = read(dir, "user.ts");
+        expect(user).toContain('import "./lib";');
+        expect(user).toContain('import { hello } from "./hello";');
+    });
+
+    test("a copy that replaces the target's import of a module with load-time code keeps it bare", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-bare-copy-"));
+        writeFileSync(
+            join(dir, "src.ts"),
+            'export function walk(): number {\n    return 1;\n}\n\nconsole.log("src loaded");\n'
+        );
+        writeFileSync(join(dir, "dst.ts"), 'import { walk } from "./src";\n\nexport const w = walk();\n');
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "walk", mode: "copy", imports: "fix" }],
+        });
+        const dst = read(dir, "dst.ts");
+        expect(dst).toContain('import "./src";');
+        expect(dst).not.toContain("import { walk }");
+        expect(dst).toContain("export function walk(): number {");
+    });
+
+    test("runsAtLoadText reads top-level statements only", () => {
+        const declares = [
+            '"use strict";',
+            'import { a } from "./a";',
+            "export const x = make({",
+            "    if: 1,",
+            "});",
+            "export default class Box {}",
+            "@sealed",
+            "export class Sealed {}",
+            "declare global {",
+            "    interface Window { x: number }",
+            "}",
+            "export { x as y };",
+            'export * from "./b";',
+            "// registerAll();",
+            "const big = `",
+            "registerAll();",
+            "`;",
+            "export type T = string;",
+        ].join("\n");
+        expect(runsAtLoadText(declares)).toBe(false);
+        expect(runsAtLoadText(`${declares}\nregisterAll();\n`)).toBe(true);
+        expect(runsAtLoadText("if (process.env.X) {\n    setup();\n}\n")).toBe(true);
+        expect(runsAtLoadText("module.exports = { a: 1 };\n")).toBe(true);
+        expect(runsAtLoadText("export function f(): void {\n    sideEffect();\n}\n")).toBe(false);
+    });
+
+    test("a type import never stays bare", async () => {
+        const dir = setup(REGISTER);
+        writeFileSync(
+            join(dir, "src.ts"),
+            'import type { Name } from "./register";\n\nexport function boot(n: Name): Name {\n    return n;\n}\n\nexport const keep = 1;\n'
+        );
+        writeFileSync(join(dir, "register.ts"), `${REGISTER}export type Name = string;\n`);
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "boot.ts", symbol: "boot", imports: "fix" }],
+        });
+        expect(read(dir, "src.ts")).toBe("export const keep = 1;\n");
     });
 });
 
