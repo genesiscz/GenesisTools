@@ -2,6 +2,7 @@
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { NextAction } from "@genesiscz/utils/output/reply";
+import { type ChecklistCount, checklistCount } from "./checklist";
 import type { Change } from "./model/change";
 import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item";
 import { asItemId, stampOf } from "./model/item";
@@ -322,6 +323,8 @@ export interface TriageRow {
     /** When it was created (spotted), so a triage row can say its age. */
     createdTs: string;
     worker?: string;
+    /** The ticked and all task lines of its acceptance text, so the line says "2/3" before a confirm. */
+    checks?: ChecklistCount;
     next: NextAction[];
 }
 
@@ -427,6 +430,7 @@ export async function triage(db: Database, project: string | undefined, alive: L
             continue;
         }
 
+        const checks = checklistCount(item.acceptance);
         rows.push({
             ref: item.id,
             group,
@@ -444,6 +448,7 @@ export async function triage(db: Database, project: string | undefined, alive: L
             ...(item.createdBy.harness.length > 0 ? { spottedHarness: item.createdBy.harness } : {}),
             createdTs: item.createdTs,
             ...(worker !== null ? { worker: workerLabel(worker) } : {}),
+            ...(checks !== undefined ? { checks } : {}),
             next: triageNext(item, group),
         });
     }

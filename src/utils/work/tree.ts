@@ -4,6 +4,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { type ChecklistCount, checklistCount } from "./checklist";
 import type { ItemId, WorkerStamp } from "./model/item";
 import { asItemId } from "./model/item";
 import type { ItemState, ItemType } from "./model/vocab";
@@ -60,6 +61,8 @@ export interface OutlineNode extends Omit<ItemRow, "type"> {
     /** Open or reopened, unclaimed, not blocked, and no open item below it. */
     ready: boolean;
     hours?: OutlineHours;
+    /** The ticked and all task lines of its acceptance text; absent when it has none. */
+    checks?: ChecklistCount;
 }
 
 export type OutlineOrder = "rank" | "created" | "updated" | "due";
@@ -606,6 +609,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             return state !== undefined && isOpenState(state);
         });
         const hours = hoursIn(graph, [node.id, ...below]);
+        const checks = checklistCount(item.acceptance);
         nodes.push({
             ...toRow(item, node.slot ?? undefined),
             key: node.key,
@@ -632,6 +636,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
                 blockedBy === 0 &&
                 !openBelow,
             ...(hours !== undefined ? { hours } : {}),
+            ...(checks !== undefined ? { checks } : {}),
         });
     }
 
