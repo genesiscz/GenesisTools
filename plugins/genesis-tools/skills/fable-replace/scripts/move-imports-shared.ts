@@ -81,6 +81,12 @@ export const usesName = (masked: string, name: string): boolean => {
     return false;
 };
 
+/** A path as a message shows it: relative to cwd inside it, absolute outside (a seat's scratch file), so a pasted fix works. */
+export const displayPath = (cwd: string, abs: string): string => {
+    const rel = path.relative(cwd, abs);
+    return rel.startsWith("..") || path.isAbsolute(rel) ? toPosix(abs) : toPosix(rel);
+};
+
 export const toPosix = (p: string): string => p.split(path.sep).join("/");
 
 /** tsconfig.json allows comments and trailing commas; JSON.parse does not. */
