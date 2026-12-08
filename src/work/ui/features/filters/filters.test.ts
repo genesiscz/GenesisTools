@@ -5,24 +5,36 @@ import {
     clearChips,
     dueLabel,
     dueRange,
+    facetBase,
+    facetCounts,
     filterChips,
     foundItems,
+    hasFilter,
     keySteps,
     keysByGroup,
     matchesQuery,
+    nodeMatchesView,
     parseViewSearch,
+    parseViewsDoc,
     removeView,
+    restoreView,
     titleOptions,
     toggleIn,
     upsertView,
     viewMatches,
+    viewNamed,
     viewPatch,
     viewSearchString,
     viewsFor,
     vocabOptions,
+    type WebView,
 } from "@app/work/ui/features/filters/filters";
+import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
+import { createViewsStore } from "@app/work/ui/features/filters/views-store";
 import { WORK_KEYS } from "@app/work/ui/lib/keys";
-import { patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import type { Reply } from "@genesiscz/utils/output/reply";
+import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
 // A Wednesday, so the week runs from Monday the 7th to Sunday the 13th.
 const WEDNESDAY = new Date(2026, 11, 9);
@@ -33,8 +45,10 @@ describe("filter chips", () => {
             state: ["open", "active"],
             type: ["bug"],
             severity: ["high"],
-            tag: "ui",
-            worker: "me",
+            tag: ["ui", "perf"],
+            tagMode: "all",
+            notTag: ["docs"],
+            worker: ["me", "none"],
             under: "w_epic",
             q: "login",
             closed: true,
@@ -46,8 +60,9 @@ describe("filter chips", () => {
             { id: "state", label: "State", value: "Open, Active" },
             { id: "type", label: "Type", value: "Bug" },
             { id: "severity", label: "Severity", value: "High" },
-            { id: "tag", label: "Tag", value: "ui" },
-            { id: "worker", label: "Worker", value: "Me" },
+            { id: "tag", label: "Tags", value: "ui and perf" },
+            { id: "notTag", label: "Not tag", value: "docs" },
+            { id: "worker", label: "Worker", value: "Me, Nobody" },
             { id: "under", label: "Parent", value: "Web door" },
             { id: "due", label: "Due", value: "Dec 7 to Dec 13" },
             { id: "closed", label: "Closed items", value: "Shown" },
@@ -98,11 +113,17 @@ describe("saved views", () => {
         expect(text.startsWith("?")).toBe(true);
         expect(text).not.toContain("item");
         expect(parseViewSearch(text)).toEqual({ view: "list", state: ["spotted"], severity: ["high", "critical"] });
-        expect(parseViewSearch("?state=%5B%22nonsense%22%5D&tag=ui")).toEqual({ tag: "ui" });
+        expect(text).toBe("?state=spotted&severity=high&severity=critical&view=list");
+        expect(parseViewSearch("?state=%5B%22nonsense%22%5D&tag=ui")).toEqual({ tag: ["ui"] });
+        // A link of the JSON form the router wrote before still reads.
+        expect(parseViewSearch("?severity=%5B%22critical%22%5D&closed=true")).toEqual({
+            severity: ["critical"],
+            closed: true,
+        });
     });
 
     test("applying a view replaces the filter, keeps the open item, and keeps the view unless it names one", () => {
-        const current: WorkSearch = { view: "board", tag: "old", sort: "title", item: "w_1" };
+        const current: WorkSearch = { view: "board", tag: ["old"], sort: "title", item: "w_1" };
         const spotted = BUILTIN_VIEWS.find((view) => view.id === "spotted");
         const recent = BUILTIN_VIEWS.find((view) => view.id === "recently-changed");
 
@@ -127,18 +148,88 @@ describe("saved views", () => {
 
     test("a view matches whatever the order of its values", () => {
         expect(viewMatches({ state: ["open", "active"] }, { state: ["active", "open"] })).toBe(true);
-        expect(viewMatches({ state: ["open"] }, { state: ["open"], tag: "ui" })).toBe(false);
+        expect(viewMatches({ state: ["open"] }, { state: ["open"], tag: ["ui"] })).toBe(false);
     });
 
-    test("saving a name again replaces it; a project sees its own views and the ones of every project", () => {
-        const all = { name: "Bugs", search: "?type=%5B%22bug%22%5D" };
-        const mine = { name: "Bugs", project: "demo", search: "?type=%5B%22bug%22%5D&tag=ui" };
+    test("a save by id replaces in place; a name is found without case; a project sees its own and the shared views", () => {
+        const all: WebView = { id: "v_1", name: "Bugs", scope: "all", search: "?type=bug" };
+        const mine: WebView = { id: "v_2", name: "Bugs", scope: "demo", search: "?type=bug&tag=ui" };
         const saved = upsertView(upsertView([], all), mine);
 
         expect(upsertView(saved, { ...all, search: "?tag=x" })).toEqual([{ ...all, search: "?tag=x" }, mine]);
+        expect(viewNamed(saved, " bugs ", "all")).toEqual(all);
+        expect(viewNamed(saved, "Bugs", "other")).toBeUndefined();
         expect(viewsFor(saved, "demo")).toEqual([all, mine]);
         expect(viewsFor(saved, "other")).toEqual([all]);
-        expect(removeView(saved, all)).toEqual([mine]);
+        expect(removeView(saved, "v_1")).toEqual([mine]);
+        expect(restoreView(removeView(saved, "v_1"), all, 0)).toEqual(saved);
+    });
+
+    test("the stored views read in every shape they had, and a broken entry is left out", () => {
+        expect(
+            parseViewsDoc({ v: 1, views: [{ id: "v_1", name: "A", scope: "all", search: "?q=x" }, { name: 3 }] })
+        ).toEqual({
+            v: 1,
+            views: [{ id: "v_1", name: "A", scope: "all", search: "?q=x" }],
+        });
+        expect(parseViewsDoc([{ name: "Old", project: "demo", search: "?tag=ui" }]).views).toEqual([
+            { id: "v_legacy0", name: "Old", scope: "demo", search: "?tag=ui" },
+        ]);
+        expect(parseViewsDoc(null).views).toEqual([]);
+    });
+
+    test("a view is worth saving only when the search narrows or shapes the rows", () => {
+        expect(hasFilter({})).toBe(false);
+        expect(hasFilter({ view: "board", item: "w_1" })).toBe(false);
+        expect(hasFilter({ severity: ["high"] })).toBe(true);
+        expect(hasFilter({ sort: "-updated" })).toBe(true);
+    });
+
+    test("the views store copies the old settings' views up once, and a lost race is applied again on top", async () => {
+        const server: { value?: unknown; rev: number } = { rev: 0 };
+        let refuseNext = false;
+        const ok = (data: unknown): Reply<unknown> => ({ v: 1, verb: "ui", diagnostics: [], next: [], ok: true, data });
+        const call = async (method: string, params: Record<string, unknown>): Promise<Reply<unknown>> => {
+            if (method === "uiGet") {
+                return ok({
+                    values: {
+                        "web.views": server.value === undefined ? null : { value: server.value, rev: server.rev },
+                    },
+                });
+            }
+
+            if (refuseNext) {
+                refuseNext = false;
+                server.value = { v: 1, views: [{ id: "v_other", name: "Other tab", scope: "all", search: "?q=y" }] };
+                server.rev++;
+                const refused: Reply<unknown> = {
+                    v: 1,
+                    verb: "uiSet",
+                    next: [],
+                    ok: false,
+                    diagnostics: [{ code: "REV_CONFLICT", severity: "error", message: "changed" }],
+                };
+                return refused;
+            }
+
+            server.value = params.value;
+            server.rev++;
+            return ok({ rev: server.rev });
+        };
+        const kept = new Map<string, string>();
+        const store = createViewsStore({
+            call,
+            storage: { read: (key) => kept.get(key) ?? null, write: (key, value) => kept.set(key, value) },
+            legacy: () => [{ id: "v_legacy0", name: "Old", scope: "all", search: "?tag=ui" }],
+        });
+
+        await store.start();
+        expect(store.get().source).toBe("server");
+        expect(parseViewsDoc(server.value).views.map((view) => view.name)).toEqual(["Old"]);
+
+        refuseNext = true;
+        await store.update((views) => upsertView(views, { id: "v_new", name: "New", scope: "all", search: "?q=x" }));
+        expect(parseViewsDoc(server.value).views.map((view) => view.name)).toEqual(["Other tab", "New"]);
     });
 });
 
@@ -179,12 +270,122 @@ describe("menus and the palette", () => {
         expect(matchesQuery("Anything", "  ")).toBe(true);
     });
 
-    test("the sheet lists every key of the table once, and a sequence is two presses", () => {
-        const listed = keysByGroup().flatMap((group) => group.keys.map((spec) => spec.id));
+    test("the sheet lists every key of the table, two keys of one action in one row, and a sequence is two presses", () => {
+        const rows = keysByGroup().flatMap((group) => group.rows);
+        const keys = rows.flatMap((row) => row.keys);
 
-        expect(listed.length).toBe(WORK_KEYS.length);
-        expect(new Set(listed)).toEqual(new Set(WORK_KEYS.map((spec) => spec.id)));
+        expect(keys.length).toBe(WORK_KEYS.length);
+        expect(new Set(keys)).toEqual(new Set(WORK_KEYS.map((spec) => spec.keys)));
+        expect(rows.filter((row) => row.label === "Command menu")).toEqual([
+            { id: "palette", label: "Command menu", keys: [".", "mod+k"] },
+        ]);
+        expect(new Set(WORK_KEYS.map((spec) => spec.keys)).size).toBe(WORK_KEYS.length);
+        expect(WORK_KEYS.find((spec) => spec.id === "view-timeline")?.keys).not.toBe("g m");
         expect(keySteps("g t")).toEqual(["g", "t"]);
         expect(keySteps("mod+k")).toEqual(["mod+k"]);
+    });
+});
+
+describe("the address", () => {
+    test("a list is one param per value, true and false are words, and it reads back the same", () => {
+        const text = stringifyWorkUrl({
+            severity: ["critical", "high"],
+            closed: true,
+            q: "123",
+            tag: ["a b"],
+            item: undefined,
+        });
+
+        expect(text).toBe("?severity=critical&severity=high&closed=true&q=123&tag=a+b");
+        expect(parseWorkUrl(text)).toEqual({ severity: ["critical", "high"], closed: true, q: "123", tag: "a b" });
+        expect(stringifyWorkUrl({})).toBe("");
+    });
+
+    test("one value, a comma list and an old JSON list all read as the list", () => {
+        expect(parseWorkSearch(parseWorkUrl("?severity=critical&tag=perf"))).toEqual({
+            severity: ["critical"],
+            tag: ["perf"],
+        });
+        expect(parseWorkSearch(parseWorkUrl("?severity=critical,high"))).toEqual({ severity: ["critical", "high"] });
+        expect(parseWorkSearch(parseWorkUrl("?worker=%22me%22"))).toEqual({ worker: ["me"] });
+        expect(parseWorkSearch(parseWorkUrl("?severity=none&notTag=docs&tagMode=all"))).toEqual({
+            severity: ["none"],
+            notTag: ["docs"],
+            tagMode: "all",
+        });
+    });
+});
+
+function node(ref: string, fields: Partial<OutlineNode>): OutlineNode {
+    return {
+        ref,
+        state: "open",
+        type: "task",
+        title: ref,
+        project: "demo",
+        key: ref,
+        above: null,
+        via: "root",
+        depth: 0,
+        children: 0,
+        rollup: { total: 0, open: 0, states: {} },
+        match: true,
+        tags: [],
+        updatedTs: "2026-12-07T12:00:00.000Z",
+        createdTs: "2026-12-07T12:00:00.000Z",
+        stateSinceTs: "2026-12-07T12:00:00.000Z",
+        blockedBy: 0,
+        blocks: 0,
+        ready: false,
+        ...fields,
+    };
+}
+
+describe("facet counts", () => {
+    const nodes = [
+        node("a", { severity: "critical", tags: ["Perf"] }),
+        node("b", { severity: "high", tags: ["perf", "ui"] }),
+        node("c", { tags: ["ui"] }),
+        node("d", { severity: "critical", match: false }),
+        node("e", { severity: "high", state: "active", tags: ["docs"] }),
+    ];
+
+    test("each option counts the rows its pick shows beside the other filters, tags without case, unjudged as none", () => {
+        const counts = facetCounts(nodes, { state: ["open"] });
+
+        expect(counts.severities).toEqual({ critical: 1, high: 1, none: 1 });
+        expect(counts.states).toEqual({ open: 3, active: 1 });
+        expect(counts.tags).toEqual([
+            { tag: "Perf", count: 2 },
+            { tag: "ui", count: 2 },
+        ]);
+    });
+
+    test("a not-tag hides its rows from every count, and all-of tags count the rows that carry every one", () => {
+        expect(facetCounts(nodes, { notTag: ["UI"] }).severities).toEqual({ critical: 1, high: 1 });
+        expect(facetCounts(nodes, { tag: ["perf", "ui"], tagMode: "all" }).states).toEqual({ open: 1 });
+    });
+
+    test("the base search drops the facet filters and keeps the rest", () => {
+        expect(
+            facetBase({ severity: ["high"], tag: ["x"], notTag: ["y"], tagMode: "all", q: "z", closed: true })
+        ).toEqual({
+            q: "z",
+            closed: true,
+            severity: undefined,
+            state: undefined,
+            type: undefined,
+            tag: undefined,
+            tagMode: undefined,
+            notTag: undefined,
+        });
+    });
+
+    test("a quick view counts what the browser can judge, and leaves the worker me to the store", () => {
+        expect(nodeMatchesView(nodes[2], { severity: ["none"] })).toBe(true);
+        expect(nodeMatchesView(nodes[0], { worker: ["none"], state: ["open"] })).toBe(true);
+        expect(nodeMatchesView(nodes[0], { worker: ["me"] })).toBeUndefined();
+        expect(nodeMatchesView(node("f", { due: "2026-12-10" }), dueRange("this-week", WEDNESDAY))).toBe(true);
+        expect(nodeMatchesView(node("g", {}), dueRange("this-week", WEDNESDAY))).toBe(false);
     });
 });

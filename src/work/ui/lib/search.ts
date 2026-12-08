@@ -27,6 +27,24 @@ export const WORK_GROUPS = [
 export type WorkGroup = (typeof WORK_GROUPS)[number];
 
 const text = z.string().min(1).optional().catch(undefined);
+
+/** A severity filter may also ask for the items nobody judged yet. */
+export const SEVERITY_FILTERS = [...SEVERITIES, "none"] as const;
+export type SeverityFilter = (typeof SEVERITY_FILTERS)[number];
+
+/**
+ * A list of the URL: a repeated param ("?tag=a&tag=b"), one value, or a comma list. One value that does not parse
+ * drops the list, so an old link still opens.
+ */
+function listOf<T extends z.ZodType<string>>(item: T) {
+    return z
+        .preprocess(
+            (value) => (typeof value === "string" ? value.split(",").filter((part) => part.length > 0) : value),
+            z.array(item).min(1)
+        )
+        .optional()
+        .catch(undefined);
+}
 const day = z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -35,12 +53,17 @@ const day = z
 
 export const workSearchSchema = z.object({
     view: z.enum(WORK_VIEWS).optional().catch(undefined),
-    state: z.array(z.enum(ITEM_STATES)).optional().catch(undefined),
-    type: z.array(z.enum(ITEM_TYPES)).optional().catch(undefined),
-    severity: z.array(z.enum(SEVERITIES)).optional().catch(undefined),
-    /** One tag: the store's outline filters by one. */
-    tag: text,
-    worker: text,
+    state: listOf(z.enum(ITEM_STATES)),
+    type: listOf(z.enum(ITEM_TYPES)),
+    /** "none" keeps the items with no severity. */
+    severity: listOf(z.enum(SEVERITY_FILTERS)),
+    /** Tags, without case: any of them, or all of them with `tagMode=all`. */
+    tag: listOf(z.string().min(1)),
+    tagMode: z.enum(["any", "all"]).optional().catch(undefined),
+    /** None of these tags. */
+    notTag: listOf(z.string().min(1)),
+    /** The last worker: "me", "none" or a session id; several mean any of them. */
+    worker: listOf(z.string().min(1)),
     for: text,
     /** Only what hangs under this item. */
     under: text,
