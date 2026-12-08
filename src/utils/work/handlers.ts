@@ -10,6 +10,7 @@ import {
     okReply,
     type Reply,
     type ReplyReceipt,
+    warningDiagnostic,
 } from "@genesiscz/utils/output/reply";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import {
@@ -201,19 +202,21 @@ export type WorkHandlers = {
     [M in WorkMethodName]: (params: WorkParams<M>, session: WorkSession) => Promise<Reply<WorkResults[M]>>;
 };
 
-function fieldsOf(p: {
-    where?: string;
-    why?: string;
-    userSees?: string;
-    cost?: string;
-    existedBefore?: boolean;
-    production?: boolean;
+function fieldsOf<V extends string | null, B extends boolean | null>(p: {
+    where?: V;
+    why?: V;
+    userSees?: V;
+    cost?: V;
+    measured?: V;
+    existedBefore?: B;
+    production?: B;
 }) {
     return {
         ...(p.where !== undefined ? { where: p.where } : {}),
         ...(p.why !== undefined ? { why: p.why } : {}),
         ...(p.userSees !== undefined ? { userSees: p.userSees } : {}),
         ...(p.cost !== undefined ? { cost: p.cost } : {}),
+        ...(p.measured !== undefined ? { measured: p.measured } : {}),
         ...(p.existedBefore !== undefined ? { existedBefore: p.existedBefore } : {}),
         ...(p.production !== undefined ? { production: p.production } : {}),
     };
@@ -484,6 +487,39 @@ function tagsOf(session: WorkSession, tags: string[] | undefined, ref?: string):
 
     const project = ref === undefined ? session.ctx.project : sqlView(session.ctx.db).resolve(ref)?.item.project;
     return canonicalTags(session.ctx.db, tags, project);
+}
+
+/**
+ * Soft checks of an add or an edit that the store accepts: a start after the due day, a title that belongs in the
+ * text. They ride the reply (and a dry run's reply) as warnings on the field.
+ */
+function planWarnings(p: { title?: string; start?: string | null; due?: string | null }, item?: Item): Diagnostic[] {
+    const start = p.start === undefined ? item?.fields.start : (p.start ?? undefined);
+    const due = p.due === undefined ? item?.fields.due : (p.due ?? undefined);
+    const title = p.title?.trim() ?? "";
+    const out: Diagnostic[] = [];
+
+    if (start !== undefined && due !== undefined && start > due) {
+        out.push(warningDiagnostic("START_AFTER_DUE", `The start ${start} is after the due day ${due}.`, "start"));
+    }
+
+    if (title.length > TITLE_SOFT_LIMIT) {
+        out.push(
+            warningDiagnostic(
+                "TITLE_LONG",
+                `The title has ${title.length} characters; over ${TITLE_SOFT_LIMIT}, move the rest into the text.`,
+                "title"
+            )
+        );
+    }
+
+    return out;
+}
+
+const TITLE_SOFT_LIMIT = 200;
+
+function withWarnings<T>(reply: Reply<T>, warnings: readonly Diagnostic[]): Reply<T> {
+    return warnings.length === 0 ? reply : { ...reply, diagnostics: [...reply.diagnostics, ...warnings] };
 }
 
 export const workHandlers: WorkHandlers = {
@@ -769,11 +805,13 @@ export const workHandlers: WorkHandlers = {
             return refused;
         }
 
-        const plan = strip({ start: p.start, due: p.due, estimate: p.estimate });
-        return run(
+        const plan = { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) };
+        const warnings = planWarnings(p);
+        const reply = await run(
             session,
             strip({
                 verb: "add" as const,
+                severity: p.severity,
                 title: p.title,
                 type: p.type,
                 parent: p.parent,
@@ -785,6 +823,7 @@ export const workHandlers: WorkHandlers = {
                 fields: Object.keys(plan).length > 0 ? plan : undefined,
             })
         );
+        return withWarnings(reply, warnings);
     },
 
     async edit(p, session) {
@@ -794,7 +833,8 @@ export const workHandlers: WorkHandlers = {
             return refused;
         }
 
-        return run(
+        const warnings = planWarnings(p, sqlView(session.ctx.db).resolve(p.ref)?.item);
+        const reply = await run(
             session,
             strip({
                 verb: "edit" as const,
@@ -809,14 +849,24 @@ export const workHandlers: WorkHandlers = {
                 tags: tagsOf(session, p.tags, p.ref),
                 during: p.during,
                 fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
+                ifRev: p.ifRev,
             })
         );
+        return withWarnings(reply, warnings);
     },
 
     async move(p, session) {
         return run(
             session,
-            strip({ verb: "move" as const, ref: p.ref, parent: p.parent, before: p.before, after: p.after })
+            strip({
+                verb: "move" as const,
+                ref: p.ref,
+                parent: p.parent,
+                before: p.before,
+                after: p.after,
+                project: p.project,
+                ifRev: p.ifRev,
+            })
         );
     },
 
@@ -829,27 +879,33 @@ export const workHandlers: WorkHandlers = {
     },
 
     async accept(p, session) {
-        return run(session, strip({ verb: "accept" as const, refs: p.refs, type: p.type, severity: p.severity }));
+        return run(
+            session,
+            strip({ verb: "accept" as const, refs: p.refs, type: p.type, severity: p.severity, ifRev: p.ifRev })
+        );
     },
 
     async claim(p, session) {
-        return run(session, { verb: "claim", ref: p.ref });
+        return run(session, strip({ verb: "claim" as const, ref: p.ref, ifRev: p.ifRev }));
     },
 
     async release(p, session) {
-        return run(session, { verb: "release", ref: p.ref });
+        return run(session, strip({ verb: "release" as const, ref: p.ref, ifRev: p.ifRev }));
     },
 
     async finish(p, session) {
-        return run(session, strip({ verb: "finish" as const, ref: p.ref, proof: p.proof, commits: p.commits }));
+        return run(
+            session,
+            strip({ verb: "finish" as const, ref: p.ref, proof: p.proof, commits: p.commits, ifRev: p.ifRev })
+        );
     },
 
     async confirm(p, session) {
-        return run(session, { verb: "confirm", refs: p.refs });
+        return run(session, strip({ verb: "confirm" as const, refs: p.refs, ifRev: p.ifRev }));
     },
 
     async drop(p, session) {
-        return run(session, { verb: "drop", refs: p.refs, why: p.why });
+        return run(session, strip({ verb: "drop" as const, refs: p.refs, why: p.why, ifRev: p.ifRev }));
     },
 
     async comment(p, session) {
@@ -871,6 +927,7 @@ export const workHandlers: WorkHandlers = {
                 ref: p.ref,
                 why: p.why,
                 deliver: p.deliver,
+                ifRev: p.ifRev,
                 request: session.call.request,
                 dryRun: session.call.dryRun,
             })
@@ -1272,5 +1329,28 @@ export async function callWork(method: string, params: unknown, session: WorkSes
     }
 
     const handler = workHandlers[method] as (p: unknown, s: WorkSession) => Promise<Reply<unknown>>;
-    return handler(parsed.data, session);
+    const reply = await handler(parsed.data, session);
+    const ignored = ignoredKeys(params, Object.keys(workMethods[method].params.shape));
+
+    if (ignored.length === 0) {
+        return reply;
+    }
+
+    // An older caller keeps working: the key is dropped, and the reply says so instead of refusing.
+    const warning: Diagnostic = {
+        ...warningDiagnostic(
+            "PARAM_IGNORED",
+            `${method} has no param ${ignored.join(", ")}; ${ignored.length === 1 ? "it was" : "they were"} ignored.`
+        ),
+        data: { keys: ignored },
+    };
+    return { ...reply, diagnostics: [...reply.diagnostics, warning] };
+}
+
+function ignoredKeys(params: unknown, known: readonly string[]): string[] {
+    if (params === null || typeof params !== "object" || Array.isArray(params)) {
+        return [];
+    }
+
+    return Object.keys(params).filter((key) => !known.includes(key));
 }
