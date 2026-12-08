@@ -1,0 +1,16 @@
+System-wide power settings:
+ SleepDisabled		1
+Currently in use:
+ standby              1
+ Sleep On Power Button 1
+ hibernatefile        /var/vm/sleepimage
+ powernap             0
+ networkoversleep     0
+ disksleep            10
+ sleep                1 (sleep prevented by caffeinate, coreaudiod, coreaudiod, coreaudiod, coreaudiod, coreaudiod, coreaudiod, mds, caffeinate, caffeinate, caffeinate, caffeinate, powerd, Amphetamine)
+ hibernatemode        3
+ ttyskeepawake        1
+ displaysleep         60 (display sleep prevented by Amphetamine)
+ tcpkeepalive         1
+ powermode            2
+ womp                 1
