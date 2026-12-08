@@ -247,6 +247,7 @@ describe("doors", () => {
             "work_tags",
             "work_tree",
             "work_triage",
+            "work_uiGet",
             "work_write",
         ]);
         const spotted = await group.entries.work_spot.handler({

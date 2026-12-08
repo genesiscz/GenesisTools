@@ -20,6 +20,8 @@ import {
     tagsResultSchema,
     treeResultSchema,
     triageRowSchema,
+    uiGetResultSchema,
+    uiSetResultSchema,
 } from "./wire";
 
 const ref = z.string().min(1).describe("an id (w_…, h_…) or <handoff>:<slot>");
@@ -598,6 +600,35 @@ export const workMethods = {
         effect: "reversible",
         doc: "Remove a tag from every item and from the registry, in one write of one edit per item.",
     }),
+    uiGet: defineMethod({
+        name: "uiGet",
+        params: z.object({
+            keys: z.array(z.string().min(1)).min(1).max(50).describe("namespaced keys: web.settings, web.views, …"),
+        }),
+        result: uiGetResultSchema,
+        resultName: `${reply}, data: { values: Record<key, { value, rev } | null> }`,
+        effect: "read",
+        doc: "Durable UI state by key (web.settings, web.views, web.favorites, web.recents, work.templates), each value read up to its newest shape; null for a key nobody wrote.",
+    }),
+    uiSet: defineMethod({
+        name: "uiSet",
+        params: z.object({
+            key: z.string().min(1).describe("a namespaced key: web.settings, work.templates, …"),
+            value: z.unknown().describe("the whole value as JSON; it carries its own v"),
+            ifRev: z
+                .number()
+                .int()
+                .nonnegative()
+                .optional()
+                .describe(
+                    "the revision you read (0: you found none); another write since refuses it with REV_CONFLICT"
+                ),
+        }),
+        result: uiSetResultSchema,
+        resultName: `${reply}, data: { rev }`,
+        effect: "reversible",
+        doc: "Write one key of durable UI state. It makes no journal entry and starts no sync.",
+    }),
     batch: defineMethod({
         name: "batch",
         params: z.object({
@@ -654,6 +685,8 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     unpair: ["ref", "connector"],
     pull: ["connector", "keys"],
     tagSet: ["name"],
+    uiGet: ["keys"],
+    uiSet: ["key", "value"],
     tagRename: ["from", "to"],
     tagDelete: ["name"],
 };

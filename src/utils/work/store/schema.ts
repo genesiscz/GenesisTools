@@ -227,4 +227,16 @@ export const WORK_MIGRATIONS: Migration[] = [
             }
         },
     },
+    {
+        id: "2026-12-work-v6-ui-state",
+        description: "durable UI state: one row per namespaced key (web.settings, work.templates) with a revision",
+        apply(db) {
+            db.run(`CREATE TABLE ui_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                rev INTEGER NOT NULL,
+                updated_ts TEXT NOT NULL
+            )`);
+        },
+    },
 ];

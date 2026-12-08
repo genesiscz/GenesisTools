@@ -500,6 +500,13 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: (d) => [`${d.merged ? "merged" : "renamed"} on ${d.items} items`],
         }),
         tagDelete: defineFormatter<WorkResults["tagDelete"]>({ text: (d) => [`removed from ${d.items} items`] }),
+        uiGet: defineFormatter<WorkResults["uiGet"]>({
+            text: (d) =>
+                Object.entries(d.values).map(([key, entry]) =>
+                    entry === null ? `${key}  (none)` : `${key}  rev ${entry.rev}  ${SafeJSON.stringify(entry.value)}`
+                ),
+        }),
+        uiSet: defineFormatter<WorkResults["uiSet"]>({ text: (d) => [`rev ${d.rev}`] }),
         batch: defineFormatter<Reply<unknown>[]>({
             text: (replies) => replies.map((r, i) => `${i + 1}. ${r.verb}: ${r.ok ? "ok" : "failed"}`),
         }),

@@ -59,6 +59,7 @@ tools work reopen <ref> --why "<text>" [--deliver never]
 tools work comment <ref> "<text>"
 tools work tags [--all] [--q <part>] [--project <p>]      tools work tag-set <name> [--saved] [--color <c>]
 tools work tag-rename <from> <to> [--project <p>]      tools work tag-delete <name> [--project <p>]
+tools work ui-get <key,…>      tools work ui-set <key> '<json>' [--if-rev <n>]
 ```
 
 Also: `tree`, `context`, `config` (`config set <path> <json>`), `claim`, `release`, `comment`, `batch`, and the admin
@@ -105,6 +106,15 @@ or reopened, unclaimed, not blocked, no open item below it) and `hours` (its est
 `--ready`, `--blocked`, `--created-after` and `--created-before`; `outline --order created|updated|due` and
 `list --order rank|due` sort by another key. Tags match without case. `changes` reads the journal newest first, one
 summary line per change; `head` is the cursor for the next `--since`.
+
+## UI state
+
+The dashboard keeps its settings, saved views, favourites, recent items and item templates in `work.db` (table
+`ui_state`, ADR 0058), so a browser reset or a second browser loses nothing. `ui-get web.settings,web.views` reads
+keys, each value read up to its newest shape (an older value, such as a bare list a browser kept, comes back in the
+new shape); `ui-set <key> '<json>' --if-rev <n>` writes one, and a write since the revision you read is refused with
+`REV_CONFLICT`. Keys are namespaced by surface (`web.`) or by domain (`work.templates`). A write here makes no
+journal entry and starts no sync.
 
 ## Tags
 
@@ -157,7 +167,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run

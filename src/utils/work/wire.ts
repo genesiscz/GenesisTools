@@ -154,6 +154,11 @@ export const changeRowSchema = z.object({
 
 export const changesResultSchema = z.object({ changes: z.array(changeRowSchema), head: z.number().int() });
 
+export const uiGetResultSchema = z.object({
+    values: z.record(z.string(), z.object({ value: z.unknown(), rev: z.number().int() }).nullable()),
+});
+export const uiSetResultSchema = z.object({ rev: z.number().int() });
+
 export const tagRowSchema = z.object({
     name: z.string(),
     saved: z.boolean(),

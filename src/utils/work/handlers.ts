@@ -82,6 +82,7 @@ import {
     tagKey,
 } from "./tags";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
+import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
 
 export interface CallOptions {
     request?: string;
@@ -192,6 +193,8 @@ export interface WorkResults {
     tagSet: { tag: TagRow };
     tagRename: { items: number; merged: boolean };
     tagDelete: { items: number };
+    uiGet: { values: Record<string, UiStateEntry | null> };
+    uiSet: { rev: number };
     batch: Reply<unknown>[];
 }
 
@@ -1371,6 +1374,46 @@ export const workHandlers: WorkHandlers = {
         }
 
         return okReply("tagDelete", { items: retag.items }, retag.extra);
+    },
+
+    async uiGet(p, session) {
+        return okReply("uiGet", { values: uiGet(session.ctx.db, p.keys) });
+    },
+
+    async uiSet(p, session) {
+        const dryRun = session.call.dryRun === true;
+        const outcome = uiSet(session.ctx.db, {
+            key: p.key,
+            value: p.value,
+            ifRev: p.ifRev,
+            now: nowOf(session),
+            dryRun,
+        });
+
+        if (outcome.ok) {
+            return okReply("uiSet", { rev: outcome.rev }, dryRun ? { dryRun } : {});
+        }
+
+        if (outcome.code !== "REV_CONFLICT") {
+            return failReply("uiSet", [
+                errorDiagnostic(outcome.code, outcome.message, outcome.code === "BAD_KEY" ? "key" : "value"),
+            ]);
+        }
+
+        return failReply("uiSet", [
+            {
+                ...errorDiagnostic(
+                    "REV_CONFLICT",
+                    `${p.key} is at revision ${outcome.rev}, not ${p.ifRev}; read it again. Nothing was written.`,
+                    "ifRev"
+                ),
+                data: {
+                    rev: outcome.rev,
+                    ...(outcome.changedTs !== undefined ? { changedTs: outcome.changedTs } : {}),
+                    fields: ["value"],
+                },
+            },
+        ]);
     },
 
     async batch(p, session) {
