@@ -15,6 +15,8 @@ export interface CreatePrefill {
     due?: string;
     /** Place the new item after this one in the manual order. */
     after?: string;
+    /** A template id of "work.templates" or a built-in one; it fills the draft when the dialog opens (P17). */
+    template?: string;
 }
 
 type CreateListener = (prefill: CreatePrefill) => void;

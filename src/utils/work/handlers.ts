@@ -1458,7 +1458,19 @@ export const workHandlers: WorkHandlers = {
         const replies: Reply<unknown>[] = [];
 
         for (const [index, call] of p.calls.entries()) {
-            const reply = await callWork(call.method, call.params, {
+            const resolved = resolveBatchRefs(call.params, replies);
+
+            if ("missing" in resolved) {
+                return failReply("batch", [
+                    errorDiagnostic(
+                        "BATCH_REF",
+                        `Call ${index + 1} (${call.method}) names ${resolved.missing}, but no earlier call of this batch made an item; nothing after it ran.`,
+                        "calls"
+                    ),
+                ]);
+            }
+
+            const reply = await callWork(call.method, resolved.params, {
                 ...session,
                 call: {
                     ...session.call,
@@ -1481,6 +1493,61 @@ export const workHandlers: WorkHandlers = {
         return okReply("batch", replies);
     },
 };
+
+/** The params of a batch call that name items: there "$<n>" stands for the first item that call n (1-based) made. */
+const BATCH_REF_PARAMS: ReadonlySet<string> = new Set([
+    "ref",
+    "refs",
+    "from",
+    "parent",
+    "to",
+    "under",
+    "after",
+    "before",
+    "during",
+]);
+const BATCH_REF = /^\$(\d+)$/;
+
+function firstItemId(data: unknown): string | undefined {
+    if (typeof data !== "object" || data === null || !("items" in data) || !Array.isArray(data.items)) {
+        return undefined;
+    }
+
+    const first: unknown = data.items[0];
+    return typeof first === "object" && first !== null && "id" in first && typeof first.id === "string"
+        ? first.id
+        : undefined;
+}
+
+/**
+ * Puts the ids of the items earlier calls made in place of their "$<n>" refs, so one batch can build a tree: an epic,
+ * then a child with parent "$1", then a grandchild with parent "$2". A ref to a call that made no item is missing.
+ */
+export function resolveBatchRefs(
+    params: Record<string, unknown>,
+    replies: readonly Reply<unknown>[]
+): { params: Record<string, unknown> } | { missing: string } {
+    let missing: string | undefined;
+    const one = (value: unknown): unknown => {
+        const match = typeof value === "string" ? BATCH_REF.exec(value) : null;
+
+        if (match === null) {
+            return value;
+        }
+
+        const reply = replies[Number(match[1]) - 1];
+        const id = reply?.ok === true ? firstItemId(reply.data) : undefined;
+        missing ??= id === undefined ? String(value) : undefined;
+        return id ?? value;
+    };
+    const out = Object.fromEntries(
+        Object.entries(params).map(([key, value]) =>
+            BATCH_REF_PARAMS.has(key) ? [key, Array.isArray(value) ? value.map(one) : one(value)] : [key, value]
+        )
+    );
+
+    return missing === undefined ? { params: out } : { missing };
+}
 
 function isMethod(name: string): name is WorkMethodName {
     return Object.hasOwn(workMethods, name);

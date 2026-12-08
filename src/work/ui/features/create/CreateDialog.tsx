@@ -6,6 +6,7 @@
  */
 import { DateField, ItemPickerPopover, TagPicker } from "@app/work/ui/components/pickers";
 import { usePeople } from "@app/work/ui/components/pickers/data";
+import { isManyLines, openPower, SimilarItems, TemplateMenu } from "@app/work/ui/features/power";
 import { callWork, WorkCallError } from "@app/work/ui/lib/api";
 import type { CreatePrefill } from "@app/work/ui/lib/create";
 import { dayKey, formatDate } from "@app/work/ui/lib/dates";
@@ -224,6 +225,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     const [more, setMore] = useState(false);
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<Diagnostic[]>([]);
+    const [template, setTemplate] = useState<string>();
     const titleRef = useRef<HTMLInputElement>(null);
     const projectRef = useRef<HTMLInputElement>(null);
     const ids = useId();
@@ -481,6 +483,21 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                                 className="h-10 min-w-0 flex-1 bg-transparent text-[0.9375rem] outline-none placeholder:text-muted-foreground/70"
                                 disabled={busy}
                                 onChange={(event) => set({ text: event.target.value })}
+                                onPaste={(event) => {
+                                    // A pasted list is many items: it goes to "Add many items" with this place (M1-14).
+                                    const pasted = event.clipboardData.getData("text/plain");
+
+                                    if (isManyLines(pasted)) {
+                                        event.preventDefault();
+                                        onClose();
+                                        openPower({
+                                            kind: "paste",
+                                            project: draft.project === "" ? undefined : draft.project,
+                                            parent: parentRef,
+                                            text: pasted,
+                                        });
+                                    }
+                                }}
                                 onKeyDown={(event) => {
                                     if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
                                         event.preventDefault();
@@ -529,7 +546,18 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                             <p className={`m-0 text-xs ${toneClass("warn")}`}>No item matches "{parentQuery}".</p>
                         )}
                         <FieldNote diagnostics={onField("title")} />
+                        <SimilarItems project={draft.project} title={merged.title} />
                     </div>
+
+                    <TemplateMenu
+                        draft={draft}
+                        value={template}
+                        start={prefill.template}
+                        onApply={(next, id) => {
+                            setDraft(next);
+                            setTemplate(id);
+                        }}
+                    />
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <Input
