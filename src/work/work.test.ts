@@ -234,6 +234,7 @@ describe("doors", () => {
         const { toolGroup } = await import("./mcp/genesis-tools");
         const group = toolGroup();
         expect(Object.keys(group.entries).sort()).toEqual([
+            "work_changes",
             "work_config",
             "work_context",
             "work_facets",
