@@ -233,7 +233,7 @@ export const workMethods = {
         name: "triage",
         params: z.object({ project: z.string().optional() }),
         result: z.array(triageRowSchema),
-        resultName: `${reply}, data: { ref, group, type, title, where?, why?, userSees?, spottedIn?, spottedBy?, pairings?, next }[]`,
+        resultName: `${reply}, data: { ref, group, type, title, where?, why?, userSees?, spottedIn?, spottedBy?, spottedHarness?, createdTs, pairings?, next }[]`,
         effect: "read",
         doc: "The dangling check: what nobody owns, in four groups, with next actions per row.",
     }),
