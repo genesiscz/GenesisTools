@@ -24,12 +24,7 @@ function nest(nodes: readonly OutlineNode[]): Branch[] {
             id: node.key,
             label: shortTitle(node.title),
             lead: <StateGlyph state={node.state} />,
-            end:
-                node.rollup.total > 0 ? (
-                    <span className="work-count">
-                        {node.rollup.open}/{node.rollup.total}
-                    </span>
-                ) : undefined,
+            end: node.rollup.total > 0 ? <span className="work-count">{node.rollup.open} open</span> : undefined,
             said: node.rollup.total > 0 ? `${node.rollup.open} of ${node.rollup.total} open` : undefined,
             children: [],
         };
