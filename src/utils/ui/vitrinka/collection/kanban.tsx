@@ -424,7 +424,9 @@ export function Kanban<T>({ lanes, itemId, itemLabel, renderCard, renderGhost, b
       flight.current = null;
       gesture?.begin();
       held.current = { item, from };
-      setActive({ item, width: e.active.rect.current.initial?.width ?? 260 });
+      // dnd-kit has often not measured the card yet when the drag starts (initial is null), so the card in its lane
+      // gives the width; a fixed 260 made the lifted card wider than its lane (W1-23).
+      setActive({ item, width: e.active.rect.current.initial?.width ?? cardIn(grid.current, from, e.active.id)?.getBoundingClientRect().width ?? 260 });
     },
     [itemOf, gesture],
   );

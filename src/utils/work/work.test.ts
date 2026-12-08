@@ -8,7 +8,7 @@ import { asItemId } from "./model/item";
 import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
-import { listItems, projectCounts, showItem, triage, workerOf } from "./read";
+import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
 import { type WorkContext, write } from "./service";
 import { applyChange } from "./store/apply";
@@ -492,6 +492,19 @@ describe("triage", () => {
         expect(byRef.get(a)?.where).toBe("a.ts:3");
         expect(byRef.get(a)?.next.map((n) => n.call?.method)).toEqual(["accept", "drop", "addMember", "handoff"]);
         expect(byRef.get(b)?.group).toBe("reopened-no-worker");
+    });
+
+    test("an item the owner claimed is never 'worker gone': the owner is a person, not a session (W1-20)", async () => {
+        const owner = ctx("owner-web", fakeDelivery("delivered"), { kind: "owner" });
+        const id = await spotted(ctx("s1"), "taken on the board");
+        await write(owner, { verb: "accept", refs: [id] });
+        await write(owner, { verb: "claim", ref: id });
+        const rows = await triage(db, "Proj", async () => false);
+        expect(rows.find((r) => r.ref === id)).toBeUndefined();
+        expect(workerOf(db, asItemId(id))).toMatchObject({ kind: "owner" });
+        expect(
+            workerLabel({ kind: "owner", harness: "web", sessionId: null, sessionTitle: null, model: null, host: null })
+        ).toBe("Owner · web");
     });
 });
 

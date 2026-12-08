@@ -394,7 +394,14 @@ export async function triage(db: Database, project: string | undefined, alive: L
             const workerFor = (row: Item) =>
                 row.state === "active" ? latestClaim(view, row, true) : workerOf(db, row.id);
             worker = workerFor(item);
-            const live = worker?.sessionId ? await probeOnce(worker.sessionId, worker.harness) : false;
+            // The owner is a person at a surface (the board, the widget), never a session that can die: a claim
+            // of the owner is live, so a drag to Active is not "worker gone" a moment later (W1-20).
+            const live =
+                worker?.kind === "owner"
+                    ? true
+                    : worker?.sessionId
+                      ? await probeOnce(worker.sessionId, worker.harness)
+                      : false;
             const current = view.item(item.id);
 
             if (current?.rev !== item.rev || current.state !== item.state) {
