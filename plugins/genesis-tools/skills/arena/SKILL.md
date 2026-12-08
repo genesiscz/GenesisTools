@@ -94,7 +94,7 @@ parts and implement it right away when the arena settles".
 - **The log for the orchestrator:** `arena.ts blocks --seat <n> [--json]` lists each marked block with its
   lines, its target path and the sha256 of its text. The master names the winning blocks by
   `seat-<n>/<name>`; the build lifts them with fable-replace, never by retyping:
-  - with fable-replace `copy` (genesiscz/GenesisTools#894, merged 2026-12-08): `@@ code/seat-<n>/final.ts`, then
+  - with fable-replace `copy`: `@@ code/seat-<n>/final.ts`, then
     `<<< copy to=<repo path> lines=<a>-<b> sha256=<hex>` and `>>>` (or `symbol=<name>`; `at=replace` with the target
     declaration's name as the body swaps it; `imports=fix` only adds target imports). Dry-run first: the op prints the
     hash to put into `sha256=`. In a script: `moves: [{ mode: "copy", from, to, lines, sha256 }]`;
