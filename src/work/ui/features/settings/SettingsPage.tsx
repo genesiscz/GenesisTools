@@ -1,5 +1,5 @@
 import { LoadingRows } from "@app/work/ui/components/notes";
-import { BoardBar } from "@app/work/ui/features/board/BoardBar";
+import { BoardDisplay } from "@app/work/ui/features/board/BoardBar";
 import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
 import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
@@ -661,7 +661,7 @@ function SettingsGroups() {
                     detail="Epics and features in the state lanes, empty columns, and the most items a column should hold. The bar above the board changes the same setting."
                     wide
                 >
-                    <BoardBar
+                    <BoardDisplay
                         choices={scopedSettings.board}
                         onChange={(board) => writeScoped({ board })}
                         hiddenContainers={0}
