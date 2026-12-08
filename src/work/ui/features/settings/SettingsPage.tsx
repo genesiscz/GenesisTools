@@ -6,6 +6,7 @@ import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
 import { COLUMN_ORDER_HELP, ColumnList, GROUP_LABEL } from "@app/work/ui/features/grid/GridToolbar";
 import { ALL_PROJECTS_SCOPE } from "@app/work/ui/features/grid/GridView";
 import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@app/work/ui/features/grid/rows";
+import { TemplatesSettings } from "@app/work/ui/features/power";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
 import {
@@ -347,6 +348,36 @@ function SettingsGroups() {
                         value={settings.detailPlacement}
                         onChange={(detailPlacement) => updateSettings({ detailPlacement })}
                     />
+                </Setting>
+                <Setting
+                    name="peek"
+                    label="Peek on hover"
+                    detail="A pointer resting on an item's title opens its peek card after this many milliseconds. Space on a row opens it either way."
+                >
+                    <span className="flex items-center gap-2">
+                        <input
+                            type="number"
+                            aria-label="Peek delay in milliseconds"
+                            min={100}
+                            max={3000}
+                            step={100}
+                            disabled={!settings.peek.hover}
+                            className="h-7 w-20 rounded-md border border-input bg-background px-1.5 text-xs"
+                            defaultValue={settings.peek.delayMs}
+                            onBlur={(event) => {
+                                const delayMs = Math.round(Number(event.currentTarget.value));
+
+                                if (Number.isFinite(delayMs) && delayMs >= 100 && delayMs <= 3000) {
+                                    updateSettings({ peek: { ...settings.peek, delayMs } });
+                                }
+                            }}
+                        />
+                        <Switch
+                            aria-label="Peek on hover"
+                            checked={settings.peek.hover}
+                            onCheckedChange={(hover) => updateSettings({ peek: { ...settings.peek, hover } })}
+                        />
+                    </span>
                 </Setting>
                 <Setting
                     name="treeOpenLevels"
@@ -715,6 +746,11 @@ function SettingsGroups() {
             <Group title="Saved views">
                 {/* The saved views live on the server (web.views); the Views menu shows the same list (W3-46). */}
                 <SavedViewsManager />
+            </Group>
+
+            <Group title="Templates">
+                {/* The create dialog's templates live on the server (work.templates), per type and project (M1-15). */}
+                <TemplatesSettings />
             </Group>
         </>
     );
