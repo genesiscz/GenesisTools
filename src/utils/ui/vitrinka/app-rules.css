@@ -1140,3 +1140,32 @@ html[data-mshell] .kit-tasks[data-pin] .kit-task { grid-template-columns: var(--
 /* (K8-15, P337) An empty Board's points on its lanes: the caller's lane
    template (`pointTracks`) with its own gap token, each point on its lane. */
 .kit-empty-points.is-tracked { column-gap: var(--kit-empty-gap, var(--lane-gap)); }
+
+/* app.css:3582-3589 (the menu's open and close; the keyframes, never a transition, so radix Presence keeps a closing
+   menu mounted while it runs) */
+.vt-menu { transform-origin: var(--radix-dropdown-menu-content-transform-origin, var(--radix-popover-content-transform-origin)); }
+.vt-menu[data-state="open"] { animation: vt-menu-in var(--dropdown-open-dur) var(--dropdown-ease); }
+.vt-menu[data-state="closed"] { animation: vt-menu-out var(--dropdown-close-dur) var(--dropdown-ease) forwards; }
+@keyframes vt-menu-in { from { opacity: 0; transform: scale(var(--dropdown-pre-scale)); } }
+@keyframes vt-menu-out { to { opacity: 0; transform: scale(var(--dropdown-closing-scale)); } }
+@media (prefers-reduced-motion: reduce) {
+  .vt-menu[data-state] { animation: none; }
+}
+
+/* GenesisTools, not from vitrinka: the island of a kit popover and menu is opaque here. Vitrinka paints .vt-island
+   with a glass material from a stylesheet this host does not load, so every popover and menu was see-through
+   (W1-27, W2-24). The theme's popover surface, its border and one soft shadow tinted by the theme's own ink. */
+.vt-island { position: relative; }
+.vt-island.vt-menu {
+  background: var(--popover, var(--surface));
+  color: var(--popover-foreground, var(--text));
+  border-color: var(--border, var(--hairline-2));
+  box-shadow:
+    0 1px 2px color-mix(in oklch, var(--foreground) 10%, transparent),
+    0 12px 32px -8px color-mix(in oklch, var(--background) 40%, black 60%);
+}
+
+/* GenesisTools, not from vitrinka: on its own page the record grows with its text and the document scrolls, so the
+   body must not hold the wheel. Its own overflow and overscroll-behavior: contain made it a scroller that never
+   scrolled and never passed the wheel on (W1-26, W2-32). */
+.kit-record[data-mode="page"] > .kit-record-body { overflow: visible; overscroll-behavior: auto; }
