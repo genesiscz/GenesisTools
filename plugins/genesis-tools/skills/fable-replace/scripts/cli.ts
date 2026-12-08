@@ -117,6 +117,11 @@ spec (git-marker shaped, no escaping, heredoc-friendly; pick a delimiter that ca
                                    every importer of a moved export is re-pointed (TS/JS, Swift, PHP).
                                    visibility=widen also exports or widens what must cross the cut.
                                    Every refusal and warning prints the spec text that fixes it.
+  <<< copy to=<path> symbol=<name> | lines=<a>-<b>   (empty body) the same paste, but this file is never
+                                   touched. sha256=<hex> (8+ hex characters of the block's sha256, printed
+                                   by a dry run) refuses the batch when the lines are not the ones you read.
+                                   at=replace (body = the target's declaration name) swaps that declaration
+                                   of the target for the block. imports=fix (TS/JS) only adds imports.
 
 Bodies are raw, line for line. Only a line that is exactly === or >>> is special inside a block:
 write such a line as \\=== or \\>>>. Ops apply in order, each sees the previous op's output.

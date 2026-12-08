@@ -303,7 +303,7 @@ describe("the spec language's move marker", () => {
         expect(bad("@@ from.ts\n<<< move to=to.ts lines=oops\n>>>\n")).toThrow(/lines= must be/);
         expect(bad("@@ from.ts\n<<< symbol=moved\n===\nx\n>>>\n")).toThrow(/only applies to move/);
         expect(bad("@@ from.ts\n<<< move to=to.ts symbol=moved at=start\nx\n>>>\n")).toThrow(
-            /at= must be before or after/
+            /at= must be before, after or replace/
         );
         expect(bad("@@ from.ts\n<<< move to=to.ts symbol=moved at=after\n>>>\n")).toThrow(/needs the anchor text/);
         expect(bad("@@ from.ts\n<<< move to=to.ts symbol=moved\nexport const existing\n>>>\n")).toThrow(
@@ -2316,5 +2316,40 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
         expect(String(failure)).toContain("TypeScript/JavaScript only");
         expect(String(failure)).toContain("<<< copy to=B.swift symbol=hello");
         expect(readFileSync(join(dir, "B.swift"), "utf8")).toBe("func other() {}\n");
+    });
+});
+
+describe("the copy marker's refusals", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fr-copy-spec-"));
+    writeFileSync(join(dir, "src.ts"), "export const a = 1;\n");
+    const refusal = (text: string): string => {
+        try {
+            parseSpec({ text, cwd: dir });
+            return "";
+        } catch (err) {
+            return String(err);
+        }
+    };
+
+    test("at=replace without a target name, and a body without at=, are refused", () => {
+        expect(refusal("@@ src.ts\n<<< copy to=dst.ts symbol=a at=replace\n>>>\n")).toContain(
+            "at=replace needs the target declaration's name as the body"
+        );
+        expect(refusal("@@ src.ts\n<<< copy to=dst.ts symbol=a\nx\n>>>\n")).toContain(
+            "a copy body is only read as the anchor"
+        );
+    });
+
+    test("a copy needs to= and exactly one of symbol= or lines=", () => {
+        expect(refusal("@@ src.ts\n<<< copy symbol=a\n>>>\n")).toContain("copy needs to=<path>");
+        expect(refusal("@@ src.ts\n<<< copy to=dst.ts\n>>>\n")).toContain("copy needs exactly one of");
+    });
+
+    test("sha256 takes 8 hex characters for a copy, and a rewrite still needs all 64", () => {
+        expect(refusal("@@ src.ts\n<<< copy to=dst.ts symbol=a sha256=abc\n>>>\n")).toContain("8 or more");
+        expect(refusal("@@ src.ts\n<<< rewrite sha256=abcdef12\nnew\n>>>\n")).toContain("all 64 hex characters");
+        expect(refusal("@@ src.ts\n<<< delete sha256=abcdef12\nx\n>>>\n")).toContain(
+            "only applies to rewrite, move and copy"
+        );
     });
 });

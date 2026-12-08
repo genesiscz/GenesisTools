@@ -30,6 +30,8 @@
  *   <<< rewrite sha256=<64 hex>   # one body only: the whole new content (ends with one newline, as create),
  *                                 # guarded by the file's current hash (shasum -a 256); a stale hash MISSes naming it
  *   <<< move to=b.ts symbol=x imports=fix   # move x; its imports follow, importers are re-pointed
+ *   <<< copy to=b.ts lines=12-30 sha256=<hex>   # paste the block into b.ts and leave this file untouched;
+ *                                 # sha256 (8+ hex of the block) refuses a range that moved since it was read
  *
  * A body is the lines between the markers, joined with "\n", no trailing newline.
  * Everything between `<<<` and `>>>` is raw: only a line that is exactly `===` or
@@ -67,7 +69,19 @@ function fail(line: number, message: string): never {
     throw new Error(`spec line ${line}: ${message}`);
 }
 
-const KINDS = new Set(["regex", "fuzzy", "before", "after", "append", "delete", "block", "create", "move", "rewrite"]);
+const KINDS = new Set([
+    "regex",
+    "fuzzy",
+    "before",
+    "after",
+    "append",
+    "delete",
+    "block",
+    "create",
+    "move",
+    "copy",
+    "rewrite",
+]);
 /** The kinds whose `count=` is a checked contract; the others anchor on a unique line or have nothing to count. */
 const COUNTED_KINDS = new Set(["replace", "regex", "fuzzy", "delete"]);
 /** Every `kind` a JSON op object may carry (a literal op has none, or "replace"). */
@@ -93,13 +107,13 @@ interface Modifiers {
     optional: boolean;
     label?: string;
     flags?: string;
-    /** `move` only: the file the block is pasted into. */
+    /** `move` and `copy`: the file the block is pasted into. */
     to?: string;
-    /** `move` only: the declaration to take, doc comment included. */
+    /** `move` and `copy`: the declaration to take, doc comment included. */
     symbol?: string;
-    /** `move` only: `12-40`, when the block is not one declaration. */
+    /** `move` and `copy`: `12-40`, when the block is not one declaration. */
     lines?: string;
-    /** `move` only: `after` or `before`; the body is then the anchor. Default: append. */
+    /** `move` and `copy`: `after`, `before` (the body is the anchor) or `replace` (the body is the target symbol). Default: append. */
     at?: string;
     /** `delete` only: the declaration whose doc comment goes, and nothing else. */
     doc?: string;
@@ -107,9 +121,15 @@ interface Modifiers {
     imports?: string;
     /** `move` with `imports=fix` only: `widen` exports or widens what must cross the boundary. */
     visibility?: string;
-    /** `rewrite` only: the sha256 hex of the file's current content, lower-cased. */
+    /**
+     * `rewrite`: the sha256 hex of the file's current content, lower-cased. `move` and `copy`: the
+     * sha256 of the located block, or a prefix of 8 or more hex characters of it.
+     */
     sha256?: string;
 }
+
+/** The kinds that name a block of one file and paste it into another. */
+const MOVE_KINDS = new Set(["move", "copy"]);
 
 const KEY_VALUE_MODIFIER = /^(count|flags|to|symbol|doc|lines|at|imports|visibility|sha256)=\S/;
 
@@ -189,8 +209,8 @@ const parseModifiers = (raw: string, line: number): Modifiers => {
         } else if (key === "at" && value !== undefined) {
             // Anything else used to fall through to `after`, so `at=start` or a typo pasted after
             // the anchor instead of failing.
-            if (value !== "before" && value !== "after") {
-                fail(line, `at= must be before or after, got "${value}"`);
+            if (value !== "before" && value !== "after" && value !== "replace") {
+                fail(line, `at= must be before, after or replace, got "${value}"`);
             }
 
             mods.at = value;
@@ -207,8 +227,12 @@ const parseModifiers = (raw: string, line: number): Modifiers => {
 
             mods.imports = value;
         } else if (key === "sha256" && value !== undefined) {
-            if (!/^[0-9a-fA-F]{64}$/.test(value)) {
-                fail(line, `sha256= takes the 64 hex characters of the file's sha256 (shasum -a 256), got "${value}"`);
+            // A rewrite pins a whole file and takes all 64 characters; a copy or move may pin a block by a prefix.
+            if (!/^[0-9a-fA-F]{8,64}$/.test(value)) {
+                fail(
+                    line,
+                    `sha256= takes hex characters of a sha256 (a rewrite needs all 64, shasum -a 256; a move or copy takes 8 or more), got "${value}"`
+                );
             }
 
             mods.sha256 = value.toLowerCase();
@@ -234,16 +258,20 @@ const parseModifiers = (raw: string, line: number): Modifiers => {
     if (mods.flags !== undefined && mods.kind !== "regex") {
         fail(line, `flags= only applies to regex, not ${mods.kind}`);
     }
-    if (mods.symbol !== undefined && mods.kind !== "move" && mods.kind !== "delete") {
-        fail(line, `symbol= only applies to move and delete, not ${mods.kind}`);
+    if (mods.symbol !== undefined && !MOVE_KINDS.has(mods.kind) && mods.kind !== "delete") {
+        fail(line, `symbol= only applies to move, copy and delete, not ${mods.kind}`);
     }
 
     if (mods.doc !== undefined && mods.kind !== "delete") {
         fail(line, `doc= only applies to delete, not ${mods.kind}`);
     }
 
-    if (mods.sha256 !== undefined && mods.kind !== "rewrite") {
-        fail(line, `sha256= only applies to rewrite, not ${mods.kind}`);
+    if (mods.sha256 !== undefined && mods.kind !== "rewrite" && !MOVE_KINDS.has(mods.kind)) {
+        fail(line, `sha256= only applies to rewrite, move and copy, not ${mods.kind}`);
+    }
+
+    if (mods.sha256 !== undefined && mods.kind === "rewrite" && mods.sha256.length !== 64) {
+        fail(line, `sha256= on a rewrite takes all 64 hex characters of the file's sha256 (shasum -a 256)`);
     }
 
     if (mods.doc !== undefined && mods.symbol !== undefined) {
@@ -260,17 +288,17 @@ const parseModifiers = (raw: string, line: number): Modifiers => {
         ["imports", mods.imports],
         ["visibility", mods.visibility],
     ] as const) {
-        if (value !== undefined && mods.kind !== "move") {
-            fail(line, `${key}= only applies to move, not ${mods.kind}`);
+        if (value !== undefined && !MOVE_KINDS.has(mods.kind)) {
+            fail(line, `${key}= only applies to move and copy, not ${mods.kind}`);
         }
     }
-    if (mods.kind === "move") {
+    if (MOVE_KINDS.has(mods.kind)) {
         if (mods.to === undefined) {
-            fail(line, "move needs to=<path>: the file the block is pasted into");
+            fail(line, `${mods.kind} needs to=<path>: the file the block is pasted into`);
         }
 
         if ((mods.symbol === undefined) === (mods.lines === undefined)) {
-            fail(line, "move needs exactly one of symbol=<name> or lines=<first>-<last>");
+            fail(line, `${mods.kind} needs exactly one of symbol=<name> or lines=<first>-<last>`);
         }
     }
     if (mods.visibility !== undefined && mods.imports === undefined) {
@@ -297,6 +325,7 @@ const partsNeeded = (kind: string): number => {
         case "delete":
         case "create":
         case "move":
+        case "copy":
         case "rewrite":
             return 1;
         case "block":
@@ -388,24 +417,32 @@ const buildOp = (
         return;
     }
 
-    if (emptyFirst && !["create", "append", "move", "rewrite"].includes(mods.kind)) {
+    if (emptyFirst && !["create", "append", "move", "copy", "rewrite"].includes(mods.kind)) {
         // An empty needle or anchor matches everywhere or nowhere; the runner refuses it
         // too, but a spec error names the line before anything is planned.
         fail(line, `${mods.kind}: the first body is empty, so there is nothing to find, delete or anchor on`);
     }
 
-    if (mods.kind === "move") {
-        // A move spans two files, so it cannot be an op on this section. It resolves here, against
+    if (MOVE_KINDS.has(mods.kind)) {
+        // A move (or a copy of the block) spans two files, so it cannot be an op on this section. It resolves here, against
         // the file on disk, and contributes the cut and the paste as ordinary edits that the
         // runner merges with everything else.
         // The body is the anchor for at=, and nothing else. Without this pairing an at= with no
         // body appended silently, and a body with no at= was dropped silently.
         if (mods.at !== undefined && a.trim() === "") {
-            fail(line, `at=${mods.at} needs the anchor text as the body`);
+            fail(
+                line,
+                mods.at === "replace"
+                    ? "at=replace needs the target declaration's name as the body"
+                    : `at=${mods.at} needs the anchor text as the body`
+            );
         }
 
         if (mods.at === undefined && a.trim() !== "") {
-            fail(line, "a move body is only read as the anchor for at=before|after; add at= or leave the body empty");
+            fail(
+                line,
+                `a ${mods.kind} body is only read as the anchor for at=before|after, or the target symbol for at=replace; add at= or leave the body empty`
+            );
         }
 
         const at =
@@ -413,7 +450,9 @@ const buildOp = (
                 ? undefined
                 : mods.at === "before"
                   ? ({ before: a } as const)
-                  : ({ after: a } as const);
+                  : mods.at === "replace"
+                    ? ({ replace: { symbol: a.trim() } } as const)
+                    : ({ after: a } as const);
         const span = mods.lines?.split("-").map((part) => Number(part.trim()));
         if (span && (span.length !== 2 || span.some((n) => !Number.isInteger(n) || n < 1))) {
             fail(line, `lines= must be <first>-<last>, both positive integers, got "${mods.lines}"`);
@@ -428,6 +467,8 @@ const buildOp = (
                 ...(mods.symbol === undefined ? {} : { symbol: mods.symbol }),
                 ...(span ? { lines: [span[0], span[1]] as [number, number] } : {}),
                 ...(at === undefined ? {} : { at }),
+                ...(mods.kind === "copy" ? { mode: "copy" as const } : {}),
+                ...(mods.sha256 === undefined ? {} : { sha256: mods.sha256 }),
                 ...(mods.label === undefined ? {} : { label: mods.label }),
                 ...(mods.imports === "fix" ? { imports: "fix" as const } : {}),
                 ...(mods.visibility === "widen" ? { visibility: "widen" as const } : {}),
@@ -726,12 +767,27 @@ export const parseSpec = ({ text, onWarning, cwd }: ParseSpecParams): FileEdit[]
     }
     // A move contributes edits to a file the spec may never name with @@, and to one it does, so
     // the two lists are merged rather than concatenated.
-    const edits = sections.map(toFileEdit);
+    const base = cwd ?? process.cwd();
+    // A copy names its source with `@@` but never edits it, so a section that holds only copy markers is
+    // no edit at all. Without this the empty section was refused as "nothing to do".
+    const copySources = new Set(
+        moves.filter((pending) => pending.move.mode === "copy").map((pending) => path.resolve(base, pending.move.from))
+    );
+    const edits = sections
+        .filter(
+            (section) =>
+                section.ops.length > 0 ||
+                section.createWith !== undefined ||
+                section.expectAfter.length > 0 ||
+                section.absentAfter.length > 0 ||
+                section.absentInChange.length > 0 ||
+                !copySources.has(path.resolve(base, section.file))
+        )
+        .map(toFileEdit);
     if (moves.length === 0) {
         return edits;
     }
 
-    const base = cwd ?? process.cwd();
     const files = new Map(
         sections
             .filter((section) => section.createWith !== undefined)
