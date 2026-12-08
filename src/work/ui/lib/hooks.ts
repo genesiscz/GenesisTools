@@ -295,6 +295,10 @@ export async function planUndo(
     const refs = refsParam(params);
     const title = refs.length === 1 && refs[0] !== undefined ? placeInCache(client, refs[0])?.title : undefined;
 
+    if (method === "accept") {
+        return () => ({ label: countLabel("Accepted", refs, title), undo: write("unaccept", { refs }), redo });
+    }
+
     if (method === "claim" && ref !== undefined) {
         return () => ({ label: countLabel("Claimed", refs, title), undo: write("release", { ref }), redo });
     }

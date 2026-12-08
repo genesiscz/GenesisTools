@@ -3,8 +3,9 @@ import { ItemPickerPopover } from "@app/work/ui/components/pickers";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
-import { useMove, useStateVerb, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { useMove, useStateVerb, useWorkWrite, workQuery, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { selection, useIsSelected, useSelection } from "@app/work/ui/lib/selection";
+import { pushUndo, workUndo } from "@app/work/ui/lib/undo";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { Checkbox } from "@genesiscz/utils/ui/arc/checkbox/checkbox";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -15,7 +16,7 @@ import { BulkBar } from "@genesiscz/utils/ui/vitrinka/collection/bulk-bar";
 import { EmptyState } from "@genesiscz/utils/ui/vitrinka/layout/empty-state";
 import { Modal, ModalBody, ModalFooter } from "@genesiscz/utils/ui/vitrinka/layout/modal";
 import { ITEM_TYPES, type ItemType, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Select } from "@ui/arc/select/select";
 import { Inbox } from "lucide-react";
@@ -79,6 +80,8 @@ interface Receipt {
     text: string;
     item?: { ref: string; title: string };
     note?: string;
+    /** Takes the write back; the receipt offers it as a button. */
+    undo?: () => void;
 }
 
 /** The dialog's choices for an accept (W3-40): the type, the severity, a parent and, for one item, the title. */
@@ -92,6 +95,7 @@ interface AcceptChoice {
 /** What nobody owns in one project and what waits for the owner, in the groups of `triage`, with verbs per row. */
 export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
     const triage = useQuery(workQuery("triage", { project }, { project }));
+    const client = useQueryClient();
     const accept = useStateVerb("accept", project);
     const confirm = useStateVerb("confirm", project);
     const drop = useStateVerb("drop", project);
@@ -185,17 +189,25 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
 
     const onAccept = async (refs: string[], choice: AcceptChoice): Promise<boolean> =>
         run(refs, async () => {
+            const before = refs.flatMap((ref) => byRef.get(ref) ?? []);
             await accept.mutateAsync({
                 params: {
                     refs,
                     type: choice.type,
                     ...(choice.severity !== undefined ? { severity: choice.severity } : {}),
                 },
+                undo: false,
             });
             const single = refs.length === 1 && refs[0] !== undefined ? byRef.get(refs[0]) : undefined;
+            const retitled =
+                single !== undefined && choice.title.trim().length > 0 && choice.title.trim() !== single.title;
 
-            if (single !== undefined && choice.title.trim().length > 0 && choice.title.trim() !== single.title) {
-                await edit.mutateAsync({ params: { ref: single.ref, title: choice.title.trim() }, call: { project } });
+            if (single !== undefined && retitled) {
+                await edit.mutateAsync({
+                    params: { ref: single.ref, title: choice.title.trim() },
+                    call: { project },
+                    undo: false,
+                });
             }
 
             if (choice.parent !== undefined) {
@@ -204,14 +216,53 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                 }
             }
 
+            // One undo for the whole accept (W3-40): back to top level, the old type, severity and title, then spotted.
+            const takeBack = async (): Promise<void> => {
+                for (const row of before) {
+                    if (choice.parent !== undefined) {
+                        await writeWorkLoose(client, "move", { ref: row.ref, parent: null }, { project });
+                    }
+
+                    const restore = {
+                        ...(choice.type !== row.type ? { type: row.type } : {}),
+                        ...(choice.severity !== undefined && choice.severity !== row.severity
+                            ? { severity: row.severity ?? null }
+                            : {}),
+                        ...(retitled && row.ref === single?.ref ? { title: row.title } : {}),
+                    };
+
+                    if (Object.keys(restore).length > 0) {
+                        await writeWorkLoose(client, "edit", { ref: row.ref, ...restore }, { project });
+                    }
+                }
+
+                await writeWorkLoose(client, "unaccept", { refs }, { project });
+                setReceipt(null);
+            };
             const accepted: Receipt = one(refs, "Accepted");
+            pushUndo({
+                label: single !== undefined ? `Accepted "${choice.title.trim() || single.title}"` : accepted.text,
+                undo: takeBack,
+                redo: async () => {
+                    await writeWorkLoose(
+                        client,
+                        "accept",
+                        {
+                            refs,
+                            type: choice.type,
+                            ...(choice.severity !== undefined ? { severity: choice.severity } : {}),
+                        },
+                        { project }
+                    );
+                },
+            });
             return {
                 ...accepted,
                 ...(accepted.item !== undefined && single !== undefined
                     ? { item: { ref: single.ref, title: choice.title.trim() || single.title } }
                     : {}),
-                // The store has no step from open back to spotted, so there is no undo here; a drop takes it back out.
-                note: "It is open work now. To take it back, drop it with a reason.",
+                note: "It is open work now.",
+                undo: () => void workUndo.undo(),
             };
         });
 
@@ -284,6 +335,19 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                                 </>
                             )}
                             {receipt.note !== undefined && <> {receipt.note}</>}
+                            {receipt.undo !== undefined && (
+                                <>
+                                    {" "}
+                                    <button
+                                        type="button"
+                                        className="work-link inline py-0"
+                                        onClick={receipt.undo}
+                                        data-triage-undo
+                                    >
+                                        Undo
+                                    </button>
+                                </>
+                            )}
                         </p>
                     )}
                     {sections.length === 0 ? (
