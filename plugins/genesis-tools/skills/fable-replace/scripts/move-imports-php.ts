@@ -17,6 +17,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+    displayPath,
     listProjectFiles,
     literalOpSpec,
     MoveError,
@@ -402,7 +403,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
         return [];
     }
 
-    const display = (abs: string): string => toPosix(path.relative(cwd, abs));
+    const display = (abs: string): string => displayPath(cwd, abs);
     const plans = new Map<string, PhpFilePlan>();
     const planFor = (abs: string): PhpFilePlan => {
         let plan = plans.get(abs);
@@ -591,11 +592,16 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 const bound = targetUses.get(bindingKey(entry));
                 if (bound !== undefined && nameKey(entry.kind, bound) !== nameKey(entry.kind, entry.fqn)) {
                     const alias = `${lastSegment(namespaceOf(entry.fqn))}${entry.alias}`;
+                    // A copy never edits its source, so the fix renames the target's import instead.
+                    const theirs = `${lastSegment(namespaceOf(bound))}${entry.alias}`;
+                    const copying = toTarget.every((move) => move.copy);
                     throw new MoveError(
                         withFix(
-                            `move: the moved code means ${entry.fqn} by ${entry.alias}, and ${display(targetAbs)} already imports ${bound} as ${entry.alias}`,
+                            `${copying ? "copy: the copied" : "move: the moved"} code means ${entry.fqn} by ${entry.alias}, and ${display(targetAbs)} already imports ${bound} as ${entry.alias}`,
                             {
-                                why: `give one of them another name first (for example \`use ${entry.fqn} as ${alias};\` in ${display(sourceAbs)}, with the moved code's ${entry.alias} renamed to ${alias}), then move again.`,
+                                why: copying
+                                    ? `give the target's import another name first (for example \`use ${bound} as ${theirs};\` in ${display(targetAbs)}, with its ${entry.alias} renamed to ${theirs}), then copy again.`
+                                    : `give one of them another name first (for example \`use ${entry.fqn} as ${alias};\` in ${display(sourceAbs)}, with the moved code's ${entry.alias} renamed to ${alias}), then move again.`,
                             }
                         ),
                         toTarget[0].index
@@ -634,6 +640,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
             }
 
             const sourceAliases = new Set(source.uses.flatMap((s) => s.entries.map((e) => e.alias.toLowerCase())));
+            const unresolved = new Map<string, string>();
             if (!same(sourceNs, targetNs)) {
                 // A bare name in the source meant its own namespace; in the target it needs a `use`.
                 for (const ref of blockRefs) {
@@ -647,11 +654,29 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                     }
 
                     const fqn = sourceNs === "" ? first : `${sourceNs}\\${first}`;
+                    // A seat's scratch file has no composer.json of its own: the target's PSR-4 map can find the class.
                     const known =
-                        remainingDecls.has(first.toLowerCase()) || fs.existsSync(psr4File(sourceAbs, fqn) ?? "");
+                        remainingDecls.has(first.toLowerCase()) ||
+                        fs.existsSync(psr4File(sourceAbs, fqn) ?? "") ||
+                        fs.existsSync(psr4File(targetAbs, fqn) ?? "");
                     if (known) {
                         need({ kind: "class", fqn, alias: first });
+                    } else {
+                        unresolved.set(first, fqn);
                     }
+                }
+
+                // Found nowhere: in the target the bare name means the target's namespace, which can be another class.
+                if (unresolved.size > 0) {
+                    const names = [...unresolved.keys()].join(", ");
+                    warnWithFix(params, {
+                        abs: targetAbs,
+                        needles: [],
+                        message: `imports=fix: the code names ${names}, which in ${display(sourceAbs)} means ${[...unresolved.values()].join(", ")}; no declaration or PSR-4 file of it was found, so in ${display(targetAbs)} it means ${targetNs === "" ? "the global namespace" : targetNs}`,
+                        fix: {
+                            why: `if ${unresolved.size === 1 ? "that class exists" : "those classes exist"}, add ${[...unresolved.values()].map((fqn) => `\`use ${fqn};\``).join(" and ")} to ${display(targetAbs)}; else copy ${unresolved.size === 1 ? "it" : "them"} along.`,
+                        },
+                    });
                 }
             }
 

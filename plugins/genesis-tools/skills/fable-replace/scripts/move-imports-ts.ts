@@ -21,6 +21,7 @@ import { identifierPattern } from "./internal";
 import {
     asNumber,
     asString,
+    displayPath,
     importLanguage,
     lineOf,
     listProjectFiles,
@@ -1305,7 +1306,7 @@ export const planTsImportFixes = (params: PlanImportFixesParams): FileEdit[] => 
     }
 
     const resolver = createResolver(new Set(moves.map((move) => move.toAbs)));
-    const display = (abs: string): string => toPosix(path.relative(cwd, abs));
+    const display = (abs: string): string => displayPath(cwd, abs);
     const plans = new Map<string, FilePlan>();
     const planFor = (abs: string): FilePlan => {
         let plan = plans.get(abs);

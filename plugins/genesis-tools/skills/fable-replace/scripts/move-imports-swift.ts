@@ -20,13 +20,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { scanComments } from "./comments";
 import {
+    displayPath,
     listProjectFiles,
     literalOpSpec,
     MoveError,
     markerWith,
     type PlanImportFixesParams,
     type PlannedMove,
-    toPosix,
     usesName,
     warnWithFix,
     withFix,
@@ -580,7 +580,7 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         return [];
     }
 
-    const display = (abs: string): string => toPosix(path.relative(cwd, abs));
+    const display = (abs: string): string => displayPath(cwd, abs);
     const plans = new Map<string, SwiftFilePlan>();
     const planFor = (abs: string): SwiftFilePlan => {
         let plan = plans.get(abs);
@@ -665,14 +665,34 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
             });
         }
 
-        const twice = [...copiedTop].filter(([name, decl]) => !isPrivate(decl.access) && !targetDecls.has(name));
-        if (oneModule && twice.length > 0) {
-            warnWithFix(params, {
-                abs: target.abs,
-                needles: [],
-                message: `imports=fix: ${twice.map(([name]) => name).join(", ")} is now declared in both ${display(sourceAbs)} and ${display(target.abs)}, one module, and the build fails with an invalid redeclaration`,
-                fix: { why: "make one of them private, or move the block instead of copying it." },
-            });
+        // Any other file of the target's module that declares a copied name (the source among them) clashes with it.
+        if (targetModule !== null) {
+            const moduleFiles = swiftFiles.filter(
+                (file) => file !== target.abs && file.startsWith(`${targetModule.dir}${path.sep}`)
+            );
+            const twice: string[] = [];
+            for (const [name, decl] of copiedTop) {
+                if (isPrivate(decl.access) || targetDecls.has(name)) {
+                    continue;
+                }
+
+                const other = moduleFiles.find((file) => {
+                    const theirs = swiftDeclarations(maskedOf(file), read(file) ?? "").get(name);
+                    return theirs !== undefined && !isPrivate(theirs.access);
+                });
+                if (other !== undefined) {
+                    twice.push(`${name} (${display(other)})`);
+                }
+            }
+
+            if (twice.length > 0) {
+                warnWithFix(params, {
+                    abs: target.abs,
+                    needles: [],
+                    message: `imports=fix: ${twice.join(", ")} is now declared twice in module ${targetModule.name}, and the build fails with an invalid redeclaration`,
+                    fix: { why: "make one of them private, or replace the other one instead of adding a copy." },
+                });
+            }
         }
     };
 
@@ -763,7 +783,7 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                         why: "if the moved code needs it, copy the whole block into the target:",
                         spec:
                             lastImport === undefined
-                                ? `@@ ${display(targetAbs)}\n<<< before\n${anchor}\n===\n${block}\n>>>`
+                                ? literalOpSpec(display(targetAbs), anchor, `${block}\n\n${anchor}`)
                                 : `@@ ${display(targetAbs)}\n<<< after\n${lastImport.line}\n===\n${block}\n>>>`,
                     },
                 });

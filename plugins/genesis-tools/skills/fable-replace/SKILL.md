@@ -109,8 +109,8 @@ heredoc, and do not parse the printed lines.
    path. A refusal is a report too: `ok: false`, `exitCode`, `error`.
 
 - **The report** of both doors: `ok`, `exitCode` (0 landed, 1 a MISS (with `--partial`, some files may already be written), 2
-  refused, 3 written but the verify failed), `written`, `backupDir`, `verify`, `warnings`, and
-  `files`. `written` holds plain paths: after a rename it names the new path, and the file's
+  refused, 3 written but the verify failed), `written`, `backupDir`, `verify`, `warnings` (only when a
+  run warned), and `files`. `written` holds plain paths: after a rename it names the new path, and the file's
   `renamedTo` carries the pair. `backupDir` is there only when the run backed a file up: a run
   that writes nothing has none and leaves no empty folder behind. After exit 1 with `--partial`, inspect
   `written` and `backupDir` before retrying.
@@ -548,13 +548,18 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
     helper is refused the same way, and a name of another or unknown module is a warning with that marker.
   - The target's own import of a copied name from the source is dropped (TS `import { walk } from "./src"`,
     PHP `use App\Values\Money;`); an import of that name from anywhere else is refused.
-  - A Swift copy inside one module, or a PHP copy inside one namespace, declares the same thing twice: a warning.
+  - A Swift copy whose name another file of the target's module already declares (the source among them), or a
+    PHP copy inside one namespace, declares the same thing twice: a warning.
+  - A PHP name the block uses bare, from the source's own namespace, gets a `use` line when its class is found (in
+    the source, or by the target's PSR-4 map). Found nowhere, it is a warning: in the target it means another class.
   - A relative import of the source (`./types` beside a scratch file) is re-pointed at the source's
     folder, so the target may import from outside the project. The run warns about every such import:
     copy that file too, or point the import at the project's own module.
 - `at=replace` with `imports=fix` also drops the target imports (TS/JS) and `use` entries (PHP) that only the
   old declaration used. Without `imports=fix` they stay, unused. Swift module imports always stay.
 - The `genesis_replace` MCP tool takes the same markers through its `spec` door; there is no separate key.
+- The copies of one batch are independent: each reads the source as it was before the batch, so their order
+  only sets the order of the blocks they append. A helper the refusal proposes can go before or after.
 - A copy reads its source as it is before the batch: an edit of the source earlier in the same spec
   does not reach the copy, and a `sha256=` pins the pre-batch text. Copy in one run, edit in the next.
 - The hash covers the bytes as they are: a CRLF file hashes with its `\r` kept. The paste takes the

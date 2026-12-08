@@ -3094,7 +3094,7 @@ describe("imports=fix on a Swift or PHP copy", () => {
             moves: [{ from: "App/Clock.swift", to: "App/Main.swift", symbol: "stamp", mode: "copy", imports: "fix" }],
         });
         expect((report.warnings ?? []).join("\n")).toContain(
-            "stamp is now declared in both App/Clock.swift and App/Main.swift, one module"
+            "stamp (App/Clock.swift) is now declared twice in module App"
         );
     });
 
@@ -3225,6 +3225,140 @@ describe("imports=fix on a Swift or PHP copy", () => {
         expect(total).not.toContain("use App\\Support\\Currency;");
         expect(total).toContain("use App\\Support\\Rate;");
         expect(total).toContain("public function rate(): Rate");
+    });
+});
+
+describe("second evaluation: docs evaluator findings", () => {
+    const put = (dir: string, files: Record<string, string>): void => {
+        for (const [file, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), content);
+        }
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+    const SWIFT_PACKAGE =
+        '// swift-tools-version: 5.9\nimport PackageDescription\n\nlet package = Package(\n    name: "Demo",\n    targets: [\n        .executableTarget(name: "App", path: "App"),\n    ]\n)\n';
+
+    test("F1: a PHP copy imports a bare name of the seat's namespace found by the target's PSR-4 map, and warns about one found nowhere", async () => {
+        const root = mkdtempSync(join(tmpdir(), "fr-eval2-f1-"));
+        const dir = join(root, "proj");
+        put(root, {
+            "seat/Percent.php":
+                "<?php\n\nnamespace App\\Values;\n\nclass Percent\n{\n    public function of(Money $m): Helper\n    {\n        return new Helper($m);\n    }\n}\n",
+            "proj/composer.json": '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }\n',
+            "proj/app/Values/Money.php": "<?php\n\nnamespace App\\Values;\n\nclass Money\n{\n}\n",
+            "proj/app/Services/Report.php": "<?php\n\nnamespace App\\Services;\n\nclass Report\n{\n}\n",
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: join(root, "seat/Percent.php"),
+                    to: "app/Services/Report.php",
+                    symbol: "Percent",
+                    mode: "copy",
+                    imports: "fix",
+                },
+            ],
+        });
+        expect(read(dir, "app/Services/Report.php")).toContain("use App\\Values\\Money;");
+        const warnings = (report.warnings ?? []).join("\n");
+        expect(warnings).toContain("the code names Helper, which in");
+        expect(warnings).toContain("`use App\\Values\\Helper;`");
+    });
+
+    test("F2: a PHP copy whose name clashes with a target use is refused as a copy, with a fix in the target", async () => {
+        const root = mkdtempSync(join(tmpdir(), "fr-eval2-f2-"));
+        put(root, {
+            "seat/Mixed.php":
+                "<?php\n\nnamespace Seat;\n\nuse Vendor\\Lib\\Rounder;\n\nclass Mixed\n{\n    public function r(): Rounder\n    {\n        return new Rounder();\n    }\n}\n",
+            "proj/app/Services/Report.php":
+                "<?php\n\nnamespace App\\Services;\n\nuse Other\\Rounder;\n\nclass Report\n{\n    public function r(): Rounder\n    {\n        return new Rounder();\n    }\n}\n",
+        });
+        const failure = String(
+            await run({
+                cwd: join(root, "proj"),
+                verbose: false,
+                moves: [
+                    {
+                        from: join(root, "seat/Mixed.php"),
+                        to: "app/Services/Report.php",
+                        symbol: "Mixed",
+                        mode: "copy",
+                        imports: "fix",
+                    },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain("copy: the copied code means Vendor\\Lib\\Rounder by Rounder");
+        expect(failure).toContain("`use Other\\Rounder as OtherRounder;` in app/Services/Report.php");
+    });
+
+    test("F3: a refusal names a source outside the project by its absolute path", async () => {
+        const root = mkdtempSync(join(tmpdir(), "fr-eval2-f3-"));
+        put(root, {
+            "seat/Clock.swift":
+                'private func pad(_ s: String) -> String { s }\n\nfunc stamp() -> String {\n    pad("x")\n}\n',
+            "proj/App/Main.swift": "func run() {}\n",
+        });
+        const failure = String(
+            await run({
+                cwd: join(root, "proj"),
+                verbose: false,
+                moves: [
+                    {
+                        from: join(root, "seat/Clock.swift"),
+                        to: "App/Main.swift",
+                        symbol: "stamp",
+                        mode: "copy",
+                        imports: "fix",
+                    },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain(`private to ${join(root, "seat/Clock.swift")}`);
+        expect(failure).not.toContain("../");
+    });
+
+    test("F4: a Swift copy warns when another file of the target's module declares the name", async () => {
+        const root = mkdtempSync(join(tmpdir(), "fr-eval2-f4-"));
+        put(root, {
+            "seat/Tick.swift": "struct Tick {\n    let n: Int\n}\n",
+            "proj/Package.swift": SWIFT_PACKAGE,
+            "proj/App/Models.swift": "struct Tick {\n}\n",
+            "proj/App/Main.swift": "func run() {}\n",
+        });
+        const report = await run({
+            cwd: join(root, "proj"),
+            verbose: false,
+            moves: [
+                {
+                    from: join(root, "seat/Tick.swift"),
+                    to: "App/Main.swift",
+                    symbol: "Tick",
+                    mode: "copy",
+                    imports: "fix",
+                },
+            ],
+        });
+        expect((report.warnings ?? []).join("\n")).toContain(
+            "Tick (App/Models.swift) is now declared twice in module App"
+        );
+    });
+
+    test("F5: the fix for a Swift #if import leaves a blank line above the code", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-eval2-f5-"));
+        put(dir, {
+            "seat/View.swift": "#if canImport(UIKit)\nimport UIKit\n#endif\n\nfunc paint() {}\n",
+            "App/Main.swift": "func run() {}\n",
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "seat/View.swift", to: "App/Main.swift", symbol: "paint", mode: "copy", imports: "fix" }],
+        });
+        expect((report.warnings ?? []).join("\n")).toContain("#endif\n    \n    func run() {}");
     });
 });
 
