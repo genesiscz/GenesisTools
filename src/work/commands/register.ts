@@ -52,6 +52,7 @@ const WRITE_OPTIONS = [
 const VIEW_OPTIONS: Partial<Record<WorkMethodName, { flags: string; description: string }[]>> = {
     context: [{ flags: "--explain", description: "print the evidence of each fact and the candidates that lost" }],
     config: [{ flags: "--explain", description: "print the value of each layer" }],
+    watch: [{ flags: "--off", description: "stop watching (the method's on: false)" }],
 };
 
 function isMethod(name: string): name is WorkMethodName {
@@ -89,6 +90,10 @@ export async function runMethod(
         } catch {
             // A plain word is a string value.
         }
+    }
+
+    if (method === "watch" && extra.off === true) {
+        params.on = false;
     }
 
     if (method === "configSet") {
@@ -181,6 +186,8 @@ export function registerWorkCommands(program: Command): void {
     commands.get("tagDelete")?.alias("tag-delete");
     commands.get("uiGet")?.alias("ui-get");
     commands.get("uiSet")?.alias("ui-set");
+    commands.get("commentEdit")?.alias("comment-edit");
+    commands.get("commentDelete")?.alias("comment-delete");
     commands
         .get("configSet")
         ?.alias("config-set")

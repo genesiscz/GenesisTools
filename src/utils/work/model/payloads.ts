@@ -53,6 +53,18 @@ export interface CommentedPayload {
     text: string;
 }
 
+/** `comment` is the seq of the `commented` change, the comment's id. */
+export interface CommentEditedPayload {
+    comment: number;
+    text: string;
+    previous: string;
+}
+
+export interface CommentDeletedPayload {
+    comment: number;
+    previous: string;
+}
+
 export interface LinkPayload {
     kind: RefKind;
     to: string;

@@ -54,6 +54,11 @@ export function changeSummary(change: Change): string {
     }
 
     const read = (key: string): unknown => Reflect.get(p, key);
+
+    if (change.kind === "comment-deleted" || read("deleted") === true) {
+        return `  comment ${String(read("comment") ?? read("id"))} deleted`;
+    }
+
     const from = read("from");
     const to = read("to");
 

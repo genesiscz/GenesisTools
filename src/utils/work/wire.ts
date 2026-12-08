@@ -159,6 +159,9 @@ export const uiGetResultSchema = z.object({
 });
 export const uiSetResultSchema = z.object({ rev: z.number().int() });
 
+export const watchResultSchema = z.object({ item: z.string(), watching: z.boolean() });
+export const watchingResultSchema = z.object({ items: z.array(z.string()) });
+
 export const tagRowSchema = z.object({
     name: z.string(),
     saved: z.boolean(),

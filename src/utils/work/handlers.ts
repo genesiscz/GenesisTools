@@ -83,6 +83,7 @@ import {
 } from "./tags";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
 import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
+import { setWatch, watchedItems, watcherOf } from "./watch";
 
 export interface CallOptions {
     request?: string;
@@ -181,6 +182,10 @@ export interface WorkResults {
     confirm: WriteData;
     drop: WriteData;
     comment: WriteData;
+    commentEdit: WriteData;
+    commentDelete: WriteData;
+    watch: { item: string; watching: boolean };
+    watching: { items: string[] };
     log: WriteData;
     reopen: ReopenData;
     handoff: WriteData;
@@ -670,7 +675,8 @@ export const workHandlers: WorkHandlers = {
     async show(p, session) {
         const db = session.ctx.db;
         const ref = p.ref.trim();
-        let shown = showItem(db, ref);
+        const watcher = watcherOf(session.ctx.actor);
+        let shown = showItem(db, ref, watcher);
         if (shown === null && ref.startsWith("t_")) {
             const imported = db
                 .query<{ item: string }, [string, string]>(
@@ -678,7 +684,7 @@ export const workHandlers: WorkHandlers = {
                 )
                 .get(SESSION_TODO_POINTER, ref);
             if (imported) {
-                shown = showItem(db, imported.item);
+                shown = showItem(db, imported.item, watcher);
             } else {
                 const row = session.legacySessionTodo?.(ref);
                 if (row) {
@@ -689,6 +695,7 @@ export const workHandlers: WorkHandlers = {
                         log: [],
                         ancestors: [],
                         children: [],
+                        watching: false,
                     };
                 }
             }
@@ -1005,6 +1012,37 @@ export const workHandlers: WorkHandlers = {
 
     async comment(p, session) {
         return run(session, { verb: "comment", ref: p.ref, text: p.text });
+    },
+
+    async commentEdit(p, session) {
+        return run(session, { verb: "comment-edit", ref: p.ref, comment: p.comment, text: p.text });
+    },
+
+    async commentDelete(p, session) {
+        return run(session, { verb: "comment-delete", ref: p.ref, comment: p.comment });
+    },
+
+    async watch(p, session) {
+        const db = session.ctx.db;
+        const item = sqlView(db).resolve(p.ref)?.item.id;
+
+        if (item === undefined) {
+            return failReply("watch", [errorDiagnostic("NOT_FOUND", `No item ${p.ref}.`, "ref")]);
+        }
+
+        const watching = p.on !== false;
+        const dryRun = session.call.dryRun === true;
+
+        if (!dryRun) {
+            setWatch(db, { item, who: watcherOf(session.ctx.actor), on: watching, now: nowOf(session) });
+        }
+
+        return okReply("watch", { item, watching }, dryRun ? { dryRun } : {});
+    },
+
+    async watching(p, session) {
+        const who = p.who === undefined || p.who === "me" ? watcherOf(session.ctx.actor) : p.who;
+        return okReply("watching", { items: watchedItems(session.ctx.db, who) });
     },
 
     async log(p, session) {

@@ -239,4 +239,17 @@ export const WORK_MIGRATIONS: Migration[] = [
             )`);
         },
     },
+    {
+        id: "2026-12-work-v7-watch",
+        description: "who watches which item: one row per item and watcher (the owner, or a session)",
+        apply(db) {
+            db.run(`CREATE TABLE watches (
+                item TEXT NOT NULL,
+                who TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                PRIMARY KEY (item, who)
+            )`);
+            db.run("CREATE INDEX watches_who ON watches (who, ts)");
+        },
+    },
 ];

@@ -56,7 +56,8 @@ tools work handoff "<title>" --from <ref,…> [--target <agent>]
 tools work finish <ref> --proof "<text>" [--commits <sha,…>]      tools work confirm <ref,…>
 tools work log <ref> --result <fixed|partly|failed|limit> [--note "<text>"] [--measured "<number, unit, target>"]
 tools work reopen <ref> --why "<text>" [--deliver never]
-tools work comment <ref> "<text>"
+tools work comment <ref> "<text>"      tools work comment-edit <ref> <id> "<text>"      tools work comment-delete <ref> <id>
+tools work watch <ref> [--off]      tools work watching [--who me|owner|<session>]
 tools work tags [--all] [--q <part>] [--project <p>]      tools work tag-set <name> [--saved] [--color <c>]
 tools work tag-rename <from> <to> [--project <p>]      tools work tag-delete <name> [--project <p>]
 tools work ui-get <key,…>      tools work ui-set <key> '<json>' [--if-rev <n>]
@@ -116,6 +117,16 @@ new shape); `ui-set <key> '<json>' --if-rev <n>` writes one, and a write since t
 `REV_CONFLICT`. Keys are namespaced by surface (`web.`) or by domain (`work.templates`). A write here makes no
 journal entry and starts no sync.
 
+## Comments and watches
+
+`show` gives each comment its `id` (the seq of its change). `comment-edit <ref> <id> "<text>"` changes its text and
+`comment-delete <ref> <id>` takes it back; only the comment's writer (the same session) or the owner may, else
+`NOT_YOUR_COMMENT`. The journal keeps every version: the new change carries the text it replaced. `show` folds the
+changes into the comment: the newest text, `edited` (when), or `deleted: true` with no text. `watch <ref>` marks an
+item or an epic as watched by the caller (the owner on every surface, the web included, else the session), `--off`
+stops it, `watching` lists the watched ids, and `show` says `watching`. A watch makes no journal entry. Telling a
+watcher about a change is not built yet.
+
 ## Tags
 
 A tag is a word on an item; tags compare without case everywhere. The registry (`tools work tags`) adds facts about
@@ -167,7 +178,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
