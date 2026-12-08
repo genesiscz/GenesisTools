@@ -2,13 +2,18 @@ import { describe, expect, test } from "bun:test";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import {
     buildRows,
+    criticalPath,
     datedNodes,
     dayOf,
     dragSpan,
+    drawnSpan,
+    groupByWorker,
     isoOf,
     markOf,
+    NOBODY,
     rowWindow,
     scaleMarks,
+    scheduleConflicts,
     snapSpan,
     spanDates,
     spanLabel,
@@ -71,6 +76,17 @@ describe("marks", () => {
         expect(markOf({ start: "2026-12-08" })).toEqual({ kind: "none" });
         expect(markOf({})).toEqual({ kind: "none" });
     });
+
+    test("a start on the due day is a milestone, which writes both days when it moves", () => {
+        expect(markOf({ start: "2026-12-22", due: "2026-12-22" })).toEqual({
+            kind: "marker",
+            day: day("2026-12-22"),
+            both: true,
+        });
+        const origin = day("2026-12-07");
+        expect(spanDates(origin, { start: 15, len: 0 }, true)).toEqual({ start: "2026-12-22", due: "2026-12-22" });
+        expect(spanLabel(origin, { start: 15, len: 0 }, true)).toBe("On Dec 22");
+    });
 });
 
 describe("buildRows", () => {
@@ -97,12 +113,96 @@ describe("buildRows", () => {
         expect(byRef.get("read")?.parent).toBe(false);
     });
 
+    test("an open item due before today is late; a done one is not", () => {
+        const rows = buildRows(nodes, new Set(), { today: day("2026-12-20") });
+        const byRef = new Map(rows.map((row) => [row.node.ref, row]));
+
+        expect(byRef.get("place")?.late).toBe(true);
+        expect(byRef.get("read")?.late).toBe(false);
+        expect(byRef.get("notes")?.late).toBe(false);
+    });
+
+    test("with derive on, a parent without dates takes its children's span as a bar and loses the thin line", () => {
+        const rows = buildRows(nodes, new Set(), { derive: true });
+        const data = rows.find((row) => row.node.ref === "data");
+
+        expect(data?.mark).toEqual({ kind: "bar", start: day("2026-12-08"), end: day("2026-12-18"), derived: true });
+        expect(data?.span).toBeUndefined();
+        expect(buildRows(nodes, new Set()).find((row) => row.node.ref === "data")?.mark).toEqual({ kind: "none" });
+    });
+
     test("a folded parent hides the nodes below it and keeps its span", () => {
         const rows = buildRows(nodes, new Set(["data"]));
 
         expect(rows.map((row) => row.node.ref)).toEqual(["epic", "data", "notes", "loose"]);
         expect(rows[1].collapsed).toBe(true);
         expect(rows[1].span).toEqual({ start: day("2026-12-08"), end: day("2026-12-18") });
+    });
+});
+
+describe("schedule", () => {
+    test("an open child due after its parent's due day and an item that starts before its blocker is due conflict", () => {
+        const nodes = [
+            node("epic", 0, { type: "epic", title: "Localize", due: "2026-12-18" }),
+            node("late", 1, { due: "2027-01-06" }),
+            node("fine", 1, { due: "2026-12-10" }),
+            node("closed", 1, { due: "2027-01-06", state: "done" }),
+            node("blocker", 0, { title: "API", due: "2026-12-20" }),
+            node("blocked", 0, { start: "2026-12-15", due: "2026-12-30" }),
+        ];
+        const conflicts = scheduleConflicts(nodes, [{ from: "blocker", to: "blocked" }]);
+
+        expect(conflicts.get("late")).toBe('Ends 19 days after its epic "Localize"');
+        expect(conflicts.has("fine")).toBe(false);
+        expect(conflicts.has("closed")).toBe(false);
+        expect(conflicts.get("blocked")).toBe('Starts Dec 15, before its blocker "API" is due Dec 20');
+        expect(buildRows(nodes, new Set(), { conflicts }).find((row) => row.node.ref === "late")?.conflict).toContain(
+            "19 days"
+        );
+    });
+
+    test("the critical path follows the blocker that ends last, back from the item that ends last", () => {
+        const ends = new Map([
+            ["a", 10],
+            ["b", 14],
+            ["c", 20],
+            ["d", 30],
+        ]);
+        const links = [
+            { from: "a", to: "c" },
+            { from: "b", to: "c" },
+            { from: "c", to: "d" },
+            { from: "x", to: "d" },
+        ];
+
+        expect([...criticalPath(ends, links)].sort()).toEqual(["b>c", "c>d"]);
+        expect(criticalPath(ends, []).size).toBe(0);
+    });
+
+    test("grouped by worker, each worker heads its items and the unclaimed come last", () => {
+        const grouped = groupByWorker([
+            node("p", 0, { type: "epic", match: false }),
+            node("one", 1, { worker: "codex a1" }),
+            node("two", 1),
+            node("three", 1, { worker: "claude b2" }),
+        ]);
+
+        expect(grouped.map((entry) => `${entry.depth}:${entry.title}`)).toEqual([
+            "0:claude b2",
+            "1:three",
+            "0:codex a1",
+            "1:one",
+            `0:${NOBODY}`,
+            "1:two",
+        ]);
+        expect(grouped[1].key).toBe("worker:claude b2>three");
+        expect(grouped[0].type).toBe("project");
+    });
+
+    test("a drawn span takes both days in either direction", () => {
+        expect(drawnSpan(4, 9)).toEqual({ start: 4, len: 6 });
+        expect(drawnSpan(9, 4)).toEqual({ start: 4, len: 6 });
+        expect(drawnSpan(5, 5)).toEqual({ start: 5, len: 1 });
     });
 });
 
@@ -123,6 +223,8 @@ describe("range and scale", () => {
 
         expect(marks.fine.map((entry) => entry.text)).toEqual(["23", "30", "7"]);
         expect(marks.coarse.map((entry) => entry.text)).toEqual(["November 2026", "December"]);
+        // December sits over its first Monday (Dec 7), where its strong line is, not between two ticks.
+        expect(marks.coarse[1].day).toBe(14);
         expect(marks.weekends).toEqual([5, 12, 19]);
     });
 });

@@ -1,29 +1,44 @@
 /**
  * The timeline view: the rows of the outline on a time scale. A node with a start and a due day is a bar, a node with
- * only a due day is a marker, the others are listed without one, and a parent shows the span of its children as a
- * quiet range. Dragging a bar, or an end of it, writes `start` and `due` through `edit`; the bar stays where it
- * was dropped until the store answers, and goes back when the store refuses.
+ * only a due day is a marker (a milestone when its start is the same day), the others get a lane to draw dates on, and
+ * a parent shows the span of its children as a quiet range. Dragging a bar, an end of it, or across an empty lane writes
+ * `start` and `due` through `edit`; the bar stays where it was dropped until the store answers, and goes back when the
+ * store refuses. The edit hook puts each drop on the undo stack with one note.
  */
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { CreateAction } from "@app/work/ui/features/create";
+import { allOutlineParams } from "@app/work/ui/features/grid/data";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { useOutline, useWorkWrite } from "@app/work/ui/lib/hooks";
-import { patchOutline } from "@app/work/ui/lib/outline";
-import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
+import type { WorkSearch } from "@app/work/ui/lib/search";
+import { useWorkSettings, WORK_SETTING_DETAILS } from "@app/work/ui/lib/settings";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
+import { Switch } from "@genesiscz/utils/ui/components/switch";
+import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
+import { Button } from "@ui/arc/button/button";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
-import { useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
-import { TimelineChart, type TimelineChartHandle } from "./TimelineChart";
+import { CircleHelp, SlidersHorizontal } from "lucide-react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { z } from "zod";
+import { clampLeft, DEFAULT_LEFT, TimelineChart, type TimelineChartHandle } from "./TimelineChart";
 import styles from "./timeline.module.css";
 import {
     buildRows,
+    criticalPath,
     type DaySpan,
+    type DependencyLink,
     datedNodes,
+    groupByWorker,
     isoOf,
+    lastDay,
     localToday,
     markOf,
     type PlanDates,
+    scheduleConflicts,
     spanDates,
     spanLabel,
     TIMELINE_ZOOMS,
@@ -35,6 +50,56 @@ import {
 export type TimelineViewProps = WorkViewProps;
 
 const ZOOM_LABEL: Record<TimelineZoom, string> = { day: "Day", week: "Week", month: "Month" };
+
+const ROW_MODES = ["tree", "worker"] as const;
+type RowMode = (typeof ROW_MODES)[number];
+const ROW_LABEL: Record<RowMode, string> = { tree: "Tree", worker: "By worker" };
+
+/** How many items with open blockers the arrows read the links of; each is one `show`. */
+const MAX_LINK_READS = 80;
+
+/**
+ * This browser's own timeline choices: the width of the title column and the arrows. They are a look on one screen,
+ * not a setting of the store, so they stay in localStorage (the store's "web.settings" has no timeline key).
+ */
+const PREFS_KEY = "gt-work-timeline";
+const prefsSchema = z
+    .object({
+        left: z.number().catch(DEFAULT_LEFT),
+        dependencies: z.boolean().catch(true),
+    })
+    .catch({ left: DEFAULT_LEFT, dependencies: true });
+type TimelinePrefs = z.output<typeof prefsSchema>;
+
+function readPrefs(): TimelinePrefs {
+    try {
+        const raw: unknown = SafeJSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
+        const prefs = prefsSchema.parse(raw);
+        return { ...prefs, left: clampLeft(prefs.left) };
+    } catch (error) {
+        console.debug("timeline: the saved choices do not read, so the defaults hold", error);
+        return prefsSchema.parse({});
+    }
+}
+
+function usePrefs(): [TimelinePrefs, (patch: Partial<TimelinePrefs>) => void] {
+    const [prefs, setPrefs] = useState(readPrefs);
+    const update = (patch: Partial<TimelinePrefs>): void => {
+        setPrefs((was) => {
+            const next = { ...was, ...patch };
+
+            try {
+                localStorage.setItem(PREFS_KEY, SafeJSON.stringify(next));
+            } catch (error) {
+                console.debug("timeline: the choices are not saved in this browser", error);
+            }
+
+            return next;
+        });
+    };
+
+    return [prefs, update];
+}
 
 /** A dropped bar's dates, until the store's answer is in the cache. The token tells two drops of one item apart. */
 interface PendingDates {
@@ -66,9 +131,36 @@ function refusal(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * The outline of one project, or of every project under one row each when the project is "" (the /all page, M2-27). The
+ * filters the store does not know (for, the due range, not judged) are refined here, as the grid does.
+ */
+function useTimelineOutline(project: string, search: WorkSearch) {
+    const { for: forWhom, dueFrom, dueTo } = search;
+    const notJudged = search.severity?.includes("none") ? search.severity.join(",") : undefined;
+    const select = useCallback(
+        (data: OutlineResult) =>
+            refineOutline(data, {
+                for: forWhom,
+                dueFrom,
+                dueTo,
+                severity: notJudged === undefined ? undefined : search.severity,
+            }),
+        [forWhom, dueFrom, dueTo, notJudged]
+    );
+    const query =
+        project.length === 0
+            ? workQuery("outline", allOutlineParams(search))
+            : workQuery("outline", outlineParams(project, search), { project });
+
+    return useQuery({ ...query, select, placeholderData: keepPreviousData });
+}
+
 export function TimelineView({ project, search, onSearchChange, onOpenItem }: TimelineViewProps) {
-    const outline = useOutline(project, search);
+    const outline = useTimelineOutline(project, search);
     const edit = useWorkWrite("edit");
+    const [settings, setSettings] = useWorkSettings(project.length > 0 ? project : undefined);
+    const [prefs, setPrefs] = usePrefs();
     const chart = useRef<TimelineChartHandle>(null);
     const drops = useRef(0);
     // The scale is part of the URL, so a reload and a shared link keep it.
@@ -82,22 +174,66 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
     };
     // On a real project most items have no day, so the chart can show only the dated ones and the path to each.
     const datedOnly = search.dated === true;
+    // The rows follow the tree, or hang under one head per worker (M2-27); the URL's group key keeps the choice.
+    const rowMode: RowMode = search.group === "worker" ? "worker" : "tree";
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
     const [pending, setPending] = useState<ReadonlyMap<string, PendingDates>>(() => new Map());
     const [failure, setFailure] = useState<string>();
     const [today] = useState(() => localToday());
 
+    const all = useMemo(
+        () => (outline.data === undefined ? [] : withPending(outline.data.nodes, pending)),
+        [outline.data, pending]
+    );
+
+    // The arrows need the refs of the blockers; the outline counts them, and one read per blocked item names them.
+    const blocked = useMemo(
+        () =>
+            prefs.dependencies
+                ? [...new Set(all.filter((node) => node.blockedBy > 0).map((node) => node.ref))].slice(
+                      0,
+                      MAX_LINK_READS
+                  )
+                : [],
+        [all, prefs.dependencies]
+    );
+    const reads = useQueries({ queries: blocked.map((ref) => ({ ...workQuery("show", { ref }), staleTime: 30_000 })) });
+    const readStamp = reads.map((read) => read.dataUpdatedAt).join(",");
+    const links = useMemo<DependencyLink[]>(
+        () =>
+            reads.flatMap((read) =>
+                (read.data?.refs.in ?? [])
+                    .filter((ref) => ref.kind === "blocks")
+                    .map((ref) => ({ from: ref.from, to: ref.to }))
+            ),
+        [readStamp]
+    );
+
     const nodes = useMemo(() => {
-        if (outline.data === undefined) {
-            return [];
+        const grouped = rowMode === "worker" ? groupByWorker(all) : all;
+        return datedOnly ? datedNodes(grouped) : grouped;
+    }, [all, datedOnly, rowMode]);
+    const conflicts = useMemo(() => scheduleConflicts(all, links), [all, links]);
+    const rows = useMemo(
+        () => buildRows(nodes, collapsed, { today, derive: settings.deriveEpicDates, conflicts }),
+        [nodes, collapsed, today, settings.deriveEpicDates, conflicts]
+    );
+    const items = useMemo(() => all.filter((node) => node.type !== "project"), [all]);
+    const marks = useMemo(() => items.map((node) => markOf(node)), [items]);
+    const range = useMemo(() => timelineRange(marks, today), [marks, today]);
+    const critical = useMemo(() => {
+        const ends = new Map<string, number>();
+
+        for (const row of rows) {
+            const end = lastDay(row.mark);
+
+            if (end !== undefined && !ends.has(row.node.ref)) {
+                ends.set(row.node.ref, end);
+            }
         }
 
-        const all = withPending(outline.data.nodes, pending);
-        return datedOnly ? datedNodes(all) : all;
-    }, [outline.data, pending, datedOnly]);
-    const rows = useMemo(() => buildRows(nodes, collapsed), [nodes, collapsed]);
-    const marks = useMemo(() => nodes.map((node) => markOf(node)), [nodes]);
-    const range = useMemo(() => timelineRange(marks, today), [marks, today]);
+        return criticalPath(ends, links);
+    }, [rows, links]);
 
     if (outline.isPending) {
         return <LoadingRows />;
@@ -138,6 +274,8 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                                         type: undefined,
                                         severity: undefined,
                                         tag: undefined,
+                                        tagMode: undefined,
+                                        notTag: undefined,
                                         worker: undefined,
                                         for: undefined,
                                         q: undefined,
@@ -158,6 +296,8 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
     const bars = marks.filter((mark) => mark.kind === "bar").length;
     const markers = marks.filter((mark) => mark.kind === "marker").length;
     const undated = marks.length - bars - markers;
+    const late = rows.filter((row) => row.late).length;
+    const problems = rows.filter((row) => row.conflict !== undefined).length;
 
     const toggle = (key: string): void => {
         setCollapsed((previous) => {
@@ -173,42 +313,21 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
 
     const commit = (row: TimelineRow, span: DaySpan): void => {
         const ref = row.node.ref;
-        const dates = spanDates(range.origin, span);
-        const before = { start: row.node.start ?? null, due: row.node.due ?? null };
+        // A one-day mark keeps its kind: a due-day marker writes the due day, a milestone or a new one writes both.
+        const both = span.len === 0 && (row.mark.kind !== "marker" || row.mark.both === true);
+        const dates = spanDates(range.origin, span, both);
         drops.current += 1;
         const token = drops.current;
         setFailure(undefined);
         setPending((previous) => new Map(previous).set(ref, { dates, token }));
 
+        // The hook's note confirms the drop and takes it back, because a drag is easy to make by mistake.
         edit.mutateAsync({
             params: { ref, ...dates },
-            call: { project },
+            call: { project: row.node.project },
             optimistic: (cached) => patchOutline(cached, [ref], dates),
+            undo: `${row.node.title}: ${spanLabel(range.origin, span, both)}`,
         })
-            .then(() => {
-                // A drag is easy to make by mistake, so the note that confirms it also takes it back.
-                toast(`${row.node.title}: ${spanLabel(range.origin, span)}`, {
-                    id: `work-dates-${ref}`,
-                    duration: 6000,
-                    action: {
-                        label: "Undo",
-                        onClick: () => {
-                            edit.mutateAsync({
-                                params: { ref, ...before },
-                                call: { project },
-                                optimistic: (cached) =>
-                                    patchOutline(cached, [ref], {
-                                        start: before.start ?? undefined,
-                                        due: before.due ?? undefined,
-                                    }),
-                            }).catch((error: unknown) => {
-                                console.debug("timeline: the store refused the undo of new dates for", ref, error);
-                                setFailure(refusal(error));
-                            });
-                        },
-                    },
-                });
-            })
             .catch((error: unknown) => {
                 // The cached rows are already back; the person reads the store's reason in the bar above.
                 console.debug("timeline: the store refused new dates for", ref, error);
@@ -239,17 +358,71 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                 <button type="button" className="work-link" onClick={() => chart.current?.goToToday()}>
                     Today
                 </button>
-                <button
-                    type="button"
-                    className="work-link"
-                    aria-pressed={datedOnly}
-                    data-e2e="work-timeline-dated"
-                    onClick={() => onSearchChange({ dated: datedOnly ? undefined : true })}
-                >
-                    Dated only
-                </button>
+                <Popover>
+                    <PopoverTrigger asChild>
+                        <Button variant="ghost" size="sm" aria-label="Display" data-e2e="work-timeline-display">
+                            <SlidersHorizontal className="size-3.5" />
+                            Display
+                        </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-80 p-3">
+                        <div className="grid gap-3">
+                            <DisplayRow
+                                label="Rows"
+                                detail="The outline's tree, or one group per worker with the items each one holds."
+                            >
+                                <SegmentedControl
+                                    label="Rows"
+                                    value={rowMode}
+                                    onValueChange={(next) =>
+                                        onSearchChange({ group: next === "worker" ? "worker" : undefined })
+                                    }
+                                    options={ROW_MODES.map((value) => ({ value, label: ROW_LABEL[value] }))}
+                                />
+                            </DisplayRow>
+                            <DisplaySwitch
+                                label="Dated items only"
+                                detail="Hide the items without a day, and keep the path to each dated one."
+                                checked={datedOnly}
+                                e2e="work-timeline-dated"
+                                onChange={(on) => onSearchChange({ dated: on ? true : undefined })}
+                            />
+                            <DisplaySwitch
+                                label="Dependencies"
+                                detail="Arrows from each blocker to the item it blocks; the critical path is bold, a late arrow red."
+                                checked={prefs.dependencies}
+                                onChange={(on) => setPrefs({ dependencies: on })}
+                            />
+                            <DisplaySwitch
+                                label="Epic dates from children"
+                                detail={`${WORK_SETTING_DETAILS.deriveEpicDates} Kept in the settings for every project.`}
+                                checked={settings.deriveEpicDates}
+                                onChange={(on) => setSettings({ deriveEpicDates: on }, "global")}
+                            />
+                            <DisplayRow
+                                label="Title column"
+                                detail="Drag the edge of the column, or focus it and use the arrows."
+                            >
+                                <span className="work-count">{prefs.left} px</span>
+                                <button
+                                    type="button"
+                                    className="work-link"
+                                    disabled={prefs.left === DEFAULT_LEFT}
+                                    onClick={() => setPrefs({ left: DEFAULT_LEFT })}
+                                >
+                                    Reset
+                                </button>
+                            </DisplayRow>
+                        </div>
+                    </PopoverContent>
+                </Popover>
+                <Legend />
                 <span className="work-count">
-                    {plural(bars, "bar", "bars")}, {plural(markers, "marker", "markers")}, {undated} without dates
+                    {plural(bars, "item", "items")} with a start and a due day, {markers} with a due day only, {undated}{" "}
+                    without dates
+                    {late > 0 ? `, ${late} overdue` : ""}
+                    {problems > 0 ? `, ${plural(problems, "schedule problem", "schedule problems")}` : ""}
+                    {blocked.length >= MAX_LINK_READS ? `, arrows for the first ${MAX_LINK_READS} blocked items` : ""}
                     {outline.data.truncated ? ", the outline is cut short" : ""}
                 </span>
                 {pending.size > 0 && <span className="work-count">Saving</span>}
@@ -261,8 +434,8 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
             </div>
             {bars + markers === 0 && (
                 <p className={styles.notice}>
-                    None of these items has a due day yet. A bar needs a start and a due day, a marker only a due day;
-                    open an item and set them in its detail.
+                    None of these items has a due day yet. Drag across an item's row to give it a start and a due day,
+                    or double-click the row for one day.
                 </p>
             )}
             <div className={styles.chart}>
@@ -274,11 +447,95 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                     today={today}
                     zoom={zoom}
                     selected={search.item}
+                    left={prefs.left}
+                    onLeftChange={(left) => setPrefs({ left: clampLeft(left) })}
+                    links={prefs.dependencies ? links : []}
+                    critical={critical}
                     onOpen={onOpenItem}
                     onToggle={toggle}
                     onCommit={commit}
                 />
             </div>
         </div>
+    );
+}
+
+function DisplayRow({ label, detail, children }: { label: string; detail: string; children: ReactNode }) {
+    return (
+        <div className="grid gap-1.5 text-sm">
+            <span>
+                <span className="block font-medium">{label}</span>
+                <span className="block text-xs text-muted-foreground">{detail}</span>
+            </span>
+            <span className="flex items-center gap-2">{children}</span>
+        </div>
+    );
+}
+
+interface DisplaySwitchProps {
+    label: string;
+    detail: string;
+    checked: boolean;
+    e2e?: string;
+    onChange: (on: boolean) => void;
+}
+
+function DisplaySwitch({ label, detail, checked, e2e, onChange }: DisplaySwitchProps) {
+    return (
+        <label className="flex items-start gap-3 text-sm">
+            <span className="flex-1">
+                <span className="block font-medium">{label}</span>
+                <span className="block text-xs text-muted-foreground">{detail}</span>
+            </span>
+            <Switch aria-label={label} checked={checked} onCheckedChange={onChange} data-e2e={e2e} />
+        </label>
+    );
+}
+
+/** What each mark of the chart means (W1-48). */
+const LEGEND: { swatch: string; text: string }[] = [
+    {
+        swatch: "bar",
+        text: "A bar: an item with a start and a due day. Drag it to move it, drag an end to change one day.",
+    },
+    {
+        swatch: "marker",
+        text: "A diamond: a due day only. A square one is a milestone, its start and due on the same day.",
+    },
+    { swatch: "summary", text: "A thin line: the days the dated items below a parent cover; the dark part is done." },
+    { swatch: "late", text: "Red: overdue, still open after its due day." },
+    {
+        swatch: "conflict",
+        text: "An amber edge: a schedule problem, such as an end after its parent's due day. Hover for the reason.",
+    },
+    { swatch: "derived", text: "A dashed bar: an epic's dates taken from its children (Display, Epic dates)." },
+    {
+        swatch: "link",
+        text: "An arrow: a blocker to the item it blocks; bold on the critical path, red when it runs backwards.",
+    },
+    { swatch: "today", text: "The coloured line: today." },
+    { swatch: "lane", text: "An empty row: drag across it to give the item dates, or double-click it for one day." },
+];
+
+function Legend() {
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <Button variant="ghost" size="sm" aria-label="Legend">
+                    <CircleHelp className="size-3.5" />
+                    Legend
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-96 p-3">
+                <ul className="grid gap-2 text-sm">
+                    {LEGEND.map((entry) => (
+                        <li key={entry.swatch} className="flex items-start gap-3">
+                            <span className={styles.swatch} data-swatch={entry.swatch} aria-hidden="true" />
+                            <span>{entry.text}</span>
+                        </li>
+                    ))}
+                </ul>
+            </PopoverContent>
+        </Popover>
     );
 }
