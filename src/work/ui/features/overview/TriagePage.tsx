@@ -1,5 +1,6 @@
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
+import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -788,6 +789,7 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
             >
                 {row.title}
             </button>
+            <ChecksChip checks={row.checks} />
             {/* The reason and the place sit on the title's line, so the list keeps one row per item; they give up room
                 before the title. */}
             {(detail !== undefined || row.where !== undefined) && (

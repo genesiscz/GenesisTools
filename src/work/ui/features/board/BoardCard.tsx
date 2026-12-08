@@ -11,7 +11,7 @@ import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/v
 import { ActorAvatar } from "@ui/vitrinka/atoms/avatar";
 import { useKanbanItem } from "@ui/vitrinka/collection/kanban-item";
 import { TaskCard, type TaskCardFact } from "@ui/vitrinka/domain/task-card";
-import { CalendarDays, ListChecks } from "lucide-react";
+import { CalendarDays, ListChecks, SquareCheck } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { type BoardCard, type BoardGroup, isLate, progressOf } from "./board-model";
 
@@ -49,6 +49,11 @@ function facesOf({ card, fields, group, today }: BoardCardFaceProps) {
 
     if (shows("progress") && progress !== null) {
         facts.push({ lead: <ListChecks />, children: `${progress.closed}/${progress.total}`, mono: true });
+    }
+
+    // The ticked acceptance lines ride with the progress field: both say how far the card is.
+    if (shows("progress") && node.checks !== undefined) {
+        facts.push({ lead: <SquareCheck />, children: `${node.checks.done}/${node.checks.total}`, mono: true });
     }
 
     if (shows("due") && node.due !== undefined) {

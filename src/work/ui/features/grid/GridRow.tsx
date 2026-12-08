@@ -6,6 +6,7 @@
 
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { type GridFeatures, groupWords, isProjectNode, kitCellOf, TypeGlyph } from "@app/work/ui/features/grid/columns";
 import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/features/grid/rows";
 import { openPower } from "@app/work/ui/features/power/open";
@@ -430,6 +431,7 @@ export const ItemRow = memo(function ItemRow({
                         ))}
                     {title}
                     {!project && <BlockedBadge blockedBy={node.blockedBy} />}
+                    {!project && <ChecksChip checks={node.checks} />}
                     {deeper && (
                         <button
                             type="button"
