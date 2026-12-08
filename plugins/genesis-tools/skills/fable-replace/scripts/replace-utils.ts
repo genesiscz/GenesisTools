@@ -60,6 +60,7 @@ export {
 export { applyDeleteLines, applyDropComments, deleteLines, dropComments, removeSpans, scanComments } from "./comments";
 export { all, applyOps, drop, dropJsdocStarting, fuzzyWhitespaceRegex, maybe, nearestHint } from "./edit-one-file";
 export { changedOnDisk, countOccurrences, FableReplaceError, nthIndexOf } from "./internal";
+export type { ExpandMovesOptions, LocatedBlock, MoveAnchor, MoveSpec } from "./move-blocks";
 export type { LeftoverReport } from "./recon";
 export {
     countMatches,

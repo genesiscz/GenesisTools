@@ -112,7 +112,8 @@ spec (git-marker shaped, no escaping, heredoc-friendly; pick a delimiter that ca
   <<< create  (whole file content) create a new file; refuses an existing one
   <<< move to=<path> symbol=<name> | lines=<a>-<b>   (empty body) cut the block here, paste it there;
                                    a target that does not exist is created. at=after|before puts it
-                                   against the body as anchor. imports=fix: the target gains the imports
+                                   against the body as anchor; at=replace and sha256= work as for copy
+                                   below. imports=fix: the target gains the imports
                                    the block uses, this file drops the ones only the block used, and
                                    every importer of a moved export is re-pointed (TS/JS, Swift, PHP).
                                    visibility=widen also exports or widens what must cross the cut.

@@ -58,6 +58,8 @@ export interface ParseSpecParams {
 
 interface Section {
     file: string;
+    /** The spec line of its `@@`, so a refusal about the whole section names it. */
+    line: number;
     ops: Op[];
     expectAfter: string[];
     absentAfter: string[];
@@ -231,7 +233,7 @@ const parseModifiers = (raw: string, line: number): Modifiers => {
             if (!/^[0-9a-fA-F]{8,64}$/.test(value)) {
                 fail(
                     line,
-                    `sha256= takes hex characters of a sha256 (a rewrite needs all 64, shasum -a 256; a move or copy takes 8 or more), got "${value}"`
+                    `sha256= takes hex characters of a sha256: a rewrite needs all 64 hex characters (shasum -a 256), a move or copy takes 8 or more; got "${value}"`
                 );
             }
 
@@ -307,6 +309,13 @@ const parseModifiers = (raw: string, line: number): Modifiers => {
 
     if (mods.optional && (mods.kind === "append" || mods.kind === "create")) {
         fail(line, `optional has no meaning for ${mods.kind}: it cannot miss`);
+    }
+
+    if (mods.optional && MOVE_KINDS.has(mods.kind)) {
+        fail(
+            line,
+            `${mods.kind} cannot be optional: a block or an anchor that is not found must stop the run, never be skipped`
+        );
     }
 
     if (mods.optional && mods.kind === "rewrite") {
@@ -665,7 +674,7 @@ export const parseSpec = ({ text, onWarning, cwd }: ParseSpecParams): FileEdit[]
                     `"${line.slice(0, 40)}" looks like a diff hunk header, not a file path. A body line that was exactly >>> closed the previous block early; write such a line as \\>>>`
                 );
             }
-            current = { file, ops: [], expectAfter: [], absentAfter: [], absentInChange: [] };
+            current = { file, line: lineNo, ops: [], expectAfter: [], absentAfter: [], absentInChange: [] };
             sections.push(current);
             i += 1;
             continue;
@@ -768,24 +777,8 @@ export const parseSpec = ({ text, onWarning, cwd }: ParseSpecParams): FileEdit[]
     // A move contributes edits to a file the spec may never name with @@, and to one it does, so
     // the two lists are merged rather than concatenated.
     const base = cwd ?? process.cwd();
-    // A copy names its source with `@@` but never edits it, so a section that holds only copy markers is
-    // no edit at all. Without this the empty section was refused as "nothing to do".
-    const copySources = new Set(
-        moves.filter((pending) => pending.move.mode === "copy").map((pending) => path.resolve(base, pending.move.from))
-    );
-    const edits = sections
-        .filter(
-            (section) =>
-                section.ops.length > 0 ||
-                section.createWith !== undefined ||
-                section.expectAfter.length > 0 ||
-                section.absentAfter.length > 0 ||
-                section.absentInChange.length > 0 ||
-                !copySources.has(path.resolve(base, section.file))
-        )
-        .map(toFileEdit);
     if (moves.length === 0) {
-        return edits;
+        return sections.map(toFileEdit);
     }
 
     const files = new Map(
@@ -824,5 +817,52 @@ export const parseSpec = ({ text, onWarning, cwd }: ParseSpecParams): FileEdit[]
         return fail(error instanceof MoveError ? (moves[error.index]?.line ?? moves[0].line) : moves[0].line, message);
     }
 
+    // A copy names its source with `@@` but never edits it, so a section that holds only copy markers is no edit at
+    // all (without this it was refused as "nothing to do"). Decided after expansion: a file that any planned edit
+    // touches (a cut, a paste, an import fix of another move) keeps its section and its conditions.
+    const copySources = new Set(
+        moves.filter((pending) => pending.move.mode === "copy").map((pending) => path.resolve(base, pending.move.from))
+    );
+    const planned = new Set(moved.map((edit) => path.resolve(base, edit.file)));
+    const copyOnly = (section: Section): boolean => {
+        const abs = path.resolve(base, section.file);
+        return (
+            section.ops.length === 0 && section.createWith === undefined && copySources.has(abs) && !planned.has(abs)
+        );
+    };
+    // A copy never edits its source, so the source's conditions hold now or never: they are checked here, against the
+    // file as it is, and the section then leaves the batch. A change-only condition has no change to look at.
+    for (const section of sections.filter(copyOnly)) {
+        if (section.absentInChange.length > 0) {
+            fail(
+                section.line,
+                `${section.file} is only copied from, so it has no change for absent-in-change: to check; use absent: or sha256= on the copy marker`
+            );
+        }
+
+        if (section.expectAfter.length + section.absentAfter.length === 0) {
+            continue;
+        }
+
+        let text: string;
+        try {
+            text = fs.readFileSync(path.resolve(base, section.file), "utf8");
+        } catch {
+            // A source that cannot be read is refused by the copy itself, with its own reason.
+            continue;
+        }
+
+        const missing = section.expectAfter.find((needle) => !text.includes(needle));
+        if (missing !== undefined) {
+            fail(section.line, `expect: "${missing}" is not in ${section.file}, the file this section copies from`);
+        }
+
+        const present = section.absentAfter.find((needle) => text.includes(needle));
+        if (present !== undefined) {
+            fail(section.line, `absent: "${present}" is in ${section.file}, the file this section copies from`);
+        }
+    }
+
+    const edits = sections.filter((section) => !copyOnly(section)).map(toFileEdit);
     return mergeFileEdits([...moved, ...edits], { cwd: base });
 };

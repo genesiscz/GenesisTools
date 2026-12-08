@@ -14,6 +14,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { lineStartOffsets } from "./internal";
 import { planImportFixes } from "./move-imports";
 import { phpPreamble } from "./move-imports-php";
 import { MoveError, type PlannedMove } from "./move-imports-shared";
@@ -62,7 +63,8 @@ export interface MoveSpec {
     label?: string;
     /**
      * `fix`: the target gains the imports the block uses, the source drops the ones only the block
-     * used, and every importer of a moved export is re-pointed (mixed imports split).
+     * used, and every importer of a moved export is re-pointed (mixed imports split). On a copy only the
+     * first part applies (TS/JS): the source and its importers are never edited.
      */
     imports?: "fix";
     /**
@@ -97,7 +99,9 @@ const DECLARATION = (symbol: string): RegExp =>
         // and Swift's `public final class` were all refused as "no declaration" before.
         "^\\s*(?:(?:export|default|declare|abstract|public|private|protected|internal|fileprivate|open|final|override|async|static|readonly)\\s+)*" +
             `(?:function|class|interface|type|enum|struct|extension|protocol|const|let|var|func)\\s+` +
-            `${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`
+            `${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_$])`,
+        // `\b` is ASCII-only, so `symbol=ž` never matched; the lookahead ends a name at any letter or digit.
+        "u"
     );
 
 /**
@@ -306,12 +310,14 @@ function attributesStart(lines: string[], line: number): number {
         let opening = first - 2;
         while (opening >= 0 && first - opening <= 30) {
             const candidate = lines[opening].trim();
-            if (candidate === "" || /[;{}]$/.test(candidate)) {
-                opening = -1;
+            // The opener first: `@Other({` ends in a brace, and reading it as a statement end dropped the
+            // decorator and everything above it from the block.
+            if (ATTRIBUTE_LINE.test(candidate)) {
                 break;
             }
 
-            if (ATTRIBUTE_LINE.test(candidate)) {
+            if (candidate === "" || /[;{}]$/.test(candidate)) {
+                opening = -1;
                 break;
             }
 
@@ -405,7 +411,7 @@ export function declarationSpan(
 
     if (matches.length > 1) {
         throw new Error(
-            `${symbol} is declared more than once in ${file} (lines ${matches.map((i) => i + 1).join(", ")})`
+            `${symbol} is declared more than once in ${file} (lines ${matches.map((i) => i + 1).join(", ")}): an overload, a value and a type, or an extension. Name the block with lines=<first>-<last> instead`
         );
     }
 
@@ -445,6 +451,11 @@ function beforeAnchor(target: string | undefined, anchor: string): string {
     return [...lines.slice(start, index), `${prefix}${anchor}`].join("\n");
 }
 
+/** The op a spec is, as its marker names it, so a refusal of a copy does not say "move". */
+function opName(spec: MoveSpec): "copy" | "move" {
+    return spec.mode === "copy" ? "copy" : "move";
+}
+
 /** Find the block a spec names. Throws with a reason rather than guessing. */
 export function locateBlock(source: string, spec: MoveSpec): LocatedBlock {
     const lines = source.split("\n");
@@ -456,8 +467,10 @@ export function locateBlock(source: string, spec: MoveSpec): LocatedBlock {
 
     if (spec.lines) {
         const [start, end] = spec.lines;
-        if (start < 1 || end < start || end > lines.length) {
-            throw new Error(`move: lines ${start}..${end} are outside ${spec.from} (${lines.length} lines)`);
+        // The "" after a final newline is not a line of the file; a range on it copied an empty block.
+        const count = source.endsWith("\n") ? lines.length - 1 : lines.length;
+        if (start < 1 || end < start || end > count) {
+            throw new Error(`${opName(spec)}: lines ${start}..${end} are outside ${spec.from} (${count} lines)`);
         }
 
         return slice(start - 1, end - 1);
@@ -466,26 +479,28 @@ export function locateBlock(source: string, spec: MoveSpec): LocatedBlock {
     if (spec.between) {
         const start = lines.findIndex((line) => line.includes(spec.between?.start ?? ""));
         if (start === -1) {
-            throw new Error(`move: no line of ${spec.from} contains the start marker ${spec.between.start}`);
+            throw new Error(`${opName(spec)}: no line of ${spec.from} contains the start marker ${spec.between.start}`);
         }
 
         const offset = lines.slice(start + 1).findIndex((line) => line.includes(spec.between?.end ?? ""));
         if (offset === -1) {
-            throw new Error(`move: no line after the start marker contains the end marker ${spec.between.end}`);
+            throw new Error(
+                `${opName(spec)}: no line after the start marker contains the end marker ${spec.between.end}`
+            );
         }
 
         return slice(start, start + 1 + offset);
     }
 
     if (!spec.symbol) {
-        throw new Error("move: name the block with `symbol`, `lines` or `between`");
+        throw new Error(`${opName(spec)}: name the block with \`symbol\`, \`lines\` or \`between\``);
     }
 
     try {
         const { docStart, end } = declarationSpan(source, spec.symbol, spec.from);
         return slice(docStart, end);
     } catch (error) {
-        throw new Error(`move: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(`${opName(spec)}: ${error instanceof Error ? error.message : String(error)}`);
     }
 }
 
@@ -495,16 +510,30 @@ export function locateBlock(source: string, spec: MoveSpec): LocatedBlock {
  */
 export function expandMoves(moves: MoveSpec[], options: ExpandMovesOptions = {}): FileEdit[] {
     const cwd = options.cwd ?? process.cwd();
-    const readAbs = (abs: string): string | undefined => {
+    // `strict`: decode fatally, so the text that is hashed and pasted is the one validation saw (one read).
+    const readAbs = (abs: string, strict = false): string | undefined => {
         const planned = options.files?.get(abs);
         if (planned !== undefined) {
             return planned;
         }
 
+        let raw: Buffer;
         try {
-            return fs.readFileSync(abs, "utf8");
+            raw = fs.readFileSync(abs);
         } catch {
             return undefined;
+        }
+
+        if (!strict) {
+            return raw.toString("utf8");
+        }
+
+        try {
+            return new TextDecoder("utf-8", { fatal: true }).decode(raw);
+        } catch {
+            throw new Error(
+                `copy: ${path.relative(cwd, abs) || abs} is not valid UTF-8 — refusing to copy from it, because every invalid byte would silently become U+FFFD. Fix the encoding first (iconv).`
+            );
         }
     };
     const edits: FileEdit[] = [];
@@ -513,9 +542,12 @@ export function expandMoves(moves: MoveSpec[], options: ExpandMovesOptions = {})
     // with its `<?php` and namespace lines and its `use` lines go under them.
     const created = new Map<string, string>();
     const cutLines = new Map<string, Set<number>>();
+    const pasted = new Set<string>();
     for (const [index, move] of moves.entries()) {
         try {
-            planned.push(expandOne({ move, index, cwd, readAbs, created, cutLines, edits }));
+            planned.push(
+                expandOne({ move, index, cwd, readAbs, created, cutLines, pasted, edits, warn: options.onWarning })
+            );
         } catch (error) {
             throw error instanceof MoveError
                 ? error
@@ -600,7 +632,8 @@ export function expandMoves(moves: MoveSpec[], options: ExpandMovesOptions = {})
  * block landed.
  */
 function landmark(blockText: string): string {
-    const lines = blockText.split("\n");
+    // A CRLF block's lines end in \r, and a landmark with it never matched a target that the paste joined with \n.
+    const lines = blockText.split("\n").map((line) => line.replace(/\r$/, ""));
     return (
         lines.find((line) => {
             const trimmed = line.trim();
@@ -615,27 +648,43 @@ interface ExpandOneParams {
     move: MoveSpec;
     index: number;
     cwd: string;
-    readAbs: (abs: string) => string | undefined;
+    readAbs: (abs: string, strict?: boolean) => string | undefined;
     /** Targets an earlier move in this batch creates. */
     created: Map<string, string>;
     /** Per source, the lines (blank separators included) the batch's earlier cuts take. */
     cutLines: Map<string, Set<number>>;
+    /** Every target and block text the batch pastes, to name a block pasted twice. */
+    pasted: Set<string>;
     edits: FileEdit[];
+    warn?: (message: string) => void;
 }
 
-function expandOne({ move, index, cwd, readAbs, created, cutLines, edits }: ExpandOneParams): PlannedMove {
+function expandOne({
+    move,
+    index,
+    cwd,
+    readAbs,
+    created,
+    cutLines,
+    pasted,
+    edits,
+    warn,
+}: ExpandOneParams): PlannedMove {
     const fromAbs = path.resolve(cwd, move.from);
     const toAbs = path.resolve(cwd, move.to);
-    if (fromAbs === toAbs) {
-        throw new Error("move: `from` and `to` are the same file; use an ordinary op instead");
-    }
-
-    const source = readAbs(fromAbs);
-    if (source === undefined) {
-        throw new Error(`move: ${move.from} does not exist`);
+    // A symlink spells the same file another way; a copy "into" it edited its own source.
+    if (fromAbs === toAbs || sameFile(fromAbs, toAbs)) {
+        throw new Error(`${opName(move)}: \`from\` and \`to\` are the same file; use an ordinary op instead`);
     }
 
     const copy = move.mode === "copy";
+    // A cut source is checked by the runner, which edits it; a copy source never reaches the runner, so a lossy
+    // decode (every invalid byte read as U+FFFD) would be hashed and pasted as if it were the file.
+    const source = readAbs(fromAbs, copy);
+    if (source === undefined) {
+        throw new Error(`${opName(move)}: ${move.from} does not exist`);
+    }
+
     if (copy && move.visibility === "widen") {
         throw new Error(
             "copy: visibility=widen edits the source to export what the block reaches, and a copy never edits its source"
@@ -646,11 +695,9 @@ function expandOne({ move, index, cwd, readAbs, created, cutLines, edits }: Expa
     const hash = guardBlock(block, move);
     const where = `${move.symbol ?? `${block.start + 1}..${block.end + 1}`}`;
     // A copy's label carries what the caller needs to pin it: where the lines were and what they hash to.
-    const label =
-        move.label ??
-        (copy
-            ? `copy ${where} (${move.from}:${block.start + 1}-${block.end + 1}, sha256 ${hash.slice(0, 12)})`
-            : `move ${where}`);
+    // A copy's label always ends with what the caller needs to pin it, also under a label of the caller's own.
+    const pin = copy ? ` (${move.from}:${block.start + 1}-${block.end + 1}, sha256 ${hash.slice(0, 12)})` : "";
+    const label = `${move.label ?? `${opName(move)} ${where}`}${pin}`;
     // Take one blank line with the block when it is followed by one, so a move does not leave a
     // widening gap behind every time something is lifted out.
     // The cut always takes the block's own line terminator, or an empty line stays where it was.
@@ -675,13 +722,17 @@ function expandOne({ move, index, cwd, readAbs, created, cutLines, edits }: Expa
     // file is one batch. Its first block starts the file instead of following a blank line.
     const targetIsNew = !created.has(toAbs) && readAbs(toAbs) === undefined;
     if (targetIsNew && anchor !== "end") {
-        throw new Error(`move: ${move.to} does not exist yet, so it has no anchor for at=; drop at= to create it`);
+        throw new Error(
+            `${opName(move)}: ${move.to} does not exist yet, so it has no anchor for at=; drop at= to create it`
+        );
     }
 
     // A new PHP file is code only after `<?php`, its namespace and the source's strict types.
     const createWith =
         move.createWith ?? (targetIsNew && toAbs.endsWith(".php") ? phpPreamble(toAbs, source) : undefined);
-    const startsFile = targetIsNew && (createWith ?? "") === "";
+    // No blank line goes above the block when the new file is empty, or its header already ends with one (a PHP
+    // preamble does), or the file got two.
+    const startsFile = targetIsNew && ((createWith ?? "") === "" || (createWith ?? "").endsWith("\n\n"));
     if (targetIsNew) {
         created.set(toAbs, createWith ?? "");
     }
@@ -690,23 +741,63 @@ function expandOne({ move, index, cwd, readAbs, created, cutLines, edits }: Expa
     if (typeof anchor === "object" && "replace" in anchor) {
         const targetSource = created.has(toAbs) ? undefined : readAbs(toAbs);
         if (targetSource === undefined) {
-            throw new Error(`move: ${move.to} does not exist yet, so there is nothing to replace in it`);
+            throw new Error(`${opName(move)}: ${move.to} does not exist yet, so there is nothing to replace in it`);
         }
 
         replaced = locateBlock(targetSource, {
             from: move.to,
             to: move.from,
+            ...(move.mode === undefined ? {} : { mode: move.mode }),
             ...("symbol" in anchor.replace ? { symbol: anchor.replace.symbol } : { between: anchor.replace.between }),
         });
+        // The swap is a literal find of the located text: a second copy of it (an example in a comment, a twin
+        // declaration) would make that find miss, or, after an earlier op removed the located one, hit the twin.
+        // The locator takes whole lines, so code that shares the declaration's first or last line would be swapped
+        // out with it: `export const old = 1; export const keep = 2;` lost `keep`.
+        // A between span is whole lines by choice; only a declaration named by symbol can share its line.
+        const sharing =
+            "symbol" in anchor.replace ? sharedLineDeclarations(replaced.text, anchor.replace.symbol) : undefined;
+        if (sharing !== undefined) {
+            throw new Error(
+                `${opName(move)}: the declaration to replace in ${move.to} shares a line with ${sharing}; put ${sharing} on its own line first`
+            );
+        }
+
+        // Counted the way the editor's wholeLines search counts, so the check and the swap agree.
+        const occurrences = lineStartOffsets(targetSource, replaced.text).length;
+        if (occurrences !== 1) {
+            throw new Error(
+                `${opName(move)}: the text of the declaration to replace occurs ${occurrences} times in ${move.to}, and a replace needs it exactly once`
+            );
+        }
     }
 
-    const paste = pasteOp({ anchor, replaced, block, label, startsFile, target: readAbs(toAbs) });
-    edits.push({
-        file: move.to,
-        ...(targetIsNew ? { createWith: createWith ?? "" } : {}),
-        ops: [paste],
-        expectAfter: [landmark(block.text)],
-    });
+    const pastedKey = `${toAbs}\0${block.text}`;
+    if (pasted.has(pastedKey)) {
+        warn?.(`${label}: this batch pastes the same block into ${move.to} more than once`);
+    }
+
+    pasted.add(pastedKey);
+    if (replaced === undefined && move.symbol !== undefined && !targetIsNew) {
+        const targetText = created.get(toAbs) ?? readAbs(toAbs) ?? "";
+        if (targetText.split("\n").some((line) => DECLARATION(move.symbol ?? "").test(line))) {
+            warn?.(
+                `${label}: ${move.to} already declares ${move.symbol}, so it will hold two; add at=replace (body ${move.symbol}) to swap the old one`
+            );
+        }
+    }
+
+    // A replace with the text the target already holds has nothing to do: a re-run of a landed spec is not a failure.
+    if (replaced !== undefined && replaced.text === block.text) {
+        warn?.(`${label}: ${move.to} already holds this exact block, so nothing is pasted`);
+    } else {
+        edits.push({
+            file: move.to,
+            ...(targetIsNew ? { createWith: createWith ?? "" } : {}),
+            ops: [pasteOp({ anchor, replaced, block, label, startsFile, target: readAbs(toAbs) })],
+            expectAfter: [landmark(block.text)],
+        });
+    }
 
     return {
         index,
@@ -719,6 +810,7 @@ function expandOne({ move, index, cwd, readAbs, created, cutLines, edits }: Expa
         endLine: block.end + 1,
         cutText: cut,
         copy,
+        ...(replaced === undefined ? {} : { replacedText: replaced.text }),
         fixImports: move.imports === "fix",
         widen: move.visibility === "widen",
         marker: markerFor(move),
@@ -739,7 +831,8 @@ interface PasteParams {
 /** The one op that puts the block into the target. */
 function pasteOp({ anchor, replaced, block, label, startsFile, target }: PasteParams): Op {
     if (replaced !== undefined) {
-        return { find: replaced.text, replace: block.text, label: `${label}: replace` };
+        // The located block starts a line; a copy of its text inside a string or a comment line does not.
+        return { find: replaced.text, replace: block.text, wholeLines: true, label: `${label}: replace` };
     }
 
     if (anchor === "end") {
@@ -766,6 +859,38 @@ function pasteOp({ anchor, replaced, block, label, startsFile, target }: PastePa
     throw new Error("move: a replace anchor needs a located target block");
 }
 
+const LINE_DECLARATION =
+    /(?:^|;)\s*(?:(?:export|default|declare|async|public|private|static)\s+)*(?:function|class|interface|type|enum|const|let|var|func|struct)\s+([\p{L}\p{N}_$]+)/gu;
+
+/** A declaration other than `symbol` on the block's first code line or its last line, or undefined. */
+function sharedLineDeclarations(text: string, symbol: string): string | undefined {
+    const lines = text.split("\n");
+    const first = lines.find((line) => line.trim() !== "" && !/^\s*(?:\/\/|\/\*|\*|@|#\[)/.test(line));
+    for (const line of new Set([first ?? "", lines.at(-1) ?? ""])) {
+        for (const match of line.matchAll(LINE_DECLARATION)) {
+            if (match[1] !== symbol) {
+                return match[1];
+            }
+        }
+    }
+
+    return undefined;
+}
+
+/**
+ * Two paths that name one file: a symlink, a hard link, or a case-folded spelling. Compared by device and inode, so a
+ * copy "into" another name of its own source is refused. A path that does not exist yet is never the same file.
+ */
+function sameFile(a: string, b: string): boolean {
+    try {
+        const one = fs.statSync(a);
+        const two = fs.statSync(b);
+        return one.dev === two.dev && one.ino === two.ino;
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Refuses a block that no longer is what the caller read: the lines moved, or the file changed
  * since. Returns the full sha256 of the block, which a copy puts into its label.
@@ -773,12 +898,16 @@ function pasteOp({ anchor, replaced, block, label, startsFile, target }: PastePa
 function guardBlock(block: LocatedBlock, move: MoveSpec): string {
     const hash = createHash("sha256").update(block.text).digest("hex");
     const first = (block.text.split("\n").find((line) => line.trim() !== "") ?? "").trim();
-    const what = `${move.mode === "copy" ? "copy" : "move"}: ${move.from} lines ${block.start + 1}-${block.end + 1}`;
+    const what = `${opName(move)}: ${move.from} lines ${block.start + 1}-${block.end + 1}`;
     if (move.sha256 !== undefined) {
         const wanted = move.sha256.trim().toLowerCase();
-        if (wanted.length < 8 || !hash.startsWith(wanted)) {
+        if (!/^[0-9a-f]{8,64}$/.test(wanted)) {
+            throw new Error(`${what}: sha256 takes 8 to 64 hex characters of the block's hash, got "${move.sha256}"`);
+        }
+
+        if (!hash.startsWith(wanted)) {
             throw new Error(
-                `${what} hash to ${hash.slice(0, 12)}, not ${wanted.slice(0, 12)}; the file changed since it was read. The block starts with: ${first}`
+                `${what} hash to ${hash.slice(0, Math.max(12, wanted.length))}, not ${wanted}; the file changed since it was read. The block starts with: ${first}. Re-read the block, then dry-run again for its new hash`
             );
         }
     }
@@ -808,5 +937,17 @@ function markerFor(move: MoveSpec): string {
                 : " at=replace";
     const guard = move.sha256 === undefined ? "" : ` sha256=${move.sha256}`;
     const imports = move.imports === "fix" ? " imports=fix" : "";
-    return `<<< ${move.mode === "copy" ? "copy" : "move"} to=${move.to} ${what}${guard}${at}${imports}${move.visibility === "widen" ? " visibility=widen" : ""}`;
+    const line = `<<< ${opName(move)} to=${move.to} ${what}${guard}${at}${imports}${move.visibility === "widen" ? " visibility=widen" : ""}`;
+    // An at= marker is only complete with its body (the anchor, or the target name of a replace).
+    const body =
+        move.at === undefined || move.at === "end"
+            ? undefined
+            : "after" in move.at
+              ? move.at.after
+              : "before" in move.at
+                ? move.at.before
+                : "symbol" in move.at.replace
+                  ? move.at.replace.symbol
+                  : undefined;
+    return body === undefined ? line : `${line}\n${body}\n>>>`;
 }

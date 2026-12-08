@@ -533,14 +533,28 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
 - Dry-run first. The report names each copy as `copy <name> (<from>:<first>-<last>, sha256 <12 hex>)`.
   Put that hash into `sha256=` (or `sha256` in a script `moves` entry with `mode: "copy"`): a line range
   that moved since you read the file then refuses the whole batch (exit 2) and names the block's
-  first line, instead of pasting the wrong lines. A script may use `expectStart` (the block must start
+  first line, instead of pasting the wrong lines. The hash covers the block's lines joined by a newline,
+  without a final newline, so `sed -n 'a,bp' | shasum -a 256` gives another value; take it from the dry run. A script may use `expectStart` (the block must start
   with this text) as a cheaper guard. The guards also work on a plain `move`.
 - `at=replace` takes the target declaration's name as the body and swaps it, doc comment included. A
   script writes `at: { replace: { symbol } }` or `{ replace: { between: { start, end } } }`. The target
   must exist.
 - `imports=fix` on a copy only adds the target's imports (TS/JS). It never edits the source or an
   importer, and `visibility=widen` is refused with a copy. Swift and PHP copies use ordinary ops for imports.
+  - A name the block uses that stays in the source must be exported there, or copied along
+    (`<<< copy … symbol=<helper> imports=fix`); the refusal prints that marker.
+  - A relative import of the source (`./types` beside a scratch file) is re-pointed at the source's
+    folder, so the target may import from outside the project. The run warns about every such import:
+    copy that file too, or point the import at the project's own module.
+- `at=replace` swaps the declaration only: an import that only the old declaration used stays in the
+  target, unused. Remove it with an ordinary op in the same spec.
 - The `genesis_replace` MCP tool takes the same markers through its `spec` door; there is no separate key.
+- A copy reads its source as it is before the batch: an edit of the source earlier in the same spec
+  does not reach the copy, and a `sha256=` pins the pre-batch text. Copy in one run, edit in the next.
+- The hash covers the bytes as they are: a CRLF file hashes with its `\r` kept. The paste takes the
+  target's line endings, so a CRLF block lands as LF in an LF file.
+- The run warns when the target already declares the copied symbol (add `at=replace`), or when one
+  batch pastes the same block twice into one target.
 - A copy never crosses git refs: read that ref's file into a scratch folder first.
 
 It refuses rather than guesses: an unknown symbol, a symbol declared more than once in the file, a

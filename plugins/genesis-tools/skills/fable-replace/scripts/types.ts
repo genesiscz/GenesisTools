@@ -503,9 +503,11 @@ export interface RollbackReport {
 export interface RunParams extends RunOptions {
     edits?: FileEdit[];
     /**
-     * Blocks to move between files. Each one is cut from `from` and pasted into `to` without the
-     * caller ever writing the body, so a move cannot become an accidental rewrite. Moves expand
-     * into ordinary edits and run in the same transaction as `edits`, before them.
+     * Blocks to move or copy between files. Each one is cut from `from` (or, with `mode: "copy"`, read
+     * from it and left untouched) and pasted into `to` without the caller ever writing the body, so a
+     * move cannot become an accidental rewrite. `sha256` and `expectStart` guard the located block,
+     * and `at: { replace }` swaps a target declaration. Moves expand into ordinary edits and run in the
+     * same transaction as `edits`, before them.
      */
     moves?: import("./move-blocks").MoveSpec[];
 }

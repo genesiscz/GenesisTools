@@ -24,6 +24,8 @@ export interface PlannedMove {
     cutText: string;
     /** A copy: the block stays in the source, so nothing leaves it and no importer follows. */
     copy: boolean;
+    /** `at: { replace }`: the target's text the block replaces, whose declarations are gone once the batch lands. */
+    replacedText?: string;
     fixImports: boolean;
     /** `visibility=widen`: the planner may export (TS) or widen access (Swift) to make the split compile. */
     widen: boolean;
@@ -262,8 +264,11 @@ export const withFix = (message: string, fix: FixProposal): string =>
     `${message}\n  Fix: ${fix.why}${fix.spec === undefined ? "" : `\n${indented(fix.spec, "    ")}`}`;
 
 /** The move's marker with `option` added, for a fix that is one more modifier. */
-export const markerWith = (move: PlannedMove, option: string): string =>
-    move.marker.includes(option) ? move.marker : `${move.marker} ${option}`;
+export const markerWith = (move: PlannedMove, option: string): string => {
+    const [line, ...body] = move.marker.split("\n");
+    // The option joins the marker line, never the body under it (an at= anchor or a replace target).
+    return line.includes(option) ? move.marker : [`${line} ${option}`, ...body].join("\n");
+};
 
 export interface PlannedWarning {
     abs: string;
