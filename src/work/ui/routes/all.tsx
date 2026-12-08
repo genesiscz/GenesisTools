@@ -1,6 +1,7 @@
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { BulkActions } from "@app/work/ui/features/filters/BulkActions";
 import { GridView } from "@app/work/ui/features/grid/GridView";
+import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
@@ -16,9 +17,9 @@ export const Route = createFileRoute("/all")({
     component: AllProjects,
 });
 
-const GRID_VIEWS = ["tree", "list"] as const;
+const GRID_VIEWS = ["tree", "list", "timeline"] as const;
 type GridViewName = (typeof GRID_VIEWS)[number];
-const VIEW_LABEL: Record<GridViewName, string> = { tree: "Tree", list: "List" };
+const VIEW_LABEL: Record<GridViewName, string> = { tree: "Tree", list: "List", timeline: "Timeline" };
 
 function AllProjects() {
     const urlSearch = Route.useSearch();
@@ -26,7 +27,7 @@ function AllProjects() {
     const { settings } = useWorkSettings();
     const search: WorkSearch =
         urlSearch.closed === undefined && settings.showClosed ? { ...urlSearch, closed: true } : urlSearch;
-    const view: GridViewName = search.view === "list" ? "list" : "tree";
+    const view: GridViewName = search.view === "list" || search.view === "timeline" ? search.view : "tree";
 
     const onSearchChange = (patch: Partial<WorkSearch>): void => {
         void navigate({ search: (prev) => patchWorkSearch(prev, patch), replace: true });
@@ -62,7 +63,11 @@ function AllProjects() {
             </div>
             <div className="work-body">
                 <div className="work-main">
-                    <GridView {...viewProps} mode={view} allProjects />
+                    {view === "timeline" ? (
+                        <TimelineView {...viewProps} />
+                    ) : (
+                        <GridView {...viewProps} mode={view} allProjects />
+                    )}
                 </div>
                 {search.item !== undefined && settings.detailPlacement !== "modal" && (
                     <aside className="work-detail" aria-label="Item detail">
