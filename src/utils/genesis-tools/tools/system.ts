@@ -115,6 +115,11 @@ export function meetingsConfigSetCommand(): string {
     return toolCommand("meetings config set");
 }
 
+/** Lists the power rules, every gate and the problems found in the config. */
+export function macosBatteryRulesCommand(): string {
+    return toolCommand("macos battery rules");
+}
+
 /** Shows what macOS granted for Calendar access. */
 export function macosCalendarDoctorCommand(): string {
     return toolCommand("macos calendar doctor");
