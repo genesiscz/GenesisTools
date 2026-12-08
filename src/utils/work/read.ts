@@ -317,6 +317,10 @@ export interface TriageRow {
     severity?: Severity;
     spottedIn?: { ref: string; title: string; state: ItemState };
     spottedBy?: string;
+    /** The harness of the session that spotted it, so a page can name a session without a title as "harness · id". */
+    spottedHarness?: string;
+    /** When it was created (spotted), so a triage row can say its age. */
+    createdTs: string;
     worker?: string;
     next: NextAction[];
 }
@@ -437,6 +441,8 @@ export async function triage(db: Database, project: string | undefined, alive: L
                 ? { spottedIn: { ref: spottedIn.id, title: spottedIn.title, state: spottedIn.state } }
                 : {}),
             spottedBy: item.createdBy.sessionTitle ?? item.createdBy.sessionId ?? item.createdBy.harness,
+            ...(item.createdBy.harness.length > 0 ? { spottedHarness: item.createdBy.harness } : {}),
+            createdTs: item.createdTs,
             ...(worker !== null ? { worker: workerLabel(worker) } : {}),
             next: triageNext(item, group),
         });
