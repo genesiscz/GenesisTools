@@ -3,8 +3,9 @@
  * `edit` of the store, shown in the row at once where the cached outline can show it, and taken back with Cmd Z.
  * The face of the value is the same as the read-only cell; an empty cell still takes a press.
  */
-import { DateField, PersonPicker, TagChip, TagPicker } from "@app/work/ui/components/pickers";
+import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
 import { useGridContext } from "@app/work/ui/features/grid/context";
+import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
 import { type OutlinePatch, patchOutline } from "@app/work/ui/lib/outline";
@@ -60,7 +61,7 @@ function Face({ field, node }: { field: EditField; node: OutlineNode }): ReactNo
         return node.tags.length === 0 ? null : (
             <span className="flex min-w-0 items-center gap-1 overflow-hidden">
                 {node.tags.map((tag) => (
-                    <TagChip key={tag} name={tag} className="shrink-0" />
+                    <RegistryTagChip key={tag} name={tag} className="shrink-0" />
                 ))}
             </span>
         );

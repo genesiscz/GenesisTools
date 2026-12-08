@@ -10,14 +10,20 @@ import { ItemPicker } from "./ItemPicker";
 import { groupRefs, LINK_KIND_LABEL, type RefLine } from "./model";
 import { Hint, InlineError, ItemLine } from "./parts";
 
-const KIND_OPTIONS = LINK_KINDS.map((kind) => ({ value: kind, label: LINK_KIND_LABEL[kind] }));
+/** "Blocked by" writes a blocks link from the other item to this one, so the blocked item can name its blocker (W2-27). */
+type AddKind = LinkKind | "blocked-by";
+
+const KIND_OPTIONS: { value: AddKind; label: string }[] = [
+    ...LINK_KINDS.map((kind) => ({ value: kind, label: LINK_KIND_LABEL[kind] })),
+    { value: "blocked-by", label: "Blocked by" },
+];
 
 export function References({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {
     const item = data.item;
     const groups = groupRefs(data.refs);
     const link = useWorkWrite("link");
     const unlink = useWorkWrite("unlink");
-    const [kind, setKind] = useState<LinkKind>("related");
+    const [kind, setKind] = useState<AddKind>("related");
 
     const remove = (line: RefLine): void => {
         if (line.linkKind === undefined) {
@@ -70,7 +76,7 @@ export function References({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     className="w-auto flex-none"
                     value={kind}
                     options={KIND_OPTIONS}
-                    onChange={(next) => setKind(LINK_KINDS.find((entry) => entry === next) ?? "related")}
+                    onChange={(next) => setKind(KIND_OPTIONS.find((entry) => entry.value === next)?.value ?? "related")}
                 />
                 <ItemPicker
                     label="Link to an item"
@@ -82,7 +88,13 @@ export function References({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     blocked={new Set([item.id])}
                     blockedNote="This item"
                     onPick={(to) =>
-                        link.mutateAsync({ params: { ref: item.id, kind, to }, call: { project: item.project } })
+                        link.mutateAsync({
+                            params:
+                                kind === "blocked-by"
+                                    ? { ref: to, kind: "blocks", to: item.id }
+                                    : { ref: item.id, kind, to },
+                            call: { project: item.project },
+                        })
                     }
                 />
             </div>

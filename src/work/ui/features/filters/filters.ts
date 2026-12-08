@@ -26,6 +26,8 @@ export const FILTER_KEYS = [
     "under",
     "q",
     "closed",
+    "ready",
+    "blocked",
     "dueFrom",
     "dueTo",
 ] as const satisfies readonly (keyof WorkSearch)[];
@@ -43,7 +45,9 @@ export type FilterChipId =
     | "for"
     | "under"
     | "due"
-    | "closed";
+    | "closed"
+    | "ready"
+    | "blocked";
 
 export interface FilterChipData {
     id: FilterChipId;
@@ -62,6 +66,8 @@ const CHIP_KEYS: Record<FilterChipId, readonly (keyof WorkSearch)[]> = {
     under: ["under"],
     due: ["dueFrom", "dueTo"],
     closed: ["closed"],
+    ready: ["ready"],
+    blocked: ["blocked"],
 };
 
 function cleared(keys: readonly (keyof WorkSearch)[]): Partial<WorkSearch> {
@@ -165,6 +171,14 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
         chips.push({ id: "closed", label: "Closed items", value: "Shown" });
     }
 
+    if (search.ready === true) {
+        chips.push({ id: "ready", label: "Ready to start", value: "Open, unclaimed, not blocked" });
+    }
+
+    if (search.blocked !== undefined) {
+        chips.push({ id: "blocked", label: "Blocked", value: search.blocked ? "Yes" : "No" });
+    }
+
     return chips;
 }
 
@@ -247,6 +261,9 @@ export const BUILTIN_VIEWS: readonly BuiltinView[] = [
         search: () => ({ state: ["open", "reopened"], worker: ["none"] }),
     },
     { id: "no-severity", name: "No severity", search: () => ({ severity: ["none"] }) },
+    // What can be handed out now (M3-5, M2-11): open, unclaimed, no open blocker, no open item below it.
+    { id: "ready", name: "Ready", search: () => ({ ready: true }) },
+    { id: "blocked", name: "Blocked", search: () => ({ blocked: true }) },
     {
         id: "recently-changed",
         name: "Recently changed",
@@ -432,6 +449,10 @@ export function parseQueryOperators(text: string): { patch: Partial<WorkSearch>;
             patch.severity = add(patch.severity, ["none"]);
         } else if (key === "no" && values.includes("worker")) {
             patch.worker = add(patch.worker, ["none"]);
+        } else if (key === "is" && !not && values.includes("ready")) {
+            patch.ready = true;
+        } else if (key === "is" && values.includes("blocked")) {
+            patch.blocked = !not;
         } else {
             rest.push(word);
         }
@@ -469,6 +490,14 @@ export function withOperators(search: WorkSearch, patch: Partial<WorkSearch>): P
 
     if (patch.worker !== undefined) {
         merged.worker = union(search.worker, patch.worker);
+    }
+
+    if (patch.ready !== undefined) {
+        merged.ready = patch.ready;
+    }
+
+    if (patch.blocked !== undefined) {
+        merged.blocked = patch.blocked;
     }
 
     return merged;
@@ -600,7 +629,9 @@ export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>):
         (worker === undefined ||
             worker.some((value) => (value === "none" ? node.worker === undefined : node.worker === value))) &&
         (search.dueFrom === undefined || (due !== undefined && due >= search.dueFrom)) &&
-        (search.dueTo === undefined || (due !== undefined && due <= search.dueTo))
+        (search.dueTo === undefined || (due !== undefined && due <= search.dueTo)) &&
+        (search.ready === undefined || node.ready === search.ready) &&
+        (search.blocked === undefined || node.blockedBy > 0 === search.blocked)
     );
 }
 

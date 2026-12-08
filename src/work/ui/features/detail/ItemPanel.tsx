@@ -6,6 +6,7 @@
  * properties in a second column beside the text.
  */
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { ItemCopyMenu } from "@app/work/ui/features/share/CopyMenus";
 import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
 import type { ItemPanelProps } from "@app/work/ui/lib/contracts";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -27,7 +28,7 @@ import { Activity } from "./Activity";
 import { Children } from "./Children";
 import { revConflictOf } from "./conflict";
 import { maxSeq, type RemoteNotice, remoteNotice } from "./model";
-import { CopyButton, Pairings, Pointers, ProofBlock } from "./Outside";
+import { Pairings, Pointers, ProofBlock } from "./Outside";
 import { Properties } from "./Properties";
 import { InlineText } from "./parts";
 import { References } from "./References";
@@ -211,7 +212,7 @@ function PanelBar({
                 {data?.item.title ?? itemRef}
             </span>
             <span className="work-ref flex-none">{itemRef}</span>
-            <CopyButton text={itemRef} label="Copy the ref" />
+            <ItemCopyMenu itemRef={itemRef} title={data?.item.title} project={project} />
             {project !== undefined && (
                 <Link
                     to="/p/$project"

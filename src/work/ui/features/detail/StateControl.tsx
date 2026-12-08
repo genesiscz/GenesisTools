@@ -1,9 +1,11 @@
 /** The state of an item and the verbs its state allows. A refused verb shows the store's words. */
+import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { VerbDialog } from "@app/work/ui/features/board/VerbDialog";
-import { type StateVerb, useStateVerb } from "@app/work/ui/lib/hooks";
+import { type StateVerb, useStateVerb, workQuery } from "@app/work/ui/lib/hooks";
 import { verbLabel } from "@app/work/ui/lib/verbs";
 import { stateFace } from "@app/work/ui/lib/vocab";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { useState } from "react";
 import { allowedVerbs } from "./model";
@@ -45,6 +47,12 @@ export function StateControl({
     project: string;
 }) {
     const verbs = allowedVerbs(state);
+    // The open blockers come from the item's own outline node, so the count is the one the grid and the board show.
+    const own = useQuery({
+        ...workQuery("outline", { project, root: itemRef, depth: 1, closed: true }, { project }),
+        select: (data) => data.nodes.find((node) => node.ref === itemRef)?.blockedBy ?? 0,
+    });
+    const blockedBy = own.data ?? 0;
 
     return (
         <div className="flex flex-wrap items-center gap-2" data-field="state">
@@ -52,6 +60,7 @@ export function StateControl({
                 <StateGlyph state={state} />
                 {stateFace(state).label}
             </span>
+            <BlockedBadge blockedBy={blockedBy} />
             {verbs.length === 0 ? (
                 <span className="text-xs text-muted-foreground">No verb leaves this state.</span>
             ) : (
@@ -63,6 +72,7 @@ export function StateControl({
                         itemRef={itemRef}
                         title={title}
                         project={project}
+                        blockedBy={blockedBy}
                     />
                 ))
             )}
@@ -80,15 +90,20 @@ function VerbButton({
     itemRef,
     title,
     project,
+    blockedBy,
 }: {
     verb: StateVerb;
     state: string;
     itemRef: string;
     title: string;
     project: string;
+    blockedBy: number;
 }) {
     const write = useStateVerb(verb, project);
     const [open, setOpen] = useState(false);
+    // Claim of a blocked item asks once more in place: the first click says what blocks it (W2-4).
+    const [warned, setWarned] = useState(false);
+    const guarded = verb === "claim" && blockedBy > 0;
 
     const run = async (said: string, commits: string[]): Promise<void> => {
         try {
@@ -103,9 +118,28 @@ function VerbButton({
     if (!asksWords(verb)) {
         return (
             <span className="inline-flex flex-col">
-                <Button size="sm" variant="secondary" disabled={write.isPending} onClick={() => void run("", [])}>
-                    {verbLabel(verb, state)}
+                <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={write.isPending}
+                    onClick={() => {
+                        if (guarded && !warned) {
+                            setWarned(true);
+                            return;
+                        }
+
+                        void run("", []);
+                    }}
+                >
+                    {guarded && warned ? "Claim anyway" : verbLabel(verb, state)}
                 </Button>
+                {guarded && warned && (
+                    <span className="work-tone-danger text-xs" role="status" data-e2e="work-claim-blocked">
+                        {blockedBy === 1
+                            ? "One open item blocks this one. Claim it anyway?"
+                            : `${blockedBy} open items block this one. Claim it anyway?`}
+                    </span>
+                )}
                 <InlineError error={write.error} />
             </span>
         );
