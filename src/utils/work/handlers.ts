@@ -176,6 +176,7 @@ export interface WorkResults {
     link: WriteData;
     unlink: WriteData;
     accept: WriteData;
+    unaccept: WriteData;
     claim: WriteData;
     release: WriteData;
     finish: WriteData;
@@ -987,6 +988,10 @@ export const workHandlers: WorkHandlers = {
         );
     },
 
+    async unaccept(p, session) {
+        return run(session, strip({ verb: "unaccept" as const, refs: p.refs, ifRev: p.ifRev }));
+    },
+
     async claim(p, session) {
         return run(session, strip({ verb: "claim" as const, ref: p.ref, ifRev: p.ifRev }));
     },
@@ -1048,7 +1053,14 @@ export const workHandlers: WorkHandlers = {
     async log(p, session) {
         return run(
             session,
-            strip({ verb: "log" as const, ref: p.ref, result: p.result, note: p.note, measured: p.measured })
+            strip({
+                verb: "log" as const,
+                ref: p.ref,
+                result: p.result,
+                note: p.note,
+                measured: p.measured,
+                hours: p.hours,
+            })
         );
     },
 

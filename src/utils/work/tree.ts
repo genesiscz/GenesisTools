@@ -108,6 +108,8 @@ interface Slim {
     updated_ts: string;
     due: string | null;
     estimate: number | null;
+    /** The hours its log lines name, summed; null when none does. */
+    spent: number | null;
 }
 
 interface Edge {
@@ -150,8 +152,12 @@ function loadGraph(db: Database): Graph {
 
     for (const row of db
         .query<Slim, []>(
-            `SELECT id, state, project, rank, created_ts, updated_ts, json_extract(fields, '$.due') AS due,
-                    json_extract(fields, '$.estimate') AS estimate FROM items`
+            `SELECT i.id, i.state, i.project, i.rank, i.created_ts, i.updated_ts, json_extract(i.fields, '$.due') AS due,
+                    json_extract(i.fields, '$.estimate') AS estimate, s.spent AS spent
+             FROM items i
+             LEFT JOIN (SELECT item, SUM(json_extract(payload, '$.hours')) AS spent FROM changes
+                        WHERE kind = 'logged' AND json_extract(payload, '$.hours') IS NOT NULL GROUP BY item) s
+               ON s.item = i.id`
         )
         .all()) {
         items.set(row.id, row);
@@ -409,20 +415,32 @@ function nodeFacts(db: Database, ids: readonly string[]): NodeFacts {
     return { stateSince, blockedBy, blocks, claimed };
 }
 
+/** The estimates and the logged hours of these items; `left` is the estimate minus the spent hours, never below 0. */
 function hoursIn(graph: Graph, ids: Iterable<string>): OutlineHours | undefined {
     let estimate = 0;
-    let any = false;
+    let spent = 0;
+    let estimated = false;
+    let logged = false;
 
     for (const id of ids) {
-        const hours = graph.items.get(id)?.estimate;
+        const item = graph.items.get(id);
 
-        if (typeof hours === "number") {
-            estimate += hours;
-            any = true;
+        if (typeof item?.estimate === "number") {
+            estimate += item.estimate;
+            estimated = true;
+        }
+
+        if (typeof item?.spent === "number") {
+            spent += item.spent;
+            logged = true;
         }
     }
 
-    return any ? { estimate } : undefined;
+    if (!estimated && !logged) {
+        return undefined;
+    }
+
+    return logged ? { estimate, spent, left: Math.max(estimate - spent, 0) } : { estimate };
 }
 
 export function outline(db: Database, query: OutlineQuery): OutlineResult | { missing: string } {

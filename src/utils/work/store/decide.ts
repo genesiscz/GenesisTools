@@ -3,7 +3,7 @@ import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/u
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
 import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId } from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
-import type { CreatedPayload, ItemPatch } from "../model/payloads";
+import type { CreatedPayload, ItemPatch, MovedPayload } from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
 import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity } from "../model/vocab";
 import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
@@ -71,10 +71,12 @@ export type WorkCommand =
       }
     | { verb: "link" | "unlink"; ref: string; kind: LinkKind; to: string }
     | { verb: "accept"; refs: string[]; type?: ItemType; severity?: Severity; ifRev?: number }
+    /** Takes back an accept that nothing followed: open becomes spotted again. */
+    | { verb: "unaccept"; refs: string[]; ifRev?: number }
     | { verb: "drop"; refs: string[]; why: string; ifRev?: number }
     | { verb: "finish"; ref: string; proof: string; commits?: string[]; ifRev?: number }
     | { verb: "confirm"; refs: string[]; ifRev?: number }
-    | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string }
+    | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string; hours?: number }
     | { verb: "comment"; ref: string; text: string }
     /** `comment` is the comment's id (the seq of its change). */
     | { verb: "comment-edit"; ref: string; comment: string; text: string }
@@ -1016,6 +1018,50 @@ function decideLink(cmd: Extract<WorkCommand, { verb: "link" | "unlink" }>, view
     };
 }
 
+/**
+ * Takes an accept back (W3-40): an open item whose last state step was the accept from spotted becomes spotted again.
+ * A claim, a release or another move after the accept refuses it, so an undo never rewinds work that started since.
+ */
+function decideUnaccept(cmd: Extract<WorkCommand, { verb: "unaccept" }>, view: StoreView, env: WriteEnv): Decision {
+    const changes: NewChange[] = [];
+    const items: ItemId[] = [];
+    const diagnostics: Diagnostic[] = [];
+
+    for (const ref of cmd.refs) {
+        const resolved = view.resolve(ref);
+
+        if (resolved === null) {
+            return notFound(ref);
+        }
+
+        const item = resolved.item;
+        items.push(item.id);
+
+        if (item.state === "spotted") {
+            diagnostics.push(infoDiagnostic("NOOP", `${item.id} is spotted already.`));
+            continue;
+        }
+
+        const steps = view
+            .changes(item.id)
+            .filter((change) => change.kind === "moved" || change.kind === "claimed" || change.kind === "released");
+        const last = steps[steps.length - 1];
+        const step = last?.kind === "moved" ? (last.payload as MovedPayload) : undefined;
+
+        if (item.state !== "open" || step?.from !== "spotted" || step.to !== "open") {
+            return fail(
+                "UNACCEPT_REFUSED",
+                `${item.id} is ${item.state} and its last step was not the accept; unaccept takes back only an accept that nothing followed. Drop it with a reason instead.`,
+                "refs"
+            );
+        }
+
+        changes.push(move(env, item, "spotted"));
+    }
+
+    return { ok: true, changes, legacy: [], items, diagnostics, next: [] };
+}
+
 function decideAccept(cmd: Extract<WorkCommand, { verb: "accept" }>, view: StoreView, env: WriteEnv): Decision {
     const changes: NewChange[] = [];
     const items: ItemId[] = [];
@@ -1310,6 +1356,7 @@ function decideLog(cmd: Extract<WorkCommand, { verb: "log" }>, view: StoreView, 
                 result: cmd.result,
                 ...(cmd.note !== undefined ? { note: cmd.note } : {}),
                 ...(cmd.measured !== undefined ? { measured: cmd.measured } : {}),
+                ...(cmd.hours !== undefined ? { hours: cmd.hours } : {}),
             },
         },
     ];
@@ -1995,6 +2042,8 @@ function guardRoles(input: {
                     return check(ref, "accept") ?? (changesFields ? check(ref, "edit") : null);
                 })
             );
+        case "unaccept":
+            return first(command.refs.map((ref) => check(ref, "accept")));
         case "drop":
             return first(command.refs.map((ref) => check(ref, "drop")));
         case "handoff":
@@ -2186,6 +2235,8 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideLink(command, view, env);
         case "accept":
             return decideAccept(command, view, env);
+        case "unaccept":
+            return decideUnaccept(command, view, env);
         case "drop":
             return decideDrop(command, view, env);
         case "finish":
