@@ -130,7 +130,7 @@ export const DEFAULT_WIDTH: Partial<Record<GridColumn, number>> = {
     created: 64,
     start: 64,
     estimate: 56,
-    hours: 56,
+    hours: 96,
     stateSince: 72,
     parent: 180,
     project: 104,
@@ -178,7 +178,7 @@ export const COLUMN_DETAIL: Record<GridColumn, string> = {
     created: "When it was added.",
     start: "The day the work starts.",
     estimate: "Its own estimate in hours. A click changes it.",
-    hours: "Estimated hours of it and everything below it.",
+    hours: "Hours logged of the estimate, for it and everything below it.",
     stateSince: "How long it is in its state; a stale one is marked.",
     parent: "The item it hangs under.",
     project: "The project it belongs to.",
@@ -307,17 +307,29 @@ function ProgressCell({ node }: { node: OutlineNode }) {
 function HoursCell({ node }: { node: OutlineNode }) {
     const hours = node.hours;
 
-    if (hours === undefined || hours.estimate === 0) {
+    if (hours === undefined || (hours.estimate === 0 && hours.spent === undefined)) {
         return null;
     }
 
-    const spent = hours.spent === undefined ? "No hours are logged yet." : `${hoursText(hours.spent)} logged.`;
+    const estimated = `${hoursText(hours.estimate)} estimated for it and everything below it.`;
+
+    if (hours.spent === undefined) {
+        return (
+            <span className="tabular-nums" title={`${estimated} No hours are logged yet.`}>
+                {hoursText(hours.estimate)}
+            </span>
+        );
+    }
+
+    const left = hours.left ?? Math.max(hours.estimate - hours.spent, 0);
     return (
         <span
             className="tabular-nums"
-            title={`${hoursText(hours.estimate)} estimated for it and everything below it. ${spent}`}
+            title={`${estimated} ${hoursText(hours.spent)} logged, ${hoursText(left)} left.`}
+            data-hours-spent
         >
-            {hoursText(hours.estimate)}
+            {hoursText(hours.spent)}
+            <span className="text-muted-foreground"> / {hoursText(hours.estimate)}</span>
         </span>
     );
 }
