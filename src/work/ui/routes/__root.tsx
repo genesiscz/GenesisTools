@@ -29,7 +29,17 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from "@ui/vitrinka/atoms/dropdown-menu";
-import { Bot, FolderKanban, History, Layers3, LayoutDashboard, Palette, Settings, UserRound } from "lucide-react";
+import {
+    Bot,
+    FolderKanban,
+    History,
+    Layers3,
+    LayoutDashboard,
+    Palette,
+    Settings,
+    Tags as TagsIcon,
+    UserRound,
+} from "lucide-react";
 import { type ReactNode, useEffect, useMemo } from "react";
 import { Toaster, toast } from "sonner";
 
@@ -136,6 +146,10 @@ function placeOf(pathname: string, project: string | undefined): string {
 
     if (pathname.startsWith("/item/")) {
         return "Item";
+    }
+
+    if (pathname === "/tags") {
+        return "Tags";
     }
 
     if (pathname === "/all") {
@@ -268,6 +282,42 @@ function ThemeMenu() {
 /** Below 1000 px the sidebar folds to its icon rail, and opens again above it; a hand toggle in between stays. */
 const NARROW = "(max-width: 999px)";
 
+/**
+ * The first stop of the keyboard, before the sidebar (W2-52): it moves the focus to the items of a view, or to the
+ * page when it has no item list.
+ */
+function SkipLink() {
+    const skip = (event: { preventDefault(): void; stopPropagation(): void }): void => {
+        event.preventDefault();
+        event.stopPropagation();
+        const target = document.getElementById("work-items") ?? document.querySelector<HTMLElement>("main");
+
+        if (target !== null) {
+            if (!target.hasAttribute("tabindex")) {
+                target.setAttribute("tabindex", "-1");
+            }
+
+            target.focus();
+        }
+    };
+
+    return (
+        <a
+            href="#work-items"
+            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-background focus:px-3 focus:py-2"
+            onClick={skip}
+            // The page keys take Enter before the browser turns it into a click, so the link answers it itself.
+            onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                    skip(event);
+                }
+            }}
+        >
+            Skip to the items
+        </a>
+    );
+}
+
 function SidebarFold() {
     const { setOpen } = useSidebar();
 
@@ -399,6 +449,7 @@ function WorkShell({ children }: { children: ReactNode }) {
             // Every project in one grid comes first (M2-1).
             items: [
                 { title: "All projects", url: "/all", icon: Layers3 },
+                { title: "Tags", url: "/tags", icon: TagsIcon },
                 ...(projects.data ?? []).map((name) => ({ title: name, url: projectUrl(name), icon: FolderKanban })),
             ],
         },
@@ -423,22 +474,25 @@ function WorkShell({ children }: { children: ReactNode }) {
                 </div>
             }
             sidebar={
-                <AppSidebar
-                    brand={{ initial: "W", name: "Work", tagline: "Items, epics and handoffs", to: "/" }}
-                    navGroups={navGroups}
-                    activePath={project !== undefined ? projectUrl(project) : pathname}
-                    LinkComponent={linkComponent}
-                    renderFooter={() => (
-                        <Link
-                            to="/settings"
-                            className="work-row work-side-link rounded-md border-0"
-                            aria-current={onSettings ? "page" : undefined}
-                        >
-                            <Settings className="size-3.5 text-muted-foreground" />
-                            <span className="work-row-title">Settings</span>
-                        </Link>
-                    )}
-                />
+                <>
+                    <SkipLink />
+                    <AppSidebar
+                        brand={{ initial: "W", name: "Work", tagline: "Items, epics and handoffs", to: "/" }}
+                        navGroups={navGroups}
+                        activePath={project !== undefined ? projectUrl(project) : pathname}
+                        LinkComponent={linkComponent}
+                        renderFooter={() => (
+                            <Link
+                                to="/settings"
+                                className="work-row work-side-link rounded-md border-0"
+                                aria-current={onSettings ? "page" : undefined}
+                            >
+                                <Settings className="size-3.5 text-muted-foreground" />
+                                <span className="work-row-title">Settings</span>
+                            </Link>
+                        )}
+                    />
+                </>
             }
         >
             <SidebarFold />

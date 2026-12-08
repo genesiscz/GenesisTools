@@ -14,6 +14,7 @@ import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AllRouteImport } from './routes/all'
 import { Route as MeRouteImport } from './routes/me'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as TagsRouteImport } from './routes/tags'
 import { Route as WorkersRouteImport } from './routes/workers'
 import { Route as ItemRefRouteImport } from './routes/item.$ref'
 import { Route as ApiWorkSplatRouteImport } from './routes/api/work.$'
@@ -43,6 +44,11 @@ const MeRoute = MeRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TagsRoute = TagsRouteImport.update({
+  id: '/tags',
+  path: '/tags',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkersRoute = WorkersRouteImport.update({
@@ -77,6 +83,7 @@ export interface FileRoutesByFullPath {
   '/all': typeof AllRoute
   '/me': typeof MeRoute
   '/settings': typeof SettingsRoute
+  '/tags': typeof TagsRoute
   '/workers': typeof WorkersRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
@@ -89,6 +96,7 @@ export interface FileRoutesByTo {
   '/all': typeof AllRoute
   '/me': typeof MeRoute
   '/settings': typeof SettingsRoute
+  '/tags': typeof TagsRoute
   '/workers': typeof WorkersRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
@@ -102,6 +110,7 @@ export interface FileRoutesById {
   '/all': typeof AllRoute
   '/me': typeof MeRoute
   '/settings': typeof SettingsRoute
+  '/tags': typeof TagsRoute
   '/workers': typeof WorkersRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
@@ -116,6 +125,7 @@ export interface FileRouteTypes {
     | '/all'
     | '/me'
     | '/settings'
+    | '/tags'
     | '/workers'
     | '/item/$ref'
     | '/api/work/$'
@@ -128,6 +138,7 @@ export interface FileRouteTypes {
     | '/all'
     | '/me'
     | '/settings'
+    | '/tags'
     | '/workers'
     | '/item/$ref'
     | '/api/work/$'
@@ -140,6 +151,7 @@ export interface FileRouteTypes {
     | '/all'
     | '/me'
     | '/settings'
+    | '/tags'
     | '/workers'
     | '/item/$ref'
     | '/api/work/$'
@@ -153,6 +165,7 @@ export interface RootRouteChildren {
   AllRoute: typeof AllRoute
   MeRoute: typeof MeRoute
   SettingsRoute: typeof SettingsRoute
+  TagsRoute: typeof TagsRoute
   WorkersRoute: typeof WorkersRoute
   ItemRefRoute: typeof ItemRefRoute
   ApiWorkSplatRoute: typeof ApiWorkSplatRoute
@@ -197,6 +210,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/tags': {
+      id: '/tags'
+      path: '/tags'
+      fullPath: '/tags'
+      preLoaderRoute: typeof TagsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/workers': {
@@ -243,6 +261,7 @@ const rootRouteChildren: RootRouteChildren = {
   AllRoute: AllRoute,
   MeRoute: MeRoute,
   SettingsRoute: SettingsRoute,
+  TagsRoute: TagsRoute,
   WorkersRoute: WorkersRoute,
   ItemRefRoute: ItemRefRoute,
   ApiWorkSplatRoute: ApiWorkSplatRoute,

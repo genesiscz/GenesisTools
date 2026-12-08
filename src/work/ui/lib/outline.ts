@@ -55,6 +55,14 @@ export function outlineParams(project: string, search: WorkSearch): WorkInput<"o
         params.closed = true;
     }
 
+    if (search.ready !== undefined) {
+        params.ready = search.ready;
+    }
+
+    if (search.blocked !== undefined) {
+        params.blocked = search.blocked;
+    }
+
     return params;
 }
 

@@ -29,6 +29,7 @@ import {
     SlidersHorizontal,
     X,
 } from "lucide-react";
+import type { ReactNode } from "react";
 
 export const GROUP_LABEL: Record<WorkGroup, string> = {
     state: "State",
@@ -63,6 +64,8 @@ export interface GridToolbarProps {
     onHideContainersChange: (hide: boolean) => void;
     onColumnsChange: (states: ColumnState[]) => void;
     onAdd: () => void;
+    /** The copy and export menu of the rows on screen. */
+    share?: ReactNode;
 }
 
 /** Every column with its checkbox and its arrows, and a way back to the default widths. The menu and Settings use it. */
@@ -278,6 +281,7 @@ export function GridToolbar({
     onHideContainersChange,
     onColumnsChange,
     onAdd,
+    share,
 }: GridToolbarProps) {
     const sortText = sorting.map((key) => `${COLUMN_LABEL[key.id]} ${sortWords(key.id, key.desc)}`).join(", then ");
 
@@ -363,6 +367,7 @@ export function GridToolbar({
                 {count} {count === 1 ? "item" : "items"}
                 {truncated ? ", cut at the read limit" : ""}
             </span>
+            {share}
             <ColumnsMenu states={states} onChange={onColumnsChange} />
         </div>
     );

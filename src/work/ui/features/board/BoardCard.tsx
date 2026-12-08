@@ -3,7 +3,9 @@
  * line, and the progress of what hangs below it. The card is the one focusable node: Space lifts it, Enter and a
  * click open its detail.
  */
+import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { TagDot } from "@app/work/ui/features/tags/colors";
 import type { BOARD_CARD_FIELDS } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { ActorAvatar } from "@ui/vitrinka/atoms/avatar";
@@ -60,9 +62,11 @@ function facesOf({ card, fields, group, today }: BoardCardFaceProps) {
 
     const tags = shows("tags") ? node.tags : [];
     const path = shows("parent") ? card.path : [];
+    const blocked = node.blockedBy > 0;
     const quiet =
-        path.length > 0 || tags.length > 0 ? (
+        path.length > 0 || tags.length > 0 || blocked ? (
             <>
+                <BlockedBadge blockedBy={node.blockedBy} />
                 {path.length > 0 ? (
                     <span className="max-w-full overflow-hidden text-ellipsis" title={path.join(" / ")}>
                         {path.join(" / ")}
@@ -70,6 +74,7 @@ function facesOf({ card, fields, group, today }: BoardCardFaceProps) {
                 ) : null}
                 {tags.map((tag) => (
                     <span key={tag} className="kit-label">
+                        <TagDot name={tag} />
                         {tag}
                     </span>
                 ))}

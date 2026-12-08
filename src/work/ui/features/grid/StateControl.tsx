@@ -61,7 +61,7 @@ function VerbRun<V extends StateVerb>({
                 onDone();
             }}
         >
-            {verbLabel(verb, node.state)}
+            {verb === "claim" && node.blockedBy > 0 ? "Claim anyway" : verbLabel(verb, node.state)}
         </button>
     );
 }
@@ -127,6 +127,14 @@ export function StateControl({ node }: { node: OutlineNode }) {
                         {face.label} now.{verbs.length > 0 ? " Change it to:" : ""}
                     </span>
                 </p>
+                {/* A blocked item says so before Claim, so nobody takes work that waits for another (W2-4). */}
+                {asking === undefined && node.blockedBy > 0 && verbs.includes("claim") && (
+                    <p className="work-tone-danger px-2 pb-1.5 text-xs" data-e2e="work-claim-blocked">
+                        {node.blockedBy === 1
+                            ? "One open item blocks this one."
+                            : `${node.blockedBy} open items block this one.`}
+                    </p>
+                )}
                 {asking !== undefined && <VerbWords verb={asking} node={node} onDone={close} />}
                 {asking === undefined &&
                     verbs.map((verb) =>

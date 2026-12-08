@@ -1,5 +1,6 @@
 /** The properties of an item: its type, severity, owner, tags, parent, dates and the facts the store keeps. */
-import { DateField, PersonPicker, TagChip, TagPicker } from "@app/work/ui/components/pickers";
+import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
+import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
@@ -329,7 +330,7 @@ function TagField({ data, onSave }: { data: ShowResult; onSave: (tags: string[])
                 ) : (
                     <span className="inline-flex flex-wrap items-center gap-1">
                         {item.tags.map((tag) => (
-                            <TagChip key={tag} name={tag} />
+                            <RegistryTagChip key={tag} name={tag} />
                         ))}
                     </span>
                 )
