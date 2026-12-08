@@ -432,6 +432,14 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         confirm: writeFormatter,
         drop: writeFormatter,
         comment: writeFormatter,
+        commentEdit: writeFormatter,
+        commentDelete: writeFormatter,
+        watch: defineFormatter<WorkResults["watch"]>({
+            text: (d) => [`${d.item}  ${d.watching ? "watching" : "not watching"}`],
+        }),
+        watching: defineFormatter<WorkResults["watching"]>({
+            text: (d) => (d.items.length === 0 ? ["(watching nothing)"] : d.items),
+        }),
         log: writeFormatter,
         handoff: writeFormatter,
         addMember: writeFormatter,

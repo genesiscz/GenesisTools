@@ -22,6 +22,8 @@ import {
     triageRowSchema,
     uiGetResultSchema,
     uiSetResultSchema,
+    watchingResultSchema,
+    watchResultSchema,
 } from "./wire";
 
 const ref = z.string().min(1).describe("an id (w_…, h_…) or <handoff>:<slot>");
@@ -442,6 +444,44 @@ export const workMethods = {
         effect: "reversible",
         doc: "Add a comment to an item.",
     }),
+    commentEdit: defineMethod({
+        name: "commentEdit",
+        params: z.object({
+            ref,
+            comment: z.string().min(1).describe("the comment's id, as show lists it"),
+            text: z.string().min(1),
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Change the text of a comment. Only its writer or the owner may; the journal keeps the old text.",
+    }),
+    commentDelete: defineMethod({
+        name: "commentDelete",
+        params: z.object({ ref, comment: z.string().min(1).describe("the comment's id, as show lists it") }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Take back a comment: show marks it deleted with no text. Only its writer or the owner may; the journal keeps the text.",
+    }),
+    watch: defineMethod({
+        name: "watch",
+        params: z.object({ ref, on: z.boolean().optional().describe("false stops watching; default true") }),
+        result: watchResultSchema,
+        resultName: `${reply}, data: { item, watching }`,
+        effect: "reversible",
+        doc: "Watch an item or an epic (the owner on every surface, else this session), or stop with on: false. It makes no journal entry.",
+    }),
+    watching: defineMethod({
+        name: "watching",
+        params: z.object({
+            who: z.string().optional().describe("me (default), owner, or a session id"),
+        }),
+        result: watchingResultSchema,
+        resultName: `${reply}, data: { items: string[] }`,
+        effect: "read",
+        doc: "The ids of the items a watcher watches, the newest watch first.",
+    }),
     log: defineMethod({
         name: "log",
         params: z.object({
@@ -687,6 +727,9 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     tagSet: ["name"],
     uiGet: ["keys"],
     uiSet: ["key", "value"],
+    commentEdit: ["ref", "comment", "text"],
+    commentDelete: ["ref", "comment"],
+    watch: ["ref"],
     tagRename: ["from", "to"],
     tagDelete: ["name"],
 };
