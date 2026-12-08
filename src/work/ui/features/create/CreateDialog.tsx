@@ -8,7 +8,7 @@ import { DateField, ItemPickerPopover, TagPicker } from "@app/work/ui/components
 import { usePeople } from "@app/work/ui/components/pickers/data";
 import { callWork, WorkCallError } from "@app/work/ui/lib/api";
 import type { CreatePrefill } from "@app/work/ui/lib/create";
-import { formatDate } from "@app/work/ui/lib/dates";
+import { dayKey, formatDate } from "@app/work/ui/lib/dates";
 import { useItem, useStateVerb, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { parseWorkSearch, patchWorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
@@ -43,6 +43,7 @@ import {
     SPOTTED_LABEL,
     type SpottedField,
     shapeOf,
+    softWarnings,
 } from "./draft";
 import { parseQuickAdd, type QuickToken, withoutToken } from "./quick-add";
 
@@ -269,7 +270,15 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     const params = addParams(draft, merged, parentRef);
     const titled = merged.title.trim() !== "";
     const check = useDryRun(draft.project, params, titled);
-    const all = [...check.diagnostics, ...failure];
+    const soft = softWarnings({
+        merged,
+        parentType: parentItem.data?.item.type,
+        siblings: (parentItem.data?.children ?? [])
+            .filter((child) => child.state !== "done" && child.state !== "dropped")
+            .map((child) => child.title),
+        today: dayKey(new Date()),
+    });
+    const all = [...check.diagnostics, ...soft, ...failure];
     const onField = (field: string): Diagnostic[] => all.filter((diagnostic) => diagnostic.field === field);
     const general = all.filter((diagnostic) => diagnostic.field === undefined || !SHOWN_FIELDS.has(diagnostic.field));
     const blocked = !titled || draft.project === "" || !check.ok || busy || parentMissing;
