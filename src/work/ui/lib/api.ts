@@ -44,9 +44,9 @@ export function newRequestId(): string {
     return `web_${crypto.randomUUID()}`;
 }
 
-/** True for the request id of a write that this tab sent. */
+/** True for the request id of a write that this tab sent; a call inside a batch carries the batch's id and "#<n>". */
 export function isOwnRequest(request: string): boolean {
-    return ownRequests.has(request);
+    return ownRequests.has(request) || ownRequests.has(request.replace(/#\d+$/, ""));
 }
 
 function rememberRequest(request: string): void {

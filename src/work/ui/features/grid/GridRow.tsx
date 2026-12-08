@@ -303,6 +303,7 @@ export const ItemRow = memo(function ItemRow({
             className={cn(TITLE_CLASS, "text-vk-foreground")}
             title={`Open ${node.project}`}
             data-row-link=""
+            data-row-index={index}
             onFocus={() => onFocusRow(index)}
         >
             {node.title}
@@ -314,6 +315,7 @@ export const ItemRow = memo(function ItemRow({
             href={itemHref(node.ref)}
             data-task-id={node.ref}
             data-row-link=""
+            data-row-index={index}
             className={cn(TITLE_CLASS, node.match ? "text-vk-foreground" : "text-vk-muted-foreground")}
             aria-current={current ? "true" : undefined}
             title={node.title}

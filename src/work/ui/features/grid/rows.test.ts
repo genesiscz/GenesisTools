@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { bulkApplies, planEdits } from "@app/work/ui/features/filters/bulk";
+import { batchDone, bulkApplies, callsByProject, planEdits, stateInverse } from "@app/work/ui/features/filters/bulk";
 import {
     columnStates,
     dropMove,
     expandedOf,
     filterKey,
     type GridItem,
+    isStale,
     listItems,
     movedColumns,
     nextOverrides,
@@ -338,5 +339,45 @@ describe("bulk edits", () => {
             bulkApplies("finish", { state: "open", type: "task", via: "parent" })
         );
         expect(bulkApplies("reopen", { state: "open", type: "task", via: "parent" })).toBe(false);
+    });
+
+    test("the writes of a bulk action group by project in their order, for one batch call each", () => {
+        const calls = [
+            { project: "web", method: "edit", params: { ref: "w_a" } },
+            { project: "api", method: "edit", params: { ref: "w_b" } },
+            { project: "web", method: "edit", params: { ref: "w_c" } },
+        ];
+
+        expect(
+            callsByProject(calls).map(([project, group]) => [project, group.map((call) => call.params.ref)])
+        ).toEqual([
+            ["web", ["w_a", "w_c"]],
+            ["api", ["w_b"]],
+        ]);
+    });
+
+    test("a refused batch counts the calls the store ran before the one that failed", () => {
+        const stopped = { code: "BATCH_STOPPED", message: "Call 3 (edit) failed; the rest did not run." };
+
+        expect(batchDone([stopped, { code: "BAD_TRANSITION", message: "no" }])).toBe(2);
+        expect(batchDone([{ code: "BAD_TRANSITION", message: "no" }])).toBe(0);
+    });
+
+    test("a claim is taken back with a release and a finish with a reopen; a reopen has no inverse", () => {
+        expect(stateInverse("claim", "w_a")).toEqual({ method: "release", params: { ref: "w_a" } });
+        expect(stateInverse("finish", "w_a")?.method).toBe("reopen");
+        expect(stateInverse("reopen", "w_a")).toBeUndefined();
+    });
+});
+
+describe("stale rows", () => {
+    const now = new Date("2026-12-10T12:00:00Z");
+
+    test("the settings' days decide when a state goes stale", () => {
+        const node = { state: "active" as const, stateSinceTs: "2026-12-08T11:00:00Z" };
+
+        expect(isStale(node, now)).toBe(false);
+        expect(isStale(node, now, { active: 1 })).toBe(true);
+        expect(isStale({ ...node, state: "open" as const }, now, { active: 1 })).toBe(false);
     });
 });

@@ -2,12 +2,16 @@ import { DateField, ItemPicker, PersonPicker } from "@app/work/ui/components/pic
 import {
     BULK_VERB_DETAIL,
     BULK_VERB_LABEL,
+    type BulkCall,
     type BulkVerb,
+    batchDone,
     bulkApplies,
+    callsByProject,
     type FieldEdit,
     planEdits,
     STATE_BULK_VERBS,
     type StateBulkVerb,
+    stateInverse,
     useBulkHandler,
 } from "@app/work/ui/features/filters/bulk";
 import { WorkCallError } from "@app/work/ui/lib/api";
@@ -59,6 +63,8 @@ interface BulkWork {
 }
 
 const TAG_SUGGESTIONS = 12;
+/** A bulk action that runs longer than this shows what it is doing. */
+const PROGRESS_AFTER_MS = 300;
 
 /** The field verbs, in the order of the "Set" menu. */
 const SET_VERBS = ["severity", "type", "due", "shift", "estimate", "for", "move"] as const;
@@ -123,13 +129,12 @@ export function BulkActions({ project }: { project: string }) {
     const client = useQueryClient();
     const selected = useSelection();
     const accept = useStateVerb("accept", project);
-    const claim = useStateVerb("claim", project);
     const confirm = useStateVerb("confirm", project);
-    const finish = useStateVerb("finish", project);
-    const reopen = useStateVerb("reopen", project);
     const drop = useStateVerb("drop", project);
-    const edit = useWorkWrite("edit");
+    const batch = useWorkWrite("batch");
     const [running, setRunning] = useState<BulkVerb | undefined>();
+    // A bulk action that takes longer than a moment says what it is doing.
+    const [progress, setProgress] = useState<string | undefined>();
     // A note belongs to the selection it was about: a new selection hides it.
     const [note, setNote] = useState<BulkNote | undefined>();
     const [asking, setAsking] = useState<Asking | undefined>();
@@ -147,6 +152,10 @@ export function BulkActions({ project }: { project: string }) {
 
         const notes: string[] = [];
         const says: string[] = [];
+        const slow = setTimeout(
+            () => setProgress(`${BULK_VERB_LABEL[verb]}: ${items(refs.length)}…`),
+            PROGRESS_AFTER_MS
+        );
 
         setRunning(verb);
         setNote(undefined);
@@ -173,8 +182,55 @@ export function BulkActions({ project }: { project: string }) {
             console.debug(`[work] the store refused a bulk ${verb}`, error);
             setNote({ about: selection.get(), text: [...says, refusalText(error)].join(" "), tone: "danger" });
         } finally {
+            clearTimeout(slow);
+            setProgress(undefined);
             setRunning(undefined);
         }
+    };
+
+    /**
+     * Every write of one bulk action in one batch call per project (w_j51xxmq8): one request id, one refresh of the
+     * queries after it. A write per item made each item wait for the refresh the one before had started. Answers the
+     * calls the store took, and the refusal that stopped the rest.
+     */
+    const runBatch = async (
+        calls: readonly BulkCall[],
+        keep: BulkWork["keep"]
+    ): Promise<{ done: BulkCall[]; error?: unknown }> => {
+        const done: BulkCall[] = [];
+
+        for (const [where, group] of callsByProject(calls)) {
+            try {
+                const reply = await batch.mutateAsync({
+                    params: { calls: group.map(({ method, params }) => ({ method, params })) },
+                    call: { project: where },
+                    undo: false,
+                });
+                keep({ diagnostics: [...reply.diagnostics, ...reply.data.flatMap((one) => one.diagnostics)] });
+                done.push(...group);
+            } catch (error) {
+                done.push(...group.slice(0, error instanceof WorkCallError ? batchDone(error.diagnostics) : 0));
+                return { done, error };
+            }
+        }
+
+        return { done };
+    };
+
+    /** One undo for a whole bulk action (W2-34, M1-7): the inverse writes, and the redo, each as one batch. */
+    const undoBatch = (label: string, inverse: readonly BulkCall[], redo: readonly BulkCall[]): void => {
+        if (inverse.length === 0) {
+            return;
+        }
+
+        const send = async (calls: readonly BulkCall[]): Promise<void> => {
+            for (const [where, group] of callsByProject(calls)) {
+                const sent = group.map(({ method, params }) => ({ method, params }));
+                await writeWorkLoose(client, "batch", { calls: sent }, { project: where });
+            }
+        };
+
+        pushUndo({ label, undo: () => send(inverse), redo: () => send(redo) });
     };
 
     const runState = (verb: StateBulkVerb, words = ""): Promise<void> =>
@@ -201,15 +257,23 @@ export function BulkActions({ project }: { project: string }) {
             } else if (verb === "drop") {
                 keep(await drop.mutateAsync({ params: { refs: fit, why: words } }));
             } else {
-                // The store takes these one item per call; the first refusal stops the rest.
-                for (const ref of fit) {
-                    if (verb === "claim") {
-                        keep(await claim.mutateAsync({ params: { ref } }));
-                    } else if (verb === "finish") {
-                        keep(await finish.mutateAsync({ params: { ref, proof: words } }));
-                    } else {
-                        keep(await reopen.mutateAsync({ params: { ref, why: words } }));
-                    }
+                // The store takes these one item per call, so they go as one batch; the first refusal stops the rest.
+                const calls: BulkCall[] = fit.map((ref) => ({
+                    project: known.get(ref)?.project ?? project,
+                    method: verb,
+                    params:
+                        verb === "claim" ? { ref } : verb === "finish" ? { ref, proof: words } : { ref, why: words },
+                }));
+                const { done, error } = await runBatch(calls, keep);
+                const inverse = done.flatMap((call) => {
+                    const back = stateInverse(verb, String(call.params.ref));
+                    return back === undefined ? [] : [{ project: call.project, ...back }];
+                });
+
+                undoBatch(`${BULK_VERB_LABEL[verb]}: ${items(done.length)}`, inverse, done);
+
+                if (error !== undefined) {
+                    throw error;
                 }
             }
 
@@ -229,36 +293,19 @@ export function BulkActions({ project }: { project: string }) {
                 return;
             }
 
-            const done: typeof steps = [];
+            const calls: BulkCall[] = steps.map((step) => ({
+                project: step.project,
+                method: "edit",
+                params: step.params,
+            }));
+            const { done, error } = await runBatch(calls, keep);
+            // Each item gets its own old value back.
+            const inverse = done.map((call) => ({ ...call, params: steps[calls.indexOf(call)]?.inverse ?? {} }));
 
-            try {
-                for (const step of steps) {
-                    keep(
-                        await edit.mutateAsync({
-                            params: step.params as never,
-                            call: { project: step.project },
-                            undo: false,
-                        })
-                    );
-                    done.push(step);
-                }
-            } finally {
-                if (done.length > 0) {
-                    // One undo for the whole selection (W2-34, M1-7): each item gets its own old value back.
-                    pushUndo({
-                        label: `${words} on ${items(done.length)}`,
-                        undo: async () => {
-                            for (const step of done) {
-                                await writeWorkLoose(client, "edit", step.inverse, { project: step.project });
-                            }
-                        },
-                        redo: async () => {
-                            for (const step of done) {
-                                await writeWorkLoose(client, "edit", step.params, { project: step.project });
-                            }
-                        },
-                    });
-                }
+            undoBatch(`${words} on ${items(done.length)}`, inverse, done);
+
+            if (error !== undefined) {
+                throw error;
             }
 
             const same = refs.length - steps.length;
@@ -271,20 +318,34 @@ export function BulkActions({ project }: { project: string }) {
     const tag = (tags: string[], mode: TagMode): Promise<void> =>
         attempt("tag", async ({ refs, keep, say }) => {
             const now = await tagsOfRefs(refs, project);
-            let changed = 0;
+            const known = nodesFromCache(client, refs);
+            const calls: BulkCall[] = [];
+            const inverse: BulkCall[] = [];
 
-            // The store takes the whole tag list of one item per call; the first refusal stops the rest.
+            // The store takes the whole tag list of one item per edit; they go as one batch.
             for (const ref of refs) {
-                const next = retag(now.get(ref) ?? [], tags, mode);
+                const before = now.get(ref) ?? [];
+                const next = retag(before, tags, mode);
 
                 if (next !== undefined) {
-                    keep(await edit.mutateAsync({ params: { ref, tags: next }, call: { project } }));
-                    changed += 1;
+                    const where = known.get(ref)?.project ?? project;
+                    calls.push({ project: where, method: "edit", params: { ref, tags: next } });
+                    inverse.push({ project: where, method: "edit", params: { ref, tags: before } });
                 }
             }
 
-            if (changed === 0) {
+            if (calls.length === 0) {
                 say(mode === "add" ? "Every selected item has that tag already." : "No selected item has that tag.");
+                return;
+            }
+
+            const { done, error } = await runBatch(calls, keep);
+            const back = done.flatMap((call) => inverse[calls.indexOf(call)] ?? []);
+
+            undoBatch(`Tags on ${items(done.length)}`, back, done);
+
+            if (error !== undefined) {
+                throw error;
             }
         });
 
@@ -335,11 +396,15 @@ export function BulkActions({ project }: { project: string }) {
                 aria-label="Selected items"
                 data-e2e="work-bulk-bar"
                 verbs={
-                    shownNote === undefined ? undefined : (
+                    shownNote !== undefined ? (
                         <span role="alert" className={cn("line-clamp-2 max-w-96 text-xs", toneClass(shownNote.tone))}>
                             {shownNote.text}
                         </span>
-                    )
+                    ) : progress !== undefined ? (
+                        <span role="status" className="text-xs text-muted-foreground" data-e2e="work-bulk-progress">
+                            {progress}
+                        </span>
+                    ) : undefined
                 }
             >
                 {STATE_BULK_VERBS.map((verb) => stateButton(verb))}

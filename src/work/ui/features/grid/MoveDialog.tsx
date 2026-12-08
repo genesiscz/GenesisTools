@@ -13,7 +13,7 @@ import {
     CommandList,
 } from "@genesiscz/utils/ui/components/command";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
 /** The value of the "no parent" choice: cmdk filters by value, and no ref looks like this. */
 const TOP = "top level, no parent";
@@ -26,6 +26,13 @@ export interface MoveDialogProps {
 }
 
 export function MoveDialog({ moving, nodes, onMove, onClose }: MoveDialogProps) {
+    // The element the dialog opened from (the row the M key acted on) gets the focus back when it closes (W2-49).
+    const openedFrom = useRef<HTMLElement | null>(null);
+
+    if (moving !== undefined && openedFrom.current === null && typeof document !== "undefined") {
+        openedFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+
     const choices = useMemo(() => {
         if (moving === undefined) {
             return [];
@@ -48,7 +55,11 @@ export function MoveDialog({ moving, nodes, onMove, onClose }: MoveDialogProps) 
             open={moving !== undefined}
             onOpenChange={(open) => {
                 if (!open) {
+                    const back = openedFrom.current;
+                    openedFrom.current = null;
                     onClose();
+                    // After the dialog's own focus return, which goes to the page when no button opened it.
+                    requestAnimationFrame(() => back?.focus({ preventScroll: true }));
                 }
             }}
             title="Move to another parent"
@@ -57,17 +68,8 @@ export function MoveDialog({ moving, nodes, onMove, onClose }: MoveDialogProps) 
             <CommandInput placeholder={moving === undefined ? "" : `Move "${moving.node.title}" under...`} />
             <CommandList>
                 <CommandEmpty>No item in this view has these words.</CommandEmpty>
+                {/* The parents first, so Enter right after M never takes the item out of its parent (W2-48). */}
                 <CommandGroup>
-                    <CommandItem
-                        value={TOP}
-                        onSelect={() => {
-                            if (moving !== undefined) {
-                                onMove(moving, null);
-                            }
-                        }}
-                    >
-                        Top level (no parent)
-                    </CommandItem>
                     {choices.map((node) => {
                         const Icon = typeFace(node.type).icon;
                         return (
@@ -86,6 +88,18 @@ export function MoveDialog({ moving, nodes, onMove, onClose }: MoveDialogProps) 
                             </CommandItem>
                         );
                     })}
+                </CommandGroup>
+                <CommandGroup>
+                    <CommandItem
+                        value={TOP}
+                        onSelect={() => {
+                            if (moving !== undefined) {
+                                onMove(moving, null);
+                            }
+                        }}
+                    >
+                        Top level (no parent)
+                    </CommandItem>
                 </CommandGroup>
             </CommandList>
         </CommandDialog>

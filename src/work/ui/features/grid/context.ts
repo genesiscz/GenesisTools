@@ -8,6 +8,8 @@ export interface GridContextValue {
     allProjects: boolean;
     /** The title of each row the grid holds, by ref. */
     titles: ReadonlyMap<string, string>;
+    /** The whole days each state may last before its row is marked stale, from the settings (M3-14). */
+    staleDays: Partial<Record<string, number>>;
     /** A write the store or the door refused: the grid shows its diagnostics above the rows. */
     reportError: (error: unknown) => void;
 }
