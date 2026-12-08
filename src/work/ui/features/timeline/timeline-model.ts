@@ -3,7 +3,8 @@
  * range of a parent, the span of days the chart shows, the marks of its time scale, and where a dragged bar lands.
  * Every function is pure, so the layout and the drag are tested without a browser.
  */
-import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
+import type { OutlineNode, Rollup } from "@genesiscz/utils/work/tree";
 
 export const DAY_MS = 86_400_000;
 
@@ -52,8 +53,10 @@ function mondayOnOrBefore(day: number): number {
 
 /** What a row draws in the chart: a bar from its start to its due day, a marker on its due day, or nothing. */
 export type TimelineMark =
-    | { kind: "bar"; start: number; end: number }
-    | { kind: "marker"; day: number }
+    /** `derived`: an epic without dates of its own, drawn over the span of the items below (the deriveEpicDates setting). */
+    | { kind: "bar"; start: number; end: number; derived?: true }
+    /** `both`: a milestone, whose start and due are the same day, so a move writes both. */
+    | { kind: "marker"; day: number; both?: true }
     | { kind: "none" };
 
 export interface DayRange {
@@ -75,9 +78,39 @@ export interface TimelineRow {
     /** Nodes hang below it in this outline. */
     parent: boolean;
     collapsed: boolean;
+    /** Open, with a due day before today. */
+    late: boolean;
+    /** Why its dates do not fit its parent or a blocker, when they do not. */
+    conflict?: string;
 }
 
-/** A bar needs a start and a due day; a due day alone is a marker. A start after the due day still spans both days. */
+export interface RowOptions {
+    /** The day that decides what is late. */
+    today?: number;
+    /** A parent without dates of its own takes the span of the dated items below it. */
+    derive?: boolean;
+    /** Schedule problems by ref, from `scheduleConflicts`. */
+    conflicts?: ReadonlyMap<string, string>;
+}
+
+/** A "blocks" link: `from` has to end before `to` can start. */
+export interface DependencyLink {
+    from: string;
+    to: string;
+}
+
+function isOpen(node: Pick<OutlineNode, "state" | "type">): boolean {
+    return node.type !== "project" && OPEN_STATES.includes(node.state);
+}
+
+function dayCount(count: number): string {
+    return `${count} ${count === 1 ? "day" : "days"}`;
+}
+
+/**
+ * A bar needs a start and a due day; a due day alone is a marker, and a start on the due day is a milestone marker. A
+ * start after the due day still spans both days.
+ */
 export function markOf(node: Pick<OutlineNode, "start" | "due">): TimelineMark {
     const due = dayOf(node.due);
 
@@ -89,6 +122,10 @@ export function markOf(node: Pick<OutlineNode, "start" | "due">): TimelineMark {
 
     if (start === undefined) {
         return { kind: "marker", day: due };
+    }
+
+    if (start === due) {
+        return { kind: "marker", day: due, both: true };
     }
 
     return { kind: "bar", start: Math.min(start, due), end: Math.max(start, due) };
@@ -121,7 +158,11 @@ function doneShare(node: OutlineNode): number {
  * The rows of a pre-order outline. A parent's span covers every dated node below it, folded or not; the nodes below
  * a folded key are left out.
  */
-export function buildRows(nodes: readonly OutlineNode[], collapsed: ReadonlySet<string>): TimelineRow[] {
+export function buildRows(
+    nodes: readonly OutlineNode[],
+    collapsed: ReadonlySet<string>,
+    options: RowOptions = {}
+): TimelineRow[] {
     const base = nodes.length === 0 ? 0 : Math.min(...nodes.map((node) => node.depth));
     const marks = nodes.map((node) => markOf(node));
     const spans: (DayRange | undefined)[] = nodes.map(() => undefined);
@@ -166,14 +207,23 @@ export function buildRows(nodes: readonly OutlineNode[], collapsed: ReadonlySet<
         }
 
         const span = spans[index];
+        const own = marks[index];
+        const derived =
+            options.derive === true && parent && own.kind === "none" && span !== undefined && node.type !== "project";
+        const mark: TimelineMark =
+            derived && span !== undefined ? { kind: "bar", start: span.start, end: span.end, derived: true } : own;
+        const due = dayOf(node.due);
+        const conflict = options.conflicts?.get(node.ref);
         rows.push({
             node,
             indent: node.depth - base,
-            mark: marks[index],
-            ...(span !== undefined ? { span } : {}),
+            mark,
+            ...(span !== undefined && !derived ? { span } : {}),
             done: doneShare(node),
             parent,
             collapsed: folded,
+            late: options.today !== undefined && due !== undefined && due < options.today && isOpen(node),
+            ...(conflict !== undefined ? { conflict } : {}),
         });
     }
 
@@ -198,6 +248,196 @@ export function datedNodes(nodes: readonly OutlineNode[]): OutlineNode[] {
     }
 
     return nodes.filter((node) => keep.has(node.key));
+}
+
+/**
+ * The schedule problems of open items (M3-7): an item due after the due day of the nearest dated item above it, and an
+ * item that starts before a blocker of it is due. The first problem of an item wins.
+ */
+export function scheduleConflicts(
+    nodes: readonly OutlineNode[],
+    links: readonly DependencyLink[] = []
+): Map<string, string> {
+    const conflicts = new Map<string, string>();
+    const above: OutlineNode[] = [];
+
+    for (const node of nodes) {
+        while (above.length > 0 && above[above.length - 1].depth >= node.depth) {
+            above.pop();
+        }
+
+        const due = dayOf(node.due);
+
+        if (due !== undefined && isOpen(node)) {
+            for (let index = above.length - 1; index >= 0; index -= 1) {
+                const holder = above[index];
+                const limit = holder.type === "project" ? undefined : dayOf(holder.due);
+
+                if (limit === undefined) {
+                    continue;
+                }
+
+                if (due > limit) {
+                    conflicts.set(node.ref, `Ends ${dayCount(due - limit)} after its ${holder.type} "${holder.title}"`);
+                }
+
+                break;
+            }
+        }
+
+        above.push(node);
+    }
+
+    const byRef = new Map(nodes.map((node) => [node.ref, node]));
+
+    for (const link of links) {
+        const blocker = byRef.get(link.from);
+        const blocked = byRef.get(link.to);
+
+        if (blocker === undefined || blocked === undefined || conflicts.has(blocked.ref) || !isOpen(blocked)) {
+            continue;
+        }
+
+        const ends = dayOf(blocker.due);
+        const starts = dayOf(blocked.start) ?? dayOf(blocked.due);
+
+        if (ends !== undefined && starts !== undefined && ends > starts) {
+            conflicts.set(
+                blocked.ref,
+                `Starts ${dayLabel(starts)}, before its blocker "${blocker.title}" is due ${dayLabel(ends)}`
+            );
+        }
+    }
+
+    return conflicts;
+}
+
+/** The label of the rows of items nobody claimed, when the rows are grouped by worker. */
+export const NOBODY = "Nobody";
+
+/**
+ * The matching items under one head row per worker (M2-27), the named workers first, then the items nobody claimed. A
+ * head is a node of type "project", so it has no bar and opens nothing.
+ */
+export function groupByWorker(nodes: readonly OutlineNode[]): OutlineNode[] {
+    const groups = new Map<string, OutlineNode[]>();
+
+    for (const node of nodes) {
+        if (node.type === "project" || !node.match) {
+            continue;
+        }
+
+        const who = node.worker ?? NOBODY;
+        groups.set(who, [...(groups.get(who) ?? []), node]);
+    }
+
+    const names = [...groups.keys()].sort((a, b) => {
+        if (a === NOBODY || b === NOBODY) {
+            return a === NOBODY ? 1 : -1;
+        }
+
+        return a.localeCompare(b);
+    });
+
+    return names.flatMap((name) => {
+        const members = groups.get(name) ?? [];
+        const key = `worker:${name}`;
+        const states: Rollup["states"] = {};
+
+        for (const member of members) {
+            states[member.state] = (states[member.state] ?? 0) + 1;
+        }
+
+        const head: OutlineNode = {
+            ref: key,
+            key,
+            state: "open",
+            type: "project",
+            title: name,
+            project: members[0]?.project ?? "",
+            above: null,
+            via: "root",
+            depth: 0,
+            children: members.length,
+            rollup: { total: members.length, open: members.filter((member) => isOpen(member)).length, states },
+            match: false,
+            tags: [],
+            updatedTs: members[0]?.updatedTs ?? "",
+            createdTs: members[0]?.createdTs ?? "",
+            stateSinceTs: members[0]?.stateSinceTs ?? "",
+            blockedBy: 0,
+            blocks: 0,
+            ready: false,
+        };
+
+        return [
+            head,
+            ...members.map((member) => ({
+                ...member,
+                depth: 1,
+                key: `${key}>${member.ref}`,
+                above: key,
+                via: "parent" as const,
+            })),
+        ];
+    });
+}
+
+/** The last day of a mark, undefined for none. */
+export function lastDay(mark: TimelineMark): number | undefined {
+    return rangeOf(mark)?.end;
+}
+
+export function edgeId(link: DependencyLink): string {
+    return `${link.from}>${link.to}`;
+}
+
+/**
+ * The critical path (M3-26) as edge ids: from the blocked item that ends last, back through the blocker of each item
+ * that ends last, as long as both ends are dated.
+ */
+export function criticalPath(ends: ReadonlyMap<string, number>, links: readonly DependencyLink[]): Set<string> {
+    const driving = new Map<string, string>();
+
+    for (const link of links) {
+        const end = ends.get(link.from);
+
+        if (end === undefined || !ends.has(link.to)) {
+            continue;
+        }
+
+        const was = driving.get(link.to);
+
+        if (was === undefined || (ends.get(was) ?? Number.NEGATIVE_INFINITY) < end) {
+            driving.set(link.to, link.from);
+        }
+    }
+
+    let last: string | undefined;
+
+    for (const to of driving.keys()) {
+        if (last === undefined || (ends.get(to) ?? 0) > (ends.get(last) ?? 0)) {
+            last = to;
+        }
+    }
+
+    const path = new Set<string>();
+    const seen = new Set<string>();
+    let at = last;
+
+    while (at !== undefined && !seen.has(at)) {
+        seen.add(at);
+        const from = driving.get(at);
+
+        if (from === undefined) {
+            break;
+        }
+
+        path.add(edgeId({ from, to: at }));
+        at = from;
+    }
+
+    return path;
 }
 
 export interface TimelineRange {
@@ -271,7 +511,8 @@ export function scaleMarks(origin: number, days: number, zoom: TimelineZoom): Sc
                   .filter((entry) => entry.offset === 0 || entry.month % 3 === 0)
                   .map((entry) => ({ day: entry.offset, text: `Q${Math.floor(entry.month / 3) + 1} ${entry.year}` }))
             : monthStarts.map((entry) => ({
-                  day: entry.offset,
+                  // A week tick is a Monday, so a month name sits over its first Monday, where its first strong line is.
+                  day: zoom === "week" && entry.offset !== 0 ? entry.offset + ((8 - entry.weekday) % 7) : entry.offset,
                   text: `${monthLong.format(entry.time)}${entry.month === 0 || entry.offset === 0 ? ` ${entry.year}` : ""}`,
               }));
     // A label that would run into the next one gives way, such as a partial month at the left edge.
@@ -347,10 +588,11 @@ export interface PlanDates {
     due: string;
 }
 
-/** The dates that a bar at this span writes. A marker writes only its due day. */
-export function spanDates(origin: number, span: DaySpan): PlanDates {
+/** The dates that a bar at this span writes. A marker writes only its due day; a milestone (`both`) writes it as both. */
+export function spanDates(origin: number, span: DaySpan, both = false): PlanDates {
     if (span.len === 0) {
-        return { due: isoOf(origin + span.start) };
+        const day = isoOf(origin + span.start);
+        return both ? { start: day, due: day } : { due: day };
     }
 
     return { start: isoOf(origin + span.start), due: isoOf(origin + span.start + span.len - 1) };
@@ -369,10 +611,15 @@ export function markSpan(mark: TimelineMark, origin: number): DaySpan | undefine
     return undefined;
 }
 
-/** "Dec 8 to Dec 12, 5 days", or "Due Dec 22" for a marker. */
-export function spanLabel(origin: number, span: DaySpan): string {
+/** The span a pointer draws from one day to another on an undated row: both days included, in either direction. */
+export function drawnSpan(from: number, to: number): DaySpan {
+    return { start: Math.min(from, to), len: Math.abs(to - from) + 1 };
+}
+
+/** "Dec 8 to Dec 12, 5 days", "Due Dec 22" for a marker, "On Dec 22" for a milestone. */
+export function spanLabel(origin: number, span: DaySpan, both = false): string {
     if (span.len === 0) {
-        return `Due ${dayLabel(origin + span.start)}`;
+        return `${both ? "On" : "Due"} ${dayLabel(origin + span.start)}`;
     }
 
     const first = dayLabel(origin + span.start);
