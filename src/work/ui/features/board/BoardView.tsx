@@ -668,6 +668,8 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 columns={wipColumns}
                 lanes={lanes}
                 onLanesChange={(next) => onSearchChange({ lanes: next })}
+                cardFields={settings.boardCardFields}
+                onCardFieldsChange={(next) => setSettings({ boardCardFields: next }, "project")}
                 share={
                     <ViewShareMenu
                         nodes={board?.columns.flatMap((column) => column.cards.map((card) => card.node)) ?? []}
