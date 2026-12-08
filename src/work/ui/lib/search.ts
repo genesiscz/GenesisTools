@@ -74,6 +74,10 @@ export const workSearchSchema = z.object({
     q: text,
     /** Show done and dropped items too. */
     closed: z.boolean().optional().catch(undefined),
+    /** Only what someone can start now: open, unclaimed, no open blocker, no open item below it (M3-5). */
+    ready: z.boolean().optional().catch(undefined),
+    /** true: only the items an open item blocks; false: only the items nothing blocks (M3-4). */
+    blocked: z.boolean().optional().catch(undefined),
     dueFrom: day,
     dueTo: day,
     /** List: the group heads. Board: the columns. */

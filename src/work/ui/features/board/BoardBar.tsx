@@ -8,7 +8,7 @@ import { Checkbox } from "@ui/arc/checkbox/checkbox";
 import { Input } from "@ui/arc/input/input";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 export interface BoardChoices {
     showContainers: boolean;
@@ -26,6 +26,8 @@ export interface BoardBarProps {
     /** The swimlanes the board shows now, and where a new choice goes (the address); absent: no lanes control. */
     lanes?: BoardLane;
     onLanesChange?: (lanes: BoardLane) => void;
+    /** The copy and export menu of the cards on the board. */
+    share?: ReactNode;
 }
 
 const LANE_LABEL: Record<BoardLane, string> = {
@@ -43,7 +45,7 @@ export function parseLimit(typed: string): number | undefined {
     return typed.trim() !== "" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-export function BoardBar({ choices, onChange, hiddenContainers, columns, lanes, onLanesChange }: BoardBarProps) {
+export function BoardBar({ choices, onChange, hiddenContainers, columns, lanes, onLanesChange, share }: BoardBarProps) {
     const limits = Object.keys(choices.wip).filter((id) => columns.some((column) => column.id === id)).length;
 
     return (
@@ -91,6 +93,7 @@ export function BoardBar({ choices, onChange, hiddenContainers, columns, lanes, 
             {columns.length === 0 ? null : (
                 <WipLimits choices={choices} onChange={onChange} columns={columns} count={limits} />
             )}
+            {share !== undefined && <span className="ml-auto">{share}</span>}
         </div>
     );
 }

@@ -7,6 +7,7 @@
 
 import { ErrorNote } from "@app/work/ui/components/notes";
 import { CreateAction } from "@app/work/ui/features/create";
+import { ViewShareMenu } from "@app/work/ui/features/share/CopyMenus";
 import { WorkCallError, type WorkInput } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { type CreatePrefill, openCreate } from "@app/work/ui/lib/create";
@@ -29,6 +30,7 @@ import {
 import { EmptyState } from "@ui/vitrinka/layout/empty-state";
 import { CircleAlert, LayoutGrid, Plus, X } from "lucide-react";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { BoardBar, type BoardChoices } from "./BoardBar";
 import { BoardCardGhost, BoardCardView } from "./BoardCard";
 import styles from "./board.module.css";
@@ -299,7 +301,22 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         text: string,
         commits?: string[]
     ): Promise<WorkOk<V>> {
-        return run[verb](PARAMS[verb](node.ref, text, commits), leavingNote(verb, node));
+        const write = run[verb](PARAMS[verb](node.ref, text, commits), leavingNote(verb, node));
+
+        // A card dragged to Active is claimed at once; a blocked one says so right after (W2-4).
+        if (verb === "claim" && node.blockedBy > 0) {
+            write.then(
+                () =>
+                    toast.warning(
+                        node.blockedBy === 1
+                            ? `Claimed ${node.ref}, but one open item blocks it.`
+                            : `Claimed ${node.ref}, but ${node.blockedBy} open items block it.`
+                    ),
+                () => undefined
+            );
+        }
+
+        return write;
     }
 
     /** Asks the store whether the verb would change the item, without writing. A no-op is a refusal. */
@@ -651,6 +668,12 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 columns={wipColumns}
                 lanes={lanes}
                 onLanesChange={(next) => onSearchChange({ lanes: next })}
+                share={
+                    <ViewShareMenu
+                        nodes={board?.columns.flatMap((column) => column.cards.map((card) => card.node)) ?? []}
+                        scope={project}
+                    />
+                }
             />
             <div className="min-h-0 flex-1 px-[var(--work-pad-x)] pt-3">
                 <Kanban

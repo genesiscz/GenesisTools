@@ -60,17 +60,6 @@ function Workspace() {
 
     return (
         <div className="work-page">
-            {/* One Tab from the top reaches the items, past the bar (W2-52). */}
-            <a
-                href="#work-items"
-                className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:rounded focus:bg-background focus:px-3 focus:py-2"
-                onClick={(event) => {
-                    event.preventDefault();
-                    document.getElementById("work-items")?.focus();
-                }}
-            >
-                Skip to the items
-            </a>
             <div className="work-bar">
                 <SegmentedControl
                     label="View"

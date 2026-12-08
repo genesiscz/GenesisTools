@@ -48,6 +48,7 @@ import {
     withWidth,
     zoneAt,
 } from "@app/work/ui/features/grid/rows";
+import { ViewShareMenu } from "@app/work/ui/features/share/CopyMenus";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { openCreate } from "@app/work/ui/lib/create";
 import { useMove, useWorkWrite } from "@app/work/ui/lib/hooks";
@@ -1056,6 +1057,15 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             >
                 <GridToolbar
                     mode={mode}
+                    share={
+                        <ViewShareMenu
+                            nodes={
+                                mode === "tree" ? nodes : table.getSortedRowModel().rows.map((row) => row.original.node)
+                            }
+                            columns={states.filter((state) => state.visible).map((state) => state.id)}
+                            scope={allProjects ? "all-projects" : project}
+                        />
+                    }
                     count={mode === "tree" ? nodes.filter((node) => node.match).length : items.length}
                     truncated={outline.data.truncated}
                     group={group}

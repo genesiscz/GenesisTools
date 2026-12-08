@@ -205,6 +205,26 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
             ],
             toggle: (value) => ({ closed: value === "shown" ? true : undefined }),
         },
+        {
+            id: "blocked",
+            label: "Blocked",
+            multi: false,
+            options: [
+                { value: "yes", label: "Blocked by an open item", on: search.blocked === true },
+                { value: "no", label: "Not blocked", on: search.blocked === false },
+            ],
+            toggle: (value) => {
+                const wanted = value === "yes";
+                return { blocked: search.blocked === wanted ? undefined : wanted };
+            },
+        },
+        {
+            id: "ready",
+            label: "Ready to start",
+            multi: false,
+            options: [{ value: "ready", label: "Open, unclaimed, not blocked", on: search.ready === true }],
+            toggle: () => ({ ready: search.ready === true ? undefined : true }),
+        },
     ];
 
     if (forWhom.length > 0 || search.for !== undefined) {
