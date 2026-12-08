@@ -8,9 +8,9 @@
  * since, the store refuses and the panel shows both versions.
  */
 
+import { ChecklistText } from "@app/work/ui/features/comments/ChecklistText";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { htmlToMarkdown, markdownToHtml, RichTextEditor } from "@ui/arc/rich-text-editor/rich-text-editor";
-import { Markdown } from "@ui/components/markdown";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { useRef, useState } from "react";
 import { ConflictNote, type RevConflict, revConflictOf } from "./conflict";
@@ -136,7 +136,7 @@ export function TextBlock({
                 )}
                 {text.length > 0 ? (
                     <div className={folded ? "relative max-h-[28rem] overflow-hidden" : undefined}>
-                        <Markdown md={text} className={MARKDOWN_CLASS} />
+                        <ChecklistText md={text} className={MARKDOWN_CLASS} onSave={(next) => onSave(next, rev)} />
                         {folded && (
                             <div
                                 aria-hidden="true"

@@ -743,6 +743,31 @@ function SettingsGroups() {
                 </Setting>
             </Group>
 
+            <Group title="Notices">
+                <Setting
+                    name="notify"
+                    label="Changes to watched items"
+                    detail="Count a change made elsewhere to an item you watch, or below a watched epic, in the bell, with one quiet note."
+                >
+                    <Switch
+                        aria-label="Notices for watched items"
+                        checked={settings.notify.watched}
+                        onCheckedChange={(watched) => updateSettings({ notify: { ...settings.notify, watched } })}
+                    />
+                </Setting>
+                <Setting
+                    name="notify"
+                    label="Mentions of you"
+                    detail="Count a comment that names @owner or @me in the bell, with one quiet note."
+                >
+                    <Switch
+                        aria-label="Notices for mentions of you"
+                        checked={settings.notify.mentions}
+                        onCheckedChange={(mentions) => updateSettings({ notify: { ...settings.notify, mentions } })}
+                    />
+                </Setting>
+            </Group>
+
             <Group title="Saved views">
                 {/* The saved views live on the server (web.views); the Views menu shows the same list (W3-46). */}
                 <SavedViewsManager />

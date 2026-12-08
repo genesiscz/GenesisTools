@@ -1,4 +1,5 @@
 import { EpicTree } from "@app/work/ui/components/EpicTree";
+import { NoticeBell } from "@app/work/ui/features/comments/NoticeBell";
 import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
@@ -487,6 +488,7 @@ function WorkShell({ children }: { children: ReactNode }) {
             headerEnd={
                 <div className="flex items-center gap-2">
                     <NewItemButton project={missing ? undefined : project} />
+                    <NoticeBell />
                     <ThemeMenu />
                 </div>
             }
