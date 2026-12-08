@@ -4,7 +4,9 @@ import {
     boardGroupOf,
     buildBoard,
     changedNothing,
+    columnCount,
     columnIds,
+    estimateOf,
     isLate,
     NO_VALUE,
     progressOf,
@@ -210,5 +212,31 @@ describe("card facts", () => {
         expect(isLate(node("x", { due: "2026-12-01" }), "2026-12-07")).toBe(true);
         expect(isLate(node("x", { due: "2026-12-01", state: "done" }), "2026-12-07")).toBe(false);
         expect(isLate(node("x", { due: "2026-12-09" }), "2026-12-07")).toBe(false);
+    });
+});
+
+describe("containers and column words", () => {
+    test("hideContainers leaves out epics, features and handoffs, counts them, and keeps them in the paths", () => {
+        const board = buildBoard(sample, { group: "state", lanes: "parent", hideContainers: true });
+        const refs = board.columns.flatMap((column) => column.cards.map((card) => card.node.ref));
+        expect(refs.sort()).toEqual(["w_loose", "w_one", "w_two"]);
+        expect(board.hidden).toBe(3);
+        const one = board.columns.flatMap((column) => column.cards).find((card) => card.node.ref === "w_one");
+        expect(one?.path).toEqual(["Title w_epic", "Title w_feat"]);
+        expect(board.bands?.map((band) => band.id)).toEqual(["w_epic"]);
+        expect(buildBoard(sample, { group: "state", lanes: "none" }).hidden).toBe(0);
+    });
+
+    test("estimateOf sums the cards' own estimates; columnCount names the limit, the hours and the hidden", () => {
+        const cards = [node("a", { estimate: 1.5 }), node("b"), node("c", { estimate: 2 })].map((n) => ({
+            node: n,
+            path: [],
+            band: NO_VALUE,
+        }));
+        expect(estimateOf(cards)).toBe(3.5);
+        expect(columnCount({ cards: 3, hours: 3.5 })).toBe("3 · 3.5 h");
+        expect(columnCount({ cards: 5, hours: 0, limit: 4 })).toBe("5/4");
+        expect(columnCount({ cards: 0, hours: 0, hiddenClosed: 7 })).toBe("0 · 7 hidden");
+        expect(columnCount({ cards: 2, hours: 0, hiddenClosed: 0 })).toBe("2");
     });
 });
