@@ -355,7 +355,7 @@ export function createPowerStore(options: PowerStoreOptions = {}): PowerStore {
 
                 config.power = applyOpsToRaw(config.power, ops);
             });
-            log.debug({ ops, by, configPath }, "power: rules changed");
+            log.info({ ops, by, configPath, fileOnly: true }, "power: rules changed");
             return read();
         },
         async pause(input) {
@@ -363,8 +363,8 @@ export function createPowerStore(options: PowerStoreOptions = {}): PowerStore {
             const state = await writeState((current) => {
                 current.pauses[input.scope] = { at: now(), until, by: input.by, reason: input.reason };
             });
-            log.debug(
-                { scope: input.scope, until, by: input.by, reason: input.reason, statePath },
+            log.info(
+                { scope: input.scope, until, by: input.by, reason: input.reason, statePath, fileOnly: true },
                 "power: rules paused"
             );
             return state;
@@ -376,7 +376,7 @@ export function createPowerStore(options: PowerStoreOptions = {}): PowerStore {
                     delete current.pauses[scope];
                 }
             });
-            log.debug({ scope: input.scope, by: input.by, statePath }, "power: rules resumed");
+            log.info({ scope: input.scope, by: input.by, statePath, fileOnly: true }, "power: rules resumed");
             return state;
         },
     };

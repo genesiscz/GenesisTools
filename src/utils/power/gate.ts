@@ -58,7 +58,7 @@ function warnProblemsOnce(inputs: PowerInputs): void {
     }
 
     warnedProblems = true;
-    log.debug({ problems: inputs.problems }, `power: ${inputs.problems.length} config entries ignored`);
+    log.warn({ problems: inputs.problems, fileOnly: true }, `power: ${inputs.problems.length} config entries ignored`);
     out.printlnErr(
         `warning: power: ${inputs.problems.length} power rule entries were ignored (${inputs.problems
             .map((problem) => `${problem.path}: ${problem.message}`)
@@ -219,8 +219,9 @@ export function reportHold(verdict: HeldVerdict, caller: GateCaller): void {
     const origin = hold.rule.origin.kind === "gate" ? hold.rule.origin.key : hold.rule.origin.kind;
     const matched = conditionText(hold.matched);
     out.printlnErr(sentence);
-    log.debug(
+    log.warn(
         {
+            fileOnly: true,
             gate: verdict.gate,
             domain: hold.domain,
             action: hold.action,
