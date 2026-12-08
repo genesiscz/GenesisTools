@@ -3,23 +3,21 @@
  * moves by drag, or by Alt and an arrow key on its handle; a new child is added below. The tasks of a handoff keep
  * their slot order, so they are listed without moves.
  */
+import { ItemPicker as FindItem } from "@app/work/ui/components/pickers";
 import { useMove, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typeFace } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { ITEM_TYPES, type ItemType } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Input } from "@ui/vitrinka/atoms/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { GripVertical } from "lucide-react";
 import { type DragEvent, useEffect, useState } from "react";
-import { childMove, type Progress, progressOf } from "./model";
+import { childMove, childTypes, type Progress, progressOf } from "./model";
 import { Hint, InlineError, ItemLine } from "./parts";
 
-const TYPE_OPTIONS = ITEM_TYPES.filter((type) => type !== "handoff").map((type) => ({
-    value: type,
-    label: typeFace(type).label,
-}));
 const DRAG_TYPE = "application/x-work-ref";
 
 export function ProgressBar({ progress }: { progress: Progress }) {
@@ -177,15 +175,73 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
                     ))}
                 </div>
             )}
-            <AddChild parent={item.id} project={item.project} />
+            <AddChild parent={item.id} parentType={item.type} project={item.project} />
+            {item.type !== "handoff" && (
+                <AdoptChildren
+                    parent={item.id}
+                    project={item.project}
+                    taken={[item.id, ...stored, ...data.ancestors.map((row) => row.ref)]}
+                />
+            )}
         </div>
     );
 }
 
-function AddChild({ parent, project }: { parent: string; project: string }) {
+/** Existing items become children from the parent's side: each pick puts one under this item. */
+function AdoptChildren({ parent, project, taken }: { parent: string; project: string; taken: string[] }) {
+    const edit = useWorkWrite("edit");
+    const [open, setOpen] = useState(false);
+    const [adopted, setAdopted] = useState<string[]>([]);
+
+    return (
+        <Popover
+            open={open}
+            onOpenChange={(next) => {
+                setOpen(next);
+                setAdopted([]);
+            }}
+        >
+            <PopoverTrigger asChild>
+                <Button size="sm" variant="ghost" className="self-start" aria-expanded={open}>
+                    Add existing items
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent className="flex w-96 flex-col gap-2 p-2" aria-label="Add existing items as children">
+                {open && (
+                    <>
+                        <FindItem
+                            project={project}
+                            multi
+                            label="Find items to put under this one"
+                            exclude={taken.filter((ref) => !adopted.includes(ref))}
+                            blockedNote="Already here or above"
+                            onPick={async (ref) => {
+                                // A second press takes the item out again.
+                                const back = adopted.includes(ref);
+                                await edit.mutateAsync({
+                                    params: { ref, parent: back ? null : parent },
+                                    call: { project },
+                                });
+                                setAdopted((list) => (back ? list.filter((other) => other !== ref) : [...list, ref]));
+                            }}
+                        />
+                        <p className="m-0 px-1 text-xs text-muted-foreground">
+                            {adopted.length === 0
+                                ? "Each item you pick moves under this one at once."
+                                : `${adopted.length} moved under this one. Press one again to take it out.`}
+                        </p>
+                    </>
+                )}
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+function AddChild({ parent, parentType, project }: { parent: string; parentType: string; project: string }) {
     const add = useWorkWrite("add");
+    const options = childTypes(parentType).map((type) => ({ value: type, label: typeFace(type).label }));
     const [title, setTitle] = useState("");
-    const [type, setType] = useState<ItemType>("task");
+    const [type, setType] = useState<string>(options[0]?.value ?? "task");
 
     return (
         <form
@@ -198,7 +254,14 @@ function AddChild({ parent, project }: { parent: string; project: string }) {
                 }
 
                 add.mutate(
-                    { params: { title: title.trim(), type, parent }, call: { project } },
+                    {
+                        params: {
+                            title: title.trim(),
+                            type: ITEM_TYPES.find((entry) => entry === type) ?? "task",
+                            parent,
+                        },
+                        call: { project },
+                    },
                     { onSuccess: () => setTitle("") }
                 );
             }}
@@ -217,8 +280,8 @@ function AddChild({ parent, project }: { parent: string; project: string }) {
                     trigger="quiet"
                     className="w-auto flex-none"
                     value={type}
-                    options={TYPE_OPTIONS}
-                    onChange={(next) => setType(ITEM_TYPES.find((entry) => entry === next) ?? "task")}
+                    options={options}
+                    onChange={setType}
                 />
                 <Button
                     type="submit"

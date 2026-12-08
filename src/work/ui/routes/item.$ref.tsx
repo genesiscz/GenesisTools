@@ -1,16 +1,48 @@
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
-import { createFileRoute } from "@tanstack/react-router";
+import { useItem } from "@app/work/ui/lib/hooks";
+import { createFileRoute, Link, useCanGoBack, useRouter } from "@tanstack/react-router";
+import { ArrowLeft } from "lucide-react";
 
 export const Route = createFileRoute("/item/$ref")({
     component: ItemPage,
 });
 
+/**
+ * An item on its own page. A bar above it names the item's project and leads back: to the list the person came
+ * from when there is one, else to the project.
+ */
 function ItemPage() {
     const { ref } = Route.useParams();
     const navigate = Route.useNavigate();
+    const router = useRouter();
+    const canGoBack = useCanGoBack();
+    const project = useItem(ref).data?.item.project;
 
     return (
         <div className="work-scroll">
+            {project !== undefined && (
+                <nav className="work-bar" aria-label="Where this item belongs">
+                    {canGoBack ? (
+                        <button
+                            type="button"
+                            className="work-link inline-flex items-center gap-1"
+                            onClick={() => router.history.back()}
+                        >
+                            <ArrowLeft className="size-3.5" aria-hidden="true" />
+                            Back to {project}
+                        </button>
+                    ) : (
+                        <Link
+                            to="/p/$project"
+                            params={{ project }}
+                            className="work-link inline-flex items-center gap-1"
+                        >
+                            <ArrowLeft className="size-3.5" aria-hidden="true" />
+                            {project}
+                        </Link>
+                    )}
+                </nav>
+            )}
             <ItemPanel
                 itemRef={ref}
                 host="page"

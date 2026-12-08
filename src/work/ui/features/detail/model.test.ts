@@ -1,7 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import type { Actor, ItemId, Reference } from "@genesiscz/utils/work/model/item";
-import { addTags, allowedVerbs, changeLine, childMove, fieldRows, groupRefs, pointerView, progressOf } from "./model";
+import {
+    actorLabel,
+    addTags,
+    allowedVerbs,
+    changeLine,
+    childMove,
+    childTypes,
+    fieldRows,
+    groupRefs,
+    parseHours,
+    pointerView,
+    progressOf,
+    proofOf,
+    remoteNotice,
+    textDiff,
+    valuesBefore,
+} from "./model";
 
 const owner: Actor = {
     kind: "owner",
@@ -108,5 +124,67 @@ describe("item detail model", () => {
             share: 0.75,
         });
         expect(progressOf(undefined)).toBeNull();
+    });
+
+    test("an agent reads as its harness and session, with no name invented", () => {
+        expect(actorLabel({ ...owner, kind: "agent", harness: "claude-code", sessionId: "3f4e9da4-89b7" })).toBe(
+            "claude-code · 3f4e9da4"
+        );
+    });
+
+    test("a text diff keeps the lines that changed and drops the shared start and end", () => {
+        expect(textDiff("a\nb\nc", "a\nB\nc")).toEqual({ removed: ["b"], added: ["B"] });
+        expect(textDiff("a", "a\nnew")).toEqual({ removed: [], added: ["new"] });
+        expect(textDiff("same", "same")).toEqual({ removed: [], added: [] });
+    });
+
+    test("an edit knows the value it replaced only when the log stated it", () => {
+        const log = [
+            change("created", { title: "First", tags: ["a"], fields: {} }, 1),
+            change("edited", { set: { title: "Second", severity: "high" } }, 2),
+            change("edited", { set: { title: "Third" } }, 3),
+        ];
+        const before = valuesBefore(log);
+        expect(before.get(2)).toEqual({ title: "First" });
+        expect(before.get(3)).toEqual({ title: "Second" });
+    });
+
+    test("the proof is the newest finish that carried words", () => {
+        const log = [
+            change("moved", { from: "open", to: "done", proof: { text: "old", commits: ["aaa"] } }, 1),
+            change("moved", { from: "done", to: "open", why: "again" }, 2),
+            change("moved", { from: "open", to: "done", proof: { text: "tests pass", commits: ["abc", 5] } }, 3),
+        ];
+        expect(proofOf(log)).toMatchObject({ text: "tests pass", commits: ["abc"], state: "done" });
+        expect(proofOf([change("moved", { from: "open", to: "active" })])).toBeNull();
+    });
+
+    test("a change from elsewhere names its fields and a drop names the reason; own requests stay quiet", () => {
+        const mine = { ...change("edited", { set: { body: "x" } }, 4), request: "r-mine" };
+        const theirs = change("edited", { set: { title: "T", tags: [] } }, 5);
+        const drop = change("moved", { from: "open", to: "dropped", why: "duplicate" }, 6);
+        const own = (request: string): boolean => request === "r-mine";
+        expect(remoteNotice([mine], 3, own)).toBeNull();
+        expect(remoteNotice([mine, theirs, drop], 3, own)).toMatchObject({
+            what: ["title", "tags", "state to dropped"],
+            dropped: { why: "duplicate" },
+        });
+        expect(remoteNotice([theirs], 5, own)).toBeNull();
+    });
+
+    test("hours read as a person types them", () => {
+        expect(parseHours("1.5")).toBe(1.5);
+        expect(parseHours("1.5h")).toBe(1.5);
+        expect(parseHours("90m")).toBe(1.5);
+        expect(parseHours("1h 30m")).toBe(1.5);
+        expect(parseHours("")).toBeNull();
+        expect(parseHours("soon")).toBeUndefined();
+    });
+
+    test("a child of an epic is a feature first, and an epic never nests", () => {
+        expect(childTypes("epic").slice(0, 2)).toEqual(["feature", "task"]);
+        expect(childTypes("epic")).not.toContain("epic");
+        expect(childTypes("task")[0]).toBe("task");
+        expect(childTypes("task")).toContain("epic");
     });
 });

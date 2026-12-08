@@ -62,6 +62,9 @@ export interface VerbDialogProps {
     onSubmit: (text: string, commits: string[]) => void;
 }
 
+/** A heading names the item by its title, cut so it stays one line. */
+const TITLE_CHARS = 60;
+
 /** Commit ids as a person types them: with commas or spaces between them. */
 function typedCommits(typed: string): string[] {
     return typed.split(/[\s,]+/).filter((sha) => sha.length > 0);
@@ -102,12 +105,23 @@ export function VerbDialog({ ask, busy, error, onCancel, onSubmit }: VerbDialogP
                     onCancel();
                 }
             }}
-            title={`${copy.heading} ${ask.ref}`}
+            title={`${copy.heading} ${ask.title.length > TITLE_CHARS ? `${ask.title.slice(0, TITLE_CHARS - 1)}…` : ask.title}`}
             description={copy.description}
         >
-            <form onSubmit={submit} className="flex min-h-0 flex-col">
+            <form
+                onSubmit={submit}
+                className="flex min-h-0 flex-col"
+                // The footer's hint holds in every field of the dialog, not only in the first one.
+                onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                        submit(event);
+                    }
+                }}
+            >
                 <ModalBody>
-                    <p className="m-0 line-clamp-2 text-[0.8125rem] text-muted-foreground">{ask.title}</p>
+                    <p className="m-0 text-xs text-muted-foreground">
+                        <span className="work-ref">{ask.ref}</span>
+                    </p>
                     <Textarea
                         label={copy.label}
                         value={text}
@@ -116,17 +130,12 @@ export function VerbDialog({ ask, busy, error, onCancel, onSubmit }: VerbDialogP
                         disabled={busy}
                         error={error ?? undefined}
                         onChange={(event) => setText(event.target.value)}
-                        onKeyDown={(event) => {
-                            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                                submit(event);
-                            }
-                        }}
                     />
                     {ask.verb === "finish" && (
                         <Input
                             label="Commits, when there are some"
                             value={commits}
-                            placeholder="4e7a3bcd28, 9f1c2ab07d"
+                            placeholder="for example abc1234, def5678"
                             disabled={busy}
                             onChange={(event) => setCommits(event.target.value)}
                         />

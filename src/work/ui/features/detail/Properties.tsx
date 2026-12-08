@@ -1,17 +1,18 @@
 /** The properties of an item: its type, severity, owner, tags, parent, dates and the facts the store keeps. */
+import { DateField, PersonPicker, TagChip, TagPicker } from "@app/work/ui/components/pickers";
 import type { WorkInput } from "@app/work/ui/lib/api";
+import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { severityFace, typeFace } from "@app/work/ui/lib/vocab";
-import { ITEM_TYPES, isDerivedTag, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_TYPES, type ItemType, isDerivedTag, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { Input } from "@ui/vitrinka/atoms/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
-import { X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { ItemPicker } from "./ItemPicker";
-import { actorLabel, addTags, fieldRows } from "./model";
+import { actorLabel, actorTitle, fieldRows, formatHours, parseHours, shortSha } from "./model";
 import { InlineError, InlineText, PropRow, When } from "./parts";
 
 type EditPatch = Omit<WorkInput<"edit">, "ref">;
@@ -25,28 +26,88 @@ const SEVERITY_OPTIONS = SEVERITIES.map((severity) => ({
     label: severityFace(severity)?.label ?? severity,
 }));
 
+/** The fields a spotted item carries, editable here. A bug or an incident lists the first three even when empty. */
+const SPOTTED = [
+    { key: "where", label: "Where", empty: "Add where it happens", multiline: false, recommended: true },
+    { key: "why", label: "Why", empty: "Add why it matters", multiline: true, recommended: true },
+    { key: "userSees", label: "A user sees", empty: "Add what a user sees", multiline: true, recommended: true },
+    { key: "cost", label: "Cost", empty: "Not judged", multiline: false, recommended: false },
+    { key: "measured", label: "Measured", empty: "Nothing measured", multiline: false, recommended: false },
+] as const;
+const SPOTTED_KEYS = new Set<string>([...SPOTTED.map((field) => field.key), "production"]);
+const PRODUCTION_OPTIONS = [
+    { value: "yes", label: "Yes, a live user can hit it" },
+    { value: "no", label: "No" },
+];
+
 /** One edit of this item through the web door; a refusal throws the store's words to the control that asked. */
 function useEdit(ref: string, project: string): (patch: EditPatch) => Promise<unknown> {
     const edit = useWorkWrite("edit");
     return (patch) => edit.mutateAsync({ params: { ref, ...patch }, call: { project } });
 }
 
+/** A value that opens a picker in a popover: the value reads like text, the picker sits under it. */
+function PickerField({
+    label,
+    shown,
+    children,
+    width = "w-72",
+}: {
+    label: string;
+    shown: ReactNode;
+    children: (close: () => void) => ReactNode;
+    width?: string;
+}) {
+    const [open, setOpen] = useState(false);
+
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <button
+                    type="button"
+                    className="-mx-1 max-w-full rounded px-1 text-start hover:bg-[var(--work-wash)] focus-visible:outline-2"
+                    aria-label={`${label}, change it`}
+                    aria-expanded={open}
+                >
+                    {shown}
+                </button>
+            </PopoverTrigger>
+            <PopoverContent className={`flex ${width} flex-col gap-2 p-2`} aria-label={label}>
+                {open && children(() => setOpen(false))}
+            </PopoverContent>
+        </Popover>
+    );
+}
+
 export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {
     const item = data.item;
     const save = useEdit(item.id, item.project);
-    const [pickError, setPickError] = useState<unknown>(null);
+    const [pickError, setPickError] = useState<{ field: string; error: unknown } | null>(null);
+    const [pendingType, setPendingType] = useState<ItemType | null>(null);
     const pick = (field: string, patch: EditPatch): void => {
         setPickError(null);
         save(patch).catch((error: unknown) => setPickError({ field, error }));
     };
-    const pickFailure = (field: string): unknown =>
-        typeof pickError === "object" &&
-        pickError !== null &&
-        "field" in pickError &&
-        pickError.field === field &&
-        "error" in pickError
-            ? pickError.error
-            : null;
+    const pickFailure = (field: string): unknown => (pickError?.field === field ? pickError.error : null);
+    const below = data.rollup?.total ?? 0;
+    const fields: Record<string, unknown> = { ...item.fields };
+    const recommended = item.type === "bug" || item.type === "incident";
+
+    const chooseType = (next: string): void => {
+        const type = ITEM_TYPES.find((entry) => entry === next);
+
+        if (type === undefined || type === item.type) {
+            return;
+        }
+
+        // A change of a container's type changes what its children sit under, so it asks first.
+        if (below > 0) {
+            setPendingType(type);
+            return;
+        }
+
+        pick("type", { type });
+    };
 
     return (
         <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3" data-section="properties">
@@ -59,8 +120,37 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                         trigger="quiet"
                         value={item.type}
                         options={TYPE_OPTIONS}
-                        onChange={(next) => pick("type", { type: ITEM_TYPES.find((type) => type === next) })}
+                        onChange={chooseType}
                     />
+                )}
+                {pendingType !== null && (
+                    <div
+                        className="mt-1 flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
+                        role="alertdialog"
+                        aria-label="Change the type"
+                    >
+                        <p className="m-0 text-[0.8125rem]">
+                            Change this {typeFace(item.type).label.toLowerCase()} to a{" "}
+                            {typeFace(pendingType).label.toLowerCase()}? It has {data.children.length}{" "}
+                            {data.children.length === 1 ? "child" : "children"} and {below}{" "}
+                            {below === 1 ? "item" : "items"} below it. They stay under it.
+                        </p>
+                        <div className="flex gap-2">
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => {
+                                    pick("type", { type: pendingType });
+                                    setPendingType(null);
+                                }}
+                            >
+                                Change the type
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setPendingType(null)}>
+                                Cancel
+                            </Button>
+                        </div>
+                    </div>
                 )}
                 <InlineError error={pickFailure("type")} />
             </PropRow>
@@ -78,53 +168,71 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                 <InlineError error={pickFailure("severity")} />
             </PropRow>
             <PropRow label="For" field="for">
-                <InlineText
+                <PickerField
                     label="For"
-                    value={item.for ?? ""}
-                    placeholder="Nobody named"
-                    onSave={(next) => save({ for: next })}
-                />
+                    shown={item.for ?? <span className="text-muted-foreground">Nobody named</span>}
+                >
+                    {(close) => (
+                        <PersonPicker
+                            project={item.project}
+                            value={item.for}
+                            onChange={(next) => {
+                                close();
+
+                                if ((next ?? undefined) !== item.for) {
+                                    pick("for", { for: next ?? "" });
+                                }
+                            }}
+                        />
+                    )}
+                </PickerField>
+                <InlineError error={pickFailure("for")} />
             </PropRow>
             <PropRow label="Tags" field="tags">
-                <TagEditor tags={item.tags} save={save} />
+                <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
+                <InlineError error={pickFailure("tags")} />
             </PropRow>
             <PropRow label="Parent" field="parent">
                 <ParentField data={data} save={save} onOpenItem={onOpenItem} />
             </PropRow>
-            <PropRow label="Start" field="start">
-                <InlineText
-                    label="Start"
-                    type="date"
-                    value={item.fields.start ?? ""}
-                    placeholder="No start day"
-                    onSave={(next) => save({ start: next.length > 0 ? next : null })}
-                />
-            </PropRow>
-            <PropRow label="Due" field="due">
-                <InlineText
-                    label="Due"
-                    type="date"
-                    value={item.fields.due ?? ""}
-                    placeholder="No due day"
-                    onSave={(next) => save({ due: next.length > 0 ? next : null })}
-                />
-            </PropRow>
+            {(["start", "due"] as const).map((key) => (
+                <PropRow key={key} label={key === "start" ? "Start" : "Due"} field={key}>
+                    <PickerField
+                        label={key === "start" ? "Start" : "Due"}
+                        shown={
+                            item.fields[key] !== undefined ? (
+                                <time dateTime={item.fields[key]}>{formatDate(item.fields[key], "day")}</time>
+                            ) : (
+                                <span className="text-muted-foreground">
+                                    {key === "start" ? "No start day" : "No due day"}
+                                </span>
+                            )
+                        }
+                    >
+                        {(close) => (
+                            <DateField
+                                value={item.fields[key]}
+                                onChange={(next) => {
+                                    close();
+                                    pick(key, key === "start" ? { start: next } : { due: next });
+                                }}
+                            />
+                        )}
+                    </PickerField>
+                    <InlineError error={pickFailure(key)} />
+                </PropRow>
+            ))}
             <PropRow label="Estimate" field="estimate">
                 <InlineText
-                    label="Estimate in hours"
-                    type="number"
-                    value={item.fields.estimate === undefined ? "" : String(item.fields.estimate)}
-                    display={`${item.fields.estimate} h`}
+                    label="Estimate, in hours or minutes"
+                    value={item.fields.estimate === undefined ? "" : formatHours(item.fields.estimate)}
                     placeholder="Not estimated"
+                    note={<p className="mt-1 text-xs text-muted-foreground">For example 1.5h, 90m or 1h 30m</p>}
                     onSave={async (next) => {
-                        if (next.length === 0) {
-                            return save({ estimate: null });
-                        }
+                        const hours = parseHours(next);
 
-                        const hours = Number(next);
-
-                        if (!Number.isFinite(hours) || hours < 0) {
-                            throw new Error("Write the hours as a number, 0 or more.");
+                        if (hours === undefined) {
+                            throw new Error("Write hours or minutes, for example 1.5h or 90m.");
                         }
 
                         return save({ estimate: hours });
@@ -135,7 +243,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                 {item.worker === undefined ? (
                     <span className="text-muted-foreground">Nobody claimed it</span>
                 ) : (
-                    <span>
+                    <span title={actorTitle(item.worker)}>
                         {actorLabel(item.worker)}
                         {item.worker.model !== null && (
                             <span className="text-muted-foreground"> · {item.worker.model}</span>
@@ -144,21 +252,19 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                 )}
             </PropRow>
             <PropRow label="Project" field="project">
-                {item.project}
-            </PropRow>
-            <PropRow label="Ref" field="id">
-                <span className="work-ref">{item.id}</span>
-                <span className="text-muted-foreground"> · revision {item.rev}</span>
-                {item.rank !== undefined && <span className="work-ref"> · rank {item.rank}</span>}
+                <ProjectField data={data} />
             </PropRow>
             <PropRow label="Created" field="createdTs">
                 <When ts={item.createdTs} />
-                <span className="text-muted-foreground"> by {actorLabel(item.createdBy)}</span>
+                <span className="text-muted-foreground" title={actorTitle(item.createdBy)}>
+                    {" "}
+                    by {actorLabel(item.createdBy)}
+                </span>
                 {item.createdBy.branch !== null && (
                     <span className="work-ref">
                         {" "}
                         · {item.createdBy.branch}
-                        {item.createdBy.commitSha !== null ? ` @ ${item.createdBy.commitSha.slice(0, 10)}` : ""}
+                        {item.createdBy.commitSha !== null ? ` @ ${shortSha(item.createdBy.commitSha)}` : ""}
                     </span>
                 )}
             </PropRow>
@@ -170,81 +276,143 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     <When ts={item.closedTs} />
                 </PropRow>
             )}
-            {fieldRows(item.fields).map((row) => (
-                <PropRow key={row.key} label={row.label} field={`fields.${row.key}`}>
-                    <span className="whitespace-pre-wrap">{row.value}</span>
+            {SPOTTED.filter((field) => fields[field.key] !== undefined || (recommended && field.recommended)).map(
+                (field) => (
+                    <PropRow key={field.key} label={field.label} field={`fields.${field.key}`}>
+                        <InlineText
+                            label={field.label}
+                            multiline={field.multiline}
+                            value={typeof fields[field.key] === "string" ? String(fields[field.key]) : ""}
+                            placeholder={field.empty}
+                            onSave={(next) => save({ [field.key]: next.length > 0 ? next : null })}
+                        />
+                    </PropRow>
+                )
+            )}
+            {(fields.production !== undefined || recommended) && (
+                <PropRow label="In production" field="fields.production">
+                    <Combobox
+                        label="In production"
+                        trigger="quiet"
+                        placeholder="Not known"
+                        value={fields.production === true ? "yes" : fields.production === false ? "no" : ""}
+                        options={PRODUCTION_OPTIONS}
+                        onChange={(next) => pick("production", { production: next === "yes" })}
+                    />
+                    <InlineError error={pickFailure("production")} />
                 </PropRow>
-            ))}
+            )}
+            {fieldRows(item.fields)
+                .filter((row) => !SPOTTED_KEYS.has(row.key))
+                .map((row) => (
+                    <PropRow key={row.key} label={row.label} field={`fields.${row.key}`}>
+                        <span className="whitespace-pre-wrap">{row.value}</span>
+                    </PropRow>
+                ))}
         </dl>
     );
 }
 
-function TagEditor({ tags, save }: { tags: string[]; save: (patch: EditPatch) => Promise<unknown> }) {
-    const [typed, setTyped] = useState("");
-    const [error, setError] = useState<unknown>(null);
-    const [busy, setBusy] = useState(false);
+/** The tags as chips; a press opens the tag picker. Tags the store sets from the state stay as they are. */
+function TagField({ data, onSave }: { data: ShowResult; onSave: (tags: string[]) => void }) {
+    const item = data.item;
+    const derived = item.tags.filter((tag) => isDerivedTag(tag));
+    const own = item.tags.filter((tag) => !isDerivedTag(tag));
 
-    const write = async (next: string[]): Promise<void> => {
-        setBusy(true);
-        setError(null);
+    return (
+        <PickerField
+            label="Tags"
+            width="w-80"
+            shown={
+                item.tags.length === 0 ? (
+                    <span className="text-muted-foreground">No tags</span>
+                ) : (
+                    <span className="inline-flex flex-wrap items-center gap-1">
+                        {item.tags.map((tag) => (
+                            <TagChip key={tag} name={tag} />
+                        ))}
+                    </span>
+                )
+            }
+        >
+            {() => (
+                <>
+                    <TagPicker
+                        project={item.project}
+                        value={own}
+                        autoFocus
+                        onChange={(next) => onSave([...derived, ...next])}
+                    />
+                    {derived.length > 0 && (
+                        <p className="m-0 px-1 text-xs text-muted-foreground">
+                            {derived.join(", ")}: the store sets {derived.length === 1 ? "this tag" : "these tags"} from
+                            the state.
+                        </p>
+                    )}
+                </>
+            )}
+        </PickerField>
+    );
+}
 
-        try {
-            await save({ tags: next });
-            setTyped("");
-        } catch (failure) {
-            setError(failure);
-        } finally {
-            setBusy(false);
-        }
-    };
+/** The project, and a move of the item with everything below it into another project. */
+function ProjectField({ data }: { data: ShowResult }) {
+    const item = data.item;
+    const projects = useQuery(workQuery("projects", {}));
+    const move = useWorkWrite("move");
+    const [target, setTarget] = useState<string | null>(null);
+    const below = data.rollup?.total ?? 0;
+    const options = (projects.data ?? [])
+        .filter((name) => name !== item.project)
+        .map((name) => ({ value: name, label: name }));
 
     return (
         <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-1">
-                {tags.map((tag) => (
-                    <span
-                        key={tag}
-                        className="inline-flex items-center gap-1 rounded border border-[var(--work-hairline)] px-1.5 text-xs"
-                        data-tag={tag}
-                        title={isDerivedTag(tag) ? "The store sets this tag from the state" : undefined}
-                    >
-                        {tag}
-                        {!isDerivedTag(tag) && (
-                            <button
-                                type="button"
-                                className="text-muted-foreground hover:text-foreground"
-                                aria-label={`Remove the tag ${tag}`}
-                                disabled={busy}
-                                onClick={() => void write(tags.filter((entry) => entry !== tag))}
-                            >
-                                <X className="size-3" />
-                            </button>
-                        )}
-                    </span>
-                ))}
-                <form
-                    className="min-w-32 flex-1"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        const next = addTags(tags, typed);
-
-                        if (next.length !== tags.length) {
-                            void write(next);
-                        }
-                    }}
-                >
-                    <Input
-                        size="sm"
-                        variant="quiet"
-                        value={typed}
-                        disabled={busy}
-                        aria-label="Add tags"
-                        placeholder={tags.length === 0 ? "No tags. Type one and press Enter" : "Add a tag"}
-                        onChange={(event) => setTyped(event.target.value)}
+            <div className="flex flex-wrap items-center gap-2">
+                <span>{item.project}</span>
+                {options.length > 0 && (
+                    <Combobox
+                        label="Move to another project"
+                        trigger="quiet"
+                        placeholder="Move to…"
+                        value={target ?? ""}
+                        options={options}
+                        onChange={(next) => setTarget(next)}
                     />
-                </form>
+                )}
             </div>
-            <InlineError error={error} />
+            {target !== null && (
+                <div
+                    className="flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
+                    role="alertdialog"
+                    aria-label="Move to another project"
+                >
+                    <p className="m-0 text-[0.8125rem]">
+                        Move it to {target}
+                        {below > 0 ? ` with the ${below} ${below === 1 ? "item" : "items"} below it` : ""}? Its ref
+                        stays the same.
+                    </p>
+                    <div className="flex gap-2">
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={move.isPending}
+                            onClick={() => {
+                                move.mutate(
+                                    { params: { ref: item.id, project: target }, call: { project: item.project } },
+                                    { onSuccess: () => setTarget(null) }
+                                );
+                            }}
+                        >
+                            Move
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setTarget(null)}>
+                            Cancel
+                        </Button>
+                    </div>
+                </div>
+            )}
+            <InlineError error={move.error} />
         </div>
     );
 }
@@ -285,11 +453,13 @@ function ParentField({
                         onClick={() => onOpenItem(parent)}
                     >
                         <span className="work-ref me-1">{parent}</span>
+                        <span className="sr-only">, </span>
                         {parentRow?.title}
                     </button>
                 )}
                 <ItemPicker
                     label="Choose the parent"
+                    project={item.project}
                     trigger={
                         <Button size="sm" variant="ghost">
                             {parent === undefined ? "Set" : "Change"}
