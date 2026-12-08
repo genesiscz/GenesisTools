@@ -963,7 +963,7 @@ export function pendingPeers(opts: { files: Map<number, string>; seat: number; k
     return pending;
 }
 
-function cmdWait(flags: Map<string, string>): void {
+async function cmdWait(flags: Map<string, string>): Promise<void> {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
     const seat = Number(need(flags, "seat"));
@@ -992,7 +992,7 @@ function cmdWait(flags: Map<string, string>): void {
     let pending = pendingPeers(opts);
 
     while (pending.length > 0 && Date.now() < deadline) {
-        Bun.sleepSync(Math.min(WAIT_STEP_MS, Math.max(0, deadline - Date.now())));
+        await Bun.sleep(Math.min(WAIT_STEP_MS, Math.max(0, deadline - Date.now())));
         pending = pendingPeers(opts);
     }
 
@@ -1773,7 +1773,7 @@ function cmdUsage(flags: Map<string, string>): void {
 
 if (import.meta.main) {
     const { command, flags } = parseArgs(process.argv.slice(2));
-    const commands: Record<string, (f: Map<string, string>) => void> = {
+    const commands: Record<string, (f: Map<string, string>) => void | Promise<void>> = {
         init: cmdInit,
         track: cmdTrack,
         advise: cmdAdvise,
@@ -1789,5 +1789,5 @@ if (import.meta.main) {
         fail(USAGE);
     }
 
-    run(flags);
+    await run(flags);
 }
