@@ -14,6 +14,7 @@ import {
     keysByGroup,
     matchesQuery,
     nodeMatchesView,
+    parseQueryOperators,
     parseViewSearch,
     parseViewsDoc,
     removeView,
@@ -28,6 +29,7 @@ import {
     viewsFor,
     vocabOptions,
     type WebView,
+    withOperators,
 } from "@app/work/ui/features/filters/filters";
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
@@ -283,6 +285,28 @@ describe("menus and the palette", () => {
         expect(WORK_KEYS.find((spec) => spec.id === "view-timeline")?.keys).not.toBe("g m");
         expect(keySteps("g t")).toEqual(["g", "t"]);
         expect(keySteps("mod+k")).toEqual(["mod+k"]);
+    });
+});
+
+describe("typed operators", () => {
+    test("known operators become filters added to the ones set, other words stay the query", () => {
+        const { patch, rest } = parseQueryOperators(
+            "type:bug severity:critical,high -tag:q1 login no:worker Tag:UI page"
+        );
+
+        expect(patch).toEqual({
+            type: ["bug"],
+            severity: ["critical", "high"],
+            notTag: ["q1"],
+            worker: ["none"],
+            tag: ["UI"],
+        });
+        expect(rest).toBe("login page");
+        expect(parseQueryOperators("state:nonsense http://x").rest).toBe("state:nonsense http://x");
+        expect(withOperators({ severity: ["low"], q: "x" }, { severity: ["high"] })).toEqual({
+            severity: ["low", "high"],
+        });
+        expect(withOperators({ severity: ["low"] }, {})).toEqual({});
     });
 });
 
