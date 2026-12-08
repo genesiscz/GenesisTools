@@ -127,7 +127,7 @@ export function TaskCard({ glyph, taskKey, title, priority, tags, cells, facts, 
             stay quiet. */}
         {priority ? <PriorityMark priority={priority} quiet show="both" size={16} className="[font:var(--t-caption)]" /> : null}
       </div>
-      <div className="kit-card-title line-clamp-2 min-w-0 [font:var(--t-ui)] font-medium text-vk-foreground">{title}</div>
+      <div className="kit-card-title line-clamp-2 min-w-0 [overflow-wrap:anywhere] [font:var(--t-ui)] font-medium text-vk-foreground">{title}</div>
       {typed ? (
         <div className="kit-card-foot flex min-h-5 min-w-0 items-center gap-2">
           <div className="kit-card-tags">{tags}</div>
