@@ -599,6 +599,83 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         label: `imports=fix: ${access === "" ? "internal" : access} ${name}`,
     });
 
+    /**
+     * What copied code names from its source must be reachable from the target. A private name is not, unless the
+     * target declares its own: refused, with the copy that brings it. Across modules, or with a module unknown, the
+     * other names are a warning (a member reached through self cannot be told apart). Inside one module a copied
+     * declaration that is not private is declared twice.
+     */
+    const checkCopies = (
+        copies: PlannedMove[],
+        context: {
+            sourceAbs: string;
+            sourceModule: SwiftModule | null;
+            targetModule: SwiftModule | null;
+            remainingDecls: Map<string, SwiftDeclaration>;
+            target: SwiftFilePlan;
+        }
+    ): void => {
+        const { sourceAbs, sourceModule, targetModule, remainingDecls, target } = context;
+        const copiedRaw = copies.map((move) => move.blockText).join("\n");
+        const copied = maskSwift(copiedRaw);
+        const copiedTop = swiftDeclarations(copied, copiedRaw);
+        const copiedDeclares = new Set(
+            [
+                ...copied.matchAll(
+                    /\b(?:func|var|let|case|class|struct|enum|actor|protocol|typealias)\s+([A-Za-z_]\w*)/g
+                ),
+            ].map((match) => match[1])
+        );
+        // The target's own declarations, without the ones a replace swaps out.
+        let ownText = target.text;
+        for (const move of moves.filter((m) => m.toAbs === target.abs && m.replacedText !== undefined)) {
+            ownText = ownText.replace(move.replacedText ?? "", "");
+        }
+
+        const targetDecls = swiftDeclarations(maskSwift(ownText), ownText);
+        const reached = [...remainingDecls].filter(
+            ([name]) => !copiedDeclares.has(name) && !targetDecls.has(name) && usesName(copied, name)
+        );
+        const copyMarker = (name: string): string => `<<< copy to=${copies[0].to} symbol=${name} imports=fix\n>>>`;
+        const hidden = reached.filter(([, decl]) => isPrivate(decl.access));
+        if (hidden.length > 0) {
+            throw new MoveError(
+                withFix(
+                    `copy: the copied code uses ${hidden.map(([name]) => name).join(", ")}, which is ${hidden[0][1].access} to ${display(sourceAbs)}`,
+                    {
+                        why: "copy it along:",
+                        spec: `@@ ${display(sourceAbs)}\n${hidden.map(([name]) => copyMarker(name)).join("\n")}`,
+                    }
+                ),
+                copies[0].index
+            );
+        }
+
+        const oneModule = sourceModule !== null && targetModule !== null && sameModule(sourceModule, targetModule);
+        if (!oneModule && reached.length > 0) {
+            const names = reached.map(([name]) => name).join(", ");
+            warnWithFix(params, {
+                abs: target.abs,
+                needles: [],
+                message: `imports=fix: the copied code names ${names}, declared in ${display(sourceAbs)}, which ${display(target.abs)} may not see; if ${reached.length === 1 ? "it is" : "they are"} not a member reached through self, the build fails`,
+                fix: {
+                    why: `if the build names ${reached.length === 1 ? "it" : "them"}, copy ${reached.length === 1 ? "it" : "them"} along:`,
+                    spec: `@@ ${display(sourceAbs)}\n${reached.map(([name]) => copyMarker(name)).join("\n")}`,
+                },
+            });
+        }
+
+        const twice = [...copiedTop].filter(([name, decl]) => !isPrivate(decl.access) && !targetDecls.has(name));
+        if (oneModule && twice.length > 0) {
+            warnWithFix(params, {
+                abs: target.abs,
+                needles: [],
+                message: `imports=fix: ${twice.map(([name]) => name).join(", ")} is now declared in both ${display(sourceAbs)} and ${display(target.abs)}, one module, and the build fails with an invalid redeclaration`,
+                fix: { why: "make one of them private, or move the block instead of copying it." },
+            });
+        }
+    };
+
     const blockEdits = new Map<PlannedMove, Map<number, string>>();
     // One remaining declaration can be widened for moves to several targets; its op goes in once.
     const widened = new Set<string>();
@@ -628,8 +705,11 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
         const sourceModule = swiftModuleOf(sourceAbs);
 
         for (const targetAbs of [...new Set(fixing.filter((m) => m.fromAbs === sourceAbs).map((m) => m.toAbs))]) {
-            const toTarget = fixing.filter((m) => m.fromAbs === sourceAbs && m.toAbs === targetAbs);
-            const first = toTarget[0];
+            const intoTarget = fixing.filter((m) => m.fromAbs === sourceAbs && m.toAbs === targetAbs);
+            // A copy leaves its source whole: it brings imports, and nothing it names is widened or followed.
+            const copies = intoTarget.filter((m) => m.copy);
+            const toTarget = intoTarget.filter((m) => !m.copy);
+            const first = toTarget[0] ?? intoTarget[0];
             const widen = toTarget.some((move) => move.widen);
             const blocksRaw = toTarget.map((move) => move.blockText).join("\n");
             const blocks = maskSwift(blocksRaw);
@@ -687,6 +767,14 @@ export const planSwiftImportFixes = (params: PlanImportFixesParams): FileEdit[] 
                                 : `@@ ${display(targetAbs)}\n<<< after\n${lastImport.line}\n===\n${block}\n>>>`,
                     },
                 });
+            }
+
+            if (copies.length > 0) {
+                checkCopies(copies, { sourceAbs, sourceModule, targetModule, remainingDecls, target });
+            }
+
+            if (toTarget.length === 0) {
+                continue;
             }
 
             if (!crossing) {

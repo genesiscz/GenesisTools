@@ -2670,7 +2670,8 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
         expect(read(dir, "src.ts")).toBe(SOURCE);
 
         writeFileSync(join(dir, "A.swift"), "func hello() {}\n");
-        writeFileSync(join(dir, "B.swift"), "func hello() {\n    print(1)\n}\n");
+        // A refusal's proposed marker keeps the at= body: a copy into another language is refused with one.
+        writeFileSync(join(dir, "B.ts"), "export function hello() {\n    return 1;\n}\n");
         const swift = String(
             await run({
                 cwd: dir,
@@ -2678,7 +2679,7 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
                 moves: [
                     {
                         from: "A.swift",
-                        to: "B.swift",
+                        to: "B.ts",
                         symbol: "hello",
                         mode: "copy",
                         imports: "fix",
@@ -2687,7 +2688,8 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
                 ],
             }).catch((err: unknown) => err)
         );
-        expect(swift).toContain("<<< copy to=B.swift symbol=hello at=replace\n    hello\n    >>>");
+        expect(swift).toContain("copy: A.swift and B.ts are different languages");
+        expect(swift).toContain("<<< copy to=B.swift symbol=hello at=replace imports=fix\n    hello\n    >>>");
 
         // src.ts is copied from AND cut from: its expect: must run against the file after the cut.
         writeFileSync(join(dir, "dst.ts"), "export const t = 1;\n");
@@ -2743,21 +2745,6 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
 
         expect(String(failure)).toContain("a copy never edits its source");
         expect(read(dir, "dst.ts")).toBe(TARGET);
-    });
-
-    test("imports=fix on a Swift copy is refused with the marker that works", async () => {
-        const dir = mkdtempSync(join(tmpdir(), "fr-copy-swift-"));
-        writeFileSync(join(dir, "A.swift"), "func hello() {}\n");
-        writeFileSync(join(dir, "B.swift"), "func other() {}\n");
-        const failure = await run({
-            cwd: dir,
-            verbose: false,
-            moves: [{ from: "A.swift", to: "B.swift", symbol: "hello", mode: "copy", imports: "fix" }],
-        }).catch((err: unknown) => err);
-
-        expect(String(failure)).toContain("TypeScript/JavaScript only");
-        expect(String(failure)).toContain("<<< copy to=B.swift symbol=hello");
-        expect(readFileSync(join(dir, "B.swift"), "utf8")).toBe("func other() {}\n");
     });
 });
 
@@ -2995,6 +2982,249 @@ describe("a replace with imports=fix drops the target imports only the old decla
         const dir = setupDir();
         await replace(dir);
         expect(readFileSync(join(dir, "a.ts"), "utf8")).toContain('import { join, resolve } from "node:path";');
+    });
+});
+
+describe("imports=fix on a Swift or PHP copy", () => {
+    const put = (dir: string, files: Record<string, string>): void => {
+        for (const [file, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), content);
+        }
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+    const CLOCK = "import Foundation\n\nfunc stamp() -> String {\n    Date().description\n}\n";
+
+    test("a Swift copy adds the target's import Foundation and leaves the source byte-identical", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-swift-copy-"));
+        put(dir, { "seat/Clock.swift": CLOCK, "App/Main.swift": "func run() {}\n" });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "seat/Clock.swift", to: "App/Main.swift", symbol: "stamp", mode: "copy", imports: "fix" }],
+        });
+        expect(read(dir, "seat/Clock.swift")).toBe(CLOCK);
+        expect(read(dir, "App/Main.swift")).toBe(
+            "import Foundation\n\nfunc run() {}\n\nfunc stamp() -> String {\n    Date().description\n}\n"
+        );
+    });
+
+    test("a Swift copy that uses a private helper of its source is refused with the copy that brings it", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-swift-copy-private-"));
+        put(dir, {
+            "seat/Clock.swift":
+                'private func pad(_ s: String) -> String { s }\n\nfunc stamp() -> String {\n    pad("x")\n}\n',
+            "App/Main.swift": "func run() {}\n",
+        });
+        const failure = String(
+            await run({
+                cwd: dir,
+                verbose: false,
+                moves: [
+                    { from: "seat/Clock.swift", to: "App/Main.swift", symbol: "stamp", mode: "copy", imports: "fix" },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain("the copied code uses pad, which is private to seat/Clock.swift");
+        expect(failure).toContain("<<< copy to=App/Main.swift symbol=pad imports=fix");
+        expect(read(dir, "App/Main.swift")).toBe("func run() {}\n");
+    });
+
+    test("a Swift replace with imports=fix does not read the replaced declaration as the target's own", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-swift-copy-replace-"));
+        put(dir, {
+            "seat/Clock.swift":
+                'private func pad(_ s: String) -> String { s }\n\nfunc stamp() -> String {\n    pad("x")\n}\n',
+            "App/Main.swift": 'func stamp() -> String {\n    pad("old")\n}\n\nfunc run() {}\n',
+        });
+        const failure = String(
+            await run({
+                cwd: dir,
+                verbose: false,
+                moves: [
+                    {
+                        from: "seat/Clock.swift",
+                        to: "App/Main.swift",
+                        symbol: "stamp",
+                        mode: "copy",
+                        imports: "fix",
+                        at: { replace: { symbol: "stamp" } },
+                    },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        // The target's old stamp() is gone after the swap, so pad stays unreachable: refused, not passed by the old code.
+        expect(failure).toContain("the copied code uses pad");
+
+        put(dir, {
+            "App/Main.swift":
+                'func stamp() -> String {\n    "old"\n}\n\nprivate func pad(_ s: String) -> String { s }\n',
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "seat/Clock.swift",
+                    to: "App/Main.swift",
+                    symbol: "stamp",
+                    mode: "copy",
+                    imports: "fix",
+                    at: { replace: { symbol: "stamp" } },
+                },
+            ],
+        });
+        expect(report.warnings ?? []).toEqual([]);
+        expect(read(dir, "App/Main.swift")).toBe(
+            'func stamp() -> String {\n    pad("x")\n}\n\nprivate func pad(_ s: String) -> String { s }\n'
+        );
+    });
+
+    test("a Swift copy inside one module warns that the declaration is now there twice", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-swift-copy-twice-"));
+        put(dir, {
+            "Package.swift":
+                '// swift-tools-version: 5.9\nimport PackageDescription\n\nlet package = Package(\n    name: "Demo",\n    targets: [\n        .executableTarget(name: "App", path: "App"),\n    ]\n)\n',
+            "App/Clock.swift": CLOCK,
+            "App/Main.swift": "func run() {}\n",
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "App/Clock.swift", to: "App/Main.swift", symbol: "stamp", mode: "copy", imports: "fix" }],
+        });
+        expect((report.warnings ?? []).join("\n")).toContain(
+            "stamp is now declared in both App/Clock.swift and App/Main.swift, one module"
+        );
+    });
+
+    const PHP_PROJECT = {
+        "composer.json": '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }\n',
+        "app/Values/Money.php": [
+            "<?php",
+            "",
+            "namespace App\\Values;",
+            "",
+            "use App\\Support\\Currency;",
+            "",
+            "class Money",
+            "{",
+            "    public function currency(): Currency",
+            "    {",
+            "        return new Currency();",
+            "    }",
+            "}",
+            "",
+        ].join("\n"),
+        "app/Billing/Invoice.php": [
+            "<?php",
+            "",
+            "namespace App\\Billing;",
+            "",
+            "use App\\Values\\Money;",
+            "",
+            "class Invoice",
+            "{",
+            "    public function total(): Money",
+            "    {",
+            "        return new Money();",
+            "    }",
+            "}",
+            "",
+        ].join("\n"),
+    };
+
+    test("a PHP copy adds the use lines, drops the target's use of the copied class, and leaves the source", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-php-copy-"));
+        put(dir, PHP_PROJECT);
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "app/Values/Money.php",
+                    to: "app/Billing/Invoice.php",
+                    symbol: "Money",
+                    mode: "copy",
+                    imports: "fix",
+                },
+            ],
+        });
+        expect(read(dir, "app/Values/Money.php")).toBe(PHP_PROJECT["app/Values/Money.php"]);
+        const invoice = read(dir, "app/Billing/Invoice.php");
+        expect(invoice).toContain("use App\\Support\\Currency;");
+        expect(invoice).not.toContain("use App\\Values\\Money;");
+        expect(invoice).toContain("class Money\n{");
+    });
+
+    test("a PHP copy whose class the target imports from elsewhere is refused", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-php-copy-clash-"));
+        put(dir, {
+            ...PHP_PROJECT,
+            "app/Billing/Invoice.php": PHP_PROJECT["app/Billing/Invoice.php"].replace(
+                "use App\\Values\\Money;",
+                "use Vendor\\Money;"
+            ),
+        });
+        const failure = String(
+            await run({
+                cwd: dir,
+                verbose: false,
+                moves: [
+                    {
+                        from: "app/Values/Money.php",
+                        to: "app/Billing/Invoice.php",
+                        symbol: "Money",
+                        mode: "copy",
+                        imports: "fix",
+                    },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain("already imports Vendor\\Money as Money, and the copy declares Money there");
+    });
+
+    test("a PHP replace with imports=fix drops the use lines only the old class used", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-php-copy-replace-"));
+        put(dir, {
+            "seat/Total.php":
+                "<?php\n\nnamespace App\\Billing;\n\nuse App\\Support\\Rate;\n\nclass Total\n{\n    public function rate(): Rate\n    {\n        return new Rate();\n    }\n}\n",
+            "app/Billing/Total.php": [
+                "<?php",
+                "",
+                "namespace App\\Billing;",
+                "",
+                "use App\\Support\\Currency;",
+                "use App\\Support\\Rate;",
+                "",
+                "class Total",
+                "{",
+                "    public function currency(Currency $c): Rate",
+                "    {",
+                "        return new Rate();",
+                "    }",
+                "}",
+                "",
+            ].join("\n"),
+        });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "seat/Total.php",
+                    to: "app/Billing/Total.php",
+                    symbol: "Total",
+                    mode: "copy",
+                    imports: "fix",
+                    at: { replace: { symbol: "Total" } },
+                },
+            ],
+        });
+        const total = read(dir, "app/Billing/Total.php");
+        expect(total).not.toContain("use App\\Support\\Currency;");
+        expect(total).toContain("use App\\Support\\Rate;");
+        expect(total).toContain("public function rate(): Rate");
     });
 });
 

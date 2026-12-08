@@ -32,19 +32,10 @@ export const planImportFixes = (params: PlanImportFixesParams): FileEdit[] => {
 
     for (const move of fixing) {
         const language = importLanguage(move.fromAbs);
-        if (move.copy && language !== null && language !== "ts") {
-            throw new MoveError(
-                withFix(`copy: imports=fix on a copy knows TypeScript/JavaScript only, not ${move.from}`, {
-                    why: "drop imports=fix from this marker and add the target's imports in ordinary ops:",
-                    spec: move.marker.replace(" imports=fix", ""),
-                }),
-                move.index
-            );
-        }
-
+        const op = move.copy ? "copy" : "move";
         if (language === null) {
             throw new MoveError(
-                withFix(`move: imports=fix knows TypeScript/JavaScript, Swift and PHP, not ${move.from}`, {
+                withFix(`${op}: imports=fix knows TypeScript/JavaScript, Swift and PHP, not ${move.from}`, {
                     why: "drop imports=fix from this marker and fix the imports in ordinary ops:",
                     spec: move.marker.replace(" imports=fix", ""),
                 }),
@@ -54,8 +45,8 @@ export const planImportFixes = (params: PlanImportFixesParams): FileEdit[] => {
 
         if (importLanguage(move.toAbs) !== language) {
             throw new MoveError(
-                withFix(`move: ${move.from} and ${move.to} are different languages, so no import carries over`, {
-                    why: "move into a file of the same language:",
+                withFix(`${op}: ${move.from} and ${move.to} are different languages, so no import carries over`, {
+                    why: `${op} into a file of the same language:`,
                     spec: move.marker.replace(
                         `to=${move.to}`,
                         `to=${move.to.replace(/\.[^./]+$/, "")}${move.from.match(/\.[^./]+$/)?.[0] ?? ""}`

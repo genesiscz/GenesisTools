@@ -461,6 +461,68 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
 
         return code;
     };
+    /** The target's own text, without the declarations a replace swaps out. */
+    const ownText = (target: PhpFilePlan): string =>
+        moves
+            .filter((m) => m.toAbs === target.abs && m.replacedText !== undefined)
+            .reduce((text, move) => text.replace(move.replacedText ?? "", ""), target.text);
+
+    /**
+     * A copied class is declared in the target now. The target's own `use` of that class from the source is
+     * dropped (the copy replaces it); a `use` of the same name from elsewhere would clash, so the batch is refused.
+     * In one namespace the copy declares the same class twice, which a warning names.
+     */
+    const checkCopies = (
+        copies: PlannedMove[],
+        context: { sourceAbs: string; sourceNs: string; targetNs: string; target: PhpFilePlan }
+    ): void => {
+        const { sourceAbs, sourceNs, targetNs, target } = context;
+        const copied = copies.flatMap((move) => phpDeclarations(maskPhp(move.blockText)));
+        for (const [index, statement] of target.uses.entries()) {
+            const current = target.rewritten.get(index) ?? statement.entries;
+            const kept = current.filter((entry) => {
+                const declaration = copied.find(
+                    (d) =>
+                        d.name.toLowerCase() === entry.alias.toLowerCase() &&
+                        (entry.kind === "function") === (d.kind === "function")
+                );
+                if (declaration === undefined || entry.kind === "const") {
+                    return true;
+                }
+
+                const sourceFqn = sourceNs === "" ? declaration.name : `${sourceNs}\\${declaration.name}`;
+                if (!same(entry.fqn, sourceFqn)) {
+                    throw new MoveError(
+                        withFix(
+                            `copy: ${display(target.abs)} already imports ${entry.fqn} as ${entry.alias}, and the copy declares ${declaration.name} there`,
+                            {
+                                why: `drop or rename that use of ${entry.alias} in ${display(target.abs)} first, then copy again.`,
+                            }
+                        ),
+                        copies[0].index
+                    );
+                }
+
+                return false;
+            });
+            if (kept.length !== current.length) {
+                target.rewritten.set(index, kept);
+            }
+        }
+
+        const own = new Set(phpDeclarations(maskPhp(ownText(target))).map((d) => d.name.toLowerCase()));
+        const twice = copied.filter((d) => !own.has(d.name.toLowerCase()));
+        if (same(sourceNs, targetNs) && twice.length > 0) {
+            const fqns = twice.map((d) => (targetNs === "" ? d.name : `${targetNs}\\${d.name}`)).join(", ");
+            warnWithFix(params, {
+                abs: target.abs,
+                needles: [],
+                message: `imports=fix: ${fqns} is now declared in both ${display(sourceAbs)} and ${display(target.abs)}, and PHP refuses a class declared twice once both files load`,
+                fix: { why: "give the copy another namespace or name, or move the block instead of copying it." },
+            });
+        }
+    };
+
     const touchedPhp = [...new Set([...phpFiles, ...moves.flatMap((move) => [move.fromAbs, move.toAbs])])].filter(
         (file) => file.endsWith(".php")
     );
@@ -495,8 +557,9 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
         const callsIn = (masked: string, name: string): boolean =>
             new RegExp(`(?<![\\w$>:\\\\])${name}\\s*\\(`, "i").test(masked);
 
-        // The source: entries only the moved code used go.
-        for (const [index, statement] of source.uses.entries()) {
+        // The source: entries only the moved code used go. A copy leaves its source whole.
+        const cutsHere = fixing.some((move) => move.fromAbs === sourceAbs && !move.copy);
+        for (const [index, statement] of cutsHere ? source.uses.entries() : []) {
             const kept = statement.entries.filter((entry) =>
                 entry.kind === "class"
                     ? !(aliasUsed(originalRefs, entry.alias) && !aliasUsed(remainingRefs, entry.alias))
@@ -511,6 +574,7 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
 
         for (const targetAbs of [...new Set(fixing.filter((m) => m.fromAbs === sourceAbs).map((m) => m.toAbs))]) {
             const toTarget = fixing.filter((m) => m.fromAbs === sourceAbs && m.toAbs === targetAbs);
+            const copies = toTarget.filter((m) => m.copy);
             const target = planFor(targetAbs);
             const targetNs = target.text === "" ? (psr4Namespace(targetAbs) ?? sourceNs) : (target.namespace ?? "");
             const blocksMasked = maskPhp(toTarget.map((move) => move.blockText).join("\n"));
@@ -565,6 +629,10 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 }
             }
 
+            if (copies.length > 0) {
+                checkCopies(copies, { sourceAbs, sourceNs, targetNs, target });
+            }
+
             const sourceAliases = new Set(source.uses.flatMap((s) => s.entries.map((e) => e.alias.toLowerCase())));
             if (!same(sourceNs, targetNs)) {
                 // A bare name in the source meant its own namespace; in the target it needs a `use`.
@@ -608,8 +676,9 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                 continue;
             }
 
-            // The moved classes change namespace: the source and every importer follow.
-            for (const declaration of moved) {
+            // The moved classes change namespace: the source and every importer follow. A copied class stays
+            // where it was, so nothing follows it.
+            for (const declaration of moved.filter((d) => !d.move.copy)) {
                 const oldFqn = sourceNs === "" ? declaration.name : `${sourceNs}\\${declaration.name}`;
                 const newFqn = targetNs === "" ? declaration.name : `${targetNs}\\${declaration.name}`;
                 if (oldFqn.includes("\\")) {
@@ -761,6 +830,41 @@ export const planPhpImportFixes = (params: PlanImportFixesParams): FileEdit[] =>
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // A replace swaps out a declaration: the target's `use` entries only it used go, the way a cut cleans its source.
+    for (const targetAbs of new Set(fixing.filter((m) => m.replacedText !== undefined).map((m) => m.toAbs))) {
+        const target = planFor(targetAbs);
+        let after = target.text;
+        for (const move of moves.filter((m) => m.toAbs === targetAbs)) {
+            after =
+                move.replacedText === undefined
+                    ? `${after}\n${move.blockText}`
+                    : after.replace(move.replacedText, () => move.blockText);
+        }
+
+        const refsOf = (text: string): { refs: Set<string>; masked: string } => {
+            const masked = parseUses(text).reduce(
+                (out, statement) => out.replace(statement.text, " ".repeat(statement.text.length)),
+                maskPhp(text)
+            );
+            return { refs: classReferences(masked, text), masked };
+        };
+        const before = refsOf(target.text);
+        const later = refsOf(after);
+        const usedIn = (side: { refs: Set<string>; masked: string }, entry: UseEntry): boolean =>
+            entry.kind === "class"
+                ? [...side.refs].some((ref) => ref.split("\\")[0].toLowerCase() === entry.alias.toLowerCase())
+                : entry.kind === "function"
+                  ? new RegExp(`(?<![\\w$>:\\\\])${entry.alias}\\s*\\(`, "i").test(side.masked)
+                  : true;
+        for (const [index, statement] of target.uses.entries()) {
+            const current = target.rewritten.get(index) ?? statement.entries;
+            const kept = current.filter((entry) => !(usedIn(before, entry) && !usedIn(later, entry)));
+            if (kept.length !== current.length) {
+                target.rewritten.set(index, kept);
             }
         }
     }
