@@ -82,6 +82,15 @@ export async function runMethod(
         return;
     }
 
+    if (method === "uiSet" && typeof params.value === "string") {
+        // The CLI gives the value as text; JSON is read as JSON, anything else stays a string.
+        try {
+            params.value = SafeJSON.parse(params.value, { strict: true });
+        } catch {
+            // A plain word is a string value.
+        }
+    }
+
     if (method === "configSet") {
         for (const key of ["notify", "restore"] as const) {
             const raw = params[key];
@@ -170,6 +179,8 @@ export function registerWorkCommands(program: Command): void {
     commands.get("tagSet")?.alias("tag-set");
     commands.get("tagRename")?.alias("tag-rename");
     commands.get("tagDelete")?.alias("tag-delete");
+    commands.get("uiGet")?.alias("ui-get");
+    commands.get("uiSet")?.alias("ui-set");
     commands
         .get("configSet")
         ?.alias("config-set")
