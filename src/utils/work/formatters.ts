@@ -489,6 +489,35 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         sync: defineFormatter<WorkResults["sync"]>({
             text: (d) => syncLines(d),
         }),
+        tags: defineFormatter<WorkResults["tags"]>({
+            text: (d) =>
+                d.tags.length === 0
+                    ? ["(no tags)"]
+                    : d.tags.map(
+                          (t) =>
+                              `${t.name}  ${t.usages} items (${t.open} open)${t.saved ? "  saved" : ""}${t.scope ? `  [${t.scope}]` : ""}${t.variants.length > 0 ? `  also ${t.variants.join(", ")}` : ""}`
+                      ),
+            table: (d) => ({
+                columns: [
+                    { key: "name", title: "Tag" },
+                    { key: "saved", title: "Saved" },
+                    { key: "usages", title: "Items" },
+                    { key: "open", title: "Open" },
+                    { key: "scope", title: "Scope" },
+                    { key: "variants", title: "Other spellings" },
+                ],
+                rows: d.tags.map((t) => ({ ...t, variants: t.variants.join(", ") })),
+            }),
+        }),
+        tagSet: defineFormatter<WorkResults["tagSet"]>({
+            text: (d) => [
+                `${d.tag.name}  ${d.tag.saved ? "saved" : "ad hoc"}${d.tag.color ? `  ${d.tag.color}` : ""}  ${d.tag.usages} items`,
+            ],
+        }),
+        tagRename: defineFormatter<WorkResults["tagRename"]>({
+            text: (d) => [`${d.merged ? "merged" : "renamed"} on ${d.items} items`],
+        }),
+        tagDelete: defineFormatter<WorkResults["tagDelete"]>({ text: (d) => [`removed from ${d.items} items`] }),
         batch: defineFormatter<Reply<unknown>[]>({
             text: (replies) => replies.map((r, i) => `${i + 1}. ${r.verb}: ${r.ok ? "ok" : "failed"}`),
         }),

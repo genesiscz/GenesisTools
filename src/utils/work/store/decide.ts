@@ -11,6 +11,7 @@ import type { DeliveryReceipt, LegacyAction } from "../ports";
 import { RULE_FIELDS, type RuleField, type WriteVerb } from "../rules/config";
 import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
 import { rolesOf } from "../rules/roles";
+import { retagged } from "../tags";
 import type { Membership, Resolved, StoreView } from "./view";
 
 export type WorkCommand =
@@ -67,7 +68,9 @@ export type WorkCommand =
     | { verb: "add-member"; refs: string[]; to: string }
     | { verb: "reopen"; ref: string; why: string }
     | { verb: "delivered"; ref: string; key: string; receipt: DeliveryReceipt }
-    | { verb: "handoff"; title: string; from: string[]; target?: string; body?: string };
+    | { verb: "handoff"; title: string; from: string[]; target?: string; body?: string }
+    /** A rename (`to`) or a delete (`null`) of one tag on these items, in any spelling: one edit per item. */
+    | { verb: "retag"; refs: string[]; from: string; to: string | null };
 
 export type WorkVerb = WorkCommand["verb"];
 
@@ -1650,6 +1653,40 @@ function overrideVerdict(input: {
     return input.given ? { kind: "use" } : { kind: "offer" };
 }
 
+/** One edit per item whose tags change; the batch shares one request, so the journal and the sync see plain edits. */
+function decideRetag(cmd: Extract<WorkCommand, { verb: "retag" }>, view: StoreView, env: WriteEnv): Decision {
+    const changes: NewChange[] = [];
+    const items: ItemId[] = [];
+
+    for (const ref of cmd.refs) {
+        const resolved = view.resolve(ref);
+
+        if (resolved === null) {
+            return notFound(ref);
+        }
+
+        const item = resolved.item;
+        const tags = tagsForState(retagged(item.tags, cmd.from, cmd.to), item.state);
+
+        if (tags.length === item.tags.length && tags.every((tag, i) => tag === item.tags[i])) {
+            continue;
+        }
+
+        changes.push({ ...base(env, item.id), kind: "edited", payload: { set: { tags } } });
+        items.push(item.id);
+    }
+
+    return {
+        ok: true,
+        changes,
+        legacy: [],
+        items,
+        diagnostics: [],
+        next: [],
+        ...(changes.length === 0 ? { noop: true } : {}),
+    };
+}
+
 /** The role check of each write (P3), with the role rules an override passed and the finishes that wait. */
 function guard(command: WorkCommand, view: StoreView, env: WriteEnv): GuardResult {
     const uses: OverrideUse[] = [];
@@ -1850,6 +1887,8 @@ function guardRoles(input: {
             return check(command.ref, command.verb);
         case "reopen":
             return check(command.ref, "reopen");
+        case "retag":
+            return first(command.refs.map((ref) => check(ref, "edit")));
     }
 }
 
@@ -1924,6 +1963,8 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideHandoff(command, view, env);
         case "add-member":
             return decideAddMember(command, view, env);
+        case "retag":
+            return decideRetag(command, view, env);
     }
 }
 
