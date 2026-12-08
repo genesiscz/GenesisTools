@@ -195,6 +195,63 @@ export function pairingIssues(rows: ListResult | undefined): PairingIssue[] {
     return issues.sort((a, b) => Number(a.state === "drift") - Number(b.state === "drift"));
 }
 
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Who spotted a triage row, as the item detail names a session: its title when it left one, else its harness and
+ * the first 8 characters of its id ("claude-code · 3f4e9da4"), never the bare id (W2-46).
+ */
+export function spotterLabel(row: Pick<TriageRow, "spottedBy" | "spottedHarness">): string | undefined {
+    const who = row.spottedBy;
+
+    if (who === undefined || !SESSION_ID.test(who)) {
+        return who;
+    }
+
+    return row.spottedHarness !== undefined ? `${row.spottedHarness} · ${who.slice(0, 8)}` : who.slice(0, 8);
+}
+
+/** "Spotted: " is how an agent's spot title often starts; an accepted item does not need it. */
+export function acceptTitle(title: string): string {
+    const stripped = title.replace(/^spotted:\s*/i, "").trim();
+    return stripped.length > 0 ? stripped : title;
+}
+
+/** A title as two rows compare it for a duplicate: without "Spotted:", case, punctuation and extra spaces. */
+export function titleKey(title: string): string {
+    return acceptTitle(title)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+}
+
+/** For each row whose title another row of the list shares: the refs of those other rows, in the list's order. */
+export function duplicateRefs(rows: readonly Pick<TriageRow, "ref" | "title">[]): Map<string, string[]> {
+    const byKey = new Map<string, string[]>();
+
+    for (const row of rows) {
+        const key = titleKey(row.title);
+        byKey.set(key, [...(byKey.get(key) ?? []), row.ref]);
+    }
+
+    const out = new Map<string, string[]>();
+
+    for (const refs of byKey.values()) {
+        if (refs.length < 2) {
+            continue;
+        }
+
+        for (const ref of refs) {
+            out.set(
+                ref,
+                refs.filter((other) => other !== ref)
+            );
+        }
+    }
+
+    return out;
+}
+
 /** The columns the overview asks `list` for. */
 export const ITEM_LINE_FIELDS = ["ref", "project", "state", "type", "title", "worker", "updated"];
 
