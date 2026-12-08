@@ -6,6 +6,7 @@ import { byFor, freshEnv, type TestEnv } from "@app/handoff/test-utils";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
+import { changeSummary } from "@genesiscz/utils/work/changes";
 import { originFor } from "@genesiscz/utils/work/connectors/types";
 import { callWork, type WorkSession } from "@genesiscz/utils/work/handlers";
 import { parityOf } from "@genesiscz/utils/work/legacy/shadow";
@@ -573,6 +574,7 @@ describe("comments and watches (UX round P5)", () => {
         const comments = shown.log.filter((change) => change.kind.startsWith("comment"));
         expect(comments).toHaveLength(1);
         expect(comments[0].payload).toMatchObject({ id: comment, text: "better words", edited: expect.any(String) });
+        expect(changeSummary(comments[0])).toMatch(/^ {2}better words {2}\(edited \d{4}-\d\d-\d\dT\d\d:\d\d\)$/);
         const kept = db
             .query<{ payload: string }, []>("SELECT payload FROM changes WHERE kind = 'comment-edited'")
             .get();
@@ -597,6 +599,7 @@ describe("comments and watches (UX round P5)", () => {
         const shown = await call<ShowResult>("show", { ref });
         const entry = shown.log.find((change) => change.kind === "commented");
         expect(entry?.payload).toEqual({ id: comment, deleted: true });
+        expect(entry === undefined ? "" : changeSummary(entry)).toBe(`  comment ${comment} deleted`);
         expect(await callWork("commentEdit", { ref, comment, text: "again" }, session())).toMatchObject({
             ok: false,
             diagnostics: [{ code: "COMMENT_DELETED" }],
@@ -1125,5 +1128,66 @@ describe("the tracker connector", () => {
         expect(calls).toEqual(["create"]);
         expect([...unanswered]).toEqual([]);
         expect(linksOf({ id: 40 })).toBeUndefined();
+    });
+});
+
+describe("unaccept and logged hours (UX round F1)", () => {
+    function session(): WorkSession {
+        return {
+            ctx: ctx(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+        const reply = await callWork(method, params, session());
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    test("unaccept takes an accept back, and refuses once a claim followed it", async () => {
+        const id = await spot("accepted by mistake");
+        await call("accept", { refs: [id] });
+        expect(showItem(db, id)?.item.state).toBe("open");
+
+        await call("unaccept", { refs: [id] });
+        expect(showItem(db, id)?.item.state).toBe("spotted");
+
+        await call("accept", { refs: [id] });
+        await call("claim", { ref: id });
+        await call("release", { ref: id });
+        const refused = await callWork("unaccept", { refs: [id] }, session());
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics.map((d) => d.code)).toEqual(["UNACCEPT_REFUSED"]);
+        expect(showItem(db, id)?.item.state).toBe("open");
+    });
+
+    test("log takes hours, and the outline sums them as spent with the hours left", async () => {
+        const epic = (await call<{ items: Item[] }>("add", { type: "epic", title: "hours epic", estimate: 1 }))
+            .items[0];
+        const task = (
+            await call<{ items: Item[] }>("add", { type: "task", title: "hours task", parent: epic.id, estimate: 5 })
+        ).items[0];
+        await call("log", { ref: task.id, result: "partly", note: "first pass", hours: 2 });
+        await call("log", { ref: task.id, result: "partly", hours: 1.5 });
+        await call("log", { ref: task.id, result: "failed" });
+
+        const shown = await call<OutlineResult>("outline", { root: epic.id });
+        const top = shown.nodes.find((node) => node.ref === epic.id);
+        const leaf = shown.nodes.find((node) => node.ref === task.id);
+        expect(leaf?.hours).toEqual({ estimate: 5, spent: 3.5, left: 1.5 });
+        expect(top?.hours).toEqual({ estimate: 6, spent: 3.5, left: 2.5 });
+
+        const bare = (await call<{ items: Item[] }>("add", { type: "task", title: "no hours", estimate: 2 })).items[0];
+        const alone = await call<OutlineResult>("outline", { root: bare.id });
+        expect(alone.nodes[0]?.hours).toEqual({ estimate: 2 });
     });
 });

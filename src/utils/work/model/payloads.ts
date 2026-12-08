@@ -79,6 +79,8 @@ export interface LoggedPayload {
     result: LogResult;
     note?: string;
     measured?: string;
+    /** The hours this attempt took; the outline sums them into `hours.spent`. */
+    hours?: number;
 }
 
 export interface DeliveredPayload {

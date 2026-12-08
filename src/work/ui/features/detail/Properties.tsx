@@ -48,6 +48,21 @@ function useEdit(ref: string, project: string): (patch: EditPatch) => Promise<un
 }
 
 /** A value that opens a picker in a popover: the value reads like text, the picker sits under it. */
+/** The hours its own log lines name (M3-6); 0 when none does. */
+function spentHours(data: ShowResult): number {
+    let total = 0;
+
+    for (const change of data.log) {
+        const hours = change.kind === "logged" ? (change.payload as { hours?: unknown }).hours : undefined;
+
+        if (typeof hours === "number") {
+            total += hours;
+        }
+    }
+
+    return total;
+}
+
 function PickerField({
     label,
     shown,
@@ -81,6 +96,7 @@ function PickerField({
 }
 
 export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {
+    const spent = spentHours(data);
     const item = data.item;
     const save = useEdit(item.id, item.project);
     const [pickError, setPickError] = useState<{ field: string; error: unknown } | null>(null);
@@ -240,6 +256,23 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     }}
                 />
             </PropRow>
+            {spent > 0 && (
+                <PropRow label="Hours spent" field="spent">
+                    <span
+                        className="tabular-nums"
+                        title="The hours its log lines name; log an attempt with hours to add to it."
+                        data-hours-spent
+                    >
+                        {formatHours(spent)}
+                        {item.fields.estimate !== undefined && (
+                            <span className="text-muted-foreground">
+                                {" "}
+                                · {formatHours(Math.max(item.fields.estimate - spent, 0))} left
+                            </span>
+                        )}
+                    </span>
+                </PropRow>
+            )}
             <PropRow label="Worker" field="worker">
                 {item.worker === undefined ? (
                     <span className="text-muted-foreground">Nobody claimed it</span>
