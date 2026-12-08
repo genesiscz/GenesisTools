@@ -29,7 +29,7 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from "@ui/vitrinka/atoms/dropdown-menu";
-import { FolderKanban, Layers3, LayoutDashboard, Palette, Settings } from "lucide-react";
+import { Bot, FolderKanban, History, Layers3, LayoutDashboard, Palette, Settings, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useMemo } from "react";
 import { Toaster, toast } from "sonner";
 
@@ -140,6 +140,18 @@ function placeOf(pathname: string, project: string | undefined): string {
 
     if (pathname === "/all") {
         return "All projects";
+    }
+
+    if (pathname === "/me") {
+        return "My work";
+    }
+
+    if (pathname === "/activity") {
+        return "Activity";
+    }
+
+    if (pathname === "/workers") {
+        return "Workers";
     }
 
     return "Overview";
@@ -347,7 +359,16 @@ function WorkShell({ children }: { children: ReactNode }) {
     }, [place, project, search.view, settings.defaultView, itemRef, item.data, missing]);
 
     const navGroups: SidebarNavGroup[] = [
-        { label: "", theme: "neutral", items: [{ title: "Overview", url: "/", icon: LayoutDashboard }] },
+        {
+            label: "",
+            theme: "neutral",
+            items: [
+                { title: "Overview", url: "/", icon: LayoutDashboard },
+                { title: "My work", url: "/me", icon: UserRound },
+                { title: "Activity", url: "/activity", icon: History },
+                { title: "Workers", url: "/workers", icon: Bot },
+            ],
+        },
         // The epics of the open project sit above the list of projects, so they stay in view beside 20 projects.
         ...(project === undefined || missing
             ? []

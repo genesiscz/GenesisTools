@@ -135,6 +135,8 @@ export const triageRowSchema = z.object({
     severity: z.enum(SEVERITIES).optional(),
     spottedIn: z.object({ ref: z.string(), title: z.string(), state }).optional(),
     spottedBy: z.string().optional(),
+    spottedHarness: z.string().optional(),
+    createdTs: z.string(),
     worker: z.string().optional(),
     next: z.array(nextActionSchema),
 });
