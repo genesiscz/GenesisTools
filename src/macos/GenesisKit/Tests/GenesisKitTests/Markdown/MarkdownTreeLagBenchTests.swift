@@ -21,6 +21,14 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
         }
         let root = URL(fileURLWithPath: rootPath)
         let tabs = Int(env["MARKDOWN_TREE_BENCH_TABS"] ?? "") ?? 24
+        // MARKDOWN_TREE_BENCH_KEPT=0: no page is kept or drawn ahead, so every switch renders (the figures before
+        // `MarkdownWebKept`, in the same build).
+        let keptBefore = MarkdownWebKept.enabled
+        if env["MARKDOWN_TREE_BENCH_KEPT"] == "0" { MarkdownWebKept.enabled = false }
+        defer {
+            MarkdownWebKept.shared.dropAll()
+            MarkdownWebKept.enabled = keptBefore
+        }
         let notes = try Self.notes(in: root, limit: tabs, last: env["MARKDOWN_TREE_BENCH_NOTE"])
         let model = MarkdownDocumentsModel(defaults: UserDefaults(suiteName: "md-tree-bench-\(UUID().uuidString)")!)
         model.filesRoot = root.path
@@ -140,6 +148,51 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
         let selecting = selectMeter.stop()
         let selectBodies = RenderProbe.summary(since: start)
         watches.removeAll()
+
+        // What a reader waits for: from the switch until the new tab's content is on screen (`tabShown`). The page
+        // renders in its own process, so the main thread's busy time does not hold this wait.
+        func untilShown(_ act: () -> Void) -> Double {
+            let before = RenderProbe.snapshot()["md.tab.shown"] ?? 0
+            let asked = CFAbsoluteTimeGetCurrent()
+            act()
+            while (RenderProbe.snapshot()["md.tab.shown"] ?? 0) == before, CFAbsoluteTimeGetCurrent() - asked < 5 {
+                Self.settle(window, seconds: 0.004)
+            }
+            return (CFAbsoluteTimeGetCurrent() - asked) * 1000
+        }
+        func names(_ id: String?) -> String {
+            let doc = model.docs.first { $0.id == id }
+            return doc.map { "\($0.title) (\($0.byteSize / 1024) KB)" } ?? "none"
+        }
+        var shownLines: [String] = []
+        let shownMeter = MainBusy.Meter()
+        shownMeter.start()
+        if let plan = Self.alternatingSelection(ids: ids, selections: selections) {
+            for id in plan {
+                let wait = untilShown { model.select(id) }
+                shownLines.append("    \(Int(wait)) ms to \(names(id))")
+                Self.settle(window, seconds: gap)
+            }
+        }
+        let shown = shownMeter.stop()
+
+        // ⌘W: the selected tab closes and its neighbour shows. MARKDOWN_TREE_BENCH_CLOSES (6), from the last tab.
+        var closeLines: [String] = []
+        let closes = min(Int(env["MARKDOWN_TREE_BENCH_CLOSES"] ?? "") ?? 6, max(0, model.docs.count - 1))
+        // MARKDOWN_TREE_BENCH_CLOSE_GAP: the reader's dwell on a tab before ⌘W. Past `MarkdownPrewarm.delay` the next
+        // tab is drawn ahead; below it the close meets a tab that was not.
+        let closeGap = Double(env["MARKDOWN_TREE_BENCH_CLOSE_GAP"] ?? "") ?? gap
+        start = RenderProbe.snapshot()
+        let closeMeter = MainBusy.Meter()
+        closeMeter.start()
+        for _ in 0..<closes {
+            guard let doc = model.selected else { break }
+            let wait = untilShown { model.close(doc) }
+            closeLines.append("    \(Int(wait)) ms from \(doc.title) to \(names(model.selectedId))")
+            Self.settle(window, seconds: closeGap)
+        }
+        let closing = closeMeter.stop()
+        let closeBodies = RenderProbe.summary(since: start)
         let publishReport = publishes.sorted { $0.value > $1.value }.map { "    \($0.value)x \($0.key)" }.joined(separator: "\n")
 
         // The reader drags the window's edge: ten frame changes of 40 pt.
@@ -165,6 +218,11 @@ final class MarkdownTreeLagBenchTests: XCTestCase {
           \(selections) tab selections: busy \(Int(selecting.busyMs)) ms, longest \(Int(selecting.longestMs)) ms, \(selecting.passes) passes
             bodies: \(selectBodies)
         \(publishReport)
+          \(shownLines.count) tab selections, waited until shown: busy \(Int(shown.busyMs)) ms, longest \(Int(shown.longestMs)) ms
+        \(shownLines.joined(separator: "\n"))
+          \(closeLines.count) tab closes, waited until shown: busy \(Int(closing.busyMs)) ms, longest \(Int(closing.longestMs)) ms
+            bodies: \(closeBodies)
+        \(closeLines.joined(separator: "\n"))
           10 window resizes: busy \(Int(resizing.busyMs)) ms, longest \(Int(resizing.longestMs)) ms, \(resizing.passes) passes
             bodies: \(resizeBodies)
         """

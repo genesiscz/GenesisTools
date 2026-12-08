@@ -42,9 +42,16 @@ enum TextMerge {
     /// Old on the left, new on the right, in one interleaved stream: removals
     /// come before the insertions that replace them.
     static func diff(old: String, new: String) -> [DiffLine] {
+        compare(old: old, new: new).lines
+    }
+
+    /// `diff`, and how many lines of the new text stand in pieces that were too large to compare line by line
+    /// (`EditScript.coarseInserted`; 0 for every change the search could finish).
+    static func compare(old: String, new: String) -> (lines: [DiffLine], coarseLines: Int) {
         let a = Lines(old).lines
         let b = Lines(new).lines
-        let (removed, inserted) = edits(from: a, to: b)
+        let script = editScript(from: a, to: b)
+        let removed = script.removed, inserted = script.inserted
         var out: [DiffLine] = []
         var i = 0, j = 0
         while i < a.count || j < b.count {
@@ -56,7 +63,7 @@ enum TextMerge {
                 out.append(.equal(a[i])); i += 1; j += 1
             }
         }
-        return out
+        return (out, script.coarseInserted)
     }
 
     // MARK: - Three-way merge
@@ -133,50 +140,167 @@ enum TextMerge {
         return Result(regions: regions.mergedClean())
     }
 
-    /// The shortest edit script from `a` to `b` by Myers' greedy forward search (1986): the old indexes it removes
-    /// and the new indexes it inserts. Where several scripts are equally short, the textbook rule picks one; it keeps
-    /// the blank line after a changed paragraph matched, so "one paragraph changed, the next one removed" stays two
-    /// hunks and the rendered diff can pair the changed paragraph word by word. Not the standard library's
-    /// `difference(from:)`: its pick among equally short scripts is unspecified, and it changed with the Xcode 27.2
-    /// toolchain to merge both paragraphs into one changed hunk.
-    static func edits<T: Equatable>(from a: [T], to b: [T]) -> (removed: Set<Int>, inserted: Set<Int>) {
-        let n = a.count, m = b.count
-        if n == 0 || m == 0 { return (Set(0..<n), Set(0..<m)) }
+    /// What `editScript` found. `coarseRemoved` and `coarseInserted` count the lines of the pieces it did not
+    /// compare line by line: such a piece is in the script as "every old line removed, every new line inserted".
+    struct EditScript: Equatable {
+        var removed = Set<Int>()
+        var inserted = Set<Int>()
+        var coarseRemoved = 0
+        var coarseInserted = 0
+
+        var isCoarse: Bool { coarseRemoved + coarseInserted > 0 }
+    }
+
+    /// The first search, over the whole texts, gives up at this many edits. Its trace holds the square of that
+    /// number of integers (4 MB here), and below it the result is the textbook shortest script.
+    static let directEditLimit = 1024
+    /// The last search of a piece that has no line to split at gives up at this many edits (67 MB of trace at
+    /// most, about 0.1 s). A piece past it is marked whole, and the caller can say so (`EditScript.isCoarse`).
+    static let pieceEditLimit = 4096
+
+    /// The old indexes an edit script from `a` to `b` removes and the new indexes it inserts (`editScript`).
+    static func edits<T: Hashable>(from a: [T], to b: [T]) -> (removed: Set<Int>, inserted: Set<Int>) {
+        let script = editScript(from: a, to: b)
+        return (script.removed, script.inserted)
+    }
+
+    /// An edit script from `a` to `b`. Up to `directEditLimit` edits it is the shortest one (`shortest`). A larger
+    /// change is split at the lines that occur exactly once in both texts (patience diff's anchors), and each piece
+    /// between two anchors is searched by itself, so a note with 1,900 new lines in three places keeps exact hunks
+    /// (2026-12-07: the gutter marked a 12,000-line note as one change at 1,024 changed lines). Only a piece with
+    /// no such line and `pieceEditLimit` edits or more is replaced whole.
+    static func editScript<T: Hashable>(from a: [T], to b: [T]) -> EditScript {
+        var script = EditScript()
+        if shortest(a, 0..<a.count, b, 0..<b.count, limit: directEditLimit, into: &script) { return script }
+        split(a, 0..<a.count, b, 0..<b.count, searched: true, into: &script)
+        return script
+    }
+
+    /// One piece of a change too large for the first search: its equal ends are cut off, then it is searched
+    /// (unless `searched` says the same lines already failed), split at its own anchors, searched with the larger
+    /// limit, and at last replaced whole.
+    private static func split<T: Hashable>(
+        _ a: [T], _ aRange: Range<Int>, _ b: [T], _ bRange: Range<Int>, searched: Bool, into script: inout EditScript
+    ) {
+        var aLow = aRange.lowerBound, aHigh = aRange.upperBound
+        var bLow = bRange.lowerBound, bHigh = bRange.upperBound
+        while aLow < aHigh, bLow < bHigh, a[aLow] == b[bLow] {
+            aLow += 1
+            bLow += 1
+        }
+        while aLow < aHigh, bLow < bHigh, a[aHigh - 1] == b[bHigh - 1] {
+            aHigh -= 1
+            bHigh -= 1
+        }
+        if aLow == aHigh || bLow == bHigh {
+            script.removed.formUnion(aLow..<aHigh)
+            script.inserted.formUnion(bLow..<bHigh)
+            return
+        }
+        // Cutting equal ends off leaves the number of edits as it was, so a piece that failed is not searched again.
+        if !searched, shortest(a, aLow..<aHigh, b, bLow..<bHigh, limit: directEditLimit, into: &script) { return }
+        let splits = anchors(a, aLow..<aHigh, b, bLow..<bHigh)
+        if !splits.isEmpty {
+            var aNext = aLow, bNext = bLow
+            for anchor in splits {
+                split(a, aNext..<anchor.old, b, bNext..<anchor.new, searched: false, into: &script)
+                aNext = anchor.old + 1
+                bNext = anchor.new + 1
+            }
+            split(a, aNext..<aHigh, b, bNext..<bHigh, searched: false, into: &script)
+            return
+        }
+        if shortest(a, aLow..<aHigh, b, bLow..<bHigh, limit: pieceEditLimit, into: &script) { return }
+        script.removed.formUnion(aLow..<aHigh)
+        script.inserted.formUnion(bLow..<bHigh)
+        script.coarseRemoved += aHigh - aLow
+        script.coarseInserted += bHigh - bLow
+    }
+
+    /// The lines that occur exactly once in each range and are equal, as the longest run that keeps their order
+    /// on both sides (patience sorting): the places a large change can be split at without a search.
+    private static func anchors<T: Hashable>(
+        _ a: [T], _ aRange: Range<Int>, _ b: [T], _ bRange: Range<Int>
+    ) -> [(old: Int, new: Int)] {
+        // The index of a line that occurs once, -1 for a line that occurs more often.
+        var onceInOld = [T: Int](minimumCapacity: aRange.count)
+        for index in aRange { onceInOld[a[index]] = onceInOld[a[index]] == nil ? index : -1 }
+        var onceInNew = [T: Int](minimumCapacity: bRange.count)
+        for index in bRange { onceInNew[b[index]] = onceInNew[b[index]] == nil ? index : -1 }
+        var pairs: [(old: Int, new: Int)] = []
+        for index in aRange where onceInOld[a[index]] == index {
+            if let new = onceInNew[a[index]], new >= 0 { pairs.append((index, new)) }
+        }
+        // tails[length - 1] is the pair that ends the run of that length with the smallest new index.
+        var tails: [Int] = []
+        var previous = [Int](repeating: -1, count: pairs.count)
+        for (index, pair) in pairs.enumerated() {
+            var low = 0, high = tails.count
+            while low < high {
+                let middle = (low + high) / 2
+                if pairs[tails[middle]].new < pair.new { low = middle + 1 } else { high = middle }
+            }
+            if low > 0 { previous[index] = tails[low - 1] }
+            if low == tails.count { tails.append(index) } else { tails[low] = index }
+        }
+        var run: [(old: Int, new: Int)] = []
+        var index = tails.last ?? -1
+        while index >= 0 {
+            run.append(pairs[index])
+            index = previous[index]
+        }
+        return run.reversed()
+    }
+
+    /// The shortest edit script between two ranges by Myers' greedy forward search (1986), written into `script`.
+    /// False, with `script` untouched, when it needs `limit` edits or more: the retained trace holds the square of
+    /// the edit count, so the limit bounds both memory and search time. Where several scripts are equally short,
+    /// the textbook rule picks one; it keeps the blank line after a changed paragraph matched, so "one paragraph
+    /// changed, the next one removed" stays two hunks and the rendered diff can pair the changed paragraph word by
+    /// word. Not the standard library's `difference(from:)`: its pick among equally short scripts is unspecified,
+    /// and it changed with the Xcode 27.2 toolchain to merge both paragraphs into one changed hunk.
+    private static func shortest<T: Equatable>(
+        _ a: [T], _ aRange: Range<Int>, _ b: [T], _ bRange: Range<Int>, limit: Int, into script: inout EditScript
+    ) -> Bool {
+        let n = aRange.count, m = bRange.count
+        let aStart = aRange.lowerBound, bStart = bRange.lowerBound
+        if n == 0 || m == 0 {
+            script.removed.formUnion(aRange)
+            script.inserted.formUnion(bRange)
+            return true
+        }
         let mid = n + m + 1
         var v = [Int](repeating: 0, count: 2 * mid + 1)
         // trace[d] is v[k] for k in -d...d after round d, at index k + d.
-        var trace: [[Int]] = []
+        var trace: [[Int32]] = []
         search: for d in 0...(n + m) {
-            // The retained trace contains (d + 1)^2 integers. Bound both memory and search time;
-            // a coarse replacement remains a valid edit script for a heavily rewritten document.
-            if d >= 1024 { return (Set(0..<n), Set(0..<m)) }
+            if d >= limit { return false }
             for k in stride(from: -d, through: d, by: 2) {
                 var x = k == -d || (k != d && v[mid + k - 1] < v[mid + k + 1]) ? v[mid + k + 1] : v[mid + k - 1] + 1
                 var y = x - k
-                while x < n, y < m, a[x] == b[y] {
+                while x < n, y < m, a[aStart + x] == b[bStart + y] {
                     x += 1
                     y += 1
                 }
                 v[mid + k] = x
                 if x >= n, y >= m {
-                    trace.append(Array(v[(mid - d)...(mid + d)]))
+                    trace.append(v[(mid - d)...(mid + d)].map(Int32.init))
                     break search
                 }
             }
-            trace.append(Array(v[(mid - d)...(mid + d)]))
+            trace.append(v[(mid - d)...(mid + d)].map(Int32.init))
         }
-        var removed = Set<Int>(), inserted = Set<Int>()
         var x = n, y = m
         for d in stride(from: trace.count - 1, to: 0, by: -1) {
             let k = x - y, prev = trace[d - 1]
             let down = k == -d || (k != d && prev[k - 1 + d - 1] < prev[k + 1 + d - 1])
             let pk = down ? k + 1 : k - 1
-            let px = prev[pk + d - 1], py = px - pk
-            if down { inserted.insert(py) } else { removed.insert(px) }
+            let px = Int(prev[pk + d - 1]), py = px - pk
+            if down { script.inserted.insert(bStart + py) } else { script.removed.insert(aStart + px) }
             x = px
             y = py
         }
-        return (removed, inserted)
+        return true
     }
 
     /// base index → other index for every line the two-way diff kept.

@@ -201,22 +201,75 @@ final class MarkdownDocument: ObservableObject, Identifiable {
         folderSource?.cancel()
     }
 
+    /// What the file was when its text was last read, taken before the read: a write that lands during the read
+    /// gives a later stamp, so it is never missed.
+    private var readStamp: FileStamp?
+
+    /// The identity of a file's content and of its attributes, from one `stat`.
+    private struct FileStamp: Equatable {
+        var inode: UInt64
+        var size: Int64
+        var modified: Int64
+        var changed: Int64
+        var mode: UInt16
+        var owner: UInt32
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            inode = UInt64(info.st_ino)
+            size = Int64(info.st_size)
+            modified = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
+            changed = Int64(info.st_ctimespec.tv_sec) * 1_000_000_000 + Int64(info.st_ctimespec.tv_nsec)
+            mode = UInt16(info.st_mode)
+            owner = UInt32(info.st_uid)
+        }
+
+        func sameContent(as other: FileStamp) -> Bool {
+            inode == other.inode && size == other.size && modified == other.modified
+        }
+    }
+
+    /// The file's watcher fired. Most events change no byte: a sync client or Spotlight writes an extended
+    /// attribute, and each one used to read the whole file again on the main thread (18 ms a tab switch on a
+    /// 1.1 MB note in a synced folder, 2026-12-07). One `stat` says what the event was: nothing (no work), the
+    /// attributes alone (the dates and the write access are read again), or the content (the file is read).
+    private func diskEvent() {
+        RenderProbe.hit("md.doc.diskEvent")
+        guard !missing, !binary, let last = readStamp, let now = FileStamp(url) else {
+            reload()
+            return
+        }
+        if now == last { return }
+        if now.sameContent(as: last) {
+            readStamp = now
+            readAttributes()
+            return
+        }
+        reload()
+    }
+
     func reload() {
+        RenderProbe.hit("md.doc.reload")
+        readStamp = FileStamp(url)
+        // Each of these is published: the watcher fires for a touch that changes nothing, and a value set to itself
+        // still ran the pane, the tab and the status bar again (five times a reload, 2026-12-07).
         guard let loaded = try? String(contentsOf: url, encoding: .utf8) else {
-            binary = FileManager.default.fileExists(atPath: url.path)
-            missing = !binary
+            let exists = FileManager.default.fileExists(atPath: url.path)
+            if binary != exists { binary = exists }
+            if missing == exists { missing = !exists }
             if binary { readAttributes() }
             return
         }
-        missing = false
-        binary = false
+        if missing { missing = false }
+        if binary { binary = false }
         readAttributes()
         // The app's own save, or a touch without a content change: nothing
         // to report. Content, not mtime, is what tells an own write from an
         // external one. A change parked earlier is gone from disk again (the
         // other editor went back to the base), so it is dropped too.
         if loaded == text {
-            diskChange = nil
+            if diskChange != nil { diskChange = nil }
             return
         }
         if isDirty {
@@ -230,8 +283,10 @@ final class MarkdownDocument: ObservableObject, Identifiable {
 
     private func readAttributes() {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        modifiedAt = attrs?[.modificationDate] as? Date
-        byteSize = (attrs?[.size] as? NSNumber)?.intValue ?? text.utf8.count
+        let modified = attrs?[.modificationDate] as? Date
+        if modifiedAt != modified { modifiedAt = modified }
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? text.utf8.count
+        if byteSize != size { byteSize = size }
         // The rename of an atomic write needs the folder, the file itself needs write access too.
         let real = url.resolvingSymlinksInPath()
         let canWrite = FileManager.default.isWritableFile(atPath: real.path)
@@ -324,7 +379,7 @@ final class MarkdownDocument: ObservableObject, Identifiable {
         src.setEventHandler { [weak self] in
             guard let self else { return }
             let flags = self.source?.data ?? []
-            self.reload()
+            self.diskEvent()
             if flags.contains(.rename) || flags.contains(.delete) {
                 // The descriptor now points at the dead inode. Drop it; the
                 // folder watcher re-arms once the path exists again.

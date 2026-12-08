@@ -13,6 +13,9 @@ import Foundation
 @MainActor
 public final class GitGutterModel: ObservableObject {
     @Published public private(set) var hunks: [GitHunk] = []
+    /// Lines of the text inside a hunk that was too large to compare line by line (`GitHunks.Comparison`): the
+    /// gutter shows such a hunk as one change, and the window says so. 0 while every hunk is exact.
+    @Published public private(set) var coarseLines = 0
     private var url: URL?
     private var text = ""
     private var head: String?
@@ -24,7 +27,7 @@ public final class GitGutterModel: ObservableObject {
     /// One per kind of load, so a text change never drops a HEAD read in flight, nor the reverse.
     private var headTicket = 0
     private var hunkTicket = 0
-    var computeHunks: @Sendable (String, String) -> [GitHunk] = { GitHunks.between(old: $0, new: $1) }
+    var computeHunks: @Sendable (String, String) -> GitHunks.Comparison = { GitHunks.compare(old: $0, new: $1) }
     /// The commit HEAD names for the file's repository, from its shared status (a test names one).
     var headOf: @MainActor (URL) -> String? = { GitRepos.shared.model(for: $0.deletingLastPathComponent())?.status?.head }
 
@@ -44,6 +47,7 @@ public final class GitGutterModel: ObservableObject {
         head = nil
         readAtHead = nil
         hunks = []
+        if coarseLines != 0 { coarseLines = 0 }
         follower.follow(url)
         if url != nil { loadHead() }
     }
@@ -102,6 +106,7 @@ public final class GitGutterModel: ObservableObject {
         hunkTicket += 1
         guard let head else {
             if !hunks.isEmpty { hunks = [] }
+            if coarseLines != 0 { coarseLines = 0 }
             return
         }
         let text = self.text
@@ -109,11 +114,12 @@ public final class GitGutterModel: ObservableObject {
         let computeHunks = self.computeHunks
         let ticket = hunkTicket
         DispatchQueue.global(qos: .userInitiated).async {
-            let hunks = computeHunks(head, text)
+            let compared = computeHunks(head, text)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.hunkTicket == ticket, self.url == url, self.text == text,
-                      self.head == head, self.hunks != hunks else { return }
-                self.hunks = hunks
+                      self.head == head else { return }
+                if self.hunks != compared.hunks { self.hunks = compared.hunks }
+                if self.coarseLines != compared.coarseLines { self.coarseLines = compared.coarseLines }
             }
         }
     }
