@@ -89,6 +89,9 @@ function assumedBattery(base: BatterySignal | null, assume: PowerAssume): Batter
     const source = assume.source ?? base?.source ?? "ac";
     const percent = assume.percent ?? base?.battery?.percent ?? null;
     const onBattery = source === "battery";
+    // A real reading on the other source says nothing about this one: its wall, battery watts and state are unknown.
+    const sameSource = base?.source === source;
+    const acState = sameSource ? (base?.battery?.state ?? "not-charging") : percent === 100 ? "charged" : "charging";
     return {
         source,
         battery:
@@ -96,7 +99,7 @@ function assumedBattery(base: BatterySignal | null, assume: PowerAssume): Batter
                 ? null
                 : {
                       percent,
-                      state: onBattery ? "discharging" : (base?.battery?.state ?? "not-charging"),
+                      state: onBattery ? "discharging" : acState,
                       minutesToEmpty: base?.battery?.minutesToEmpty ?? null,
                       minutesToFull: base?.battery?.minutesToFull ?? null,
                       cycleCount: base?.battery?.cycleCount ?? null,
@@ -108,9 +111,13 @@ function assumedBattery(base: BatterySignal | null, assume: PowerAssume): Batter
                   name: base?.adapter?.name ?? null,
               },
         flow: {
-            wallWatts: assume.wallWatts ?? (onBattery ? 0 : (base?.flow.wallWatts ?? null)),
+            wallWatts: assume.wallWatts ?? (onBattery ? 0 : sameSource ? (base?.flow.wallWatts ?? null) : null),
             systemWatts: assume.systemWatts ?? base?.flow.systemWatts ?? null,
-            batteryWatts: onBattery ? Math.max(base?.flow.batteryWatts ?? 0, 1) : (base?.flow.batteryWatts ?? null),
+            batteryWatts: onBattery
+                ? Math.max(sameSource ? (base?.flow.batteryWatts ?? 0) : 0, 1)
+                : sameSource
+                  ? (base?.flow.batteryWatts ?? null)
+                  : null,
         },
         reader: base?.reader ?? "ioreg",
     };

@@ -3,6 +3,7 @@ import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import {
+    createPowerStore,
     describeVerdict,
     enforceGate,
     gateInfo,
@@ -128,6 +129,12 @@ function createRulesCommand(): Command {
                 name: string,
                 opts: { when: string[]; description?: string; remove?: boolean; replaceWith?: string }
             ) => {
+                if (opts.remove && !Object.hasOwn(createPowerStore().read().policy.presets, name)) {
+                    out.log.error(`No preset named "${name}" to remove (built-in presets cannot be removed).`);
+                    process.exitCode = 1;
+                    return;
+                }
+
                 await applyOp(presetOp({ name, ...opts }));
             }
         );
