@@ -24,6 +24,8 @@ export interface CalendarProps {
   className?: string;
   /** Adds a Today button that slides back to the current month and selects today when it is available. */
   showToday?: boolean;
+  /** The first day of a week: 0 Sunday (the default), 1 Monday. */
+  weekStartsOn?: 0 | 1;
 }
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -38,8 +40,10 @@ const isBefore = (a: Date, b?: Date) => Boolean(b && startOfDay(a).getTime() < s
 const isAfter = (a: Date, b?: Date) => Boolean(b && startOfDay(a).getTime() > startOfDay(b).getTime());
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 /** Every month shows six weeks, so the grid keeps one height and never jumps while months change. */
-const makeWeeks = (month: Date) => {
-  const start = addDays(month, -month.getDay());
+/** How many days a date is after the first day of its week. */
+const weekIndex = (date: Date, weekStartsOn: number) => (date.getDay() - weekStartsOn + 7) % 7;
+const makeWeeks = (month: Date, weekStartsOn: number) => {
+  const start = addDays(month, -weekIndex(month, weekStartsOn));
   return Array.from({ length: 6 }, (_, week) => Array.from({ length: 7 }, (_, day) => addDays(start, week * 7 + day)));
 };
 
@@ -114,6 +118,7 @@ export function Calendar({
   locale = "en-US",
   className,
   showToday = false,
+  weekStartsOn = 0,
 }: CalendarProps) {
   const titleId = useId();
   const today = useToday();
@@ -137,7 +142,7 @@ export function Calendar({
     setShownMonth(monthTime);
     setDirection(shownMonth === undefined || monthTime === undefined ? 0 : monthTime > shownMonth ? 1 : -1);
   }
-  const weeks = useMemo(() => (monthTime === undefined ? [] : makeWeeks(new Date(monthTime))), [monthTime]);
+  const weeks = useMemo(() => (monthTime === undefined ? [] : makeWeeks(new Date(monthTime), weekStartsOn)), [monthTime, weekStartsOn]);
   // The strip position is measured in months. The panes on either side of it render, plus the month being navigated to.
   const target = month ? monthIndex(month) : 0;
   const position = useMotionValue(target);
@@ -162,7 +167,7 @@ export function Calendar({
   const paneIndexes = Array.from(new Set([span[0], span[1], target])).sort((a, b) => a - b);
   const formatter = useMemo(() => new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }), [locale]);
   const weekdayFormatter = useMemo(() => new Intl.DateTimeFormat(locale, { weekday: "short" }), [locale]);
-  const weekdays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekdayFormatter.format(new Date(2024, 0, 7 + index))), [weekdayFormatter]);
+  const weekdays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekdayFormatter.format(new Date(2024, 0, 7 + weekStartsOn + index))), [weekdayFormatter, weekStartsOn]);
   const monthLabel = month ? formatter.format(month) : "";
   // The selected disc glides between days, so each number flips color as the disc actually passes it:
   // the day it leaves waits longer on short hops, the day it lands on waits longer on long ones.
@@ -171,7 +176,7 @@ export function Calendar({
   const [handoff, setHandoff] = useState({ from: "", to: "", distance: 0 });
   if (last.key !== valueKey) {
     const days = last.date && value ? Math.round((startOfDay(value).getTime() - startOfDay(last.date).getTime()) / 864e5) : 0;
-    const columns = last.date && value ? value.getDay() - last.date.getDay() : 0;
+    const columns = last.date && value ? weekIndex(value, weekStartsOn) - weekIndex(last.date, weekStartsOn) : 0;
     setLast({ key: valueKey, date: value });
     setHandoff({ from: last.key, to: valueKey, distance: Math.hypot(columns, (days - columns) / 7) });
   }
@@ -230,8 +235,8 @@ export function Calendar({
       ArrowRight: [addDays(date, 1), 1],
       ArrowUp: [addDays(date, -7), -1],
       ArrowDown: [addDays(date, 7), 1],
-      Home: [addDays(date, -date.getDay()), 1],
-      End: [addDays(date, 6 - date.getDay()), -1],
+      Home: [addDays(date, -weekIndex(date, weekStartsOn)), 1],
+      End: [addDays(date, 6 - weekIndex(date, weekStartsOn)), -1],
       PageUp: [shiftMonths(date, event.shiftKey ? -12 : -1), -1],
       PageDown: [shiftMonths(date, event.shiftKey ? 12 : 1), 1],
     };
@@ -252,7 +257,7 @@ export function Calendar({
   // Six fixed weeks per month, so a day's cell is its distance from the first day on the grid.
   const cellOf = (paneMonth: Date) => {
     if (!value) return -1;
-    const first = addDays(paneMonth, -paneMonth.getDay());
+    const first = addDays(paneMonth, -weekIndex(paneMonth, weekStartsOn));
     const index = Math.round((startOfDay(value).getTime() - first.getTime()) / 864e5);
     return index >= 0 && index < 42 ? index : -1;
   };
@@ -260,7 +265,7 @@ export function Calendar({
   const renderMonth = (paneMonth: Date, present: boolean) => <>
     <SelectionDisc cell={cellOf(paneMonth)} reduced={reducedMotion} />
     <div className={styles.grid} role="grid" aria-label={formatter.format(paneMonth)}>
-    {makeWeeks(paneMonth).map((week) => <div key={dateKey(week[0]!)} className={styles.week} role="row">
+    {makeWeeks(paneMonth, weekStartsOn).map((week) => <div key={dateKey(week[0]!)} className={styles.week} role="row">
       {week.map((date) => {
         const key = dateKey(date);
         const selected = sameDay(date, value);
