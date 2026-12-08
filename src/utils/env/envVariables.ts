@@ -479,6 +479,28 @@ export const env = {
         getUsername: () => getTrimmed("TRADINGVIEW_USERNAME"),
     },
 
+    power: {
+        /** `GT_POWER=off` opens every power gate: the rules hold nothing for this process tree. */
+        isForcedOff: () => getTrimmed("GT_POWER")?.toLowerCase() === "off",
+        getForceEnvKey: () => "GT_POWER" as const,
+        /**
+         * `GT_POWER_DECIDED=<gate>@<epoch ms>`: the first gate of this unit of work already decided, so a nested gate
+         * runs without asking again. Null when unset or malformed.
+         */
+        getOuterDecision: (): { gate: string; at: number } | null => {
+            const raw = getTrimmed("GT_POWER_DECIDED");
+            const match = raw ? /^(.+)@(\d+)$/.exec(raw) : null;
+            if (!match) {
+                return null;
+            }
+
+            return { gate: match[1], at: Number(match[2]) };
+        },
+        getDecidedEnvKey: () => "GT_POWER_DECIDED" as const,
+        /** `CI` is set (and not "0" or "false"): every power gate runs, and the metrics still record. */
+        isCi: () => isOptIn("CI"),
+    },
+
     agents: {
         verifyChangesWindow: () => isFlag("GENESIS_TOOLS_CHANGES_VERIFY"),
         /** GENESIS_TOOLS_CHANGES_READ_ONLY=1: a changes audit or benchmark reads the saved facts and writes none. */
