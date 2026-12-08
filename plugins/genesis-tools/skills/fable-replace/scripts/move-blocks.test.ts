@@ -1,11 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    linkSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { FableReplaceError } from "./internal";
 import { blockEndLine, docCommentStart, expandMoves, locateBlock } from "./move-blocks";
-import { selectTsReader } from "./move-imports-ts";
+import { runsAtLoadText, selectTsReader } from "./move-imports-ts";
 import { parseSpec } from "./spec";
 import { externalParseError, run } from "./sweep-many-files";
 
@@ -2083,6 +2092,35 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
         expect(desc).toContain(sha(block).slice(0, 12));
     });
 
+    test("the paste op's result carries the pin as a field: mode, from, lines and the full sha256", async () => {
+        const dir = setup();
+        const block = SOURCE.split("\n").slice(2, 6).join("\n");
+        const copied = await run({
+            cwd: dir,
+            verbose: false,
+            dryRun: true,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "double", mode: "copy", label: "own label" }],
+        });
+
+        expect(copied.files[0].ops[0].pasted).toEqual({
+            mode: "copy",
+            from: "src.ts",
+            lines: [3, 6],
+            sha256: sha(block),
+        });
+
+        const moved = await run({
+            cwd: dir,
+            verbose: false,
+            dryRun: true,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "walk", at: { replace: { symbol: "double" } } }],
+        });
+        const paste = moved.files.find((file) => file.file === "dst.ts")?.ops[0];
+        const cut = moved.files.find((file) => file.file === "src.ts")?.ops[0];
+        expect(paste?.pasted).toMatchObject({ mode: "cut", from: "src.ts", lines: [8, 10] });
+        expect(cut?.pasted).toBeUndefined();
+    });
+
     test("by lines with a sha256 guard: a matching hash lands, a prefix of 8 is enough", async () => {
         const dir = setup();
         const block = SOURCE.split("\n").slice(7, 10).join("\n");
@@ -2627,7 +2665,7 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
                 ],
             }).catch((err: unknown) => err)
         );
-        expect(shared).toContain("shares a line with keep");
+        expect(shared).toContain("shares its last line (1) with `export const keep = 2;`");
 
         linkSync(join(dir, "src.ts"), join(dir, "hard.ts"));
         const hard = String(
@@ -2641,7 +2679,8 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
         expect(read(dir, "src.ts")).toBe(SOURCE);
 
         writeFileSync(join(dir, "A.swift"), "func hello() {}\n");
-        writeFileSync(join(dir, "B.swift"), "func hello() {\n    print(1)\n}\n");
+        // A refusal's proposed marker keeps the at= body: a copy into another language is refused with one.
+        writeFileSync(join(dir, "B.ts"), "export function hello() {\n    return 1;\n}\n");
         const swift = String(
             await run({
                 cwd: dir,
@@ -2649,7 +2688,7 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
                 moves: [
                     {
                         from: "A.swift",
-                        to: "B.swift",
+                        to: "B.ts",
                         symbol: "hello",
                         mode: "copy",
                         imports: "fix",
@@ -2658,7 +2697,8 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
                 ],
             }).catch((err: unknown) => err)
         );
-        expect(swift).toContain("<<< copy to=B.swift symbol=hello at=replace\n    hello\n    >>>");
+        expect(swift).toContain("copy: A.swift and B.ts are different languages");
+        expect(swift).toContain("<<< copy to=B.swift symbol=hello at=replace imports=fix\n    hello\n    >>>");
 
         // src.ts is copied from AND cut from: its expect: must run against the file after the cut.
         writeFileSync(join(dir, "dst.ts"), "export const t = 1;\n");
@@ -2715,20 +2755,850 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
         expect(String(failure)).toContain("a copy never edits its source");
         expect(read(dir, "dst.ts")).toBe(TARGET);
     });
+});
 
-    test("imports=fix on a Swift copy is refused with the marker that works", async () => {
-        const dir = mkdtempSync(join(tmpdir(), "fr-copy-swift-"));
-        writeFileSync(join(dir, "A.swift"), "func hello() {}\n");
-        writeFileSync(join(dir, "B.swift"), "func other() {}\n");
+describe("an import whose module runs code at load stays bare", () => {
+    const REGISTER =
+        'export const registry: string[] = [];\n\nexport function add(name: string): void {\n    registry.push(name);\n}\n\nadd("boot");\n';
+    const PLAIN =
+        "export const registry: string[] = [];\n\nexport function add(name: string): void {\n    registry.push(name);\n}\n";
+    const setup = (lib: string): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-bare-"));
+        writeFileSync(join(dir, "register.ts"), lib);
+        writeFileSync(
+            join(dir, "src.ts"),
+            'import { add } from "./register";\n\nexport function boot(): void {\n    add("x");\n}\n\nexport const keep = 1;\n'
+        );
+        return dir;
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+
+    test('a move that takes the source\'s last binding of a module with a top-level call keeps import "./register"', async () => {
+        const dir = setup(REGISTER);
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "boot.ts", symbol: "boot", imports: "fix" }],
+        });
+        expect(read(dir, "src.ts")).toBe('import "./register";\n\nexport const keep = 1;\n');
+        expect(read(dir, "boot.ts")).toContain('import { add } from "./register";');
+    });
+
+    test("the same move drops the line when the module only declares", async () => {
+        const dir = setup(PLAIN);
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "boot.ts", symbol: "boot", imports: "fix" }],
+        });
+        expect(read(dir, "src.ts")).toBe("export const keep = 1;\n");
+    });
+
+    test("an importer re-pointed away from a module with load-time code keeps it bare", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-bare-importer-"));
+        writeFileSync(
+            join(dir, "lib.ts"),
+            'export function hello(): string {\n    return "hi";\n}\n\nconsole.log("lib loaded");\n'
+        );
+        writeFileSync(join(dir, "user.ts"), 'import { hello } from "./lib";\n\nexport const u = hello();\n');
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "lib.ts", to: "hello.ts", symbol: "hello", imports: "fix" }],
+        });
+        const user = read(dir, "user.ts");
+        expect(user).toContain('import "./lib";');
+        expect(user).toContain('import { hello } from "./hello";');
+    });
+
+    test("a copy that replaces the target's import of a module with load-time code keeps it bare", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-bare-copy-"));
+        writeFileSync(
+            join(dir, "src.ts"),
+            'export function walk(): number {\n    return 1;\n}\n\nconsole.log("src loaded");\n'
+        );
+        writeFileSync(join(dir, "dst.ts"), 'import { walk } from "./src";\n\nexport const w = walk();\n');
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "walk", mode: "copy", imports: "fix" }],
+        });
+        const dst = read(dir, "dst.ts");
+        expect(dst).toContain('import "./src";');
+        expect(dst).not.toContain("import { walk }");
+        expect(dst).toContain("export function walk(): number {");
+    });
+
+    test("runsAtLoadText reads top-level statements only", () => {
+        const declares = [
+            '"use strict";',
+            'import { a } from "./a";',
+            "export const x = make({",
+            "    if: 1,",
+            "});",
+            "export default class Box {}",
+            "export class Sealed {}",
+            "declare global {",
+            "    interface Window { x: number }",
+            "}",
+            "export { x as y };",
+            'export * from "./b";',
+            "// registerAll();",
+            "const big = `",
+            "registerAll();",
+            "`;",
+            "export type T = string;",
+        ].join("\n");
+        expect(runsAtLoadText(declares)).toBe(false);
+        expect(runsAtLoadText(`${declares}\nregisterAll();\n`)).toBe(true);
+        expect(runsAtLoadText("if (process.env.X) {\n    setup();\n}\n")).toBe(true);
+        expect(runsAtLoadText("module.exports = { a: 1 };\n")).toBe(true);
+        expect(runsAtLoadText("export function f(): void {\n    sideEffect();\n}\n")).toBe(false);
+        // Second evaluation (E8): decorators, export default of a call, top-level await, an indented call.
+        expect(runsAtLoadText("@sealed\nexport class K {}\n")).toBe(true);
+        expect(runsAtLoadText("export default register();\n")).toBe(true);
+        expect(runsAtLoadText("export default Box;\n")).toBe(false);
+        expect(runsAtLoadText("export const cfg = await init();\n")).toBe(true);
+        expect(runsAtLoadText("export function f(): void {}\n  register();\n")).toBe(true);
+        expect(runsAtLoadText("export const o = make()\n    .chain();\n")).toBe(false);
+    });
+
+    test("a type import never stays bare", async () => {
+        const dir = setup(REGISTER);
+        writeFileSync(
+            join(dir, "src.ts"),
+            'import type { Name } from "./register";\n\nexport function boot(n: Name): Name {\n    return n;\n}\n\nexport const keep = 1;\n'
+        );
+        writeFileSync(join(dir, "register.ts"), `${REGISTER}export type Name = string;\n`);
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "boot.ts", symbol: "boot", imports: "fix" }],
+        });
+        expect(read(dir, "src.ts")).toBe("export const keep = 1;\n");
+    });
+});
+
+describe("a block ends at its closing character, and code after it on the line is refused", () => {
+    const setupDir = (dst: string): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-shared-"));
+        writeFileSync(join(dir, "src.ts"), "export function a(): number {\n    return 2;\n}\n");
+        writeFileSync(join(dir, "dst.ts"), dst);
+        return dir;
+    };
+    const replaceA = (dir: string): Promise<unknown> =>
+        run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "a", mode: "copy", at: { replace: { symbol: "a" } } }],
+        });
+
+    test("a one-line function with statements inside is replaced", async () => {
+        const dir = setupDir("export function a() { const b = 1; const c = 2; }\nexport const tail = 1;\n");
+        await replaceA(dir);
+        expect(readFileSync(join(dir, "dst.ts"), "utf8")).toBe(
+            "export function a(): number {\n    return 2;\n}\nexport const tail = 1;\n"
+        );
+    });
+
+    test("a closing line with only a comment after it is replaced", async () => {
+        const dir = setupDir("export const a = () => {\n    return 1;\n}; // note\nexport const tail = 1;\n");
+        await replaceA(dir);
+        expect(readFileSync(join(dir, "dst.ts"), "utf8")).toBe(
+            "export function a(): number {\n    return 2;\n}\nexport const tail = 1;\n"
+        );
+    });
+
+    test("a declaration that shares its line with another is refused, naming the rest", async () => {
+        const dir = setupDir("export const a = 1; export const keep = 2;\n");
+        const failure = String(await replaceA(dir).catch((err: unknown) => err));
+        expect(failure).toContain("shares its last line (1) with `export const keep = 2;`");
+        expect(readFileSync(join(dir, "dst.ts"), "utf8")).toBe("export const a = 1; export const keep = 2;\n");
+    });
+
+    test("a move by symbol stops at the first ; even before a trailing comment", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-shared-move-"));
+        writeFileSync(join(dir, "src.ts"), "export const a = 1; // note\nexport const b = 2;\n");
+        await run({ cwd: dir, verbose: false, moves: [{ from: "src.ts", to: "dst.ts", symbol: "a" }] });
+        expect(readFileSync(join(dir, "src.ts"), "utf8")).toBe("export const b = 2;\n");
+        expect(readFileSync(join(dir, "dst.ts"), "utf8")).toBe("export const a = 1; // note\n");
+    });
+
+    test("a move and a delete by symbol refuse a shared last line", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-shared-delete-"));
+        writeFileSync(join(dir, "src.ts"), "export const a = 1; export const b = 2;\n");
+        const moved = String(
+            await run({ cwd: dir, verbose: false, moves: [{ from: "src.ts", to: "dst.ts", symbol: "a" }] }).catch(
+                (err: unknown) => err
+            )
+        );
+        expect(moved).toContain("shares its last line (1) with `export const b = 2;`");
+        expect(() => parseSpec({ text: "@@ src.ts\n<<< delete symbol=a\n>>>\n", cwd: dir })).toThrow(
+            "shares its last line (1) with `export const b = 2;`"
+        );
+        expect(readFileSync(join(dir, "src.ts"), "utf8")).toBe("export const a = 1; export const b = 2;\n");
+    });
+});
+
+describe("a replace with imports=fix drops the target imports only the old declaration used", () => {
+    const setupDir = (): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-replace-cleanup-"));
+        writeFileSync(join(dir, "src.ts"), 'export function build(): string {\n    return "new";\n}\n');
+        writeFileSync(
+            join(dir, "a.ts"),
+            [
+                'import { join, resolve } from "node:path";',
+                'import fs from "node:fs";',
+                "",
+                "export function build(): string {",
+                '    return join("a", "b") + String(fs.existsSync("x"));',
+                "}",
+                "",
+                'export const root = resolve(".");',
+                "",
+            ].join("\n")
+        );
+        return dir;
+    };
+    const replace = (dir: string, imports?: "fix"): Promise<unknown> =>
+        run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "src.ts",
+                    to: "a.ts",
+                    symbol: "build",
+                    mode: "copy",
+                    at: { replace: { symbol: "build" } },
+                    ...(imports === undefined ? {} : { imports }),
+                },
+            ],
+        });
+
+    test("join and the default fs go, resolve stays", async () => {
+        const dir = setupDir();
+        await replace(dir, "fix");
+        expect(readFileSync(join(dir, "a.ts"), "utf8")).toBe(
+            [
+                'import { resolve } from "node:path";',
+                "",
+                "export function build(): string {",
+                '    return "new";',
+                "}",
+                "",
+                'export const root = resolve(".");',
+                "",
+            ].join("\n")
+        );
+    });
+
+    test("without imports=fix the imports stay", async () => {
+        const dir = setupDir();
+        await replace(dir);
+        expect(readFileSync(join(dir, "a.ts"), "utf8")).toContain('import { join, resolve } from "node:path";');
+    });
+});
+
+describe("imports=fix on a Swift or PHP copy", () => {
+    const put = (dir: string, files: Record<string, string>): void => {
+        for (const [file, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), content);
+        }
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+    const CLOCK = "import Foundation\n\nfunc stamp() -> String {\n    Date().description\n}\n";
+
+    test("a Swift copy adds the target's import Foundation and leaves the source byte-identical", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-swift-copy-"));
+        put(dir, { "seat/Clock.swift": CLOCK, "App/Main.swift": "func run() {}\n" });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "seat/Clock.swift", to: "App/Main.swift", symbol: "stamp", mode: "copy", imports: "fix" }],
+        });
+        expect(read(dir, "seat/Clock.swift")).toBe(CLOCK);
+        expect(read(dir, "App/Main.swift")).toBe(
+            "import Foundation\n\nfunc run() {}\n\nfunc stamp() -> String {\n    Date().description\n}\n"
+        );
+    });
+
+    test("a Swift copy that uses a private helper of its source is refused with the copy that brings it", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-swift-copy-private-"));
+        put(dir, {
+            "seat/Clock.swift":
+                'private func pad(_ s: String) -> String { s }\n\nfunc stamp() -> String {\n    pad("x")\n}\n',
+            "App/Main.swift": "func run() {}\n",
+        });
+        const failure = String(
+            await run({
+                cwd: dir,
+                verbose: false,
+                moves: [
+                    { from: "seat/Clock.swift", to: "App/Main.swift", symbol: "stamp", mode: "copy", imports: "fix" },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain("the copied code uses pad, which is private to seat/Clock.swift");
+        expect(failure).toContain("<<< copy to=App/Main.swift symbol=pad imports=fix");
+        expect(read(dir, "App/Main.swift")).toBe("func run() {}\n");
+    });
+
+    test("a Swift replace with imports=fix does not read the replaced declaration as the target's own", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-swift-copy-replace-"));
+        put(dir, {
+            "seat/Clock.swift":
+                'private func pad(_ s: String) -> String { s }\n\nfunc stamp() -> String {\n    pad("x")\n}\n',
+            "App/Main.swift": 'func stamp() -> String {\n    pad("old")\n}\n\nfunc run() {}\n',
+        });
+        const failure = String(
+            await run({
+                cwd: dir,
+                verbose: false,
+                moves: [
+                    {
+                        from: "seat/Clock.swift",
+                        to: "App/Main.swift",
+                        symbol: "stamp",
+                        mode: "copy",
+                        imports: "fix",
+                        at: { replace: { symbol: "stamp" } },
+                    },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        // The target's old stamp() is gone after the swap, so pad stays unreachable: refused, not passed by the old code.
+        expect(failure).toContain("the copied code uses pad");
+
+        put(dir, {
+            "App/Main.swift":
+                'func stamp() -> String {\n    "old"\n}\n\nprivate func pad(_ s: String) -> String { s }\n',
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "seat/Clock.swift",
+                    to: "App/Main.swift",
+                    symbol: "stamp",
+                    mode: "copy",
+                    imports: "fix",
+                    at: { replace: { symbol: "stamp" } },
+                },
+            ],
+        });
+        expect(report.warnings ?? []).toEqual([]);
+        expect(read(dir, "App/Main.swift")).toBe(
+            'func stamp() -> String {\n    pad("x")\n}\n\nprivate func pad(_ s: String) -> String { s }\n'
+        );
+    });
+
+    test("a Swift copy inside one module warns that the declaration is now there twice", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-swift-copy-twice-"));
+        put(dir, {
+            "Package.swift":
+                '// swift-tools-version: 5.9\nimport PackageDescription\n\nlet package = Package(\n    name: "Demo",\n    targets: [\n        .executableTarget(name: "App", path: "App"),\n    ]\n)\n',
+            "App/Clock.swift": CLOCK,
+            "App/Main.swift": "func run() {}\n",
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "App/Clock.swift", to: "App/Main.swift", symbol: "stamp", mode: "copy", imports: "fix" }],
+        });
+        expect((report.warnings ?? []).join("\n")).toContain(
+            "stamp (App/Clock.swift) is now declared twice in module App"
+        );
+    });
+
+    const PHP_PROJECT = {
+        "composer.json": '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }\n',
+        "app/Values/Money.php": [
+            "<?php",
+            "",
+            "namespace App\\Values;",
+            "",
+            "use App\\Support\\Currency;",
+            "",
+            "class Money",
+            "{",
+            "    public function currency(): Currency",
+            "    {",
+            "        return new Currency();",
+            "    }",
+            "}",
+            "",
+        ].join("\n"),
+        "app/Billing/Invoice.php": [
+            "<?php",
+            "",
+            "namespace App\\Billing;",
+            "",
+            "use App\\Values\\Money;",
+            "",
+            "class Invoice",
+            "{",
+            "    public function total(): Money",
+            "    {",
+            "        return new Money();",
+            "    }",
+            "}",
+            "",
+        ].join("\n"),
+    };
+
+    test("a PHP copy adds the use lines, drops the target's use of the copied class, and leaves the source", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-php-copy-"));
+        put(dir, PHP_PROJECT);
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "app/Values/Money.php",
+                    to: "app/Billing/Invoice.php",
+                    symbol: "Money",
+                    mode: "copy",
+                    imports: "fix",
+                },
+            ],
+        });
+        expect(read(dir, "app/Values/Money.php")).toBe(PHP_PROJECT["app/Values/Money.php"]);
+        const invoice = read(dir, "app/Billing/Invoice.php");
+        expect(invoice).toContain("use App\\Support\\Currency;");
+        expect(invoice).not.toContain("use App\\Values\\Money;");
+        expect(invoice).toContain("class Money\n{");
+    });
+
+    test("a PHP copy whose class the target imports from elsewhere is refused", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-php-copy-clash-"));
+        put(dir, {
+            ...PHP_PROJECT,
+            "app/Billing/Invoice.php": PHP_PROJECT["app/Billing/Invoice.php"].replace(
+                "use App\\Values\\Money;",
+                "use Vendor\\Money;"
+            ),
+        });
+        const failure = String(
+            await run({
+                cwd: dir,
+                verbose: false,
+                moves: [
+                    {
+                        from: "app/Values/Money.php",
+                        to: "app/Billing/Invoice.php",
+                        symbol: "Money",
+                        mode: "copy",
+                        imports: "fix",
+                    },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain("already imports Vendor\\Money as Money, and the copy declares Money there");
+    });
+
+    test("a PHP replace with imports=fix drops the use lines only the old class used", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-php-copy-replace-"));
+        put(dir, {
+            "seat/Total.php":
+                "<?php\n\nnamespace App\\Billing;\n\nuse App\\Support\\Rate;\n\nclass Total\n{\n    public function rate(): Rate\n    {\n        return new Rate();\n    }\n}\n",
+            "app/Billing/Total.php": [
+                "<?php",
+                "",
+                "namespace App\\Billing;",
+                "",
+                "use App\\Support\\Currency;",
+                "use App\\Support\\Rate;",
+                "",
+                "class Total",
+                "{",
+                "    public function currency(Currency $c): Rate",
+                "    {",
+                "        return new Rate();",
+                "    }",
+                "}",
+                "",
+            ].join("\n"),
+        });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: "seat/Total.php",
+                    to: "app/Billing/Total.php",
+                    symbol: "Total",
+                    mode: "copy",
+                    imports: "fix",
+                    at: { replace: { symbol: "Total" } },
+                },
+            ],
+        });
+        const total = read(dir, "app/Billing/Total.php");
+        expect(total).not.toContain("use App\\Support\\Currency;");
+        expect(total).toContain("use App\\Support\\Rate;");
+        expect(total).toContain("public function rate(): Rate");
+    });
+});
+
+describe("second evaluation: docs evaluator findings", () => {
+    const put = (dir: string, files: Record<string, string>): void => {
+        for (const [file, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), content);
+        }
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+    const SWIFT_PACKAGE =
+        '// swift-tools-version: 5.9\nimport PackageDescription\n\nlet package = Package(\n    name: "Demo",\n    targets: [\n        .executableTarget(name: "App", path: "App"),\n    ]\n)\n';
+
+    test("F1: a PHP copy imports a bare name of the seat's namespace found by the target's PSR-4 map, and warns about one found nowhere", async () => {
+        const root = mkdtempSync(join(tmpdir(), "fr-eval2-f1-"));
+        const dir = join(root, "proj");
+        put(root, {
+            "seat/Percent.php":
+                "<?php\n\nnamespace App\\Values;\n\nclass Percent\n{\n    public function of(Money $m): Helper\n    {\n        return new Helper($m);\n    }\n}\n",
+            "proj/composer.json": '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }\n',
+            "proj/app/Values/Money.php": "<?php\n\nnamespace App\\Values;\n\nclass Money\n{\n}\n",
+            "proj/app/Services/Report.php": "<?php\n\nnamespace App\\Services;\n\nclass Report\n{\n}\n",
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                {
+                    from: join(root, "seat/Percent.php"),
+                    to: "app/Services/Report.php",
+                    symbol: "Percent",
+                    mode: "copy",
+                    imports: "fix",
+                },
+            ],
+        });
+        expect(read(dir, "app/Services/Report.php")).toContain("use App\\Values\\Money;");
+        const warnings = (report.warnings ?? []).join("\n");
+        expect(warnings).toContain("the code names Helper, which in");
+        expect(warnings).toContain("`use App\\Values\\Helper;`");
+    });
+
+    test("F2: a PHP copy whose name clashes with a target use is refused as a copy, with a fix in the target", async () => {
+        const root = mkdtempSync(join(tmpdir(), "fr-eval2-f2-"));
+        put(root, {
+            "seat/Mixed.php":
+                "<?php\n\nnamespace Seat;\n\nuse Vendor\\Lib\\Rounder;\n\nclass Mixed\n{\n    public function r(): Rounder\n    {\n        return new Rounder();\n    }\n}\n",
+            "proj/app/Services/Report.php":
+                "<?php\n\nnamespace App\\Services;\n\nuse Other\\Rounder;\n\nclass Report\n{\n    public function r(): Rounder\n    {\n        return new Rounder();\n    }\n}\n",
+        });
+        const failure = String(
+            await run({
+                cwd: join(root, "proj"),
+                verbose: false,
+                moves: [
+                    {
+                        from: join(root, "seat/Mixed.php"),
+                        to: "app/Services/Report.php",
+                        symbol: "Mixed",
+                        mode: "copy",
+                        imports: "fix",
+                    },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain("copy: the copied code means Vendor\\Lib\\Rounder by Rounder");
+        expect(failure).toContain("`use Other\\Rounder as OtherRounder;` in app/Services/Report.php");
+    });
+
+    test("F3: a refusal names a source outside the project by its absolute path", async () => {
+        const root = mkdtempSync(join(tmpdir(), "fr-eval2-f3-"));
+        put(root, {
+            "seat/Clock.swift":
+                'private func pad(_ s: String) -> String { s }\n\nfunc stamp() -> String {\n    pad("x")\n}\n',
+            "proj/App/Main.swift": "func run() {}\n",
+        });
+        const failure = String(
+            await run({
+                cwd: join(root, "proj"),
+                verbose: false,
+                moves: [
+                    {
+                        from: join(root, "seat/Clock.swift"),
+                        to: "App/Main.swift",
+                        symbol: "stamp",
+                        mode: "copy",
+                        imports: "fix",
+                    },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain(`private to ${join(root, "seat/Clock.swift")}`);
+        expect(failure).not.toContain("../");
+    });
+
+    test("F4: a Swift copy warns when another file of the target's module declares the name", async () => {
+        const root = mkdtempSync(join(tmpdir(), "fr-eval2-f4-"));
+        put(root, {
+            "seat/Tick.swift": "struct Tick {\n    let n: Int\n}\n",
+            "proj/Package.swift": SWIFT_PACKAGE,
+            "proj/App/Models.swift": "struct Tick {\n}\n",
+            "proj/App/Main.swift": "func run() {}\n",
+        });
+        const report = await run({
+            cwd: join(root, "proj"),
+            verbose: false,
+            moves: [
+                {
+                    from: join(root, "seat/Tick.swift"),
+                    to: "App/Main.swift",
+                    symbol: "Tick",
+                    mode: "copy",
+                    imports: "fix",
+                },
+            ],
+        });
+        expect((report.warnings ?? []).join("\n")).toContain(
+            "Tick (App/Models.swift) is now declared twice in module App"
+        );
+    });
+
+    test("F5: the fix for a Swift #if import leaves a blank line above the code", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-eval2-f5-"));
+        put(dir, {
+            "seat/View.swift": "#if canImport(UIKit)\nimport UIKit\n#endif\n\nfunc paint() {}\n",
+            "App/Main.swift": "func run() {}\n",
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "seat/View.swift", to: "App/Main.swift", symbol: "paint", mode: "copy", imports: "fix" }],
+        });
+        expect((report.warnings ?? []).join("\n")).toContain("#endif\n    \n    func run() {}");
+    });
+});
+
+describe("second evaluation: engine evaluator findings", () => {
+    const put = (dir: string, files: Record<string, string>): void => {
+        for (const [file, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), content);
+        }
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+
+    test("E1: a declaration without ; ends with its line (Swift, and TypeScript without semicolons)", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e1-"));
+        put(dir, {
+            "a.swift": "var a: Int = 1\nvar b: Int = 2\nlet c = [\n    1,\n]\ntypealias T = Int\nfunc f() {}\n",
+            "a.ts": "export const n = 1\nexport const m = 2\nexport const arrow = () =>\n    n + m\nexport const re = /x/\n",
+        });
+        const edits = parseSpec({ text: "@@ a.swift\n<<< delete symbol=b\n>>>\n", cwd: dir });
+        await run({ cwd: dir, verbose: false, edits });
+        expect(read(dir, "a.swift")).toBe("var a: Int = 1\nlet c = [\n    1,\n]\ntypealias T = Int\nfunc f() {}\n");
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "a.ts", to: "b.ts", symbol: "arrow" },
+                { from: "a.ts", to: "b.ts", symbol: "re" },
+            ],
+        });
+        expect(read(dir, "a.ts")).toBe("export const n = 1\nexport const m = 2\n");
+        expect(read(dir, "b.ts")).toContain("export const arrow = () =>\n    n + m\n");
+        expect(read(dir, "b.ts")).toContain("export const re = /x/");
+    });
+
+    test("E2 and E3: a value goes on after its } (+ on the next line, as const, .bind, .a)", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e2-"));
+        put(dir, {
+            "a.ts": [
+                "export const sum = {",
+                "    a: 1,",
+                "}",
+                '    + "x";',
+                "export const w = { a: 1 } as const;",
+                "export const z = function () {",
+                "    return 1;",
+                "}.bind(null);",
+                "export const v = { a: 1 }.a;",
+                "export const keep = 1;",
+                "",
+            ].join("\n"),
+        });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: ["sum", "w", "z", "v"].map((symbol) => ({ from: "a.ts", to: "b.ts", symbol })),
+        });
+        expect(read(dir, "a.ts")).toBe("export const keep = 1;\n");
+        expect(read(dir, "b.ts")).toContain('}\n    + "x";');
+        expect(read(dir, "b.ts")).toContain("}.bind(null);");
+    });
+
+    test("E5: a default binding only the moved or replaced code used leaves a mixed import", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e5-"));
+        put(dir, {
+            "deps.ts": "export default function def(): number {\n    return 1;\n}\n\nexport const named = 2;\n",
+            "src.ts":
+                'import def, { named } from "./deps";\n\nexport function useDef(): number {\n    return def();\n}\n\nexport const n = named;\n',
+            "seat.ts": "export function build(): number {\n    return 3;\n}\n",
+            "dst.ts":
+                'import deflt, { named } from "./deps";\n\nexport function build(): number {\n    return deflt() + named;\n}\n\nexport const m = named;\n',
+        });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "src.ts", to: "moved.ts", symbol: "useDef", imports: "fix" },
+                {
+                    from: "seat.ts",
+                    to: "dst.ts",
+                    symbol: "build",
+                    mode: "copy",
+                    imports: "fix",
+                    at: { replace: { symbol: "build" } },
+                },
+            ],
+        });
+        expect(read(dir, "src.ts")).toStartWith('import { named } from "./deps";');
+        expect(read(dir, "dst.ts")).toStartWith('import { named } from "./deps";');
+    });
+
+    test("E6: PHP constants: a moved const is followed, and a use const only the moved code used goes", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e6-"));
+        put(dir, {
+            "composer.json": '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }\n',
+            "app/Fn/consts.php": "<?php\n\nnamespace App\\Fn;\n\nconst LIMIT = 10;\n\nconst OTHER = 1;\n",
+            "app/Http/User.php":
+                "<?php\n\nnamespace App\\Http;\n\nuse const App\\Fn\\LIMIT;\n\nfunction cap(): int\n{\n    return LIMIT;\n}\n",
+            "app/Fn/Sib.php": "<?php\n\nnamespace App\\Fn;\n\nfunction sib(): int\n{\n    return LIMIT;\n}\n",
+            "app/Http/Ctl.php":
+                "<?php\n\nnamespace App\\Http;\n\nuse const App\\Fn\\OTHER;\n\nfunction other(): int\n{\n    return OTHER;\n}\n\nfunction keep(): int\n{\n    return 1;\n}\n",
+        });
+        await run({
+            cwd: dir,
+            verbose: false,
+            moves: [
+                { from: "app/Fn/consts.php", to: "app/Lib/consts.php", symbol: "LIMIT", imports: "fix" },
+                { from: "app/Http/Ctl.php", to: "app/Http/Other.php", symbol: "other", imports: "fix" },
+            ],
+            // The planner is under test; `php -l` on six files alone runs past the test timeout.
+            syntaxCheck: false,
+        });
+        expect(read(dir, "app/Http/User.php")).toContain("use const App\\Lib\\LIMIT;");
+        expect(read(dir, "app/Fn/Sib.php")).toContain("use const App\\Lib\\LIMIT;");
+        expect(read(dir, "app/Http/Ctl.php")).not.toContain("use const");
+        expect(read(dir, "app/Http/Other.php")).toContain("use const App\\Fn\\OTHER;");
+    });
+
+    test("E7: imports=fix keeps a CRLF file CRLF, with no stray blank line", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e7-"));
+        const crlf = (text: string): string => text.replace(/\n/g, "\r\n");
+        put(dir, {
+            "lib.ts": "export const x = 1;\n",
+            "a.ts": crlf(
+                'import { join } from "node:path";\nimport { x } from "./lib";\n\nexport function moved(): string {\n    return join("a", String(x));\n}\n\nexport const keep = 1;\n'
+            ),
+            "imp.ts": crlf('import { moved, keep } from "./a";\n\nexport const both = [moved, keep];\n'),
+        });
+        await run({ cwd: dir, verbose: false, moves: [{ from: "a.ts", to: "b.ts", symbol: "moved", imports: "fix" }] });
+        const a = read(dir, "a.ts");
+        const imp = read(dir, "imp.ts");
+        expect(a).toBe("export const keep = 1;\r\n");
+        expect(imp.replace(/\r\n/g, "")).not.toContain("\n");
+        expect(imp).toContain('import { moved } from "./b";\r\n');
+    });
+
+    test("E9: a Swift copy that brings an import of a package module the target's module does not depend on warns", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e9-"));
+        put(dir, {
+            "Package.swift": [
+                "// swift-tools-version: 5.9",
+                "import PackageDescription",
+                "",
+                "let package = Package(",
+                '    name: "Demo",',
+                "    targets: [",
+                '        .target(name: "App", path: "App"),',
+                '        .target(name: "Core", dependencies: [], path: "Core"),',
+                '        .target(name: "Tools", dependencies: ["App"], path: "Tools"),',
+                "    ]",
+                ")",
+                "",
+            ].join("\n"),
+            "App/Thing.swift": "public struct Thing {}\n",
+            "Tools/T.swift": "import App\n\nfunc helper() -> Int {\n    1\n}\n",
+            "Core/Other.swift": "func other() {}\n",
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "Tools/T.swift", to: "Core/Other.swift", symbol: "helper", mode: "copy", imports: "fix" }],
+        });
+        expect(read(dir, "Core/Other.swift")).toStartWith("import App\n");
+        expect((report.warnings ?? []).join("\n")).toContain(
+            "target Core does not list App in its dependencies, so its new `import App` will not resolve"
+        );
+    });
+
+    test("E10: a move that leaves no empty line under the imports reports no skipped op", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e10a-"));
+        put(dir, {
+            "lib.ts": "export const x = 1;\n",
+            "a.ts": 'import { x } from "./lib";\nexport function moved(): number {\n    return x;\n}\n\nexport const keep = 1;\n',
+        });
+        const report = await run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "a.ts", to: "b.ts", symbol: "moved", imports: "fix" }],
+        });
+        const statuses = report.files.flatMap((f) => f.ops.map((op) => op.status));
+        expect(statuses).not.toContain("SKIP");
+        expect(read(dir, "a.ts")).toBe("export const keep = 1;\n");
+    });
+
+    test("E10: two moves that cut the same lines are refused as already cut", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e10b-"));
+        put(dir, { "a.ts": "export const one = 1;\nexport const two = 2;\n\nexport const three = 3;\n" });
         const failure = await run({
             cwd: dir,
             verbose: false,
-            moves: [{ from: "A.swift", to: "B.swift", symbol: "hello", mode: "copy", imports: "fix" }],
-        }).catch((err: unknown) => err);
+            moves: [
+                { from: "a.ts", to: "b.ts", lines: [1, 2] },
+                { from: "a.ts", to: "c.ts", symbol: "two" },
+            ],
+        }).catch((error: unknown) => error);
+        expect(String(failure)).toContain("a.ts line 2 is already cut by an earlier move of this batch");
+        expect(read(dir, "a.ts")).toBe("export const one = 1;\nexport const two = 2;\n\nexport const three = 3;\n");
+    });
 
-        expect(String(failure)).toContain("TypeScript/JavaScript only");
-        expect(String(failure)).toContain("<<< copy to=B.swift symbol=hello");
-        expect(readFileSync(join(dir, "B.swift"), "utf8")).toBe("func other() {}\n");
+    test("E10: a rollback removes the folder the failed batch made for a new file", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e10c-"));
+        put(dir, { "a.ts": "export const one = 1;\n", "ro.ts": "export const ro = 1;\n" });
+        chmodSync(join(dir, "ro.ts"), 0o444);
+        const failure = await run({
+            cwd: dir,
+            verbose: false,
+            backupDir: mkdtempSync(join(tmpdir(), "fr-e10c-bk-")),
+            edits: [
+                { file: "deep/new/x.ts", createWith: "export const x = 1;\n" },
+                { file: "ro.ts", ops: [{ find: "= 1", replace: "= 2" }] },
+            ],
+        }).catch((error: unknown) => error);
+        chmodSync(join(dir, "ro.ts"), 0o644);
+        expect(String(failure)).toContain("write failed");
+        expect(existsSync(join(dir, "deep"))).toBe(false);
+    });
+
+    test("E4: a declaration that starts mid-line is refused as such, not as missing", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-e4-"));
+        put(dir, { "a.ts": "export const a = 1; export const b = 2;\n" });
+        const failure = String(
+            await run({ cwd: dir, verbose: false, moves: [{ from: "a.ts", to: "b.ts", symbol: "b" }] }).catch(
+                (err: unknown) => err
+            )
+        );
+        expect(failure).toContain("b in a.ts starts in the middle of line 1, after `export const a = 1;`");
     });
 });
 
