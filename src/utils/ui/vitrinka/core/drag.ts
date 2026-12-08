@@ -77,11 +77,19 @@ class FingerTouchSensor extends TouchSensor {
  *  coordinates; `keyboardCoordinates` wraps them for a surface whose places
  *  move under a held block, the document editor's panned canvas), each step
  *  read from where the last rendered move left the item (steppedFrom). */
+const POINTER_OPTIONS = { activationConstraint: { distance: 4 } };
+
 export function useDragSensors(opts: { touchTolerance?: number; keyboardCoordinates?: KeyboardCoordinateGetter } = {}): SensorDescriptor<SensorOptions>[] {
+  // Each option object keeps its identity between renders: useSensor memoizes on it, and a new sensor set gives
+  // dnd-kit a new context value, which re-renders every draggable row of the surface on any render of its parent.
+  const tolerance = opts.touchTolerance ?? 8;
+  const coordinates = opts.keyboardCoordinates ?? sortableKeyboardCoordinates;
+  const touchOptions = useMemo(() => ({ activationConstraint: { delay: 200, tolerance } }), [tolerance]);
+  const keyOptions = useMemo(() => ({ coordinateGetter: steppedFrom(coordinates) }), [coordinates]);
   return useSensors(
-    useSensor(MousePointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(FingerTouchSensor, { activationConstraint: { delay: 200, tolerance: opts.touchTolerance ?? 8 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: steppedFrom(opts.keyboardCoordinates ?? sortableKeyboardCoordinates) }),
+    useSensor(MousePointerSensor, POINTER_OPTIONS),
+    useSensor(FingerTouchSensor, touchOptions),
+    useSensor(KeyboardSensor, keyOptions),
   );
 }
 

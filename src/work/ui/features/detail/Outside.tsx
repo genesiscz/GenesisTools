@@ -3,13 +3,111 @@
  * with their state. A pairing that differs here and outside offers the store's resolve: keep this side or take theirs.
  */
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { ShowResult } from "@genesiscz/utils/work/read";
-import { Button } from "@ui/vitrinka/atoms/button";
+import { Markdown } from "@ui/components/markdown";
+import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
+import { Check, Copy } from "lucide-react";
 import { useState } from "react";
-import { pointerView } from "./model";
-import { Hint, InlineError } from "./parts";
+import { pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
+import { Hint, InlineError, MARKDOWN_CLASS, When } from "./parts";
+
+/** A copy button that says it copied: the icon turns into a tick for a moment. */
+export function CopyButton({ text, label }: { text: string; label: string }) {
+    const [copied, setCopied] = useState(false);
+
+    return (
+        <IconButton
+            size="sm"
+            aria-label={copied ? "Copied" : label}
+            icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            onClick={() => {
+                navigator.clipboard
+                    .writeText(text)
+                    .then(() => {
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1200);
+                    })
+                    .catch((error: unknown) => console.debug("[work detail] the clipboard refused", error));
+            }}
+        />
+    );
+}
+
+/** One commit: its short id at the one length the panel uses, the whole id as its title, and a copy button. */
+function CommitLine({ sha }: { sha: string }) {
+    return (
+        <li className="flex items-center gap-1" data-commit={sha}>
+            <span className="work-ref" title={sha}>
+                {shortSha(sha)}
+            </span>
+            <CopyButton text={sha} label={`Copy the commit ${shortSha(sha)}`} />
+        </li>
+    );
+}
+
+/**
+ * The proof of a finished item at the top of the panel, where the owner who confirms it looks first: the words of
+ * the check (the command, where it ran, the commit), who finished it and when, and its commits with copy buttons.
+ */
+export function ProofBlock({ data }: { data: ShowResult }) {
+    const proof = proofOf(data.log);
+
+    if (proof === null) {
+        return null;
+    }
+
+    const pointed = data.pointers.filter((pointer) => pointer.kind === "commit").map((pointer) => pointer.target);
+    const commits = [...new Set([...proof.commits, ...pointed])];
+    const prs = data.pointers.filter((pointer) => pointer.kind === "pr" || pointer.kind === "pull-request");
+
+    return (
+        <section
+            className="flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-3"
+            aria-label="Proof"
+            data-section="proof"
+        >
+            <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Proof</span>
+                <span>
+                    {proof.state === "fixed" ? "Fixed" : "Done"} by {proof.actor}, <When ts={proof.ts} />
+                </span>
+            </div>
+            <Markdown md={proof.text} className={MARKDOWN_CLASS} />
+            {commits.length > 0 && (
+                <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0" aria-label="Commits">
+                    {commits.map((sha) => (
+                        <CommitLine key={sha} sha={sha} />
+                    ))}
+                </ul>
+            )}
+            {prs.length > 0 && (
+                <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Pull requests">
+                    {prs.map((pointer) => {
+                        const view = pointerView(pointer);
+                        return (
+                            <li key={pointer.target} className="flex items-center gap-1">
+                                {view.href !== undefined ? (
+                                    <a
+                                        className="text-[var(--primary)] hover:underline"
+                                        href={view.href}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        {view.note ?? view.label}
+                                    </a>
+                                ) : (
+                                    <span>{view.label}</span>
+                                )}
+                                <CopyButton text={pointer.target} label="Copy the pull request" />
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </section>
+    );
+}
 
 export function Pointers({ data }: { data: ShowResult }) {
     if (data.pointers.length === 0) {
@@ -44,6 +142,14 @@ export function Pointers({ data }: { data: ShowResult }) {
                         {view.note !== undefined && (
                             <span className="min-w-0 truncate text-xs text-muted-foreground">{view.note}</span>
                         )}
+                        <CopyButton
+                            text={pointer.target}
+                            label={
+                                pointer.kind === "commit"
+                                    ? `Copy the commit ${pointer.target.slice(0, SHA_CHARS)}`
+                                    : `Copy ${view.label}`
+                            }
+                        />
                     </li>
                 );
             })}
@@ -61,13 +167,9 @@ const STATE_WORD: Record<string, string> = {
 export function Pairings({ data }: { data: ShowResult }) {
     const pairings = data.pairings ?? [];
 
+    // Pairing starts outside the browser, so an item without one shows no section at all.
     if (pairings.length === 0) {
-        return (
-            <Hint>
-                Not paired with an outside tracker. <code className="font-mono">{toolCommand("work pair")}</code> pairs
-                it.
-            </Hint>
-        );
+        return null;
     }
 
     return (
