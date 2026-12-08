@@ -35,7 +35,7 @@ const DEFAULT_FENCE_MS = 500;
 const RETRY_FAILED_MS = 30_000;
 /**
  * How long a watch this program added may go unused before a release ends it, when the caller names no time. Long on
- * purpose: Watchman 2026.07 keeps a deleted root's memory until the daemon restarts (a col-fe worktree: 104 MB stayed
+ * purpose: Watchman 2026.07 keeps a deleted root's memory until the daemon restarts (a large frontend worktree: 104 MB stayed
  * after `watch-del`, and watching it again added 99 MB more), so ending a root that comes back soon costs memory. What a
  * release buys is a smaller saved state and no event work for the root; the memory returns at the next restart.
  */
