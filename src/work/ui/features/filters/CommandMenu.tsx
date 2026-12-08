@@ -9,6 +9,8 @@ import {
     viewsFor,
 } from "@app/work/ui/features/filters/filters";
 import { KeyCaps, KeySheet } from "@app/work/ui/features/filters/KeySheet";
+import { onPaletteRequest, type PaletteRequest } from "@app/work/ui/features/filters/palette";
+import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import { useCommands } from "@app/work/ui/lib/commands";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { useWorkKeys, WORK_KEYS, type WorkKeyId } from "@app/work/ui/lib/keys";
@@ -44,12 +46,28 @@ const ITEM_CLASS = "data-[selected=true]:bg-[var(--work-wash-strong)] data-[sele
 export function CommandMenu({ project }: CommandMenuProps) {
     const [open, setOpen] = useState(false);
     const [sheet, setSheet] = useState(false);
+    const [request, setRequest] = useState<PaletteRequest>({});
 
     useWorkKeys({
-        palette: () => setOpen(true),
-        "palette-mod": () => setOpen((was) => !was),
+        palette: () => {
+            setRequest({});
+            setOpen(true);
+        },
+        "palette-mod": () => {
+            setRequest({});
+            setOpen((was) => !was);
+        },
         help: () => setSheet((was) => !was),
     });
+
+    useEffect(
+        () =>
+            onPaletteRequest((next) => {
+                setRequest(next);
+                setOpen(true);
+            }),
+        []
+    );
 
     return (
         <>
@@ -70,6 +88,7 @@ export function CommandMenu({ project }: CommandMenuProps) {
                     </DialogDescription>
                     <Palette
                         project={project}
+                        request={request}
                         onDone={() => setOpen(false)}
                         onShowKeys={() => {
                             setOpen(false);
@@ -115,11 +134,12 @@ function useSettled(value: string, ms: number): string {
 
 interface PaletteProps {
     project?: string;
+    request: PaletteRequest;
     onDone: () => void;
     onShowKeys: () => void;
 }
 
-function Palette({ project, onDone, onShowKeys }: PaletteProps) {
+function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
     const navigate = useNavigate();
     const pathname = useRouterState({ select: (state) => state.location.pathname });
     const { settings } = useWorkSettings();
@@ -127,16 +147,13 @@ function Palette({ project, onDone, onShowKeys }: PaletteProps) {
     const bulkReady = useBulkReady();
     const registered = useCommands();
     const projects = useQuery(workQuery("projects", {}));
-    const [query, setQuery] = useState("");
+    const { views } = useWebViews();
+    const [query, setQuery] = useState(request.query ?? "");
     const typed = useSettled(query.trim(), SEARCH_SETTLE_MS);
-    const searching = typed.length >= SEARCH_MIN;
+    const searching = typed.length >= SEARCH_MIN && request.only === undefined;
+    // Every project is searched (W1-55); the open project's items come first.
     const items = useQuery({
-        ...workQuery("list", {
-            q: typed,
-            limit: SEARCH_LIMIT,
-            fields: ["ref", "title", "state", "type", "project"],
-            ...(project === undefined ? {} : { project }),
-        }),
+        ...workQuery("list", { q: typed, limit: SEARCH_LIMIT, fields: ["ref", "title", "state", "type", "project"] }),
         enabled: searching,
         placeholderData: keepPreviousData,
     });
@@ -225,9 +242,9 @@ function Palette({ project, onDone, onShowKeys }: PaletteProps) {
             });
         }
 
-        for (const view of viewsFor(settings.savedViews, project)) {
+        for (const view of viewsFor(views, project)) {
             commands.push({
-                id: `saved-${view.project ?? ""}-${view.name}`,
+                id: `saved-${view.id}`,
                 group: "Saved views",
                 label: view.name,
                 run: () => goWorkspace(viewPatch(parseViewSearch(view.search))),
@@ -260,14 +277,21 @@ function Palette({ project, onDone, onShowKeys }: PaletteProps) {
         });
     }
 
-    const shown = commands.filter((command) => matchesQuery(`${command.label} ${command.group}`, query));
+    const shown = commands.filter(
+        (command) =>
+            (request.only === undefined || command.group === request.only) &&
+            matchesQuery(`${command.label} ${command.group}`, query)
+    );
     const groups = [...new Set(shown.map((command) => command.group))];
-    const rows = searching ? foundItems(items.data ?? []) : [];
+    const found = searching ? foundItems(items.data ?? []) : [];
+    const rows = [...found.filter((row) => row.project === project), ...found.filter((row) => row.project !== project)];
 
     return (
         <Command shouldFilter={false} loop className="bg-background">
             <CommandInput
-                placeholder="Find an item or run a command"
+                placeholder={
+                    request.only === "Projects" ? "Jump to a project" : "Find an item in any project, or run a command"
+                }
                 value={query}
                 onValueChange={setQuery}
                 data-e2e="work-command-input"
@@ -283,7 +307,7 @@ function Palette({ project, onDone, onShowKeys }: PaletteProps) {
                     <p className="px-4 py-2 text-muted-foreground text-xs">Searching items…</p>
                 )}
                 {rows.length > 0 && (
-                    <CommandGroup heading={project === undefined ? "Items" : `Items in ${project}`}>
+                    <CommandGroup heading="Items in every project">
                         {rows.map((row) => (
                             <CommandItem
                                 className={ITEM_CLASS}
@@ -297,9 +321,7 @@ function Palette({ project, onDone, onShowKeys }: PaletteProps) {
                             >
                                 {row.state !== undefined && <StateGlyph state={row.state} />}
                                 <span className="work-row-title">{row.title}</span>
-                                {project === undefined && row.project !== undefined && (
-                                    <span className="work-ref">{row.project}</span>
-                                )}
+                                {row.project !== undefined && <span className="work-ref">{row.project}</span>}
                                 <span className="work-ref">{row.ref}</span>
                             </CommandItem>
                         ))}

@@ -3,12 +3,14 @@
  * due presets, the saved views and the rows of the key sheet. Every function is pure, so the bar, the palette and
  * their tests read one set of rules.
  */
+import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { WORK_KEYS, type WorkKeySpec } from "@app/work/ui/lib/keys";
-import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import { parseWorkSearch, type SeverityFilter, type WorkSearch } from "@app/work/ui/lib/search";
 import type { SavedView } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { defaultParseSearch, defaultStringifySearch } from "@tanstack/react-router";
+import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { z } from "zod";
 
 /** The keys of the search that narrow the rows. */
 export const FILTER_KEYS = [
@@ -16,6 +18,8 @@ export const FILTER_KEYS = [
     "type",
     "severity",
     "tag",
+    "tagMode",
+    "notTag",
     "worker",
     "for",
     "under",
@@ -28,7 +32,17 @@ export const FILTER_KEYS = [
 /** The keys that shape the rows without narrowing them. A saved view keeps them; `item` (the open detail) it never keeps. */
 export const SHAPE_KEYS = ["view", "group", "lanes", "sort"] as const satisfies readonly (keyof WorkSearch)[];
 
-export type FilterChipId = "state" | "type" | "severity" | "tag" | "worker" | "for" | "under" | "due" | "closed";
+export type FilterChipId =
+    | "state"
+    | "type"
+    | "severity"
+    | "tag"
+    | "notTag"
+    | "worker"
+    | "for"
+    | "under"
+    | "due"
+    | "closed";
 
 export interface FilterChipData {
     id: FilterChipId;
@@ -40,7 +54,8 @@ const CHIP_KEYS: Record<FilterChipId, readonly (keyof WorkSearch)[]> = {
     state: ["state"],
     type: ["type"],
     severity: ["severity"],
-    tag: ["tag"],
+    tag: ["tag", "tagMode"],
+    notTag: ["notTag"],
     worker: ["worker"],
     for: ["for"],
     under: ["under"],
@@ -59,7 +74,16 @@ function cleared(keys: readonly (keyof WorkSearch)[]): Partial<WorkSearch> {
 }
 
 export function workerLabel(worker: string): string {
-    return worker === "me" ? "Me" : worker;
+    if (worker === "me") {
+        return "Me";
+    }
+
+    return worker === "none" ? "Nobody" : worker;
+}
+
+/** A severity of the filter in words; "none" is the items nobody judged. */
+export function severityLabel(value: SeverityFilter): string {
+    return value === "none" ? "Not judged" : (severityFace(value)?.label ?? value);
 }
 
 /** A day of the URL (YYYY-MM-DD) as the local midnight of that day. */
@@ -108,16 +132,20 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
     }
 
     if (search.severity !== undefined) {
-        const labels = search.severity.map((severity) => severityFace(severity)?.label ?? severity);
-        chips.push({ id: "severity", label: "Severity", value: labels.join(", ") });
+        chips.push({ id: "severity", label: "Severity", value: search.severity.map(severityLabel).join(", ") });
     }
 
     if (search.tag !== undefined) {
-        chips.push({ id: "tag", label: "Tag", value: search.tag });
+        const all = search.tagMode === "all" && search.tag.length > 1;
+        chips.push({ id: "tag", label: all ? "Tags" : "Tag", value: search.tag.join(all ? " and " : " or ") });
+    }
+
+    if (search.notTag !== undefined) {
+        chips.push({ id: "notTag", label: "Not tag", value: search.notTag.join(", ") });
     }
 
     if (search.worker !== undefined) {
-        chips.push({ id: "worker", label: "Worker", value: workerLabel(search.worker) });
+        chips.push({ id: "worker", label: "Worker", value: search.worker.map(workerLabel).join(", ") });
     }
 
     if (search.for !== undefined) {
@@ -202,7 +230,7 @@ export interface BuiltinView {
 }
 
 export const BUILTIN_VIEWS: readonly BuiltinView[] = [
-    { id: "my-active", name: "My active", search: () => ({ state: ["active"], worker: "me" }) },
+    { id: "my-active", name: "My active", search: () => ({ state: ["active"], worker: ["me"] }) },
     { id: "waits-for-me", name: "Waits for me", search: () => ({ state: ["fixed"] }) },
     { id: "spotted", name: "Spotted", search: () => ({ state: ["spotted"] }) },
     {
@@ -211,6 +239,13 @@ export const BUILTIN_VIEWS: readonly BuiltinView[] = [
         search: () => ({ type: ["epic"], state: ["open", "active", "fixed", "reopened"] }),
     },
     { id: "due-this-week", name: "Due this week", search: (today) => dueRange("this-week", today) },
+    { id: "overdue", name: "Overdue", search: (today) => dueRange("overdue", today) },
+    {
+        id: "unassigned",
+        name: "Unassigned",
+        search: () => ({ state: ["open", "reopened"], worker: ["none"] }),
+    },
+    { id: "no-severity", name: "No severity", search: () => ({ severity: ["none"] }) },
     {
         id: "recently-changed",
         name: "Recently changed",
@@ -239,12 +274,12 @@ function picked(search: Partial<WorkSearch>): Record<string, unknown> {
 
 /** The search part of a workspace URL for a view, as the router writes it ("?state=…"), without the open item. */
 export function viewSearchString(search: Partial<WorkSearch>): string {
-    return defaultStringifySearch(picked(search));
+    return stringifyWorkUrl(picked(search));
 }
 
 /** A stored view's search string read back through the workspace schema, so a key that no longer parses is dropped. */
 export function parseViewSearch(text: string): WorkSearch {
-    return parseWorkSearch(defaultParseSearch(text));
+    return parseWorkSearch(parseWorkUrl(text));
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
@@ -258,19 +293,104 @@ export function viewMatches(view: Partial<WorkSearch>, current: WorkSearch): boo
     return keys.every((key) => sameValue(view[key], current[key]));
 }
 
+/** One saved view of "web.views": its search string, and the columns and sort of the grid when it was saved. */
+export interface WebView {
+    id: string;
+    name: string;
+    /** "all": every project; otherwise the one project it was saved for. */
+    scope: string;
+    /** The search part of a workspace URL. */
+    search: string;
+    columns?: string[];
+    sort?: string[];
+}
+
+export interface WebViewsDoc {
+    v: 1;
+    views: WebView[];
+}
+
+export const WEB_VIEWS_KEY = "web.views";
+
+const webViewSchema = z.object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    scope: z.string().min(1),
+    search: z.string(),
+    columns: z.array(z.string()).optional(),
+    sort: z.array(z.string()).optional(),
+});
+
+const viewsDocSchema = z.object({ v: z.literal(1), views: z.array(z.unknown()) });
+
+/** An id no other view of this browser has; the time keeps them in the order they were made. */
+export function newViewId(now: number = Date.now()): string {
+    return `v_${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** The views of the settings before "web.views" (v0: `{ name, project?, search }`), as views of the new shape. */
+export function viewsFromSettings(saved: readonly SavedView[]): WebView[] {
+    return saved.map((view, index) => ({
+        id: `v_legacy${index}`,
+        name: view.name,
+        scope: view.project ?? "all",
+        search: view.search,
+    }));
+}
+
+/** The stored value of "web.views", in every shape it had; an entry that does not parse is left out. */
+export function parseViewsDoc(raw: unknown): WebViewsDoc {
+    const doc = viewsDocSchema.safeParse(raw);
+    const entries: unknown[] = doc.success ? doc.data.views : Array.isArray(raw) ? raw : [];
+
+    return {
+        v: 1,
+        views: entries.flatMap((entry, index) => {
+            const view = webViewSchema.safeParse(entry);
+
+            if (view.success) {
+                return [view.data];
+            }
+
+            const old = z.object({ name: z.string().min(1), project: z.string().optional(), search: z.string() });
+            const legacy = old.safeParse(entry);
+            return legacy.success
+                ? viewsFromSettings([legacy.data]).map((v) => ({ ...v, id: `v_legacy${index}` }))
+                : [];
+        }),
+    };
+}
+
 /** The saved views that apply in a project: those saved for it, and those saved for every project. */
-export function viewsFor(saved: readonly SavedView[], project: string): SavedView[] {
-    return saved.filter((view) => view.project === undefined || view.project === project);
+export function viewsFor(views: readonly WebView[], project: string): WebView[] {
+    return views.filter((view) => view.scope === "all" || view.scope === project);
 }
 
-/** The list with this view saved; a view of the same name and project is replaced in its place. */
-export function upsertView(saved: readonly SavedView[], view: SavedView): SavedView[] {
-    const at = saved.findIndex((entry) => entry.name === view.name && entry.project === view.project);
-    return at === -1 ? [...saved, view] : saved.map((entry, index) => (index === at ? view : entry));
+/** The view of this name in this scope, the one a save under that name would replace. */
+export function viewNamed(views: readonly WebView[], name: string, scope: string): WebView | undefined {
+    const wanted = name.trim().toLowerCase();
+    return views.find((view) => view.scope === scope && view.name.toLowerCase() === wanted);
 }
 
-export function removeView(saved: readonly SavedView[], view: SavedView): SavedView[] {
-    return saved.filter((entry) => !(entry.name === view.name && entry.project === view.project));
+/** The list with this view saved; a view with the same id is replaced in its place. */
+export function upsertView(views: readonly WebView[], view: WebView): WebView[] {
+    const at = views.findIndex((entry) => entry.id === view.id);
+    return at === -1 ? [...views, view] : views.map((entry, index) => (index === at ? view : entry));
+}
+
+export function removeView(views: readonly WebView[], id: string): WebView[] {
+    return views.filter((entry) => entry.id !== id);
+}
+
+/** The list with a removed view back at its old place. */
+export function restoreView(views: readonly WebView[], view: WebView, at: number): WebView[] {
+    const next = removeView(views, view.id);
+    return [...next.slice(0, at), view, ...next.slice(at)];
+}
+
+/** True when the search narrows or shapes the rows, so a view of it is worth a name. */
+export function hasFilter(search: Partial<WorkSearch>): boolean {
+    return [...FILTER_KEYS, "group", "lanes", "sort"].some((key) => search[key as keyof WorkSearch] !== undefined);
 }
 
 /** True when every word of the query is in the text, in any order and case. */
@@ -335,6 +455,130 @@ export function vocabOptions(
         }));
 }
 
+/** The fields whose options carry a count of the rows a pick would show. */
+export type FacetField = "state" | "type" | "severity" | "tag";
+
+/**
+ * The search the counts are read against: the same rows, without the facet filters, so each field can be counted
+ * as if its own pick were not made yet (the worker stays: "me" is known to the store only).
+ */
+export function facetBase(search: WorkSearch): WorkSearch {
+    return {
+        ...search,
+        state: undefined,
+        type: undefined,
+        severity: undefined,
+        tag: undefined,
+        tagMode: undefined,
+        notTag: undefined,
+    };
+}
+
+function tagsOf(node: Pick<OutlineNode, "tags">): string[] {
+    return node.tags.map((tag) => tag.toLowerCase());
+}
+
+/** True when a node passes every facet filter of the search but the one of `skip`. */
+function passesFacets(node: OutlineNode, search: WorkSearch, skip: FacetField | undefined): boolean {
+    const tags = tagsOf(node);
+    const severity = search.severity;
+    const wanted = search.tag?.map((tag) => tag.toLowerCase());
+
+    return (
+        (skip === "state" || search.state === undefined || search.state.includes(node.state)) &&
+        (skip === "type" || search.type === undefined || search.type.some((type) => type === node.type)) &&
+        (skip === "severity" ||
+            severity === undefined ||
+            severity.some((value) => (value === "none" ? node.severity === undefined : node.severity === value))) &&
+        (skip === "tag" ||
+            wanted === undefined ||
+            (search.tagMode === "all"
+                ? wanted.every((tag) => tags.includes(tag))
+                : wanted.some((tag) => tags.includes(tag)))) &&
+        (search.notTag === undefined || !search.notTag.some((tag) => tags.includes(tag.toLowerCase())))
+    );
+}
+
+/**
+ * Whether a node shows under a view's search, for the count on a quick view tab; undefined when only the store can
+ * say (the worker "me", a text query).
+ */
+export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>): boolean | undefined {
+    if (search.q !== undefined || search.worker?.includes("me") === true) {
+        return undefined;
+    }
+
+    if (!node.match || node.type === "project") {
+        return false;
+    }
+
+    const due = node.due;
+    const worker = search.worker;
+    return (
+        passesFacets(node, { ...search }, undefined) &&
+        (worker === undefined ||
+            worker.some((value) => (value === "none" ? node.worker === undefined : node.worker === value))) &&
+        (search.dueFrom === undefined || (due !== undefined && due >= search.dueFrom)) &&
+        (search.dueTo === undefined || (due !== undefined && due <= search.dueTo))
+    );
+}
+
+export interface FacetCounts {
+    states: Record<string, number>;
+    types: Record<string, number>;
+    /** "none" counts the items nobody judged. */
+    severities: Record<string, number>;
+    /** Without case; each tag in the spelling most of its items use. */
+    tags: { tag: string; count: number }[];
+}
+
+/**
+ * The counts of the menu, read from the rows of `facetBase(search)`: each option counts the matching rows that a pick
+ * of it would show beside the other filters, so the number on an option is the number of rows the list shows.
+ */
+export function facetCounts(nodes: readonly OutlineNode[], search: WorkSearch): FacetCounts {
+    const counts: FacetCounts = { states: {}, types: {}, severities: {}, tags: [] };
+    const tagCount = new Map<string, { count: number; spellings: Map<string, number> }>();
+    const bump = (record: Record<string, number>, key: string) => {
+        record[key] = (record[key] ?? 0) + 1;
+    };
+
+    for (const node of nodes) {
+        if (!node.match || node.type === "project") {
+            continue;
+        }
+
+        if (passesFacets(node, search, "state")) {
+            bump(counts.states, node.state);
+        }
+
+        if (passesFacets(node, search, "type")) {
+            bump(counts.types, node.type);
+        }
+
+        if (passesFacets(node, search, "severity")) {
+            bump(counts.severities, node.severity ?? "none");
+        }
+
+        if (passesFacets(node, search, "tag")) {
+            for (const tag of new Set(node.tags)) {
+                const entry = tagCount.get(tag.toLowerCase()) ?? { count: 0, spellings: new Map<string, number>() };
+                entry.count++;
+                entry.spellings.set(tag, (entry.spellings.get(tag) ?? 0) + 1);
+                tagCount.set(tag.toLowerCase(), entry);
+            }
+        }
+    }
+
+    counts.tags = [...tagCount.values()]
+        .map((entry) => ({
+            tag: [...entry.spellings.entries()].sort((a, b) => b[1] - a[1])[0][0],
+            count: entry.count,
+        }))
+        .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+    return counts;
+}
+
 /** Items as menu options by title; two items with one title show their refs, since the menu answers with the label. */
 export function titleOptions(rows: readonly { ref: string; title: string }[]): FacetOption[] {
     const seen = new Map<string, number>();
@@ -351,9 +595,30 @@ export function titleOptions(rows: readonly { ref: string; title: string }[]): F
 
 export const KEY_GROUPS = ["Move", "Item", "View", "Find"] as const satisfies readonly WorkKeySpec["group"][];
 
-/** The key table in the sheet's sections. */
-export function keysByGroup(): { group: WorkKeySpec["group"]; keys: WorkKeySpec[] }[] {
-    return KEY_GROUPS.map((group) => ({ group, keys: WORK_KEYS.filter((spec) => spec.group === group) }));
+export interface KeyRow {
+    id: string;
+    label: string;
+    /** Every shortcut of this action: "." and "mod+k" both open the command menu. */
+    keys: string[];
+}
+
+/** The key table in the sheet's sections; two shortcuts of one action share a row. */
+export function keysByGroup(): { group: WorkKeySpec["group"]; rows: KeyRow[] }[] {
+    return KEY_GROUPS.map((group) => {
+        const rows: KeyRow[] = [];
+
+        for (const spec of WORK_KEYS.filter((entry) => entry.group === group)) {
+            const same = rows.find((row) => row.label === spec.label);
+
+            if (same === undefined) {
+                rows.push({ id: spec.id, label: spec.label, keys: [spec.keys] });
+            } else {
+                same.keys.push(spec.keys);
+            }
+        }
+
+        return { group, rows };
+    });
 }
 
 /** The presses of a shortcut: "g t" is two, "mod+k" one. */

@@ -35,6 +35,14 @@ export function KeySheet({ open, onOpenChange }: KeySheetProps) {
             <DialogContent
                 className="gap-0 p-0 sm:max-w-md"
                 data-e2e="work-key-sheet"
+                // The sheet opens from a key or a click; the focus goes to the sheet itself, not to Close with a ring.
+                onOpenAutoFocus={(event) => {
+                    event.preventDefault();
+
+                    if (event.currentTarget instanceof HTMLElement) {
+                        event.currentTarget.focus();
+                    }
+                }}
                 // Escape closes the sheet only; without the mark the bulk bar would also clear the selection.
                 onEscapeKeyDown={(event) => {
                     event.preventDefault();
@@ -44,17 +52,25 @@ export function KeySheet({ open, onOpenChange }: KeySheetProps) {
                 <DialogHeader className="border-border border-b px-4 py-3">
                     <DialogTitle>Keyboard shortcuts</DialogTitle>
                     <DialogDescription>
-                        Escape and the command menu keys work in a text field too. The other keys work outside one.
+                        Escape and the command menu keys work in a text field too. The other keys work outside one, on
+                        the row the cursor is on or on the open item.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="max-h-[70vh] overflow-auto pb-2">
-                    {keysByGroup().map(({ group, keys }) => (
+                    {keysByGroup().map(({ group, rows }) => (
                         <section key={group} aria-label={group}>
                             <h3 className="px-4 pt-3 pb-1 font-medium text-muted-foreground text-xs">{group}</h3>
-                            {keys.map((spec) => (
-                                <div key={spec.id} className="work-row" data-key={spec.id}>
-                                    <span className="work-row-title">{spec.label}</span>
-                                    <KeyCaps keys={spec.keys} />
+                            {rows.map((row) => (
+                                <div key={row.id} className="work-row" data-key={row.id}>
+                                    <span className="work-row-title">{row.label}</span>
+                                    <span className="flex flex-none items-center gap-2">
+                                        {row.keys.map((keys, index) => (
+                                            <Fragment key={keys}>
+                                                {index > 0 && <span className="text-muted-foreground text-xs">or</span>}
+                                                <KeyCaps keys={keys} />
+                                            </Fragment>
+                                        ))}
+                                    </span>
                                 </div>
                             ))}
                         </section>

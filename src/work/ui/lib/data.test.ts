@@ -62,8 +62,8 @@ describe("the outline in the cache", () => {
     test("the URL's search becomes the params of the read, and nothing else", () => {
         expect(outlineParams("demo", {})).toEqual({ project: "demo" });
         expect(
-            outlineParams("demo", { under: "w_a", state: ["open"], tag: "ui", q: "tree", closed: true, for: "human" })
-        ).toEqual({ project: "demo", root: "w_a", state: ["open"], tag: "ui", q: "tree", closed: true });
+            outlineParams("demo", { under: "w_a", state: ["open"], tag: ["ui"], q: "tree", closed: true, for: "human" })
+        ).toEqual({ project: "demo", root: "w_a", state: ["open"], tag: ["ui"], q: "tree", closed: true });
     });
 
     test("a filter the store does not take keeps a failed node only as the path to a match", () => {

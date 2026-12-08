@@ -13,7 +13,7 @@ import {
     type WorkInput,
 } from "@app/work/ui/lib/api";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
-import type { WorkSearch } from "@app/work/ui/lib/search";
+import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
 import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -366,9 +366,17 @@ async function writeWithUndo<M extends WorkMethodName>(
 /** The tree of a project for the URL's search. The rows of the last search stay while the next one loads. */
 export function useOutline(project: string, search: WorkSearch) {
     const { for: forWhom, dueFrom, dueTo } = search;
+    // The severity filter is refined here only when it holds "none"; joined, so a new array of the same values keeps it.
+    const severities = search.severity?.includes("none") ? search.severity.join(",") : undefined;
     const select = useCallback(
-        (data: OutlineResult) => refineOutline(data, { for: forWhom, dueFrom, dueTo }),
-        [forWhom, dueFrom, dueTo]
+        (data: OutlineResult) =>
+            refineOutline(data, {
+                for: forWhom,
+                dueFrom,
+                dueTo,
+                severity: severities === undefined ? undefined : parseWorkSearch({ severity: severities }).severity,
+            }),
+        [forWhom, dueFrom, dueTo, severities]
     );
 
     return useQuery({

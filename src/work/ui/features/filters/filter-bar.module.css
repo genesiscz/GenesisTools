@@ -6,25 +6,37 @@
     display: contents;
 }
 
-/* The bar has two rows: the controls, and under them the chips over the whole width, so three filters never stack
-   in a narrow column. The toolbar and its wrapper give up their boxes above, which makes the chip frame and the
-   actions items of the workspace bar itself. The frame springs to the height of its chips, so the room under it
-   is a margin, not a padding. */
+/* The chips sit in the free room of the first row, next to the search field (W1-56); they move to a row of their own
+   only when that room is narrower than about two chips. */
 .filters > [role="group"] > div:first-of-type {
-    order: 10;
-    flex: 0 0 100%;
-    margin-bottom: 0.375rem;
+    flex: 1 1 16rem;
+    min-width: 0;
 }
 
-/* No filter, no second row: Arc's "No filters applied" note is not worth a row of its own. */
+/* No filter: Arc's "No filters applied" note keeps its room empty. */
 .filters > [role="group"]:not(:has([data-chip-remove])) > div:first-of-type {
-    display: none;
+    visibility: hidden;
 }
 
-/* The actions (add filter, due range, views, clear all) sit at the end of the first row, closer than Arc's default. */
+/* The actions (add filter, due, views, clear all) sit at the end of the first row, closer than Arc's default. */
 .filters > [role="group"] > div:nth-of-type(2) {
     gap: 0.25rem;
     margin-left: auto;
+}
+
+/* "Clear all" is a live button, not a dim note (W1-58). It is the only button the toolbar wraps in a slot span. */
+.filters > [role="group"] > div:nth-of-type(2) > span > button {
+    color: var(--foreground);
+    font-weight: 500;
+}
+
+.filters > [role="group"] > div:nth-of-type(2) > span > button:hover {
+    color: var(--primary);
+    text-decoration: underline;
+}
+
+.status:empty {
+    display: none;
 }
 
 /* The search field keeps its label for screen readers only: the bar has no room for a visible one. */
