@@ -5,10 +5,11 @@
  */
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { WORK_KEYS, type WorkKeySpec } from "@app/work/ui/lib/keys";
-import { parseWorkSearch, type SeverityFilter, type WorkSearch } from "@app/work/ui/lib/search";
+import { parseWorkSearch, SEVERITY_FILTERS, type SeverityFilter, type WorkSearch } from "@app/work/ui/lib/search";
 import type { SavedView } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { ITEM_STATES, ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { z } from "zod";
 
@@ -391,6 +392,86 @@ export function restoreView(views: readonly WebView[], view: WebView, at: number
 /** True when the search narrows or shapes the rows, so a view of it is worth a name. */
 export function hasFilter(search: Partial<WorkSearch>): boolean {
     return [...FILTER_KEYS, "group", "lanes", "sort"].some((key) => search[key as keyof WorkSearch] !== undefined);
+}
+
+/**
+ * The operators a person may type in the search field (M2-9): "type:bug severity:critical,high -tag:q1 worker:none
+ * no:severity". Each known operator becomes a filter; every other word stays the text query.
+ */
+export function parseQueryOperators(text: string): { patch: Partial<WorkSearch>; rest: string } {
+    const patch: Partial<WorkSearch> = {};
+    const rest: string[] = [];
+    const add = <T extends string>(list: T[] | undefined, values: readonly T[]): T[] => [
+        ...(list ?? []),
+        ...values.filter((value) => !list?.includes(value)),
+    ];
+
+    for (const word of text.split(/\s+/).filter((part) => part.length > 0)) {
+        const match = /^(-?)([a-z]+):(.+)$/i.exec(word);
+        const values = match?.[3].split(",").filter((value) => value.length > 0) ?? [];
+        const key = match?.[2].toLowerCase();
+        const not = match?.[1] === "-";
+        const pick = <T extends string>(vocab: readonly T[]) =>
+            values.flatMap((value) => vocab.filter((entry) => entry === value.toLowerCase()));
+
+        if (key === "state" && !not && pick(ITEM_STATES).length > 0) {
+            patch.state = add(patch.state, pick(ITEM_STATES));
+        } else if (key === "type" && !not && pick(ITEM_TYPES).length > 0) {
+            patch.type = add(patch.type, pick(ITEM_TYPES));
+        } else if ((key === "severity" || key === "sev") && !not && pick(SEVERITY_FILTERS).length > 0) {
+            patch.severity = add(patch.severity, pick(SEVERITY_FILTERS));
+        } else if (key === "tag" && values.length > 0) {
+            if (not) {
+                patch.notTag = add(patch.notTag, values);
+            } else {
+                patch.tag = add(patch.tag, values);
+            }
+        } else if (key === "worker" && !not && values.length > 0) {
+            patch.worker = add(patch.worker, values);
+        } else if (key === "no" && values.includes("severity")) {
+            patch.severity = add(patch.severity, ["none"]);
+        } else if (key === "no" && values.includes("worker")) {
+            patch.worker = add(patch.worker, ["none"]);
+        } else {
+            rest.push(word);
+        }
+    }
+
+    return { patch, rest: rest.join(" ") };
+}
+
+/** A search with the typed operators added to the filters it already has. */
+export function withOperators(search: WorkSearch, patch: Partial<WorkSearch>): Partial<WorkSearch> {
+    const merged: Partial<WorkSearch> = {};
+    const union = <T extends string>(left: readonly T[] | undefined, right: readonly T[] | undefined) =>
+        right === undefined ? undefined : [...new Set([...(left ?? []), ...right])];
+
+    // Only the keys the operators name, so a plain query stays one replaced step of the history.
+    if (patch.state !== undefined) {
+        merged.state = union(search.state, patch.state);
+    }
+
+    if (patch.type !== undefined) {
+        merged.type = union(search.type, patch.type);
+    }
+
+    if (patch.severity !== undefined) {
+        merged.severity = union(search.severity, patch.severity);
+    }
+
+    if (patch.tag !== undefined) {
+        merged.tag = union(search.tag, patch.tag);
+    }
+
+    if (patch.notTag !== undefined) {
+        merged.notTag = union(search.notTag, patch.notTag);
+    }
+
+    if (patch.worker !== undefined) {
+        merged.worker = union(search.worker, patch.worker);
+    }
+
+    return merged;
 }
 
 /** True when every word of the query is in the text, in any order and case. */

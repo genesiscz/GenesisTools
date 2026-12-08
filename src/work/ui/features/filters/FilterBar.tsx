@@ -3,7 +3,14 @@ import { BulkActions } from "@app/work/ui/features/filters/BulkActions";
 import { DueRange } from "@app/work/ui/features/filters/DueRange";
 import { useFilterFields } from "@app/work/ui/features/filters/fields";
 import styles from "@app/work/ui/features/filters/filter-bar.module.css";
-import { chipRemoval, clearChips, filterChips, isFilterChipId } from "@app/work/ui/features/filters/filters";
+import {
+    chipRemoval,
+    clearChips,
+    filterChips,
+    isFilterChipId,
+    parseQueryOperators,
+    withOperators,
+} from "@app/work/ui/features/filters/filters";
 import { ItemKeys } from "@app/work/ui/features/filters/ItemKeys";
 import { SavedViews } from "@app/work/ui/features/filters/SavedViews";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
@@ -57,7 +64,11 @@ export function FilterBar(props: FilterBarProps) {
             <QueryField
                 inputRef={queryInput}
                 value={search.q ?? ""}
-                onCommit={(text) => onSearchChange({ q: text.length === 0 ? undefined : text })}
+                onCommit={(text) => {
+                    // "severity:critical tag:perf login" sets two filters and searches the word.
+                    const { patch, rest } = parseQueryOperators(text);
+                    onSearchChange({ ...withOperators(search, patch), q: rest.length === 0 ? undefined : rest });
+                }}
             />
             <div className={styles.filters}>
                 <FilterToolbar
@@ -141,7 +152,7 @@ function QueryField({ inputRef, value, onCommit }: QueryFieldProps) {
             <SearchField
                 ref={inputRef}
                 label="Search items"
-                placeholder="Search"
+                placeholder="Search, or severity:high tag:ui"
                 value={text}
                 onValueChange={setText}
                 data-e2e="work-filter-query"
