@@ -237,7 +237,7 @@ skill loaded. Keep the quotes: an install path can contain spaces.
 | `<<< copy to=<path> symbol=<name>` / `lines=<first>-<last>` (empty body) | paste that block into `<path>` and leave this file untouched (a seat's scratch file, a spike, another worktree) |
 | `<<< copy … sha256=<hex>` | refuse the batch when the located block no longer hashes to this (8 or more hex characters of the block's sha256; a dry run prints it) |
 | `<<< copy … at=replace` (body is the target declaration's name) | swap that declaration of the target, doc comment included, for the block |
-| `<<< copy … imports=fix` | the target gains the imports the block uses (TS/JS only); nothing in the source changes |
+| `<<< copy … imports=fix` | the target gains the imports the block uses (TS/JS, Swift, PHP); nothing in the source changes |
 
 Per-file post-conditions go between `@@` and the first op: `expect: text` (must be present
 afterwards), `absent: text` (must be gone), `absent-in-change: text` (must not be in a line
@@ -541,15 +541,19 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
 - `at=replace` takes the target declaration's name as the body and swaps it, doc comment included. A
   script writes `at: { replace: { symbol } }` or `{ replace: { between: { start, end } } }`. The target
   must exist.
-- `imports=fix` on a copy only adds the target's imports (TS/JS). It never edits the source or an
-  importer, and `visibility=widen` is refused with a copy. Swift and PHP copies use ordinary ops for imports.
+- `imports=fix` on a copy only adds the target's imports (TS/JS, Swift, PHP). It never edits the source or an
+  importer, and `visibility=widen` is refused with a copy.
   - A name the block uses that stays in the source must be exported there, or copied along
-    (`<<< copy … symbol=<helper> imports=fix`); the refusal prints that marker.
+    (`<<< copy … symbol=<helper> imports=fix`); the refusal prints that marker. In Swift a `private`
+    helper is refused the same way, and a name of another or unknown module is a warning with that marker.
+  - The target's own import of a copied name from the source is dropped (TS `import { walk } from "./src"`,
+    PHP `use App\Values\Money;`); an import of that name from anywhere else is refused.
+  - A Swift copy inside one module, or a PHP copy inside one namespace, declares the same thing twice: a warning.
   - A relative import of the source (`./types` beside a scratch file) is re-pointed at the source's
     folder, so the target may import from outside the project. The run warns about every such import:
     copy that file too, or point the import at the project's own module.
-- `at=replace` swaps the declaration only: an import that only the old declaration used stays in the
-  target, unused. Remove it with an ordinary op in the same spec.
+- `at=replace` with `imports=fix` also drops the target imports (TS/JS) and `use` entries (PHP) that only the
+  old declaration used. Without `imports=fix` they stay, unused. Swift module imports always stay.
 - The `genesis_replace` MCP tool takes the same markers through its `spec` door; there is no separate key.
 - A copy reads its source as it is before the batch: an edit of the source earlier in the same spec
   does not reach the copy, and a `sha256=` pins the pre-batch text. Copy in one run, edit in the next.
@@ -561,7 +565,10 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
 
 It refuses rather than guesses: an unknown symbol, a symbol declared more than once in the file, a
 line range outside the file, a marker that never appears, or `from` equal to `to` all fail
-pre-flight with the reason.
+pre-flight with the reason. A declaration named by symbol that shares its last line with other code
+(`export const a = 1; export const b = 2;`) is refused too, for a move, a copy, a replace and
+`delete symbol=`: whole-line edits would take that code along. A block ends at its closing `}` or at
+its first `;` outside brackets, so a comment after it on the line is fine.
 
 ### Splitting a file: `imports=fix`
 
@@ -601,6 +608,9 @@ the spec is no longer printed, so a clean run means every case was handled.
 - Refused, with the fix: a block that holds an import statement (fix: the `lines=` range without
   them) or an `export default`; a declaration that must cross the cut but is not exported (fix:
   `visibility=widen`, or move it along); `imports=fix` on some moves out of a file but not all.
+- An import whose bindings all leave goes, unless its module runs code when it loads (a top-level
+  `register();`, `if (…) {…}`, `module.exports = …`, or a stylesheet): then it stays as `import "./register";`,
+  so the code still runs. A type import, a package and a module of declarations only are dropped.
 - Warned, with the op: a name reached through a namespace import (`U.moved`: a second namespace
   import plus a `regex` op), a string path in a call (`import("…")`, `jest.mock("…")`), two files
   that now import each other (moves into a third file).
