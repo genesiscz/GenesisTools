@@ -59,6 +59,50 @@ applies them for you:
    agent id the spawn returned. `usage` moves each start to the prompt row in the transcript
    nearest in time (up to 120 s either side), so a late log does not shift tokens into the wrong
    phase. A role that is not a seat (the judge) is tracked as `--seat judge --agent <id>`.
+4. **A seat that finishes before its peers keeps its own cache warm by polling.** A round needs
+   every seat's file before the next snapshot, so a fast seat would sit idle until the slowest one
+   ends, and its cache goes cold after 5 minutes. Its brief therefore tells it not to end its turn
+   but to run `arena.ts wait --seat <n> --until round=<R>` (`status=grounded` after phase 2) again
+   and again. Each call returns within 170 s (under the 180 s after which Claude Code moves a
+   subagent's foreground command to the background and ends its turn), so the seat makes an API
+   call at least every 4 minutes, and each call reads the cache and keeps it alive. Exit 0 means
+   every peer is there: the seat ends its turn with its report. Exit 3 means it waits on: it runs
+   the same command again at once. Exit 4 means the seat has not set its own field yet: waiting
+   then could deadlock two seats that each wait for the other, so the script refuses, and the seat
+   finishes its step first. After 30 minutes of polling it ends its turn anyway and names
+   the seat it waited for, because that peer has likely stopped (a rate limit, an error). The cost
+   is one cache read of the seat's context per poll, about a tenth of the cold resume it saves.
+   The orchestrator then gets every seat's completion within about 3 minutes of the last one, and
+   each resume after the snapshot is warm (Martin, 2026-12-08: "every 4 minutes it should wakeup
+   until the second one is rdy").
+
+## Code the seats write: one place, marked blocks, lifted without retyping
+
+Martin, 2026-12-08, after seats wrote probe files such as `arena-seat1/peer2p.ts` into ad hoc scratch folders:
+"they have pre-defined place where they do these ... they will cp / log it for you so you can easily take the
+parts and implement it right away when the arena settles".
+
+- **One folder per seat:** `<dir>/code/seat-<n>/` (`init` creates it with `probes/`). Probes, compile
+  checks of a peer's code and throwaway files go into `probes/`, named `<row id>-<what>.ts` (`L3-flat-row.ts`),
+  so a round entry cites its evidence by path. Nothing goes to `/tmp` or a folder the seat invents.
+- **One compiled design file:** `<dir>/code/seat-<n>/final.ts` holds every code block of section 3, and it
+  compiles (`tsc-rs --noEmit` with a `tsconfig.json` in the same folder that points at the real code).
+  Each block a builder will need sits between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
+- **The seat file cites, it does not copy:** section 3 shows signatures and short excerpts, and names each full
+  block as `code/seat-<n>/final.ts#<name>`. This keeps a seat file small (round 1 of the CmsDocumentsTable
+  arena had seat files of 150 KB, mostly repeated code), so a fresh seat or a peer reads it cheaply.
+- **The log for the orchestrator:** `arena.ts blocks --seat <n> [--json]` lists each marked block with its
+  lines, its target path and the sha256 of its text. The master names the winning blocks by
+  `seat-<n>/<name>`; the build lifts them with fable-replace, never by retyping:
+  - with fable-replace `copy`: `@@ code/seat-<n>/final.ts`, then
+    `<<< copy to=<repo path> lines=<a>-<b> sha256=<hex>` and `>>>` (or `symbol=<name>`; `at=replace` with the target
+    declaration's name as the body swaps it; `imports=fix` only adds target imports). Dry-run first: the op prints the
+    hash to put into `sha256=`. In a script: `moves: [{ mode: "copy", from, to, lines, sha256 }]`;
+  - A sha256 that no longer matches means the seat changed the block after the master: read it again.
+- **Read by section, never whole:** `rg -n '^## |^### ' <file>` first, then the line range. A peer's
+  `final.ts` is read by block (`arena.ts blocks --seat <k> --json`, then the range).
+- **Compile once, cite the command:** a claim about types names the probe file and the command with its exit
+  code; a peer reruns that file instead of writing its own copy.
 
 ## Phases
 
