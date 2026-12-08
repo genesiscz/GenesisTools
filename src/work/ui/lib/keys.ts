@@ -2,6 +2,7 @@
  * The one table of keyboard shortcuts. A view passes handlers by id; the help sheet prints this table, so the sheet
  * and the behaviour cannot disagree. A sequence such as "g t" is two presses within 800 ms.
  */
+import { ensureEscapeListener, escapeReachesPage, typesText } from "@app/work/ui/lib/layers";
 import { useEffect, useRef } from "react";
 
 export interface WorkKeySpec {
@@ -38,8 +39,8 @@ export type WorkKeyId = (typeof WORK_KEYS)[number]["id"];
 export type WorkKeyHandlers = Partial<Record<WorkKeyId, (event: KeyboardEvent) => void>>;
 
 const SEQUENCE_MS = 800;
-/** These fire while a text field has the focus too. */
-const ALWAYS: ReadonlySet<string> = new Set(["escape", "mod+k"]);
+/** These fire while a text field has the focus too. Escape is not one: it goes through the layer stack (layers.ts). */
+const ALWAYS: ReadonlySet<string> = new Set(["mod+k"]);
 
 function pressOf(event: KeyboardEvent): string | undefined {
     // Alt with a letter or a digit types another character on a Mac, so only a named key (an arrow) takes Alt.
@@ -66,13 +67,6 @@ function pressOf(event: KeyboardEvent): string | undefined {
     return parts.join("+");
 }
 
-function typesText(target: EventTarget | null): boolean {
-    return (
-        target instanceof HTMLElement &&
-        (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
-    );
-}
-
 /** Calls the handler of each shortcut the person presses. A shortcut with no handler is left to the browser. */
 export function useWorkKeys(handlers: WorkKeyHandlers, options: { enabled?: boolean } = {}): void {
     const latest = useRef(handlers);
@@ -84,12 +78,18 @@ export function useWorkKeys(handlers: WorkKeyHandlers, options: { enabled?: bool
             return;
         }
 
+        ensureEscapeListener();
         let prefix: { press: string; at: number } | undefined;
 
         const onKeyDown = (event: KeyboardEvent): void => {
             const press = pressOf(event);
 
             if (press === undefined || (typesText(event.target) && !ALWAYS.has(press))) {
+                return;
+            }
+
+            // The page's Escape runs only when no popover, dialog or field took the press first.
+            if (press === "escape" && !escapeReachesPage(event)) {
                 return;
             }
 
