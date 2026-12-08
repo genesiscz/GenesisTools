@@ -261,6 +261,11 @@ beforeAll(() => {
         join(ROOT, "scripts", "ci", "check-lost-comments.ts"),
         join(repo, "scripts", "ci", "check-lost-comments.ts")
     );
+    // The hook runs its stages through the stage runner, which runs biome through biome-staged.sh. The runner is a
+    // link, so its imports resolve in this checkout (the scratch tsconfig has no paths).
+    symlinkSync(join(ROOT, "scripts", "ci", "hook-stage.ts"), join(repo, "scripts", "ci", "hook-stage.ts"));
+    copyFileSync(join(ROOT, "scripts", "ci", "biome-staged.sh"), join(repo, "scripts", "ci", "biome-staged.sh"));
+
     git("config", "core.hooksPath", ".githooks");
     write("tsconfig.json", '{"compilerOptions":{"strict":true,"noEmit":true,"skipLibCheck":true},"files":["ok.ts"]}\n');
     write("ok.ts", "export const ok = 1;\n");
@@ -274,7 +279,9 @@ beforeAll(() => {
         "ok.ts",
         ".githooks/pre-commit",
         "scripts/ci/check-json.ts",
-        "scripts/ci/check-lost-comments.ts"
+        "scripts/ci/check-lost-comments.ts",
+        "scripts/ci/hook-stage.ts",
+        "scripts/ci/biome-staged.sh"
     );
     const init = git("commit", "-qm", "init");
     expect(init.code, init.out).toBe(0);

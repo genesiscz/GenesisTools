@@ -32,19 +32,24 @@ read -r local_ref local_sha remote_ref remote_sha <<EOF
 $first_line
 EOF
 
-# Every stage runs through scripts/ci/pre-push-profile.ts: wall time, CPU time with child processes, the peak memory
-# of its process tree and its largest process, the load when it started, and the wait between stages. The table
-# prints when the hook ends, pass or fail, and each push is one line in ~/.genesis-tools/logs/pre-push/<day>.jsonl.
-# GT_PRE_PUSH_PROFILE=0 runs the stages bare.
-profile_dir=""
-if [ "${GT_PRE_PUSH_PROFILE:-1}" != "0" ]; then
-    profile_dir=$(bun scripts/ci/pre-push-profile.ts start 2>/dev/null || true)
+# Every stage runs through scripts/ci/hook-stage.ts. `start` reads the power rules and the power state once and
+# decides every stage: each is a gate (pre-push.<stage>, a guard is pre-push.guard.<name>). A held stage prints why,
+# is recorded in tools metrics and exits 0; `start` lists the held stages up front, because a held guard says it only
+# in its own log. The shipped rules hold nothing; GT_POWER=off git push runs every stage. placeholder-check and
+# stack-children are never held. Each stage is also profiled: wall time, CPU time with child processes, the peak
+# memory of its process tree and its largest process, the load when it started, and the wait between stages. The
+# table prints when the hook ends, pass or fail, and each push is one line in ~/.genesis-tools/logs/pre-push/<day>.jsonl.
+# GT_PRE_PUSH_PROFILE=0 stops only the sampling and the table. When `start` fails, the stages run bare.
+profile_flag=""
+if [ "${GT_PRE_PUSH_PROFILE:-1}" = "0" ]; then
+    profile_flag="--no-profile"
 fi
+profile_dir=$(bun scripts/ci/hook-stage.ts start pre-push $profile_flag || true)
 
 profile_report() {
     rc=$?
     if [ -n "$profile_dir" ]; then
-        bun scripts/ci/pre-push-profile.ts report "$profile_dir" "$rc" "$local_ref" "$local_sha" || true
+        bun scripts/ci/hook-stage.ts report "$profile_dir" "$rc" "$local_ref" "$local_sha" || true
     fi
     exit "$rc"
 }
@@ -54,7 +59,7 @@ stage() {
     name="$1"
     shift
     if [ -n "$profile_dir" ]; then
-        bun scripts/ci/pre-push-profile.ts run "$profile_dir" "$name" -- "$@"
+        bun scripts/ci/hook-stage.ts run "$profile_dir" "$name" -- "$@"
     else
         "$@"
     fi
@@ -162,7 +167,7 @@ run_guard() {
         rc=0
         # The wrapper itself is the background job, so the watchdog's kill reaches it and it passes the signal on.
         if [ -n "$profile_dir" ]; then
-            bun scripts/ci/pre-push-profile.ts run "$profile_dir" "guard:$name" -- "$@" > "$guard_dir/$name.log" 2>&1 &
+            bun scripts/ci/hook-stage.ts run "$profile_dir" "guard:$name" -- "$@" > "$guard_dir/$name.log" 2>&1 &
         else
             "$@" > "$guard_dir/$name.log" 2>&1 &
         fi

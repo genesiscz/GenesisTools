@@ -16,7 +16,7 @@
         "lint": "bun run lint:biome && bun run lint:rules",
         "check:ui-palette": "bun scripts/check-ui-palette.ts",
         "lint:fix": "biome check --write . && bun scripts/ci/lint-rules.ts",
-        "lint:dashboard": "cd src/claude-history-dashboard && biome check .",
+        "lint:dashboard": "bun scripts/ci/hook-stage.ts check run.lint-dashboard -- sh -c 'cd src/claude-history-dashboard && biome check .'",
         "install:dashboard-web": "cd src/dashboard && bun install --frozen-lockfile",
         "typecheck:dashboard-web": "cd src/dashboard/apps/web && bun run check-types",
         "test:dashboard-web": "cd src/dashboard/apps/web && bun run test",
@@ -45,7 +45,7 @@
         "test:e2e": "RUN_E2E=1 RUN_AGENTS_E2E=1 bun scripts/test.ts --timeout 300000 $(git ls-files '*.e2e.test.ts' '*/matrix-e2e.test.ts' | tr '\n' ' ')",
         "test:coverage": "bun scripts/tests/coverage/index.ts",
         "postinstall": "bun scripts/apply-patches.ts",
-        "lint:biome": "biome check .",
+        "lint:biome": "bun scripts/ci/hook-stage.ts check run.lint-biome -- biome check .",
         "lint:rules": "bun scripts/commands/lint-rules.ts"
     },
     "devDependencies": {

@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, relative, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import { exitCodeOf, runGated } from "@genesiscz/utils/power";
 import { withLocalCheckSlot } from "./local-check-slot";
 
 export interface Project {
@@ -330,14 +331,26 @@ async function main(): Promise<void> {
     // git prints paths from the top for `diff` but from the cwd for `ls-files`, and the tsconfig paths are from the top.
     process.chdir(root);
     const localPush = process.argv.includes("--prefer-tsc-rs");
-    if (localPush) {
-        await withLocalCheckSlot(() => checkProjects(all, base, started, true));
-    } else {
-        await checkProjects(all, base, started, false);
-    }
+    // The power rules decide before the slot wait: run.typecheck (run.typecheck.all for --all). Under a hook stage the
+    // stage already decided (GT_POWER_DECIDED), and under CI every gate runs.
+    const result = await runGated({
+        gate: all ? "run.typecheck.all" : "run.typecheck",
+        caller: {
+            where: "GenesisTools",
+            command: `bun scripts/ci/typecheck.ts ${process.argv.slice(2).join(" ")}`.trim(),
+        },
+        work: async () => {
+            const failed = localPush
+                ? await withLocalCheckSlot(() => checkProjects(all, base, started, true))
+                : await checkProjects(all, base, started, false);
+            return failed > 0 ? { kind: "fail", exitCode: 1 } : { kind: "pass" };
+        },
+    });
+    process.exitCode = exitCodeOf(result);
 }
 
-async function checkProjects(all: boolean, base: string | null, started: number, localPush: boolean): Promise<void> {
+/** Checks the selected projects and returns how many failed. */
+async function checkProjects(all: boolean, base: string | null, started: number, localPush: boolean): Promise<number> {
     const rust = localPush ? findRustCompiler() : null;
     const dir = cacheDir(rust?.cache);
     out.println(`typecheck: using ${rust?.binary ?? checkoutTsc}`);
@@ -433,7 +446,7 @@ async function checkProjects(all: boolean, base: string | null, started: number,
     out.println(
         `typecheck: ${outcomes.length} of ${projects.length} projects checked, ${failed} failed, ${((performance.now() - started) / 1000).toFixed(1)} s`
     );
-    process.exitCode = failed > 0 ? 1 : 0;
+    return failed;
 }
 
 if (import.meta.main) {

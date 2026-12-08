@@ -36,6 +36,7 @@ import { dirname, join } from "node:path";
 import { findInFiles, Lang, type NapiConfig, parse, type SgNode } from "@ast-grep/napi";
 import { TERMINAL_ENV_KEYS, TERMINAL_ENV_PREFIXES } from "@genesiscz/utils/agent/identity/terminals";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { enforceGate, HELD_EXIT_CODE, recordCheckRun } from "@genesiscz/utils/power";
 import {
     AGENT_BINARY_TABLE_RATCHET,
     HARDCODED_ACCOUNT_ENV_RATCHET,
@@ -1449,7 +1450,29 @@ const RULES: Rule[] = [
  * The rosters (scripts/ci/rosters/*.definition.ts): one rule each, whose per-file counts come from rosters.json, so a
  * file outside its roster fails at its first match and a listed file fails when its count grows.
  */
-const includeRosters = !import.meta.main || !process.argv.includes("--no-rosters");
+const rostersRequested = !import.meta.main || !process.argv.includes("--no-rosters");
+/**
+ * A direct run decides the roster part as its own power gate (run.lint-rules.rosters) before the roster inputs are
+ * built. `bun run lint:rules` decides it itself and passes --no-rosters or GT_POWER_DECIDED; CI always runs it.
+ */
+const rosterCaller = {
+    where: "GenesisTools",
+    command: `bun scripts/ci/lint-rules.ts ${process.argv.slice(2).join(" ")}`.trim(),
+};
+const rosterVerdict =
+    import.meta.main && rostersRequested ? await enforceGate("run.lint-rules.rosters", rosterCaller) : null;
+if (rosterVerdict && !rosterVerdict.run) {
+    recordCheckRun({
+        gate: rosterVerdict.gate,
+        outcome: "held",
+        durationMs: 0,
+        trigger: "run",
+        snapshot: rosterVerdict.hold.snapshot,
+        caller: rosterCaller,
+    });
+}
+
+const includeRosters = rostersRequested && (rosterVerdict?.run ?? true);
 const ROSTERS = includeRosters ? readRosters() : {};
 const activeSwiftRosters = includeRosters ? SWIFT_ROSTERS : [];
 
@@ -3084,7 +3107,19 @@ async function main(): Promise<number> {
         console.log(`\nlint-rules: ${errors} error(s), ${warnings} warning(s) across ${files.length} files`);
     }
 
-    return errors > 0 ? 1 : 0;
+    if (errors > 0) {
+        return 1;
+    }
+
+    // A held roster part is partial coverage: never a pass.
+    if (rosterVerdict && !rosterVerdict.run) {
+        console.log(
+            "lint-rules: partial coverage, not a pass: the power rules held the roster rules (run.lint-rules.rosters)"
+        );
+        return HELD_EXIT_CODE;
+    }
+
+    return 0;
 }
 
 if (import.meta.main) {
