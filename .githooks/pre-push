@@ -44,6 +44,7 @@ profile_dir=""
 if [ "${GT_PRE_PUSH_PROFILE:-1}" != "0" ]; then
     profile_dir=$(bun scripts/ci/pre-push-profile.ts start 2>/dev/null || true)
 fi
+profile_dir=$(bun scripts/ci/hook-stage.ts start pre-push $profile_flag || true)
 
 tip_claimed=""
 profile_report() {
@@ -53,7 +54,7 @@ profile_report() {
         bun scripts/ci/pushed-tip.ts release "$$" || true
     fi
     if [ -n "$profile_dir" ]; then
-        bun scripts/ci/pre-push-profile.ts report "$profile_dir" "$rc" "$local_ref" "$local_sha" || true
+        bun scripts/ci/hook-stage.ts report "$profile_dir" "$rc" "$local_ref" "$local_sha" || true
     fi
     exit "$rc"
 }
