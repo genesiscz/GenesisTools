@@ -5,7 +5,7 @@ import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
 import { asItemId } from "./model/item";
 import type { ItemState, ItemType } from "./model/vocab";
-import { listItems, showItem } from "./read";
+import { listItems, showItem, triage } from "./read";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
 import { ancestorsOf, descendantIds, facets, type OutlineNode, type OutlineQuery, outline, rollupOf } from "./tree";
@@ -46,6 +46,7 @@ interface Make {
     parent?: string;
     tags?: string[];
     title?: string;
+    acceptance?: string;
 }
 
 function make(id: string, options: Make = {}): void {
@@ -56,6 +57,7 @@ function make(id: string, options: Make = {}): void {
         state: options.state ?? "open",
         tags: options.tags ?? [],
         fields: {},
+        ...(options.acceptance !== undefined ? { acceptance: options.acceptance } : {}),
     });
 
     if (options.parent !== undefined) {
@@ -250,6 +252,18 @@ describe("reads across projects (UX round P3)", () => {
         expect(byRef.get("free")?.ready).toBe(true);
         expect(refs({ project: "App", blocked: true })).toEqual(["blocked"]);
         expect(refs({ project: "App", ready: true }).sort()).toEqual(["blocker", "child", "free", "parent"]);
+    });
+
+    test("the outline and triage count the ticked acceptance lines; a text without a task list has no count", async () => {
+        const acceptance = "- [x] empty state\n- [ ] keyboard\n\n```\n- [ ] in a fence\n```\n1. [X] docs";
+        make("listed", { acceptance });
+        make("plain", { acceptance: "words only" });
+        make("seen", { state: "spotted", acceptance });
+        const byRef = new Map(nodes({ project: "App" }).map((node) => [node.ref, node]));
+        expect(byRef.get("listed")?.checks).toEqual({ done: 2, total: 3 });
+        expect(byRef.get("plain")?.checks).toBeUndefined();
+        const rows = await triage(db, "App", async () => null);
+        expect(rows.find((row) => row.ref === "seen")?.checks).toEqual({ done: 2, total: 3 });
     });
 
     test("changes reads the journal since a seq, newest first, with one summary line each", () => {

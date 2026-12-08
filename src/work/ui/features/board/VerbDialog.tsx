@@ -3,6 +3,8 @@
  * refuses an empty one, so the verb waits until something is typed; a refusal of the store shows under the field
  * in its own words.
  */
+import { checklistOf } from "@app/work/ui/features/comments/checklist";
+import { useItem } from "@app/work/ui/lib/hooks";
 import { Input } from "@ui/arc/input/input";
 import { Textarea } from "@ui/arc/textarea/textarea";
 import { Button } from "@ui/vitrinka/atoms/button";
@@ -74,6 +76,10 @@ export function VerbDialog({ ask, busy, error, onCancel, onSubmit }: VerbDialogP
     const [text, setText] = useState("");
     const [commits, setCommits] = useState("");
     const askRef = ask?.ref;
+    // A finish names the acceptance lines nobody ticked, so the proof can answer them or the item stays open.
+    const shown = useItem(ask?.verb === "finish" ? ask.ref : undefined);
+    const acceptance = checklistOf(shown.data?.item.acceptance);
+    const unticked = acceptance.items.filter((line) => !line.done);
 
     // A new ask starts empty; the words of the last one never carry over to another item.
     useEffect(() => {
@@ -122,6 +128,18 @@ export function VerbDialog({ ask, busy, error, onCancel, onSubmit }: VerbDialogP
                     <p className="m-0 text-xs text-muted-foreground">
                         <span className="work-ref">{ask.ref}</span>
                     </p>
+                    {ask.verb === "finish" && unticked.length > 0 && (
+                        <div className="rounded-md border border-border p-2 text-xs" data-unticked={unticked.length}>
+                            <p className="m-0 mb-1 font-medium">
+                                {unticked.length} of {acceptance.total} acceptance lines are not ticked
+                            </p>
+                            <ul className="m-0 list-none space-y-0.5 p-0 text-muted-foreground">
+                                {unticked.map((line) => (
+                                    <li key={line.line}>☐ {line.text}</li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
                     <Textarea
                         label={copy.label}
                         value={text}
