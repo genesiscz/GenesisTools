@@ -70,6 +70,16 @@ const COLUMN_TITLE: Record<BoardGroup, (id: string) => string> = {
     type: (id) => typeFace(id).label,
     severity: (id) => severityFace(id === NO_VALUE ? undefined : id)?.label ?? "Not judged",
     worker: (id) => (id === NO_VALUE ? "Nobody" : id),
+    due: (id) => DUE_TITLE[id] ?? id,
+};
+
+const DUE_TITLE: Record<string, string> = {
+    overdue: "Overdue",
+    today: "Today",
+    week: "This week",
+    later: "Later",
+    past: "Past",
+    [NO_VALUE]: "No due day",
 };
 
 /** The words a verb's dry run carries: the store checks the move, not the words, and writes nothing. */
@@ -171,6 +181,8 @@ function columnAdd(
                   : elsewhere("not judged");
         case "worker":
             return id === NO_VALUE ? into : elsewhere("unclaimed");
+        case "due":
+            return id === NO_VALUE ? into : elsewhere("with no due day");
     }
 }
 
@@ -443,7 +455,9 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
             lines: [
                 group === "worker"
                     ? "A worker is whoever claims an item; the board cannot hand an item to another session."
-                    : "The store has no way to clear a severity once it is judged.",
+                    : group === "due"
+                      ? "A due group holds many days; set the due day in the item's detail."
+                      : "The store has no way to clear a severity once it is judged.",
             ],
         });
         return undefined;
@@ -602,7 +616,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
 
         return board.bands.map((band) => ({
             value: band.id,
-            title: band.node?.title ?? "No parent",
+            title: band.label ?? band.node?.title ?? "No parent",
             match: (card: BoardCard) => card.band === band.id,
         }));
     }, [board]);
@@ -635,6 +649,8 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 onChange={(next) => setSettings({ board: next }, "project")}
                 hiddenContainers={group === "type" ? null : board.hidden}
                 columns={wipColumns}
+                lanes={lanes}
+                onLanesChange={(next) => onSearchChange({ lanes: next })}
             />
             <div className="min-h-0 flex-1 px-[var(--work-pad-x)] pt-3">
                 <Kanban

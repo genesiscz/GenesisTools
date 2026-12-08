@@ -1,4 +1,5 @@
 import { LoadingRows } from "@app/work/ui/components/notes";
+import { BoardBar } from "@app/work/ui/features/board/BoardBar";
 import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
 import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
@@ -22,6 +23,7 @@ import {
     workSettingsStore,
 } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
+import { stateFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
 import SegmentedControl from "@genesiscz/utils/ui/arc/segmented-control/segmented-control";
@@ -59,6 +61,9 @@ const CARD_FIELD_LABEL: Record<(typeof BOARD_CARD_FIELDS)[number], string> = {
     parent: "Parent",
     progress: "Progress",
 };
+
+/** The state columns a limit of items makes sense on, as on the board: work that waits or is under way. */
+const WIP_STATES = ["spotted", "open", "active", "fixed", "reopened"] as const;
 
 /** Whose columns the Columns setting shows: the shared set, or the own set of the tree or the list (M2-32). */
 const COLUMN_VIEWS = ["shared", "tree", "list"] as const;
@@ -650,6 +655,19 @@ function SettingsGroups() {
             </Group>
 
             <Group title="Board">
+                <Setting
+                    name="board"
+                    label="Board choices"
+                    detail="Epics and features in the state lanes, empty columns, and the most items a column should hold. The bar above the board changes the same setting."
+                    wide
+                >
+                    <BoardBar
+                        choices={scopedSettings.board}
+                        onChange={(board) => writeScoped({ board })}
+                        hiddenContainers={0}
+                        columns={WIP_STATES.map((id) => ({ id, title: stateFace(id).label }))}
+                    />
+                </Setting>
                 <Setting
                     name="boardCardFields"
                     label="Board card fields"
