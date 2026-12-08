@@ -240,3 +240,33 @@ describe("containers and column words", () => {
         expect(columnCount({ cards: 2, hours: 0, hiddenClosed: 0 })).toBe("2");
     });
 });
+
+describe("swimlanes by a field and the due columns", () => {
+    test("lanes by severity order the severities and put the items without one last", () => {
+        const board = buildBoard(
+            outline([node("w_a", { severity: "low" }), node("w_b"), node("w_c", { severity: "critical" })]),
+            { group: "state", lanes: "severity" }
+        );
+
+        expect(board.bands?.map((band) => band.label)).toEqual(["critical", "low", "Not judged"]);
+    });
+
+    test("lanes by tag use the first tag without case", () => {
+        const board = buildBoard(outline([node("w_a", { tags: ["UI", "q1"] }), node("w_b")]), {
+            group: "state",
+            lanes: "tag",
+        });
+
+        expect(board.bands?.map((band) => band.id)).toEqual(["ui", NO_VALUE]);
+    });
+
+    test("the due group reads the url's due grouping", () => {
+        expect(boardGroupOf("due")).toBe("due");
+        const board = buildBoard(outline([node("w_a", { due: "2000-01-01" }), node("w_b")]), {
+            group: "due",
+            lanes: "none",
+        });
+
+        expect(board.columns.map((column) => column.id)).toEqual(["overdue", NO_VALUE]);
+    });
+});

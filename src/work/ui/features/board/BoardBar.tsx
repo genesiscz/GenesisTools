@@ -3,6 +3,7 @@
  * and a limit of items per column. Each choice is a setting of the project (`board` in the web settings), so it
  * holds after a reload and on another screen.
  */
+import { BOARD_LANES, type BoardLane } from "@app/work/ui/lib/search";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
 import { Input } from "@ui/arc/input/input";
 import { Button } from "@ui/vitrinka/atoms/button";
@@ -22,7 +23,19 @@ export interface BoardBarProps {
     hiddenContainers: number | null;
     /** The columns a limit can be set on, with their titles. Empty: no limit control. */
     columns: { id: string; title: string }[];
+    /** The swimlanes the board shows now, and where a new choice goes (the address); absent: no lanes control. */
+    lanes?: BoardLane;
+    onLanesChange?: (lanes: BoardLane) => void;
 }
+
+const LANE_LABEL: Record<BoardLane, string> = {
+    none: "No swimlanes",
+    parent: "By parent",
+    worker: "By worker",
+    severity: "By severity",
+    project: "By project",
+    tag: "By first tag",
+};
 
 /** A typed limit: a whole number above 0, else no limit. */
 export function parseLimit(typed: string): number | undefined {
@@ -30,7 +43,7 @@ export function parseLimit(typed: string): number | undefined {
     return typed.trim() !== "" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-export function BoardBar({ choices, onChange, hiddenContainers, columns }: BoardBarProps) {
+export function BoardBar({ choices, onChange, hiddenContainers, columns, lanes, onLanesChange }: BoardBarProps) {
     const limits = Object.keys(choices.wip).filter((id) => columns.some((column) => column.id === id)).length;
 
     return (
@@ -38,6 +51,27 @@ export function BoardBar({ choices, onChange, hiddenContainers, columns }: Board
             className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 px-[var(--work-pad-x)] pt-2 text-[0.8125rem]"
             data-board-bar=""
         >
+            {lanes === undefined || onLanesChange === undefined ? null : (
+                <select
+                    aria-label="Swimlanes"
+                    className="h-7 rounded-md border border-input bg-background px-1.5 text-xs"
+                    value={lanes}
+                    data-e2e="board-lanes"
+                    onChange={(event) => {
+                        const next = BOARD_LANES.find((lane) => lane === event.currentTarget.value);
+
+                        if (next !== undefined) {
+                            onLanesChange(next);
+                        }
+                    }}
+                >
+                    {BOARD_LANES.map((lane) => (
+                        <option key={lane} value={lane}>
+                            {LANE_LABEL[lane]}
+                        </option>
+                    ))}
+                </select>
+            )}
             {hiddenContainers === null ? null : (
                 <Checkbox
                     label={
