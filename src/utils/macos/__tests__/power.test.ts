@@ -46,6 +46,22 @@ describe("parseIoregBattery", () => {
         expect(signal?.flow).toEqual({ wallWatts: 0, systemWatts: 25.76, batteryWatts: 25.76 });
     });
 
+    test("a live capture on battery: InstantAmperage, SystemPowerIn and SystemLoad agree on 69 W", () => {
+        const signal = parseIoregBattery(fixture("ioreg-battery-live-discharging.txt"));
+        expect(signal).toEqual({
+            source: "battery",
+            battery: { percent: 100, state: "discharging", minutesToEmpty: 72, minutesToFull: null, cycleCount: 277 },
+            adapter: null,
+            flow: { wallWatts: 0, systemWatts: 69.01, batteryWatts: 69.01 },
+            reader: "ioreg",
+        });
+        expect(batterySignalFromPmset(fixture("pmset-batt-live-discharging.txt"))?.battery).toMatchObject({
+            percent: 100,
+            state: "discharging",
+            minutesToEmpty: 86,
+        });
+    });
+
     test("no AppleSmartBattery entry is null", () => {
         expect(parseIoregBattery("")).toBeNull();
         expect(parseIoregBattery("+-o IOPMrootDomain  <class IOPMrootDomain>\n")).toBeNull();

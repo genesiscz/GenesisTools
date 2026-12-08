@@ -1,0 +1,2 @@
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=23527523)	100%; discharging; 1:26 remaining present: true

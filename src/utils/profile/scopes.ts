@@ -74,6 +74,8 @@ export const PROFILER_SCOPE_NAMES = [
     "control-simulator",
     "stt",
     "tts",
+    // Power signals: one line per reading of the signals a power rule needs (`src/utils/macos/power.ts`).
+    "power",
 ] as const;
 
 export const PROFILING_DETAIL_VALUES = ["phases", "all"] as const;

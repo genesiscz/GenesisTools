@@ -1,4 +1,7 @@
 import { logger } from "@genesiscz/utils/logger";
+import { profiler } from "@genesiscz/utils/profile";
+
+const prof = profiler.scope("power");
 
 /**
  * The Mac's power signals: one pure parser per command text and one reader per signal, each with a deadline that
@@ -594,7 +597,9 @@ export async function readPowerSignals(
     const wanted = [...new Set(names)];
     const signals: PowerSignalReads = {};
     const at = Date.now();
-    await Promise.all(wanted.map((name) => readInto({ name, signals, readers })));
+    await prof.measureAsync(`read ${wanted.join(",")}`, () =>
+        Promise.all(wanted.map((name) => readInto({ name, signals, readers })))
+    );
     return { at, signals };
 }
 
