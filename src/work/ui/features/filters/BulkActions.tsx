@@ -14,6 +14,7 @@ import {
     stateInverse,
     useBulkHandler,
 } from "@app/work/ui/features/filters/bulk";
+import { openPower } from "@app/work/ui/features/power/open";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { useFacets, useStateVerb, useWorkWrite, workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
@@ -437,6 +438,34 @@ export function BulkActions({ project }: { project: string }) {
                                 {BULK_VERB_LABEL[verb]}…
                             </DropdownMenuItem>
                         ))}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <button
+                            type="button"
+                            data-verb="handoff"
+                            className={kitButtonClass({ variant: "ghost", size: "sm" })}
+                            disabled={running !== undefined}
+                            title="Give the selected items to an agent as one handoff (M3-12)"
+                        >
+                            Hand off
+                            <ChevronDown className="size-3" />
+                        </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" side="top">
+                        <DropdownMenuItem
+                            title="A new handoff whose tasks are the selected items"
+                            onSelect={() => openPower({ kind: "handoff", refs: [...selection.get()], mode: "new" })}
+                        >
+                            New handoff…
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            title="The selected items join an open handoff as its tasks"
+                            onSelect={() => openPower({ kind: "handoff", refs: [...selection.get()], mode: "add" })}
+                        >
+                            Add to an open handoff…
+                        </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
             </BulkBar>

@@ -1,0 +1,208 @@
+/**
+ * "Split…" (M1-18): the acceptance and text lines with check boxes; the picked ones become children, or one new
+ * item beside or under the source, and leave the source in the same batch. Undo drops the new items and puts the
+ * source's text back.
+ */
+import { useItem, workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
+import type { ShowResult } from "@genesiscz/utils/work/read";
+import { useQueryClient } from "@tanstack/react-query";
+import { Checkbox } from "@ui/arc/checkbox/checkbox";
+import { Input } from "@ui/arc/input/input";
+import { Select } from "@ui/arc/select/select";
+import { Button } from "@ui/vitrinka/atoms/button";
+import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
+import { useState } from "react";
+import { openPower } from "./open";
+import { madeNote, reasonsOf, runBatch, useOpenItem } from "./run";
+import { type SplitPlan, splitCalls, splitLines } from "./split";
+
+export function SplitDialog({ itemRef, onClose }: { itemRef: string; onClose: () => void }) {
+    const item = useItem(itemRef);
+    return item.data === undefined ? null : <SplitForm data={item.data} onClose={onClose} />;
+}
+
+const SOURCE_LABEL = { acceptance: "Acceptance", body: "Text" } as const;
+
+function SplitForm({ data, onClose }: { data: ShowResult; onClose: () => void }) {
+    const client = useQueryClient();
+    const openItem = useOpenItem();
+    const source = data.item;
+    const lines = splitLines(source);
+    const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+    const [mode, setMode] = useState<SplitPlan["mode"]>("children");
+    const [childType, setChildType] = useState("task");
+    const [title, setTitle] = useState(`${source.title} (part 2)`);
+    const [place, setPlace] = useState<SplitPlan["place"]>("sibling");
+    const [removeMoved, setRemoveMoved] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [failure, setFailure] = useState<string>();
+    const parent = data.ancestors.at(-1)?.ref;
+    const blocked = busy || picked.size === 0 || (mode === "one" && title.trim() === "");
+
+    const toggle = (id: string, on: boolean): void => {
+        const next = new Set(picked);
+
+        if (on) {
+            next.add(id);
+        } else {
+            next.delete(id);
+        }
+
+        setPicked(next);
+    };
+
+    const split = async (): Promise<void> => {
+        if (blocked) {
+            return;
+        }
+
+        setBusy(true);
+        setFailure(undefined);
+        const plan: SplitPlan = { mode, picked, childType, title, place, removeMoved };
+        const before = { acceptance: source.acceptance ?? null, body: source.body ?? null };
+
+        try {
+            const made = await runBatch(client, {
+                project: source.project,
+                calls: splitCalls({ ...source, parent }, lines, plan),
+                label: (refs) => `Split "${source.title}" into ${refs.length} ${refs.length === 1 ? "item" : "items"}`,
+                alsoUndo: removeMoved
+                    ? () => writeWorkLoose(client, "edit", { ref: source.id, ...before }, { project: source.project })
+                    : undefined,
+            });
+            void client.invalidateQueries({ queryKey: workKeys.all });
+            const first = made[0];
+            madeNote(
+                mode === "children"
+                    ? `Made ${made.length} children of "${source.title}"`
+                    : `Made "${title.trim()}" from ${picked.size} lines`,
+                first === undefined
+                    ? undefined
+                    : () => openItem(mode === "children" ? source.id : first, source.project)
+            );
+            onClose();
+        } catch (error) {
+            setFailure(reasonsOf(error));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Modal
+            open
+            size="md"
+            onOpenChange={(open) => {
+                if (!open && !busy) {
+                    onClose();
+                }
+            }}
+            title={`Split "${source.title}"`}
+            description="Pick the lines that leave this item."
+            data-e2e="work-power-split"
+        >
+            <ModalBody>
+                {lines.length === 0 ? (
+                    <p className="m-0 text-[0.8125rem] text-muted-foreground">
+                        This item has no acceptance or text lines to split.{" "}
+                        <button
+                            type="button"
+                            className="work-link"
+                            onClick={() => openPower({ kind: "paste", project: source.project, parent: source.id })}
+                        >
+                            Add many children from a list
+                        </button>{" "}
+                        instead.
+                    </p>
+                ) : (
+                    <fieldset className="m-0 flex max-h-64 flex-col gap-1 overflow-auto border-0 p-0">
+                        <legend className="sr-only">Lines</legend>
+                        {(["acceptance", "body"] as const).map((from) => {
+                            const ofSource = lines.filter((line) => line.source === from);
+                            return ofSource.length === 0 ? null : (
+                                <div key={from} className="flex flex-col gap-1">
+                                    <p className="m-0 text-xs text-muted-foreground">{SOURCE_LABEL[from]}</p>
+                                    {ofSource.map((line) => (
+                                        <Checkbox
+                                            key={line.id}
+                                            label={line.title}
+                                            checked={picked.has(line.id)}
+                                            onCheckedChange={(next) => toggle(line.id, next === true)}
+                                        />
+                                    ))}
+                                </div>
+                            );
+                        })}
+                    </fieldset>
+                )}
+                <Select
+                    label="The picked lines become"
+                    value={mode}
+                    options={[
+                        { value: "children", label: "One child each" },
+                        { value: "one", label: "One new item" },
+                    ]}
+                    onValueChange={(value) => setMode(value === "one" ? "one" : "children")}
+                />
+                {mode === "children" ? (
+                    <Select
+                        label="Type of each child"
+                        value={childType}
+                        options={ITEM_TYPES.filter((entry) => entry !== "handoff").map((entry) => ({
+                            value: entry,
+                            label: typeFace(entry).label,
+                        }))}
+                        onValueChange={setChildType}
+                    />
+                ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <Input
+                            label="Title of the new item"
+                            value={title}
+                            onChange={(event) => setTitle(event.target.value)}
+                        />
+                        <Select
+                            label="Place"
+                            value={place}
+                            options={[
+                                { value: "sibling", label: "Beside it" },
+                                { value: "child", label: "Under it" },
+                            ]}
+                            onValueChange={(value) => setPlace(value === "child" ? "child" : "sibling")}
+                        />
+                    </div>
+                )}
+                <Checkbox
+                    label="Take the picked lines out of this item"
+                    checked={removeMoved}
+                    onCheckedChange={(next) => setRemoveMoved(next === true)}
+                />
+                {failure !== undefined && (
+                    <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
+                        {failure}
+                    </p>
+                )}
+            </ModalBody>
+            <ModalFooter
+                hint={
+                    <span className="text-xs text-muted-foreground">
+                        {picked.size === 0
+                            ? "No line picked."
+                            : mode === "children"
+                              ? `${picked.size} ${picked.size === 1 ? "child" : "children"}`
+                              : `1 item from ${picked.size} lines`}
+                    </span>
+                }
+            >
+                <Button variant="ghost" onClick={onClose} disabled={busy}>
+                    Cancel
+                </Button>
+                <Button variant="primary" disabled={blocked} onClick={() => void split()}>
+                    {busy ? "Splitting…" : "Split"}
+                </Button>
+            </ModalFooter>
+        </Modal>
+    );
+}

@@ -1,4 +1,11 @@
 import { describe, expect, it } from "bun:test";
+import { convertNotes, defaultConvertTarget } from "../power/convert";
+import { duplicateCalls, duplicateTitle } from "../power/duplicate";
+import { csvCells, isManyLines, parsePaste, pasteCalls, rowsToMake } from "../power/paste";
+import { madeIds } from "../power/replies";
+import { rankSimilar, titleWords } from "../power/similar";
+import { splitCalls, splitLines } from "../power/split";
+import { applyTemplate, newTemplateId, parseTemplates, templatesFor } from "../power/templates";
 import { addParams, initialDraft, mergeQuick, parseLastUsed, rememberCreate, shapeOf, softWarnings } from "./draft";
 import { parseEstimate, parseQuickAdd, withoutToken } from "./quick-add";
 
@@ -110,5 +117,263 @@ describe("the draft", () => {
         expect(shapeOf("epic")).toEqual({ seen: false, plan: true, acceptance: false });
         expect(shapeOf("task", ["where"]).seen).toBe(true);
         expect(shapeOf("epic").seen).toBe(false);
+    });
+});
+
+// ---- P17 power create: paste, split, convert, duplicate, similar, templates ----
+
+describe("parsePaste and pasteCalls", () => {
+    it("makes a three-level tree from indentation, strips bullets and reads tokens per line", () => {
+        const text = ["Checkout #billing", "  - Coupon link", "    - [ ] Keep it on reload ~2h", "Refund !high"].join(
+            "\n"
+        );
+        const parsed = parsePaste(text, TODAY);
+        expect(parsed.format).toBe("list");
+        expect(parsed.rows.map((row) => [row.depth, row.title])).toEqual([
+            [0, "Checkout"],
+            [1, "Coupon link"],
+            [2, "Keep it on reload"],
+            [0, "Refund"],
+        ]);
+        expect(parsed.rows[0].tags).toEqual(["billing"]);
+        expect(parsed.rows[2].estimate).toBe(2);
+        expect(parsed.rows[3].severity).toBe("high");
+
+        const calls = pasteCalls(parsed.rows, { parent: "w_epic", type: "task" });
+        expect(calls.map((call) => call.params.parent)).toEqual(["w_epic", "$1", "$2", "w_epic"]);
+        expect(calls[2].params).toMatchObject({ title: "Keep it on reload", type: "task", estimate: 2 });
+    });
+
+    it("reads tabs, headings and due tokens, and a jump of two levels hangs one level down", () => {
+        const parsed = parsePaste("## Plan\n- one due:fri\n\t\t- deep\n## Later\n- two", TODAY);
+        expect(parsed.rows.map((row) => [row.depth, row.title])).toEqual([
+            [0, "Plan"],
+            [1, "one"],
+            [2, "deep"],
+            [0, "Later"],
+            [1, "two"],
+        ]);
+        expect(parsed.rows[1].due).toBe("2026-12-11");
+    });
+
+    it("leaves checked lines and their children out unless asked", () => {
+        const rows = parsePaste("- [x] done\n  - under done\n- [ ] open", TODAY).rows;
+        expect(rowsToMake(rows, false).map((row) => row.title)).toEqual(["open"]);
+        expect(rowsToMake(rows, true)).toHaveLength(3);
+        expect(pasteCalls(rows, { type: "task" }).map((call) => call.params.title)).toEqual(["open"]);
+    });
+
+    it("reads a CSV with a title column, quoted cells and a level column", () => {
+        const parsed = parsePaste(
+            'title,tags,level,due\nEpic one,web;ui,1,2026-12-20\n"Child, with comma",,2,\nOther,,1,',
+            TODAY
+        );
+        expect(parsed.format).toBe("csv");
+        expect(parsed.rows.map((row) => [row.depth, row.title])).toEqual([
+            [0, "Epic one"],
+            [1, "Child, with comma"],
+            [0, "Other"],
+        ]);
+        expect(parsed.rows[0].tags).toEqual(["web", "ui"]);
+        expect(parsed.rows[0].due).toBe("2026-12-20");
+        expect(csvCells('a,"b ""c""",d', ",")).toEqual(["a", 'b "c"', "d"]);
+    });
+
+    it("says when a paste is many lines", () => {
+        expect(isManyLines("one")).toBe(false);
+        expect(isManyLines("one\n\ntwo")).toBe(true);
+    });
+});
+
+describe("madeIds", () => {
+    it("takes the made item of every add and spot call, not of a link", () => {
+        const item = (id: string) => ({ ok: true, data: { items: [{ id }] } });
+        const calls = [
+            { method: "add", params: {} },
+            { method: "link", params: {} },
+            { method: "spot", params: {} },
+        ];
+        expect(madeIds([item("w_a"), item("w_src"), item("w_b")], calls)).toEqual(["w_a", "w_b"]);
+        expect(madeIds(undefined, calls)).toEqual([]);
+    });
+});
+
+describe("splitCalls", () => {
+    const item = {
+        id: "w_src",
+        type: "task",
+        rev: 4,
+        parent: "w_up",
+        acceptance: "- [ ] first\n- [ ] second\n- [ ] third",
+        body: "Notes",
+    };
+
+    it("makes one child per picked line, then takes the lines out of the source at its revision", () => {
+        const lines = splitLines(item);
+        expect(lines.map((line) => line.title)).toEqual(["first", "second", "third", "Notes"]);
+        const calls = splitCalls(item, lines, {
+            mode: "children",
+            picked: new Set(["acceptance:0", "acceptance:2"]),
+            childType: "task",
+            title: "",
+            place: "sibling",
+            removeMoved: true,
+        });
+        expect(calls.map((call) => call.method)).toEqual(["add", "add", "edit"]);
+        expect(calls[0].params).toEqual({ title: "first", type: "task", parent: "w_src" });
+        expect(calls[2].params).toEqual({ ref: "w_src", ifRev: 4, acceptance: "- [ ] second" });
+    });
+
+    it("puts the picked lines into one item beside the source, and clears a source left empty", () => {
+        const lines = splitLines(item);
+        const calls = splitCalls(item, lines, {
+            mode: "one",
+            picked: new Set(["body:0"]),
+            childType: "task",
+            title: "Part two",
+            place: "sibling",
+            removeMoved: true,
+        });
+        expect(calls[0].params).toEqual({ title: "Part two", type: "task", parent: "w_up", body: "Notes" });
+        expect(calls[1].params).toEqual({ ref: "w_src", ifRev: 4, body: null });
+    });
+});
+
+describe("convertNotes", () => {
+    const label = (type: string) => type;
+
+    it("names the empty fields, a parent of a lower level and children of a higher one", () => {
+        const notes = convertNotes({
+            from: "task",
+            to: "feature",
+            label,
+            parentType: "task",
+            childTypes: ["epic", "task"],
+            rules: [
+                { field: "where", level: "recommended" },
+                { field: "why", level: "recommended" },
+                { field: "acceptance", level: "required" },
+            ],
+            filled: new Set(["why"]),
+        });
+        expect(notes[0]).toContain("1 required field is empty: acceptance");
+        expect(notes[1]).toBe("1 recommended field appears: where.");
+        expect(notes.some((note) => note.includes("a feature under a task"))).toBe(true);
+        expect(notes.some((note) => note.includes("It has an epic below it"))).toBe(true);
+    });
+
+    it("says nothing changes for the same type", () => {
+        expect(convertNotes({ from: "bug", to: "bug", label, childTypes: [], rules: [], filled: new Set() })).toEqual([
+            "It already is a bug.",
+        ]);
+        expect(defaultConvertTarget("task")).toBe("feature");
+        expect(defaultConvertTarget("bug")).toBe("task");
+    });
+});
+
+describe("duplicateCalls", () => {
+    const source = {
+        id: "w_src",
+        title: "Test: checkout",
+        type: "test",
+        severity: "high",
+        tags: ["web"],
+        body: "Steps",
+        acceptance: "- [ ] passes",
+        fields: { where: "src/a.ts:1", due: "2026-12-20" },
+    };
+
+    it("copies the item and its subtree, each child under the copy of its parent", () => {
+        const calls = duplicateCalls(source, {
+            mode: "duplicate",
+            title: "Copy of Test: checkout",
+            type: "test",
+            parent: "w_up",
+            copyText: true,
+            children: [
+                { depth: 1, title: "a", type: "task", tags: [] },
+                { depth: 2, title: "a1", type: "task", tags: [] },
+                { depth: 1, title: "b", type: "task", tags: ["x"] },
+            ],
+        });
+        expect(calls[0].params).toMatchObject({
+            title: "Copy of Test: checkout",
+            parent: "w_up",
+            severity: "high",
+            tags: ["web"],
+            body: "Steps",
+            where: "src/a.ts:1",
+            due: "2026-12-20",
+        });
+        expect(calls.slice(1).map((call) => call.params.parent)).toEqual(["$1", "$2", "$1"]);
+    });
+
+    it("makes a follow-up that points back to the source and leaves the text unless asked", () => {
+        expect(duplicateTitle("follow-up", "Copy of Test: checkout")).toBe("Follow-up: Test: checkout");
+        const calls = duplicateCalls(source, {
+            mode: "follow-up",
+            title: "Follow-up: Test: checkout",
+            type: "task",
+            copyText: false,
+            children: [],
+        });
+        expect(calls[0].params.body).toBeUndefined();
+        expect(calls[1]).toEqual({ method: "link", params: { ref: "$1", kind: "follow-up-of", to: "w_src" } });
+    });
+});
+
+describe("rankSimilar", () => {
+    it("finds the same bug in other words and leaves unrelated titles out", () => {
+        const rows = [
+            { ref: "w_1", title: "Spotted: invoice PDF looks wrong on narrow screens" },
+            { ref: "w_2", title: "Refund to the card" },
+            { ref: "w_3", title: "Invoice PDF wrong on a narrow screen size" },
+        ];
+        const found = rankSimilar("invoice PDF looks wrong on narrow screens", rows);
+        expect(found.map((row) => row.ref)).toEqual(["w_1", "w_3"]);
+        expect(rankSimilar("invoice PDF looks wrong", rows, { exclude: ["w_1", "w_3"] })).toEqual([]);
+        expect(titleWords("The PDF, the PDF!")).toEqual(["pdf"]);
+    });
+});
+
+describe("templates", () => {
+    it("reads saved templates, offers the project's own first and lets a saved one replace a built-in", () => {
+        const saved = parseTemplates({
+            v: 1,
+            templates: [
+                { id: "bug-report", name: "Our bug", type: "bug", fields: { body: "Ours" } },
+                { id: "web-task", name: "Web task", type: "task", project: "web", fields: { tags: ["web"] } },
+                { id: "broken", name: "No type", fields: {} },
+            ],
+        });
+        expect(saved.map((template) => template.id)).toEqual(["bug-report", "web-task"]);
+        const offered = templatesFor(saved, "web").map((template) => template.id);
+        expect(offered).toEqual(["web-task", "bug-report", "feature-acceptance", "test-case"]);
+        expect(templatesFor(saved, "api").map((template) => template.id)).not.toContain("web-task");
+        expect(templatesFor(saved, "web", "bug")[0].id).toBe("bug-report");
+        expect(newTemplateId("Web task", ["web-task"])).toBe("web-task-2");
+    });
+
+    it("fills the draft and keeps its place and its words", () => {
+        const draft = initialDraft(
+            { project: "web", parent: "w_up", title: "login fails" },
+            parseLastUsed(null),
+            undefined
+        );
+        const filled = applyTemplate(draft, {
+            id: "t",
+            name: "Test",
+            type: "test",
+            fields: { title: "Test: ", body: "Given", tags: ["qa"], severity: "low" },
+        });
+        expect(filled).toMatchObject({
+            project: "web",
+            parent: "w_up",
+            type: "test",
+            text: "Test: login fails",
+            body: "Given",
+            tags: ["qa"],
+            severity: "low",
+        });
     });
 });
