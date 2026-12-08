@@ -71,6 +71,34 @@ export async function callWork<M extends WorkMethodName>(
     params: WorkInput<M>,
     call: WorkCallOptions = {}
 ): Promise<Reply<WorkResults[M]>> {
+    return SafeJSON.parse(await postWork(method, params, call), { strict: true });
+}
+
+/**
+ * A call to a method that this build's table may not have yet: a newer store, or one that another change adds. The
+ * data is unknown, so the caller narrows it. A door without the method refuses with `unknown-method`
+ * (`isMissingMethod`), and the caller falls back.
+ */
+export async function callWorkLoose(
+    method: string,
+    params: Record<string, unknown>,
+    call: WorkCallOptions = {}
+): Promise<Reply<unknown>> {
+    return SafeJSON.parse(await postWork(method, params, call), { strict: true });
+}
+
+/** True when the door or the store does not know the method that was called. */
+export function isMissingMethod(error: unknown): boolean {
+    return (
+        error instanceof WorkCallError &&
+        error.diagnostics.some(
+            (diagnostic) => diagnostic.code === "unknown-method" || diagnostic.code === "UNKNOWN_METHOD"
+        )
+    );
+}
+
+/** One POST to the door; the body text of a 2xx answer. A refusal throws a WorkCallError. */
+async function postWork(method: string, params: unknown, call: WorkCallOptions): Promise<string> {
     if (call.request !== undefined) {
         rememberRequest(call.request);
     }
@@ -104,7 +132,7 @@ export async function callWork<M extends WorkMethodName>(
         );
     }
 
-    return SafeJSON.parse(text, { strict: true });
+    return text;
 }
 
 /** The data of a reply; a refused reply throws its diagnostics. */

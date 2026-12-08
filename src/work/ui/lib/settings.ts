@@ -1,9 +1,18 @@
 /**
  * Every setting of the dashboard, with its default. A feature reads and writes its keys here, so no feature edits
  * another feature's file. The theme is not here: `useDashboardTheme("work")` owns it, as in every dashboard.
+ *
+ * The settings live on the server (`uiGet`/`uiSet` under "web.settings"), so they survive a browser reset and a
+ * second surface can share them. localStorage is the fallback while the server has no such method, and the source
+ * of the first server write: the store reads the server once at start, and its first write copies what this browser
+ * kept. A project may override any setting; `useWorkSettings(project)` reads the global ones with that project's
+ * overrides on top.
  */
+import { callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api";
 import { WORK_VIEWS } from "@app/work/ui/lib/search";
-import { createSettingsProvider } from "@genesiscz/utils/ui/settings";
+import { SafeJSON } from "@genesiscz/utils/json";
+import type { Reply } from "@genesiscz/utils/output/reply";
+import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
 import { z } from "zod";
 
 export const WORK_LOOKS = ["native", "vitrinka"] as const;
@@ -24,6 +33,18 @@ export const GRID_COLUMNS = [
     "updated",
 ] as const;
 
+// Severity and due are a click away under Columns: few items have one, and the title needs the width.
+const DEFAULT_GRID_COLUMNS: (typeof GRID_COLUMNS)[number][] = [
+    "type",
+    "ref",
+    "title",
+    "state",
+    "worker",
+    "tags",
+    "progress",
+    "updated",
+];
+
 const savedViewSchema = z.object({
     name: z.string().min(1),
     /** Absent: the view works in every project. */
@@ -32,7 +53,13 @@ const savedViewSchema = z.object({
     search: z.string(),
 });
 
-const settingsSchema = z.object({
+const columnSchema = z.object({
+    id: z.string().min(1),
+    visible: z.boolean(),
+    width: z.number().positive().optional(),
+});
+
+const settingsShape = {
     /** The colours of the vitrinka components: the theme's tokens, or vitrinka's own palette. */
     look: z.enum(WORK_LOOKS).catch("native"),
     /** Row height: 32 px or 40 px. */
@@ -53,36 +80,362 @@ const settingsSchema = z.object({
         .array(z.enum(BOARD_CARD_FIELDS))
         .catch(["type", "ref", "severity", "worker", "parent", "progress"]),
     /** The visible grid columns, in order. */
-    gridColumns: z
-        .array(z.enum(GRID_COLUMNS))
-        // Severity and due are a click away under Columns: few items have one, and the title needs the width.
-        .catch(["type", "ref", "title", "state", "worker", "tags", "progress", "updated"]),
+    gridColumns: z.array(z.enum(GRID_COLUMNS)).catch(DEFAULT_GRID_COLUMNS),
     savedViews: z.array(savedViewSchema).catch([]),
-});
+    /** Every grid column in its order, shown or hidden, with the width a person dragged it to. */
+    columns: z
+        .array(columnSchema)
+        .catch(GRID_COLUMNS.map((id) => ({ id, visible: DEFAULT_GRID_COLUMNS.includes(id) }))),
+    /** The sort keys of the grid, first one first; "-due" sorts down. Empty: the manual order. */
+    sort: z.array(z.string()).catch([]),
+    /** At most two levels of grouping ("project", "state", "type", ...). */
+    groupBy: z.array(z.string()).max(2).catch([]),
+    /** The projects the all-projects views show; empty means every project. */
+    projects: z.array(z.string()).catch([]),
+    /** Hide an epic or a parent row whose children are on screen anyway. */
+    hideContainers: z.boolean().catch(false),
+    /** An epic's start and due follow its children when it has none of its own. */
+    deriveEpicDates: z.boolean().catch(false),
+    /** What raises a note in the dashboard. */
+    notify: z.object({ watched: z.boolean(), mentions: z.boolean() }).catch({ watched: true, mentions: true }),
+};
 
-export type WorkUiSettings = z.output<typeof settingsSchema>;
+const settingsSchema = z.object(settingsShape);
+const overridesSchema = z.object(settingsShape).partial();
+
+export type WebSettings = z.output<typeof settingsSchema>;
+/** The older name of WebSettings. */
+export type WorkUiSettings = WebSettings;
 export type SavedView = z.output<typeof savedViewSchema>;
+export type WorkColumn = z.output<typeof columnSchema>;
 
-function parseSettings(raw: unknown): WorkUiSettings {
+/** One line per setting, for the Settings page. */
+export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
+    look: "The colours of the components: the theme's own, or Vitrinka's palette.",
+    density: "Row height in the lists: compact (32 px) or comfortable (40 px).",
+    defaultView: "The view a project opens in when its address names none.",
+    detailPlacement: "Where an item opens: beside the list, on its own page, or over the list.",
+    showClosed: "Show done and dropped items when the address does not say.",
+    treeOpenLevels: "How many levels of the tree are open when a project opens.",
+    toastOnRemoteChange: "A short note when another session or the CLI changes an item on screen.",
+    confirmDrop: "Ask for a reason before an item is dropped.",
+    boardCardFields: "The fields a board card shows.",
+    gridColumns: "The columns of the grid, in order.",
+    savedViews: "Your saved filters and views.",
+    columns: "Every grid column with its order, whether it shows, and its width.",
+    sort: "How the grid sorts; empty keeps the manual order.",
+    groupBy: "Up to two levels of grouping in the grid.",
+    projects: "The projects the all-projects views show; none picked shows every project.",
+    hideContainers: "Hide parent rows whose children are on screen anyway.",
+    deriveEpicDates: "An epic without its own dates takes the earliest start and latest due of its children.",
+    notify: "Notes for changes to items you watch, and for mentions of you.",
+};
+
+export function parseSettings(raw: unknown): WebSettings {
     return settingsSchema.parse(typeof raw === "object" && raw !== null ? raw : {});
 }
 
-export const WORK_SETTINGS_DEFAULTS: WorkUiSettings = parseSettings({});
+export const WORK_SETTINGS_DEFAULTS: WebSettings = parseSettings({});
 
-const provider = createSettingsProvider<WorkUiSettings>({
-    displayName: "WorkSettings",
-    storageKey: "gt-work-ui-settings",
-    defaults: WORK_SETTINGS_DEFAULTS,
-    parse: parseSettings,
-    onChange: (settings) => {
-        if (typeof document === "undefined") {
-            return;
+/** The saved shape under "web.settings". A reader accepts every older v. */
+export interface WebSettingsDoc {
+    v: 1;
+    global: WebSettings;
+    projects: Record<string, Partial<WebSettings>>;
+}
+
+export const WEB_SETTINGS_KEY = "web.settings";
+/** The localStorage key of the whole document. */
+export const LOCAL_DOC_KEY = "gt-work-web-settings";
+/** The localStorage key of the flat global settings an older build kept. */
+export const LEGACY_LOCAL_KEY = "gt-work-ui-settings";
+
+function cleanOverrides(raw: unknown): Partial<WebSettings> {
+    const parsed = overridesSchema.safeParse(typeof raw === "object" && raw !== null ? raw : {});
+
+    if (!parsed.success) {
+        return {};
+    }
+
+    return Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== undefined));
+}
+
+/** Reads any saved form: the document, or the flat settings of an older build (they become the global ones). */
+export function parseSettingsDoc(raw: unknown): WebSettingsDoc {
+    if (typeof raw !== "object" || raw === null) {
+        return { v: 1, global: WORK_SETTINGS_DEFAULTS, projects: {} };
+    }
+
+    if (!("global" in raw)) {
+        return { v: 1, global: parseSettings(raw), projects: {} };
+    }
+
+    const projects = "projects" in raw && typeof raw.projects === "object" && raw.projects !== null ? raw.projects : {};
+
+    return {
+        v: 1,
+        global: parseSettings(raw.global),
+        projects: Object.fromEntries(Object.entries(projects).map(([name, value]) => [name, cleanOverrides(value)])),
+    };
+}
+
+/** The settings of one project: the global ones with its overrides on top. */
+export function settingsFor(doc: WebSettingsDoc, project?: string): WebSettings {
+    const overrides = project === undefined ? undefined : doc.projects[project];
+    return overrides === undefined ? doc.global : { ...doc.global, ...overrides };
+}
+
+export type SettingsScope = "global" | "project";
+
+export function patchDoc(
+    doc: WebSettingsDoc,
+    patch: Partial<WebSettings>,
+    scope: SettingsScope,
+    project?: string
+): WebSettingsDoc {
+    if (scope === "project" && project !== undefined) {
+        return { ...doc, projects: { ...doc.projects, [project]: { ...doc.projects[project], ...patch } } };
+    }
+
+    return { ...doc, global: parseSettings({ ...doc.global, ...patch }) };
+}
+
+export interface SettingsStorage {
+    read(key: string): string | null;
+    write(key: string, value: string): void;
+}
+
+type CallLoose = (method: string, params: Record<string, unknown>) => Promise<Reply<unknown>>;
+
+export interface WorkSettingsState {
+    doc: WebSettingsDoc;
+    /** "local" until the server answered, and for good when it has no uiGet method. */
+    source: "local" | "server";
+}
+
+export interface WorkSettingsStore {
+    get(): WorkSettingsState;
+    subscribe(listener: () => void): () => void;
+    /** Reads the server once; later calls return the same promise. */
+    start(): Promise<void>;
+    update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string): Promise<void>;
+}
+
+const uiGetReply = z.object({
+    values: z.record(z.string(), z.object({ value: z.unknown(), rev: z.number() }).nullable()),
+});
+const uiSetReply = z.object({ rev: z.number() });
+
+function isRevConflict(reply: Reply<unknown>): boolean {
+    return !reply.ok && reply.diagnostics.some((diagnostic) => diagnostic.code === "REV_CONFLICT");
+}
+
+function readLocal(storage: SettingsStorage): WebSettingsDoc {
+    for (const key of [LOCAL_DOC_KEY, LEGACY_LOCAL_KEY]) {
+        try {
+            const raw = storage.read(key);
+
+            if (raw !== null && raw !== "") {
+                return parseSettingsDoc(SafeJSON.parse(raw));
+            }
+        } catch (error) {
+            console.debug("[work] unreadable local settings under", key, error);
+        }
+    }
+
+    return parseSettingsDoc(undefined);
+}
+
+export function createWorkSettingsStore(options: {
+    call: CallLoose;
+    storage: SettingsStorage;
+    onChange?: (doc: WebSettingsDoc) => void;
+}): WorkSettingsStore {
+    let state: WorkSettingsState = { doc: readLocal(options.storage), source: "local" };
+    /** The server's revision of "web.settings"; undefined while the server has none. */
+    let rev: number | undefined;
+    let started: Promise<void> | undefined;
+    let writes: Promise<void> = Promise.resolve();
+    const listeners = new Set<() => void>();
+
+    const set = (next: WorkSettingsState): void => {
+        state = next;
+        options.onChange?.(next.doc);
+
+        for (const listener of listeners) {
+            listener();
+        }
+    };
+
+    const keepLocal = (doc: WebSettingsDoc): void => {
+        try {
+            options.storage.write(LOCAL_DOC_KEY, SafeJSON.stringify(doc));
+        } catch (error) {
+            console.debug("[work] local settings not kept", error);
+        }
+    };
+
+    /** The server's document and revision; undefined when the server has no uiGet method. */
+    const readServer = async (): Promise<{ doc?: WebSettingsDoc; rev?: number } | undefined> => {
+        let reply: Reply<unknown>;
+
+        try {
+            reply = await options.call("uiGet", { keys: [WEB_SETTINGS_KEY] });
+        } catch (error) {
+            if (isMissingMethod(error)) {
+                return undefined;
+            }
+
+            throw error;
         }
 
-        document.documentElement.dataset.look = settings.look;
-        document.documentElement.dataset.density = settings.density;
-    },
-});
+        const found = uiGetReply.parse(unwrapWork("uiGet", reply)).values[WEB_SETTINGS_KEY];
+        return found ? { doc: parseSettingsDoc(found.value), rev: found.rev } : {};
+    };
 
-export const WorkSettingsProvider = provider.Provider;
-export const useWorkSettings = provider.useSettings;
+    const writeServer = async (
+        doc: WebSettingsDoc,
+        patch: Partial<WebSettings>,
+        scope: SettingsScope,
+        project?: string
+    ) => {
+        const send = (value: WebSettingsDoc) =>
+            options.call("uiSet", { key: WEB_SETTINGS_KEY, value, ...(rev === undefined ? {} : { ifRev: rev }) });
+        let reply = await send(doc);
+
+        if (isRevConflict(reply)) {
+            // Another tab wrote first: put this change on top of what the server holds now, once.
+            const fresh = await readServer();
+            rev = fresh?.rev;
+            const merged = patchDoc(fresh?.doc ?? doc, patch, scope, project);
+            set({ ...state, doc: merged });
+            keepLocal(merged);
+            reply = await send(merged);
+        }
+
+        rev = uiSetReply.parse(unwrapWork("uiSet", reply)).rev;
+    };
+
+    const store: WorkSettingsStore = {
+        get: () => state,
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        },
+        start() {
+            started ??= readServer().then(
+                (server) => {
+                    if (server === undefined) {
+                        return;
+                    }
+
+                    rev = server.rev;
+                    // An empty server keeps this browser's values; the first write copies them up.
+                    set({ doc: server.doc ?? state.doc, source: "server" });
+
+                    if (server.doc !== undefined) {
+                        keepLocal(server.doc);
+                    }
+                },
+                (error: unknown) => {
+                    console.debug("[work] the server settings could not be read; local ones stay", error);
+                }
+            );
+            return started;
+        },
+        update(patch, scope, project) {
+            const doc = patchDoc(state.doc, patch, scope, project);
+            set({ ...state, doc });
+            keepLocal(doc);
+
+            // One write at a time, in order, so each one carries the revision the one before it made.
+            writes = writes
+                .then(() => store.start())
+                .then(() => (state.source === "server" ? writeServer(state.doc, patch, scope, project) : undefined))
+                .catch((error: unknown) => {
+                    console.debug("[work] the settings were kept in this browser only", error);
+                });
+            return writes;
+        },
+    };
+
+    return store;
+}
+
+const browserStorage: SettingsStorage = {
+    read: (key) => (typeof localStorage === "undefined" ? null : localStorage.getItem(key)),
+    write: (key, value) => {
+        if (typeof localStorage !== "undefined") {
+            localStorage.setItem(key, value);
+        }
+    },
+};
+
+function applyDocument(doc: WebSettingsDoc, project?: string): void {
+    if (typeof document === "undefined") {
+        return;
+    }
+
+    const settings = settingsFor(doc, project);
+    document.documentElement.dataset.look = settings.look;
+    document.documentElement.dataset.density = settings.density;
+}
+
+let shared: WorkSettingsStore | undefined;
+
+/** The tab's one settings store. */
+export function workSettingsStore(): WorkSettingsStore {
+    shared ??= createWorkSettingsStore({
+        call: (method, params) => callWorkLoose(method, params),
+        storage: browserStorage,
+        onChange: (doc) => applyDocument(doc),
+    });
+    return shared;
+}
+
+export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope) => void;
+
+/**
+ * The settings of a project (or the global ones), and the writer. It reads as a pair, `[settings, set]`, and as an
+ * object, `{ settings, updateSettings }`, for the views written before the pair. The writer's scope defaults to
+ * "global"; "project" writes an override of the project the hook was given.
+ */
+export type WorkSettingsHandle = [WebSettings, SettingsWriter] & {
+    settings: WebSettings;
+    updateSettings: (patch: Partial<WebSettings>) => void;
+    /** "server" once the server answered with its uiGet. */
+    source: WorkSettingsState["source"];
+};
+
+export function useWorkSettings(project?: string): WorkSettingsHandle {
+    const store = workSettingsStore();
+    const state = useSyncExternalStore(store.subscribe, store.get, store.get);
+
+    useEffect(() => {
+        void store.start();
+    }, [store]);
+
+    return useMemo(() => {
+        const settings = settingsFor(state.doc, project);
+        const write: SettingsWriter = (patch, scope = "global") => void store.update(patch, scope, project);
+        return Object.assign([settings, write] as [WebSettings, SettingsWriter], {
+            settings,
+            updateSettings: (patch: Partial<WebSettings>) => write(patch, "global"),
+            source: state.source,
+        });
+    }, [state, project, store]);
+}
+
+/** Starts the settings store and keeps the page's look and density on the open project's settings. */
+export function WorkSettingsProvider({ children, project }: { children: ReactNode; project?: string }) {
+    const { settings } = useWorkSettings(project);
+
+    useEffect(() => {
+        if (typeof document !== "undefined") {
+            document.documentElement.dataset.look = settings.look;
+            document.documentElement.dataset.density = settings.density;
+        }
+    }, [settings.look, settings.density]);
+
+    return children;
+}
