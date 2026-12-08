@@ -1,29 +1,48 @@
 /**
- * The fields of the add-filter menu: their options with the counts of the project (or of the parent in the URL), and
- * the patch each pick sends. The menu answers with an option's label, so each field keeps its options to map back.
+ * The fields of the add-filter menu: their options with counts that equal the rows a pick shows (W1-17, W3-34), and
+ * the patch each pick sends. State, type, severity, tag and worker take several values (W2-35); a tag can also be
+ * excluded, and several tags can be asked for all at once (M2-9, M3-19).
  */
 import {
-    DUE_PRESETS,
-    dueRange,
-    type FacetOption,
+    facetBase,
+    facetCounts,
     foundItems,
+    severityLabel,
     titleOptions,
     toggleIn,
     vocabOptions,
     workerLabel,
 } from "@app/work/ui/features/filters/filters";
 import { useFacets, useItem, useOutline, workQuery } from "@app/work/ui/lib/hooks";
-import type { WorkSearch } from "@app/work/ui/lib/search";
+import { SEVERITY_FILTERS, type WorkSearch } from "@app/work/ui/lib/search";
 import { severityFace, stateFace, toneClass, typeFace, type VocabFace } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { ITEM_STATES, ITEM_TYPES, OPEN_STATES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_STATES, ITEM_TYPES, OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
 import { useQuery } from "@tanstack/react-query";
-import type { FilterField } from "@ui/arc/filter-toolbar/filter-toolbar";
+import { type ReactNode, useMemo } from "react";
+
+export interface FilterOptionSpec {
+    value: string;
+    label: string;
+    count?: number;
+    icon?: ReactNode;
+    /** Picked now. */
+    on: boolean;
+    /** Excluded now (tags only). */
+    not?: boolean;
+}
 
 export interface FilterFieldSpec {
-    field: FilterField;
-    options: FacetOption[];
-    apply: (value: string) => Partial<WorkSearch>;
+    id: string;
+    label: string;
+    /** Several values at once; a pick keeps the menu open. */
+    multi: boolean;
+    options: FilterOptionSpec[];
+    toggle: (value: string) => Partial<WorkSearch>;
+    /** Tags: show the items without it. */
+    exclude?: (value: string) => Partial<WorkSearch>;
+    /** Tags: any of the picked ones, or all of them. */
+    mode?: { value: "any" | "all"; set: (mode: "any" | "all") => Partial<WorkSearch> };
 }
 
 const TAG_LIMIT = 40;
@@ -38,103 +57,164 @@ function faceIcon(face: VocabFace | undefined) {
     return <Icon className={cn("size-3.5", toneClass(face.tone))} />;
 }
 
-type FaceOf = (value: string) => VocabFace | undefined;
-
-function menuField(id: string, label: string, options: FacetOption[], icons?: FaceOf): FilterField {
-    return {
-        id,
-        label,
-        options: options.map((option) => ({
-            value: option.value,
-            label: option.label,
-            hint: option.count,
-            icon: icons === undefined ? undefined : faceIcon(icons(option.value)),
-        })),
-    };
+function sameTag(left: string, right: string): boolean {
+    return left.toLowerCase() === right.toLowerCase();
 }
 
-function spec(
-    field: { id: string; label: string; icons?: FaceOf },
-    options: FacetOption[],
-    apply: (value: string) => Partial<WorkSearch>
-): FilterFieldSpec {
-    return { field: menuField(field.id, field.label, options, field.icons), options, apply };
+/** A tag list with the tag added, or taken out when it was there, without case. */
+export function toggleTag(list: readonly string[] | undefined, tag: string): string[] | undefined {
+    const next = list?.some((entry) => sameTag(entry, tag))
+        ? list.filter((entry) => !sameTag(entry, tag))
+        : [...(list ?? []), tag];
+    return next.length === 0 ? undefined : next;
 }
 
 export function useFilterFields(project: string, search: WorkSearch): { specs: FilterFieldSpec[]; underName?: string } {
     const facets = useFacets(project, search.under);
-    const outline = useOutline(project, search);
+    const base = useOutline(project, facetBase(search));
     const under = useItem(search.under);
     const epics = useQuery(
         workQuery("list", { project, type: ["epic"], state: [...OPEN_STATES], fields: ["ref", "title"], limit: 500 })
     );
-    const counts = facets.data;
+    const nodes = base.data?.nodes;
+    // Counted from the same rows the list shows, so an option's number is the number of rows its pick shows.
+    const counts = useMemo(() => (nodes === undefined ? undefined : facetCounts(nodes, search)), [nodes, search]);
 
     const states = vocabOptions(ITEM_STATES, counts?.states, (value) => stateFace(value).label, search.state);
     const types = vocabOptions(ITEM_TYPES, counts?.types, (value) => typeFace(value).label, search.type);
     const severities = vocabOptions(
-        SEVERITIES,
+        SEVERITY_FILTERS,
         counts?.severities,
-        (value) => severityFace(value)?.label ?? value,
+        (value) => severityLabel(SEVERITY_FILTERS.find((entry) => entry === value) ?? "none"),
         search.severity
     );
-    const tags: FacetOption[] = (counts?.tags ?? [])
-        .slice(0, TAG_LIMIT)
-        .map((entry) => ({ value: entry.tag, label: entry.tag, count: entry.count }));
-    const workers: FacetOption[] = [
-        { value: "me", label: workerLabel("me") },
-        ...(counts?.workers ?? [])
-            .filter((entry) => entry.worker !== "me")
+
+    const tagRows = counts?.tags ?? (facets.data?.tags ?? []).map((entry) => ({ tag: entry.tag, count: undefined }));
+    const tagValues = tagRows.slice(0, TAG_LIMIT).map((entry) => ({ value: entry.tag, count: entry.count }));
+
+    for (const tag of [...(search.tag ?? []), ...(search.notTag ?? [])]) {
+        if (!tagValues.some((entry) => sameTag(entry.value, tag))) {
+            tagValues.push({ value: tag, count: 0 });
+        }
+    }
+
+    const workerValues = [
+        { value: "me", count: undefined as number | undefined },
+        { value: "none", count: undefined },
+        ...(facets.data?.workers ?? [])
+            .filter((entry) => entry.worker !== "me" && entry.worker !== "none")
             .slice(0, WORKER_LIMIT)
-            .map((entry) => ({ value: entry.worker, label: workerLabel(entry.worker), count: entry.count })),
+            .map((entry) => ({ value: entry.worker, count: entry.count as number | undefined })),
     ];
-    const forWhom = [
-        ...new Set((outline.data?.nodes ?? []).flatMap((node) => (node.for === undefined ? [] : [node.for]))),
-    ]
-        .sort()
-        .map((value) => ({ value, label: value }));
+    const forWhom = [...new Set((nodes ?? []).flatMap((node) => (node.for === undefined ? [] : [node.for])))].sort();
     const parents = titleOptions(foundItems(epics.data ?? []));
 
     const specs: FilterFieldSpec[] = [
-        spec({ id: "state", label: "State", icons: stateFace }, states, (value) => {
-            const state = ITEM_STATES.find((entry) => entry === value);
-            return state === undefined ? {} : { state: toggleIn(search.state, state) };
-        }),
-        spec({ id: "type", label: "Type", icons: typeFace }, types, (value) => {
-            const type = ITEM_TYPES.find((entry) => entry === value);
-            return type === undefined ? {} : { type: toggleIn(search.type, type) };
-        }),
-        spec({ id: "severity", label: "Severity", icons: severityFace }, severities, (value) => {
-            const severity = SEVERITIES.find((entry) => entry === value);
-            return severity === undefined ? {} : { severity: toggleIn(search.severity, severity) };
-        }),
-        spec({ id: "tag", label: "Tag" }, tags, (value) => ({ tag: value })),
-        spec({ id: "worker", label: "Worker" }, workers, (value) => ({ worker: value })),
-        spec({ id: "under", label: "Parent" }, parents, (value) => ({ under: value })),
-        spec(
-            { id: "due", label: "Due" },
-            [...DUE_PRESETS].map((preset) => ({ value: preset.id, label: preset.label })),
-            (value) => {
-                const preset = DUE_PRESETS.find((entry) => entry.id === value);
-                return preset === undefined ? {} : dueRange(preset.id, new Date());
-            }
-        ),
-        spec(
-            { id: "closed", label: "Closed items" },
-            [
-                { value: "shown", label: "Shown" },
-                { value: "hidden", label: "Hidden" },
+        {
+            id: "state",
+            label: "State",
+            multi: true,
+            options: states.map((option) => ({
+                ...option,
+                icon: faceIcon(stateFace(option.value)),
+                on: search.state?.some((value) => value === option.value) === true,
+            })),
+            toggle: (value) => {
+                const state = ITEM_STATES.find((entry) => entry === value);
+                return state === undefined ? {} : { state: toggleIn(search.state, state) };
+            },
+        },
+        {
+            id: "type",
+            label: "Type",
+            multi: true,
+            options: types.map((option) => ({
+                ...option,
+                icon: faceIcon(typeFace(option.value)),
+                on: search.type?.some((value) => value === option.value) === true,
+            })),
+            toggle: (value) => {
+                const type = ITEM_TYPES.find((entry) => entry === value);
+                return type === undefined ? {} : { type: toggleIn(search.type, type) };
+            },
+        },
+        {
+            id: "severity",
+            label: "Severity",
+            multi: true,
+            options: severities.map((option) => ({
+                ...option,
+                icon: option.value === "none" ? undefined : faceIcon(severityFace(option.value)),
+                on: search.severity?.some((value) => value === option.value) === true,
+            })),
+            toggle: (value) => {
+                const severity = SEVERITY_FILTERS.find((entry) => entry === value);
+                return severity === undefined ? {} : { severity: toggleIn(search.severity, severity) };
+            },
+        },
+        {
+            id: "tag",
+            label: "Tag",
+            multi: true,
+            options: tagValues.map((entry) => ({
+                value: entry.value,
+                label: entry.value,
+                count: entry.count,
+                on: search.tag?.some((tag) => sameTag(tag, entry.value)) === true,
+                not: search.notTag?.some((tag) => sameTag(tag, entry.value)) === true,
+            })),
+            toggle: (value) => ({
+                tag: toggleTag(search.tag, value),
+                notTag: search.notTag?.filter((tag) => !sameTag(tag, value)),
+            }),
+            exclude: (value) => ({
+                notTag: toggleTag(search.notTag, value),
+                tag: search.tag?.filter((tag) => !sameTag(tag, value)),
+            }),
+            mode: {
+                value: search.tagMode === "all" ? "all" : "any",
+                set: (mode) => ({ tagMode: mode === "all" ? "all" : undefined }),
+            },
+        },
+        {
+            id: "worker",
+            label: "Worker",
+            multi: true,
+            options: workerValues.map((entry) => ({
+                value: entry.value,
+                label: workerLabel(entry.value),
+                count: entry.count,
+                on: search.worker?.includes(entry.value) === true,
+            })),
+            toggle: (value) => ({ worker: toggleIn(search.worker, value) }),
+        },
+        {
+            id: "under",
+            label: "Parent",
+            multi: false,
+            options: parents.map((option) => ({ ...option, on: search.under === option.value })),
+            toggle: (value) => ({ under: search.under === value ? undefined : value }),
+        },
+        {
+            id: "closed",
+            label: "Closed items",
+            multi: false,
+            options: [
+                { value: "shown", label: "Shown", on: search.closed === true },
+                { value: "hidden", label: "Hidden", on: search.closed !== true },
             ],
-            (value) => ({ closed: value === "shown" ? true : undefined })
-        ),
+            toggle: (value) => ({ closed: value === "shown" ? true : undefined }),
+        },
     ];
 
     if (forWhom.length > 0 || search.for !== undefined) {
-        specs.splice(
-            5,
-            0,
-            spec({ id: "for", label: "For" }, forWhom, (value) => ({ for: value }))
-        );
+        specs.splice(5, 0, {
+            id: "for",
+            label: "For",
+            multi: false,
+            options: forWhom.map((value) => ({ value, label: value, on: search.for === value })),
+            toggle: (value) => ({ for: search.for === value ? undefined : value }),
+        });
     }
 
     return { specs, underName: under.data?.item.title };

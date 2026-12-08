@@ -24,12 +24,23 @@ export function outlineParams(project: string, search: WorkSearch): WorkInput<"o
         params.type = search.type;
     }
 
-    if (search.severity !== undefined) {
-        params.severity = search.severity;
+    // "none" (not judged) is not a store severity, so a filter that holds it is applied here (refineOutline).
+    const severities = search.severity?.flatMap((value) => (value === "none" ? [] : [value]));
+
+    if (severities !== undefined && severities.length === search.severity?.length) {
+        params.severity = severities;
     }
 
     if (search.tag !== undefined) {
         params.tag = search.tag;
+
+        if (search.tagMode === "all") {
+            params.tagMode = "all";
+        }
+    }
+
+    if (search.notTag !== undefined) {
+        params.notTag = search.notTag;
     }
 
     if (search.worker !== undefined) {
@@ -47,8 +58,20 @@ export function outlineParams(project: string, search: WorkSearch): WorkInput<"o
     return params;
 }
 
+/** True when the severity filter holds "none", which only the browser can apply. */
+function judgesUnset(search: Pick<WorkSearch, "severity">): boolean {
+    return search.severity?.includes("none") === true;
+}
+
 function keeps(node: OutlineNode, search: WorkSearch): boolean {
     if (search.for !== undefined && node.for !== search.for) {
+        return false;
+    }
+
+    if (
+        judgesUnset(search) &&
+        !search.severity?.some((value) => (value === "none" ? node.severity === undefined : node.severity === value))
+    ) {
         return false;
     }
 
@@ -67,11 +90,17 @@ function keeps(node: OutlineNode, search: WorkSearch): boolean {
 }
 
 /**
- * The part of the filter that the store's outline does not take: who an item is for, and the due range. A node that
+ * The part of the filter that the store's outline does not take: who an item is for, the due range, and a severity
+ * filter that holds "none". A node that
  * fails stays only as the path to a match below it, with `match: false`, as the store does for its own filters.
  */
 export function refineOutline(result: OutlineResult, search: WorkSearch): OutlineResult {
-    if (search.for === undefined && search.dueFrom === undefined && search.dueTo === undefined) {
+    if (
+        search.for === undefined &&
+        search.dueFrom === undefined &&
+        search.dueTo === undefined &&
+        !judgesUnset(search)
+    ) {
         return result;
     }
 
