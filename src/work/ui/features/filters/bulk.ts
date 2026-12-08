@@ -186,6 +186,54 @@ export function planEdits(edit: FieldEdit, nodes: readonly OutlineNode[]): EditS
     return steps;
 }
 
+/** One write of a bulk action; the writes of one action go to the store together, in one batch call per project. */
+export interface BulkCall {
+    project: string;
+    method: string;
+    params: Record<string, unknown>;
+}
+
+/** The calls in their order, one group per project: the web door writes a batch as the owner of one project. */
+export function callsByProject(calls: readonly BulkCall[]): [string, BulkCall[]][] {
+    const groups = new Map<string, BulkCall[]>();
+
+    for (const call of calls) {
+        const group = groups.get(call.project);
+
+        if (group === undefined) {
+            groups.set(call.project, [call]);
+        } else {
+            group.push(call);
+        }
+    }
+
+    return [...groups];
+}
+
+/** How many calls of a refused batch the store ran before the one that failed: "Call 3 (edit) failed" ran 2. */
+export function batchDone(diagnostics: readonly { code: string; message: string }[]): number {
+    const stop = diagnostics.find((diagnostic) => diagnostic.code === "BATCH_STOPPED");
+    const at = stop === undefined ? undefined : /^Call (\d+) /.exec(stop.message)?.[1];
+    return at === undefined ? 0 : Math.max(0, Number(at) - 1);
+}
+
+/** The write that takes a state verb back on one item; a reopen has none in the store. */
+export function stateInverse(
+    verb: "claim" | "finish" | "reopen",
+    ref: string
+): Pick<BulkCall, "method" | "params"> | undefined {
+    if (verb === "claim") {
+        return { method: "release", params: { ref } };
+    }
+
+    if (verb === "finish") {
+        // The store has no way back to done: a reopen is the inverse it has, as for one item.
+        return { method: "reopen", params: { ref, why: "Undone in the dashboard.", deliver: "never" } };
+    }
+
+    return undefined;
+}
+
 const handlers = new Set<(verb: BulkVerb) => void>();
 const watchers = new Set<() => void>();
 

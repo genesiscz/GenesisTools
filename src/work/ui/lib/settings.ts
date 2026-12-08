@@ -93,6 +93,20 @@ const settingsShape = {
     columns: z
         .array(columnSchema)
         .catch(GRID_COLUMNS.map((id) => ({ id, visible: DEFAULT_GRID_COLUMNS.includes(id) }))),
+    /** A view's own columns (M2-32): the tree and the list each may keep a set; a view without one uses `columns`. */
+    viewColumns: z.object({ tree: z.array(columnSchema).optional(), list: z.array(columnSchema).optional() }).catch({}),
+    /** The built-in views shown as tabs above the list, in their order (M2-22). */
+    quickViews: z
+        .array(z.string())
+        .catch(["my-active", "spotted", "overdue", "due-this-week", "unassigned", "no-severity"]),
+    /** The whole days an item may stay in a state before the grid marks it as stale (M3-14). */
+    staleDays: z
+        .object({
+            active: z.number().int().min(1).max(365).catch(3),
+            fixed: z.number().int().min(1).max(365).catch(7),
+            reopened: z.number().int().min(1).max(365).catch(2),
+        })
+        .catch({ active: 3, fixed: 7, reopened: 2 }),
     /** The sort keys of the grid, first one first; "-due" sorts down. Empty: the manual order. */
     sort: z.array(z.string()).catch([]),
     /** At most two levels of grouping ("project", "state", "type", ...). */
@@ -139,6 +153,10 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     gridColumns: "The shown grid columns, in order (kept beside columns for older readers).",
     savedViews: "Your saved filters and views.",
     columns: "Every grid column with its order, whether it shows, and its width.",
+    viewColumns:
+        "The tree and the list can each keep their own columns; a view without its own set uses the shared one.",
+    quickViews: "The built-in views that show as tabs above the list, in this order.",
+    staleDays: "How many days an item may stay active, fixed or reopened before the grid marks it as stale.",
     sort: "How the grid sorts; empty keeps the manual order.",
     groupBy: "Up to two levels of grouping in the grid.",
     projects: "The projects the all-projects views show; none picked shows every project.",

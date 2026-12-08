@@ -14,7 +14,6 @@ import {
     type GridItem,
     isStale,
     parentOf,
-    STALE_DAYS,
     updatedBucket,
 } from "@app/work/ui/features/grid/rows";
 import { StateControl } from "@app/work/ui/features/grid/StateControl";
@@ -271,9 +270,10 @@ function ParentCell({ node }: { node: OutlineNode }) {
 
 /** "4 d" in the state, marked when the item stayed longer than its state allows (M3-14). */
 function StateSinceCell({ node }: { node: OutlineNode }) {
+    const { staleDays } = useGridContext();
     const days = daysSince(node.stateSinceTs);
-    const stale = isOpenState(node.state) && isStale(node);
-    const limit = STALE_DAYS[node.state];
+    const stale = isOpenState(node.state) && isStale(node, undefined, staleDays);
+    const limit = staleDays[node.state];
     const words = `${stateFace(node.state).label} since ${formatDate(node.stateSinceTs, "day")}${
         stale && limit !== undefined ? `, longer than the ${limit} days it should` : ""
     }`;

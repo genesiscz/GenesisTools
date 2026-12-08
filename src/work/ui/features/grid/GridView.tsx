@@ -4,6 +4,7 @@
  * kit, drawn with the kit's row face, and a drop on a row is one `move` of the store.
  */
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { clearChips } from "@app/work/ui/features/filters/filters";
 import {
     CELL_WIDTH,
     DEFAULT_WIDTH,
@@ -103,6 +104,8 @@ const GROUP_COLUMN: Record<WorkGroup, GridColumn> = {
 const ROW_CHROME_PX = 20 + 3 * 8 + 24 + 2 * 16 + 16;
 
 const SCROLL_KEY = "gt-work-grid-scroll";
+/** How many frames a restored scroll place waits for the rows to grow tall enough (about half a second). */
+const RESTORE_FRAMES = 30;
 const BASE_KEY = "gt-work-grid-base";
 
 function sessionRead(key: string): string | null {
@@ -185,7 +188,27 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const scope = allProjects ? ALL_PROJECTS_SCOPE : project;
     const [settings, writeSettings] = useWorkSettings(scope);
     const projectNames = useProjectNames();
-    const nodes = outline.data?.nodes ?? EMPTY_NODES;
+    const fetched = outline.data?.nodes ?? EMPTY_NODES;
+    // The open item keeps its row when a change elsewhere takes it out of the read (W2-18): at its old place, until
+    // the panel closes or another item opens.
+    const keptOpen = useRef<{ node: OutlineNode; at: number } | undefined>(undefined);
+    const nodes = useMemo(() => {
+        const open = search.item;
+        const at = open === undefined ? -1 : fetched.findIndex((node) => node.ref === open);
+
+        if (open === undefined || at >= 0) {
+            keptOpen.current = open === undefined ? undefined : { node: fetched[at] as OutlineNode, at };
+            return fetched;
+        }
+
+        const kept = keptOpen.current;
+
+        if (kept === undefined || kept.node.ref !== open) {
+            return fetched;
+        }
+
+        return [...fetched.slice(0, kept.at), kept.node, ...fetched.slice(kept.at)];
+    }, [fetched, search.item]);
     const filter = filterKey(search);
     const [overrides, setOverrides] = useOpenRows(scope, filter);
     const [groupsOpen, setGroupsOpen] = useState<ExpandedState>(true);
@@ -201,6 +224,12 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const add = useWorkWrite("add");
     const sensors = useDragSensors();
     const scrollRef = useRef<HTMLDivElement>(null);
+    // The scroller mounts after the rows when the page comes back from an item (W3-6): its arrival restores the place.
+    const [scrollerMounted, setScrollerMounted] = useState(false);
+    const scrollerRef = useCallback((element: HTMLDivElement | null) => {
+        scrollRef.current = element;
+        setScrollerMounted(element !== null);
+    }, []);
     const rootRef = useRef<HTMLDivElement>(null);
     /** The ref of an item this grid just added: the cursor goes to its row once the row is there (M1-27). */
     const pendingFocus = useRef<string | undefined>(undefined);
@@ -239,10 +268,19 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         return second === undefined || second === first ? [first] : [first, second];
     }, [mode, group, then]);
 
-    // Every column in its order, shown or hidden, with its width: the settings of this page's scope.
+    // Every column in its order, shown or hidden, with its width: the settings of this page's scope. The tree and the
+    // list each keep their own set once a person changes one; until then both use the shared set (M2-32).
+    const viewSet = settings.viewColumns[mode];
     const states = useMemo(
-        () => columnStates(settings.columns, settings.gridColumns, WORK_SETTINGS_DEFAULTS.columns),
-        [settings.columns, settings.gridColumns]
+        () =>
+            viewSet === undefined
+                ? columnStates(settings.columns, settings.gridColumns, WORK_SETTINGS_DEFAULTS.columns)
+                : columnStates(
+                      viewSet,
+                      viewSet.filter((column) => column.visible).map((column) => column.id),
+                      WORK_SETTINGS_DEFAULTS.columns
+                  ),
+        [viewSet, settings.columns, settings.gridColumns]
     );
     const columns = useMemo(() => shownColumns(states), [states]);
     const columnOrder = useMemo(() => states.map((column) => column.id), [states]);
@@ -257,19 +295,20 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     }, [states]);
 
     /**
-     * A change of the columns goes where this page keeps them: the page across projects and a project that has its
-     * own set keep their own; any other project writes the global set. Both the full set and the older list of the
-     * shown ones are written, so an older reader keeps working.
+     * A change of the columns is the set of this view (tree or list) only (M2-32), and goes where this page keeps its
+     * columns: the page across projects and a project that has its own columns keep their own; any other project
+     * writes the global set. The shared set (`columns`) changes only on the Settings page.
      */
     const saveColumns = useCallback(
         (next: ColumnState[]) => {
-            const own = workSettingsStore().get().doc.projects[scope]?.columns !== undefined;
+            const own = workSettingsStore().get().doc.projects[scope];
+            const hasOwn = own?.columns !== undefined || own?.viewColumns !== undefined;
             writeSettings(
-                { columns: next, gridColumns: shownColumns(next) },
-                allProjects || own ? "project" : "global"
+                { viewColumns: { ...settings.viewColumns, [mode]: next } },
+                allProjects || hasOwn ? "project" : "global"
             );
         },
-        [scope, allProjects, writeSettings]
+        [scope, allProjects, writeSettings, settings.viewColumns, mode]
     );
 
     const table = useTable({
@@ -398,20 +437,26 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             return;
         }
 
-        const here = nodes.some((node) => node.ref === search.item);
+        const here = fetched.some((node) => node.ref === search.item);
 
         if (hadOpen.current && !here) {
-            toast(`${search.item} is no longer in this list: it changed elsewhere, and the filter hides it now.`, {
+            toast(`${search.item} changed elsewhere and the filter hides it now; its row stays until you close it.`, {
                 id: `work-left-${search.item}`,
             });
         }
 
         hadOpen.current = here;
-    }, [search.item, nodes, outline.data]);
+    }, [search.item, fetched, outline.data]);
 
     const context = useMemo<GridContextValue>(
-        () => ({ project, allProjects, titles, reportError: (error) => setWriteError(error) }),
-        [project, allProjects, titles]
+        () => ({
+            project,
+            allProjects,
+            titles,
+            staleDays: settings.staleDays,
+            reportError: (error) => setWriteError(error),
+        }),
+        [project, allProjects, titles, settings.staleDays]
     );
 
     const columnsKey = columns.join(" ");
@@ -503,10 +548,23 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         restored.current = true;
         const kept = Number(sessionRead(scrollKey));
 
-        if (kept > 0) {
-            scrollRef.current.scrollTop = kept;
+        if (!(kept > 0)) {
+            return;
         }
-    }, [nodes.length, scrollKey]);
+
+        // The rows can grow a few frames after the data (widths, the drag layer); the place is set until it fits.
+        const scroller = scrollRef.current;
+        let frames = 0;
+        const place = (): void => {
+            scroller.scrollTop = kept;
+
+            if (Math.abs(scroller.scrollTop - kept) > 1 && frames < RESTORE_FRAMES) {
+                frames += 1;
+                requestAnimationFrame(place);
+            }
+        };
+        place();
+    }, [nodes.length, scrollKey, scrollerMounted]);
     const keepScroll = useRef<number | undefined>(undefined);
     const lastScroll = useRef<number | undefined>(undefined);
     // Leaving the grid (an item on its own page, W3-6) keeps the place, also within the pause of the scroll write.
@@ -520,8 +578,21 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             }
         };
     }, [scrollKey]);
+    // The page this grid lives on: a scroll that comes after the address went to an item is the browser emptying it.
+    const homePath = useRef(typeof window === "undefined" ? "" : window.location.pathname);
     const onScroll = (): void => {
-        lastScroll.current = scrollRef.current?.scrollTop;
+        const scroller = scrollRef.current;
+
+        // Rows that leave (the page going to an item, W3-6) scroll the scroller to 0: that is no place.
+        if (
+            scroller === null ||
+            window.location.pathname !== homePath.current ||
+            scroller.scrollHeight <= scroller.clientHeight
+        ) {
+            return;
+        }
+
+        lastScroll.current = scroller.scrollTop;
 
         if (keepScroll.current !== undefined) {
             return;
@@ -529,9 +600,53 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
         keepScroll.current = window.setTimeout(() => {
             keepScroll.current = undefined;
-            sessionWrite(scrollKey, String(scrollRef.current?.scrollTop ?? 0));
+
+            if (lastScroll.current !== undefined) {
+                sessionWrite(scrollKey, String(lastScroll.current));
+            }
         }, 200);
     };
+
+    // One tab stop for the rows (W2-52): the title link of the cursor's row, else of the first row. The cells' buttons
+    // and boxes stay reachable by the grid keys, so Tab leaves the rows in one press. A row that paints new buttons
+    // (a menu, an edit) is caught by the observer.
+    useEffect(() => {
+        const scroller = scrollRef.current;
+
+        if (scroller === null) {
+            return;
+        }
+
+        let frame = 0;
+        const rove = (): void => {
+            frame = 0;
+            const active =
+                scroller.querySelector<HTMLElement>(`[data-row-index="${cursor}"]`) ??
+                scroller.querySelector<HTMLElement>("[data-row-link]");
+
+            for (const element of scroller.querySelectorAll<HTMLElement>(
+                "[role=row] a[href], [role=row] button, [role=row] input, [data-row-link]"
+            )) {
+                const tabIndex = element === active ? 0 : -1;
+
+                if (element.tabIndex !== tabIndex && !element.matches("input[type=text], textarea")) {
+                    element.tabIndex = tabIndex;
+                }
+            }
+        };
+        const observer = new MutationObserver(() => {
+            if (frame === 0) {
+                frame = requestAnimationFrame(rove);
+            }
+        });
+
+        rove();
+        observer.observe(scroller, { childList: true, subtree: true });
+        return () => {
+            observer.disconnect();
+            cancelAnimationFrame(frame);
+        };
+    }, [cursor, scrollerMounted]);
 
     const focusedRow = (): GridRowModel | undefined => {
         const entry = entries[cursor];
@@ -1014,6 +1129,15 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                 >
                                     Show done and dropped items
                                 </button>
+                            ) : filter !== undefined ? (
+                                <button
+                                    type="button"
+                                    className="work-link"
+                                    data-e2e="work-grid-clear-filter"
+                                    onClick={() => onSearchChange({ ...clearChips(), q: undefined })}
+                                >
+                                    Clear the filter
+                                </button>
                             ) : undefined
                         }
                     />
@@ -1026,7 +1150,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                         onDragCancel={() => setDrag(undefined)}
                     >
                         <div
-                            ref={scrollRef}
+                            ref={scrollerRef}
                             onScroll={onScroll}
                             className={cn(
                                 "min-h-0 flex-1 overflow-auto pb-12 [scrollbar-gutter:stable]",

@@ -1,15 +1,16 @@
 import { LoadingRows } from "@app/work/ui/components/notes";
+import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
+import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
 import { COLUMN_ORDER_HELP, ColumnList, GROUP_LABEL } from "@app/work/ui/features/grid/GridToolbar";
 import { ALL_PROJECTS_SCOPE } from "@app/work/ui/features/grid/GridView";
 import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@app/work/ui/features/grid/rows";
 import { workQuery } from "@app/work/ui/lib/hooks";
-import { parseWorkSearch, WORK_GROUPS, WORK_VIEWS, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
+import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
 import {
     BOARD_CARD_FIELDS,
     DETAIL_PLACEMENTS,
     parseSettingsDoc,
-    type SavedView,
     type SettingsScope,
     useWorkSettings,
     type WebSettings,
@@ -29,7 +30,7 @@ import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
 import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { useQuery } from "@tanstack/react-query";
-import { ClientOnly, defaultParseSearch, Link } from "@tanstack/react-router";
+import { ClientOnly } from "@tanstack/react-router";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 
 const THEME_LABEL: Record<DashboardThemeName, string> = {
@@ -58,6 +59,30 @@ const CARD_FIELD_LABEL: Record<(typeof BOARD_CARD_FIELDS)[number], string> = {
     parent: "Parent",
     progress: "Progress",
 };
+
+/** Whose columns the Columns setting shows: the shared set, or the own set of the tree or the list (M2-32). */
+const COLUMN_VIEWS = ["shared", "tree", "list"] as const;
+type ColumnView = (typeof COLUMN_VIEWS)[number];
+const COLUMN_VIEW_LABEL: Record<ColumnView, string> = { shared: "Both views", tree: "Tree", list: "List" };
+
+/** The states that go stale, in the order a person reads them (M3-14). */
+const STALE_STATES = ["active", "fixed", "reopened"] as const;
+const STALE_STATE_LABEL: Record<(typeof STALE_STATES)[number], string> = {
+    active: "Active",
+    fixed: "Fixed",
+    reopened: "Reopened",
+};
+
+/** The view sets without one view's: that view uses the shared columns again. */
+function withoutView(sets: WebSettings["viewColumns"], view: "tree" | "list"): WebSettings["viewColumns"] {
+    const kept = view === "tree" ? sets.list : sets.tree;
+
+    if (kept === undefined) {
+        return {};
+    }
+
+    return view === "tree" ? { list: kept } : { tree: kept };
+}
 
 /** The grid always shows the title, so it is not one of the choices. */
 const TREE_LEVELS = ["0", "1", "2", "all"] as const;
@@ -242,7 +267,17 @@ function SettingsGroups() {
         const where: SettingsScope = scope === EVERYWHERE ? "global" : "project";
         scoped[1](patch, where);
     };
+    const [columnView, setColumnView] = useState<ColumnView>("shared");
     const states = columnStates(scopedSettings.columns, scopedSettings.gridColumns, WORK_SETTINGS_DEFAULTS.columns);
+    const viewSet = columnView === "shared" ? undefined : scopedSettings.viewColumns[columnView];
+    const viewStates =
+        viewSet === undefined
+            ? states
+            : columnStates(
+                  viewSet,
+                  viewSet.filter((column) => column.visible).map((column) => column.id),
+                  WORK_SETTINGS_DEFAULTS.columns
+              );
     const sortKeys = sortingOf(scopedSettings.sort.join(","));
     const scopeOptions = [
         { value: EVERYWHERE, label: "Every project" },
@@ -380,11 +415,51 @@ function SettingsGroups() {
                         </button>
                     </p>
                 )}
-                <Setting name="columns" label="Columns" detail={COLUMN_ORDER_HELP} wide>
+                <Setting
+                    name="columns"
+                    label="Columns"
+                    detail={`${COLUMN_ORDER_HELP} The tree and the list can each keep their own columns; a change in a grid changes that view's own set.`}
+                    wide
+                >
+                    <Choice
+                        label="Columns of"
+                        list={COLUMN_VIEWS}
+                        labels={COLUMN_VIEW_LABEL}
+                        value={columnView}
+                        onChange={setColumnView}
+                    />
+                    {columnView !== "shared" && (
+                        <p className="text-[0.75rem] text-muted-foreground" data-e2e="work-view-columns-note">
+                            {viewSet === undefined ? (
+                                `The ${COLUMN_VIEW_LABEL[columnView].toLowerCase()} uses the shared columns until you change one here or in its grid.`
+                            ) : (
+                                <>
+                                    The {COLUMN_VIEW_LABEL[columnView].toLowerCase()} keeps its own columns.{" "}
+                                    <button
+                                        type="button"
+                                        className="work-link"
+                                        onClick={() =>
+                                            writeScoped({
+                                                viewColumns: withoutView(scopedSettings.viewColumns, columnView),
+                                            })
+                                        }
+                                    >
+                                        Use the shared columns again
+                                    </button>
+                                </>
+                            )}
+                        </p>
+                    )}
                     <div className="max-w-md rounded-md border border-[var(--work-hairline)] p-1">
                         <ColumnList
-                            states={states}
-                            onChange={(next) => writeScoped({ columns: next, gridColumns: shownColumns(next) })}
+                            states={viewStates}
+                            onChange={(next) =>
+                                columnView === "shared"
+                                    ? writeScoped({ columns: next, gridColumns: shownColumns(next) })
+                                    : writeScoped({
+                                          viewColumns: { ...scopedSettings.viewColumns, [columnView]: next },
+                                      })
+                            }
                         />
                     </div>
                 </Setting>
@@ -516,6 +591,62 @@ function SettingsGroups() {
                         onCheckedChange={(hideContainers) => writeScoped({ hideContainers })}
                     />
                 </Setting>
+                <Setting
+                    name="staleDays"
+                    label="Stale after"
+                    detail="The In state column marks an item that stays longer than this in its state."
+                    wide
+                >
+                    <div className="flex flex-wrap items-center gap-4">
+                        {STALE_STATES.map((state) => (
+                            <label key={state} className="flex items-center gap-1.5 text-sm">
+                                {STALE_STATE_LABEL[state]}
+                                <input
+                                    type="number"
+                                    min={1}
+                                    max={365}
+                                    inputMode="numeric"
+                                    aria-label={`Days ${STALE_STATE_LABEL[state].toLowerCase()} before an item is stale`}
+                                    className="h-8 w-16 rounded-md border border-input bg-background px-2 text-sm tabular-nums"
+                                    value={scopedSettings.staleDays[state]}
+                                    onChange={(event) => {
+                                        const days = Number(event.currentTarget.value);
+
+                                        // An empty or out-of-range field keeps the last good number.
+                                        if (Number.isInteger(days) && days >= 1 && days <= 365) {
+                                            writeScoped({ staleDays: { ...scopedSettings.staleDays, [state]: days } });
+                                        }
+                                    }}
+                                />
+                                <span className="text-muted-foreground">days</span>
+                            </label>
+                        ))}
+                    </div>
+                </Setting>
+            </Group>
+
+            <Group title="Filters">
+                <Setting
+                    name="quickViews"
+                    label="Quick view tabs"
+                    detail="The built-in views that show as tabs above the list, in this order."
+                    wide
+                >
+                    <ChipGroup
+                        label="Quick view tabs"
+                        options={BUILTIN_VIEWS.map((view) => ({ value: view.id, label: view.name }))}
+                        value={scopedSettings.quickViews}
+                        onValueChange={(picked) =>
+                            writeScoped({
+                                quickViews: keepOrder(
+                                    scopedSettings.quickViews,
+                                    picked,
+                                    BUILTIN_VIEWS.map((view) => view.id)
+                                ),
+                            })
+                        }
+                    />
+                </Setting>
             </Group>
 
             <Group title="Board">
@@ -564,12 +695,8 @@ function SettingsGroups() {
             </Group>
 
             <Group title="Saved views">
-                <SavedViewRows
-                    views={settings.savedViews}
-                    onRemove={(gone) =>
-                        updateSettings({ savedViews: settings.savedViews.filter((view) => view !== gone) })
-                    }
-                />
+                {/* The saved views live on the server (web.views); the Views menu shows the same list (W3-46). */}
+                <SavedViewsManager />
             </Group>
         </>
     );
@@ -645,57 +772,6 @@ function Setting({ name, label, detail, wide = false, children }: SettingProps) 
                 </p>
             </div>
             <div className={wide ? "min-w-0" : "flex-none"}>{children}</div>
-        </div>
-    );
-}
-
-/** A stored view's search, read back through the workspace schema, so a key that no longer parses is dropped. */
-function viewSearch(view: SavedView): WorkSearch {
-    return parseWorkSearch(defaultParseSearch(view.search));
-}
-
-/** "state: open, active · type: bug", the filter of a saved view in words. */
-function describeSearch(search: WorkSearch): string {
-    const parts = Object.entries(search)
-        .filter(([, value]) => value !== undefined)
-        .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : String(value)}`);
-    return parts.length === 0 ? "no filter" : parts.join(" · ");
-}
-
-function SavedViewRows({ views, onRemove }: { views: readonly SavedView[]; onRemove: (view: SavedView) => void }) {
-    if (views.length === 0) {
-        return (
-            <p className="px-[var(--work-pad-x)] py-3 text-[0.8125rem] text-muted-foreground">
-                No saved view. Filter a project, then save the filter from its bar; it shows here.
-            </p>
-        );
-    }
-
-    return (
-        <div className="work-rows">
-            {views.map((view) => (
-                <div key={`${view.project ?? ""}\u0000${view.name}`} className="work-row" data-saved-view={view.name}>
-                    <span className="flex-none font-medium">{view.name}</span>
-                    <span className="work-ref min-w-0 flex-1 truncate" title={view.search}>
-                        {describeSearch(viewSearch(view))}
-                    </span>
-                    {view.project === undefined ? (
-                        <span className="flex-none text-[0.75rem] text-muted-foreground">Every project</span>
-                    ) : (
-                        <Link
-                            to="/p/$project"
-                            params={{ project: view.project }}
-                            search={viewSearch(view)}
-                            className="work-link flex-none"
-                        >
-                            Open in {view.project}
-                        </Link>
-                    )}
-                    <Button variant="quiet" size="sm" onClick={() => onRemove(view)}>
-                        Remove
-                    </Button>
-                </div>
-            ))}
         </div>
     );
 }

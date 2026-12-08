@@ -2,12 +2,10 @@ import { BUILTIN_VIEWS, nodeMatchesView, viewMatches, viewPatch } from "@app/wor
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useOutline } from "@app/work/ui/lib/hooks";
 import type { WorkSearch } from "@app/work/ui/lib/search";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { useMemo } from "react";
-
-/** The built-in views a person reaches for most, as tabs above the list (M2-22). */
-const QUICK = ["my-active", "spotted", "overdue", "due-this-week", "unassigned", "no-severity"] as const;
 
 /** How many rows a view shows, or undefined when only the store can say. */
 function countIn(nodes: readonly OutlineNode[], search: Partial<WorkSearch>): number | undefined {
@@ -31,7 +29,9 @@ export function QuickViews({ project, search, onSearchChange }: WorkViewProps) {
     const today = useMemo(() => new Date(), []);
     const all = useOutline(project, { under: search.under, closed: search.closed });
     const nodes = all.data?.nodes;
-    const tabs = QUICK.flatMap((id) => BUILTIN_VIEWS.filter((view) => view.id === id));
+    // The tabs the settings pick, in their order (M2-22); the Settings page changes them.
+    const { settings } = useWorkSettings(project);
+    const tabs = settings.quickViews.flatMap((id) => BUILTIN_VIEWS.filter((view) => view.id === id));
 
     return (
         <nav
