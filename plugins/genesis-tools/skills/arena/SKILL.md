@@ -94,8 +94,11 @@ parts and implement it right away when the arena settles".
 - **The log for the orchestrator:** `arena.ts blocks --seat <n> [--json]` lists each marked block with its
   lines, its target path and the sha256 of its text. The master names the winning blocks by
   `seat-<n>/<name>`; the build lifts them with fable-replace, never by retyping:
-  - with a `copy` op (fable-replace, when built): `copies: [{ from: final.ts, lines, sha256, to, at }]`;
-  - until then: copy `final.ts` into the build's scratch once, and `move` each block out of that copy with
+  - with fable-replace `copy` (genesiscz/GenesisTools#894, open on 2026-12-08): `@@ code/seat-<n>/final.ts`, then
+    `<<< copy to=<repo path> lines=<a>-<b> sha256=<hex>` and `>>>` (or `symbol=<name>`; `at=replace` with the target
+    declaration's name as the body swaps it; `imports=fix` only adds target imports). Dry-run first: the op prints the
+    hash to put into `sha256=`. In a script: `moves: [{ mode: "copy", from, to, lines, sha256 }]`;
+  - until that PR is merged: copy `final.ts` into the build's scratch once, and `move` each block out of that copy with
     `lines=<a>-<b>` (a move from a throwaway copy is a copy).
   - A sha256 that no longer matches means the seat changed the block after the master: read it again.
 - **Read by section, never whole:** `rg -n '^## |^### ' <file>` first, then the line range. A peer's
