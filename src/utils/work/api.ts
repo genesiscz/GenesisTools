@@ -675,13 +675,15 @@ export const workMethods = {
             calls: z
                 .array(z.object({ method: z.string(), params: z.record(z.string(), z.unknown()) }))
                 .min(1)
-                .describe('JSON array of {"method": "<verb>", "params": {…}} calls, run in order'),
+                .describe(
+                    'JSON array of {"method": "<verb>", "params": {…}} calls, run in order; "$2" in a ref param (ref, refs, parent, to, under, after, before, during, from) is the first item call 2 made'
+                ),
         }),
         result: z.unknown(),
         resultName: `${reply}, data: Reply[] (one per call, in order; it stops at the first failure)`,
         effect: "reversible",
         reaches: ["user"],
-        doc: "Run several writes in order; it stops at the first one that fails.",
+        doc: 'Run several writes in order; it stops at the first one that fails. A ref param of "$<n>" names the item call n made, so one batch builds a tree (a dry run cannot follow such a ref, because the earlier item is not kept).',
     }),
 } as const;
 

@@ -678,6 +678,33 @@ describe("batch call shape", () => {
         expect(reply.ok).toBe(false);
         expect(reply.diagnostics.map((d) => d.code)).toContain("BATCH_STOPPED");
     });
+
+    test('a "$n" ref names the item an earlier call made, so one batch builds three levels', async () => {
+        const calls = [
+            { method: "add", params: { title: "pasted top", type: "epic" } },
+            { method: "add", params: { title: "pasted middle", type: "feature", parent: "$1" } },
+            { method: "add", params: { title: "pasted bottom", type: "task", parent: "$2", tags: ["$1"] } },
+        ];
+        const reply = await callWork("batch", { calls }, liveSession(false));
+        expect(reply.ok).toBe(true);
+
+        const rows = listItems(db, { q: "pasted bottom" });
+        const bottom = rows.ok ? rows.rows.find((row) => row.title === "pasted bottom") : undefined;
+        expect(bottom).toBeDefined();
+        const shown = showItem(db, bottom?.ref ?? "");
+        expect(shown?.ancestors.map((row) => row.title)).toEqual(["pasted top", "pasted middle"]);
+        // Only a ref param is read as a ref: a tag "$1" stays a tag.
+        expect(shown?.item.tags).toEqual(["$1"]);
+    });
+
+    test('a "$n" ref to a call that made no item stops the batch before that call', async () => {
+        const calls = [{ method: "add", params: { title: "orphan", type: "task", parent: "$3" } }];
+        const reply = await callWork("batch", { calls }, liveSession(false));
+        expect(reply.ok).toBe(false);
+        expect(reply.diagnostics.map((d) => d.code)).toEqual(["BATCH_REF"]);
+        const rows = listItems(db, { q: "orphan" });
+        expect(rows.ok && rows.rows).toEqual([]);
+    });
 });
 
 describe("add-member (P5 decision 5)", () => {
