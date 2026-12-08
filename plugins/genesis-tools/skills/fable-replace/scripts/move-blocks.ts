@@ -149,14 +149,14 @@ function regexLiteralEnd(line: string, at: number): number {
 }
 
 /**
- * The line where the block that starts at `from` closes.
+ * Where the block that starts at `from` closes: the line, and the column just after its closing `}` or `;`.
  *
  * Counts brackets while skipping the places a bracket is not code: line comments, block comments,
  * single and double quoted strings, and template literals. A naive depth count reads the `{` in
  * `"a { b"` as an opening brace and then takes the rest of the file with it, which is exactly the
  * failure that makes an automated move untrustworthy.
  */
-export function blockEndLine(lines: string[], from: number): number {
+export function blockEnd(lines: string[], from: number): { line: number; column: number } | null {
     let depth = 0;
     let opened = false;
     let inBlockComment = false;
@@ -245,6 +245,12 @@ export function blockEndLine(lines: string[], from: number): number {
             // Parentheses and brackets nest too, but only a brace OPENS a block. Otherwise the
             // `{ title }` of `function Card({ title }: Props) {` closed the block on the
             // declaration line, and so did `opts = {}` and `x: { a: number }`.
+            // A statement ends on its first `;` at depth 0: `type Id = string;`, the `});` that closes
+            // `const x = foo(() => { … });`, and `const a = 1; // note`, which once ran on into the next line.
+            if (char === ";" && depth <= 0) {
+                return { line: index, column: i + 1 };
+            }
+
             if (char === "(" || char === "[") {
                 depth++;
                 continue;
@@ -264,26 +270,32 @@ export function blockEndLine(lines: string[], from: number): number {
             if (char === "}") {
                 depth--;
                 if (opened && depth <= 0) {
-                    return index;
+                    return { line: index, column: i + 1 };
                 }
             }
         }
-
-        // A statement ends on a `;` at depth 0: `type Id = string;`, and the `});` that closes
-        // `const x = foo(() => { … });` once its parentheses have balanced.
-        if (
-            depth <= 0 &&
-            !inBlockComment &&
-            !inTemplate &&
-            !inMultilineString &&
-            quote === null &&
-            line.trimEnd().endsWith(";")
-        ) {
-            return index;
-        }
     }
 
-    return -1;
+    return null;
+}
+
+/** The line where the block that starts at `from` closes, or -1. */
+export function blockEndLine(lines: string[], from: number): number {
+    return blockEnd(lines, from)?.line ?? -1;
+}
+
+/**
+ * The code on `line` after `column`, without comments and a closing `;` or `,`, or undefined when none is left.
+ * Whole-line edits take that code along: `export const old = 1; export const keep = 2;` lost `keep`.
+ */
+export function codeAfter(line: string, column: number): string | undefined {
+    const rest = line
+        .slice(column)
+        .replace(/\/\*.*?\*\//g, " ")
+        .replace(/\/\/.*$/, "")
+        .replace(/^[\s;,]+/, "")
+        .trim();
+    return rest === "" ? undefined : rest;
 }
 
 /** A line that opens an attribute or decorator: PHP `#[...]`, Swift `@MainActor`, TS `@Component(...)`. */
@@ -401,7 +413,7 @@ export function declarationSpan(
     source: string,
     symbol: string,
     file: string
-): { docStart: number; attrStart: number; declared: number; end: number } {
+): { docStart: number; attrStart: number; declared: number; end: number; endColumn: number } {
     const lines = source.split("\n");
     const pattern = DECLARATION(symbol);
     const matches = lines.map((line, index) => (pattern.test(line) ? index : -1)).filter((index) => index !== -1);
@@ -416,12 +428,18 @@ export function declarationSpan(
     }
 
     const declared = matches[0];
-    const end = blockEndLine(lines, declared);
-    if (end === -1) {
+    const closed = blockEnd(lines, declared);
+    if (closed === null) {
         throw new Error(`${symbol} in ${file} is never closed; the file may be malformed`);
     }
 
-    return { docStart: docCommentStart(lines, declared), attrStart: attributesStart(lines, declared), declared, end };
+    return {
+        docStart: docCommentStart(lines, declared),
+        attrStart: attributesStart(lines, declared),
+        declared,
+        end: closed.line,
+        endColumn: closed.column,
+    };
 }
 
 /**
@@ -497,7 +515,15 @@ export function locateBlock(source: string, spec: MoveSpec): LocatedBlock {
     }
 
     try {
-        const { docStart, end } = declarationSpan(source, spec.symbol, spec.from);
+        const { docStart, end, endColumn } = declarationSpan(source, spec.symbol, spec.from);
+        // A block is whole lines, so code after the declaration on its last line would go with it.
+        const shared = codeAfter(lines[end], endColumn);
+        if (shared !== undefined) {
+            throw new Error(
+                `${spec.symbol} in ${spec.from} shares its last line (${end + 1}) with \`${shared}\`; put that on its own line first, or name the block with lines=<first>-<last>`
+            );
+        }
+
         return slice(docStart, end);
     } catch (error) {
         throw new Error(`${opName(spec)}: ${error instanceof Error ? error.message : String(error)}`);
@@ -752,17 +778,6 @@ function expandOne({
         });
         // The swap is a literal find of the located text: a second copy of it (an example in a comment, a twin
         // declaration) would make that find miss, or, after an earlier op removed the located one, hit the twin.
-        // The locator takes whole lines, so code that shares the declaration's first or last line would be swapped
-        // out with it: `export const old = 1; export const keep = 2;` lost `keep`.
-        // A between span is whole lines by choice; only a declaration named by symbol can share its line.
-        const sharing =
-            "symbol" in anchor.replace ? sharedLineDeclarations(replaced.text, anchor.replace.symbol) : undefined;
-        if (sharing !== undefined) {
-            throw new Error(
-                `${opName(move)}: the declaration to replace in ${move.to} shares a line with ${sharing}; put ${sharing} on its own line first`
-            );
-        }
-
         // Counted the way the editor's wholeLines search counts, so the check and the swap agree.
         const occurrences = lineStartOffsets(targetSource, replaced.text).length;
         if (occurrences !== 1) {
@@ -882,24 +897,6 @@ function pasteOp({ anchor, replaced, block, label, startsFile, target, pasted }:
     }
 
     throw new Error("move: a replace anchor needs a located target block");
-}
-
-const LINE_DECLARATION =
-    /(?:^|;)\s*(?:(?:export|default|declare|async|public|private|static)\s+)*(?:function|class|interface|type|enum|const|let|var|func|struct)\s+([\p{L}\p{N}_$]+)/gu;
-
-/** A declaration other than `symbol` on the block's first code line or its last line, or undefined. */
-function sharedLineDeclarations(text: string, symbol: string): string | undefined {
-    const lines = text.split("\n");
-    const first = lines.find((line) => line.trim() !== "" && !/^\s*(?:\/\/|\/\*|\*|@|#\[)/.test(line));
-    for (const line of new Set([first ?? "", lines.at(-1) ?? ""])) {
-        for (const match of line.matchAll(LINE_DECLARATION)) {
-            if (match[1] !== symbol) {
-                return match[1];
-            }
-        }
-    }
-
-    return undefined;
 }
 
 /**

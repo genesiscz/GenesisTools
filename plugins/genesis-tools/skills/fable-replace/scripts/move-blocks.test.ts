@@ -2656,7 +2656,7 @@ describe("copy mode: a block pasted byte for byte while the source stays untouch
                 ],
             }).catch((err: unknown) => err)
         );
-        expect(shared).toContain("shares a line with keep");
+        expect(shared).toContain("shares its last line (1) with `export const keep = 2;`");
 
         linkSync(join(dir, "src.ts"), join(dir, "hard.ts"));
         const hard = String(
@@ -2874,6 +2874,67 @@ describe("an import whose module runs code at load stays bare", () => {
             moves: [{ from: "src.ts", to: "boot.ts", symbol: "boot", imports: "fix" }],
         });
         expect(read(dir, "src.ts")).toBe("export const keep = 1;\n");
+    });
+});
+
+describe("a block ends at its closing character, and code after it on the line is refused", () => {
+    const setupDir = (dst: string): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-shared-"));
+        writeFileSync(join(dir, "src.ts"), "export function a(): number {\n    return 2;\n}\n");
+        writeFileSync(join(dir, "dst.ts"), dst);
+        return dir;
+    };
+    const replaceA = (dir: string): Promise<unknown> =>
+        run({
+            cwd: dir,
+            verbose: false,
+            moves: [{ from: "src.ts", to: "dst.ts", symbol: "a", mode: "copy", at: { replace: { symbol: "a" } } }],
+        });
+
+    test("a one-line function with statements inside is replaced", async () => {
+        const dir = setupDir("export function a() { const b = 1; const c = 2; }\nexport const tail = 1;\n");
+        await replaceA(dir);
+        expect(readFileSync(join(dir, "dst.ts"), "utf8")).toBe(
+            "export function a(): number {\n    return 2;\n}\nexport const tail = 1;\n"
+        );
+    });
+
+    test("a closing line with only a comment after it is replaced", async () => {
+        const dir = setupDir("export const a = () => {\n    return 1;\n}; // note\nexport const tail = 1;\n");
+        await replaceA(dir);
+        expect(readFileSync(join(dir, "dst.ts"), "utf8")).toBe(
+            "export function a(): number {\n    return 2;\n}\nexport const tail = 1;\n"
+        );
+    });
+
+    test("a declaration that shares its line with another is refused, naming the rest", async () => {
+        const dir = setupDir("export const a = 1; export const keep = 2;\n");
+        const failure = String(await replaceA(dir).catch((err: unknown) => err));
+        expect(failure).toContain("shares its last line (1) with `export const keep = 2;`");
+        expect(readFileSync(join(dir, "dst.ts"), "utf8")).toBe("export const a = 1; export const keep = 2;\n");
+    });
+
+    test("a move by symbol stops at the first ; even before a trailing comment", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-shared-move-"));
+        writeFileSync(join(dir, "src.ts"), "export const a = 1; // note\nexport const b = 2;\n");
+        await run({ cwd: dir, verbose: false, moves: [{ from: "src.ts", to: "dst.ts", symbol: "a" }] });
+        expect(readFileSync(join(dir, "src.ts"), "utf8")).toBe("export const b = 2;\n");
+        expect(readFileSync(join(dir, "dst.ts"), "utf8")).toBe("export const a = 1; // note\n");
+    });
+
+    test("a move and a delete by symbol refuse a shared last line", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-shared-delete-"));
+        writeFileSync(join(dir, "src.ts"), "export const a = 1; export const b = 2;\n");
+        const moved = String(
+            await run({ cwd: dir, verbose: false, moves: [{ from: "src.ts", to: "dst.ts", symbol: "a" }] }).catch(
+                (err: unknown) => err
+            )
+        );
+        expect(moved).toContain("shares its last line (1) with `export const b = 2;`");
+        expect(() => parseSpec({ text: "@@ src.ts\n<<< delete symbol=a\n>>>\n", cwd: dir })).toThrow(
+            "shares its last line (1) with `export const b = 2;`"
+        );
+        expect(readFileSync(join(dir, "src.ts"), "utf8")).toBe("export const a = 1; export const b = 2;\n");
     });
 });
 
