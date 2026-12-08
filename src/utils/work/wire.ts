@@ -76,6 +76,7 @@ export const rollupSchema = z.object({
 });
 
 export const outlineNodeSchema = itemRowSchema.extend({
+    type: z.union([type, z.literal("project")]),
     key: z.string(),
     above: z.string().nullable(),
     via: z.enum(["root", "parent", "member"]),
@@ -90,6 +91,12 @@ export const outlineNodeSchema = itemRowSchema.extend({
     due: z.string().optional(),
     estimate: z.number().optional(),
     updatedTs: z.string(),
+    createdTs: z.string(),
+    stateSinceTs: z.string(),
+    blockedBy: z.number().int(),
+    blocks: z.number().int(),
+    ready: z.boolean(),
+    hours: z.object({ estimate: z.number(), spent: z.number().optional(), left: z.number().optional() }).optional(),
 });
 
 export const outlineResultSchema = z.object({
@@ -101,6 +108,7 @@ export const outlineResultSchema = z.object({
 const counts = z.record(z.string(), z.number().int());
 
 export const facetsSchema = z.object({
+    projects: counts,
     states: counts,
     types: counts,
     severities: counts,
@@ -130,6 +138,21 @@ export const triageRowSchema = z.object({
     worker: z.string().optional(),
     next: z.array(nextActionSchema),
 });
+
+export const changeRowSchema = z.object({
+    seq: z.number().int(),
+    ts: z.string(),
+    item: z.string(),
+    project: z.string(),
+    kind: z.string(),
+    actor: z.string(),
+    surface: z.string().optional(),
+    request: z.string().optional(),
+    summary: z.string(),
+    data: z.unknown().optional(),
+});
+
+export const changesResultSchema = z.object({ changes: z.array(changeRowSchema), head: z.number().int() });
 
 export const tagRowSchema = z.object({
     name: z.string(),

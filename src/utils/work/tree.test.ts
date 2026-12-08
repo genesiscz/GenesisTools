@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { changesFeed } from "./changes";
 import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
 import { asItemId } from "./model/item";
@@ -185,6 +186,84 @@ describe("outline", () => {
         change("h", "linked", { kind: "parent", to: "t" });
         expect(refs({ root: "h" })).toEqual(["h", "t"]);
         expect(descendantIds(db, asItemId("h"))).toEqual([asItemId("t")]);
+    });
+});
+
+describe("reads across projects (UX round P3)", () => {
+    function across(): void {
+        make("e", { type: "epic" });
+        make("a", { parent: "e", tags: ["perf"] });
+        make("b", { parent: "e", tags: ["Perf", "ui"] });
+        make("x", { project: "Api", tags: ["ui"] });
+        change("a", "edited", { set: { severity: "high" } });
+        change("b", "edited", { set: { severity: "low" } });
+        change("x", "edited", { set: { severity: "critical" } });
+    }
+
+    test("all: every project under its own node, each root one level down", () => {
+        across();
+        const out = nodes({ all: true });
+        expect(out.map((node) => [node.key, node.type, node.depth])).toEqual([
+            ["project:Api", "project", 0],
+            ["project:Api>x", "task", 1],
+            ["project:App", "project", 0],
+            ["project:App>e", "epic", 1],
+            ["project:App>e>a", "task", 2],
+            ["project:App>e>b", "task", 2],
+        ]);
+        expect(out[2]).toMatchObject({ ref: "project:App", children: 1, rollup: { total: 3, open: 3 } });
+        expect(out[1]).toMatchObject({
+            project: "Api",
+            createdTs: expect.any(String),
+            stateSinceTs: expect.any(String),
+        });
+        expect(refs({ projects: ["Api"] })).toEqual(["project:Api", "x"]);
+    });
+
+    test("array filters: two severities, tags without case, not a tag", () => {
+        across();
+        expect(refs({ project: "App", severities: ["high", "low"] })).toEqual(["e", "a", "b"]);
+        expect(refs({ project: "App", tags: ["PERF"] })).toEqual(["e", "a", "b"]);
+        expect(refs({ project: "App", tags: ["perf", "ui"], tagMode: "all" })).toEqual(["e", "b"]);
+        expect(refs({ project: "App", notTags: ["ui"] })).toEqual(["e", "a"]);
+        const counted = facets(db, {});
+        expect("missing" in counted ? null : [counted.projects, counted.tags]).toEqual([
+            { App: 3, Api: 1 },
+            [
+                { tag: "Perf", count: 2 },
+                { tag: "ui", count: 2 },
+            ],
+        ]);
+    });
+
+    test("ready and blocked come from open blockers, claims and open children", () => {
+        make("blocker");
+        make("blocked");
+        make("parent");
+        make("child", { parent: "parent" });
+        make("free");
+        change("blocker", "linked", { kind: "blocks", to: "blocked" });
+        const byRef = new Map(nodes({ project: "App" }).map((node) => [node.ref, node]));
+        expect(byRef.get("blocked")).toMatchObject({ blockedBy: 1, ready: false });
+        expect(byRef.get("blocker")).toMatchObject({ blocks: 1, ready: true });
+        expect(byRef.get("parent")?.ready).toBe(false);
+        expect(byRef.get("free")?.ready).toBe(true);
+        expect(refs({ project: "App", blocked: true })).toEqual(["blocked"]);
+        expect(refs({ project: "App", ready: true }).sort()).toEqual(["blocker", "child", "free", "parent"]);
+    });
+
+    test("changes reads the journal since a seq, newest first, with one summary line each", () => {
+        make("a");
+        const head = changesFeed(db, { limit: 1 }).head;
+        change("a", "commented", { text: "looked at it" });
+        change("a", "moved", { from: "open", to: "dropped", why: "not needed" });
+        const feed = changesFeed(db, { since: head });
+        expect(feed.changes.map((row) => [row.kind, row.project, row.summary])).toEqual([
+            ["moved", "App", "moved  open → dropped: not needed"],
+            ["commented", "App", "commented  looked at it"],
+        ]);
+        expect(feed.head).toBe(head + 2);
+        expect(changesFeed(db, { kinds: ["commented"] }).changes).toHaveLength(1);
     });
 });
 

@@ -42,7 +42,8 @@ tools work edit <ref> [--type] [--severity | --no-severity] [--parent | --no-par
      [--during] [--start | --no-start] [--due | --no-due] [--estimate | --no-estimate] [--if-rev <n>]
 tools work move <ref> [--parent <ref> | --no-parent] [--before <ref>] [--after <ref>] [--project <p>] [--if-rev <n>]
 tools work outline [--project <p>] [--root <ref>] [--depth <n>] [--q "<text>"] [--closed] [--state] [--type] [--tag]
-tools work facets [--project <p>] [--root <ref>]
+tools work facets [--project <p> | --projects <p,…>] [--root <ref>]
+tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>]
 tools work link|unlink <ref> <related|duplicate-of|recheck-of|follow-up-of|blocks> <ref>
 tools work list [--project <p>] [--under <ref> [--deep]] [--top] [--q "<text>"] [--spotted-in <handoff>]
      [--state <s,…>] [--type <t,…>]
@@ -93,6 +94,17 @@ every level as a flat list, `list --top` only the tops, and `show` prints the pa
 (`--before <ref>`, `--after <ref>`). The order is one for the whole store, so the tree and a board column agree. A
 move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
 `YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one.
+
+## Across projects, filters and the changes feed
+
+`outline` with no `--project` (or with `--all` or `--projects a,b`) gives every project, each under one node of type
+`project` (ref `project:<name>`) with the counts of the whole project. Every node carries `createdTs`, `stateSinceTs`
+(when it entered its state), `blockedBy` and `blocks` (open items on the other end of a `blocks` link), `ready` (open
+or reopened, unclaimed, not blocked, no open item below it) and `hours` (its estimate plus the estimates below it).
+`list` and `outline` take `--tag a,b` (any; `--tag-mode all`), `--not-tag`, `--worker me,none,<session>`,
+`--ready`, `--blocked`, `--created-after` and `--created-before`; `outline --order created|updated|due` and
+`list --order rank|due` sort by another key. Tags match without case. `changes` reads the journal newest first, one
+summary line per change; `head` is the cursor for the next `--since`.
 
 ## Tags
 

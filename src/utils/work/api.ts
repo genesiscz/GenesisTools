@@ -8,6 +8,7 @@ import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
 import {
+    changesResultSchema,
     configResultSchema,
     configSetResultSchema,
     facetsSchema,
@@ -72,6 +73,25 @@ const ifRev = z
     .optional()
     .describe("the revision you read; a change since then refuses the write with REV_CONFLICT and writes nothing");
 
+const oneOrMany = z.union([z.string(), z.array(z.string())]);
+
+/** The filters list and outline share (UX round P3); a string of one value or a comma list, or an array. */
+const readFilters = {
+    projects: z.array(z.string()).optional().describe("any of these projects"),
+    tag: oneOrMany.optional().describe("a tag, without case; several: any of them (all with --tag-mode all)"),
+    tagMode: z.enum(["any", "all"]).optional(),
+    notTag: z.array(z.string()).optional().describe("none of these tags"),
+    worker: oneOrMany
+        .optional()
+        .describe(
+            "the last worker: me (for an owner: every item an owner worked last), none, or a session id; several: any"
+        ),
+    ready: z.boolean().optional().describe("open or reopened, unclaimed, not blocked, no open item below it"),
+    blocked: z.boolean().optional().describe("an open item blocks it (a blocks link from it)"),
+    createdAfter: z.string().optional().describe("created at or after this day or time (ISO)"),
+    createdBefore: z.string().optional().describe("created before this day or time (ISO)"),
+};
+
 export const workMethods = {
     list: defineMethod({
         name: "list",
@@ -84,17 +104,13 @@ export const workMethods = {
             spottedIn: z.string().optional().describe("items spotted during this handoff or one of its tasks"),
             state: z.array(z.enum(ITEM_STATES)).optional(),
             type: z.array(type).optional(),
-            tag: z.string().optional(),
             severity: z.array(severity).optional(),
-            worker: z
-                .string()
-                .optional()
-                .describe("the last worker: me (for an owner: every item an owner worked last), or a session id"),
+            ...readFilters,
             fields: z
                 .array(z.string())
                 .optional()
                 .describe(
-                    "columns: ref,state,type,severity,worker,title,project,slot,parent,children,rank,due,tags,updated"
+                    "columns: ref,state,type,severity,worker,title,project,slot,parent,children,rank,due,tags,updated,created"
                 ),
             limit: z.number().int().positive().max(5000).optional(),
             after: z
@@ -105,10 +121,10 @@ export const workMethods = {
                     "start after this item ref in creation order; incompatible with under and with order updated"
                 ),
             order: z
-                .enum(["created", "updated"])
+                .enum(["created", "updated", "rank", "due"])
                 .optional()
                 .describe(
-                    "created (default): oldest first, paged by after; updated: the last change first, each row with updated"
+                    "created (default): oldest first, paged by after; updated: the last change first, each row with updated; rank: the manual order; due: the nearest due day first"
                 ),
             pairing: z
                 .array(z.enum(PAIRING_STATES))
@@ -152,36 +168,62 @@ export const workMethods = {
     outline: defineMethod({
         name: "outline",
         params: z.object({
-            project: z.string().optional().describe("the main checkout folder name; default the current one"),
+            project: z
+                .string()
+                .optional()
+                .describe("one project; with none, every project (or --projects), each under a node of type project"),
+            all: z.boolean().optional().describe("every project, each under a node of type project"),
             root: z.string().optional().describe("only this item and what is below it"),
             depth: z.number().int().positive().max(32).optional().describe("how many levels; default 8"),
             state: z.array(z.enum(ITEM_STATES)).optional(),
             type: z.array(type).optional(),
-            tag: z.string().optional(),
             severity: z.array(severity).optional(),
-            worker: z
-                .string()
-                .optional()
-                .describe("the last worker: me (for an owner: every item an owner worked last), or a session id"),
+            ...readFilters,
             q: z.string().optional().describe("words of the title or the body, or a part of a ref"),
             closed: z.boolean().optional().describe("also done and dropped items"),
+            order: z
+                .enum(["rank", "created", "updated", "due"])
+                .optional()
+                .describe("the order of siblings: rank (default, the manual order), created, updated, due"),
             limit: z.number().int().positive().max(20000).optional(),
         }),
         result: outlineResultSchema,
-        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs }[], truncated }`,
+        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, ready, hours? }[], truncated }`,
         effect: "read",
-        doc: "The whole tree of a project or of one item: every level in order, each node with its depth and the counts below it.",
+        doc: "The whole tree of a project, of every project (one node of type project above each), or of one item: every level in order, each node with its depth, the counts below it, blockers and readiness.",
     }),
     facets: defineMethod({
         name: "facets",
         params: z.object({
-            project: z.string().optional().describe("the main checkout folder name; default the current one"),
+            project: z.string().optional().describe("one project; with none, every project"),
+            projects: z.array(z.string()).optional().describe("these projects"),
+            all: z.boolean().optional().describe("every project"),
             root: z.string().optional().describe("count this item and what is below it"),
         }),
         result: facetsSchema,
-        resultName: `${reply}, data: { states, types, severities, tags: { tag, count }[], workers: { worker, count }[] }`,
+        resultName: `${reply}, data: { projects, states, types, severities, tags: { tag, count }[], workers: { worker, count }[] }`,
         effect: "read",
         doc: "What the items of a project, or of one subtree, count per state, type, severity, tag and worker.",
+    }),
+    changes: defineMethod({
+        name: "changes",
+        params: z.object({
+            project: z.string().optional(),
+            projects: z.array(z.string()).optional(),
+            item: z.string().optional().describe("only the changes of this item"),
+            actor: z.string().optional().describe("owner, a session id, a session title or a harness"),
+            kinds: z.array(z.string()).optional().describe("created, edited, moved, claimed, commented, logged, …"),
+            since: z
+                .union([z.number().int().nonnegative(), z.string()])
+                .optional()
+                .describe("after this seq (a number), or at or after this time (ISO)"),
+            before: z.number().int().positive().optional().describe("before this seq: the next page"),
+            limit: z.number().int().positive().max(500).optional().describe("default 100"),
+        }),
+        result: changesResultSchema,
+        resultName: `${reply}, data: { changes: { seq, ts, item, project, kind, actor, surface?, request?, summary, data? }[], head }`,
+        effect: "read",
+        doc: "The journal across projects, newest first, with one summary line per change; head is the cursor for the next since.",
     }),
     triage: defineMethod({
         name: "triage",
