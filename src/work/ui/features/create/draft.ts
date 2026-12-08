@@ -4,6 +4,7 @@
  */
 import type { CreatePrefill } from "@app/work/ui/lib/create";
 import { SafeJSON } from "@genesiscz/utils/json";
+import type { Diagnostic } from "@genesiscz/utils/output/reply";
 import { ITEM_TYPES, type ItemType, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
 import { parseEstimate, type QuickAdd } from "./quick-add";
 
@@ -270,6 +271,70 @@ export function previewWords(merged: MergedDraft, labels: { type: string; severi
     }
 
     return parts.join(" · ");
+}
+
+/** How high a type sits: a child should not sit above its parent. Every other type is a leaf (0). */
+const TYPE_LEVEL: Partial<Record<ItemType, number>> = { epic: 3, handoff: 3, feature: 2 };
+
+export interface SoftWarningInput {
+    merged: MergedDraft;
+    parentType?: string;
+    /** The titles of the parent's open children (or the top level), to spot a duplicate. */
+    siblings: readonly string[];
+    /** Today as YYYY-MM-DD. */
+    today: string;
+}
+
+function normalTitle(title: string): string {
+    return title
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+}
+
+/**
+ * The warnings the store does not give (M1-9): a child above its parent, a due day already past, an estimate of 0,
+ * the same title as an open sibling. They warn and never block; the store's own warnings come from the dry run.
+ */
+export function softWarnings({ merged, parentType, siblings, today }: SoftWarningInput): Diagnostic[] {
+    const warnings: Diagnostic[] = [];
+    const own = TYPE_LEVEL[merged.type] ?? 0;
+    const above = isItemType(parentType) ? (TYPE_LEVEL[parentType] ?? 0) : undefined;
+
+    if (above !== undefined && own >= above && own > 0) {
+        warnings.push({
+            code: "TYPE_ABOVE_PARENT",
+            severity: "warning",
+            field: "parent",
+            message: `Type ${merged.type} under type ${parentType}: a child usually sits below its parent.`,
+        });
+    }
+
+    if (merged.due !== undefined && merged.due < today) {
+        warnings.push({ code: "DUE_PAST", severity: "warning", field: "due", message: "The due day is already past." });
+    }
+
+    if (merged.estimate === 0) {
+        warnings.push({
+            code: "ESTIMATE_ZERO",
+            severity: "warning",
+            field: "estimate",
+            message: "An estimate of 0 hours.",
+        });
+    }
+
+    const title = normalTitle(merged.title);
+
+    if (title !== "" && siblings.some((sibling) => normalTitle(sibling) === title)) {
+        warnings.push({
+            code: "DUPLICATE_SIBLING",
+            severity: "warning",
+            field: "title",
+            message: "An open item beside it has the same title.",
+        });
+    }
+
+    return warnings;
 }
 
 /** A short ref-like word: the dialog takes it as a ref before it searches titles. */
