@@ -70,7 +70,8 @@ export function changeSummary(change: Change): string {
     const text = read("text");
 
     if (typeof text === "string") {
-        return `  ${text.slice(0, 100)}`;
+        const edited = read("edited");
+        return `  ${text.slice(0, 100)}${typeof edited === "string" ? `  (edited ${edited.slice(0, 16)})` : ""}`;
     }
 
     const kind = read("kind");
