@@ -2,13 +2,15 @@
  * The board's pure half: the column and the swimlane of each item in the outline, the order inside a column, the
  * store's verb for a move between two state columns, and the rank a drop shows before the reply is here.
  */
+
+import { dueBucket } from "@app/work/ui/features/grid/rows";
 import type { StateVerb } from "@app/work/ui/lib/hooks";
-import type { WorkGroup } from "@app/work/ui/lib/search";
+import type { BoardLane, WorkGroup } from "@app/work/ui/lib/search";
 import { rankBetween } from "@genesiscz/utils/work/model/rank";
 import { ITEM_STATES, ITEM_TYPES, isOpenState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 
-export const BOARD_GROUPS = ["state", "type", "severity", "worker"] as const;
+export const BOARD_GROUPS = ["state", "type", "severity", "worker", "due"] as const;
 export type BoardGroup = (typeof BOARD_GROUPS)[number];
 
 /** The column and the swimlane of an item that has no value for them: no severity, no worker, no parent. */
@@ -16,14 +18,17 @@ export const NO_VALUE = "";
 
 /** The board has no column per parent: the URL's "parent" group (the list's heads) shows the state columns. */
 export function boardGroupOf(group: WorkGroup | undefined): BoardGroup {
-    return group === "type" || group === "severity" || group === "worker" ? group : "state";
+    return group === "type" || group === "severity" || group === "worker" || group === "due" ? group : "state";
 }
 
 export interface BoardCard {
     node: OutlineNode;
     /** The titles of the items above it, top first, without the item the board is opened under. */
     path: string[];
-    /** Its swimlane: the ref of its top-level parent, its own ref when it is a top-level parent, else NO_VALUE. */
+    /**
+     * Its swimlane: by parent, the ref of its top-level parent (its own ref when it is one); by a field, its value;
+     * NO_VALUE when it has none.
+     */
     band: string;
 }
 
@@ -36,13 +41,15 @@ export interface BoardBand {
     id: string;
     /** The top-level parent; absent for the band of the items that hang under nothing. */
     node?: OutlineNode;
+    /** The words of a band of a field's value (a worker, a severity, a project, a tag). */
+    label?: string;
 }
 
 export interface BoardModel {
     columns: BoardColumn[];
     /** Items the board leaves out because they hold other work (CONTAINER_TYPES), when the options say so. */
     hidden: number;
-    /** Null when the board has no swimlanes. */
+    /** Null when the board has no swimlanes. A band of a field's value carries its words in `label`. */
     bands: BoardBand[] | null;
     /** How many items the board shows. */
     count: number;
@@ -50,7 +57,7 @@ export interface BoardModel {
 
 export interface BoardOptions {
     group: BoardGroup;
-    lanes: "none" | "parent";
+    lanes: BoardLane;
     /** The item the board is opened under: it is not a card, and it is left out of every path. */
     root?: string;
     /** Leave out the items that hold other work; they still name the paths and the swimlanes. */
@@ -76,7 +83,51 @@ const GROUP_SPECS: Record<BoardGroup, GroupSpec> = {
     type: { valueOf: (node) => node.type, order: ITEM_TYPES, keepEmpty: false },
     severity: { valueOf: (node) => node.severity ?? NO_VALUE, order: [...SEVERITIES, NO_VALUE], keepEmpty: true },
     worker: { valueOf: (node) => node.worker ?? NO_VALUE, order: [NO_VALUE], keepEmpty: true },
+    // The due buckets of the list (M2-11): a drop cannot pick a day, so these columns only show.
+    due: {
+        valueOf: (node) => dueBucket(node.due, isOpenState(node.state)),
+        order: ["overdue", "today", "week", "later", "past", NO_VALUE],
+        keepEmpty: false,
+    },
 };
+
+/** The swimlane of a card on a board whose lanes are a field: the value, or NO_VALUE. */
+function laneValue(node: OutlineNode, lanes: Exclude<BoardLane, "none" | "parent">): string {
+    switch (lanes) {
+        case "worker":
+            return node.worker ?? NO_VALUE;
+        case "severity":
+            return node.severity ?? NO_VALUE;
+        case "project":
+            return node.project;
+        case "tag":
+            return node.tags[0]?.toLowerCase() ?? NO_VALUE;
+    }
+}
+
+const LANE_NONE: Record<Exclude<BoardLane, "none" | "parent">, string> = {
+    worker: "Nobody",
+    severity: "Not judged",
+    project: "No project",
+    tag: "No tag",
+};
+
+/** The bands of a field: severities in their order, other values by name; the band of no value is last. */
+function valueBands(cards: readonly BoardCard[], lanes: Exclude<BoardLane, "none" | "parent">): BoardBand[] {
+    const ids = [...new Set(cards.map((card) => card.band))];
+    const rank = (id: string): number => {
+        if (id === NO_VALUE) {
+            return Number.POSITIVE_INFINITY;
+        }
+
+        const at = lanes === "severity" ? (SEVERITIES as readonly string[]).indexOf(id) : -1;
+        return at >= 0 ? at : SEVERITIES.length;
+    };
+
+    return ids
+        .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+        .map((id) => ({ id, label: id === NO_VALUE ? LANE_NONE[lanes] : id }));
+}
 
 export function columnOf(node: OutlineNode, group: BoardGroup): string {
     return GROUP_SPECS[group].valueOf(node);
@@ -170,7 +221,14 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
 
         const chain = ancestorsOf(node, byRef, options.root);
         const top = chain.at(-1);
-        const band = top !== undefined ? top.ref : node.children > 0 ? node.ref : NO_VALUE;
+        const band =
+            options.lanes !== "none" && options.lanes !== "parent"
+                ? laneValue(node, options.lanes)
+                : top !== undefined
+                  ? top.ref
+                  : node.children > 0
+                    ? node.ref
+                    : NO_VALUE;
         cards.push({ node, path: chain.map((parent) => parent.title).reverse(), band });
     }
 
@@ -184,7 +242,12 @@ export function buildBoard(outline: OutlineResult, options: BoardOptions): Board
 
     return {
         columns,
-        bands: options.lanes === "parent" ? bandsOf(cards, byRef, position) : null,
+        bands:
+            options.lanes === "none"
+                ? null
+                : options.lanes === "parent"
+                  ? bandsOf(cards, byRef, position)
+                  : valueBands(cards, options.lanes),
         count: cards.length,
         hidden,
     };

@@ -111,10 +111,11 @@
     opacity: 1;
 }
 
-/* A scrollbar that shows, so a column past the edge is never a secret (W3-51). */
+/* A scrollbar that shows, so a column past the edge is never a secret (W3-51). Only the -webkit- parts draw it: a
+   scrollbar-width or scrollbar-color other than auto turns them off, and macOS then draws a 0 px overlay bar. */
 .scroller {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
+    scrollbar-width: auto;
+    scrollbar-color: auto;
 }
 .scroller::-webkit-scrollbar { height: 10px; width: 10px; }
 .scroller::-webkit-scrollbar-thumb {

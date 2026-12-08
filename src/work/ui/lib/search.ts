@@ -51,6 +51,10 @@ const day = z
     .optional()
     .catch(undefined);
 
+/** Board: the swimlanes, one per top-level parent or per value of a field (M2-11). */
+export const BOARD_LANES = ["none", "parent", "worker", "severity", "project", "tag"] as const;
+export type BoardLane = (typeof BOARD_LANES)[number];
+
 export const workSearchSchema = z.object({
     view: z.enum(WORK_VIEWS).optional().catch(undefined),
     state: listOf(z.enum(ITEM_STATES)),
@@ -78,8 +82,8 @@ export const workSearchSchema = z.object({
     thenBy: z.enum(WORK_GROUPS).optional().catch(undefined),
     /** All projects: only these projects. Absent: every project. */
     projects: z.array(z.string().min(1)).optional().catch(undefined),
-    /** Board: one lane per top-level parent. */
-    lanes: z.enum(["none", "parent"]).optional().catch(undefined),
+    /** Board: the swimlanes, by top-level parent or by worker, severity, project or first tag. */
+    lanes: z.enum(BOARD_LANES).optional().catch(undefined),
     /** Timeline: the scale. */
     zoom: z.enum(WORK_ZOOMS).optional().catch(undefined),
     /** Timeline: only the items with a day, and the path to each. */
