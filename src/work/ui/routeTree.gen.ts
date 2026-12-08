@@ -12,10 +12,14 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AllRouteImport } from './routes/all'
+import { Route as CalendarRouteImport } from './routes/calendar'
+import { Route as ChartsRouteImport } from './routes/charts'
 import { Route as MeRouteImport } from './routes/me'
+import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as TagsRouteImport } from './routes/tags'
 import { Route as WorkersRouteImport } from './routes/workers'
+import { Route as WorkloadRouteImport } from './routes/workload'
 import { Route as ItemRefRouteImport } from './routes/item.$ref'
 import { Route as ApiWorkSplatRouteImport } from './routes/api/work.$'
 import { Route as PProjectIndexRouteImport } from './routes/p.$project.index'
@@ -36,9 +40,24 @@ const AllRoute = AllRouteImport.update({
   path: '/all',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CalendarRoute = CalendarRouteImport.update({
+  id: '/calendar',
+  path: '/calendar',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChartsRoute = ChartsRouteImport.update({
+  id: '/charts',
+  path: '/charts',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MeRoute = MeRouteImport.update({
   id: '/me',
   path: '/me',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SearchRoute = SearchRouteImport.update({
+  id: '/search',
+  path: '/search',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -54,6 +73,11 @@ const TagsRoute = TagsRouteImport.update({
 const WorkersRoute = WorkersRouteImport.update({
   id: '/workers',
   path: '/workers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WorkloadRoute = WorkloadRouteImport.update({
+  id: '/workload',
+  path: '/workload',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ItemRefRoute = ItemRefRouteImport.update({
@@ -81,10 +105,14 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/calendar': typeof CalendarRoute
+  '/charts': typeof ChartsRoute
   '/me': typeof MeRoute
+  '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/tags': typeof TagsRoute
   '/workers': typeof WorkersRoute
+  '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
@@ -94,10 +122,14 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/calendar': typeof CalendarRoute
+  '/charts': typeof ChartsRoute
   '/me': typeof MeRoute
+  '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/tags': typeof TagsRoute
   '/workers': typeof WorkersRoute
+  '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
@@ -108,10 +140,14 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/calendar': typeof CalendarRoute
+  '/charts': typeof ChartsRoute
   '/me': typeof MeRoute
+  '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/tags': typeof TagsRoute
   '/workers': typeof WorkersRoute
+  '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
@@ -123,10 +159,14 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/all'
+    | '/calendar'
+    | '/charts'
     | '/me'
+    | '/search'
     | '/settings'
     | '/tags'
     | '/workers'
+    | '/workload'
     | '/item/$ref'
     | '/api/work/$'
     | '/p/$project/triage'
@@ -136,10 +176,14 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/all'
+    | '/calendar'
+    | '/charts'
     | '/me'
+    | '/search'
     | '/settings'
     | '/tags'
     | '/workers'
+    | '/workload'
     | '/item/$ref'
     | '/api/work/$'
     | '/p/$project/triage'
@@ -149,10 +193,14 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/all'
+    | '/calendar'
+    | '/charts'
     | '/me'
+    | '/search'
     | '/settings'
     | '/tags'
     | '/workers'
+    | '/workload'
     | '/item/$ref'
     | '/api/work/$'
     | '/p/$project/triage'
@@ -163,10 +211,14 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActivityRoute: typeof ActivityRoute
   AllRoute: typeof AllRoute
+  CalendarRoute: typeof CalendarRoute
+  ChartsRoute: typeof ChartsRoute
   MeRoute: typeof MeRoute
+  SearchRoute: typeof SearchRoute
   SettingsRoute: typeof SettingsRoute
   TagsRoute: typeof TagsRoute
   WorkersRoute: typeof WorkersRoute
+  WorkloadRoute: typeof WorkloadRoute
   ItemRefRoute: typeof ItemRefRoute
   ApiWorkSplatRoute: typeof ApiWorkSplatRoute
   PProjectTriageRoute: typeof PProjectTriageRoute
@@ -196,11 +248,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AllRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/calendar': {
+      id: '/calendar'
+      path: '/calendar'
+      fullPath: '/calendar'
+      preLoaderRoute: typeof CalendarRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/charts': {
+      id: '/charts'
+      path: '/charts'
+      fullPath: '/charts'
+      preLoaderRoute: typeof ChartsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/me': {
       id: '/me'
       path: '/me'
       fullPath: '/me'
       preLoaderRoute: typeof MeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/search': {
+      id: '/search'
+      path: '/search'
+      fullPath: '/search'
+      preLoaderRoute: typeof SearchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -222,6 +295,13 @@ declare module '@tanstack/react-router' {
       path: '/workers'
       fullPath: '/workers'
       preLoaderRoute: typeof WorkersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/workload': {
+      id: '/workload'
+      path: '/workload'
+      fullPath: '/workload'
+      preLoaderRoute: typeof WorkloadRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/item/$ref': {
@@ -259,10 +339,14 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActivityRoute: ActivityRoute,
   AllRoute: AllRoute,
+  CalendarRoute: CalendarRoute,
+  ChartsRoute: ChartsRoute,
   MeRoute: MeRoute,
+  SearchRoute: SearchRoute,
   SettingsRoute: SettingsRoute,
   TagsRoute: TagsRoute,
   WorkersRoute: WorkersRoute,
+  WorkloadRoute: WorkloadRoute,
   ItemRefRoute: ItemRefRoute,
   ApiWorkSplatRoute: ApiWorkSplatRoute,
   PProjectTriageRoute: PProjectTriageRoute,

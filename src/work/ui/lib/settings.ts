@@ -126,6 +126,13 @@ const settingsShape = {
             wip: z.record(z.string(), z.number().int().positive()).catch({}),
         })
         .catch({ showContainers: false, hideEmpty: false, wip: {} }),
+    /** The small card of an item (M2-30): Space on a row opens it; a pointer resting on a title opens it after the delay. */
+    peek: z
+        .object({
+            hover: z.boolean().catch(true),
+            delayMs: z.number().int().min(100).max(3000).catch(600),
+        })
+        .catch({ hover: true, delayMs: 600 }),
     /** What raises a note in the dashboard. */
     notify: z.object({ watched: z.boolean(), mentions: z.boolean() }).catch({ watched: true, mentions: true }),
 };
@@ -164,6 +171,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     deriveEpicDates: "An epic without its own dates takes the earliest start and latest due of its children.",
     board: "The board: epics and features in the lanes (hidden at first), empty columns, a limit per column.",
     notify: "Notes for changes to items you watch, and for mentions of you.",
+    peek: "A small card of an item: Space on a row opens it, and a pointer resting on a title opens it after the delay when hover is on.",
 };
 
 export function parseSettings(raw: unknown): WebSettings {

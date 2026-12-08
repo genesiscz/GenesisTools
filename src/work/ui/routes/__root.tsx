@@ -1,6 +1,7 @@
 import { EpicTree } from "@app/work/ui/components/EpicTree";
 import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
+import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { changedOnScreen, type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
@@ -134,6 +135,14 @@ function itemOf(pathname: string, search: WorkSearch): string | undefined {
 
 const VIEW_LABEL: Record<string, string> = { tree: "Tree", list: "List", board: "Board", timeline: "Timeline" };
 
+/** The pages of the views round (P16). */
+const VIEW_PLACES: Record<string, string | undefined> = {
+    "/search": "Search",
+    "/calendar": "Calendar",
+    "/workload": "Workload",
+    "/charts": "Charts",
+};
+
 /** The words of the top bar: the place, never a second heading (each page has its own h1). */
 function placeOf(pathname: string, project: string | undefined): string {
     if (project !== undefined) {
@@ -146,6 +155,12 @@ function placeOf(pathname: string, project: string | undefined): string {
 
     if (pathname.startsWith("/item/")) {
         return "Item";
+    }
+
+    const view = VIEW_PLACES[pathname];
+
+    if (view !== undefined) {
+        return view;
     }
 
     if (pathname === "/tags") {
@@ -443,6 +458,8 @@ function WorkShell({ children }: { children: ReactNode }) {
                       ),
                   },
               ]),
+        // Search, calendar, workload and charts, then the pinned and the recent places (M2-18, M2-19).
+        viewsNavGroup(),
         {
             label: "Projects",
             theme: "primary",
@@ -503,6 +520,7 @@ function WorkShell({ children }: { children: ReactNode }) {
                 children
             )}
             <CommandMenu project={project} />
+            <ViewsHost />
             <CreateHost
                 project={missing ? undefined : project}
                 item={itemRef}
