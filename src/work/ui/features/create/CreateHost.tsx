@@ -3,6 +3,8 @@
  * the command menu, and gives the c and Shift C keys a meaning on every page (M1-1). A view that handles c itself
  * (the grid's inline add beside a row) takes the press first; the host acts only on a press nobody took.
  */
+
+import { PowerHost } from "@app/work/ui/features/power";
 import { registerCommands } from "@app/work/ui/lib/commands";
 import { type CreatePrefill, openCreate, useCreateRequest } from "@app/work/ui/lib/create";
 import { typesText } from "@app/work/ui/lib/layers";
@@ -81,11 +83,15 @@ export function CreateHost({ project, item, itemTitle }: CreateHostProps) {
         return () => window.removeEventListener("keydown", onKeyDown);
     }, []);
 
-    if (request === null) {
-        return null;
-    }
-
-    return <CreateDialog key={SafeJSON.stringify(request)} prefill={request} project={project} onClose={close} />;
+    return (
+        <>
+            {/* The power dialogs (paste many, duplicate, split, convert, hand off, spot) share this host's place. */}
+            <PowerHost project={project} item={item} itemTitle={itemTitle} />
+            {request !== null && (
+                <CreateDialog key={SafeJSON.stringify(request)} prefill={request} project={project} onClose={close} />
+            )}
+        </>
+    );
 }
 
 /** The top bar's New button: a clear primary action on every page (W1-10). */
