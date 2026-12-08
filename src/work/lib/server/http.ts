@@ -203,6 +203,7 @@ export function createWorkHttpHandler(options: WorkHttpOptions): (request: Reque
             ...(asked.ownerSaid !== undefined ? { ownerSaid: asked.ownerSaid } : {}),
             atSurface: { project, surface: WORK_SURFACE },
         };
-        return json(200, await call(method, params.data, doorCall));
+        // The raw params go on, so the method table's door warns about a key its schema drops (PARAM_IGNORED).
+        return json(200, await call(method, body.data.params ?? {}, doorCall));
     };
 }

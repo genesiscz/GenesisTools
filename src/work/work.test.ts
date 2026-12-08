@@ -402,6 +402,133 @@ describe("the tree through the doors (Tools Work Web P3)", () => {
     });
 });
 
+describe("write params and guards (UX round P2)", () => {
+    function session(): WorkSession {
+        return {
+            ctx: ctx(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+        const reply = await callWork(method, params, session());
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    async function add(params: Record<string, unknown>): Promise<Item> {
+        return (await call<{ items: Item[] }>("add", { type: "task", ...params })).items[0];
+    }
+
+    test("add takes the severity, the tags and the spotted fields; edit clears one with null", async () => {
+        const made = await add({
+            title: "spotted fields",
+            type: "bug",
+            severity: "high",
+            tags: ["perf"],
+            where: "src/a.ts:3",
+            why: "it is slow",
+            userSees: "a spinner",
+            measured: "4 s, target 1 s",
+            production: true,
+        });
+        expect(made).toMatchObject({
+            severity: "high",
+            tags: ["perf"],
+            fields: {
+                where: "src/a.ts:3",
+                why: "it is slow",
+                userSees: "a spinner",
+                measured: "4 s, target 1 s",
+                production: true,
+            },
+        });
+
+        await call("edit", { ref: made.id, where: null, severity: null, cost: "an hour" });
+        const shown = showItem(db, made.id)?.item;
+        expect(shown?.fields.where).toBeUndefined();
+        expect(shown?.severity).toBeUndefined();
+        expect(shown?.fields.cost).toBe("an hour");
+    });
+
+    test("a stale ifRev is refused with REV_CONFLICT, names the changed fields, and writes nothing", async () => {
+        const made = await add({ title: "first" });
+        const read = made.rev;
+        await call("edit", { ref: made.id, title: "changed elsewhere" });
+        const head = journalHead(db);
+
+        const stale = await callWork("edit", { ref: made.id, title: "my draft", ifRev: read }, session());
+        expect(stale).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "REV_CONFLICT", data: { rev: read + 1, fields: ["title"] } }],
+        });
+        expect(journalHead(db)).toBe(head);
+        expect(showItem(db, made.id)?.item.title).toBe("changed elsewhere");
+
+        const claimStale = await callWork("claim", { ref: made.id, ifRev: read }, session());
+        expect(claimStale).toMatchObject({ ok: false, diagnostics: [{ code: "REV_CONFLICT" }] });
+        expect(await call("edit", { ref: made.id, title: "my draft", ifRev: read + 1 })).toMatchObject({
+            items: [{ title: "my draft" }],
+        });
+    });
+
+    test("move --project carries the item and its whole subtree, and leaves a parent of the old project", async () => {
+        const epic = await add({ title: "old epic", type: "epic" });
+        const parent = await add({ title: "parent", parent: epic.id });
+        const one = await add({ title: "one", parent: parent.id });
+        const two = await add({ title: "two", parent: parent.id });
+
+        await call("move", { ref: parent.id, project: "Other" });
+        expect([parent, one, two, epic].map((item) => showItem(db, item.id)?.item.project)).toEqual([
+            "Other",
+            "Other",
+            "Other",
+            "TestProj",
+        ]);
+        expect(showItem(db, parent.id)?.ancestors).toEqual([]);
+        expect(showItem(db, one.id)?.ancestors.map((row) => row.ref)).toEqual([parent.id]);
+    });
+
+    test("one edit of the title, the severity and the tags is one change; a start after the due day warns", async () => {
+        const made = await add({ title: "several" });
+        const head = journalHead(db);
+        const reply = await callWork(
+            "edit",
+            { ref: made.id, title: "renamed", severity: "low", tags: ["ui"], start: "2026-12-20", due: "2026-12-10" },
+            session()
+        );
+        expect(reply).toMatchObject({ ok: true, diagnostics: [{ code: "START_AFTER_DUE", field: "start" }] });
+        expect(journalHead(db)).toBe(head + 1);
+    });
+
+    test("a param the schema lacks is dropped with a PARAM_IGNORED warning", async () => {
+        const reply = await callWork("add", { title: "extra", type: "task", colour: "red" }, session());
+        expect(reply).toMatchObject({
+            ok: true,
+            diagnostics: [{ code: "PARAM_IGNORED", severity: "warning", data: { keys: ["colour"] } }],
+        });
+    });
+
+    test("one reopen writes its reason once", async () => {
+        const made = await add({ title: "slow login" });
+        await call("finish", { ref: made.id, proof: "bun run test, Mac, abc1234" });
+        await call("reopen", { ref: made.id, why: "Login still takes 4 s", deliver: "never" });
+
+        const log = showItem(db, made.id)?.log ?? [];
+        expect(
+            log.filter((change) => SafeJSON.stringify(change.payload).includes("Login still takes 4 s"))
+        ).toHaveLength(1);
+    });
+});
+
 describe("batch call shape", () => {
     function liveSession(dryRun: boolean): WorkSession {
         return {

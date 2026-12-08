@@ -40,6 +40,38 @@ const fieldParams = {
     cost: z.string().optional().describe("what it costs to do now; only when judged"),
 };
 
+/** The spotted fields of an add: the same names as spot. */
+const spottedParams = {
+    ...fieldParams,
+    measured: z.string().optional().describe('"<number, unit, target>"'),
+    production: z.boolean().optional().describe("a live user can hit it"),
+};
+
+/** The spotted fields of an edit; null clears one (--no-where on the CLI). */
+const spottedPatch = {
+    where: fieldParams.where
+        .unwrap()
+        .nullable()
+        .optional()
+        .describe("where you saw it, path:line; --no-where clears it"),
+    why: fieldParams.why.unwrap().nullable().optional().describe("why it is wrong or matters; --no-why clears it"),
+    userSees: fieldParams.userSees
+        .unwrap()
+        .nullable()
+        .optional()
+        .describe("what a user sees; --no-user-sees clears it"),
+    cost: fieldParams.cost.unwrap().nullable().optional().describe("what it costs to do now; --no-cost clears it"),
+    measured: z.string().nullable().optional().describe('"<number, unit, target>"; --no-measured clears it'),
+    production: z.boolean().nullable().optional().describe("a live user can hit it"),
+};
+
+const ifRev = z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe("the revision you read; a change since then refuses the write with REV_CONFLICT and writes nothing");
+
 export const workMethods = {
     list: defineMethod({
         name: "list",
@@ -237,6 +269,8 @@ export const workMethods = {
                 .array(z.string())
                 .optional()
                 .describe("tags, comma-separated on the CLI; a known tag takes its registry spelling"),
+            severity: severity.optional(),
+            ...spottedParams,
             ...planParams,
         }),
         result: z.unknown(),
@@ -249,7 +283,7 @@ export const workMethods = {
         params: z.object({
             ref,
             type: type.optional(),
-            severity: severity.optional(),
+            severity: severity.nullable().optional().describe("--no-severity clears it"),
             parent: z.string().nullable().optional().describe("the new parent; --no-parent takes the item out"),
             for: z.string().optional(),
             title: z.string().optional(),
@@ -260,11 +294,12 @@ export const workMethods = {
                 .optional()
                 .describe("what done means, markdown; --no-acceptance clears it"),
             tags: z.array(z.string()).optional().describe("the whole new list of tags, comma-separated on the CLI"),
-            ...fieldParams,
+            ...spottedPatch,
             start: planParams.start.nullable().describe("the day the work starts, YYYY-MM-DD; --no-start clears it"),
             due: planParams.due.nullable().describe("the day it is due, YYYY-MM-DD; --no-due clears it"),
             estimate: planParams.estimate.nullable().describe("hours; --no-estimate clears it"),
             during: z.string().optional().describe("pair a spotted item with the task it was seen in"),
+            ifRev,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
@@ -278,11 +313,13 @@ export const workMethods = {
             parent: z.string().nullable().optional().describe("the new parent; --no-parent takes the item out"),
             before: z.string().optional().describe("place it before this item in the manual order"),
             after: z.string().optional().describe("place it after this item in the manual order"),
+            project: z.string().min(1).optional().describe("move it and everything below it to this project"),
+            ifRev,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Put an item under another parent, or at a place in the manual order of the tree and the board.",
+        doc: "Put an item under another parent, at a place in the manual order of the tree and the board, or with its whole subtree into another project.",
     }),
     link: defineMethod({
         name: "link",
@@ -302,7 +339,7 @@ export const workMethods = {
     }),
     accept: defineMethod({
         name: "accept",
-        params: z.object({ refs, type: type.optional(), severity: severity.optional() }),
+        params: z.object({ refs, type: type.optional(), severity: severity.optional(), ifRev }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
@@ -310,7 +347,7 @@ export const workMethods = {
     }),
     claim: defineMethod({
         name: "claim",
-        params: z.object({ ref }),
+        params: z.object({ ref, ifRev }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
@@ -318,7 +355,7 @@ export const workMethods = {
     }),
     release: defineMethod({
         name: "release",
-        params: z.object({ ref }),
+        params: z.object({ ref, ifRev }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
@@ -330,6 +367,7 @@ export const workMethods = {
             ref,
             proof: z.string().min(1).describe("the command, where it ran, the commit"),
             commits: z.array(z.string()).optional(),
+            ifRev,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
@@ -338,7 +376,7 @@ export const workMethods = {
     }),
     confirm: defineMethod({
         name: "confirm",
-        params: z.object({ refs }),
+        params: z.object({ refs, ifRev }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
@@ -346,7 +384,7 @@ export const workMethods = {
     }),
     drop: defineMethod({
         name: "drop",
-        params: z.object({ refs, why: z.string().min(1) }),
+        params: z.object({ refs, why: z.string().min(1), ifRev }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
@@ -379,6 +417,7 @@ export const workMethods = {
             ref,
             why: z.string().min(1).describe("what is still wrong, with the evidence"),
             deliver: z.enum(["auto", "never"]).optional(),
+            ifRev,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { item, worker, place, receipt: { outcome: delivered|queued|nobody-alive|unknown }, key }`,

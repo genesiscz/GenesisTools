@@ -35,10 +35,12 @@ tools work doctor --parity      # a pure read: 0 differences expected
 tools work spot "<title>" --type <type> [--where <path:line>] [--why "<text>"] [--user-sees "<text>"]
      [--severity <level>] [--cost "<text>"] [--existed-before] [--production] [--during <ref>]
 tools work add "<title>" --type <type> [--parent <ref>] [--under <handoff>] [--for <who>]
-     [--start <day>] [--due <day>] [--estimate <hours>] [--tags <t,…>]
-tools work edit <ref> [--type] [--severity] [--parent | --no-parent] [--for] [--title] [--where] [--why]
-     [--user-sees] [--during] [--start | --no-start] [--due | --no-due] [--estimate | --no-estimate]
-tools work move <ref> [--parent <ref> | --no-parent] [--before <ref>] [--after <ref>]
+     [--start <day>] [--due <day>] [--estimate <hours>] [--tags <t,…>] [--severity] [--where] [--why]
+     [--user-sees] [--cost] [--measured] [--production]
+tools work edit <ref> [--type] [--severity | --no-severity] [--parent | --no-parent] [--for] [--title]
+     [--where | --no-where] [--why | --no-why] [--user-sees | --no-user-sees] [--cost] [--measured] [--production]
+     [--during] [--start | --no-start] [--due | --no-due] [--estimate | --no-estimate] [--if-rev <n>]
+tools work move <ref> [--parent <ref> | --no-parent] [--before <ref>] [--after <ref>] [--project <p>] [--if-rev <n>]
 tools work outline [--project <p>] [--root <ref>] [--depth <n>] [--q "<text>"] [--closed] [--state] [--type] [--tag]
 tools work facets [--project <p>] [--root <ref>]
 tools work link|unlink <ref> <related|duplicate-of|recheck-of|follow-up-of|blocks> <ref>
@@ -65,6 +67,13 @@ commands `dump`, `migrate backfill`, `doctor --parity`.
 whose last worker was an owner. `list --order updated` gives the last changes first, each row with `updated`; the
 `--after` cursor pages only by creation. `list --pairing failed,drift` gives only the items with a connector pairing in
 one of those states, each row with those pairings.
+
+`--if-rev <n>` on `edit`, `move` and the state verbs names the revision you read: when the item changed since, the
+write is refused with `REV_CONFLICT` (its `data` has the current `rev`, who changed it, when, and the fields) and
+nothing is written. `move --project <p>` takes the item and everything below it to another project in one write; a
+parent of the old project lets go of it. A param a method does not know is dropped with the warning `PARAM_IGNORED`
+(`data.keys`). An `add` or an `edit` with a start after the due day, or a title over 200 characters, warns
+(`START_AFTER_DUE`, `TITLE_LONG`) and is written.
 
 Every write takes `--request-id <id>` (a repeat returns the stored reply), `--dry-run` (writes nothing),
 `--owner-said "<words>"` (records the words in the journal) and `--override "<why>"` (does a write that a role rule
