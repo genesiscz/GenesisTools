@@ -30,7 +30,8 @@ the real output.
 > If the case tempts you to special-case something, say how the general design covers it instead.
 > Set `status: grounded`. Report in at most five lines.
 >
-> If you finish before the other seats, do not end your turn. Run
+> If you finish before the other seats, do not end your turn. Set the field below in your own
+> frontmatter first (the command refuses with exit 4 until you do), then run
 > `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until status=grounded` and run it again
 > each time it exits 3. It returns within 170 s, so your context stays in the prompt cache while
 > you wait. When it exits 0, end your turn with your report. After 30 minutes of waiting, end your
@@ -52,7 +53,8 @@ the real output.
 > evidence, not repetition. Set `round: <R>`. Report in at most five lines: what you changed, and
 > which rows you still dispute.
 >
-> If you finish before the other seats, do not end your turn. Run
+> If you finish before the other seats, do not end your turn. Set the field below in your own
+> frontmatter first (the command refuses with exit 4 until you do), then run
 > `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until round=<R>` and run it again
 > each time it exits 3. It returns within 170 s, so your context stays in the prompt cache while
 > you wait. When it exits 0, end your turn with your report. After 30 minutes of waiting, end your

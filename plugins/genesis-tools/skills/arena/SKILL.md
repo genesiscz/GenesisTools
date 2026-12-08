@@ -67,7 +67,9 @@ applies them for you:
    subagent's foreground command to the background and ends its turn), so the seat makes an API
    call at least every 4 minutes, and each call reads the cache and keeps it alive. Exit 0 means
    every peer is there: the seat ends its turn with its report. Exit 3 means it waits on: it runs
-   the same command again at once. After 30 minutes of polling it ends its turn anyway and names
+   the same command again at once. Exit 4 means the seat has not set its own field yet: waiting
+   then could deadlock two seats that each wait for the other, so the script refuses, and the seat
+   finishes its step first. After 30 minutes of polling it ends its turn anyway and names
    the seat it waited for, because that peer has likely stopped (a rate limit, an error). The cost
    is one cache read of the seat's context per poll, about a tenth of the cold resume it saves.
    The orchestrator then gets every seat's completion within about 3 minutes of the last one, and

@@ -975,6 +975,15 @@ function cmdWait(flags: Map<string, string>): void {
     const seats = seatNumbers(readTrack(p.track));
     const files = new Map(seats.map((n) => [n, p.seat(n)] as [number, string]));
     const opts = { files, seat, key: until.slice(0, eq), value: until.slice(eq + 1) };
+    const self = pendingPeers({ ...opts, files: new Map([[0, p.seat(seat)]]), seat: -1 });
+
+    if (self.length > 0) {
+        process.stdout.write(
+            `refused: your own seat file has ${opts.key}: ${self[0].has ?? "(none)"}. Finish your step and set ${until} first; waiting before that can deadlock the seats.\n`
+        );
+        process.exit(4);
+    }
+
     const deadline = Date.now() + maxSeconds * 1000;
     let pending = pendingPeers(opts);
 
