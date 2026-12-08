@@ -8,6 +8,7 @@ import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { type GridFeatures, groupWords, isProjectNode, kitCellOf, TypeGlyph } from "@app/work/ui/features/grid/columns";
 import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/features/grid/rows";
+import { openPower } from "@app/work/ui/features/power/open";
 import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
@@ -198,6 +199,31 @@ function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, v
                     <DropdownMenuItem onSelect={() => onVerb(item, "add-child")}>Add an item under it</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => onVerb(item, "add-more")}>
                         Add under it with every field…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                        onSelect={() => openPower({ kind: "paste", project: node.project, parent: node.ref })}
+                    >
+                        Add many under it from a list…
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                        onSelect={() => openPower({ kind: "duplicate", ref: node.ref, mode: "duplicate" })}
+                    >
+                        Duplicate…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                        onSelect={() => openPower({ kind: "duplicate", ref: node.ref, mode: "follow-up" })}
+                    >
+                        New follow-up…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => openPower({ kind: "split", ref: node.ref })}>
+                        Split into parts…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => openPower({ kind: "convert", ref: node.ref })}>
+                        Convert with a preview…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => openPower({ kind: "handoff", refs: [node.ref], mode: "new" })}>
+                        Hand off…
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     {node.via !== "member" && (

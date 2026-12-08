@@ -466,6 +466,13 @@ export function BulkActions({ project }: { project: string }) {
                         >
                             Add to an open handoff…
                         </DropdownMenuItem>
+                        <DropdownMenuItem
+                            title="Keep one of the selected items; the others point to it as duplicates and are dropped"
+                            disabled={selected.size < 2}
+                            onSelect={() => openPower({ kind: "merge", refs: [...selection.get()] })}
+                        >
+                            Mark as duplicates…
+                        </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
             </BulkBar>

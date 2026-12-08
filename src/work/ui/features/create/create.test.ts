@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { convertNotes, defaultConvertTarget } from "../power/convert";
 import { duplicateCalls, duplicateTitle } from "../power/duplicate";
+import { mergeCalls } from "../power/MergeDialog";
 import { csvCells, isManyLines, parsePaste, pasteCalls, rowsToMake } from "../power/paste";
 import { madeIds } from "../power/replies";
 import { rankSimilar, titleWords } from "../power/similar";
@@ -319,6 +320,16 @@ describe("duplicateCalls", () => {
         });
         expect(calls[0].params.body).toBeUndefined();
         expect(calls[1]).toEqual({ method: "link", params: { ref: "$1", kind: "follow-up-of", to: "w_src" } });
+    });
+});
+
+describe("mergeCalls", () => {
+    it("links every other item to the kept one as a duplicate, then drops it with the reason", () => {
+        const calls = mergeCalls("w_keep", ["w_a", "w_b"], "Invoice PDF");
+        expect(calls.map((call) => call.method)).toEqual(["link", "drop", "link", "drop"]);
+        expect(calls[0].params).toEqual({ ref: "w_a", kind: "duplicate-of", to: "w_keep" });
+        expect(calls[3].params.refs).toEqual(["w_b"]);
+        expect(String(calls[3].params.why)).toContain("Duplicate of w_keep");
     });
 });
 

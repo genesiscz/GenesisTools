@@ -48,6 +48,7 @@ import {
     withWidth,
     zoneAt,
 } from "@app/work/ui/features/grid/rows";
+import { TemplateStarts } from "@app/work/ui/features/power/TemplateStarts";
 import { ViewShareMenu } from "@app/work/ui/features/share/CopyMenus";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { openCreate } from "@app/work/ui/lib/create";
@@ -1132,13 +1133,16 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                         }
                         action={
                             filter === undefined && search.closed !== true ? (
-                                <button
-                                    type="button"
-                                    className="work-link"
-                                    onClick={() => onSearchChange({ closed: true })}
-                                >
-                                    Show done and dropped items
-                                </button>
+                                <span className="flex flex-col items-center gap-2">
+                                    <button
+                                        type="button"
+                                        className="work-link"
+                                        onClick={() => onSearchChange({ closed: true })}
+                                    >
+                                        Show done and dropped items
+                                    </button>
+                                    {!allProjects && <TemplateStarts project={project} />}
+                                </span>
                             ) : filter !== undefined ? (
                                 <button
                                     type="button"
