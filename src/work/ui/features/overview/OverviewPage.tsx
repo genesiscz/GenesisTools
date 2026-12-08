@@ -2,6 +2,7 @@ import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { CHANGE_BUCKET_FACE, type Digest, digestOf } from "@app/work/ui/features/activity/activity-model";
 import { useSeenCursor } from "@app/work/ui/features/activity/seen";
+import { WatchedBlock } from "@app/work/ui/features/comments/WatchedBlock";
 import { CreateAction } from "@app/work/ui/features/create";
 import { dayKey, formatDate } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
@@ -132,6 +133,7 @@ export function OverviewPage() {
             {outline.isError && <ErrorNote error={outline.error} />}
             <AttentionBlock lines={attention} truncated={outline.data?.truncated === true} />
             <DigestBlock />
+            <WatchedBlock />
             <ProjectsIndex rows={stats} />
             {projects.data.map((project) => (
                 <ProjectBlock

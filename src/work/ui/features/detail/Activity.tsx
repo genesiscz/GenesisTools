@@ -1,18 +1,19 @@
 /**
  * One feed of the item's comments, attempts and changes, newest first, with a field to comment. A switch shows the
  * comments alone. A text change shows the lines it changed, and a change whose earlier value the log holds offers to
- * put that value back.
+ * put that value back. A comment shows its mentions as links, and your own ones take Edit and Delete.
  */
+import { usePeople } from "@app/work/ui/components/pickers/data";
+import { CommentBody, type ShownCommentLine } from "@app/work/ui/features/comments/CommentBody";
+import { CommentComposer, type CommentComposerHandle } from "@app/work/ui/features/comments/CommentComposer";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueries } from "@tanstack/react-query";
-import { Textarea } from "@ui/arc/textarea/textarea";
 import { Timeline, type TimelineEvent } from "@ui/arc/timeline/timeline";
-import { Markdown } from "@ui/components/markdown";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { useEffect, useMemo, useState } from "react";
-import { type ChangeLine, changeLine, type TextDiff, valuesBefore } from "./model";
-import { Hint, InlineError, MARKDOWN_CLASS } from "./parts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { actorLabel, type ChangeLine, changeLine, type TextDiff, valuesBefore } from "./model";
+import { Hint, InlineError } from "./parts";
 
 const MINUTE_MS = 60_000;
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -137,11 +138,65 @@ function Restore({ line, itemRef, project }: { line: ChangeLine; itemRef: string
 
 type Show = "all" | "comments";
 
-export function Activity({ data }: { data: ShowResult }) {
+/** The comments of the log by line id: their id, newest text, edit and delete marks, and who wrote them. */
+function commentsOf(data: ShowResult): Map<string, ShownCommentLine> {
+    const comments = new Map<string, ShownCommentLine>();
+
+    for (const change of data.log) {
+        if (change.kind !== "commented") {
+            continue;
+        }
+
+        const payload = record(change.payload);
+        const text = payload.text;
+        comments.set(String(change.seq), {
+            id: typeof payload.id === "string" ? payload.id : String(change.seq),
+            text: typeof text === "string" ? text : "",
+            ...(typeof payload.edited === "string" ? { edited: payload.edited } : {}),
+            ...(payload.deleted === true ? { deleted: true } : {}),
+            own: change.actor.kind === "owner",
+            // The owner is named the way a mention names them, so a reply to the owner reads "@owner".
+            writer: change.actor.kind === "owner" ? "owner" : actorLabel(change.actor),
+        });
+    }
+
+    return comments;
+}
+
+/** The people "@" offers for this item: who it is for, who wrote on it, and the project's workers. */
+function usePeopleOf(data: ShowResult): string[] {
+    const workers = usePeople(data.item.project);
+    return useMemo(() => {
+        const names = new Set<string>();
+
+        if (data.item.for !== undefined) {
+            names.add(data.item.for);
+        }
+
+        for (const change of data.log) {
+            if (change.actor.kind !== "owner") {
+                names.add(actorLabel(change.actor));
+            }
+        }
+
+        for (const worker of workers.data ?? []) {
+            names.add(worker);
+        }
+
+        return [...names];
+    }, [data.item.for, data.log, workers.data]);
+}
+
+export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: (ref: string) => void }) {
     const now = useNow();
     const [show, setShow] = useState<Show>("all");
+    const [editing, setEditing] = useState<string | null>(null);
+    const composer = useRef<CommentComposerHandle>(null);
+    const comment = useWorkWrite("comment");
     const titles = useTitles(data);
+    const people = usePeopleOf(data);
     const before = useMemo(() => valuesBefore(data.log), [data.log]);
+    const commentById = useMemo(() => commentsOf(data), [data]);
     const titleKey = [...titles.entries()].map(([ref, title]) => `${ref}=${title}`).join("|");
     // titleKey stands for the titles map, which is new on every render.
     const lines = useMemo(
@@ -151,25 +206,38 @@ export function Activity({ data }: { data: ShowResult }) {
     const comments = lines.filter((line) => line.text !== undefined);
     const shown = show === "comments" ? comments : lines;
     const expandedComments = comments.map((line) => line.id);
+    const lastOwn = [...commentById.values()].filter((entry) => entry.own && entry.deleted !== true).at(-1);
+    const itemRef = data.item.id;
+    const project = data.item.project;
     const events = useMemo<TimelineEvent[]>(
         () =>
             shown.map((line) => {
+                const said = commentById.get(line.id);
                 const detail =
-                    line.text !== undefined ? (
-                        <Markdown key={line.id} md={line.text} className={MARKDOWN_CLASS} />
+                    said !== undefined ? (
+                        <CommentBody
+                            key={line.id}
+                            comment={said}
+                            itemRef={itemRef}
+                            project={project}
+                            people={people}
+                            editing={editing === said.id}
+                            onEdit={() => setEditing(said.id)}
+                            onDoneEditing={() => setEditing(null)}
+                            onReply={() => composer.current?.reply(said.text, said.writer)}
+                            onOpenItem={onOpenItem}
+                        />
                     ) : line.diff !== undefined || line.restore !== undefined ? (
                         <div key={line.id} className="flex flex-col gap-2">
                             {line.diff !== undefined && <DiffView diff={line.diff} />}
-                            {line.restore !== undefined && (
-                                <Restore line={line} itemRef={data.item.id} project={data.item.project} />
-                            )}
+                            {line.restore !== undefined && <Restore line={line} itemRef={itemRef} project={project} />}
                         </div>
                     ) : undefined;
                 return {
                     id: line.id,
                     at: line.at,
                     actor: line.actor,
-                    title: line.title,
+                    title: said?.deleted === true ? "deleted a comment" : line.title,
                     icon: (
                         <span className="text-[0.625rem] font-medium" title={line.actorTitle ?? line.actor}>
                             {line.initials}
@@ -180,12 +248,25 @@ export function Activity({ data }: { data: ShowResult }) {
                     ...(line.tone !== undefined ? { tone: line.tone } : {}),
                 };
             }),
-        [shown, data.item.id, data.item.project]
+        [shown, itemRef, project, commentById, people, editing, onOpenItem]
     );
 
     return (
         <div className="flex flex-col gap-3" data-section="activity">
-            <Composer itemRef={data.item.id} project={data.item.project} />
+            <CommentComposer
+                ref={composer}
+                project={project}
+                people={people}
+                onSubmit={(text) => comment.mutateAsync({ params: { ref: itemRef, text }, call: { project } })}
+                onEditLast={
+                    lastOwn !== undefined
+                        ? () => {
+                              setShow("all");
+                              setEditing(lastOwn.id);
+                          }
+                        : undefined
+                }
+            />
             <div className="flex items-center gap-1" role="group" aria-label="Show in the activity">
                 {(["all", "comments"] as const).map((value) => (
                     <Button
@@ -215,57 +296,5 @@ export function Activity({ data }: { data: ShowResult }) {
                 />
             )}
         </div>
-    );
-}
-
-function Composer({ itemRef, project }: { itemRef: string; project: string }) {
-    const comment = useWorkWrite("comment");
-    const [text, setText] = useState("");
-
-    const send = (): void => {
-        if (text.trim().length === 0) {
-            return;
-        }
-
-        comment.mutate(
-            { params: { ref: itemRef, text: text.trim() }, call: { project } },
-            { onSuccess: () => setText("") }
-        );
-    };
-
-    return (
-        <form
-            className="flex flex-col gap-2"
-            onSubmit={(event) => {
-                event.preventDefault();
-                send();
-            }}
-        >
-            <Textarea
-                label="Comment"
-                rows={3}
-                value={text}
-                placeholder="Write a comment. Markdown works."
-                onChange={(event) => setText(event.target.value)}
-                onKeyDown={(event) => {
-                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                        event.preventDefault();
-                        send();
-                    }
-                }}
-            />
-            <div className="flex justify-end">
-                <Button
-                    type="submit"
-                    size="sm"
-                    variant="primary"
-                    shortcut="⌘↵"
-                    disabled={comment.isPending || text.trim().length === 0}
-                >
-                    Comment
-                </Button>
-            </div>
-            <InlineError error={comment.error} />
-        </form>
     );
 }

@@ -6,6 +6,9 @@
  * properties in a second column beside the text.
  */
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { Attachments } from "@app/work/ui/features/comments/Attachments";
+import { checklistLabel, checklistOf } from "@app/work/ui/features/comments/checklist";
+import { WatchButton } from "@app/work/ui/features/comments/WatchButton";
 import { ItemCopyMenu } from "@app/work/ui/features/share/CopyMenus";
 import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
 import type { ItemPanelProps } from "@app/work/ui/lib/contracts";
@@ -212,6 +215,9 @@ function PanelBar({
                 {data?.item.title ?? itemRef}
             </span>
             <span className="work-ref flex-none">{itemRef}</span>
+            {data !== undefined && (
+                <WatchButton itemRef={itemRef} project={data.item.project} watching={data.watching} />
+            )}
             <ItemCopyMenu itemRef={itemRef} title={data?.item.title} project={project} />
             {project !== undefined && (
                 <Link
@@ -383,7 +389,7 @@ function ItemDetail({
 
     const texts = (
         <>
-            <Section title="Text">
+            <Section title="Text" count={checklistLabel(checklistOf(item.body))}>
                 <TextBlock
                     key={`${item.id}:body`}
                     itemRef={item.id}
@@ -396,7 +402,7 @@ function ItemDetail({
                 />
             </Section>
 
-            <Section title="Acceptance">
+            <Section title="Acceptance" count={checklistLabel(checklistOf(item.acceptance))}>
                 <TextBlock
                     key={`${item.id}:acceptance`}
                     itemRef={item.id}
@@ -427,6 +433,9 @@ function ItemDetail({
 
     const outside = (
         <>
+            <Section title="Attachments">
+                <Attachments data={data} />
+            </Section>
             {data.pointers.length > 0 && (
                 <Section title="Pointers" count={data.pointers.length}>
                     <Pointers data={data} />
@@ -462,7 +471,7 @@ function ItemDetail({
 
     const activity = (
         <Section title="Activity">
-            <Activity data={data} />
+            <Activity data={data} onOpenItem={onOpenItem} />
         </Section>
     );
 
