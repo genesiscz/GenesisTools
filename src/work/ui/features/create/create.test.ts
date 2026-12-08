@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { addParams, initialDraft, mergeQuick, parseLastUsed, rememberCreate, shapeOf } from "./draft";
+import { addParams, initialDraft, mergeQuick, parseLastUsed, rememberCreate, shapeOf, softWarnings } from "./draft";
 import { parseEstimate, parseQuickAdd, withoutToken } from "./quick-add";
 
 // A Tuesday, so "fri" is three days later.
@@ -87,6 +87,22 @@ describe("the draft", () => {
             severity: "high",
             tags: ["ui", "auth"],
         });
+    });
+
+    it("warns about an epic under a task, a past due day, a zero estimate and a duplicate sibling", () => {
+        const merged = { title: "Fix  login!", type: "epic" as const, tags: [], due: "2026-12-01", estimate: 0 };
+        const codes = softWarnings({ merged, parentType: "task", siblings: ["fix login"], today: "2026-12-08" }).map(
+            (warning) => warning.code
+        );
+        expect(codes).toEqual(["TYPE_ABOVE_PARENT", "DUE_PAST", "ESTIMATE_ZERO", "DUPLICATE_SIBLING"]);
+        expect(
+            softWarnings({
+                merged: { ...merged, type: "task", due: undefined, estimate: 2 },
+                parentType: "epic",
+                siblings: [],
+                today: "2026-12-08",
+            })
+        ).toEqual([]);
     });
 
     it("shapes the fields by type", () => {
