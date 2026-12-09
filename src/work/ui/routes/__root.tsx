@@ -44,7 +44,7 @@ import {
     Tags as TagsIcon,
     UserRound,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { Toaster, toast } from "sonner";
 
 export const Route = createRootRoute({
@@ -406,9 +406,11 @@ function WorkShell({ children }: { children: ReactNode }) {
     const missing = project !== undefined && projects.data !== undefined && !projects.data.includes(project);
     const onProjectView = project !== undefined && !missing && !pathname.endsWith("/triage");
     const itemRef = itemOf(pathname, search);
-    const item = useItem(itemRef);
     const place = placeOf(pathname, project);
     const searchKey = SafeJSON.stringify(rawSearch);
+    // The latest search, for a pick in the sidebar: the sidebar is not drawn again when only the open item changes.
+    const searchNow = useRef(search);
+    searchNow.current = search;
 
     useEffect(() => {
         if (onProjectView && project !== undefined) {
@@ -420,78 +422,129 @@ function WorkShell({ children }: { children: ReactNode }) {
     const counts = useQuery({ ...workQuery("outline", { all: true, depth: 1 }), select: projectCounts });
     const tabCount = titleCount(counts.data, settings.tab.count);
     const handoffs = useHandoffsNavGroup(missing ? undefined : project);
+    const under = search.under;
 
-    useEffect(() => {
-        const title = documentTitle({
-            place,
-            project: project ?? item.data?.item.project,
-            view: VIEW_LABEL[search.view ?? settings.defaultView],
-            item: itemRef === undefined ? undefined : item.data?.item.title,
-            missing,
-        });
-        document.title = tabCount > 0 ? `(${tabCount}) ${title}` : title;
-    }, [place, project, search.view, settings.defaultView, itemRef, item.data, missing, tabCount]);
-
-    const navGroups: SidebarNavGroup[] = [
-        {
-            label: "",
-            theme: "neutral",
-            items: [
-                { title: "Overview", url: "/", icon: LayoutDashboard },
-                { title: "My work", url: "/me", icon: UserRound },
-                { title: "Activity", url: "/activity", icon: History },
-                { title: "Workers", url: "/workers", icon: Bot },
-            ],
-        },
-        // The epics of the open project sit above the list of projects, so they stay in view beside 20 projects.
-        ...(project === undefined || missing
-            ? []
-            : [
-                  {
-                      label: "",
-                      theme: "neutral" as const,
-                      items: [],
-                      content: (
-                          <EpicTree
-                              project={project}
-                              current={search.under}
-                              onPick={(under) => {
-                                  // The open item belongs to the old scope: an epic pick closes it (W1-8).
-                                  void navigate({
-                                      to: "/p/$project",
-                                      params: { project },
-                                      search: { ...search, under, item: undefined },
-                                  });
-                              }}
-                          />
-                      ),
-                  },
-              ]),
-        // Search, calendar, workload and charts, then the pinned and the recent places (M2-18, M2-19).
-        viewsNavGroup(),
-        // The open handoffs, so one made from the selection shows at once (M1-24).
-        ...(handoffs === null ? [] : [handoffs]),
-        {
-            label: "Projects",
-            theme: "primary",
-            // Every project in one grid comes first (M2-1).
-            items: [
-                { title: "All projects", url: "/all", icon: Layers3 },
-                { title: "Tags", url: "/tags", icon: TagsIcon },
-                ...orderProjects(projects.data ?? [], settings.sidebar, project).map((name) => {
-                    const open = settings.sidebar.counts ? counts.data?.get(name)?.open : undefined;
-                    return {
-                        title: name,
-                        url: projectUrl(name),
-                        icon: FolderKanban,
-                        ...(open !== undefined && open > 0 ? { accessoryLabel: String(open) } : {}),
-                    };
-                }),
-            ],
-        },
-    ];
+    // Opening an item changes the address only: the sidebar, the header and the hosts below keep their elements, so
+    // React draws the item and the grid's selection, not the whole shell again (w_sts1q8ph).
+    const navGroups = useMemo(
+        (): SidebarNavGroup[] => [
+            {
+                label: "",
+                theme: "neutral",
+                items: [
+                    { title: "Overview", url: "/", icon: LayoutDashboard },
+                    { title: "My work", url: "/me", icon: UserRound },
+                    { title: "Activity", url: "/activity", icon: History },
+                    { title: "Workers", url: "/workers", icon: Bot },
+                ],
+            },
+            // The epics of the open project sit above the list of projects, so they stay in view beside 20 projects.
+            ...(project === undefined || missing
+                ? []
+                : [
+                      {
+                          label: "",
+                          theme: "neutral" as const,
+                          items: [],
+                          content: (
+                              <EpicTree
+                                  project={project}
+                                  current={under}
+                                  onPick={(next) => {
+                                      // The open item belongs to the old scope: an epic pick closes it (W1-8).
+                                      void navigate({
+                                          to: "/p/$project",
+                                          params: { project },
+                                          search: { ...searchNow.current, under: next, item: undefined },
+                                      });
+                                  }}
+                              />
+                          ),
+                      },
+                  ]),
+            // Search, calendar, workload and charts, then the pinned and the recent places (M2-18, M2-19).
+            viewsNavGroup(),
+            // The open handoffs, so one made from the selection shows at once (M1-24).
+            ...(handoffs === null ? [] : [handoffs]),
+            {
+                label: "Projects",
+                theme: "primary",
+                // Every project in one grid comes first (M2-1).
+                items: [
+                    { title: "All projects", url: "/all", icon: Layers3 },
+                    { title: "Tags", url: "/tags", icon: TagsIcon },
+                    ...orderProjects(projects.data ?? [], settings.sidebar, project).map((name) => {
+                        const open = settings.sidebar.counts ? counts.data?.get(name)?.open : undefined;
+                        return {
+                            title: name,
+                            url: projectUrl(name),
+                            icon: FolderKanban,
+                            ...(open !== undefined && open > 0 ? { accessoryLabel: String(open) } : {}),
+                        };
+                    }),
+                ],
+            },
+        ],
+        [project, missing, under, navigate, handoffs, projects.data, settings.sidebar, counts.data]
+    );
     const onSettings = pathname.startsWith("/settings");
     const linkComponent = useMemo(() => sidebarLink(project), [project]);
+    const activePath = project !== undefined ? projectUrl(project) : pathname;
+    const sidebar = useMemo(
+        () => (
+            <>
+                <SkipLink />
+                <AppSidebar
+                    brand={{ initial: "W", name: "Work", tagline: "Items, epics and handoffs", to: "/" }}
+                    navGroups={navGroups}
+                    activePath={activePath}
+                    LinkComponent={linkComponent}
+                    renderFooter={() => (
+                        <Link
+                            to="/settings"
+                            className="work-row work-side-link rounded-md border-0"
+                            aria-current={onSettings ? "page" : undefined}
+                        >
+                            <Settings className="size-3.5 text-muted-foreground" />
+                            <span className="work-row-title">Settings</span>
+                        </Link>
+                    )}
+                />
+            </>
+        ),
+        [navGroups, activePath, linkComponent, onSettings]
+    );
+    const shownProject = missing ? undefined : project;
+    const headerEnd = useMemo(
+        () => (
+            <div className="flex items-center gap-2">
+                <NewItemButton project={shownProject} />
+                <NoticeBell />
+                <ThemeMenu />
+            </div>
+        ),
+        [shownProject]
+    );
+    const hosts = useMemo(
+        () => (
+            <>
+                <CommandMenu project={project} />
+                <ViewsHost />
+                <Toaster
+                    theme="dark"
+                    position="bottom-right"
+                    toastOptions={{
+                        style: {
+                            background: "var(--popover)",
+                            color: "var(--popover-foreground)",
+                            border: "1px solid var(--border)",
+                        },
+                    }}
+                />
+            </>
+        ),
+        [project]
+    );
 
     return (
         <AppShell
@@ -503,34 +556,8 @@ function WorkShell({ children }: { children: ReactNode }) {
             statusLabel={LIVE_LABEL[live]}
             scanLinesEffect={theme.theme === "cyberpunk"}
             glowVariant={theme.theme === "gold-bento" ? "rich" : "subtle"}
-            headerEnd={
-                <div className="flex items-center gap-2">
-                    <NewItemButton project={missing ? undefined : project} />
-                    <NoticeBell />
-                    <ThemeMenu />
-                </div>
-            }
-            sidebar={
-                <>
-                    <SkipLink />
-                    <AppSidebar
-                        brand={{ initial: "W", name: "Work", tagline: "Items, epics and handoffs", to: "/" }}
-                        navGroups={navGroups}
-                        activePath={project !== undefined ? projectUrl(project) : pathname}
-                        LinkComponent={linkComponent}
-                        renderFooter={() => (
-                            <Link
-                                to="/settings"
-                                className="work-row work-side-link rounded-md border-0"
-                                aria-current={onSettings ? "page" : undefined}
-                            >
-                                <Settings className="size-3.5 text-muted-foreground" />
-                                <span className="work-row-title">Settings</span>
-                            </Link>
-                        )}
-                    />
-                </>
-            }
+            headerEnd={headerEnd}
+            sidebar={sidebar}
         >
             <SidebarFold />
             {onProjectView && <h1 className="sr-only">{place}</h1>}
@@ -539,24 +566,42 @@ function WorkShell({ children }: { children: ReactNode }) {
             ) : (
                 children
             )}
-            <CommandMenu project={project} />
-            <ViewsHost />
-            <CreateHost
-                project={missing ? undefined : project}
-                item={itemRef}
-                itemTitle={itemRef === undefined ? undefined : item.data?.item.title}
-            />
-            <Toaster
-                theme="dark"
-                position="bottom-right"
-                toastOptions={{
-                    style: {
-                        background: "var(--popover)",
-                        color: "var(--popover-foreground)",
-                        border: "1px solid var(--border)",
-                    },
-                }}
+            {hosts}
+            <OpenItemParts
+                project={project}
+                createProject={shownProject}
+                itemRef={itemRef}
+                place={place}
+                view={VIEW_LABEL[search.view ?? settings.defaultView]}
+                missing={missing}
+                tabCount={tabCount}
             />
         </AppShell>
     );
+}
+
+/**
+ * What reads the open item in the shell: the tab title and the create commands under it. Its own component, so the
+ * item's read (loading, then loaded) draws only these and not the shell.
+ */
+function OpenItemParts(props: {
+    project: string | undefined;
+    createProject: string | undefined;
+    itemRef: string | undefined;
+    place: string;
+    view: string | undefined;
+    missing: boolean;
+    tabCount: number;
+}) {
+    const { project, createProject, itemRef, place, view, missing, tabCount } = props;
+    const item = useItem(itemRef);
+    const itemTitle = itemRef === undefined ? undefined : item.data?.item.title;
+    const itemProject = item.data?.item.project;
+
+    useEffect(() => {
+        const title = documentTitle({ place, project: project ?? itemProject, view, item: itemTitle, missing });
+        document.title = tabCount > 0 ? `(${tabCount}) ${title}` : title;
+    }, [place, project, itemProject, view, itemTitle, missing, tabCount]);
+
+    return <CreateHost project={createProject} item={itemRef} itemTitle={itemTitle} />;
 }

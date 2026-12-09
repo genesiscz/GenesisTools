@@ -6,6 +6,7 @@ import { workQuery } from "@app/work/ui/lib/hooks";
 import type { SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { useQuery } from "@tanstack/react-query";
 import { Send } from "lucide-react";
+import { useMemo } from "react";
 
 /** How many handoffs the sidebar lists, the most recently changed first. */
 export const SIDEBAR_HANDOFFS = 8;
@@ -59,5 +60,5 @@ export function useHandoffsNavGroup(project: string | undefined): SidebarNavGrou
         })
     );
 
-    return handoffsNavGroup(list.data);
+    return useMemo(() => handoffsNavGroup(list.data), [list.data]);
 }
