@@ -252,4 +252,20 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("CREATE INDEX watches_who ON watches (who, ts)");
         },
     },
+    {
+        id: "2026-12-work-trigger-state",
+        description: "the run state of each trigger (snapshot, last and next check, failures); not journaled",
+        apply(db) {
+            db.run(`CREATE TABLE trigger_state (
+                item TEXT NOT NULL,
+                trigger TEXT NOT NULL,
+                snapshot TEXT,
+                last_check_ts TEXT,
+                next_check_ts TEXT,
+                failures INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                PRIMARY KEY (item, trigger)
+            )`);
+        },
+    },
 ];

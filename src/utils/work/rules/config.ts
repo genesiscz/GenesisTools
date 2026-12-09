@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { FIELD_NAMES } from "../model/item";
 import { ITEM_TYPES, type ItemType, ROLES, type Role, SEVERITIES, type Severity } from "../model/vocab";
+import { TRIGGER_BATTERY_MODES, TRIGGER_MINUTES } from "../triggers/types";
 
 export const WORK_CONFIG_VERSION = 2;
 export const REPO_WORK_VERSION = 1;
@@ -41,6 +42,8 @@ export const NOTIFY_ACTIONS = [
     "commented",
     "sync-held",
     "sync-failed",
+    // Last: the generated Swift enum numbers its cases by position.
+    "triggered",
 ] as const;
 export type NotifyAction = (typeof NOTIFY_ACTIONS)[number];
 export const NOTIFY_LEVELS = ["off", "list", "inbox", "banner"] as const;
@@ -92,9 +95,18 @@ export const projectRulesSchema = z.object({
 
 const surfaceRulesSchema = projectRulesSchema.pick({ notify: true }).strict();
 
+const triggerMinutesSchema = z.number().int().min(TRIGGER_MINUTES.min).max(TRIGGER_MINUTES.max);
+
+/** How often this Mac polls the triggers of its work items; each key falls back to DEFAULT_TRIGGER_SETTINGS. */
+export const triggerSettingsSchema = z.object({
+    everyMinutes: triggerMinutesSchema.optional(),
+    onBattery: z.enum(TRIGGER_BATTERY_MODES).optional(),
+    batteryEveryMinutes: triggerMinutesSchema.optional(),
+});
+
 export const workConfigFileSchema = z.object({
     version: z.literal(WORK_CONFIG_VERSION),
-    machine: z.object({ prefix: z.string().optional() }).optional(),
+    machine: z.object({ prefix: z.string().optional(), triggers: triggerSettingsSchema.optional() }).optional(),
     global: z.object({ rules: projectRulesSchema.optional() }).optional(),
     projects: z
         .record(

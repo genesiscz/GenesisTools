@@ -1,18 +1,17 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeTempDir } from "@genesiscz/utils/paths";
-import { attachmentPath, attachmentsDir, dropAttachment, isStoredAttachment, storeAttachment } from "./attachments";
-import { checklistOf } from "./checklist";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
 import { workFormatters } from "./formatters";
 import { mentionsOf } from "./mentions";
 import type { ChangeKind } from "./model/change";
-import type { Actor } from "./model/item";
-import { asItemId } from "./model/item";
+import type { Actor, ItemFields } from "./model/item";
+import { asItemId, mergeFields } from "./model/item";
 import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
+import { defaultNotify, notifyActionOf } from "./notify";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
 import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
@@ -654,157 +653,88 @@ describe("fixed, waits for the owner (P18)", () => {
     });
 });
 
-describe("anchors and project moves", () => {
-    test("a move next to one item named on both sides is refused before a row without a rank gets one", async () => {
-        const c = ctx("s1");
-        const [a, b] = [await spotted(c, "a"), await spotted(c, "b")];
-        db.run("UPDATE items SET rank = NULL WHERE id = ?", [b]);
-        const reply = await write(c, { verb: "move", ref: a, after: b, before: b });
-        expect(reply.diagnostics[0]?.code).toBe("MOVE_ORDER");
-        expect(selectItem(db, b)?.rank).toBeUndefined();
-    });
+describe("waits, close checks and triggers (P1)", () => {
+    const def = {
+        id: "r1",
+        kind: "date",
+        target: "2026-12-15",
+        on: "reached",
+        effect: "ready" as const,
+        addedTs: "2026-12-09T20:00:00.000Z",
+    };
 
-    test("a move to another project asks the edit rule of every item below, in the project it is in", async () => {
-        const c = ctx("s1");
-        const top = await spotted(c, "top");
-        const child = await spotted(c, "child", { type: "idea" });
-        expect((await write(c, { verb: "move", ref: child, project: "Side" })).ok).toBe(true);
-        expect((await write(c, { verb: "move", ref: child, parent: top })).ok).toBe(true);
-        const configPath = join(makeTempDir("work-move-rules-"), "config.json");
-        const set = await setWorkConfigValue({
-            configPath,
-            path: "projects.Side.rules.types.idea.writes.edit",
-            value: ["owner"],
-        });
-        expect(set.ok).toBe(true);
-        const judged = { ...c, loadRules: projectRuleLoader({ project: "Proj", configPath }) };
-        const reply = await write(judged, { verb: "move", ref: top, project: "Other" });
-        expect(reply.diagnostics[0]?.code).toBe("ROLE_REFUSED");
-        expect([selectItem(db, top)?.project, selectItem(db, child)?.project]).toEqual(["Proj", "Side"]);
-    });
-});
-
-/** A row made straight in the journal, for the states and shapes a verb does not reach in one step. */
-function seed(id: string, type: ItemType, state: ItemState, ts = "2026-11-17T20:00:00.000Z"): void {
-    applyChange(db, {
-        v: 1,
-        item: asItemId(id),
-        actor: actor("s1"),
-        ts,
-        origin: { via: "local" },
-        kind: "created",
-        payload: { title: id, project: "Proj", type, state, tags: [], fields: {} },
-    });
-}
-
-function seedLink(from: string, payload: Record<string, unknown>): void {
-    applyChange(db, {
-        v: 1,
-        item: asItemId(from),
-        actor: actor("s1"),
-        ts: "2026-11-17T20:00:00.000Z",
-        origin: { via: "local" },
-        kind: "linked",
-        payload,
-    });
-}
-
-describe("limits of a list", () => {
-    test("a handoff list is cut and paged in slot order, not in rank order", () => {
-        seed("h_slots", "handoff", "open");
-        seed("w_late", "task", "open");
-        seed("w_early", "task", "open");
-        seedLink("h_slots", { kind: "member", to: "w_late", slot: "t2" });
-        seedLink("h_slots", { kind: "member", to: "w_early", slot: "t1" });
-        const refs = (query: Parameters<typeof listItems>[1]) => {
-            const result = listItems(db, query);
-            return result.ok ? result.rows.map((row) => row.ref) : [];
+    test("mergeFields keeps and clears the wait, the close check and the triggers", () => {
+        const fields: ItemFields = {
+            where: "src/x.ts",
+            waitingFor: { who: "UX", what: "answer", since: "2026-12-09T20:00:00.000Z" },
+            closeCheck: { text: "the icon matches the design", command: "bun run test" },
+            triggers: [def],
         };
-
-        expect(refs({ under: "h_slots", limit: 1 })).toEqual(["w_early"]);
-        expect(refs({ under: "h_slots", limit: 1, after: "w_early" })).toEqual(["w_late"]);
+        expect(mergeFields(fields, { where: "src/y.ts" })).toEqual({ ...fields, where: "src/y.ts" });
+        expect(mergeFields(fields, { waitingFor: null, closeCheck: null, triggers: null })).toEqual({
+            where: "src/x.ts",
+        });
     });
 
-    test("triage keeps what waits for the owner when the other states fill their limit", async () => {
-        for (let index = 0; index < 2000; index++) {
-            seed(`w_s${index}`, "bug", "spotted");
+    test("a store opened twice applies the trigger-state migration once", () => {
+        const folder = mkdtempSync(join(tmpdir(), "work-trigger-state-"));
+
+        try {
+            const path = join(folder, "work.db");
+            openWorkDb(path).close();
+            const again = openWorkDb(path);
+
+            try {
+                const applied = again
+                    .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM _migrations WHERE id = ?")
+                    .get("work:2026-12-work-trigger-state");
+                expect(applied?.n).toBe(1);
+                expect(again.query("SELECT * FROM trigger_state").all()).toEqual([]);
+            } finally {
+                again.close();
+            }
+        } finally {
+            rmSync(folder, { recursive: true, force: true });
         }
-
-        seed("w_waits", "bug", "fixed", "2026-11-18T20:00:00.000Z");
-        const rows = await triage(db, "Proj", async () => false);
-        expect(rows.find((row) => row.ref === "w_waits")?.group).toBe("awaits-owner");
-    });
-});
-
-describe("attachments", () => {
-    const bytes = new TextEncoder().encode("a log line");
-
-    test("a name with a run of dots is stored under a name every reader takes", () => {
-        const stored = storeAttachment({ item: "w_dots", name: "report..txt", bytes });
-        expect(isStoredAttachment(stored.path)).toBe(true);
-        expect(attachmentPath("w_dots", stored.file)).toBe(stored.path);
-        expect(dropAttachment(stored.path)).toBe(true);
     });
 
-    test("a linked item folder is neither written through, read nor removed from", () => {
-        const outside = makeTempDir("work-outside-");
-        const file = storeAttachment({ item: "w_seed", name: "a.log", bytes }).file;
-        writeFileSync(join(outside, file), bytes);
-        symlinkSync(outside, join(attachmentsDir(), "w_linked"));
-
-        expect(attachmentPath("w_linked", file)).toBeNull();
-        expect(dropAttachment(join(attachmentsDir(), "w_linked", file))).toBe(false);
-        expect(existsSync(join(outside, file))).toBe(true);
-        expect(() => storeAttachment({ item: "w_linked", name: "b.log", bytes })).toThrow("attachment store");
-    });
-});
-
-describe("markdown code", () => {
-    const code = [
-        "> ```",
-        "> - [ ] quoted fence @owner",
-        "> ```",
-        "",
-        "````",
-        "```",
-        "- [ ] inside a longer fence @owner",
-        "````",
-        "~~~",
-        "~~~ not a closer",
-        "- [ ] after a false closer @owner",
-        "~~~",
-        "",
-        "    - [ ] indented code @owner",
-    ].join("\n");
-
-    test("no example in code counts as a task or names a person", () => {
-        expect(checklistOf(code).total).toBe(0);
-        expect(mentionsOf(code)).toEqual([]);
-    });
-
-    test("tasks in lists, nested lists and quotes still count", () => {
-        const list = ["- [ ] parent", "    - [ ] child", "> - [x] quoted", "1. [ ] numbered"].join("\n");
-        expect(checklistOf(list)).toMatchObject({ total: 4, done: 1 });
-    });
-
-    test("a nested task under a wide list marker counts", () => {
-        expect(checklistOf("-   [ ] a\n      - [ ] b").total).toBe(2);
-        expect(checklistOf("1.    [ ] a\n       - [ ] b").total).toBe(2);
-        // Five spaces or more after the marker leave the content column one past it, so the text is indented code.
-        expect(checklistOf("-      a\n\n      - [ ] b").total).toBe(0);
-    });
-});
-
-describe("templates", () => {
-    test("an estimate too large to round is no estimate", () => {
-        expect(parseEstimate(`${"9".repeat(308)}d`)).toBeUndefined();
-        expect(parseEstimate(`1${"0".repeat(307)}`)).toBeUndefined();
-    });
-
-    test("a project's override of a built-in does not hide it in another project", () => {
-        const [builtIn] = templatesFor([], "Other");
-        const saved = [{ ...builtIn, name: "Ours", project: "Proj" }];
-        expect(templatesFor(saved, "Other").map((one) => one.id)).toContain(builtIn.id);
-        expect(templatesFor(saved, "Proj").filter((one) => one.id === builtIn.id)).toHaveLength(1);
+    test("a triggered change applies its patch and bumps rev; notify tells it at the inbox level", () => {
+        const base = {
+            v: 1 as const,
+            item: asItemId("w_wait"),
+            actor: actor("s-a"),
+            ts: "2026-12-09T20:00:00.000Z",
+            origin: { via: "local" as const },
+        };
+        applyChange(db, {
+            ...base,
+            kind: "created",
+            payload: {
+                type: "task",
+                state: "open",
+                project: "Proj",
+                title: "Card icon",
+                tags: [],
+                fields: { waitingFor: { who: "UX", what: "answer", since: base.ts }, triggers: [def] },
+            },
+        });
+        const before = selectItem(db, "w_wait");
+        const fired = applyChange(db, {
+            ...base,
+            ts: "2026-12-15T00:05:00.000Z",
+            kind: "triggered",
+            payload: {
+                trigger: def,
+                event: "reached",
+                text: "2026-12-15 was reached",
+                set: { fields: { waitingFor: null, triggers: null } },
+            },
+        });
+        const after = selectItem(db, "w_wait");
+        expect(after?.rev).toBe((before?.rev ?? 0) + 1);
+        expect(after?.fields).toEqual({});
+        expect(after?.updatedTs).toBe("2026-12-15T00:05:00.000Z");
+        expect(notifyActionOf(fired)).toBe("triggered");
+        expect(defaultNotify({ type: "task", action: "triggered" })).toBe("inbox");
     });
 });

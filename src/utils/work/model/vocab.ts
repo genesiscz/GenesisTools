@@ -117,6 +117,10 @@ export type TriageGroup = (typeof TRIAGE_GROUPS)[number];
 export const LOG_RESULTS = ["fixed", "partly", "failed", "limit"] as const;
 export type LogResult = (typeof LOG_RESULTS)[number];
 
+/** What a work item waits for; "other" exists so a caller never misfiles a wait as an answer. */
+export const WAIT_KINDS = ["answer", "review", "decision", "merge", "deploy", "other"] as const;
+export type WaitKind = (typeof WAIT_KINDS)[number];
+
 export function isOneOf<T extends string>(list: readonly T[], value: string): value is T {
     return (list as readonly string[]).includes(value);
 }

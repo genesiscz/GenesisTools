@@ -21,7 +21,9 @@ export type ChangeKind =
     | "delivered"
     | "paired"
     | "unpaired"
-    | "ranked";
+    | "ranked"
+    /** A trigger fired: the payload names it and carries the patch it applied (TriggeredPayload). */
+    | "triggered";
 
 export type ChangeOrigin = { via: "local" } | { via: "legacy"; uid: string } | { via: "connector"; id: string };
 
