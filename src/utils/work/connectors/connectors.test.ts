@@ -935,9 +935,10 @@ describe("the connector methods", () => {
         expect(selectItem(db, id)?.title).toBe("renamed outside");
         // The panel reads the pairing back through show after the write, so the state it draws is this one.
         const shown = await callWork("show", { ref: id }, session(true));
-        expect(shown.ok && shown.data.pairings).toEqual([
-            expect.objectContaining({ connector: "fake", state: "in-sync" }),
-        ]);
+        expect(shown).toMatchObject({
+            ok: true,
+            data: { pairings: [expect.objectContaining({ connector: "fake", state: "in-sync" })] },
+        });
 
         fake.editedOutside.set(`R-${id}`, "outside again");
         await write(ctx("s1"), { verb: "edit", ref: id, title: "mine" });
