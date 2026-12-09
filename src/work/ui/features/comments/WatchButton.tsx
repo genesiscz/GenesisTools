@@ -6,7 +6,18 @@ import { useWorkWrite } from "@app/work/ui/lib/hooks";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Eye, EyeOff } from "lucide-react";
 
-export function WatchButton({ itemRef, project, watching }: { itemRef: string; project: string; watching: boolean }) {
+export function WatchButton({
+    itemRef,
+    project,
+    watching,
+    compact = false,
+}: {
+    itemRef: string;
+    project: string;
+    watching: boolean;
+    /** Only the eye, for a bar that keeps its room for the title; the name and the title still say the state. */
+    compact?: boolean;
+}) {
     const watch = useWorkWrite("watch");
     const label = watching ? "Stop watching this item" : "Watch this item: its changes reach the bell and the overview";
 
@@ -27,7 +38,7 @@ export function WatchButton({ itemRef, project, watching }: { itemRef: string; p
             ) : (
                 <EyeOff className="size-3.5 opacity-60" aria-hidden="true" />
             )}
-            <span className="text-xs">{watching ? "Watching" : "Watch"}</span>
+            {!compact && <span className="text-xs">{watching ? "Watching" : "Watch"}</span>}
         </Button>
     );
 }
