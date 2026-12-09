@@ -1,4 +1,6 @@
 import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { isTaskRegistered, registerTask, unregisterTask } from "@app/daemon/lib/register";
 // lint-rules-ignore: the session to-do items are read from the question tool's decision log until P9's switch
 import { decisionFiles } from "@app/question/lib/decisions/paths";
 // lint-rules-ignore: the session to-do items are read from the question tool's decision log until P9's switch
@@ -10,6 +12,7 @@ import { out } from "@genesiscz/utils/logger";
 import type { FormatFlags } from "@genesiscz/utils/output/formats";
 import { defineFormatter, emit, type Formatter } from "@genesiscz/utils/output/formatter";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
+import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import { WORK_CLI_POSITIONAL, type WorkMethodName, workApi, workMethods } from "@genesiscz/utils/work/api";
 import { callOptionsOf } from "@genesiscz/utils/work/door";
 import { workFormatters } from "@genesiscz/utils/work/formatters";
@@ -22,6 +25,7 @@ import type { Command } from "commander";
 import { openLegacySource } from "../adapters/legacy-source";
 import { callWorkHere } from "../doors/service";
 import { checkWork, type DoctorReport } from "../lib/doctor";
+import { TRIGGER_TASK_NAME } from "../triggers";
 import { batchHelp } from "./batch-help";
 import { cliDoor } from "./emit";
 
@@ -130,6 +134,72 @@ export async function runMethod(
 
 const fileFormatter = defineFormatter<{ file: string }>({ text: (d) => [`wrote ${d.file}`] });
 
+/** The daemon task runs a pass every five minutes; each trigger's own next check decides whether it reads. */
+const TRIGGERS_EVERY = "every 5 minutes";
+const TRIGGERS_DAEMON = resolve(import.meta.dir, "../triggers/daemon.ts");
+
+interface TriggersTask {
+    task: string;
+    installed: boolean;
+    every?: string;
+    command?: string;
+}
+
+const triggersTaskFormatter = defineFormatter<TriggersTask>({
+    text: (d) =>
+        d.installed
+            ? [`the daemon task ${d.task} runs the triggers ${d.every ?? ""}`, `  ${d.command ?? ""}`]
+            : [`the daemon task ${d.task} is not installed; no daemon runs the triggers`],
+});
+
+/** Explicit, as `tools hub notify install`: a store write never changes launchd (spec 2026-12-09, P4 decision 6). */
+function registerTriggerTaskCommands(program: Command): void {
+    program
+        .command("triggers-install")
+        .description(`Run the work items' triggers ${TRIGGERS_EVERY} as the daemon task ${TRIGGER_TASK_NAME}`)
+        .option("--json", "print the reply object as JSON")
+        .action(async (opts: { json?: boolean }) => {
+            const command = shellCommandLine([Bun.which("bun") ?? "bun", "run", TRIGGERS_DAEMON]);
+            await registerTask({
+                name: TRIGGER_TASK_NAME,
+                command,
+                every: TRIGGERS_EVERY,
+                priority: "low",
+                retries: 0,
+                timeoutMs: 120_000,
+                notify: false,
+                overwrite: true,
+                description: `Fire the work items' triggers (${toolCommand("work triggers-run")})`,
+            });
+            emitAs(
+                okReply("triggers-install", {
+                    task: TRIGGER_TASK_NAME,
+                    installed: true,
+                    every: TRIGGERS_EVERY,
+                    command,
+                }),
+                triggersTaskFormatter,
+                opts
+            );
+        });
+
+    program
+        .command("triggers-uninstall")
+        .description(`Remove the daemon task ${TRIGGER_TASK_NAME}; saved triggers stay and fire again after an install`)
+        .option("--json", "print the reply object as JSON")
+        .action(async (opts: { json?: boolean }) => {
+            if (await isTaskRegistered(TRIGGER_TASK_NAME)) {
+                await unregisterTask(TRIGGER_TASK_NAME);
+            }
+
+            emitAs(
+                okReply("triggers-uninstall", { task: TRIGGER_TASK_NAME, installed: false }),
+                triggersTaskFormatter,
+                opts
+            );
+        });
+}
+
 function registerConfigSet(config: Command | undefined): void {
     config
         ?.command("set")
@@ -188,6 +258,8 @@ export function registerWorkCommands(program: Command): void {
     commands.get("uiSet")?.alias("ui-set");
     commands.get("commentEdit")?.alias("comment-edit");
     commands.get("commentDelete")?.alias("comment-delete");
+    commands.get("triggersRun")?.alias("triggers-run");
+    registerTriggerTaskCommands(program);
     commands
         .get("configSet")
         ?.alias("config-set")

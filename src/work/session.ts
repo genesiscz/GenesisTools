@@ -16,6 +16,7 @@ import { actorHere } from "./adapters/actor";
 import { contextHere } from "./adapters/context";
 import { inboxLine } from "./adapters/notify";
 import { connectorPort, syncNeededAfter } from "./connectors";
+import { triggerPort } from "./triggers";
 
 const log = logger.child({ component: "work:session" });
 
@@ -55,6 +56,7 @@ export async function openSession(
                     delivery,
                     lineage: t3Lineage(),
                     connectors: connectorPort(db, loadRules),
+                    triggers: triggerPort(),
                 },
             },
             call,

@@ -1,0 +1,139 @@
+/** The github-pr trigger kind: a pull request merges, is approved, gets a new commit or is closed. */
+import { homedir } from "node:os";
+import { readPrFields } from "@app/github/lib/pr-fields";
+import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
+import { observePr, PR_EVENTS, readOnce, untilAborted } from "../read";
+
+export interface PrTarget {
+    /** "github.com" */
+    host: string;
+    owner: string;
+    repo: string;
+    number: number;
+}
+
+export interface GitHubPrView {
+    /** gh's OPEN, MERGED or CLOSED. */
+    state: string;
+    headRefOid: string;
+    /** gh's APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or "". */
+    reviewDecision: string;
+    /** The newest review of each reviewer. */
+    latestReviews: { login: string; state: string }[];
+}
+
+/** The reads this kind makes; a test passes a fake. */
+export interface GitHubPrReaders {
+    pr(target: PrTarget): Promise<GitHubPrView>;
+}
+
+const URL_SHAPE = /^https?:\/\/([^/]+)\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
+const SHORT_SHAPE = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
+const PR_FIELDS = ["state", "mergedAt", "reviewDecision", "headRefOid", "latestReviews"] as const;
+
+export function parsePrTarget(url: string): PrTarget | null {
+    const match = URL_SHAPE.exec(url.trim());
+    return match === null
+        ? null
+        : { host: match[1].toLowerCase(), owner: match[2], repo: match[3], number: Number(match[4]) };
+}
+
+function prUrl(target: PrTarget): string {
+    return `https://${target.host}/${target.owner}/${target.repo}/pull/${target.number}`;
+}
+
+function text(value: unknown): string {
+    return typeof value === "string" ? value : "";
+}
+
+function reviewsOf(value: unknown): GitHubPrView["latestReviews"] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+
+    return value.flatMap((review: unknown) => {
+        if (typeof review !== "object" || review === null) {
+            return [];
+        }
+
+        const author = "author" in review && typeof review.author === "object" ? review.author : null;
+        const login = author !== null && "login" in author ? text(author.login) : "";
+        const state = "state" in review ? text(review.state) : "";
+        return login.length > 0 ? [{ login, state }] : [];
+    });
+}
+
+export const GITHUB_READERS: GitHubPrReaders = {
+    async pr(target) {
+        const repo =
+            target.host === "github.com"
+                ? `${target.owner}/${target.repo}`
+                : `${target.host}/${target.owner}/${target.repo}`;
+        const { value } = await readPrFields({
+            input: String(target.number),
+            fields: PR_FIELDS,
+            cwd: homedir(),
+            repo,
+            maxCacheAgeSeconds: 60,
+        });
+
+        if (value.pr === null) {
+            throw new Error(`GitHub has no PR ${repo}#${target.number}`);
+        }
+
+        return {
+            state: text(value.pr.state),
+            headRefOid: text(value.pr.headRefOid),
+            reviewDecision: text(value.pr.reviewDecision),
+            latestReviews: reviewsOf(value.pr.latestReviews),
+        };
+    },
+};
+
+export function githubPrKind(readers: GitHubPrReaders = GITHUB_READERS): TriggerKind {
+    const once = readOnce<GitHubPrView>();
+
+    return {
+        id: "github-pr",
+        label: "GitHub PR",
+        events: PR_EVENTS,
+        network: true,
+        accepts: (input) => URL_SHAPE.test(input.trim()) || SHORT_SHAPE.test(input.trim()),
+        async normalize(input) {
+            const short = SHORT_SHAPE.exec(input.trim());
+            const target =
+                parsePrTarget(input) ??
+                (short === null
+                    ? null
+                    : { host: "github.com", owner: short[1], repo: short[2], number: Number(short[3]) });
+
+            if (target === null) {
+                return { ok: false, error: `${input} is not a GitHub PR: give its URL or owner/repo#<number>.` };
+            }
+
+            return { ok: true, target: prUrl(target), label: `${target.owner}/${target.repo}#${target.number}` };
+        },
+        async observe(def, previous, { signal }) {
+            const target = parsePrTarget(def.target);
+
+            if (target === null) {
+                return { ok: false, error: `${def.target} is not a GitHub PR URL`, retryable: false };
+            }
+
+            const pr = await untilAborted(
+                signal,
+                once(def.target, () => readers.pr(target))
+            );
+            const state = pr.state.toUpperCase();
+            return observePr(def, previous, {
+                name: `${target.owner}/${target.repo}#${target.number}`,
+                state: state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : "open",
+                sha: pr.headRefOid,
+                approvals: async () => ({
+                    by: pr.latestReviews.filter((review) => review.state === "APPROVED").map((review) => review.login),
+                    decided: pr.reviewDecision === "APPROVED",
+                }),
+            });
+        },
+    };
+}

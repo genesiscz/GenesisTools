@@ -1,0 +1,176 @@
+import { describe, expect, test } from "bun:test";
+import type { TriggerDef, TriggerKind } from "@genesiscz/utils/work/triggers/types";
+import { adoItemKind } from "./ado-item";
+import { dateKind } from "./date";
+import { type GitHubPrView, githubPrKind } from "./github-pr";
+import { gitlabMrKind } from "./gitlab-mr";
+import { TRIGGER_KINDS } from "./index";
+
+const NOW = new Date(2026, 11, 9, 12, 0);
+const ctx = () => ({ now: NOW, signal: new AbortController().signal });
+
+function def(kind: TriggerKind, target: string, on: string, arg?: string): TriggerDef {
+    return { id: "r1", kind: kind.id, target, on, ...(arg !== undefined ? { arg } : {}), effect: "ready", addedTs: "" };
+}
+
+async function target(kind: TriggerKind, input: string): Promise<string> {
+    expect(kind.accepts(input)).toBe(true);
+    const normalized = await kind.normalize(input);
+
+    if (!normalized.ok) {
+        throw new Error(normalized.error);
+    }
+
+    return normalized.target;
+}
+
+describe("the trigger kinds", () => {
+    test("each row's key is its kind's id, and the first kind that accepts an input is the right one", () => {
+        for (const [key, kind] of Object.entries(TRIGGER_KINDS)) {
+            expect(kind.id).toBe(key);
+        }
+
+        const pick = (input: string) => Object.values(TRIGGER_KINDS).find((kind) => kind.accepts(input))?.id;
+        expect(pick("https://gitlab.example.com/group/sub/proj/-/merge_requests/17")).toBe("gitlab-mr");
+        expect(pick("group/sub/proj!17")).toBe("gitlab-mr");
+        expect(pick("https://github.com/owner/repo/pull/42")).toBe("github-pr");
+        expect(pick("owner/repo#42")).toBe("github-pr");
+        expect(pick("305949")).toBe("ado-item");
+        expect(pick("2026-12-15")).toBe("date");
+        expect(pick("2026-12-15T09:00")).toBe("date");
+        expect(pick("next tuesday")).toBeUndefined();
+    });
+
+    test("normalize stores a web URL for a forge and the local day for a date", async () => {
+        const gitlab = gitlabMrKind({
+            host: () => "https://gitlab.example.com",
+            mr: async () => ({ state: "opened", sha: "a" }),
+            approvals: async () => ({ approved: false, approvedBy: [] }),
+        });
+        const github = githubPrKind({
+            pr: async () => ({ state: "OPEN", headRefOid: "a", reviewDecision: "", latestReviews: [] }),
+        });
+        const ado = adoItemKind({
+            config: () => ({ org: "https://dev.azure.com/org", project: "My Project" }),
+            state: async () => "New",
+        });
+
+        expect(await target(gitlab, "https://gitlab.example.com/group/sub/proj/-/merge_requests/17/diffs")).toBe(
+            "https://gitlab.example.com/group/sub/proj/-/merge_requests/17"
+        );
+        expect(await target(gitlab, "group/sub/proj!17")).toBe(
+            "https://gitlab.example.com/group/sub/proj/-/merge_requests/17"
+        );
+        expect(await target(github, "https://github.com/owner/repo/pull/42")).toBe(
+            "https://github.com/owner/repo/pull/42"
+        );
+        expect(await target(github, "owner/repo#42")).toBe("https://github.com/owner/repo/pull/42");
+        expect(await target(ado, "https://dev.azure.com/org/Project/_workitems/edit/305949")).toBe(
+            "https://dev.azure.com/org/Project/_workitems/edit/305949"
+        );
+        expect(await target(ado, "https://org.visualstudio.com/Project/_workitems/edit/305949")).toBe(
+            "https://dev.azure.com/org/Project/_workitems/edit/305949"
+        );
+        expect(await target(ado, "305949")).toBe("https://dev.azure.com/org/My%20Project/_workitems/edit/305949");
+        expect(await target(dateKind, "2026-12-15")).toBe("2026-12-15");
+        expect(await target(dateKind, "2026-12-15T09:00")).toBe("2026-12-15T09:00");
+
+        const noConfig = adoItemKind({ config: () => null, state: async () => "New" });
+        const missing = await noConfig.normalize("305949");
+        expect(missing.ok ? "" : missing.error).toStartWith("ADO_CONFIG_MISSING");
+        expect((await dateKind.normalize("2026-02-30")).ok).toBe(false);
+    });
+
+    test("observe: merged fires at once, new-commit only after the head moves, approved with an arg only for that user", async () => {
+        let state = "OPEN";
+        let sha = "aaaaaaaa1";
+        let reviews: GitHubPrView["latestReviews"] = [{ login: "bob", state: "APPROVED" }];
+        let reads = 0;
+        const github = () =>
+            githubPrKind({
+                pr: async () => {
+                    reads++;
+                    return { state, headRefOid: sha, reviewDecision: "", latestReviews: reviews };
+                },
+            });
+        const url = "https://github.com/owner/repo/pull/42";
+
+        const commit = def(github(), url, "new-commit");
+        const first = await github().observe(commit, null, ctx());
+        expect(first).toMatchObject({ ok: true, fired: null });
+        const snapshot = first.ok ? first.snapshot : null;
+        expect(await github().observe(commit, snapshot, ctx())).toMatchObject({ fired: null });
+        sha = "bbbbbbbb2";
+        expect(await github().observe(commit, snapshot, ctx())).toMatchObject({
+            fired: { event: "new-commit", text: "owner/repo#42 got a new commit bbbbbbbb" },
+        });
+
+        const forAlice = def(github(), url, "approved", "alice");
+        expect(await github().observe(forAlice, null, ctx())).toMatchObject({ fired: null });
+        expect(await github().observe(def(github(), url, "approved"), null, ctx())).toMatchObject({
+            fired: { text: "owner/repo#42 was approved by bob" },
+        });
+        reviews = [...reviews, { login: "Alice", state: "APPROVED" }];
+        expect(await github().observe(forAlice, null, ctx())).toMatchObject({
+            fired: { text: "owner/repo#42 was approved by Alice" },
+        });
+
+        state = "MERGED";
+        expect(await github().observe(def(github(), url, "merged"), null, ctx())).toMatchObject({
+            fired: { event: "merged", text: "owner/repo#42 was merged" },
+        });
+
+        const shared = github();
+        reads = 0;
+        await Promise.all([
+            shared.observe(commit, null, ctx()),
+            shared.observe(def(shared, url, "merged"), null, ctx()),
+        ]);
+        expect(reads).toBe(1);
+    });
+
+    test("observe: a GitLab MR counts only a person's approval, and an ADO item fires on its state", async () => {
+        const gitlab = gitlabMrKind({
+            host: () => "https://gitlab.example.com",
+            mr: async () => ({ state: "merged", sha: "c" }),
+            approvals: async () => ({ approved: true, approvedBy: [] }),
+        });
+        const mr = "https://gitlab.example.com/group/proj/-/merge_requests/17";
+        expect(await gitlab.observe(def(gitlab, mr, "approved"), null, ctx())).toMatchObject({ fired: null });
+        expect(await gitlab.observe(def(gitlab, mr, "merged"), null, ctx())).toMatchObject({
+            fired: { text: "group/proj!17 was merged" },
+        });
+
+        const ado = adoItemKind({ config: () => null, state: async () => "Resolved" });
+        const item = "https://dev.azure.com/org/Project/_workitems/edit/305949";
+        expect(await ado.observe(def(ado, item, "state-changed"), null, ctx())).toMatchObject({
+            snapshot: "Resolved",
+            fired: null,
+        });
+        expect(await ado.observe(def(ado, item, "state-changed"), "Active", ctx())).toMatchObject({
+            fired: { text: "#305949 moved from Active to Resolved" },
+        });
+        expect(await ado.observe(def(ado, item, "state-is", "resolved"), null, ctx())).toMatchObject({
+            fired: { text: "#305949 is Resolved" },
+        });
+        expect(await ado.observe(def(ado, item, "state-is", "Closed"), null, ctx())).toMatchObject({ fired: null });
+    });
+
+    test("observe: a date fires from its local moment on, and a read stops when the run's signal aborts", async () => {
+        expect(await dateKind.observe(def(dateKind, "2026-12-09T12:00", "reached"), null, ctx())).toMatchObject({
+            fired: { text: "2026-12-09 12:00 was reached" },
+        });
+        expect(await dateKind.observe(def(dateKind, "2026-12-10", "reached"), null, ctx())).toMatchObject({
+            fired: null,
+        });
+
+        const stalled = githubPrKind({ pr: () => new Promise<never>(() => undefined) });
+        const controller = new AbortController();
+        const pending = stalled.observe(def(stalled, "https://github.com/owner/repo/pull/1", "merged"), null, {
+            now: NOW,
+            signal: controller.signal,
+        });
+        controller.abort();
+        await expect(pending).rejects.toThrow("too long");
+    });
+});
