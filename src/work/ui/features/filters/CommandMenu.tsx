@@ -252,7 +252,16 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
         }
     }
 
-    commands.push({ id: "go-overview", group: "Go to", label: "Overview", run: () => void navigate({ to: "/" }) });
+    commands.push(
+        { id: "go-overview", group: "Go to", label: "Overview", run: () => void navigate({ to: "/" }) },
+        {
+            id: "go-my-work",
+            group: "Go to",
+            label: "My work",
+            keys: keysOf("go-my-work"),
+            run: () => void navigate({ to: "/me" }),
+        }
+    );
 
     if (project !== undefined) {
         commands.push({
@@ -282,7 +291,9 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
             (request.only === undefined || command.group === request.only) &&
             matchesQuery(`${command.label} ${command.group}`, query)
     );
-    const groups = [...new Set(shown.map((command) => command.group))];
+    const named = [...new Set(shown.map((command) => command.group))];
+    // The recent places lead the menu (M2-18): they are what an empty query most often looks for.
+    const groups = named.includes("Recent") ? ["Recent", ...named.filter((group) => group !== "Recent")] : named;
     const found = searching ? foundItems(items.data ?? []) : [];
     const rows = [...found.filter((row) => row.project === project), ...found.filter((row) => row.project !== project)];
 

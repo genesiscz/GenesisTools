@@ -138,9 +138,24 @@ export interface ProjectStats {
     dueSoon: number;
     /** The newest change of an open item (ISO), or undefined for a project with no open item. */
     lastChange?: string;
+    /** Done and dropped out of every item of the project, in whole percent; 0 for an empty project (M2-21). */
+    closedShare: number;
+    /** Every item of the project, closed ones included, from its project node. */
+    total: number;
 }
 
 export type ProjectStatsKey = Exclude<keyof ProjectStats, "project">;
+
+const EMPTY_STATS: Omit<ProjectStats, "project"> = {
+    open: 0,
+    active: 0,
+    spotted: 0,
+    waits: 0,
+    overdue: 0,
+    dueSoon: 0,
+    closedShare: 0,
+    total: 0,
+};
 
 /** The numbers of each project's open items, for the projects index; every named project gets a row. */
 export function projectStats(
@@ -148,25 +163,36 @@ export function projectStats(
     projects: readonly string[],
     today: string
 ): ProjectStats[] {
-    const byProject = new Map<string, ProjectStats>(
-        projects.map((project) => [
-            project,
-            { project, open: 0, active: 0, spotted: 0, waits: 0, overdue: 0, dueSoon: 0 },
-        ])
-    );
+    const byProject = new Map<string, ProjectStats>(projects.map((project) => [project, { project, ...EMPTY_STATS }]));
     const soon = addDaysToKey(today, DUE_SOON_DAYS);
+    const rowOf = (project: string): ProjectStats => {
+        let stats = byProject.get(project);
+
+        if (stats === undefined) {
+            stats = { project, ...EMPTY_STATS };
+            byProject.set(project, stats);
+        }
+
+        return stats;
+    };
 
     for (const node of nodes) {
+        // The project node of an outline across projects counts every item, closed ones too.
+        if (node.type === "project") {
+            const stats = rowOf(node.project);
+            stats.total = node.rollup.total;
+            stats.closedShare =
+                node.rollup.total === 0
+                    ? 0
+                    : Math.round((100 * (node.rollup.total - node.rollup.open)) / node.rollup.total);
+            continue;
+        }
+
         if (!isOpenItem(node)) {
             continue;
         }
 
-        let stats = byProject.get(node.project);
-
-        if (stats === undefined) {
-            stats = { project: node.project, open: 0, active: 0, spotted: 0, waits: 0, overdue: 0, dueSoon: 0 };
-            byProject.set(node.project, stats);
-        }
+        const stats = rowOf(node.project);
 
         stats.open++;
         stats.active += node.state === "active" ? 1 : 0;

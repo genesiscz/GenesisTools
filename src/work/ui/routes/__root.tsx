@@ -2,6 +2,7 @@ import { EpicTree } from "@app/work/ui/components/EpicTree";
 import { NoticeBell } from "@app/work/ui/features/comments/NoticeBell";
 import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
+import { orderProjects, projectCounts, titleCount } from "@app/work/ui/features/overview/sidebar-projects";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { changedOnScreen, type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
@@ -414,15 +415,20 @@ function WorkShell({ children }: { children: ReactNode }) {
         }
     }, [onProjectView, project, searchKey]);
 
+    // The project nodes of a shallow read across projects carry the counts of every project (M2-21, M2-29).
+    const counts = useQuery({ ...workQuery("outline", { all: true, depth: 1 }), select: projectCounts });
+    const tabCount = titleCount(counts.data, settings.tab.count);
+
     useEffect(() => {
-        document.title = documentTitle({
+        const title = documentTitle({
             place,
             project: project ?? item.data?.item.project,
             view: VIEW_LABEL[search.view ?? settings.defaultView],
             item: itemRef === undefined ? undefined : item.data?.item.title,
             missing,
         });
-    }, [place, project, search.view, settings.defaultView, itemRef, item.data, missing]);
+        document.title = tabCount > 0 ? `(${tabCount}) ${title}` : title;
+    }, [place, project, search.view, settings.defaultView, itemRef, item.data, missing, tabCount]);
 
     const navGroups: SidebarNavGroup[] = [
         {
@@ -468,7 +474,15 @@ function WorkShell({ children }: { children: ReactNode }) {
             items: [
                 { title: "All projects", url: "/all", icon: Layers3 },
                 { title: "Tags", url: "/tags", icon: TagsIcon },
-                ...(projects.data ?? []).map((name) => ({ title: name, url: projectUrl(name), icon: FolderKanban })),
+                ...orderProjects(projects.data ?? [], settings.sidebar, project).map((name) => {
+                    const open = settings.sidebar.counts ? counts.data?.get(name)?.open : undefined;
+                    return {
+                        title: name,
+                        url: projectUrl(name),
+                        icon: FolderKanban,
+                        ...(open !== undefined && open > 0 ? { accessoryLabel: String(open) } : {}),
+                    };
+                }),
             ],
         },
     ];

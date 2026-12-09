@@ -4,6 +4,7 @@ import { CHANGE_BUCKET_FACE, type Digest, digestOf } from "@app/work/ui/features
 import { useSeenCursor } from "@app/work/ui/features/activity/seen";
 import { WatchedBlock } from "@app/work/ui/features/comments/WatchedBlock";
 import { CreateAction } from "@app/work/ui/features/create";
+import { RecentPlaces } from "@app/work/ui/features/views/ViewsSidebar";
 import { dayKey, formatDate } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import type { WorkSearch } from "@app/work/ui/lib/search";
@@ -133,6 +134,9 @@ export function OverviewPage() {
             {outline.isError && <ErrorNote error={outline.error} />}
             <AttentionBlock lines={attention} truncated={outline.data?.truncated === true} />
             <DigestBlock />
+            <Section id="recent-places" title="Recent">
+                <RecentPlaces />
+            </Section>
             <WatchedBlock />
             <ProjectsIndex rows={stats} />
             {projects.data.map((project) => (
@@ -482,6 +486,7 @@ const INDEX_COLUMNS: { key: ProjectStatsKey | "project"; label: string; numeric:
     { key: "waits", label: "Waits for you", numeric: true },
     { key: "overdue", label: "Overdue", numeric: true },
     { key: "dueSoon", label: "Due this week", numeric: true },
+    { key: "closedShare", label: "Closed", numeric: true },
     { key: "lastChange", label: "Last change", numeric: false },
 ];
 
@@ -557,6 +562,13 @@ function ProjectsIndex({ rows }: { rows?: ProjectStats[] }) {
                                 <NumberCell value={row.waits} to={{ project: row.project, triage: true }} />
                                 <NumberCell value={row.overdue} tone="danger" />
                                 <NumberCell value={row.dueSoon} />
+                                <td
+                                    className="work-count whitespace-nowrap py-1 ps-3 text-end tabular-nums"
+                                    title={`${row.total - row.open} of ${row.total} items are done or dropped`}
+                                    data-closed-share={row.closedShare}
+                                >
+                                    {row.total === 0 ? "" : `${row.closedShare}%`}
+                                </td>
                                 <td className="work-count whitespace-nowrap py-1 ps-3 text-end" title={row.lastChange}>
                                     {age(row.lastChange)}
                                 </td>

@@ -230,6 +230,7 @@ export function ItemLine({
                 type="button"
                 className="work-row-title text-start hover:underline"
                 onClick={() => onOpenItem(itemRef)}
+                data-peek-ref={itemRef}
             >
                 <span className="work-ref me-2">{itemRef}</span>
                 {/* A pause between the ref and the title for a screen reader; the eye reads the gap. */}

@@ -30,7 +30,10 @@ function AllProjects() {
     const view: GridViewName = search.view === "list" || search.view === "timeline" ? search.view : "tree";
 
     const onSearchChange = (patch: Partial<WorkSearch>): void => {
-        void navigate({ search: (prev) => patchWorkSearch(prev, patch), replace: true });
+        void navigate({
+            search: (prev) => patchWorkSearch(prev, patch),
+            replace: settings.tab.filterHistory !== "push",
+        });
     };
 
     const onOpenItem = (ref: string): void => {

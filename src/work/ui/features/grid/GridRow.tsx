@@ -4,12 +4,16 @@
  * head of the list. Each one carries `data-index`, so the window measures its real height.
  */
 
+import { MarkedText } from "@app/work/ui/components/MarkedText";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { type GridFeatures, groupWords, isProjectNode, kitCellOf, TypeGlyph } from "@app/work/ui/features/grid/columns";
+import { useGridContext } from "@app/work/ui/features/grid/context";
 import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/features/grid/rows";
 import { openPower } from "@app/work/ui/features/power/open";
+import { useFavorites } from "@app/work/ui/features/views/pins";
+import { formatDate } from "@app/work/ui/lib/dates";
 import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
@@ -248,6 +252,7 @@ function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, v
                         </DropdownMenuSubContent>
                     </DropdownMenuSub>
                     <DropdownMenuSeparator />
+                    <PinMenuItem itemRef={node.ref} />
                     <DropdownMenuItem onSelect={() => onVerb(item, "copy-link")}>Copy the link</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => window.open(itemHref(node.ref), "_blank", "noopener")}>
                         Open in a new tab
@@ -255,6 +260,18 @@ function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, v
                 </DropdownMenuContent>
             </DropdownMenu>
         </span>
+    );
+}
+
+/** Pins the row's item to the sidebar or takes the pin away (M2-19); it mounts only while the menu is open. */
+function PinMenuItem({ itemRef }: { itemRef: string }) {
+    const { isPinned, toggle } = useFavorites();
+    const on = isPinned("item", itemRef);
+
+    return (
+        <DropdownMenuItem onSelect={() => void toggle("item", itemRef)} data-pin-row={on ? "on" : "off"}>
+            {on ? "Unpin from the sidebar" : "Pin to the sidebar"}
+        </DropdownMenuItem>
     );
 }
 
@@ -289,6 +306,7 @@ export const ItemRow = memo(function ItemRow({
     const item = row.original;
     const { node } = item;
     const project = isProjectNode(node);
+    const { words, seenTs } = useGridContext();
     const own = useRef<HTMLDivElement | null>(null);
     const drag = useDraggable({ id: node.key, disabled: !canDrag || editing });
     const { setNodeRef: setDragRef } = drag;
@@ -364,7 +382,7 @@ export const ItemRow = memo(function ItemRow({
                 onOpen(node.ref);
             }}
         >
-            {node.title}
+            <MarkedText text={node.title} words={words} />
         </a>
     );
 
@@ -430,7 +448,16 @@ export const ItemRow = memo(function ItemRow({
                             <span aria-hidden="true" className="size-4 shrink-0" />
                         ))}
                     {title}
-                    {!project && <BlockedBadge blockedBy={node.blockedBy} />}
+                    {!project && seenTs !== undefined && node.updatedTs > seenTs && (
+                        <span
+                            role="img"
+                            aria-label="Changed since your last look"
+                            title={`Changed ${formatDate(node.updatedTs, "relative")}, after your last look (${formatDate(seenTs, "dayTime")})`}
+                            className="size-1.5 shrink-0 rounded-full bg-[var(--primary)]"
+                            data-changed=""
+                        />
+                    )}
+                    {!project && <BlockedBadge blockedBy={node.blockedBy} itemRef={node.ref} />}
                     {!project && <ChecksChip checks={node.checks} />}
                     {deeper && (
                         <button
@@ -475,8 +502,11 @@ export const ItemRow = memo(function ItemRow({
             rowRef={rowRef}
             rowProps={{
                 onClickCapture: (event: MouseEvent<HTMLDivElement>) => {
-                    // A modified click on the title link is the browser's (a new tab); anywhere else it selects.
-                    const onLink = event.target instanceof Element && event.target.closest("[data-row-link]") !== null;
+                    // A modified click on the title link is the browser's (a new tab), on a tag chip it hides the tag;
+                    // anywhere else it selects.
+                    const onLink =
+                        event.target instanceof Element &&
+                        event.target.closest("[data-row-link], [data-tag-filter]") !== null;
 
                     if (!onLink && !project && (event.shiftKey || event.metaKey || event.ctrlKey)) {
                         event.preventDefault();

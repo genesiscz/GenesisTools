@@ -2,6 +2,7 @@
 import { cn } from "@ui/vitrinka/core/cn";
 import { Ban } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
+import { BlockersPopover } from "./Blockers";
 
 export interface TagChipProps {
     name: string;
@@ -51,19 +52,33 @@ export function TagChip({ name, color, onClick, children, className }: TagChipPr
     );
 }
 
-/** "Blocked by 2": open items that block this one. Nothing at 0. */
-export function BlockedBadge({ blockedBy }: { blockedBy: number }): ReactElement | null {
+const BADGE =
+    "work-tone-danger inline-flex h-5 flex-none items-center gap-1 rounded border border-current/40 px-1.5 text-xs";
+
+/**
+ * "Blocked by 2": open items that block this one. Nothing at 0. With the item's ref the badge is a button that lists
+ * the blockers with their state (M3-4).
+ */
+export function BlockedBadge({ blockedBy, itemRef }: { blockedBy: number; itemRef?: string }): ReactElement | null {
     if (blockedBy <= 0) {
         return null;
     }
 
-    return (
-        <span
-            className="work-tone-danger inline-flex h-5 flex-none items-center gap-1 rounded border border-current/40 px-1.5 text-xs"
-            title={blockedBy === 1 ? "One open item blocks this one" : `${blockedBy} open items block this one`}
-        >
+    const title = blockedBy === 1 ? "One open item blocks this one" : `${blockedBy} open items block this one`;
+    const face = (
+        <>
             <Ban aria-hidden="true" className="size-3" />
             Blocked{blockedBy > 1 ? ` by ${blockedBy}` : ""}
+        </>
+    );
+
+    return itemRef === undefined ? (
+        <span className={BADGE} title={title}>
+            {face}
         </span>
+    ) : (
+        <BlockersPopover itemRef={itemRef} className={BADGE} title={title}>
+            {face}
+        </BlockersPopover>
     );
 }

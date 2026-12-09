@@ -22,6 +22,7 @@ import {
     triageCounts,
     triageSections,
 } from "./overview-model";
+import { moveProject, orderProjects, projectCounts, titleCount } from "./sidebar-projects";
 
 function triageRow(ref: string, group: TriageRow["group"], extra: Partial<TriageRow> = {}): TriageRow {
     return {
@@ -255,6 +256,23 @@ describe("attention and project numbers", () => {
         expect(sortProjectStats(stats, "open").map((row) => row.project)).toEqual(["api", "web", "quiet"]);
     });
 
+    test("the closed share comes from the project node, which counts the closed items too", () => {
+        const top = node("project:api", null, {
+            type: "project",
+            project: "api",
+            rollup: { total: 8, open: 6, states: {} },
+        });
+        const stats = projectStats([top, ...nodes], ["api", "quiet"], today);
+        expect(stats.find((row) => row.project === "api")).toMatchObject({ closedShare: 25, total: 8, open: 3 });
+        expect(stats.find((row) => row.project === "quiet")).toMatchObject({ closedShare: 0, total: 0 });
+        // The web fixture has its own project node: 6 of 10 closed.
+        expect(sortProjectStats(stats, "closedShare").map((row) => [row.project, row.closedShare])).toEqual([
+            ["web", 60],
+            ["api", 25],
+            ["quiet", 0],
+        ]);
+    });
+
     test("worker cards hold the active items per worker, the gone ones first", () => {
         const active = [
             node("a1", null, {
@@ -344,5 +362,42 @@ describe("activity", () => {
         expect(parseSeen("{nope")).toBeUndefined();
         expect(parseSeen('{"seq":-1,"ts":"x"}')).toBeUndefined();
         expect(parseSeen(null)).toBeUndefined();
+    });
+});
+
+describe("the sidebar's projects", () => {
+    test("the order named first, then the rest; a hidden one stays out unless it is open", () => {
+        const all = ["api", "web", "infra", "mobile"];
+        expect(orderProjects(all, { order: ["infra", "gone", "api"], hidden: ["web"] })).toEqual([
+            "infra",
+            "api",
+            "mobile",
+        ]);
+        expect(orderProjects(all, { order: [], hidden: ["web"] }, "web")).toEqual(all);
+        expect(moveProject(all, [], "infra", -1)).toEqual(["api", "infra", "web", "mobile"]);
+        expect(moveProject(all, ["mobile"], "mobile", -1)).toEqual(["mobile", "api", "web", "infra"]);
+    });
+
+    test("counts come from the project nodes; the tab counts what waits or what is open", () => {
+        const counts = projectCounts({
+            nodes: [
+                node("project:api", null, {
+                    type: "project",
+                    project: "api",
+                    rollup: { total: 9, open: 5, states: { fixed: 2 } },
+                }),
+                node("project:web", null, {
+                    type: "project",
+                    project: "web",
+                    rollup: { total: 3, open: 1, states: {} },
+                }),
+                node("a", "project:api", { type: "task", project: "api" }),
+            ],
+            truncated: false,
+        });
+        expect(counts.get("api")).toEqual({ open: 5, waits: 2 });
+        expect(titleCount(counts, "waits")).toBe(2);
+        expect(titleCount(counts, "open")).toBe(6);
+        expect(titleCount(counts, "none")).toBe(0);
     });
 });

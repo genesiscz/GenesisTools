@@ -8,6 +8,7 @@ import { TagChip } from "@app/work/ui/components/pickers";
 import { useProjectNames } from "@app/work/ui/features/grid/data";
 import { callWork, unwrapWork, type WorkCallOptions } from "@app/work/ui/lib/api";
 import { workQuery, writeWork, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
@@ -78,6 +79,14 @@ export function TagsPage() {
     const tags = useQuery(
         workQuery("tags", project === EVERY ? { all: true } : { all: true, project }, callOf(project))
     );
+    // A project may hide a tag of every project from its pickers (M3-20); the list lives in its own settings.
+    const [projectSettings, writeProjectSettings] = useWorkSettings(project === EVERY ? undefined : project);
+    const hiddenHere = (name: string): boolean =>
+        projectSettings.hiddenTags.some((hidden) => hidden.toLowerCase() === name.toLowerCase());
+    const toggleHidden = (name: string): void => {
+        const rest = projectSettings.hiddenTags.filter((hidden) => hidden.toLowerCase() !== name.toLowerCase());
+        writeProjectSettings({ hiddenTags: hiddenHere(name) ? rest : [...rest, name] }, "project");
+    };
     const rows = useMemo(() => visibleTags(tags.data?.tags ?? [], show, query), [tags.data, show, query]);
 
     /** One registry fact of a row, with an undo that writes the old facts back. */
@@ -214,6 +223,24 @@ export function TagsPage() {
                                             </Link>
                                             {row.scope !== EVERY && (
                                                 <span className="text-xs text-muted-foreground">only {row.scope}</span>
+                                            )}
+                                            {project !== EVERY && row.scope === EVERY && (
+                                                <button
+                                                    type="button"
+                                                    className="work-link py-0 text-xs"
+                                                    aria-pressed={hiddenHere(row.name)}
+                                                    title={
+                                                        hiddenHere(row.name)
+                                                            ? `The tag pickers of ${project} do not offer ${row.name}. Click to offer it again.`
+                                                            : `Keep ${row.name} out of the tag pickers of ${project}; other projects still offer it.`
+                                                    }
+                                                    data-hide-tag={row.name}
+                                                    onClick={() => toggleHidden(row.name)}
+                                                >
+                                                    {hiddenHere(row.name)
+                                                        ? `Hidden in ${project}`
+                                                        : `Hide in ${project}`}
+                                                </button>
                                             )}
                                         </div>
                                         {row.variants.length > 0 && (

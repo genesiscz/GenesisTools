@@ -27,9 +27,11 @@
 .grid :global(.kit-cell[data-cell="field:parent"]) { width: var(--grid-col-parent); }
 .grid :global(.kit-cell[data-cell="field:project"]) { width: var(--grid-col-project); }
 
-/* Only the title holds while the cells pass under it; the glyph and the ref scroll with the cells. */
+/* Only the title holds while the cells pass under it; the glyph and the ref scroll with the cells. They stay
+   relative, not static: the row's pick box is absolute inside the glyph cell, and with a static cell it covered the
+   whole row and took every click on a chip or a cell (W1-18). */
 .grid :global(.kit-tasks[data-pin] .kit-task > :is(.kit-task-type, .kit-task-key)) {
-    position: static;
+    position: relative;
     box-shadow: none;
 }
 .grid :global(.kit-tasks[data-pin] .kit-task > .kit-task-title) {

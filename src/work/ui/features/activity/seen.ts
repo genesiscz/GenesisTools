@@ -1,9 +1,20 @@
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { useCallback, useEffect, useState } from "react";
 import { FIRST_LOOK_MS, parseSeen, SEEN_KEY, type SeenCursor } from "./activity-model";
 
+/** The cursor this browser kept before the server did (M2-10): read once, as the source of the shared one. */
+function localSeen(): SeenCursor | undefined {
+    try {
+        return parseSeen(localStorage.getItem(SEEN_KEY));
+    } catch (error) {
+        console.debug("[work] the last look is not readable", error);
+        return undefined;
+    }
+}
+
 /**
- * The last look of this browser (M2-10, M3-8): kept in localStorage, so a second browser has its own. A server cursor
- * per owner needs a saved key beyond the interface freeze, which is the owner's decision.
+ * The last look (M2-10, M3-8), kept in "web.settings" (`changes.seen`) on the server, so every browser shares it. A
+ * cursor that only this browser kept is written there once.
  */
 export function useSeenCursor(): {
     cursor: SeenCursor | undefined;
@@ -11,30 +22,25 @@ export function useSeenCursor(): {
     since: number | string | undefined;
     markSeen: (head: number) => void;
 } {
-    const [cursor, setCursor] = useState<SeenCursor | undefined>(undefined);
-    const [loaded, setLoaded] = useState(false);
+    const handle = useWorkSettings();
+    const [, write] = handle;
+    const changes = handle.settings.changes;
+    const [local] = useState(localSeen);
     const [firstLook] = useState(() => new Date(Date.now() - FIRST_LOOK_MS).toISOString());
+    const cursor = changes.seen ?? local;
 
     useEffect(() => {
-        try {
-            setCursor(parseSeen(localStorage.getItem(SEEN_KEY)));
-        } catch (error) {
-            console.debug("[work] the last look is not readable", error);
+        if (handle.source === "server" && changes.seen === null && local !== undefined) {
+            write({ changes: { ...changes, seen: local } }, "global");
         }
+    }, [handle.source, changes, local, write]);
 
-        setLoaded(true);
-    }, []);
+    const markSeen = useCallback(
+        (head: number) => {
+            write({ changes: { ...changes, seen: { seq: head, ts: new Date().toISOString() } } }, "global");
+        },
+        [changes, write]
+    );
 
-    const markSeen = useCallback((head: number) => {
-        const next: SeenCursor = { seq: head, ts: new Date().toISOString() };
-        setCursor(next);
-
-        try {
-            localStorage.setItem(SEEN_KEY, `{"seq":${next.seq},"ts":"${next.ts}"}`);
-        } catch (error) {
-            console.debug("[work] the last look was not kept", error);
-        }
-    }, []);
-
-    return { cursor, since: !loaded ? undefined : (cursor?.seq ?? firstLook), markSeen };
+    return { cursor, since: cursor?.seq ?? firstLook, markSeen };
 }

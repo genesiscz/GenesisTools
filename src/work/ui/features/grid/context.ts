@@ -12,6 +12,12 @@ export interface GridContextValue {
     staleDays: Partial<Record<string, number>>;
     /** A write the store or the door refused: the grid shows its diagnostics above the rows. */
     reportError: (error: unknown) => void;
+    /** The words of the search, marked in the titles (M2-20); empty when there is no search. */
+    words: readonly string[];
+    /** The time of your last look; a row changed after it carries a dot (M2-10). Absent: no dots. */
+    seenTs?: string;
+    /** A click on a tag chip: filter by it, or with exclude hide it; absent when a click edits the tags. */
+    onTagFilter?: (tag: string, exclude: boolean) => void;
 }
 
 export const GridContext = createContext<GridContextValue | null>(null);
