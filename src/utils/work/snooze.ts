@@ -9,19 +9,33 @@ import { formatLocalDate } from "@genesiscz/utils/date";
 export const SNOOZE_WHO = "me";
 
 /** `--until`: a local day, or a local day and time. */
-const UNTIL_SHAPE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?$/;
+const UNTIL_SHAPE = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2}))?$/;
+
+/** A real calendar day YYYY-MM-DD (2027-02-30 is none). Plan days and sprint days use it too. */
+export function isCalendarDay(value: string): boolean {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+
+    if (match === null) {
+        return false;
+    }
+
+    const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
 
 export function isSnoozeUntil(value: string): boolean {
-    return UNTIL_SHAPE.test(value);
+    const match = UNTIL_SHAPE.exec(value);
+
+    if (match === null || !isCalendarDay(match[1])) {
+        return false;
+    }
+
+    return match[2] === undefined || (Number(match[2]) < 24 && Number(match[3]) < 60);
 }
 
 /** The local minute "YYYY-MM-DDTHH:mm" of a moment: the form an `until` compares with as text. */
 export function localMinute(at: Date): string {
     const pad = (n: number) => String(n).padStart(2, "0");
     return `${formatLocalDate(at)}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
-}
-
-/** True while `until` is ahead of the local minute `now`; "2026-12-15" ends at local midnight of that day. */
-export function snoozedAt(until: string | undefined, now: string): boolean {
-    return until !== undefined && until > now;
 }

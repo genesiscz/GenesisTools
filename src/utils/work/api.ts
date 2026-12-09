@@ -16,6 +16,9 @@ import {
     facetsSchema,
     listRowSchema,
     outlineResultSchema,
+    sprintDeleteResultSchema,
+    sprintSetResultSchema,
+    sprintsResultSchema,
     tagDeleteResultSchema,
     tagRenameResultSchema,
     tagSetResultSchema,
@@ -952,6 +955,56 @@ export const workMethods = {
         effect: "reversible",
         doc: "Remove an outside blocker now, with the triggers it armed.",
     }),
+    // Sprints (w_jdvvcrif): a named span of local days per project; the current one is the band the UI draws.
+    sprints: defineMethod({
+        name: "sprints",
+        params: z.object({
+            project: z.string().min(1).optional().describe("only this project's sprints; default every project"),
+            projects: oneOrMany.optional().describe("any of these projects"),
+            current: z.boolean().optional().describe("only the sprint that holds today: at most one per project"),
+        }),
+        result: sprintsResultSchema,
+        resultName: `${reply}, data: { today, sprints: { id, project, name, start, end, current, createdTs, updatedTs }[] }`,
+        effect: "read",
+        doc: "The sprints by project and first day; current marks the one that holds today (local). Within a project no two sprints share a day, so --current gives one per project or none.",
+    }),
+    sprintSet: defineMethod({
+        name: "sprintSet",
+        params: z.object({
+            name: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the sprint's name; a sprint of the project with this name (without case) is changed"),
+            id: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the sprint to change (s_…): rename it, move its days or its project"),
+            project: z.string().min(1).optional().describe("its project; default the project of this folder"),
+            start: z.string().optional().describe("the first day, YYYY-MM-DD"),
+            end: z.string().optional().describe("the last day, YYYY-MM-DD; the sprint holds it"),
+        }),
+        result: sprintSetResultSchema,
+        resultName: `${reply}, data: { sprint: { id, project, name, start, end, current, createdTs, updatedTs } }`,
+        effect: "reversible",
+        doc: "Create a sprint (a name, --start and --end), or change one by its name or --id. A sprint that shares a day with another sprint of the project is refused (SPRINT_OVERLAP). Items are not changed.",
+    }),
+    sprintDelete: defineMethod({
+        name: "sprintDelete",
+        params: z.object({
+            sprint: z.string().min(1).describe("the sprint: its id (s_…), or its name in the project"),
+            project: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the project of a sprint named by name; default this folder's"),
+        }),
+        result: sprintDeleteResultSchema,
+        resultName: `${reply}, data: { sprint: { id, project, name, start, end, current, createdTs, updatedTs } }`,
+        effect: "reversible",
+        doc: "Delete a sprint; sprintSet makes it again. Items are not changed.",
+    }),
     batch: defineMethod({
         name: "batch",
         params: z.object({
@@ -1028,4 +1081,7 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     // Outside blockers (w_v164gb6b).
     block: ["ref", "target"],
     unblock: ["ref", "blocker"],
+    // Sprints (w_jdvvcrif).
+    sprintSet: ["name"],
+    sprintDelete: ["sprint"],
 };

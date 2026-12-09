@@ -21,6 +21,7 @@ import type { RowPairings } from "./pairing-rows";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
 import type { WriteData } from "./service";
+import type { SprintRow } from "./sprints";
 import type { Facets, OutlineResult } from "./tree";
 import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
 
@@ -199,6 +200,12 @@ function overrideNote(change: ShowResult["log"][number]): string {
     const reason = singleLine(why.value);
     const rules = facts.filter((fact) => fact.path === "role-override.rule").map((fact) => singleLine(fact.value));
     return `  [override: ${reason}${rules.length > 0 ? `; ${rules.join("; ")}` : ""}]`;
+}
+
+// Sprints (w_jdvvcrif).
+/** "s_ab12cd34  Proj  Sprint 12  2026-12-01 → 2026-12-14  current". */
+function sprintLine(sprint: SprintRow): string {
+    return `${sprint.id}  ${sprint.project}  ${sprint.name}  ${sprint.start} → ${sprint.end}${sprint.current ? "  current" : ""}`;
 }
 
 // Outside blockers (w_v164gb6b).
@@ -657,6 +664,14 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         // Outside blockers (w_v164gb6b).
         block: writeFormatter,
         unblock: writeFormatter,
+        // Sprints (w_jdvvcrif).
+        sprints: defineFormatter<WorkResults["sprints"]>({
+            text: (d) => (d.sprints.length === 0 ? ["(no sprints)"] : d.sprints.map(sprintLine)),
+        }),
+        sprintSet: defineFormatter<WorkResults["sprintSet"]>({ text: (d) => [sprintLine(d.sprint)] }),
+        sprintDelete: defineFormatter<WorkResults["sprintDelete"]>({
+            text: (d) => [`deleted ${d.sprint.name} (${d.sprint.id}) of ${d.sprint.project}`],
+        }),
         triggers: defineFormatter<TriggersResult>({
             text: triggersText,
             table: (d) => ({
