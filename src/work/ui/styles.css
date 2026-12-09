@@ -352,6 +352,11 @@ li[data-anchored] {
         flex: none;
     }
 
+    /* With a filter set, the chips take the second row (M2-28). */
+    .work-bar:has([data-chip-remove]) {
+        flex-wrap: wrap;
+    }
+
     .work-body {
         position: relative;
     }
