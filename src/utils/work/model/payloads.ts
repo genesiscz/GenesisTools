@@ -1,5 +1,6 @@
 import type { Pairing } from "../connectors/types";
 import type { DeliveryReceipt } from "../ports";
+import type { TriggerDef } from "../triggers/types";
 import type { ItemFields, ItemFieldsPatch, Pointer } from "./item";
 import type { ItemState, ItemType, LogResult, RefKind, Severity } from "./vocab";
 
@@ -110,4 +111,13 @@ export interface PairedPayload {
 
 export interface UnpairedPayload {
     connector: string;
+}
+
+/** A trigger fired. `set` is the patch it applied, as an `edited` change carries it; it removes the trigger itself. */
+export interface TriggeredPayload {
+    trigger: TriggerDef;
+    event: string;
+    text: string;
+    url?: string;
+    set: ItemPatch;
 }

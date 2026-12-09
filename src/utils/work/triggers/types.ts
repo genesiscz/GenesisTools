@@ -1,0 +1,117 @@
+/**
+ * The shapes of a work item's triggers (spec 2026-12-09-WorkWaitsTriggers, interface freeze). A trigger is one-shot:
+ * it leaves the item in the change that fires it. The kinds live in the work tool (src/work/triggers/index.ts) and
+ * reach the library through `WorkPorts.triggers`; a new kind is one folder and one row there.
+ */
+
+export const TRIGGER_EFFECTS = ["ready", "note"] as const;
+export type TriggerEffect = (typeof TRIGGER_EFFECTS)[number];
+
+/** Saved in item.fields.triggers. One-shot: it leaves the item in the change that fires it. */
+export interface TriggerDef {
+    /** "r<n>": n is the item's rev when the trigger was added, so an id is never reused. */
+    id: string;
+    /** A key of TRIGGER_KINDS (src/work/triggers/index.ts). */
+    kind: string;
+    /** The kind's canonical form from normalize(): a web URL for a forge kind; "YYYY-MM-DD" or "YYYY-MM-DDTHH:mm" (local) for date. */
+    target: string;
+    /** One of the kind's event ids. */
+    on: string;
+    /** The event's argument when it takes one: the user of approved, the state of state-is. */
+    arg?: string;
+    effect: TriggerEffect;
+    /** Made by a review wait; it leaves the item when that wait is cleared or replaced. */
+    fromWait?: true;
+    addedTs: string;
+}
+
+export interface TriggerEventSpec {
+    id: string;
+    label: string;
+    arg?: "user" | "state";
+}
+
+export type TriggerObservation =
+    | { ok: true; snapshot: string; fired: { event: string; text: string; url?: string } | null }
+    | { ok: false; error: string; retryable: boolean };
+
+export interface TriggerKind {
+    readonly id: string;
+    readonly label: string;
+    /** The first is the default `on`. */
+    readonly events: readonly TriggerEventSpec[];
+    /** Polls the network: machine.triggers.onBattery slows or skips it. */
+    readonly network: boolean;
+    accepts(input: string): boolean;
+    normalize(input: string): Promise<{ ok: true; target: string; label: string } | { ok: false; error: string }>;
+    /** previous: the snapshot of the last good observation, null the first time. It never writes. */
+    observe(
+        def: TriggerDef,
+        previous: string | null,
+        ctx: { now: Date; signal: AbortSignal }
+    ): Promise<TriggerObservation>;
+}
+
+export type PowerSource = "ac" | "battery" | "unknown";
+
+export interface TriggerPort {
+    kinds(): readonly TriggerKind[];
+    power(): Promise<PowerSource>;
+    /** The daemon task "work-triggers" is registered; null when the daemon config cannot be read. */
+    scheduled(): Promise<boolean | null>;
+}
+
+export const TRIGGER_BATTERY_MODES = ["normal", "slow", "skip"] as const;
+export type TriggerBatteryMode = (typeof TRIGGER_BATTERY_MODES)[number];
+
+export interface TriggerSettings {
+    everyMinutes: number;
+    onBattery: TriggerBatteryMode;
+    batteryEveryMinutes: number;
+}
+
+export const DEFAULT_TRIGGER_SETTINGS: TriggerSettings = {
+    everyMinutes: 10,
+    onBattery: "slow",
+    batteryEveryMinutes: 30,
+};
+
+/** The bounds of everyMinutes and batteryEveryMinutes in the machine file. */
+export const TRIGGER_MINUTES = { min: 5, max: 1440 } as const;
+
+export interface TriggerCheckState {
+    lastCheckTs: string | null;
+    nextCheckTs: string | null;
+    failures: number;
+    lastError: string | null;
+}
+
+export interface TriggerRow {
+    item: string;
+    project: string;
+    title: string;
+    def: TriggerDef;
+    label: string;
+    url?: string;
+    state: TriggerCheckState;
+}
+
+export interface TriggersResult {
+    rows: TriggerRow[];
+    kinds: { id: string; label: string; events: TriggerEventSpec[] }[];
+    scheduled: boolean | null;
+    settings: TriggerSettings;
+}
+
+export const TRIGGER_SKIP_REASONS = ["battery", "not-due", "closed-item", "deadline"] as const;
+export type TriggerSkipReason = (typeof TRIGGER_SKIP_REASONS)[number];
+
+export interface TriggerRunReport {
+    at: string;
+    power: PowerSource;
+    dryRun: boolean;
+    checked: number;
+    fired: { item: string; trigger: string; text: string }[];
+    failed: { item: string; trigger: string; error: string }[];
+    skipped: { reason: TriggerSkipReason; count: number }[];
+}

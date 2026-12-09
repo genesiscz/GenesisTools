@@ -1,12 +1,16 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
 import { workFormatters } from "./formatters";
 import type { ChangeKind } from "./model/change";
-import type { Actor } from "./model/item";
-import { asItemId } from "./model/item";
+import type { Actor, ItemFields } from "./model/item";
+import { asItemId, mergeFields } from "./model/item";
 import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
+import { defaultNotify, notifyActionOf } from "./notify";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
 import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
@@ -643,5 +647,91 @@ describe("fixed, waits for the owner (P18)", () => {
 
         await write(owner(), { verb: "confirm", refs: [waiting] });
         expect(projectCounts(db)).toEqual([{ project: "Proj", spotted: 1, reopened: 0, fixed: 0, held: 0 }]);
+    });
+});
+
+describe("waits, close checks and triggers (P1)", () => {
+    const def = {
+        id: "r1",
+        kind: "date",
+        target: "2026-12-15",
+        on: "reached",
+        effect: "ready" as const,
+        addedTs: "2026-12-09T20:00:00.000Z",
+    };
+
+    test("mergeFields keeps and clears the wait, the close check and the triggers", () => {
+        const fields: ItemFields = {
+            where: "src/x.ts",
+            waitingFor: { who: "UX", what: "answer", since: "2026-12-09T20:00:00.000Z" },
+            closeCheck: { text: "the icon matches the design", command: "bun run test" },
+            triggers: [def],
+        };
+        expect(mergeFields(fields, { where: "src/y.ts" })).toEqual({ ...fields, where: "src/y.ts" });
+        expect(mergeFields(fields, { waitingFor: null, closeCheck: null, triggers: null })).toEqual({
+            where: "src/x.ts",
+        });
+    });
+
+    test("a store opened twice applies the trigger-state migration once", () => {
+        const folder = mkdtempSync(join(tmpdir(), "work-trigger-state-"));
+
+        try {
+            const path = join(folder, "work.db");
+            openWorkDb(path).close();
+            const again = openWorkDb(path);
+
+            try {
+                const applied = again
+                    .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM _migrations WHERE id = ?")
+                    .get("work:2026-12-work-trigger-state");
+                expect(applied?.n).toBe(1);
+                expect(again.query("SELECT * FROM trigger_state").all()).toEqual([]);
+            } finally {
+                again.close();
+            }
+        } finally {
+            rmSync(folder, { recursive: true, force: true });
+        }
+    });
+
+    test("a triggered change applies its patch and bumps rev; notify tells it at the inbox level", () => {
+        const base = {
+            v: 1 as const,
+            item: asItemId("w_wait"),
+            actor: actor("s-a"),
+            ts: "2026-12-09T20:00:00.000Z",
+            origin: { via: "local" as const },
+        };
+        applyChange(db, {
+            ...base,
+            kind: "created",
+            payload: {
+                type: "task",
+                state: "open",
+                project: "Proj",
+                title: "Card icon",
+                tags: [],
+                fields: { waitingFor: { who: "UX", what: "answer", since: base.ts }, triggers: [def] },
+            },
+        });
+        const before = selectItem(db, "w_wait");
+        const fired = applyChange(db, {
+            ...base,
+            ts: "2026-12-15T00:05:00.000Z",
+            kind: "triggered",
+            payload: {
+                trigger: def,
+                event: "reached",
+                text: "2026-12-15 was reached",
+                set: { fields: { waitingFor: null, triggers: null } },
+            },
+        });
+        const after = selectItem(db, "w_wait");
+        expect(after?.rev).toBe((before?.rev ?? 0) + 1);
+        expect(after?.fields).toEqual({});
+        expect(after?.updatedTs).toBe("2026-12-15T00:05:00.000Z");
+        expect(notifyActionOf(fired)).toBe("triggered");
+        expect(defaultNotify({ type: "task", action: "triggered" })).toBe("inbox");
     });
 });

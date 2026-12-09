@@ -1,11 +1,32 @@
 import type { CallerHost } from "@genesiscz/utils/agent/identity/types";
-import type { ItemState, ItemType, RefKind, Severity } from "./vocab";
+import type { TriggerDef } from "../triggers/types";
+import type { ItemState, ItemType, RefKind, Severity, WaitKind } from "./vocab";
 
 /** "h_fd9bxv3z" (a handoff), "h_fd9bxv3z:t5" (born in a handoff, kept for good), "w_k3m9x2qa" (new). */
 export type ItemId = string & { readonly __brand: "ItemId" };
 
 export function asItemId(value: string): ItemId {
     return value as ItemId;
+}
+
+/** Whom an item waits for, and for what. One wait per item: two parties are two items or a blocks link. */
+export interface WaitingFor {
+    /** A person, a role or a team as typed ("UX", "alice", "backend team"); matched without case. */
+    who: string;
+    what: WaitKind;
+    note?: string;
+    /** What it waits on, as a URL: the MR or PR of a review, the pipeline of a deploy. */
+    link?: string;
+    /** Set by the store when the wait starts or its who or what changes; a caller never sends it. */
+    since: string;
+}
+
+/** How to verify that an item can be closed. */
+export interface CloseCheck {
+    /** How to verify the item can be closed, markdown. */
+    text: string;
+    /** Shell text that verifies it. Only the CLI runs it, on a TTY. */
+    command?: string;
 }
 
 export interface ItemFields {
@@ -22,6 +43,10 @@ export interface ItemFields {
     due?: string;
     /** Hours. */
     estimate?: number;
+    waitingFor?: WaitingFor;
+    closeCheck?: CloseCheck;
+    /** One-shot triggers; each leaves the item in the change that fires it. */
+    triggers?: TriggerDef[];
 }
 
 /** A patch of the field bag; `null` clears a field. */
@@ -53,6 +78,8 @@ export const FIELD_NAMES = [
     "start",
     "due",
     "estimate",
+    "waitingFor",
+    "closeCheck",
 ] as const satisfies readonly (keyof ItemFields)[];
 
 /** A snapshot of `whoIsCalling` with the facets cwd, git, title, model, host. */
