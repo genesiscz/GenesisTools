@@ -425,6 +425,7 @@ export function sortWords(column: GridColumn, desc: boolean): string {
         column === "ref" ||
         column === "worker" ||
         column === "for" ||
+        column === "assignee" ||
         column === "tags" ||
         column === "project" ||
         column === "parent"

@@ -14,6 +14,7 @@
     --grid-col-parent: 11.25rem;
     --grid-col-project: 6.5rem;
     --grid-col-waiting: 10.5rem;
+    --grid-col-assignee: 9.25rem;
 }
 
 .grid :global(.kit-task) {
@@ -28,6 +29,7 @@
 .grid :global(.kit-cell[data-cell="field:parent"]) { width: var(--grid-col-parent); }
 .grid :global(.kit-cell[data-cell="field:project"]) { width: var(--grid-col-project); }
 .grid :global(.kit-cell[data-cell="field:waiting"]) { width: var(--grid-col-waiting); }
+.grid :global(.kit-cell[data-cell="field:assignee"]) { width: var(--grid-col-assignee); }
 
 /* Only the title holds while the cells pass under it; the glyph and the ref scroll with the cells. They stay
    relative, not static: the row's pick box is absolute inside the glyph cell, and with a static cell it covered the

@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/com
 import { type ItemState, isOpenState } from "@genesiscz/utils/work/model/vocab";
 import { Link } from "@tanstack/react-router";
 import { cn } from "@ui/vitrinka/core/cn";
+import { Ban } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 export interface BlockersPopoverProps {
@@ -56,6 +57,35 @@ export function BlockersPopover({ itemRef, children, className, title }: Blocker
     );
 }
 
+/** An MR, a PR or an ADO work item that blocks the item from outside (w_v164gb6b); an address opens in a new tab. */
+function OutsideLine({ label, target }: { label: string; target: string }) {
+    const face = (
+        <>
+            <Ban className="work-tone-danger size-3 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">{label}</span>
+            <span className="ms-auto shrink-0 text-xs text-muted-foreground">outside</span>
+        </>
+    );
+    const line = "flex min-w-0 items-center gap-1.5 rounded-sm px-1 py-0.5 text-[0.8125rem]";
+
+    return /^https?:\/\//.test(target) ? (
+        <a
+            className={cn(line, "hover:bg-[var(--work-wash)]")}
+            href={target}
+            target="_blank"
+            rel="noreferrer"
+            title={`${target} (opens in a new tab)`}
+            data-outside-blocker=""
+        >
+            {face}
+        </a>
+    ) : (
+        <span className={line} title={target} data-outside-blocker="">
+            {face}
+        </span>
+    );
+}
+
 function BlockerList({ itemRef }: { itemRef: string }) {
     const shown = useItem(itemRef);
 
@@ -68,11 +98,15 @@ function BlockerList({ itemRef }: { itemRef: string }) {
     }
 
     const blockers = shown.data.refs.in.filter((ref) => ref.kind === "blocks").map((ref) => ref.from);
+    const outside = shown.data.item.fields.blockers ?? [];
     return (
         <div className="flex flex-col gap-0.5" data-blockers={itemRef}>
             <p className="px-1 pb-1 text-xs text-muted-foreground">Blocked by</p>
             {blockers.map((ref) => (
                 <BlockerLine key={ref} blocker={ref} />
+            ))}
+            {outside.map((blocker) => (
+                <OutsideLine key={blocker.id} label={blocker.label} target={blocker.target} />
             ))}
         </div>
     );

@@ -97,6 +97,26 @@ export function triggerCheckWords(state: TriggerCheckState | undefined): { text:
     return { text: `Checked ${formatDate(state.lastCheckTs ?? "", "dayTime")}${next}`, failing: false };
 }
 
+/** The day a snooze ends, in the dashboard's date words; a snooze to a time keeps its time. */
+export function snoozeDay(until: string): string {
+    return formatDate(until, until.includes("T") ? "dayTime" : "day");
+}
+
+/** The kinds an address names by its shape; the store still decides, and refuses a kind that cannot read it. */
+const KIND_SHAPES: readonly { kind: string; shape: RegExp }[] = [
+    { kind: "gitlab-mr", shape: /\/-\/merge_requests\/\d+|^[\w.-]+(?:\/[\w.-]+)+!\d+$/ },
+    { kind: "github-pr", shape: /github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+|^[\w.-]+\/[\w.-]+#\d+$/ },
+    { kind: "ado-item", shape: /_workitems\/edit\/\d+|^\d+$/ },
+    { kind: "date", shape: /^\d{4}-\d{2}-\d{2}/ },
+];
+
+/** The kind an address most likely belongs to, so the add form offers its events before the store reads it. */
+export function kindOfTarget(target: string, kinds: readonly TriggerKindView[]): TriggerKindView | undefined {
+    const text = target.trim();
+    const found = KIND_SHAPES.find((entry) => entry.shape.test(text));
+    return found === undefined ? undefined : kinds.find((kind) => kind.id === found.kind);
+}
+
 /** The add form of a trigger. An empty kind leaves it to the store: the kind that reads the target, its first event. */
 export interface TriggerForm {
     kind: string;

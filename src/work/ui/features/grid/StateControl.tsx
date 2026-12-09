@@ -7,6 +7,7 @@ import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { type StateVerb, useStateVerb } from "@app/work/ui/lib/hooks";
+import { blockedSentence, blockersOf } from "@app/work/ui/lib/outline";
 import { allowedVerbs, verbLabel } from "@app/work/ui/lib/verbs";
 import { stateFace } from "@app/work/ui/lib/vocab";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
@@ -61,7 +62,7 @@ function VerbRun<V extends StateVerb>({
                 onDone();
             }}
         >
-            {verb === "claim" && node.blockedBy > 0 ? "Claim anyway" : verbLabel(verb, node.state)}
+            {verb === "claim" && blockersOf(node) > 0 ? "Claim anyway" : verbLabel(verb, node.state)}
         </button>
     );
 }
@@ -128,11 +129,9 @@ export function StateControl({ node }: { node: OutlineNode }) {
                     </span>
                 </p>
                 {/* A blocked item says so before Claim, so nobody takes work that waits for another (W2-4). */}
-                {asking === undefined && node.blockedBy > 0 && verbs.includes("claim") && (
+                {asking === undefined && blockersOf(node) > 0 && verbs.includes("claim") && (
                     <p className="work-tone-danger px-2 pb-1.5 text-xs" data-e2e="work-claim-blocked">
-                        {node.blockedBy === 1
-                            ? "One open item blocks this one."
-                            : `${node.blockedBy} open items block this one.`}
+                        {`${blockedSentence(node.blockedBy, node.outsideBlockers ?? 0)}.`}
                     </p>
                 )}
                 {asking !== undefined && <VerbWords verb={asking} node={node} onDone={close} />}

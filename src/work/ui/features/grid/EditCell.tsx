@@ -4,25 +4,26 @@
  * The face of the value is the same as the read-only cell; an empty cell still takes a press.
  */
 import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
-import { waitAge, waitSaid, waitShort } from "@app/work/ui/features/detail/waits-model";
+import { snoozeDay, waitAge, waitSaid, waitShort } from "@app/work/ui/features/detail/waits-model";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
-import { type OutlinePatch, patchOutline } from "@app/work/ui/lib/outline";
+import { assigneeText, type OutlinePatch, patchOutline } from "@app/work/ui/lib/outline";
 import { severityFace, toneClass } from "@app/work/ui/lib/vocab";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { isOpenState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
-import { Check, Pencil } from "lucide-react";
+import { Check, Moon, Pencil } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-export type EditField = "severity" | "for" | "waiting" | "tags" | "due" | "estimate";
+export type EditField = "severity" | "for" | "assignee" | "waiting" | "tags" | "due" | "estimate";
 
 const FIELD_NAME: Record<EditField, string> = {
     severity: "severity",
     for: "who it is for",
+    assignee: "assignee",
     waiting: "wait",
     tags: "tags",
     due: "due day",
@@ -59,7 +60,25 @@ function Face({ field, node }: { field: EditField; node: OutlineNode }): ReactNo
         return node.for === undefined ? null : <span className="min-w-0 truncate">{node.for}</span>;
     }
 
+    if (field === "assignee") {
+        return node.assignee === undefined ? null : (
+            <span className="min-w-0 truncate" title={node.assignee}>
+                {assigneeText(node.assignee)}
+            </span>
+        );
+    }
+
     if (field === "waiting") {
+        // A snooze is a wait on the owner until a day: it reads as the day the item comes back (w_5ijkz4x5).
+        if (node.waiting?.until !== undefined) {
+            return (
+                <span className="flex min-w-0 items-center gap-1.5">
+                    <Moon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="min-w-0 truncate">Snoozed until {snoozeDay(node.waiting.until)}</span>
+                </span>
+            );
+        }
+
         return node.waiting === undefined ? null : (
             <span className="flex min-w-0 items-center gap-1.5">
                 <span className="min-w-0 truncate">{waitShort(node.waiting)}</span>
@@ -101,8 +120,14 @@ function said(field: EditField, node: OutlineNode): string {
             return severityFace(node.severity)?.label ?? "No severity";
         case "for":
             return node.for ?? "Nobody";
+        case "assignee":
+            return node.assignee ?? "Nobody assigned";
         case "waiting":
-            return node.waiting === undefined ? "Not waiting" : waitSaid(node.waiting);
+            return node.waiting === undefined
+                ? "Not waiting"
+                : node.waiting.until !== undefined
+                  ? `Snoozed until ${snoozeDay(node.waiting.until)}`
+                  : waitSaid(node.waiting);
         case "tags":
             return node.tags.length === 0 ? "No tags" : node.tags.join(", ");
         case "due":
@@ -268,6 +293,17 @@ function Editor({ field, node, onDone }: { field: EditField; node: OutlineNode; 
     if (field === "for") {
         return (
             <PersonPicker project={node.project} value={node.for} onChange={(person) => save({ for: person ?? "" })} />
+        );
+    }
+
+    if (field === "assignee") {
+        // Nobody clears it: an assignee, unlike "for", can be taken away.
+        return (
+            <PersonPicker
+                project={node.project}
+                value={node.assignee}
+                onChange={(person) => save({ assignee: person }, { assignee: person ?? undefined })}
+            />
         );
     }
 

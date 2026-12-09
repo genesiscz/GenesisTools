@@ -4,6 +4,7 @@
  * trigger or an untrigger. The close-check command is shown and copied, never run here.
  */
 import { PersonPicker } from "@app/work/ui/components/pickers";
+import { openPower } from "@app/work/ui/features/power/open";
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -14,12 +15,15 @@ import { Markdown } from "@ui/components/markdown";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { Section } from "@ui/vitrinka/layout/section";
-import { SquareArrowOutUpRight, X } from "lucide-react";
+import { Moon, SquareArrowOutUpRight, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { CopyButton } from "./Outside";
+import { OutsideBlockers } from "./OutsideBlockers";
 import { Hint, InlineError, InlineText, MARKDOWN_CLASS, PickerField, PropRow, When } from "./parts";
 import {
     EFFECT_LABEL,
+    kindOfTarget,
+    snoozeDay,
     type TriggerForm,
     type TriggerKindView,
     triggerCall,
@@ -56,11 +60,15 @@ function useItemEdit(data: ShowResult) {
 
 export function Waits({ data }: { data: ShowResult }) {
     const triggers = data.item.fields.triggers ?? [];
+    const blockers = data.item.fields.blockers ?? [];
 
     return (
         <>
             <Section title="Waiting for">
                 <WaitBlock data={data} />
+            </Section>
+            <Section title="Outside blockers" count={blockers.length > 0 ? blockers.length : undefined}>
+                <OutsideBlockers data={data} />
             </Section>
             <Section title="Triggers" count={triggers.length > 0 ? triggers.length : undefined}>
                 <TriggersBlock data={data} />
@@ -81,9 +89,10 @@ function WaitBlock({ data }: { data: ShowResult }) {
         return (
             <div className="flex flex-col gap-1" data-section="wait">
                 <Hint>
-                    Not waiting for anyone. Name a person, a role or a team; a trigger can clear the wait later.
+                    Not waiting for anyone. Name a person, a role or a team; a trigger can clear the wait later. Or
+                    snooze it until a day.
                 </Hint>
-                <div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <PickerField
                         label="Who it waits for"
                         shown={<span className="work-link">Set who it waits for</span>}
@@ -101,10 +110,23 @@ function WaitBlock({ data }: { data: ShowResult }) {
                             />
                         )}
                     </PickerField>
+                    <button
+                        type="button"
+                        className="work-link inline-flex items-center gap-1"
+                        onClick={() => openPower({ kind: "snooze", ref: item.id })}
+                        data-e2e="work-snooze-open"
+                    >
+                        <Moon className="size-3.5" aria-hidden="true" />
+                        Snooze until a day
+                    </button>
                 </div>
                 <InlineError error={error} />
             </div>
         );
+    }
+
+    if (wait.until !== undefined) {
+        return <SnoozedBlock data={data} until={wait.until} note={wait.note} />;
     }
 
     const link = wait.link;
@@ -191,9 +213,46 @@ function WaitBlock({ data }: { data: ShowResult }) {
     );
 }
 
+/** A snooze is a wait on "me" until a day: it reads as when the item comes back, with the ways to move or end it. */
+function SnoozedBlock({ data, until, note }: { data: ShowResult; until: string; note?: string }) {
+    const item = data.item;
+    const unsnooze = useWorkWrite("unsnooze");
+
+    return (
+        <div className="flex flex-col gap-2" data-section="wait" data-snoozed={until}>
+            <p className="m-0 flex items-center gap-1.5 text-[0.8125rem]">
+                <Moon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span>
+                    Snoozed until <span className="font-medium">{snoozeDay(until)}</span>
+                </span>
+            </p>
+            {note !== undefined && note.length > 0 && <p className="m-0 text-[0.8125rem]">{note}</p>}
+            <Hint>
+                The list and the outline leave it out until that day; its date trigger brings it back by itself.
+            </Hint>
+            <div className="flex gap-2">
+                <Button size="sm" variant="secondary" onClick={() => openPower({ kind: "snooze", ref: item.id })}>
+                    Move the day
+                </Button>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={unsnooze.isPending}
+                    onClick={() => unsnooze.mutate({ params: { ref: item.id }, call: { project: item.project } })}
+                >
+                    Unsnooze now
+                </Button>
+            </div>
+            <InlineError error={unsnooze.error} />
+        </div>
+    );
+}
+
 function TriggersBlock({ data }: { data: ShowResult }) {
     const item = data.item;
     const defs = item.fields.triggers ?? [];
+    const blockers = item.fields.blockers ?? [];
+    const snoozed = item.fields.waitingFor?.until !== undefined;
     const read = useQuery(workQuery("triggers", { item: item.id }));
     const untrigger = useWorkWrite("untrigger");
     const [adding, setAdding] = useState(false);
@@ -211,6 +270,8 @@ function TriggersBlock({ data }: { data: ShowResult }) {
                         const check = triggerCheckWords(row?.state);
                         // The store's label names the kind, a target that is no address, and the event.
                         const label = row?.label ?? `${def.target} · ${triggerEventWords(def, kinds)}`;
+                        // A blocker's trigger clears that blocker, not a wait (w_v164gb6b).
+                        const blocker = blockers.find((one) => one.triggers.includes(def.id));
 
                         return (
                             <li
@@ -231,8 +292,14 @@ function TriggersBlock({ data }: { data: ShowResult }) {
                                         </a>
                                     )}
                                     <span className="text-muted-foreground">
-                                        {EFFECT_LABEL[def.effect]}
-                                        {def.fromWait === true ? "; armed by the review wait" : ""}
+                                        {blocker !== undefined
+                                            ? `Clears the outside blocker ${blocker.label}`
+                                            : EFFECT_LABEL[def.effect]}
+                                        {def.fromWait === true
+                                            ? snoozed && def.kind === "date"
+                                                ? "; it ends the snooze"
+                                                : "; armed by the review wait"
+                                            : ""}
                                     </span>
                                     <span
                                         className={cn(
@@ -296,8 +363,12 @@ function TriggerAdd({
         effect: "ready",
     });
     const [problem, setProblem] = useState<string>();
-    const kind = kinds.find((entry) => entry.id === form.kind);
+    const picked = kinds.find((entry) => entry.id === form.kind);
+    // With the kind left to the address, its shape names the likely kind, so its events show before the store reads it.
+    const detected = form.kind === DETECT ? kindOfTarget(form.target, kinds) : undefined;
+    const kind = picked ?? detected;
     const event = kind?.events.find((entry) => entry.id === form.on) ?? kind?.events[0];
+    const detectLabel = detected === undefined ? "Kind from the address" : `From the address: ${detected.label}`;
 
     const submit = (submitted: FormEvent<HTMLFormElement>): void => {
         submitted.preventDefault();
@@ -331,12 +402,12 @@ function TriggerAdd({
                 <Combobox
                     label="Kind of the trigger"
                     // The empty value is "from the address"; the picker shows its placeholder for an empty value.
-                    placeholder="Kind from the address"
+                    placeholder={detectLabel}
                     trigger="quiet"
                     className="w-auto flex-none"
                     value={form.kind}
                     options={[
-                        { value: DETECT, label: "Kind from the address" },
+                        { value: DETECT, label: detectLabel },
                         ...kinds.map((entry) => ({ value: entry.id, label: entry.label })),
                     ]}
                     onChange={(next) => setForm({ ...form, kind: next, on: "", arg: "" })}
@@ -348,7 +419,8 @@ function TriggerAdd({
                         className="w-auto flex-none"
                         value={event.id}
                         options={kind.events.map((entry) => ({ value: entry.id, label: entry.label }))}
-                        onChange={(next) => setForm({ ...form, on: next, arg: "" })}
+                        // An event picked for a detected kind names that kind, so the store reads the same one.
+                        onChange={(next) => setForm({ ...form, kind: kind.id, on: next, arg: "" })}
                     />
                 )}
                 <Combobox
