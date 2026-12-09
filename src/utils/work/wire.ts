@@ -208,6 +208,21 @@ export const tagSetResultSchema = z.object({ tag: tagRowSchema });
 export const tagRenameResultSchema = z.object({ items: z.number().int(), merged: z.boolean() });
 export const tagDeleteResultSchema = z.object({ items: z.number().int() });
 
+// Sprints (w_jdvvcrif): a named span of local days in one project; current holds today.
+export const sprintRowSchema = z.object({
+    id: z.string(),
+    project: z.string(),
+    name: z.string(),
+    start: z.string(),
+    end: z.string(),
+    current: z.boolean(),
+    createdTs: z.string(),
+    updatedTs: z.string(),
+});
+export const sprintsResultSchema = z.object({ today: z.string(), sprints: z.array(sprintRowSchema) });
+export const sprintSetResultSchema = z.object({ sprint: sprintRowSchema });
+export const sprintDeleteResultSchema = z.object({ sprint: sprintRowSchema });
+
 export const triggerDefSchema = z.object({
     id: z.string(),
     kind: z.string(),

@@ -1201,6 +1201,8 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
             expect(await codes({ ref, until: "2026-11-01" })).toEqual(["SNOOZE_PAST"]);
             expect(await codes({ ref, until: "tomorrow" })).toEqual(["INVALID_DATE"]);
             expect(await codes({ ref, until: "2026-13-01" })).toEqual(["INVALID_DATE"]);
+            expect(await codes({ ref, until: "2026-11-31" })).toEqual(["INVALID_DATE"]);
+            expect(await codes({ ref, until: "2026-11-30T24:00" })).toEqual(["INVALID_DATE"]);
 
             await call("snooze", { ref, until: "2026-11-20" }, s);
             const since = selectItem(db, ref)?.fields.waitingFor?.since;
@@ -1402,6 +1404,101 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
             expect(
                 (await callWork("block", { ref: plain, target: "#77", on: "state-changed" }, s)).diagnostics[0].code
             ).toBe("ITEM_CLOSED");
+        });
+    });
+
+    describe("sprints (w_jdvvcrif)", () => {
+        function at(now: string, project?: string): WorkSession {
+            const s = session(actor("s-a"));
+            return { ...s, ctx: { ...s.ctx, now: () => now, ...(project !== undefined ? { project } : {}) } };
+        }
+
+        type Sprint = { id: string; project: string; name: string; start: string; end: string; current: boolean };
+        const codes = async (method: string, params: Record<string, unknown>, s: WorkSession) =>
+            (await callWork(method, params, s)).diagnostics.map((d) => d.code);
+
+        test("a sprint per project and span: set by name or id, current by the local day, no two share a day", async () => {
+            const s = at("2026-12-03T10:00:00.000Z");
+            const first = (
+                await call<{ sprint: Sprint }>(
+                    "sprintSet",
+                    { name: "Sprint 1", start: "2026-12-01", end: "2026-12-14" },
+                    s
+                )
+            ).sprint;
+            expect(first).toMatchObject({
+                project: "Proj",
+                name: "Sprint 1",
+                start: "2026-12-01",
+                end: "2026-12-14",
+                current: true,
+            });
+            expect(first.id).toMatch(/^s_/);
+            const second = (
+                await call<{ sprint: Sprint }>(
+                    "sprintSet",
+                    { name: "Sprint 2", start: "2026-12-15", end: "2026-12-28" },
+                    s
+                )
+            ).sprint;
+            expect(second.current).toBe(false);
+            await call("sprintSet", { name: "Other 1", project: "Other", start: "2026-12-10", end: "2026-12-20" }, s);
+
+            const all = await call<{ today: string; sprints: Sprint[] }>("sprints", {}, s);
+            expect(all.today).toBe("2026-12-03");
+            expect(all.sprints.map((sprint) => [sprint.project, sprint.name, sprint.current])).toEqual([
+                ["Other", "Other 1", false],
+                ["Proj", "Sprint 1", true],
+                ["Proj", "Sprint 2", false],
+            ]);
+            expect(
+                (await call<{ sprints: Sprint[] }>("sprints", { project: "Proj", current: true }, s)).sprints.map(
+                    (sprint) => sprint.name
+                )
+            ).toEqual(["Sprint 1"]);
+            const later = at("2026-12-16T10:00:00.000Z");
+            expect(
+                (await call<{ sprints: Sprint[] }>("sprints", { current: true }, later)).sprints.map(
+                    (sprint) => sprint.name
+                )
+            ).toEqual(["Other 1", "Sprint 2"]);
+
+            expect(await codes("sprintSet", { name: "Sprint 3", start: "2026-12-28", end: "2027-01-10" }, s)).toEqual([
+                "SPRINT_OVERLAP",
+            ]);
+            expect(await codes("sprintSet", { name: "sprint 1", end: "2026-12-16" }, s)).toEqual(["SPRINT_OVERLAP"]);
+            const moved = (await call<{ sprint: Sprint }>("sprintSet", { name: "sprint 1", end: "2026-12-13" }, s))
+                .sprint;
+            expect(moved).toMatchObject({ id: first.id, name: "Sprint 1", start: "2026-12-01", end: "2026-12-13" });
+            const renamed = (await call<{ sprint: Sprint }>("sprintSet", { id: first.id, name: "Kickoff" }, s)).sprint;
+            expect(renamed).toMatchObject({ id: first.id, name: "Kickoff", end: "2026-12-13" });
+            expect(await codes("sprintSet", { id: first.id, name: "Sprint 2" }, s)).toEqual(["SPRINT_NAME_TAKEN"]);
+
+            expect(await codes("sprintSet", { start: "2026-12-01", end: "2026-12-02" }, s)).toEqual(["NAME_REQUIRED"]);
+            expect(await codes("sprintSet", { name: "Sprint 9", start: "2027-02-01" }, s)).toEqual(["DATES_REQUIRED"]);
+            expect(await codes("sprintSet", { name: "Sprint 9", start: "2027-02-01", end: "2027-02-30" }, s)).toEqual([
+                "INVALID_DATE",
+            ]);
+            expect(await codes("sprintSet", { name: "Sprint 9", start: "2027-02-10", end: "2027-02-01" }, s)).toEqual([
+                "SPRINT_DATES",
+            ]);
+            expect(await codes("sprintSet", { id: "s_nothere", name: "x" }, s)).toEqual(["NOT_FOUND"]);
+
+            const dry = { ...s, call: { ...s.call, dryRun: true } };
+            expect((await callWork("sprintDelete", { sprint: "Kickoff" }, dry)).ok).toBe(true);
+            expect((await call<{ sprints: Sprint[] }>("sprints", { project: "Proj" }, s)).sprints).toHaveLength(2);
+            await call("sprintDelete", { sprint: "Kickoff" }, s);
+            await call("sprintDelete", { sprint: second.id }, s);
+            expect(await codes("sprintDelete", { sprint: "Kickoff" }, s)).toEqual(["NOT_FOUND"]);
+            expect((await call<{ sprints: Sprint[] }>("sprints", {}, s)).sprints.map((sprint) => sprint.name)).toEqual([
+                "Other 1",
+            ]);
+            expect(
+                workFormatters().sprints.text(
+                    { today: "2026-12-12", sprints: [{ ...renamed, current: true }] as never },
+                    { tty: false, width: 120 }
+                )
+            ).toEqual([`${first.id}  Proj  Kickoff  2026-12-01 → 2026-12-13  current`]);
         });
     });
 });

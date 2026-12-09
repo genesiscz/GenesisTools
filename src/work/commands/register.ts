@@ -457,6 +457,9 @@ export function registerWorkCommands(program: Command): void {
     commands.get("commentEdit")?.alias("comment-edit");
     commands.get("commentDelete")?.alias("comment-delete");
     commands.get("triggersRun")?.alias("triggers-run");
+    // Sprints (w_jdvvcrif).
+    commands.get("sprintSet")?.alias("sprint-set");
+    commands.get("sprintDelete")?.alias("sprint-delete");
     registerTriggerTaskCommands(program);
     commands
         .get("configSet")

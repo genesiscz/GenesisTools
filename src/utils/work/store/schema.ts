@@ -268,4 +268,21 @@ export const WORK_MIGRATIONS: Migration[] = [
             )`);
         },
     },
+    // Sprints (w_jdvvcrif).
+    {
+        id: "2026-12-work-sprints",
+        description: "sprints: a named span of local days per project, no two sharing a day; not journaled",
+        apply(db) {
+            db.run(`CREATE TABLE sprints (
+                id TEXT PRIMARY KEY,
+                project TEXT NOT NULL,
+                name TEXT NOT NULL,
+                start_day TEXT NOT NULL,
+                end_day TEXT NOT NULL,
+                created_ts TEXT NOT NULL,
+                updated_ts TEXT NOT NULL
+            )`);
+            db.run("CREATE INDEX sprints_project ON sprints (project, start_day)");
+        },
+    },
 ];
