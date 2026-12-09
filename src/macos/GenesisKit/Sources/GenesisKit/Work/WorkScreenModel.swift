@@ -983,11 +983,14 @@ public final class WorkScreenModel: ObservableObject {
     private enum MoveHistory { case undo, redo }
 
     private func write(_ action: WorkScreenAction, history: MoveHistory?) async -> Bool {
-        let project = itemRef == action.ref ? (itemDetail?.item.project ?? self.project) : self.project
+        let project: String?
+        if case let .create(newItem) = action { project = newItem.project }
+        else { project = itemRef == action.ref ? (itemDetail?.item.project ?? self.project) : self.project }
         guard let project, !action.refs.contains(where: pending.contains) else { return false }
         let item = rowInfo(for: action.ref)
-        let itemTitle = action.refs.count > 1 ? Plural.count(action.refs.count, "item")
+        var itemTitle = action.refs.count > 1 ? Plural.count(action.refs.count, "item")
             : item?.title ?? (itemDetail?.item.id == action.ref ? itemDetail?.item.title : nil) ?? "Work item"
+        if case let .create(newItem) = action { itemTitle = newItem.title }
         let target: String
         if case let .addMember(_, handoff) = action { target = rowInfo(for: handoff)?.title ?? "handoff" }
         else { target = "" }
@@ -1012,6 +1015,7 @@ public final class WorkScreenModel: ObservableObject {
         } catch {
             result = WorkActionOutcome(ok: false, message: error.localizedDescription)
         }
+        lastOutcome = result
         var shown = result
         if result.ok {
             switch action {
@@ -1035,6 +1039,11 @@ public final class WorkScreenModel: ObservableObject {
                 shown.message = action.refs.count > 1 ? "Confirmed \(itemTitle)" : "Confirmed: \(itemTitle)"
             case let .addChild(_, childTitle, _):
                 shown.message = "Added “\(childTitle)” below “\(itemTitle)”"
+            case .setTags:
+                shown.message = "Tags saved: \(itemTitle)"
+            case let .create(newItem):
+                let below = newItem.parent.map { " below “\(title(for: $0) ?? $0)”" } ?? ""
+                shown.message = "Added “\(itemTitle)”\(below)"
             }
         } else if result.partial {
             shown.message = "“\(itemTitle)” · \(result.message)"
@@ -1077,10 +1086,38 @@ public final class WorkScreenModel: ObservableObject {
         }
         if !result.ok { showPendingItemStates() }
         invalidateFindReads()
+        // A new item opens: the select reads it and the project with it.
+        if result.ok, case let .create(newItem) = action, let created = result.created {
+            if self.project != newItem.project { self.project = newItem.project }
+            openItem(created)
+            return true
+        }
         // The live source bounds each RPC and CLI read. Navigation may replace this read without delaying the editor.
         // The same read refreshes the list beside an open item, so no separate list read is left to cancel.
         read()
         return result.ok
+    }
+
+    /// The newest write's outcome as the source gave it, so a sheet can say why the store refused it.
+    public private(set) var lastOutcome: WorkActionOutcome?
+
+    /// Adds a new item and opens it. Nil when the store took it, else the reason it gave.
+    public func create(_ item: WorkNewItem) async -> String? {
+        await write(.create(item)) ? nil : (lastOutcome?.message ?? "The work service could not add it")
+    }
+
+    /// The tag registry for a tag picker: `project`'s tags and counts, or the screen's project's.
+    public func tagOptions(_ query: String, project: String? = nil) async throws -> [WorkTagValue] {
+        try await source.tags(project: project ?? self.project, query: query)
+    }
+
+    /// The parents a new item can take: the open items read on screen.
+    public func parentTargets() -> [WorkMoveTarget] { moveTargets(for: "") }
+
+    /// The open items of every project whose words match `query`, as parents of a new item.
+    public func searchParents(_ query: String) async throws -> [WorkMoveTarget] {
+        let rows = try await source.findOpen(query: query, limit: Self.moveSearchLimit)
+        return WorkMoveTarget.candidates(for: "", outline: [], rows: rows)
     }
 
     // MARK: - Undo of a move

@@ -241,6 +241,66 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertNil(WorkTriageValue(ref: "w_x", group: "spotted", type: "bug", state: "spotted", title: "x").origin)
     }
 
+    /// The create sheet's fields become one `work.add`; the new item opens, and a refusal keeps the store's words.
+    func testACreateIsOneAddThatOpensTheNewItemAndKeepsARefusalsWords() async throws {
+        var item = WorkNewItem(type: "bug", title: "  Row jumps on a click  ", project: "App", parent: "w_feat0001",
+                               severity: "high", tags: ["ui", "perf"], for: "", start: "2026-12-10", due: nil, estimate: 1.5,
+                               body: "Steps")
+        let params = try LiveWorkSource.addParams(item)
+        XCTAssertEqual(params.title, "Row jumps on a click")
+        XCTAssertEqual(params.type?.rawValue, "bug")
+        XCTAssertEqual(params.severity?.rawValue, "high")
+        XCTAssertEqual(params.tags, ["ui", "perf"])
+        XCTAssertNil(params.for, "an empty field is left out")
+        XCTAssertEqual(params.start, "2026-12-10")
+        XCTAssertEqual(params.estimate, 1.5)
+        XCTAssertEqual(params.call?.project, "App")
+        item.type = "nonsense"
+        XCTAssertThrowsError(try LiveWorkSource.addParams(item))
+
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        let new = WorkNewItem(title: "Fold the archive", project: "App", tags: ["ui"])
+        source.writeResult = WorkActionOutcome(ok: false, message: "A title is needed")
+        let refused = await model.create(new)
+        XCTAssertEqual(refused, "A title is needed")
+        XCTAssertNil(model.itemRef)
+        source.writeResult = WorkActionOutcome(ok: true, message: "Added", created: "w_new00001")
+        let added = await model.create(new)
+        XCTAssertNil(added)
+        XCTAssertEqual(source.performed.last, .create(new))
+        XCTAssertEqual(model.itemRef, "w_new00001", "the new item opens")
+        XCTAssertEqual(model.notice?.message, "Added “Fold the archive”")
+        XCTAssertEqual(WorkScreenAction.create(new).refs, [])
+        XCTAssertEqual(WorkScreenAction.setTags(ref: "w_a", tags: []).done, "Tags saved")
+    }
+
+    /// The tag picker lists the saved tags without a word (every tag while none is saved), never a chosen tag, and
+    /// offers "Create" only for a word that is no tag yet; the registry query asks for every tag without a word.
+    func testTheTagPickerOffersSavedTagsFirstAndCreatesOnlyANewWord() {
+        let found = [WorkTagValue(name: "perf", usages: 9, open: 4), WorkTagValue(name: "UI", saved: true, usages: 3, open: 3),
+                     WorkTagValue(name: "docs", saved: true, usages: 1, open: 0)]
+        XCTAssertEqual(WorkTagPicker.choices(found, chosen: ["docs"], query: ""), [.tag(found[1])])
+        let adHoc = [WorkTagValue(name: "perf", usages: 9, open: 4), WorkTagValue(name: "ci", usages: 2, open: 2)]
+        XCTAssertEqual(WorkTagPicker.choices(adHoc, chosen: [], query: "").count, 2, "no tag is saved: every tag shows")
+        XCTAssertEqual(WorkTagPicker.choices(found, chosen: [], query: "ui"), [.tag(found[1]), .tag(found[2]), .tag(found[0])],
+                       "a word keeps every match the registry sent, saved first; an existing name offers no Create")
+        XCTAssertEqual(WorkTagPicker.choices([], chosen: [], query: "flaky"), [.create("flaky")])
+        XCTAssertEqual(WorkTagPicker.choices([], chosen: ["Flaky"], query: "flaky"), [], "a chosen tag in any case is known")
+        XCTAssertEqual(WorkTagPicker.counts(found[0]), "9 items, 4 open")
+        XCTAssertEqual(LiveWorkSource.tagsParams(project: "App", query: " ").all, true)
+        let typed = LiveWorkSource.tagsParams(project: nil, query: "ui")
+        XCTAssertEqual(typed.q, "ui")
+        XCTAssertNil(typed.all)
+        XCTAssertEqual(WorkCreateSheet.hours("1,5"), 1.5)
+        XCTAssertNil(WorkCreateSheet.hours("soon"))
+        var parts = DateComponents()
+        parts.year = 2026; parts.month = 3; parts.day = 7; parts.hour = 23
+        XCTAssertEqual(WorkCreateSheet.day(Calendar.current.date(from: parts)), "2026-03-07")
+    }
+
     func testAFailedChangeReloadRetriesWithoutAnotherWrite() async {
         let source = FakeWorkSource(fixture())
         let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)

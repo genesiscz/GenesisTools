@@ -176,6 +176,8 @@ struct WorkMain: View {
     /// Where the selected row is, for a key step that scrolls only when the row is not wholly on screen.
     @State private var reveal = WorkSelectionReveal()
     @State private var foldedSections: Set<String> = []
+    /// The new item of the create sheet while it is open.
+    @State private var creating: WorkNewItem?
     @AppStorage(HubWorkSections.foldLongListsKey, store: HubDefaults.store) private var foldLongLists = true
 
     @ObservedObject var preferences: HubPreferences
@@ -211,6 +213,11 @@ struct WorkMain: View {
         }
         .noticeStack(screen.noticeStack)
         .hubSurface(.content)
+        .sheet(isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } })) {
+            if let creating {
+                WorkCreateSheet(model: screen, item: creating) { self.creating = nil }
+            }
+        }
         .onChange(of: screen.snapshot?.project, initial: true) { _, project in
             if project != nil { resetSectionFolds() }
         }
@@ -228,7 +235,7 @@ struct WorkMain: View {
     }
 
     private var header: some View {
-        WorkHeader(screen: screen, onJump: { section in
+        WorkHeader(screen: screen, onNew: { creating = WorkCreateSheet.draft(for: screen) }, onJump: { section in
             if screen.filter.isActive, !Self.hasCountTarget(section, filter: screen.filter, rows: screen.results) {
                 screen.filter = .default
             }
@@ -467,6 +474,8 @@ struct WorkMain: View {
 /// updates stop; loading and catching up deliberately have no header indicator.
 struct WorkHeader: View {
     @ObservedObject var screen: WorkScreenModel
+    /// Opens the create sheet (Cmd N); nil shows no New button.
+    var onNew: (() -> Void)?
     /// Opens the Items section a count names; nil leaves the counts unclickable.
     var onJump: ((String) -> Void)?
 
@@ -508,6 +517,12 @@ struct WorkHeader: View {
                     .monospacedDigit()
                 }
                 Spacer()
+                if let onNew {
+                    KitButton("New", symbol: "plus", kind: .ghost, size: .small, tooltip: "New item (⌘N)",
+                              identifier: "work.create.open", action: onNew)
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(screen.projects.isEmpty && screen.project == nil)
+                }
                 GenSegmentedTabs("Work pane", items: WorkScreenModel.Pane.allCases.map { .init($0, $0.title) },
                                  selection: $screen.pane, minSegmentWidth: 96)
                     .frame(width: 220)
