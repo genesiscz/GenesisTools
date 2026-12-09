@@ -36,7 +36,7 @@ import {
     DropdownMenuTrigger,
 } from "@genesiscz/utils/ui/components/dropdown-menu";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_TYPES, LINK_KINDS, type LinkKind, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/arc/button/button";
@@ -350,6 +350,32 @@ export function BulkActions({ project }: { project: string }) {
             }
         });
 
+    /** Every selected item gets one link to the same item (M3-13); the undo takes each link away again. */
+    const runLink = (kind: LinkKind, to: string): Promise<void> =>
+        attempt("link", async ({ refs, keep, say }) => {
+            const known = nodesFromCache(client, refs);
+            const from = refs.filter((ref) => ref !== to);
+            const calls: BulkCall[] = from.map((ref) => ({
+                project: known.get(ref)?.project ?? project,
+                method: "link",
+                params: { ref, kind, to },
+            }));
+
+            if (calls.length === 0) {
+                say("An item cannot link to itself.");
+                return;
+            }
+
+            const { done, error } = await runBatch(calls, keep);
+            const inverse = done.map((call) => ({ ...call, method: "unlink" }));
+
+            undoBatch(`Link ${LINK_WORDS[kind]} ${to}: ${items(done.length)}`, inverse, done);
+
+            if (error !== undefined) {
+                throw error;
+            }
+        });
+
     const ask = (verb: BulkVerb): void => {
         if (verb === "accept" || verb === "claim" || verb === "confirm") {
             void runState(verb);
@@ -438,6 +464,9 @@ export function BulkActions({ project }: { project: string }) {
                                 {BULK_VERB_LABEL[verb]}…
                             </DropdownMenuItem>
                         ))}
+                        <DropdownMenuItem title={BULK_VERB_DETAIL.link} onSelect={() => ask("link")}>
+                            {BULK_VERB_LABEL.link}…
+                        </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
                 <DropdownMenu>
@@ -493,6 +522,17 @@ export function BulkActions({ project }: { project: string }) {
                 onTag={(tags, mode) => {
                     setAsking(undefined);
                     void tag(tags, mode);
+                }}
+            />
+            <LinkDialog
+                open={asking === "link"}
+                count={selected.size}
+                project={project}
+                exclude={[...selected]}
+                onClose={() => setAsking(undefined)}
+                onRun={(kind, to) => {
+                    setAsking(undefined);
+                    void runLink(kind, to);
                 }}
             />
             <SetDialog
@@ -800,6 +840,106 @@ function SetDialog({
                         </DialogFooter>
                     </form>
                 )}
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+/** How a link reads from the selected items: "related to", "blocks", "duplicate of". */
+const LINK_WORDS: Record<LinkKind, string> = {
+    related: "related to",
+    "duplicate-of": "duplicate of",
+    "recheck-of": "recheck of",
+    "follow-up-of": "follow-up of",
+    blocks: "blocks",
+};
+
+function LinkDialog({
+    open,
+    count,
+    project,
+    exclude,
+    onClose,
+    onRun,
+}: {
+    open: boolean;
+    count: number;
+    project: string;
+    exclude: string[];
+    onClose: () => void;
+    onRun: (kind: LinkKind, to: string) => void;
+}) {
+    const [kind, setKind] = useState<LinkKind>("related");
+    const [to, setTo] = useState<string>();
+
+    useEffect(() => {
+        if (open) {
+            setKind("related");
+            setTo(undefined);
+        }
+    }, [open]);
+
+    return (
+        <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+            <DialogContent className="sm:max-w-md">
+                <form
+                    className="flex flex-col gap-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+
+                        if (to !== undefined) {
+                            onRun(kind, to);
+                        }
+                    }}
+                >
+                    <DialogHeader>
+                        <DialogTitle>
+                            {BULK_VERB_LABEL.link}: {items(count)}
+                        </DialogTitle>
+                        <DialogDescription>{BULK_VERB_DETAIL.link} Cmd Z takes it back.</DialogDescription>
+                    </DialogHeader>
+                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                        Each selected item
+                        <select
+                            className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                            value={kind}
+                            data-e2e="work-bulk-link-kind"
+                            onChange={(event) => {
+                                const next = LINK_KINDS.find((value) => value === event.currentTarget.value);
+
+                                if (next !== undefined) {
+                                    setKind(next);
+                                }
+                            }}
+                        >
+                            {LINK_KINDS.map((value) => (
+                                <option key={value} value={value}>
+                                    {LINK_WORDS[value]}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <ItemPicker
+                        project={project || undefined}
+                        allProjects={project === ""}
+                        exclude={exclude}
+                        label="The item they link to"
+                        onPick={(ref) => setTo(ref)}
+                    />
+                    {to !== undefined && (
+                        <p className="text-xs text-muted-foreground">
+                            Each selected item {LINK_WORDS[kind]} {to}
+                        </p>
+                    )}
+                    <DialogFooter>
+                        <Button type="button" variant="ghost" onClick={onClose}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" disabled={to === undefined} data-e2e="work-bulk-link">
+                            {to === undefined ? "Link" : `Link ${items(count)}`}
+                        </Button>
+                    </DialogFooter>
+                </form>
             </DialogContent>
         </Dialog>
     );

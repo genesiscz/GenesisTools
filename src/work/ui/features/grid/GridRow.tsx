@@ -264,7 +264,10 @@ function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, v
     );
 }
 
-/** The row's type glyph is the type's editor: a click opens the list of types, a pick changes it in place (M1-6). */
+/**
+ * The open row's type glyph is the type's editor (M1-6): a click opens the list of types, a pick changes it in place.
+ * Only the open row: on the others the slot holds the selection box under the pointer, as the kit draws it.
+ */
 function TypeCell({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, verb: RowVerb) => void }) {
     const { node } = item;
 
@@ -442,8 +445,10 @@ export const ItemRow = memo(function ItemRow({
                 showType ? (
                     project ? (
                         <FolderKanban className="size-3.5 text-vk-muted-foreground" />
-                    ) : (
+                    ) : current ? (
                         <TypeCell item={item} onVerb={onVerb} />
+                    ) : (
+                        <TypeGlyph type={node.type} />
                     )
                 ) : null
             }
