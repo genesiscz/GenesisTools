@@ -1,0 +1,1069 @@
+import { LoadingRows } from "@app/work/ui/components/notes";
+import { BoardDisplay } from "@app/work/ui/features/board/BoardBar";
+import { useWidgetNotices } from "@app/work/ui/features/comments/widget-notices";
+import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
+import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
+import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
+import { COLUMN_ORDER_HELP, ColumnList, GROUP_LABEL } from "@app/work/ui/features/grid/GridToolbar";
+import { ALL_PROJECTS_SCOPE } from "@app/work/ui/features/grid/GridView";
+import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@app/work/ui/features/grid/rows";
+import { moveProject, orderProjects } from "@app/work/ui/features/overview/sidebar-projects";
+import { TemplatesSettings } from "@app/work/ui/features/power";
+import { GLOSSARY } from "@app/work/ui/lib/glossary";
+import { workQuery } from "@app/work/ui/lib/hooks";
+import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
+import {
+    BOARD_CARD_FIELDS,
+    DETAIL_PLACEMENTS,
+    parseSettingsDoc,
+    type SettingsScope,
+    useWorkSettings,
+    type WebSettings,
+    type WebSettingsDoc,
+    WORK_DENSITIES,
+    WORK_LOOKS,
+    WORK_SETTINGS_DEFAULTS,
+    type WorkUiSettings,
+    workSettingsStore,
+} from "@app/work/ui/lib/settings";
+import { pushUndo } from "@app/work/ui/lib/undo";
+import { stateFace } from "@app/work/ui/lib/vocab";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
+import SegmentedControl from "@genesiscz/utils/ui/arc/segmented-control/segmented-control";
+import { Switch } from "@genesiscz/utils/ui/components/switch";
+import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
+import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
+import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
+import { useQuery } from "@tanstack/react-query";
+import { ClientOnly } from "@tanstack/react-router";
+import { Fragment, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+
+const THEME_LABEL: Record<DashboardThemeName, string> = {
+    native: "Native",
+    cyberpunk: "Cyberpunk",
+    "gold-bento": "Gold bento",
+};
+
+// The words say what the choice does (W3-44): the kit's own palette, not a name a person has to know.
+const LOOK_LABEL: Record<WorkUiSettings["look"], string> = { native: "Follow the theme", vitrinka: "Kit palette" };
+const DENSITY_LABEL: Record<WorkUiSettings["density"], string> = { compact: "Compact", comfortable: "Comfortable" };
+const VIEW_LABEL: Record<WorkView, string> = { tree: "Tree", list: "List", board: "Board", timeline: "Timeline" };
+const PLACEMENT_LABEL: Record<WorkUiSettings["detailPlacement"], string> = {
+    drawer: "Side panel",
+    page: "Own page",
+    modal: "Dialog",
+};
+
+const CARD_FIELD_LABEL: Record<(typeof BOARD_CARD_FIELDS)[number], string> = {
+    type: "Type",
+    ref: "Ref",
+    severity: "Severity",
+    worker: "Worker",
+    tags: "Tags",
+    due: "Due",
+    parent: "Parent",
+    progress: "Progress",
+};
+
+/** The state columns a limit of items makes sense on, as on the board: work that waits or is under way. */
+const WIP_STATES = ["spotted", "open", "active", "fixed", "reopened"] as const;
+
+/** Whose columns the Columns setting shows: the shared set, or the own set of the tree or the list (M2-32). */
+const COLUMN_VIEWS = ["shared", "tree", "list"] as const;
+type ColumnView = (typeof COLUMN_VIEWS)[number];
+const COLUMN_VIEW_LABEL: Record<ColumnView, string> = { shared: "Both views", tree: "Tree", list: "List" };
+
+/** The states that go stale, in the order a person reads them (M3-14). */
+const STALE_STATES = ["active", "fixed", "reopened"] as const;
+const STALE_STATE_LABEL: Record<(typeof STALE_STATES)[number], string> = {
+    active: "Active",
+    fixed: "Fixed",
+    reopened: "Reopened",
+};
+
+/** The view sets without one view's: that view uses the shared columns again. */
+function withoutView(sets: WebSettings["viewColumns"], view: "tree" | "list"): WebSettings["viewColumns"] {
+    const kept = view === "tree" ? sets.list : sets.tree;
+
+    if (kept === undefined) {
+        return {};
+    }
+
+    return view === "tree" ? { list: kept } : { tree: kept };
+}
+
+/** The grid always shows the title, so it is not one of the choices. */
+const TREE_LEVELS = ["0", "1", "2", "all"] as const;
+const TREE_LEVEL_LABEL: Record<(typeof TREE_LEVELS)[number], string> = {
+    "0": "Tops only",
+    "1": "1 level",
+    "2": "2 levels",
+    all: "All",
+};
+/** "All" keeps the deepest level a read returns open. */
+const ALL_LEVELS = 8;
+
+/** The sort keys the Settings page offers as a page's default. */
+const SORT_CHOICES = [
+    "severity",
+    "due",
+    "updated",
+    "created",
+    "start",
+    "estimate",
+    "state",
+    "title",
+    "project",
+] as const;
+
+function isOneOf<T extends string>(list: readonly T[], value: string): value is T {
+    return (list as readonly string[]).includes(value);
+}
+
+/**
+ * The picked values in the order the setting keeps: the ones that stay keep their place, a new one goes to the end.
+ */
+function keepOrder<T extends string>(current: readonly T[], picked: readonly string[], list: readonly T[]): T[] {
+    const kept = current.filter((value) => picked.includes(value));
+    const added = picked.filter((value): value is T => isOneOf(list, value) && !kept.includes(value));
+    return [...kept, ...added];
+}
+
+/** The whole settings document as the store holds it, for export and for an undo of a reset. */
+function useSettingsDoc(): { doc: WebSettingsDoc; source: "local" | "server" } {
+    const store = workSettingsStore();
+    const state = useSyncExternalStore(store.subscribe, store.get, store.get);
+    return { doc: state.doc, source: state.source };
+}
+
+/** Writes a whole document: the global settings, then each project's overrides. */
+async function writeDoc(doc: WebSettingsDoc): Promise<void> {
+    const store = workSettingsStore();
+    await store.update(doc.global, "global");
+
+    for (const [project, overrides] of Object.entries(doc.projects)) {
+        await store.update(overrides, "project", project);
+    }
+}
+
+/** Every setting of the dashboard, each with what it changes. They live in the work store on this machine. */
+export function SettingsPage() {
+    const { doc, source } = useSettingsDoc();
+    const [confirming, setConfirming] = useState(false);
+    const [importNote, setImportNote] = useState<string>();
+    const fileRef = useRef<HTMLInputElement>(null);
+
+    const reset = (): void => {
+        const before = doc;
+        setConfirming(false);
+        void workSettingsStore().update({ ...WORK_SETTINGS_DEFAULTS, savedViews: doc.global.savedViews }, "global");
+        // A reset can be taken back (W2-47); the saved views stay either way.
+        pushUndo({
+            label: "Settings reset to the defaults; saved views kept",
+            undo: () => writeDoc(before),
+        });
+    };
+
+    const exportDoc = (): void => {
+        const blob = new Blob([SafeJSON.stringify({ key: "web.settings", value: doc }, null, 2)], {
+            type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "work-web-settings.json";
+        link.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const importDoc = async (file: File): Promise<void> => {
+        try {
+            const raw: unknown = SafeJSON.parse(await file.text());
+            const value = typeof raw === "object" && raw !== null && "value" in raw ? raw.value : raw;
+            const next = parseSettingsDoc(value);
+            const before = doc;
+            await writeDoc(next);
+            pushUndo({ label: `Settings read from ${file.name}`, undo: () => writeDoc(before) });
+            setImportNote(`Read from ${file.name}.`);
+        } catch (error) {
+            console.debug("[work] the settings file could not be read", error);
+            setImportNote(`${file.name} is not a settings file this dashboard wrote.`);
+        }
+    };
+
+    return (
+        <div className="flex flex-col pb-12" data-settings>
+            <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
+                <h1 className="text-base font-medium">Settings</h1>
+                <p className="text-[0.8125rem] text-muted-foreground" data-settings-source={source}>
+                    {source === "server"
+                        ? "Kept in the work store on this machine, so every browser and a cleared profile get them too."
+                        : "Kept in this browser until the work store answers; the first change copies them there."}{" "}
+                    A change shows at once.
+                </p>
+                <span className="ml-auto flex flex-wrap items-center gap-1">
+                    <Button variant="quiet" size="sm" onClick={exportDoc}>
+                        Export
+                    </Button>
+                    <Button variant="quiet" size="sm" onClick={() => fileRef.current?.click()}>
+                        Import
+                    </Button>
+                    <input
+                        ref={fileRef}
+                        type="file"
+                        accept="application/json,.json"
+                        className="hidden"
+                        aria-label="Settings file to import"
+                        onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+
+                            if (file !== undefined) {
+                                void importDoc(file);
+                            }
+                        }}
+                    />
+                    {confirming ? (
+                        <span
+                            className="flex items-center gap-1 text-[0.8125rem]"
+                            role="group"
+                            aria-label="Reset to defaults"
+                        >
+                            <span>Reset every setting? Saved views stay.</span>
+                            <Button variant="quiet" size="sm" onClick={() => setConfirming(false)}>
+                                Keep them
+                            </Button>
+                            <Button variant="danger" size="sm" onClick={reset}>
+                                Reset
+                            </Button>
+                        </span>
+                    ) : (
+                        <Button variant="quiet" size="sm" onClick={() => setConfirming(true)}>
+                            Reset to defaults
+                        </Button>
+                    )}
+                </span>
+                {importNote !== undefined && (
+                    <p className="w-full text-[0.75rem] text-muted-foreground" role="status">
+                        {importNote}
+                    </p>
+                )}
+            </header>
+            {/* The settings live in the store and the browser, and the server renders the defaults. A control whose
+                only difference is an attribute (the checked segment) is not patched by hydration, so the controls
+                render in the browser only. */}
+            <ClientOnly fallback={<LoadingRows />}>
+                <SettingsGroups />
+            </ClientOnly>
+        </div>
+    );
+}
+
+/** The scope the grid settings are written to: every project, one project, or the page across projects. */
+const EVERYWHERE = "";
+
+function SettingsGroups() {
+    const { settings, updateSettings } = useWorkSettings();
+    const theme = useDashboardTheme("work");
+    const projects = useQuery(workQuery("projects", {}));
+    const { doc } = useSettingsDoc();
+    const [scope, setScope] = useState(EVERYWHERE);
+    const scoped = useWorkSettings(scope === EVERYWHERE ? undefined : scope);
+    const scopedSettings = scoped.settings;
+    const own = scope === EVERYWHERE ? undefined : doc.projects[scope];
+    const writeScoped = (patch: Partial<WebSettings>): void => {
+        const where: SettingsScope = scope === EVERYWHERE ? "global" : "project";
+        scoped[1](patch, where);
+    };
+    const [columnView, setColumnView] = useState<ColumnView>("shared");
+    const states = columnStates(scopedSettings.columns, scopedSettings.gridColumns, WORK_SETTINGS_DEFAULTS.columns);
+    const viewSet = columnView === "shared" ? undefined : scopedSettings.viewColumns[columnView];
+    const viewStates =
+        viewSet === undefined
+            ? states
+            : columnStates(
+                  viewSet,
+                  viewSet.filter((column) => column.visible).map((column) => column.id),
+                  WORK_SETTINGS_DEFAULTS.columns
+              );
+    const sortKeys = sortingOf(scopedSettings.sort.join(","));
+    const scopeOptions = [
+        { value: EVERYWHERE, label: "Every project" },
+        { value: ALL_PROJECTS_SCOPE, label: "The all-projects page" },
+        ...(projects.data ?? []).map((name) => ({ value: name, label: name })),
+    ];
+
+    return (
+        <>
+            <Group title="Look">
+                <Setting
+                    name="theme"
+                    label="Theme"
+                    detail="The colours of the whole dashboard. The switch in the top bar changes the same setting."
+                >
+                    <Choice
+                        label="Theme"
+                        list={DASHBOARD_THEMES}
+                        labels={THEME_LABEL}
+                        value={theme.theme}
+                        onChange={theme.setTheme}
+                    />
+                </Setting>
+                <Setting
+                    name="look"
+                    label="Component palette"
+                    detail="The rows, cards and bars follow the theme's colours, or use the component kit's own palette with its monospace lane heads."
+                >
+                    <Choice
+                        label="Component palette"
+                        list={WORK_LOOKS}
+                        labels={LOOK_LABEL}
+                        value={settings.look}
+                        onChange={(look) => updateSettings({ look })}
+                    />
+                </Setting>
+            </Group>
+
+            <Group title="Workspace">
+                <Setting
+                    name="defaultView"
+                    label="Default view"
+                    detail="The view a project opens in when its address names none."
+                >
+                    <Choice
+                        label="Default view"
+                        list={WORK_VIEWS}
+                        labels={VIEW_LABEL}
+                        value={settings.defaultView}
+                        onChange={(defaultView) => updateSettings({ defaultView })}
+                    />
+                </Setting>
+                <Setting
+                    name="detailPlacement"
+                    label="Item detail opens in"
+                    detail="Beside the view, on a page of its own, or in a dialog over the view."
+                >
+                    <Choice
+                        label="Item detail opens in"
+                        list={DETAIL_PLACEMENTS}
+                        labels={PLACEMENT_LABEL}
+                        value={settings.detailPlacement}
+                        onChange={(detailPlacement) => updateSettings({ detailPlacement })}
+                    />
+                </Setting>
+                <Setting
+                    name="peek"
+                    label="Peek on hover"
+                    detail="A pointer resting on an item's title opens its peek card after this many milliseconds. Space on a row opens it either way."
+                >
+                    <span className="flex items-center gap-2">
+                        <input
+                            type="number"
+                            aria-label="Peek delay in milliseconds"
+                            min={100}
+                            max={3000}
+                            step={100}
+                            disabled={!settings.peek.hover}
+                            className="h-7 w-20 rounded-md border border-input bg-background px-1.5 text-xs"
+                            defaultValue={settings.peek.delayMs}
+                            onBlur={(event) => {
+                                const delayMs = Math.round(Number(event.currentTarget.value));
+
+                                if (Number.isFinite(delayMs) && delayMs >= 100 && delayMs <= 3000) {
+                                    updateSettings({ peek: { ...settings.peek, delayMs } });
+                                }
+                            }}
+                        />
+                        <Switch
+                            aria-label="Peek on hover"
+                            checked={settings.peek.hover}
+                            onCheckedChange={(hover) => updateSettings({ peek: { ...settings.peek, hover } })}
+                        />
+                    </span>
+                </Setting>
+                <Setting
+                    name="treeOpenLevels"
+                    label="Tree opens"
+                    detail="How many levels of the tree are open when a project loads."
+                >
+                    <Choice
+                        label="Tree opens"
+                        list={TREE_LEVELS}
+                        labels={TREE_LEVEL_LABEL}
+                        value={
+                            settings.treeOpenLevels >= 3
+                                ? "all"
+                                : (TREE_LEVELS.find((level) => level === String(settings.treeOpenLevels)) ?? "2")
+                        }
+                        onChange={(level) =>
+                            updateSettings({ treeOpenLevels: level === "all" ? ALL_LEVELS : Number(level) })
+                        }
+                    />
+                </Setting>
+                <Setting
+                    name="showClosed"
+                    label="Show closed items"
+                    detail="Done and dropped items show when the address does not say. The filter chip hides them again."
+                >
+                    <Switch
+                        aria-label="Show closed items"
+                        checked={settings.showClosed}
+                        onCheckedChange={(showClosed) => updateSettings({ showClosed })}
+                    />
+                </Setting>
+            </Group>
+
+            <Group title="Grid">
+                <Setting
+                    name="projects"
+                    label="Settings for"
+                    detail="The grid settings below hold for every project, or only for one project or the all-projects page, over the ones for every project."
+                >
+                    <select
+                        aria-label="Settings for"
+                        className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+                        value={scope}
+                        onChange={(event) => setScope(event.currentTarget.value)}
+                    >
+                        {scopeOptions.map((option) => (
+                            <option key={option.value} value={option.value}>
+                                {option.label}
+                            </option>
+                        ))}
+                    </select>
+                </Setting>
+                {own !== undefined && Object.keys(own).length > 0 && (
+                    <p className="flex items-center gap-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-2 text-[0.75rem] text-muted-foreground">
+                        This scope has its own {Object.keys(own).join(", ")}.
+                        <button
+                            type="button"
+                            className="work-link"
+                            onClick={() => {
+                                // Writing the global values over the own ones makes the scope follow them again.
+                                const back: Partial<WebSettings> = {};
+
+                                for (const key of Object.keys(own) as (keyof WebSettings)[]) {
+                                    Object.assign(back, { [key]: doc.global[key] });
+                                }
+
+                                writeScoped(back);
+                            }}
+                        >
+                            Follow the settings for every project again
+                        </button>
+                    </p>
+                )}
+                <Setting
+                    name="columns"
+                    label="Columns"
+                    detail={`${COLUMN_ORDER_HELP} The tree and the list can each keep their own columns; a change in a grid changes that view's own set.`}
+                    wide
+                >
+                    <Choice
+                        label="Columns of"
+                        list={COLUMN_VIEWS}
+                        labels={COLUMN_VIEW_LABEL}
+                        value={columnView}
+                        onChange={setColumnView}
+                    />
+                    {columnView !== "shared" && (
+                        <p className="text-[0.75rem] text-muted-foreground" data-e2e="work-view-columns-note">
+                            {viewSet === undefined ? (
+                                `The ${COLUMN_VIEW_LABEL[columnView].toLowerCase()} uses the shared columns until you change one here or in its grid.`
+                            ) : (
+                                <>
+                                    The {COLUMN_VIEW_LABEL[columnView].toLowerCase()} keeps its own columns.{" "}
+                                    <button
+                                        type="button"
+                                        className="work-link"
+                                        onClick={() =>
+                                            writeScoped({
+                                                viewColumns: withoutView(scopedSettings.viewColumns, columnView),
+                                            })
+                                        }
+                                    >
+                                        Use the shared columns again
+                                    </button>
+                                </>
+                            )}
+                        </p>
+                    )}
+                    <div className="max-w-md rounded-md border border-[var(--work-hairline)] p-1">
+                        <ColumnList
+                            states={viewStates}
+                            onChange={(next) =>
+                                columnView === "shared"
+                                    ? writeScoped({ columns: next, gridColumns: shownColumns(next) })
+                                    : writeScoped({
+                                          viewColumns: { ...scopedSettings.viewColumns, [columnView]: next },
+                                      })
+                            }
+                        />
+                    </div>
+                </Setting>
+                <Setting name="sort" label="Default sort" detail={WORK_SETTING_DETAILS_SORT} wide>
+                    <div className="flex flex-wrap items-center gap-1">
+                        {sortKeys.map((key, at) => (
+                            <span
+                                key={key.id}
+                                className="work-count inline-flex items-center gap-1 rounded-sm border border-[var(--work-hairline)] px-1.5 py-0.5"
+                            >
+                                {at + 1}. {COLUMN_LABEL[key.id]}, {sortWords(key.id, key.desc)}
+                                <button
+                                    type="button"
+                                    className="work-link px-1"
+                                    aria-label={`Turn ${COLUMN_LABEL[key.id]} the other way`}
+                                    onClick={() =>
+                                        writeScoped({
+                                            sort: (
+                                                sortParam(
+                                                    sortKeys.map((one) =>
+                                                        one.id === key.id ? { ...one, desc: !one.desc } : one
+                                                    )
+                                                ) ?? ""
+                                            )
+                                                .split(",")
+                                                .filter(Boolean),
+                                        })
+                                    }
+                                >
+                                    Turn
+                                </button>
+                                <button
+                                    type="button"
+                                    className="work-link px-1"
+                                    aria-label={`Remove ${COLUMN_LABEL[key.id]} from the sort`}
+                                    onClick={() =>
+                                        writeScoped({
+                                            sort: scopedSettings.sort.filter(
+                                                (word) => word.replace(/^-/, "") !== key.id
+                                            ),
+                                        })
+                                    }
+                                >
+                                    Remove
+                                </button>
+                            </span>
+                        ))}
+                        <select
+                            aria-label="Add a sort key"
+                            className="h-7 rounded-md border border-input bg-background px-1.5 text-xs"
+                            value=""
+                            onChange={(event) => {
+                                const id = event.currentTarget.value;
+
+                                if (id !== "") {
+                                    writeScoped({ sort: [...scopedSettings.sort, id] });
+                                }
+                            }}
+                        >
+                            <option value="">{sortKeys.length === 0 ? "Manual order. Sort by…" : "Then by…"}</option>
+                            {SORT_CHOICES.filter((id) => !sortKeys.some((key) => key.id === id)).map((id) => (
+                                <option key={id} value={id}>
+                                    {COLUMN_LABEL[id]}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                </Setting>
+                <Setting
+                    name="groupBy"
+                    label="Group the list by"
+                    detail="Up to two levels of group heads in the list; the bar over the list changes the same setting."
+                    wide
+                >
+                    <div className="flex flex-wrap items-center gap-2">
+                        {[0, 1].map((level) => (
+                            <select
+                                key={level}
+                                aria-label={level === 0 ? "Group by" : "Then by"}
+                                className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+                                disabled={level === 1 && scopedSettings.groupBy[0] === undefined}
+                                value={scopedSettings.groupBy[level] ?? ""}
+                                onChange={(event) => {
+                                    const value = event.currentTarget.value;
+                                    const next = [...scopedSettings.groupBy];
+
+                                    if (value === "") {
+                                        next.splice(level);
+                                    } else {
+                                        next[level] = value;
+                                    }
+
+                                    writeScoped({
+                                        groupBy: next.filter((name, at) => next.indexOf(name) === at).slice(0, 2),
+                                    });
+                                }}
+                            >
+                                <option value="">{level === 0 ? "No groups" : "No second level"}</option>
+                                {WORK_GROUPS.map((name) => (
+                                    <option key={name} value={name}>
+                                        {GROUP_LABEL[name]}
+                                    </option>
+                                ))}
+                            </select>
+                        ))}
+                    </div>
+                </Setting>
+                <Setting
+                    name="density"
+                    label="Density"
+                    detail="Row height: 32 px when compact, 40 px when comfortable."
+                >
+                    <Choice
+                        label="Density"
+                        list={WORK_DENSITIES}
+                        labels={DENSITY_LABEL}
+                        value={scopedSettings.density}
+                        onChange={(density) => writeScoped({ density })}
+                    />
+                </Setting>
+                <Setting
+                    name="hideContainers"
+                    label="Work items only in the list"
+                    detail="Hide epics, features and handoffs in the list, so it holds what someone can pick up."
+                >
+                    <Switch
+                        aria-label="Work items only in the list"
+                        checked={scopedSettings.hideContainers}
+                        onCheckedChange={(hideContainers) => writeScoped({ hideContainers })}
+                    />
+                </Setting>
+                <Setting
+                    name="staleDays"
+                    label="Stale after"
+                    detail="The In state column marks an item that stays longer than this in its state."
+                    wide
+                >
+                    <div className="flex flex-wrap items-center gap-4">
+                        {STALE_STATES.map((state) => (
+                            <label key={state} className="flex items-center gap-1.5 text-sm">
+                                {STALE_STATE_LABEL[state]}
+                                <input
+                                    type="number"
+                                    min={1}
+                                    max={365}
+                                    inputMode="numeric"
+                                    aria-label={`Days ${STALE_STATE_LABEL[state].toLowerCase()} before an item is stale`}
+                                    className="h-8 w-16 rounded-md border border-input bg-background px-2 text-sm tabular-nums"
+                                    value={scopedSettings.staleDays[state]}
+                                    onChange={(event) => {
+                                        const days = Number(event.currentTarget.value);
+
+                                        // An empty or out-of-range field keeps the last good number.
+                                        if (Number.isInteger(days) && days >= 1 && days <= 365) {
+                                            writeScoped({ staleDays: { ...scopedSettings.staleDays, [state]: days } });
+                                        }
+                                    }}
+                                />
+                                <span className="text-muted-foreground">days</span>
+                            </label>
+                        ))}
+                    </div>
+                </Setting>
+            </Group>
+
+            <Group title="Filters">
+                <Setting
+                    name="quickViews"
+                    label="Quick view tabs"
+                    detail="The built-in views that show as tabs above the list, in this order."
+                    wide
+                >
+                    <ChipGroup
+                        label="Quick view tabs"
+                        options={BUILTIN_VIEWS.map((view) => ({ value: view.id, label: view.name }))}
+                        value={scopedSettings.quickViews}
+                        onValueChange={(picked) =>
+                            writeScoped({
+                                quickViews: keepOrder(
+                                    scopedSettings.quickViews,
+                                    picked,
+                                    BUILTIN_VIEWS.map((view) => view.id)
+                                ),
+                            })
+                        }
+                    />
+                </Setting>
+            </Group>
+
+            <Group title="Board">
+                <Setting
+                    name="board"
+                    label="Board choices"
+                    detail="Epics and features in the state lanes, empty columns, and the most items a column should hold. The bar above the board changes the same setting."
+                    wide
+                >
+                    <BoardDisplay
+                        choices={scopedSettings.board}
+                        onChange={(board) => writeScoped({ board })}
+                        hiddenContainers={0}
+                        columns={WIP_STATES.map((id) => ({ id, title: stateFace(id).label }))}
+                    />
+                </Setting>
+                <Setting
+                    name="boardCardFields"
+                    label="Board card fields"
+                    detail="What a card on the board shows under its title."
+                    wide
+                >
+                    <ChipGroup
+                        label="Board card fields"
+                        options={BOARD_CARD_FIELDS.map((value) => ({ value, label: CARD_FIELD_LABEL[value] }))}
+                        value={settings.boardCardFields}
+                        onValueChange={(picked) =>
+                            updateSettings({
+                                boardCardFields: keepOrder(settings.boardCardFields, picked, BOARD_CARD_FIELDS),
+                            })
+                        }
+                    />
+                </Setting>
+            </Group>
+
+            <Group title="Changes">
+                <Setting
+                    name="toastOnRemoteChange"
+                    label="Note changes made elsewhere"
+                    detail="A quiet note when the CLI or another session changes an item on screen."
+                >
+                    <Switch
+                        aria-label="Note changes made elsewhere"
+                        checked={settings.toastOnRemoteChange}
+                        onCheckedChange={(toastOnRemoteChange) => updateSettings({ toastOnRemoteChange })}
+                    />
+                </Setting>
+                <Setting
+                    name="confirmDrop"
+                    label="Confirm before a drop"
+                    detail="Ask before an item is dropped from the board or a list."
+                >
+                    <Switch
+                        aria-label="Confirm before a drop"
+                        checked={settings.confirmDrop}
+                        onCheckedChange={(confirmDrop) => updateSettings({ confirmDrop })}
+                    />
+                </Setting>
+            </Group>
+
+            <Group title="Notices">
+                <Setting
+                    name="notify"
+                    label="Changes to watched items"
+                    detail="Count a change made elsewhere to an item you watch, or below a watched epic, in the bell, with one quiet note."
+                >
+                    <Switch
+                        aria-label="Notices for watched items"
+                        checked={settings.notify.watched}
+                        onCheckedChange={(watched) => updateSettings({ notify: { ...settings.notify, watched } })}
+                    />
+                </Setting>
+                <Setting
+                    name="notify"
+                    label="Mentions of you"
+                    detail="Count a comment that names @owner or @me in the bell, with one quiet note."
+                >
+                    <Switch
+                        aria-label="Notices for mentions of you"
+                        checked={settings.notify.mentions}
+                        onCheckedChange={(mentions) => updateSettings({ notify: { ...settings.notify, mentions } })}
+                    />
+                </Setting>
+                <WidgetNoticeSettings />
+            </Group>
+
+            <Group title="Sidebar, tab and marks">
+                <Setting
+                    name="sidebar"
+                    label="Projects in the sidebar"
+                    detail="Their order, and the ones you hide (the open project always shows). Up and down set the order."
+                    wide
+                >
+                    <ul className="flex flex-col gap-1" data-sidebar-projects>
+                        {moveList(projects.data ?? [], settings.sidebar.order).map((name, at, list) => {
+                            const hidden = settings.sidebar.hidden.includes(name);
+                            return (
+                                <li
+                                    key={name}
+                                    className="flex items-center gap-2 text-[0.8125rem]"
+                                    data-sidebar-project={name}
+                                >
+                                    <span className={hidden ? "flex-1 text-muted-foreground line-through" : "flex-1"}>
+                                        {name}
+                                    </span>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        disabled={at === 0}
+                                        aria-label={`Move ${name} up`}
+                                        onClick={() =>
+                                            updateSettings({
+                                                sidebar: {
+                                                    ...settings.sidebar,
+                                                    order: moveProject(
+                                                        projects.data ?? [],
+                                                        settings.sidebar.order,
+                                                        name,
+                                                        -1
+                                                    ),
+                                                },
+                                            })
+                                        }
+                                    >
+                                        Up
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        disabled={at === list.length - 1}
+                                        aria-label={`Move ${name} down`}
+                                        onClick={() =>
+                                            updateSettings({
+                                                sidebar: {
+                                                    ...settings.sidebar,
+                                                    order: moveProject(
+                                                        projects.data ?? [],
+                                                        settings.sidebar.order,
+                                                        name,
+                                                        1
+                                                    ),
+                                                },
+                                            })
+                                        }
+                                    >
+                                        Down
+                                    </Button>
+                                    <Switch
+                                        aria-label={`Show ${name} in the sidebar`}
+                                        checked={!hidden}
+                                        onCheckedChange={(shown) =>
+                                            updateSettings({
+                                                sidebar: {
+                                                    ...settings.sidebar,
+                                                    hidden: shown
+                                                        ? settings.sidebar.hidden.filter((one) => one !== name)
+                                                        : [...settings.sidebar.hidden, name],
+                                                },
+                                            })
+                                        }
+                                    />
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </Setting>
+                <Setting
+                    name="sidebar"
+                    label="Open counts in the sidebar"
+                    detail="A small number after each project: its items that are not done or dropped."
+                >
+                    <Switch
+                        aria-label="Open counts in the sidebar"
+                        checked={settings.sidebar.counts}
+                        onCheckedChange={(counts) => updateSettings({ sidebar: { ...settings.sidebar, counts } })}
+                    />
+                </Setting>
+                <Setting
+                    name="tab"
+                    label="Count in the tab title"
+                    detail="The browser tab starts with a number: what waits for your confirm, every open item, or nothing."
+                >
+                    <Choice
+                        label="Count in the tab title"
+                        list={TAB_COUNTS}
+                        labels={TAB_COUNT_LABEL}
+                        value={settings.tab.count}
+                        onChange={(count) => updateSettings({ tab: { ...settings.tab, count } })}
+                    />
+                </Setting>
+                <Setting
+                    name="tab"
+                    label="Filter changes and Back"
+                    detail="A filter change replaces the address, so Back leaves the page; or each change is a step Back undoes."
+                >
+                    <Choice
+                        label="Filter changes and Back"
+                        list={FILTER_HISTORY}
+                        labels={FILTER_HISTORY_LABEL}
+                        value={settings.tab.filterHistory}
+                        onChange={(filterHistory) => updateSettings({ tab: { ...settings.tab, filterHistory } })}
+                    />
+                </Setting>
+                <Setting
+                    name="changes"
+                    label="Mark changed rows"
+                    detail="A dot on grid rows that changed since your last look. Mark all as seen on the overview moves the look."
+                >
+                    <Switch
+                        aria-label="Mark changed rows"
+                        checked={settings.changes.mark}
+                        onCheckedChange={(mark) => updateSettings({ changes: { ...settings.changes, mark } })}
+                    />
+                </Setting>
+                <Setting
+                    name="tagClick"
+                    label="A click on a row's tag"
+                    detail="Filter by the tag (Cmd-click hides it; the pencil beside the tags edits them), or open the tag editor."
+                >
+                    <Choice
+                        label="A click on a row's tag"
+                        list={TAG_CLICKS}
+                        labels={TAG_CLICK_LABEL}
+                        value={settings.tagClick}
+                        onChange={(tagClick) => updateSettings({ tagClick })}
+                    />
+                </Setting>
+            </Group>
+
+            <Group title="Glossary">
+                {/* The app's own words, from the same source as the tooltips on them (W3-10). */}
+                <dl
+                    className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-[var(--work-pad-x)] py-2 text-[0.8125rem]"
+                    data-glossary
+                >
+                    {Object.values(GLOSSARY).map((entry) => (
+                        <Fragment key={entry.word}>
+                            <dt className="font-medium">{entry.word}</dt>
+                            <dd className="m-0 text-muted-foreground">{entry.means}</dd>
+                        </Fragment>
+                    ))}
+                </dl>
+            </Group>
+
+            <Group title="Saved views">
+                {/* The saved views live on the server (web.views); the Views menu shows the same list (W3-46). */}
+                <SavedViewsManager />
+            </Group>
+
+            <Group title="Templates">
+                {/* The create dialog's templates live on the server (work.templates), per type and project (M1-15). */}
+                <TemplatesSettings />
+            </Group>
+        </>
+    );
+}
+
+const TAB_COUNTS = ["waits", "open", "none"] as const;
+const TAB_COUNT_LABEL: Record<(typeof TAB_COUNTS)[number], string> = {
+    waits: "Waits for you",
+    open: "Open items",
+    none: "None",
+};
+const FILTER_HISTORY = ["replace", "push"] as const;
+const FILTER_HISTORY_LABEL: Record<(typeof FILTER_HISTORY)[number], string> = {
+    replace: "Back leaves the page",
+    push: "Back undoes a filter",
+};
+const TAG_CLICKS = ["filter", "edit"] as const;
+const TAG_CLICK_LABEL: Record<(typeof TAG_CLICKS)[number], string> = { filter: "Filters", edit: "Edits the tags" };
+
+/** Every project in the sidebar's order, hidden ones included, for the order list. */
+function moveList(projects: readonly string[], order: readonly string[]): string[] {
+    return orderProjects(projects, { order: [...order], hidden: [] });
+}
+
+const WORK_SETTING_DETAILS_SORT =
+    "How the list sorts when its address names no sort; the first key first. A click on a column head sorts the list for the moment, Shift adds a key.";
+
+const NOT_READ_YET: ReadonlySet<keyof WorkUiSettings> = new Set<keyof WorkUiSettings>([]);
+
+interface ChoiceProps<T extends string> {
+    label: string;
+    list: readonly T[];
+    labels?: Record<T, string>;
+    value: T;
+    onChange: (value: T) => void;
+}
+
+/**
+ * One exclusive choice: Arc's segmented control, narrowed back to the setting's own values. The kit's Segmented
+ * needs vitrinka's `vt-seg` rules, which the kit snapshot does not carry.
+ */
+function Choice<T extends string>({ label, list, labels, value, onChange }: ChoiceProps<T>) {
+    return (
+        <SegmentedControl
+            label={label}
+            options={list.map((option) => ({ value: option, label: labels?.[option] ?? option }))}
+            value={value}
+            onValueChange={(next) => {
+                if (isOneOf(list, next)) {
+                    onChange(next);
+                }
+            }}
+        />
+    );
+}
+
+/** The two switches of the GenesisTools widget inbox; the store's notifier reads them, so they hold for every surface. */
+function WidgetNoticeSettings() {
+    const [widget, setWidget] = useWidgetNotices();
+
+    return (
+        <>
+            <Setting
+                name="notify"
+                label="Watched changes in the widget inbox"
+                detail="Send one quiet widget inbox line when somebody else changes an item you watch, or one below a watched epic. Off by default: a busy epic changes often."
+            >
+                <Switch
+                    aria-label="Widget inbox lines for watched items"
+                    checked={widget.watched}
+                    onCheckedChange={(watched) => setWidget({ watched })}
+                />
+            </Setting>
+            <Setting
+                name="notify"
+                label="Mentions in the widget inbox"
+                detail="Send one quiet widget inbox line when a comment names @owner or @me."
+            >
+                <Switch
+                    aria-label="Widget inbox lines for mentions of you"
+                    checked={widget.mentions}
+                    onCheckedChange={(mentions) => setWidget({ mentions })}
+                />
+            </Setting>
+        </>
+    );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <section className="pt-5" aria-label={title}>
+            <h2 className="px-[var(--work-pad-x)] pb-1 text-[0.75rem] font-medium text-muted-foreground">{title}</h2>
+            <div className="border-t border-[var(--work-hairline)]">{children}</div>
+        </section>
+    );
+}
+
+interface SettingProps {
+    name: keyof WorkUiSettings | "theme";
+    label: string;
+    detail: string;
+    /** The control takes the whole width under the words (a set of chips). */
+    wide?: boolean;
+    children: ReactNode;
+}
+
+function Setting({ name, label, detail, wide = false, children }: SettingProps) {
+    const unread = name !== "theme" && NOT_READ_YET.has(name);
+
+    return (
+        <div
+            className={
+                wide
+                    ? "flex flex-col gap-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-3"
+                    : "flex items-center gap-6 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-2.5"
+            }
+            data-setting={name}
+        >
+            <div className="min-w-0 flex-1">
+                <p className="text-[0.8125rem] leading-5 font-medium">{label}</p>
+                <p className="text-[0.75rem] leading-4 text-muted-foreground">
+                    {detail}
+                    {unread && <span className="work-tone-warn"> No view reads it yet; the choice is kept.</span>}
+                </p>
+            </div>
+            <div className={wide ? "min-w-0" : "flex-none"}>{children}</div>
+        </div>
+    );
+}

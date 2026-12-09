@@ -1,0 +1,251 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
+import { workKeys, writeWork } from "@app/work/ui/lib/hooks";
+import { applyWorkChange } from "@app/work/ui/lib/live";
+import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
+import { retag, typedTags } from "@app/work/ui/lib/tags";
+import { SafeJSON } from "@genesiscz/utils/json";
+import type { ItemState } from "@genesiscz/utils/work/model/vocab";
+import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
+import { QueryClient } from "@tanstack/react-query";
+
+function node(ref: string, depth: number, above: string | null, extra: Partial<OutlineNode> = {}): OutlineNode {
+    return {
+        ref,
+        state: "open",
+        type: "task",
+        title: ref,
+        project: "demo",
+        key: ref,
+        above,
+        via: above === null ? "root" : "parent",
+        depth,
+        children: 0,
+        rollup: { total: 0, open: 0, states: {} },
+        match: true,
+        tags: [],
+        updatedTs: "2026-12-07T12:00:00.000Z",
+        createdTs: "2026-12-07T12:00:00.000Z",
+        stateSinceTs: "2026-12-07T12:00:00.000Z",
+        blockedBy: 0,
+        blocks: 0,
+        ready: false,
+        ...(above !== null ? { parent: above } : {}),
+        ...extra,
+    };
+}
+
+function rollup(states: Partial<Record<ItemState, number>>, open: number) {
+    return { total: Object.values(states).reduce((sum, count) => sum + count, 0), open, states };
+}
+
+/** Two epics: w_a holds w_a1 (with w_a1x below it) and w_a2; w_b holds w_b1. */
+function sample(): OutlineResult {
+    return {
+        project: "demo",
+        truncated: false,
+        nodes: [
+            node("w_a", 0, null, { type: "epic", children: 2, rollup: rollup({ open: 2, done: 1 }, 2), rank: "a" }),
+            node("w_a1", 1, "w_a", { key: "w_a>w_a1", children: 1, rollup: rollup({ done: 1 }, 0), rank: "b" }),
+            node("w_a1x", 2, "w_a1", { key: "w_a>w_a1>w_a1x", state: "done", rank: "c" }),
+            node("w_a2", 1, "w_a", { key: "w_a>w_a2", rank: "d", for: "human", due: "2026-12-10" }),
+            node("w_b", 0, null, { type: "epic", children: 1, rollup: rollup({ open: 1 }, 1), rank: "e" }),
+            node("w_b1", 1, "w_b", { key: "w_b>w_b1", rank: "f" }),
+        ],
+    };
+}
+
+const refs = (result: OutlineResult) => result.nodes.map((entry) => `${"  ".repeat(entry.depth)}${entry.ref}`);
+const byRef = (result: OutlineResult, ref: string) => result.nodes.find((entry) => entry.ref === ref) as OutlineNode;
+
+describe("the outline in the cache", () => {
+    test("the URL's search becomes the params of the read, and nothing else", () => {
+        expect(outlineParams("demo", {})).toEqual({ project: "demo" });
+        expect(
+            outlineParams("demo", { under: "w_a", state: ["open"], tag: ["ui"], q: "tree", closed: true, for: "human" })
+        ).toEqual({ project: "demo", root: "w_a", state: ["open"], tag: ["ui"], q: "tree", closed: true });
+    });
+
+    test("a filter the store does not take keeps a failed node only as the path to a match", () => {
+        const untouched = sample();
+        expect(refineOutline(untouched, {})).toBe(untouched);
+
+        const forHuman = refineOutline(sample(), { for: "human" });
+        expect(refs(forHuman)).toEqual(["w_a", "  w_a2"]);
+        expect(byRef(forHuman, "w_a").match).toBe(false);
+        expect(byRef(forHuman, "w_a2").match).toBe(true);
+
+        expect(refs(refineOutline(sample(), { dueFrom: "2026-12-11" }))).toEqual([]);
+        expect(refs(refineOutline(sample(), { dueTo: "2026-12-10" }))).toEqual(["w_a", "  w_a2"]);
+    });
+
+    test("a move carries the subtree to the new parent, at the asked place, with the counts of both paths", () => {
+        const moved = moveInOutline(sample(), { ref: "w_a1", parent: "w_b", before: "w_b1" });
+
+        expect(refs(moved)).toEqual(["w_a", "  w_a2", "w_b", "  w_a1", "    w_a1x", "  w_b1"]);
+        expect(byRef(moved, "w_a1")).toMatchObject({ above: "w_b", parent: "w_b", via: "parent", key: "w_b>w_a1" });
+        expect(byRef(moved, "w_a1x").key).toBe("w_b>w_a1>w_a1x");
+        expect(byRef(moved, "w_a")).toMatchObject({ children: 1, rollup: rollup({ open: 1 }, 1) });
+        expect(byRef(moved, "w_b")).toMatchObject({ children: 2, rollup: rollup({ open: 2, done: 1 }, 2) });
+    });
+
+    test("a move out of every parent makes a root, and a move with no place keeps the rank's place", () => {
+        const root = moveInOutline(sample(), { ref: "w_a1", parent: null });
+        expect(refs(root)).toEqual(["w_a", "  w_a2", "w_a1", "  w_a1x", "w_b", "  w_b1"]);
+        expect(byRef(root, "w_a1")).toMatchObject({ above: null, via: "root", depth: 0, key: "w_a1" });
+        expect(byRef(root, "w_a1").parent).toBeUndefined();
+
+        const after = moveInOutline(sample(), { ref: "w_a1", parent: "w_a", after: "w_a2" });
+        expect(refs(after)).toEqual(["w_a", "  w_a2", "  w_a1", "    w_a1x", "w_b", "  w_b1"]);
+        expect(byRef(after, "w_a").rollup).toEqual(rollup({ open: 2, done: 1 }, 2));
+    });
+
+    test("a move the outline cannot show leaves it as it is", () => {
+        const before = sample();
+        expect(moveInOutline(before, { ref: "w_a1", parent: "w_elsewhere" })).toBe(before);
+        expect(moveInOutline(before, { ref: "w_a", parent: "w_a1" })).toBe(before);
+        expect(moveInOutline(before, { ref: "w_missing", parent: null })).toBe(before);
+    });
+
+    test("a changed state moves the counts of every node above", () => {
+        const input = sample();
+        const done = patchOutline(input, ["w_a2"], { state: "done" });
+        expect(byRef(done, "w_a2").state).toBe("done");
+        expect(byRef(done, "w_a").rollup).toEqual(rollup({ open: 1, done: 2 }, 1));
+        // A node the patch does not touch keeps its identity, so its row does not render again.
+        expect(byRef(done, "w_b")).toBe(byRef(input, "w_b"));
+
+        const same = sample();
+        expect(patchOutline(same, ["w_missing"], { state: "done" })).toBe(same);
+    });
+});
+
+describe("a write through the web door", () => {
+    const realFetch = globalThis.fetch;
+    const sent: { url: string; body: { params: unknown; call: { request?: string; project?: string } } }[] = [];
+
+    function answer(reply: unknown, status = 200, during?: () => void): void {
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL, init?: RequestInit) => {
+                sent.push({ url: String(input), body: SafeJSON.parse(String(init?.body), { strict: true }) });
+                during?.();
+                return new Response(SafeJSON.stringify(reply), { status });
+            },
+            { preconnect: realFetch.preconnect }
+        );
+    }
+
+    function seeded(): { client: QueryClient; key: readonly unknown[] } {
+        const client = new QueryClient();
+        const key = workKeys.method("outline", { project: "demo" });
+        client.setQueryData(key, sample());
+        return { client, key };
+    }
+
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+        sent.length = 0;
+    });
+
+    test("a move shows in the cached outline before the reply, carries a request id, and leaves the cache stale", async () => {
+        const { client, key } = seeded();
+        let aboveDuringCall: string | null | undefined;
+        answer({ v: 1, verb: "move", ok: true, data: { items: [] }, diagnostics: [], next: [] }, 200, () => {
+            aboveDuringCall = byRef(client.getQueryData(key) as OutlineResult, "w_a1").above;
+        });
+
+        const reply = await writeWork(client, "move", {
+            params: { ref: "w_a1", parent: "w_b" },
+            call: { project: "demo" },
+            optimistic: (outline) => moveInOutline(outline, { ref: "w_a1", parent: "w_b" }),
+        });
+        expect(aboveDuringCall).toBe("w_b");
+        expect(reply.ok).toBe(true);
+        expect(sent).toHaveLength(1);
+        expect(sent[0].url).toBe("/api/work/call/move");
+        expect(sent[0].body.params).toEqual({ ref: "w_a1", parent: "w_b" });
+        expect(sent[0].body.call.project).toBe("demo");
+        expect(isOwnRequest(sent[0].body.call.request ?? "")).toBe(true);
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    });
+
+    test("a refused move puts the old rows back and throws the store's diagnostic", async () => {
+        const { client, key } = seeded();
+        const before = client.getQueryData(key) as OutlineResult;
+        answer({
+            v: 1,
+            verb: "move",
+            ok: false,
+            diagnostics: [{ code: "PARENT_CYCLE", severity: "error", message: "w_b is below w_a1." }],
+            next: [],
+        });
+
+        const write = writeWork(client, "move", {
+            params: { ref: "w_a1", parent: "w_b" },
+            optimistic: (outline) => moveInOutline(outline, { ref: "w_a1", parent: "w_b" }),
+        });
+
+        const error = await write.catch((thrown: unknown) => thrown);
+        expect(error).toBeInstanceOf(WorkCallError);
+        expect((error as WorkCallError).diagnostics[0].code).toBe("PARENT_CYCLE");
+        expect((error as WorkCallError).message).toBe("w_b is below w_a1.");
+        expect(client.getQueryData<OutlineResult>(key)).toEqual(before);
+    });
+
+    test("a refusal of the door itself also puts the old rows back, and a dry run touches no cache", async () => {
+        const { client, key } = seeded();
+        const before = client.getQueryData(key) as OutlineResult;
+        answer({ error: "surface", message: "A write needs the x-work-surface header." }, 403);
+
+        const error = await writeWork(client, "finish", {
+            params: { ref: "w_a2", proof: "ran it" },
+            optimistic: (outline) => patchOutline(outline, ["w_a2"], { state: "done" }),
+        }).catch((thrown: unknown) => thrown);
+        expect((error as WorkCallError).status).toBe(403);
+        expect(client.getQueryData<OutlineResult>(key)).toEqual(before);
+
+        const fresh = seeded();
+        answer({ v: 1, verb: "move", ok: true, data: { items: [] }, diagnostics: [], next: [], dryRun: true });
+        await writeWork(fresh.client, "move", {
+            params: { ref: "w_a1", parent: "w_b" },
+            call: { dryRun: true },
+            optimistic: (outline) => moveInOutline(outline, { ref: "w_a1", parent: "w_b" }),
+        });
+        expect(byRef(fresh.client.getQueryData(fresh.key) as OutlineResult, "w_a1").above).toBe("w_a");
+        expect(fresh.client.getQueryState(fresh.key)?.isInvalidated).toBe(false);
+        expect(sent.at(-1)?.body.call.request).toBeUndefined();
+    });
+
+    test("the live link drops the echo of this tab's write and marks the rest stale by item", async () => {
+        const { client, key } = seeded();
+        const shown = workKeys.method("show", { ref: "w_a2" });
+        const other = workKeys.method("show", { ref: "w_b1" });
+        client.setQueryData(shown, { item: { id: "w_a2" }, children: [] });
+        client.setQueryData(other, { item: { id: "w_b1" }, children: [] });
+        answer({ v: 1, verb: "comment", ok: true, data: { items: [] }, diagnostics: [], next: [] });
+        await writeWork(client, "comment", { params: { ref: "w_a2", text: "seen" } });
+        const own = sent[0].body.call.request ?? "";
+        client.setQueryData(key, sample());
+
+        expect(applyWorkChange(client, { seq: 2, items: ["w_a2"], requests: [own], unnamed: 0 })).toBe("echo");
+        expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+
+        // The same report with a change that names no request: another surface wrote in the same moment.
+        client.setQueryData(shown, { item: { id: "w_a2" }, children: [] });
+        client.setQueryData(other, { item: { id: "w_b1" }, children: [] });
+        expect(applyWorkChange(client, { seq: 3, items: ["w_a2"], requests: [own], unnamed: 1 })).toBe("stale");
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+        expect(client.getQueryState(shown)?.isInvalidated).toBe(true);
+        expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+    });
+});
+
+describe("bulk tags", () => {
+    test("reads typed tags once each and names a change only when the list changes", () => {
+        expect(typedTags(" ui, release ,ui,, ")).toEqual(["ui", "release"]);
+        expect(retag(["ui"], ["ui", "release"], "add")).toEqual(["ui", "release"]);
+        expect(retag(["ui", "release"], ["ui"], "add")).toBeUndefined();
+        expect(retag(["ui", "release"], ["ui", "docs"], "remove")).toEqual(["release"]);
+        expect(retag(["release"], ["ui"], "remove")).toBeUndefined();
+    });
+});

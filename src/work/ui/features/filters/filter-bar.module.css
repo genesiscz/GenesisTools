@@ -1,0 +1,70 @@
+/* The Arc filter toolbar sits in the workspace bar, which already draws the hairline under it, so the toolbar has no
+   frame of its own: a framed panel inside the bar reads as a box in a box. These rules are unlayered like Arc's
+   module and one step more specific, so they win without !important. */
+.filters,
+.filters > [role="group"] {
+    display: contents;
+}
+
+/* The chips sit in the free room of the first row, next to the search field (W1-56); they move to a row of their own
+   only when that room is narrower than about two chips. */
+.filters > [role="group"] > div:first-of-type {
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+
+/* No filter: Arc's "No filters applied" note keeps its room empty. */
+.filters > [role="group"]:not(:has([data-chip-remove])) > div:first-of-type {
+    visibility: hidden;
+}
+
+/* The actions (add filter, due, views, clear all) sit at the end of the first row, closer than Arc's default. */
+.filters > [role="group"] > div:nth-of-type(2) {
+    gap: 0.25rem;
+    margin-left: auto;
+}
+
+/* "Clear all" is a live button, not a dim note (W1-58). It is the only button the toolbar wraps in a slot span. */
+.filters > [role="group"] > div:nth-of-type(2) > span > button {
+    color: var(--foreground);
+    font-weight: 500;
+}
+
+.filters > [role="group"] > div:nth-of-type(2) > span > button:hover {
+    color: var(--primary);
+    text-decoration: underline;
+}
+
+/* Narrow windows (M2-28): the toolbar keeps one line, so the chips go to a row of their own under it, at their full
+   width, instead of being squeezed to nothing between the search field and the buttons. */
+@media (max-width: 999px) {
+    .filters > [role="group"] > div:first-of-type {
+        flex: 1 0 100%;
+        order: 99;
+    }
+
+    .filters > [role="group"]:not(:has([data-chip-remove])) > div:first-of-type {
+        display: none;
+    }
+}
+
+.status:empty {
+    display: none;
+}
+
+/* The search field keeps its label for screen readers only: the bar has no room for a visible one. */
+/* The field's frame is the same hairline as the buttons beside it; hover and focus still raise it. */
+.query {
+    --arc-border-strong: var(--arc-border);
+    width: 12rem;
+    flex: none;
+}
+
+.query > div > label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

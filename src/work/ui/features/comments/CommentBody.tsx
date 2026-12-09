@@ -1,0 +1,167 @@
+/**
+ * One comment in the activity (M1-23, M3-21, W3-24): its text with mentions as links, an "edited" mark, Reply, and
+ * Edit and Delete on your own comments. The store keeps every earlier text in its journal; an edit can be undone.
+ */
+
+import { CopyLineLink } from "@app/work/ui/features/detail/LineLink";
+import { InlineError, MARKDOWN_CLASS } from "@app/work/ui/features/detail/parts";
+import { formatDate } from "@app/work/ui/lib/dates";
+import { writeWork } from "@app/work/ui/lib/hooks";
+import { pushUndo } from "@app/work/ui/lib/undo";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button } from "@ui/vitrinka/atoms/button";
+import { useState } from "react";
+import { CommentComposer } from "./CommentComposer";
+import { MentionMarkdown } from "./MentionMarkdown";
+
+export interface ShownCommentLine {
+    /** The comment's id, as `show` gives it. */
+    id: string;
+    text: string;
+    edited?: string;
+    deleted?: boolean;
+    /** Written by the owner, so this person may edit and delete it. */
+    own: boolean;
+    writer: string;
+}
+
+export function CommentBody({
+    comment,
+    itemRef,
+    project,
+    people,
+    editing,
+    onEdit,
+    onDoneEditing,
+    onReply,
+    onOpenItem,
+    link,
+}: {
+    comment: ShownCommentLine;
+    itemRef: string;
+    project: string;
+    people: readonly string[];
+    editing: boolean;
+    onEdit: () => void;
+    onDoneEditing: () => void;
+    onReply: () => void;
+    onOpenItem?: (ref: string) => void;
+    /** The address of this comment's line (`/item/<ref>#log-<seq>`); Copy link copies it (M3-15). */
+    link?: string;
+}) {
+    const client = useQueryClient();
+    const [asking, setAsking] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<unknown>(null);
+
+    if (comment.deleted === true) {
+        return (
+            <p className="text-xs text-muted-foreground italic" data-comment={comment.id} data-deleted>
+                This comment was deleted. The item's journal keeps its text.
+            </p>
+        );
+    }
+
+    const editText = (text: string) =>
+        writeWork(client, "commentEdit", {
+            params: { ref: itemRef, comment: comment.id, text },
+            call: { project },
+            undo: false,
+        });
+
+    if (editing) {
+        return (
+            <CommentComposer
+                project={project}
+                people={people}
+                initial={comment.text}
+                label="Edit the comment"
+                submitLabel="Save"
+                autoFocus
+                onCancel={onDoneEditing}
+                onSubmit={async (text) => {
+                    if (text !== comment.text.trim()) {
+                        const before = comment.text;
+                        await editText(text);
+                        pushUndo({
+                            label: "Comment edit",
+                            undo: async () => {
+                                await editText(before);
+                            },
+                            redo: async () => {
+                                await editText(text);
+                            },
+                        });
+                    }
+
+                    onDoneEditing();
+                }}
+            />
+        );
+    }
+
+    const remove = async (): Promise<void> => {
+        setBusy(true);
+        setError(null);
+
+        try {
+            await writeWork(client, "commentDelete", {
+                params: { ref: itemRef, comment: comment.id },
+                call: { project },
+                undo: false,
+            });
+            setAsking(false);
+        } catch (failure) {
+            setError(failure);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="group/comment flex flex-col gap-1" data-comment={comment.id}>
+            <MentionMarkdown md={comment.text} className={MARKDOWN_CLASS} onOpenItem={onOpenItem} />
+            <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                {comment.edited !== undefined && (
+                    <span title={`Edited ${formatDate(comment.edited, "dayTime")}`} data-comment-edited>
+                        edited {formatDate(comment.edited, "relative")}
+                    </span>
+                )}
+                {asking ? (
+                    <span className="flex items-center gap-1" role="group" aria-label="Delete the comment?">
+                        <span className="work-tone-warn">Delete this comment? The journal keeps its text.</span>
+                        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void remove()}>
+                            Delete
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsking(false)}>
+                            Keep
+                        </Button>
+                    </span>
+                ) : (
+                    <span className="flex items-center gap-1">
+                        <Button size="sm" variant="ghost" onClick={onReply} aria-label={`Reply to ${comment.writer}`}>
+                            Reply
+                        </Button>
+                        {link !== undefined && <CopyLineLink link={link} />}
+                        {comment.own && (
+                            <>
+                                <Button size="sm" variant="ghost" onClick={onEdit} aria-label="Edit your comment">
+                                    Edit
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setAsking(true)}
+                                    aria-label="Delete your comment"
+                                >
+                                    Delete
+                                </Button>
+                            </>
+                        )}
+                    </span>
+                )}
+            </div>
+            <InlineError error={error} />
+        </div>
+    );
+}

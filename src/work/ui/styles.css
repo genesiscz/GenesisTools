@@ -1,0 +1,379 @@
+@import 'tailwindcss';
+@import '@ui/theme/styles.css';
+@import '@ui/arc/tokens.css';
+@import '@ui/vitrinka/tokens.css';
+@import '@ui/vitrinka/app-rules.css';
+@import '@ui/vitrinka/host-rules.css';
+@source "../../utils/ui";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Arc controls draw no focus mark of their own: Arc's foundation gives one rule for all of them. It sits in the base
+   layer, so a component that sets its own ring with utilities keeps it. */
+@layer base {
+    :focus-visible {
+        outline: var(--arc-focus-outline-width) solid var(--arc-focus-outline);
+        outline-offset: var(--arc-focus-outline-offset);
+    }
+}
+
+/* The work dashboard's own look: quiet and dense. Hairlines between rows, one accent, a 4% wash for hover, mono
+   only for refs, counts and dates. Every colour comes from a theme token, so the three themes repaint all of it. */
+:root {
+    --work-row-h: 2rem;
+    --work-pad-x: 0.75rem;
+    --work-bar-h: 2.5rem;
+    /* The compact top bar of the shell: 44 px and its hairline. */
+    --work-header-h: calc(2.75rem + 1px);
+    --work-hairline: color-mix(in oklch, var(--border) 70%, transparent);
+    --work-wash: color-mix(in oklch, var(--foreground) 4%, transparent);
+    --work-wash-strong: color-mix(in oklch, var(--foreground) 8%, transparent);
+    /* The theme's chart slots: cyan, green and amber in the native and the cyberpunk theme. */
+    --work-tone-info: var(--chart-2);
+    --work-tone-progress: var(--primary);
+    --work-tone-success: var(--chart-3);
+    --work-tone-warn: color-mix(in oklch, var(--chart-1) 55%, var(--destructive));
+    --work-tone-danger: var(--destructive);
+}
+
+/* Gold-bento orders its chart slots another way and keeps `--accent` for a hover surface, so it names its hues. */
+.gold-bento {
+    --work-tone-info: var(--teal);
+    --work-tone-success: var(--sage);
+    --work-tone-warn: var(--apricot);
+}
+
+[data-density="comfortable"] {
+    --work-row-h: 2.5rem;
+    --work-pad-x: 1rem;
+    --work-bar-h: 3rem;
+}
+
+/* A workspace fills the window under the top bar; its views scroll inside it. */
+.work-page {
+    display: flex;
+    flex-direction: column;
+    height: calc(100svh - var(--work-header-h));
+    min-height: 0;
+}
+
+.work-bar {
+    display: flex;
+    /* A second row holds the filter chips when a filter is set. */
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    flex: none;
+    min-height: var(--work-bar-h);
+    padding-block: 0.25rem;
+    padding-inline: var(--work-pad-x);
+    border-bottom: 1px solid var(--work-hairline);
+}
+
+.work-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+
+.work-main {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+}
+
+.work-detail {
+    flex: none;
+    width: min(30rem, 42vw);
+    overflow: auto;
+    border-inline-start: 1px solid var(--work-hairline);
+    background: var(--background);
+}
+
+/* A page that is a plain column: overview, triage, settings, an item on its own page. */
+.work-scroll {
+    max-width: 64rem;
+    margin-inline: auto;
+    padding: 1rem var(--work-pad-x) 3rem;
+}
+
+.work-rows {
+    display: flex;
+    flex-direction: column;
+}
+
+.work-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    height: var(--work-row-h);
+    flex: none;
+    padding-inline: var(--work-pad-x);
+    border-bottom: 1px solid var(--work-hairline);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    text-align: start;
+    color: var(--foreground);
+    cursor: default;
+}
+
+.work-row:hover {
+    background: var(--work-wash);
+}
+
+.work-row[aria-current="true"],
+.work-row[aria-selected="true"] {
+    background: var(--work-wash-strong);
+}
+
+.work-row:focus-visible,
+.work-link:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+
+.work-row[data-match="false"] {
+    color: var(--muted-foreground);
+}
+
+.work-row-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.work-ref,
+.work-count {
+    flex: none;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground);
+}
+
+.work-glyph {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+}
+
+.work-link {
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+    border-radius: 0.375rem;
+    padding: 0.25rem 0.5rem;
+}
+
+.work-link:hover {
+    color: var(--foreground);
+    background: var(--work-wash);
+}
+
+/* A link that is a switch (the timeline's "Dated only") shows when it is on. */
+.work-link[aria-pressed="true"] {
+    color: var(--foreground);
+    background: var(--work-wash-strong);
+}
+
+.work-note {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 2.5rem var(--work-pad-x);
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+}
+
+.work-tone-neutral { color: var(--foreground); }
+.work-tone-muted { color: var(--muted-foreground); }
+.work-tone-info { color: var(--work-tone-info); }
+.work-tone-progress { color: var(--work-tone-progress); }
+.work-tone-success { color: var(--work-tone-success); }
+.work-tone-warn { color: var(--work-tone-warn); }
+.work-tone-danger { color: var(--work-tone-danger); }
+
+/* P8: the tree of epics in the sidebar. It hides with the labels when the sidebar is an icon rail. */
+.work-side-tree {
+    max-height: 40vh;
+    overflow-y: auto;
+    padding: 0 0 0.25rem;
+}
+
+[data-collapsible="icon"] .work-side-tree {
+    display: none;
+}
+
+/* The same face as the label of a sidebar group ("Projects"), so the two heads read as one list of sections. */
+.work-side-label {
+    padding: 0.5rem 0.5rem 0.25rem;
+    font-size: 10px;
+    font-weight: 600;
+    color: color-mix(in oklch, var(--sidebar-primary) 70%, transparent);
+}
+
+/* The Settings link of the sidebar footer, and any row that is the page on screen. */
+.work-row[aria-current="page"] {
+    background: var(--work-wash-strong);
+    color: var(--sidebar-primary, var(--primary));
+}
+
+/* The epic the workspace shows: the same mark as the open project in the sidebar (W1-8). */
+.work-side-tree [role="treeitem"][aria-selected="true"] {
+    background: color-mix(in oklch, var(--sidebar-primary, var(--primary)) 15%, transparent);
+    color: var(--sidebar-primary, var(--primary));
+    box-shadow: inset 2px 0 0 var(--sidebar-primary, var(--primary));
+}
+
+/* The three looks (W1-2, W2-3). Native stays the quiet one. Cyberpunk lines the rows with its cyan, marks the
+   current row with a lit edge and sets refs in its accent; the shell adds its grid and scan lines. Gold bento is
+   warm and soft: champagne washes, rounded rows, wider breathing room. Every value is a theme token. */
+.cyberpunk {
+    --work-hairline: color-mix(in oklch, var(--secondary) 22%, transparent);
+    --work-wash: color-mix(in oklch, var(--secondary) 7%, transparent);
+    --work-wash-strong: color-mix(in oklch, var(--secondary) 15%, transparent);
+}
+
+.cyberpunk .work-row[aria-current="true"],
+.cyberpunk .work-row[aria-selected="true"] {
+    box-shadow:
+        inset 2px 0 0 var(--secondary),
+        inset 0 0 12px color-mix(in oklch, var(--secondary) 12%, transparent);
+}
+
+.cyberpunk .work-ref,
+.cyberpunk .work-count {
+    color: color-mix(in oklch, var(--secondary) 65%, var(--muted-foreground));
+}
+
+.cyberpunk .work-bar {
+    background: color-mix(in oklch, var(--background) 80%, var(--secondary) 4%);
+    border-bottom-color: color-mix(in oklch, var(--secondary) 35%, transparent);
+}
+
+.gold-bento {
+    --work-hairline: color-mix(in oklch, var(--primary) 10%, transparent);
+    --work-wash: color-mix(in oklch, var(--primary) 6%, transparent);
+    --work-wash-strong: color-mix(in oklch, var(--primary) 13%, transparent);
+}
+
+.gold-bento .work-row {
+    border-bottom-color: transparent;
+    border-radius: 0.5rem;
+}
+
+.gold-bento .work-rows,
+.gold-bento .work-bar {
+    padding-inline: 0.25rem;
+}
+
+.gold-bento .work-bar {
+    background: var(--card);
+    border-bottom-color: var(--work-hairline);
+}
+
+.gold-bento .work-ref,
+.gold-bento .work-count {
+    color: color-mix(in oklch, var(--primary) 55%, var(--muted-foreground));
+}
+
+/* The activity line an address names (#log-<seq>, M2-24). */
+li[data-anchored] {
+    border-radius: 0.375rem;
+    background: var(--work-wash);
+    box-shadow: inset 2px 0 0 var(--primary);
+}
+
+/* The kit's own tokens per look: Cyberpunk turns the lines, the raised surfaces and the accent to its cyan, Gold
+   bento raises its surfaces warm and rounds the rows. Native keeps the theme's values. With the kit palette
+   (data-look="vitrinka" on the same root) the kit's tokens win, so these stay out (W3-44); the sidebar's tokens are
+   the shell's and follow the theme either way (W2-3). */
+.cyberpunk {
+    --sidebar: color-mix(in oklab, var(--secondary) 6%, var(--background));
+    --sidebar-border: color-mix(in oklab, var(--secondary) 30%, var(--background));
+    --sidebar-primary: var(--secondary);
+}
+
+.cyberpunk:not([data-look="vitrinka"]) {
+    --hairline: color-mix(in oklab, var(--secondary) 28%, var(--background));
+    --hairline-2: color-mix(in oklab, var(--secondary) 42%, var(--background));
+    --surface: color-mix(in oklab, var(--secondary) 7%, var(--card));
+    --bg-sb: color-mix(in oklab, var(--secondary) 5%, var(--sidebar));
+    --vk-accent: var(--secondary);
+    --vk-accent-ink: var(--secondary);
+    --vk-on-accent: var(--secondary-foreground);
+}
+
+.cyberpunk .kit-row {
+    border-bottom: 1px solid var(--work-hairline);
+}
+
+.cyberpunk .work-page {
+    background: color-mix(in oklab, var(--secondary) 3%, var(--background));
+}
+
+.cyberpunk .kit-row[aria-selected="true"],
+.cyberpunk .kit-row[data-selected] {
+    box-shadow: inset 2px 0 0 var(--secondary);
+}
+
+.gold-bento:not([data-look="vitrinka"]) {
+    --hairline: color-mix(in oklab, var(--primary) 14%, var(--background));
+    --surface: color-mix(in oklab, var(--primary) 5%, var(--card));
+}
+
+.gold-bento .kit-row {
+    border-radius: 0.5rem;
+}
+
+.gold-bento .kit-row:hover {
+    background: var(--work-wash);
+}
+
+.gold-bento {
+    --sidebar: var(--card);
+}
+
+/* Narrow windows (W1-7, W2-1, W2-2, M2-28). Under 1000 px the sidebar is an icon rail (the shell folds it), the
+   toolbar keeps one line and scrolls sideways, and the detail lies over the view instead of squeezing it. */
+@media (max-width: 999px) {
+    .work-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .work-bar > * {
+        flex: none;
+    }
+
+    /* With a filter set, the chips take the second row (M2-28). */
+    .work-bar:has([data-chip-remove]) {
+        flex-wrap: wrap;
+    }
+
+    .work-body {
+        position: relative;
+    }
+
+    .work-detail {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-end: 0;
+        z-index: 20;
+        width: min(30rem, 92%);
+        box-shadow: -12px 0 32px -12px color-mix(in oklch, var(--background) 30%, black 70%);
+    }
+}
+
+/* A phone: the detail takes the whole width. */
+@media (max-width: 719px) {
+    .work-detail {
+        width: 100%;
+    }
+}

@@ -115,3 +115,17 @@ Benchmark `scripts/benchmarks/meetings/speaker-precision.ts`.
 | --- | --- | --- | --- | --- |
 | 0051 | [Share device pairing, publication kinds and transports across tools](0051-pairing-and-publishing-layer.md) | Accepted | 2026-11-26 | Pairing and publishing build spec |
 | 0052 | [Watch classified ads in a new tool with typed source chains and a completeness-gated event history](0052-bazar-source-chains-and-event-history.md) | Accepted | 2026-12-01 | PS5 Pro monitor arena |
+
+## Work web
+
+Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
+
+| Number | Decision | Status | Date | Source |
+| --- | --- | --- | --- | --- |
+| 0053 | [Serve the work dashboard's reads and writes from the dashboard's own server, with no daemon](0053-work-web-door.md) | Accepted | 2026-12-07 | P5, P8 |
+| 0054 | [Order siblings with one rank per item in one key space](0054-work-item-rank.md) | Accepted | 2026-12-07 | P1 |
+| 0055 | [Place Arc components by their licence and theme them through renamed variables](0055-arc-placement-by-licence.md) | Accepted | 2026-12-07 | D3, D5, P6 |
+| 0056 | [Copy the vitrinka kit into the shared UI package and give it its look through tokens](0056-vitrinka-kit-snapshot.md) | Accepted | 2026-12-07 | D2, D4, P7 |
+| 0057 | [Keep a tag a word on the item and add a registry of facts about the word](0057-tag-registry.md) | Accepted | 2026-12-08 | UX round P1 |
+| 0058 | [Keep the dashboard's UI state in work.db, one revisioned row per namespaced key](0058-ui-state-in-work-db.md) | Accepted | 2026-12-08 | UX round P4 |
+| 0059 | [Attachments are pointers, and a pasted file is a copy in the work store's folder](0059-work-attachments-as-pointers.md) | Accepted | 2026-12-09 | UX round F2 |

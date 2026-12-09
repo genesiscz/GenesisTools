@@ -74,6 +74,17 @@ uniqueness — wire it into a test/launcher when adding a dashboard.
   (`lint:dashboard`), own vite. **Do not** alias-rewrite or restyle it
   without working inside `src/dashboard/apps/web` conventions.
 
+**work** (the project manager over the work store)
+
+- **Shell:** `@ui/custom/AppShell` (sidebar, compact). TanStack Start; the root route renders in the browser only.
+- **Theme:** shared `@ui/theme`, default `native`, with the switch to `cyberpunk` and `gold-bento`. On top:
+  `@ui/arc/tokens.css` (Arc's variables from the theme tokens) and `@ui/vitrinka/tokens.css` (the kit's variables
+  from the theme tokens, vitrinka's own palette under `[data-look="vitrinka"]`). Its own stylesheet holds layout
+  classes only (`work-*`), with no literal colour.
+- **Components:** `@ui/components/*`, Arc (`@ui/arc/*`, Pro items in `src/work/ui/arc-pro/`) and the vitrinka kit
+  (`@ui/vitrinka/*`). See `docs/adr/0055` and `0056`.
+- **Auth:** none; bound to 127.0.0.1.
+
 ## Family C — Bespoke shell, correct shared-theme consumer
 
 **youtube**
@@ -156,6 +167,7 @@ beats reinventing it.
 |---|---|---|---|---|---|---|
 | clarity / shops / reas | A | `DashboardLayout` (top-nav) | shared `@ui/theme` + nexus | yes | **yes → fixed 2026-05-18** | none |
 | dashboard | B | `AppShell` (sidebar) | inlined shared tokens + WOW | yes | no (reference) | WorkOS |
+| work | B | `AppShell` (sidebar) | shared `@ui/theme` (`native`) + Arc and kit tokens | yes (+ `@ui/arc`, `@ui/vitrinka`) | no (new 2026-12-07) | none |
 | youtube | C | own `Sidebar`+`Topbar` | shared `@ui/theme` (`.cyberpunk`) | yes (+ `youtube/*`) | no (correct consumer) | none |
 | dev-dashboard | D | own | private `--dd-*` | no | no (grandfathered) | basic-auth |
 | claude-history | E | own | own | partial | not audited | none |

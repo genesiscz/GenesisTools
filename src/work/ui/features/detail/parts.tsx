@@ -1,0 +1,244 @@
+/** Small parts the sections of the item detail share: a row of the properties, an inline editor, a date. */
+
+import { ItemLink } from "@app/work/ui/components/ItemLink";
+import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { formatDate } from "@app/work/ui/lib/dates";
+import { useItem } from "@app/work/ui/lib/hooks";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { Input } from "@ui/vitrinka/atoms/input";
+import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+
+/** The store's own words for a refused write, small enough to sit under a field. */
+export function InlineError({ error }: { error: unknown }) {
+    if (error === null || error === undefined) {
+        return null;
+    }
+
+    return (
+        <p className="mt-1 text-xs work-tone-danger" role="alert">
+            {error instanceof Error ? error.message : String(error)}
+        </p>
+    );
+}
+
+/** One row of the properties: the label, then the value or its control. */
+export function PropRow({ label, field, children }: { label: string; field: string; children: ReactNode }) {
+    return (
+        <div className="contents" data-field={field}>
+            <dt className="py-1 text-[0.8125rem] text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 py-1 text-[0.8125rem] break-words">{children}</dd>
+        </div>
+    );
+}
+
+/**
+ * The look of rendered markdown in the panel: lists keep their markers, a code block sits in its own box with its own
+ * scroll, a long word or address wraps, and every heading stays smaller than the item's title.
+ */
+export const MARKDOWN_CLASS = [
+    "min-w-0 max-w-full text-[0.8125rem] [overflow-wrap:anywhere]",
+    "[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_p+p]:mt-2",
+    "[&_h1]:mt-3 [&_h1]:mb-1 [&_h1]:text-[0.9375rem] [&_h1]:font-semibold",
+    "[&_h2]:mt-3 [&_h2]:mb-1 [&_h2]:text-[0.875rem] [&_h2]:font-semibold",
+    "[&_h3]:mt-2 [&_h3]:mb-1 [&_h3]:text-[0.8125rem] [&_h3]:font-semibold",
+    "[&_h4]:mt-2 [&_h4]:text-[0.8125rem] [&_h4]:font-medium [&_h5]:text-[0.8125rem] [&_h6]:text-[0.8125rem]",
+    "[&_pre]:my-2 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-[var(--work-hairline)] [&_pre]:bg-[var(--work-wash)] [&_pre]:p-2 [&_pre]:[overflow-wrap:normal]",
+    "[&_pre_code]:whitespace-pre [&_code]:font-mono [&_code]:text-xs [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-[var(--work-wash)] [&_:not(pre)>code]:px-1",
+    "[&_a]:underline [&_a]:break-all [&_img]:max-w-full [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto",
+].join(" ");
+
+/** A quiet line for an empty part: what is missing and how to fill it. */
+export function Hint({ children }: { children: ReactNode }) {
+    return <p className="text-[0.8125rem] text-muted-foreground">{children}</p>;
+}
+
+/** A time in the person's own zone, in the dashboard's one date format; the stored value is its title. */
+export function When({ ts }: { ts: string }) {
+    return (
+        <time className="work-ref" dateTime={ts} title={ts}>
+            {formatDate(ts, "dayTime")}
+        </time>
+    );
+}
+
+interface InlineTextProps {
+    /** The accessible name of the field. */
+    label: string;
+    value: string;
+    placeholder: string;
+    onSave: (next: string) => Promise<unknown>;
+    type?: "text" | "date" | "number";
+    className?: string;
+    /** How the value reads when it is not edited; default the value itself. */
+    display?: ReactNode;
+    /** Several lines: Enter makes a new line, Cmd or Ctrl and Enter saves. */
+    multiline?: boolean;
+    /** Called when the field opens, so the caller can keep the revision the edit started from. */
+    onStart?: () => void;
+    /** Shown under the open field, beside the store's words: a conflict, a hint. */
+    note?: ReactNode;
+}
+
+/**
+ * A value that turns into a field on a press. Enter or leaving the field saves, Escape keeps the old value. A
+ * refused save keeps the field open with the store's words under it.
+ */
+export function InlineText({
+    label,
+    value,
+    placeholder,
+    onSave,
+    type = "text",
+    className,
+    display,
+    multiline = false,
+    onStart,
+    note,
+}: InlineTextProps) {
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState(value);
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<unknown>(null);
+    // Escape unmounts the field; a blur that follows must not save the draft it threw away.
+    const cancelled = useRef(false);
+
+    const start = (): void => {
+        cancelled.current = false;
+        setDraft(value);
+        setError(null);
+        setEditing(true);
+        onStart?.();
+    };
+
+    const save = async (): Promise<void> => {
+        if (cancelled.current || saving) {
+            return;
+        }
+
+        if (draft.trim() === value.trim()) {
+            setEditing(false);
+            return;
+        }
+
+        setSaving(true);
+
+        try {
+            await onSave(draft.trim());
+            setEditing(false);
+            setError(null);
+        } catch (failure) {
+            setError(failure);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    if (!editing) {
+        return (
+            <>
+                <button
+                    type="button"
+                    className={cn(
+                        "-mx-1 max-w-full rounded px-1 text-start hover:bg-[var(--work-wash)] focus-visible:outline-2",
+                        multiline && "whitespace-pre-wrap",
+                        className
+                    )}
+                    aria-label={`${label}: ${value || placeholder}. Press to edit`}
+                    onClick={start}
+                >
+                    {value.length > 0 ? (
+                        (display ?? value)
+                    ) : (
+                        <span className="text-muted-foreground">{placeholder}</span>
+                    )}
+                </button>
+                <InlineError error={error} />
+            </>
+        );
+    }
+
+    const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+        if (event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            void save();
+        }
+
+        if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            cancelled.current = true;
+            setEditing(false);
+            setError(null);
+        }
+    };
+
+    return (
+        <div className="min-w-0">
+            {multiline ? (
+                <textarea
+                    // The field appears because the person asked for it, so it takes the focus.
+                    autoFocus
+                    rows={3}
+                    value={draft}
+                    aria-label={label}
+                    disabled={saving}
+                    className="w-full resize-y rounded-md border border-input bg-background px-2 py-1 text-[0.8125rem] outline-none focus:ring-1 focus:ring-ring"
+                    onChange={(event) => setDraft(event.target.value)}
+                    onBlur={() => void save()}
+                    onKeyDown={onKeyDown}
+                />
+            ) : (
+                <Input
+                    // The field appears because the person asked for it, so it takes the focus.
+                    autoFocus
+                    size="sm"
+                    type={type}
+                    value={draft}
+                    aria-label={label}
+                    disabled={saving}
+                    onChange={(event) => setDraft(event.target.value)}
+                    onBlur={() => void save()}
+                    onKeyDown={onKeyDown}
+                />
+            )}
+            {note}
+            <InlineError error={error} />
+        </div>
+    );
+}
+
+/** A reference to another item: its state, its ref and its title, which open it. */
+export function ItemLine({
+    itemRef,
+    onOpenItem,
+    trailing,
+    known,
+}: {
+    itemRef: string;
+    onOpenItem: (ref: string) => void;
+    trailing?: ReactNode;
+    /** The row when the caller already has it; else the line reads the item. */
+    known?: { state: string; title: string };
+}) {
+    const read = useItem(known === undefined ? itemRef : undefined);
+    const state = known?.state ?? read.data?.item.state;
+    const title = known?.title ?? read.data?.item.title;
+
+    return (
+        <div className="work-row gap-2 px-0" data-ref={itemRef}>
+            {state !== undefined ? <StateGlyph state={state} /> : <span className="work-glyph" />}
+            <ItemLink
+                itemRef={itemRef}
+                onOpen={onOpenItem}
+                className="work-row-title text-start hover:underline"
+                data-peek-ref={itemRef}
+            >
+                <span className="work-ref me-2">{itemRef}</span>
+                {/* A pause between the ref and the title for a screen reader; the eye reads the gap. */}
+                <span className="sr-only">, </span>
+                {title ?? (read.isError ? "Not readable" : "")}
+            </ItemLink>
+            {trailing}
+        </div>
+    );
+}
