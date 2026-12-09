@@ -1,4 +1,5 @@
-import { CHART_WEEKS, ChartsPage, type ChartsSearch } from "@app/work/ui/features/views/ChartsPage";
+import { ChartsPage, type ChartsSearch } from "@app/work/ui/features/views/ChartsPage";
+import { CHART_WEEKS } from "@app/work/ui/features/views/charts-model";
 import { createFileRoute } from "@tanstack/react-router";
 
 function text(value: unknown): string | undefined {
