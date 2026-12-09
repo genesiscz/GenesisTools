@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -225,6 +225,70 @@ describe("indexedClaudeEnvelope", () => {
         expect(indexedClaudeEnvelope(resolved, {}, { dir })).toBeNull();
         expect(indexedClaudeEnvelope({ ...resolved, provider: "codex" }, {}, { minBytes: 0, dir })).toBeNull();
         expect(indexedClaudeEnvelope({ ...resolved, source: "worker" }, {}, { minBytes: 0, dir })).toBeNull();
+    });
+});
+
+describe("a build in pages", () => {
+    const UNLIMITED = { ms: 60_000, bytes: Number.MAX_SAFE_INTEGER };
+
+    test("a build stopped at its budget saves its pages, and the next call goes on from the last one", async () => {
+        const { resolved, dir, file } = setup(conversation(30));
+        const whole = turnIndexFor(file, { minBytes: 0, dir: `${dir}-whole`, budget: UNLIMITED });
+
+        // One small page per call: each call reads one page, saves it and stops.
+        const step = { minBytes: 0, dir, pageBytes: 512, budget: { ms: 60_000, bytes: 1 } };
+        expect(turnIndexFor(file, step)).toBeNull();
+        const saved = SafeJSON.parse(readFileSync(`${dir}/${readdirSync(dir)[0]}`, "utf8"), { strict: true }) as {
+            building?: boolean;
+            indexedBytes: number;
+            turnOffsets: number[];
+        };
+        expect(saved.building).toBe(true);
+        expect(saved.indexedBytes).toBeGreaterThan(0);
+        expect(saved.indexedBytes).toBeLessThan(statSync(file).size);
+
+        let calls = 1;
+        let index = turnIndexFor(file, step);
+        while (!index && calls < 1000) {
+            calls += 1;
+            index = turnIndexFor(file, step);
+        }
+
+        expect(calls).toBeGreaterThan(2);
+        expect(index?.building).toBeUndefined();
+        expect(index?.turnOffsets.slice(0, saved.turnOffsets.length)).toEqual(saved.turnOffsets);
+        expect(index?.turnOffsets).toEqual(whole?.turnOffsets ?? []);
+        expect(index?.totals).toEqual(whole?.totals ?? { modelCalls: 0 });
+        await expectSameAsFullParse(resolved, dir);
+    });
+
+    test("an append extends the index from its saved end, never from byte 0", async () => {
+        const { resolved, dir, file } = setup(conversation(200));
+        expect(turnIndexFor(file, { minBytes: 0, dir, budget: UNLIMITED })).not.toBeNull();
+        const before = statSync(file).size;
+        appendFileSync(file, conversation(2, "more "));
+        const appended = statSync(file).size - before;
+
+        // The budget covers the appended bytes and one page, far less than the file: only an extension finishes.
+        const pageBytes = 4096;
+        expect(before).toBeGreaterThan(appended + pageBytes * 4);
+        const index = turnIndexFor(file, {
+            minBytes: 0,
+            dir,
+            pageBytes,
+            budget: { ms: 60_000, bytes: appended + pageBytes },
+        });
+
+        expect(index).not.toBeNull();
+        await expectSameAsFullParse(resolved, dir);
+    });
+
+    test("a line longer than a page widens the page instead of stopping", async () => {
+        const { resolved, dir, file } = setup(conversation(3) + user("x".repeat(5000)) + conversation(2, "after "));
+        const index = turnIndexFor(file, { minBytes: 0, dir, pageBytes: 256, budget: UNLIMITED });
+
+        expect(index).not.toBeNull();
+        await expectSameAsFullParse(resolved, dir);
     });
 });
 

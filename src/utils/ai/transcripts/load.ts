@@ -4,7 +4,7 @@ import { readLastLines } from "@genesiscz/utils/fs/read-lines";
 import type { TranscriptParser } from "@genesiscz/utils/harness/parts";
 import { logger } from "@genesiscz/utils/logger";
 import type { ResolvedTranscript } from "./resolve";
-import { INDEX_MIN_BYTES, indexedClaudeEnvelope } from "./turn-index";
+import { INDEX_MIN_BYTES, indexedClaudeEnvelope, usesTurnIndex } from "./turn-index";
 import {
     DEFAULT_TURN_LIMIT,
     type SliceOptions,
@@ -38,6 +38,9 @@ export async function allTranscriptTurns(resolved: ResolvedTranscript): Promise<
 /** Tail windows a bounded read tries, smallest first (the widget's tail reply reads the same sizes). */
 const TAIL_WINDOWS = [256 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024] as const;
 
+/** A Claude session this large is read through its turn index or a tail window, never by a whole parse in a read. */
+export const FULL_PARSE_MAX_BYTES = 256 * 1024 * 1024;
+
 export interface EnvelopeReadOptions {
     /**
      * A tail request (no offset, no turn list) on a transcript without a turn index reads only the end of its file
@@ -63,11 +66,33 @@ export async function transcriptEnvelope(
         return indexed;
     }
 
-    if (read.boundedTail && opts.offset === undefined && !opts.turns) {
+    // A large Claude session whose index is still being built (each call adds a capped part) is never parsed whole
+    // here: that is a hot path, and a whole parse of a 2.2 GB session took over 60 s and 11 GB (2026-12-09).
+    const large = usesTurnIndex(resolved) && transcriptByteSize(resolved) >= FULL_PARSE_MAX_BYTES;
+
+    if ((read.boundedTail || large) && opts.offset === undefined && !opts.turns) {
         const tail = await transcriptTailEnvelope(resolved, opts.limit ?? DEFAULT_TURN_LIMIT, read);
         if (tail) {
             return tail;
         }
+    }
+
+    if (large) {
+        logger.info(
+            { file: resolved.filePath, offset: opts.offset, turns: opts.turns?.length },
+            "transcript: the turn index is still being built, so this page is empty instead of a whole parse"
+        );
+        return {
+            provider: resolved.provider,
+            sessionId: resolved.sessionId,
+            filePath: resolved.filePath,
+            byteSize: transcriptByteSize(resolved),
+            truncated: true,
+            nextOffset: opts.offset ?? 0,
+            turns: [],
+            terminated: null,
+            window: "building",
+        };
     }
 
     return (await keptSnapshot(resolved))(opts);

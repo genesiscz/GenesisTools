@@ -81,6 +81,8 @@ export interface TurnIndex {
      * (one per content block), each carrying its usage; the full parser counts the last one once.
      */
     messageUsage?: Record<string, TranscriptUsage>;
+    /** Set while a build stopped at its budget before the end of the file; the index is not usable until it is gone. */
+    building?: true;
 }
 
 /** The assistant message id of a raw line, when it has one. */
@@ -98,7 +100,27 @@ export interface TurnIndexOptions {
     minBytes?: number;
     /** Where index files live. */
     dir?: string;
+    /** What one call may spend building the index; `DEFAULT_BUILD_BUDGET` when absent. */
+    budget?: IndexBuildBudget;
+    /** Bytes one build step reads; `BUILD_PAGE_BYTES` when absent. */
+    pageBytes?: number;
 }
+
+/** A cap on one call's index build: wall time and bytes read. */
+export interface IndexBuildBudget {
+    ms: number;
+    bytes: number;
+}
+
+/**
+ * One call's build budget in a hot path (the hub, the widget, a pager). Measured 2026-12-09 on a loaded Mac: a paged
+ * build read the 2.2 GB session of that day in 2.8 s (2.7 s CPU, 1.0 GB RSS), so a call reads at most 512 MB (about
+ * 0.6 s) and that session finishes over five calls. The old single read of the whole file ran past 160 s at 11.8 GB.
+ */
+export const DEFAULT_BUILD_BUDGET: IndexBuildBudget = { ms: 1500, bytes: 512 * 1024 * 1024 };
+
+/** How much of the file one build step reads; a line longer than this widens the step until it holds the line. */
+const BUILD_PAGE_BYTES = 32 * 1024 * 1024;
 
 export function turnIndexDir(): string {
     return genesisToolsDir("cache", "transcript-index");
@@ -173,16 +195,61 @@ function* linesOf(buffer: Buffer, base: number): Generator<{ offset: number; lin
     }
 }
 
-/** Adds the turns of the bytes from `index.indexedBytes` to `size`. */
-function extend(index: TurnIndex, path: string, size: number): void {
-    if (size <= index.indexedBytes) {
-        return;
+/**
+ * Adds the turns of the bytes from `index.indexedBytes` to `size`, one page of the file at a time, and calls `save`
+ * after each page that leaves bytes for later. Only a page's own lines and turns are held, so memory stays at a page
+ * (a single read of the whole 2.2 GB session took 11.8 GB, 2026-12-09). False when `budget` ran out first: the index
+ * then ends at a line boundary, and the next call continues from there.
+ */
+function extend(input: {
+    index: TurnIndex;
+    path: string;
+    size: number;
+    budget: IndexBuildBudget;
+    pageBytes: number;
+    save: () => void;
+}): boolean {
+    const { index, path, size, budget, pageBytes, save } = input;
+    const started = Date.now();
+    let spent = 0;
+    let page = pageBytes;
+    while (index.indexedBytes < size) {
+        if (spent >= budget.bytes || Date.now() - started >= budget.ms) {
+            return false;
+        }
+
+        const from = index.indexedBytes;
+        const end = Math.min(size, from + page);
+        spent += end - from;
+        indexPage({ index, buffer: readRange(path, from, end), base: from });
+
+        if (index.indexedBytes === from) {
+            // No whole line in the page: at the end of the file a writer is mid-line; before it, the line is longer.
+            if (end === size) {
+                return true;
+            }
+
+            page *= 2;
+            continue;
+        }
+
+        page = pageBytes;
+
+        if (index.indexedBytes < size) {
+            save();
+        }
     }
-    const buffer = readRange(path, index.indexedBytes, size);
+
+    return true;
+}
+
+/** Indexes the complete lines of one page that starts at byte `base`. */
+function indexPage(input: { index: TurnIndex; buffer: Buffer; base: number }): void {
+    const { index, buffer, base } = input;
     const added: TranscriptTurn[] = [];
     const seen: Record<string, TranscriptUsage> = index.messageUsage ?? {};
     index.messageUsage = seen;
-    for (const { offset, line, end } of linesOf(buffer, index.indexedBytes)) {
+    for (const { offset, line, end } of linesOf(buffer, base)) {
         const message = messageOfLine(line);
         if (message) {
             // One message alone decides whether it is a turn (see the file header).
@@ -262,7 +329,52 @@ function prune(dir: string): void {
     }
 }
 
-/** The current index of a session file, built or extended as needed; null below the size floor. */
+/** Why an index on disk cannot be extended and must start over at byte 0, or null when it can. */
+function rebuildReason(input: {
+    index: TurnIndex | null;
+    path: string;
+    stamp: FileStamp;
+    headHash: string;
+}): string | null {
+    const { index, path, stamp, headHash } = input;
+    const was = index?.stamp;
+    if (!index || !was) {
+        return "no index";
+    }
+
+    if (index.path !== path) {
+        return "another path";
+    }
+
+    if (index.headHash !== headHash) {
+        return "new head";
+    }
+
+    if (was.ino !== stamp.ino) {
+        return "another inode";
+    }
+
+    if (stamp.size < was.size) {
+        return "the file shrank";
+    }
+
+    if (index.tailHash !== tailHashOf(path, index.indexedBytes)) {
+        return "new bytes where the index ended";
+    }
+
+    // The two hashes miss a rewrite between them; only the mtime tells it when the size stayed.
+    if (stamp.size === was.size && stamp.mtimeMs !== was.mtimeMs) {
+        return "same size, new mtime";
+    }
+
+    return null;
+}
+
+/**
+ * The current index of a session file, built or extended as needed; null below the size floor, and null while a
+ * build is not finished. A build spends at most `options.budget` per call and saves each page, so a multi-GB session
+ * is built over several calls, and a caller that is killed keeps every saved page for the next one.
+ */
 export function turnIndexFor(path: string, options: TurnIndexOptions = {}): TurnIndex | null {
     const stat = statSync(path);
     const size = stat.size;
@@ -277,20 +389,22 @@ export function turnIndexFor(path: string, options: TurnIndexOptions = {}): Turn
     // The two 4 KiB hashes are checked on every call. The stamp only adds to them: a rewrite inside
     // the clock's resolution, or one that restores the mtime, keeps size, mtime and inode.
     const headHash = headHashOf(path, size);
-    const sameBytes =
-        index !== null &&
-        index.path === path &&
-        index.headHash === headHash &&
-        index.tailHash === tailHashOf(path, index.indexedBytes);
-    if (index && sameBytes && was?.size === size && was.mtimeMs === stamp.mtimeMs && was.ino === stamp.ino) {
+    const reason = rebuildReason({ index, path, stamp, headHash });
+    const sameStamp = was?.size === size && was.mtimeMs === stamp.mtimeMs && was.ino === stamp.ino;
+    if (index && reason === null && sameStamp && !index.building) {
         return index;
     }
 
-    // A session file only grows. Another inode, a shorter file, the same size written again, a new
-    // head, or new bytes where the indexed ones ended is a rewrite, not an append: start over. An
-    // append is the one change that keeps the inode and both hashes while the size grows.
-    const stale = !index || !was || !sameBytes || was.ino !== stamp.ino || size <= was.size;
-    if (!index || stale) {
+    // A session file only grows. An append keeps the inode and both hashes while the size grows; a build stopped
+    // at its budget keeps them too and goes on from its last page. Anything else is a rewrite: start over.
+    if (!index || reason !== null) {
+        if (index) {
+            logger.info(
+                { path, reason, was, now: stamp, indexedBytes: index.indexedBytes },
+                "turn index: starting over"
+            );
+        }
+
         index = {
             version: INDEX_VERSION,
             path,
@@ -303,11 +417,39 @@ export function turnIndexFor(path: string, options: TurnIndexOptions = {}): Turn
             terminated: null,
         };
     }
-    extend(index, path, size);
-    index.stamp = stamp;
-    index.tailHash = tailHashOf(path, index.indexedBytes);
-    writeIndex(dir, file, index);
-    return index;
+
+    const built = index;
+    const save = (building: boolean): void => {
+        built.stamp = stamp;
+        built.tailHash = tailHashOf(path, built.indexedBytes);
+        if (building) {
+            built.building = true;
+        } else {
+            delete built.building;
+        }
+
+        writeIndex(dir, file, built);
+    };
+    const from = built.indexedBytes;
+    const done = extend({
+        index: built,
+        path,
+        size,
+        budget: options.budget ?? DEFAULT_BUILD_BUDGET,
+        pageBytes: options.pageBytes ?? BUILD_PAGE_BYTES,
+        save: () => save(true),
+    });
+    save(!done);
+
+    if (!done) {
+        logger.info(
+            { path, from, to: built.indexedBytes, size, turns: built.turnOffsets.length },
+            "turn index: build paused at its budget; the next call goes on from here"
+        );
+        return null;
+    }
+
+    return built;
 }
 
 /** The turns parsed from the complete lines in the byte range [start, end). */
@@ -362,13 +504,16 @@ export function pagesByTurnIndex(provider: TranscriptProvider): boolean {
     return harnessDriver(provider).parts.transcript.pagesByTurnIndex;
 }
 
+/** Whether a transcript is read through the turn index: a plain native session file of a provider that pages by it. */
+export function usesTurnIndex(resolved: ResolvedTranscript): boolean {
+    return (
+        pagesByTurnIndex(resolved.provider) && resolved.source === "native" && (resolved.extraFiles?.length ?? 0) === 0
+    );
+}
+
 /** The current index when `resolved` is a plain Claude session file large enough to have one. */
 export function turnIndexOfTranscript(resolved: ResolvedTranscript, options: TurnIndexOptions = {}): TurnIndex | null {
-    if (
-        !pagesByTurnIndex(resolved.provider) ||
-        resolved.source !== "native" ||
-        (resolved.extraFiles?.length ?? 0) > 0
-    ) {
+    if (!usesTurnIndex(resolved)) {
         return null;
     }
 
