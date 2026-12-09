@@ -23,7 +23,9 @@ export type ChangeKind =
     | "unpaired"
     | "ranked"
     /** A trigger fired: the payload names it and carries the patch it applied (TriggeredPayload). */
-    | "triggered";
+    | "triggered"
+    /** The triggers run told a reminder (RemindedPayload): it changes nothing on the item and keeps its revision. */
+    | "reminded";
 
 export type ChangeOrigin = { via: "local" } | { via: "legacy"; uid: string } | { via: "connector"; id: string };
 

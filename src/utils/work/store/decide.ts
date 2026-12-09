@@ -15,7 +15,14 @@ import type {
     WaitingFor,
 } from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
-import type { CreatedPayload, ItemPatch, MovedPayload, ReleasedPayload, TriggeredPayload } from "../model/payloads";
+import type {
+    CreatedPayload,
+    ItemPatch,
+    MovedPayload,
+    ReleasedPayload,
+    RemindedPayload,
+    TriggeredPayload,
+} from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
 import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity, WaitKind } from "../model/vocab";
 import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
@@ -25,7 +32,7 @@ import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
 import { rolesOf } from "../rules/roles";
 import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
-import type { TriggerDef } from "../triggers/types";
+import type { ReminderId, TriggerDef } from "../triggers/types";
 import type { Membership, Resolved, StoreView } from "./view";
 
 /** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
@@ -159,7 +166,9 @@ export type WorkCommand =
           ifRev?: number;
       }
     /** `blocker` is the blocker's id, its target or its label. */
-    | { verb: "unblock"; ref: string; blocker: string; ifRev?: number };
+    | { verb: "unblock"; ref: string; blocker: string; ifRev?: number }
+    /** A reminder of the triggers run (w_q6oyrv10): one guarded write; a key told already writes nothing. */
+    | { verb: "remind"; ref: string; reminder: ReminderId; key: string; text: string };
 
 export type WorkVerb = WorkCommand["verb"];
 
@@ -2311,6 +2320,8 @@ function guardRoles(input: {
         case "delivered":
         // A firing is the trigger's own write, as a delivery receipt is: the edit that armed it passed the rule.
         case "trigger-fired":
+        // A reminder is the triggers run's own notice (w_q6oyrv10): it changes nothing on the item.
+        case "remind":
             return null;
         case "trigger":
         case "untrigger":
@@ -2614,6 +2625,8 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideBlock(command, view, env);
         case "unblock":
             return decideUnblock(command, view, env);
+        case "remind":
+            return decideRemind(command, view, env);
     }
 }
 
@@ -2978,6 +2991,41 @@ function decideUnblock(cmd: Extract<WorkCommand, { verb: "unblock" }>, view: Sto
     return {
         ok: true,
         changes: [{ ...base(env, item.id), kind: "edited", payload: { set: { fields } } }],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+/**
+ * A reminder of the triggers run (w_q6oyrv10): one `reminded` change per item, reminder and key. The journal is the only
+ * "told" fact, read inside the write's transaction, so two runs at once tell it once.
+ */
+function decideRemind(cmd: Extract<WorkCommand, { verb: "remind" }>, view: StoreView, env: WriteEnv): Decision {
+    const item = view.resolve(cmd.ref)?.item;
+
+    if (item === undefined) {
+        return noopDecision([], "REMINDER_GONE", `No item ${cmd.ref}.`);
+    }
+
+    const told = view.changes(item.id).some((change) => {
+        const held = change.kind === "reminded" ? (change.payload as RemindedPayload) : null;
+        return held !== null && held.reminder === cmd.reminder && held.key === cmd.key;
+    });
+
+    if (told) {
+        return noopDecision(
+            [item.id],
+            "REMINDER_TOLD",
+            `${item.id} was told its ${cmd.reminder} reminder ${cmd.key} already.`
+        );
+    }
+
+    const payload: RemindedPayload = { reminder: cmd.reminder, key: cmd.key, text: cmd.text };
+    return {
+        ok: true,
+        changes: [{ ...base(env, item.id), kind: "reminded", payload }],
         legacy: [],
         items: [item.id],
         diagnostics: [],

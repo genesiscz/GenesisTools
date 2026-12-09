@@ -867,7 +867,7 @@ export const workMethods = {
         result: triggersResultSchema,
         resultName: `${reply}, data: { rows: { item, project, title, def, label, url?, state: { lastCheckTs, nextCheckTs, failures, lastError } }[], kinds, scheduled, settings }`,
         effect: "read",
-        doc: "The armed triggers with their last check, next check and last error, the trigger kinds with their events, whether the daemon task runs them, and the machine's cadence.",
+        doc: "The armed triggers with their last check, next check and last error, the trigger kinds with their events, whether the daemon task runs them, the machine's cadence, and its reminder settings.",
     }),
     triggersRun: defineMethod({
         name: "triggersRun",
@@ -882,7 +882,7 @@ export const workMethods = {
         resultName: `${reply}, data: { at, power, dryRun, checked, fired: { item, trigger, text }[], failed: { item, trigger, error }[], skipped: { reason, count }[] }`,
         effect: "reversible",
         reaches: ["user"],
-        doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. --dry-run reads the forge and the clock and writes nothing, not even the run state.",
+        doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. The same pass tells the reminders of due days, each once (machine.reminders). --dry-run reads the forge and the clock and writes nothing, not even the run state.",
     }),
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger that clears it then.
     snooze: defineMethod({

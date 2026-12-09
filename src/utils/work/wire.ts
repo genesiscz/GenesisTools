@@ -7,7 +7,7 @@ import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
-import { TRIGGER_BATTERY_MODES, TRIGGER_EFFECTS, TRIGGER_SKIP_REASONS } from "./triggers/types";
+import { REMINDER_IDS, TRIGGER_BATTERY_MODES, TRIGGER_EFFECTS, TRIGGER_SKIP_REASONS } from "./triggers/types";
 
 const state = z.enum(ITEM_STATES);
 const type = z.enum(ITEM_TYPES);
@@ -264,6 +264,10 @@ export const triggersResultSchema = z.object({
         onBattery: z.enum(TRIGGER_BATTERY_MODES),
         batteryEveryMinutes: z.number().int(),
     }),
+    // Reminders (w_q6oyrv10): the machine's setting of each reminder.
+    reminders: z.object({
+        due: z.object({ enabled: z.boolean(), hour: z.number().int() }),
+    }),
 });
 
 export const triggerRunReportSchema = z.object({
@@ -274,6 +278,8 @@ export const triggerRunReportSchema = z.object({
     fired: z.array(z.object({ item: z.string(), trigger: z.string(), text: z.string() })),
     failed: z.array(z.object({ item: z.string(), trigger: z.string(), error: z.string() })),
     skipped: z.array(z.object({ reason: z.enum(TRIGGER_SKIP_REASONS), count: z.number().int() })),
+    // Reminders (w_q6oyrv10): told by this run, or that a dry run would tell.
+    reminded: z.array(z.object({ item: z.string(), reminder: z.enum(REMINDER_IDS), text: z.string() })),
 });
 
 /** The reply envelope every door returns (`Reply<T>` in `src/utils/output/reply.ts`). */

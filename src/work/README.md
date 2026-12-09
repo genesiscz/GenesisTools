@@ -281,6 +281,17 @@ tools work config set machine.triggers.onBattery '"slow"'        # normal, slow 
 tools work config set machine.triggers.batteryEveryMinutes 30    # the slow cadence on battery (default 30)
 ```
 
+**Reminders.** The same pass tells the inbox about due days: on an open item's due day and again on the day after,
+each once, from 09:00 local time. A day the Mac slept through is not told late, and an item due long ago sends
+nothing. The journal keeps one `reminded` change per reminder (it changes nothing on the item and keeps its
+revision), and its notify action is `due` (default level `inbox`). Due reminders are on by default: a due day is set
+on purpose, and the inbox line is the only notice when the list is closed.
+
+```bash
+tools work config set machine.reminders.due.enabled false        # no due reminders on this Mac (default true)
+tools work config set machine.reminders.due.hour 8               # the first hour a due reminder goes out (default 9)
+```
+
 On battery only a forge check slows down or stops; a day is checked as on power. `tools work triggers` prints each armed trigger with its last
 check, next check and last error, the kinds with their events, whether the task is installed, and the cadence.
 

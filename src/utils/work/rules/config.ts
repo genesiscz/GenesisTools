@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { FIELD_NAMES } from "../model/item";
 import { ITEM_TYPES, type ItemType, ROLES, type Role, SEVERITIES, type Severity } from "../model/vocab";
-import { TRIGGER_BATTERY_MODES, TRIGGER_MINUTES } from "../triggers/types";
+import { REMINDER_LIMITS, TRIGGER_BATTERY_MODES, TRIGGER_MINUTES } from "../triggers/types";
 
 export const WORK_CONFIG_VERSION = 2;
 export const REPO_WORK_VERSION = 1;
@@ -44,6 +44,8 @@ export const NOTIFY_ACTIONS = [
     "sync-failed",
     // Last: the generated Swift enum numbers its cases by position.
     "triggered",
+    // Reminders (w_q6oyrv10), appended after triggered for the same reason.
+    "due",
 ] as const;
 export type NotifyAction = (typeof NOTIFY_ACTIONS)[number];
 export const NOTIFY_LEVELS = ["off", "list", "inbox", "banner"] as const;
@@ -104,9 +106,25 @@ export const triggerSettingsSchema = z.object({
     batteryEveryMinutes: triggerMinutesSchema.optional(),
 });
 
+/** The reminders this Mac tells (w_q6oyrv10), one key per reminder; each key falls back to DEFAULT_REMINDER_SETTINGS. */
+export const reminderSettingsSchema = z.object({
+    due: z
+        .object({
+            enabled: z.boolean().optional(),
+            hour: z.number().int().min(REMINDER_LIMITS.hour.min).max(REMINDER_LIMITS.hour.max).optional(),
+        })
+        .optional(),
+});
+
 export const workConfigFileSchema = z.object({
     version: z.literal(WORK_CONFIG_VERSION),
-    machine: z.object({ prefix: z.string().optional(), triggers: triggerSettingsSchema.optional() }).optional(),
+    machine: z
+        .object({
+            prefix: z.string().optional(),
+            triggers: triggerSettingsSchema.optional(),
+            reminders: reminderSettingsSchema.optional(),
+        })
+        .optional(),
     global: z.object({ rules: projectRulesSchema.optional() }).optional(),
     projects: z
         .record(

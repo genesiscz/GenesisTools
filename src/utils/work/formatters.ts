@@ -105,15 +105,21 @@ function triggersText(data: TriggersResult): string[] {
                       ? "(the daemon config could not be read: nothing may run these triggers)"
                       : "(no daemon task runs these triggers; install it with triggers-install)",
               ];
-    return [...(rows.length > 0 ? rows : ["(no triggers)"]), ...scheduled];
+    const due = data.reminders.due;
+    return [
+        ...(rows.length > 0 ? rows : ["(no triggers)"]),
+        `reminders: due days ${due.enabled ? `on, from ${String(due.hour).padStart(2, "0")}:00` : "off"}`,
+        ...scheduled,
+    ];
 }
 
 function triggerRunText(d: TriggerRunReport): string[] {
     const skipped = d.skipped.map((s) => `${s.count} ${s.reason}`).join(", ");
     return [
-        `${d.dryRun ? "dry run: " : ""}checked ${d.checked}, fired ${d.fired.length}, failed ${d.failed.length}${skipped ? `, skipped ${skipped}` : ""} (power ${d.power})`,
+        `${d.dryRun ? "dry run: " : ""}checked ${d.checked}, fired ${d.fired.length}, failed ${d.failed.length}${skipped ? `, skipped ${skipped}` : ""}, reminded ${d.reminded.length} (power ${d.power})`,
         ...d.fired.map((f) => `  ${d.dryRun ? "would fire" : "fired"} ${f.item} ${f.trigger}: ${f.text}`),
         ...d.failed.map((f) => `  failed ${f.item} ${f.trigger}: ${clipOneLine(f.error, 160)}`),
+        ...d.reminded.map((r) => `  ${d.dryRun ? "would remind" : "reminded"} ${r.item} (${r.reminder}): ${r.text}`),
     ];
 }
 

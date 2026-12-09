@@ -106,7 +106,8 @@ interface StateRow {
     last_error: string | null;
 }
 
-const CLOSED_STATES = new Set(["done", "dropped"]);
+/** A trigger or a reminder of an item in these states waits until the item is reopened. */
+export const CLOSED_STATES = new Set(["done", "dropped"]);
 
 /** The items that hold at least one trigger; one of them when `item` names it. */
 export function armedItems(db: Database, item?: string): (ArmedItem & { defs: TriggerDef[] })[] {
@@ -197,6 +198,7 @@ export async function runTriggersOnce(input: {
         fired: [],
         failed: [],
         skipped: [],
+        reminded: [],
     };
     const armed = armedItems(db, input.item);
     const live = new Set<string>();
