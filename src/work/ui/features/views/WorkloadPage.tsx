@@ -27,6 +27,7 @@ import {
     loadTone,
     NO_DATES,
     OVERDUE,
+    WORKLOAD_WEEKS,
     weekColumns,
     workloadRows,
 } from "./workload-model";
@@ -42,7 +43,6 @@ export interface WorkloadSearch {
     item?: string;
 }
 
-export const WORKLOAD_WEEKS = [4, 8, 12] as const;
 export const DEFAULT_CAPACITY = 40;
 const BY_LABEL: Record<LoadBy, string> = { worker: "Worker", for: "For whom" };
 const TONE_CLASS: Record<LoadTone, string> = {

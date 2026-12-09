@@ -23,7 +23,7 @@ import {
     XAxis,
     YAxis,
 } from "@ui/graphs";
-import { daysLabel, FLOW_KINDS, flowWeeks, type JournalRow } from "./charts-model";
+import { CHART_WEEKS, daysLabel, FLOW_KINDS, flowWeeks, type JournalRow } from "./charts-model";
 import { addDays, localDay, shortDay, weekOf } from "./days";
 import { ProjectSelect } from "./parts";
 import { weekColumns } from "./workload-model";
@@ -33,7 +33,6 @@ export interface ChartsSearch {
     project?: string;
 }
 
-export const CHART_WEEKS = [4, 8, 12, 26] as const;
 const PAGE = 500;
 const MAX_READS = 20;
 

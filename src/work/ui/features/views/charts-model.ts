@@ -6,6 +6,9 @@
  */
 import { daysBetween, weekOf } from "./days";
 
+/** The week counts the charts page offers. It lives here so the route reads it without loading the charts (W3-49). */
+export const CHART_WEEKS = [4, 8, 12, 26] as const;
+
 /** The fields of a `changes` row the charts read. */
 export interface JournalRow {
     seq: number;
