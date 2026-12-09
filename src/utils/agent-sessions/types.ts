@@ -6,6 +6,16 @@ import type { SessionAnalysisReader } from "./analysis-types";
 import type { DailyStats, HistoryFileStatistics, SessionMetadataRecord, TokenUsage } from "./cache-types";
 import type { SessionWorkflowReader } from "./workflow-types";
 
+/** The records just outside a window of a transcript, oldest first (`NativeSessionReader.windowTurns`). */
+export interface WindowContext {
+    before: readonly Record<string, unknown>[];
+    after: readonly Record<string, unknown>[];
+    /** `before` starts at the file's first record; otherwise what came before it is unknown. */
+    fromFileStart: boolean;
+    /** `after` ends at the file's last record. */
+    toFileEnd: boolean;
+}
+
 /** One session's file changes as its transcript records them (`NativeSessionReader.readChanges`), and that transcript. */
 export interface SessionChangesRead {
     transcriptPath: string;
@@ -524,7 +534,13 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
          */
         pendingCall(records: readonly Record<string, unknown>[]): PendingToolCall | null;
     };
-    windowTurns(values: Record<string, unknown>[]): TranscriptTurn[];
+    /**
+     * A window of native records (oldest first) to turns. `context` holds the records the caller read around the window,
+     * so a reader can complete what the window cuts: a Claude response is one row per content block, and its usage
+     * belongs on its first row with its last row's figures. A reader whose turns need nothing outside the window
+     * ignores it.
+     */
+    windowTurns(values: Record<string, unknown>[], context?: WindowContext): TranscriptTurn[];
     /**
      * The facts a session analysis reads from one transcript: its model calls, its compactions and the quota
      * readings it carries (`analysis-types.ts`). A harness whose files lack a fact answers `supported: false` with the

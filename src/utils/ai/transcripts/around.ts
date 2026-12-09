@@ -1,5 +1,6 @@
 import type { TranscriptAnchor } from "@genesiscz/utils/agent/source-anchor";
 import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
+import type { WindowContext } from "@genesiscz/utils/agent-sessions/types";
 
 import { isAccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
 import { harnessDriver } from "@genesiscz/utils/ai/providers/harness-index";
@@ -62,13 +63,15 @@ function turns({
     records,
     resolved,
     toolCallId,
+    context,
 }: {
     records: LocatedRecord[];
     resolved: ResolvedTranscript;
     toolCallId?: string;
+    context: WindowContext;
 }): { turns: TranscriptTurn[]; truncated: boolean } {
     const values = records.map((item) => item.value);
-    const result = resolveHistoryProvider(resolved.provider).reader.windowTurns(values);
+    const result = resolveHistoryProvider(resolved.provider).reader.windowTurns(values, context);
     const truncated = result.some(
         (turn) => turn.text.length > 8_000 || (turn.reasoning?.length ?? 0) > 2_000 || turn.tools.length > 12
     );
@@ -209,10 +212,18 @@ export function transcriptAround({
             .slice(selected + 1, selected + count + 1)
             .filter((row) => row.offset - anchorRow.offset <= MAX_WINDOW_BYTES / 2);
         result.anchorOffset = anchorRow.offset;
+        const first = selected - before.length;
         const rendered = turns({
             records: [...before, anchorRow, ...after],
             resolved,
             toolCallId: anchor.kind === "native" ? anchor.toolCallId : undefined,
+            // The rest of the scanned rows, so a reader completes what the window cuts (a response's rows).
+            context: {
+                before: rows.slice(0, first).map((row) => row.value),
+                after: rows.slice(selected + 1 + after.length).map((row) => row.value),
+                fromFileStart: start === 0,
+                toFileEnd: true,
+            },
         });
         const window = rendered.turns;
         result.truncated ||= rendered.truncated;

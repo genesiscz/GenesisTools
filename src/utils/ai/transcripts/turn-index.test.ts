@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { isObject } from "@genesiscz/utils/object";
 import { transcriptAround } from "./around";
 import { allTranscriptTurns, transcriptEnvelope } from "./load";
 import type { ResolvedTranscript } from "./resolve";
@@ -484,6 +486,87 @@ describe("bounded receipt transcript context", () => {
         expect(result.around[0]?.text).toBe("at receipt");
         expect(result.around[0]?.tools[0]?.result).toBe("done");
         expect(result.after[0]?.text).toBe("after");
+    });
+
+    test("a window cut inside a response gives each turn the usage the full parse gives it", async () => {
+        // One response, three rows sharing message.id: the full parse counts its usage once, on the first row, with the
+        // last row's figures. A window that starts at the second row or ends at the second row must not move it.
+        const row = (content: unknown[], output: number) => {
+            serial += 1;
+            return line({
+                type: "assistant",
+                uuid: `a${serial}`,
+                timestamp: at(),
+                message: {
+                    id: "msg_cut",
+                    role: "assistant",
+                    content,
+                    usage: { input_tokens: 100, cache_read_input_tokens: 50, output_tokens: output },
+                },
+            });
+        };
+        const fixture = setup(
+            user("before") +
+                row([{ type: "text", text: "row one" }], 1) +
+                row([{ type: "text", text: "row two" }], 2) +
+                row([{ type: "tool_use", id: "cut-tool", name: "Bash", input: { command: "echo" } }], 3) +
+                toolResult("cut-tool", "done") +
+                user("after")
+        );
+        const full = new Map((await allTranscriptTurns(fixture.resolved)).map((turn) => [turn.id, turn.usage]));
+        const usageOf = (turns: { text: string; usage?: unknown }[]) =>
+            turns.map((turn) => [turn.text, turn.usage ?? null]);
+        const expected = (turns: { id: string; text: string }[]) =>
+            turns.map((turn) => [turn.text, full.get(turn.id.slice(turn.id.indexOf(":") + 1)) ?? null]);
+
+        // Starts at row two: row one, before the window, holds the usage.
+        const started = transcriptAround({
+            resolved: fixture.resolved,
+            anchor: { kind: "native", provider: "claude", sessionId: "session", receivedAt: 0, toolCallId: "cut-tool" },
+            radius: 1,
+            before: 1,
+            after: 1,
+        });
+        expect(started.around[0]?.text).toBe("");
+        expect(usageOf([...started.before, ...started.around])).toEqual(
+            expected([...started.before, ...started.around])
+        );
+
+        // Ends at row two: row one holds the figures of row three, after the window.
+        const rowOneAt = 1_700_000_000_000 + (serial - 4) * 1000;
+        const ended = transcriptAround({
+            resolved: fixture.resolved,
+            anchor: { kind: "receipt-time", provider: "claude", sessionId: "session", receivedAt: rowOneAt },
+            radius: 1,
+            before: 0,
+            after: 1,
+        });
+        expect(ended.around[0]?.text).toBe("row one");
+        expect(usageOf([...ended.around, ...ended.after])).toEqual(expected([...ended.around, ...ended.after]));
+        expect(ended.around[0]?.usage?.outputTokens).toBe(3);
+
+        // A window whose first response reaches back past everything read: its first row is unknown, so no usage.
+        const records = readFileSync(fixture.file, "utf8")
+            .trim()
+            .split("\n")
+            .map((text) => SafeJSON.parse(text, { strict: true }))
+            .filter(isObject);
+        const reader = resolveHistoryProvider("claude").reader;
+        const cut = reader.windowTurns(records.slice(2), {
+            before: [],
+            after: [],
+            fromFileStart: false,
+            toFileEnd: true,
+        });
+        expect(cut.map((turn) => turn.usage ?? null)).toEqual(cut.map(() => null));
+        expect(
+            reader.windowTurns(records.slice(1), {
+                before: records.slice(0, 1),
+                after: [],
+                fromFileStart: true,
+                toFileEnd: true,
+            })[0]?.usage?.outputTokens
+        ).toBe(3);
     });
 
     test("receipt time and missing native anchors are explicit fallbacks", () => {
