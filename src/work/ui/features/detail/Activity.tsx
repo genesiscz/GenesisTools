@@ -12,6 +12,7 @@ import { useQueries } from "@tanstack/react-query";
 import { Timeline, type TimelineEvent } from "@ui/arc/timeline/timeline";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CopyLineLink, lineLink, logAnchor, useLineAnchor } from "./LineLink";
 import { actorLabel, type ChangeLine, changeLine, type TextDiff, valuesBefore } from "./model";
 import { Hint, InlineError } from "./parts";
 
@@ -226,9 +227,13 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                             onDoneEditing={() => setEditing(null)}
                             onReply={() => composer.current?.reply(said.text, said.writer)}
                             onOpenItem={onOpenItem}
+                            link={lineLink(itemRef, line.id)}
                         />
                     ) : line.diff !== undefined || line.restore !== undefined ? (
                         <div key={line.id} className="flex flex-col gap-2">
+                            <span className="flex justify-end">
+                                <CopyLineLink link={lineLink(itemRef, line.id)} />
+                            </span>
                             {line.diff !== undefined && <DiffView diff={line.diff} />}
                             {line.restore !== undefined && <Restore line={line} itemRef={itemRef} project={project} />}
                         </div>
@@ -238,8 +243,13 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                     at: line.at,
                     actor: line.actor,
                     title: said?.deleted === true ? "deleted a comment" : line.title,
+                    // The marker carries the line's anchor: the feed has no slot for an id on the row (M2-24).
                     icon: (
-                        <span className="text-[0.625rem] font-medium" title={line.actorTitle ?? line.actor}>
+                        <span
+                            id={logAnchor(line.id)}
+                            className="scroll-mt-16 text-[0.625rem] font-medium"
+                            title={line.actorTitle ?? line.actor}
+                        >
                             {line.initials}
                         </span>
                     ),
@@ -250,6 +260,8 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
             }),
         [shown, itemRef, project, commentById, people, editing, onOpenItem]
     );
+
+    useLineAnchor(events.length);
 
     return (
         <div className="flex flex-col gap-3" data-section="activity">
