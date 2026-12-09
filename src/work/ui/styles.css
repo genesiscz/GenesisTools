@@ -339,6 +339,18 @@ li[data-anchored] {
     --sidebar: var(--card);
 }
 
+/* A checkbox and a switch read as controls in every theme: an empty box keeps a border the eye finds on a popover
+   (the theme's input colour is one step off the popover), and both take a hover ring like the buttons beside them. */
+[data-slot="checkbox"]:not([data-state="checked"]):not(:disabled) {
+    border-color: color-mix(in oklch, var(--foreground) 40%, transparent);
+}
+
+@media (hover: hover) {
+    :is([data-slot="checkbox"], [data-slot="switch"]):not(:disabled):hover {
+        box-shadow: 0 0 0 3px var(--work-wash-strong);
+    }
+}
+
 /* Narrow windows (W1-7, W2-1, W2-2, M2-28). Under 1000 px the sidebar is an icon rail (the shell folds it), the
    toolbar keeps one line and scrolls sideways, and the detail lies over the view instead of squeezing it. */
 @media (max-width: 999px) {
