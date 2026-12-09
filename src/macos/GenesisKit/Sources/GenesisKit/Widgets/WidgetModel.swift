@@ -834,6 +834,7 @@ public final class WidgetModel: ObservableObject {
                 let result = try await self.bridge.run(
                     subcommand: "hub", args: self.widgetArgs + ["snapshot", "--json"], timeoutSeconds: 30)
                 guard result.exitCode == 0 else { throw ToolsBridgeError.refused(result.stderr) }
+                self.clearSettingsReadError()
                 let current = clean && epoch == self.preferenceStore.writeEpoch
                 if !Task.isCancelled, current || self.snapshot == nil {
                     self.receive([result.stdout])
@@ -847,12 +848,31 @@ public final class WidgetModel: ObservableObject {
                     }
                 }
             } catch {
-                if !Task.isCancelled { self.report(error) }
+                if !Task.isCancelled {
+                    self.report(error)
+                    self.settingsReadError = self.error
+                }
             }
             guard !Task.isCancelled else { return }
             self.settingsTask = nil
             if self.settingsRefreshAgain { self.refreshSettings() }
         }
+    }
+
+    /// The sentence a failed settings read put on screen, kept until a later read answers. A read error says the
+    /// hub did not answer then; once a read answers it is no longer true, so that read takes it away. Before
+    /// 2026-12-09 it stayed: a snapshot killed at 30 s at 23:53 showed as "A widget setting failed" the next morning,
+    /// after the settings window had read the settings again three times without a fault. An error of any other call
+    /// (a write that failed) is not touched: it stays until the user closes it.
+    public private(set) var settingsReadError: String?
+
+    /// True while the error on screen is the one a settings read left.
+    public var errorIsSettingsRead: Bool { settingsReadError != nil && error == settingsReadError }
+
+    private func clearSettingsReadError() {
+        guard let shown = settingsReadError else { return }
+        settingsReadError = nil
+        if error == shown { error = nil }
     }
 
     /// `state.json` of this model's widget root, the file `hub widget` reads preferences from

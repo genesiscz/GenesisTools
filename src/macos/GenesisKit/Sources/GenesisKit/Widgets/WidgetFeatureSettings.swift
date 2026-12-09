@@ -1336,8 +1336,12 @@ private struct WidgetSettingsError: View {
         }
 
         guard occurrence?.message != error else { return }
-        let report = FailureReport.unexpected(
-            error, outcome: "A widget setting failed", action: "Change a widget setting", area: "widget", app: .launch)
+        let report = model.errorIsSettingsRead
+            ? FailureReport.unexpected(
+                error, outcome: "Your widget settings could not be read", action: "Open the widget settings",
+                area: "widget", app: .launch)
+            : FailureReport.unexpected(
+                error, outcome: "A widget setting failed", action: "Change a widget setting", area: "widget", app: .launch)
         occurrence = (error, report)
         FailureReporter.shared.prepare(report)
     }
