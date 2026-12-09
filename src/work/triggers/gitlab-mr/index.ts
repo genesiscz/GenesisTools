@@ -1,7 +1,8 @@
 /** The gitlab-mr trigger kind: a merge request merges, is approved, gets a new commit, is closed, or its pipeline ends. */
-import { projectBase, resolveApi, resolveHost, restGet } from "@app/gitlab/lib/client";
-import { fetchMrApprovals } from "@app/gitlab/lib/merge-requests";
+
 import { glabPipelineStatus, rollupCi } from "@genesiscz/utils/git/origins/prs";
+import { projectBase, resolveApi, resolveHost, restGet } from "@genesiscz/utils/gitlab/client";
+import { fetchMrApprovals } from "@genesiscz/utils/gitlab/merge-requests";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { observePr, PR_EVENTS, type PrFacts, readOnce, untilAborted } from "../read";
 
