@@ -1,5 +1,6 @@
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { BoardDisplay } from "@app/work/ui/features/board/BoardBar";
+import { useWidgetNotices } from "@app/work/ui/features/comments/widget-notices";
 import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
 import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
@@ -766,6 +767,7 @@ function SettingsGroups() {
                         onCheckedChange={(mentions) => updateSettings({ notify: { ...settings.notify, mentions } })}
                     />
                 </Setting>
+                <WidgetNoticeSettings />
             </Group>
 
             <Group title="Saved views">
@@ -810,6 +812,38 @@ function Choice<T extends string>({ label, list, labels, value, onChange }: Choi
                 }
             }}
         />
+    );
+}
+
+/** The two switches of the GenesisTools widget inbox; the store's notifier reads them, so they hold for every surface. */
+function WidgetNoticeSettings() {
+    const [widget, setWidget] = useWidgetNotices();
+
+    return (
+        <>
+            <Setting
+                name="notify"
+                label="Watched changes in the widget inbox"
+                detail="Send one quiet widget inbox line when somebody else changes an item you watch, or one below a watched epic. Off by default: a busy epic changes often."
+            >
+                <Switch
+                    aria-label="Widget inbox lines for watched items"
+                    checked={widget.watched}
+                    onCheckedChange={(watched) => setWidget({ watched })}
+                />
+            </Setting>
+            <Setting
+                name="notify"
+                label="Mentions in the widget inbox"
+                detail="Send one quiet widget inbox line when a comment names @owner or @me."
+            >
+                <Switch
+                    aria-label="Widget inbox lines for mentions of you"
+                    checked={widget.mentions}
+                    onCheckedChange={(mentions) => setWidget({ mentions })}
+                />
+            </Setting>
+        </>
     );
 }
 
