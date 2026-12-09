@@ -36,13 +36,35 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     );
 }
 
-/** One commit: its short id at the one length the panel uses, the whole id as its title, and a copy button. */
-function CommitLine({ sha }: { sha: string }) {
+/** The forge page of a commit, when show named the repository and its forge (w_erbayib4). */
+function commitHref(data: ShowResult, sha: string): string | undefined {
+    const base = data.repository?.commitBase;
+    return base === undefined ? undefined : `${base}/${encodeURIComponent(sha)}`;
+}
+
+/**
+ * One commit: its short id at the one length the panel uses, the whole id as its title, a link to its forge page when
+ * the repository is known, and a copy button.
+ */
+function CommitLine({ sha, href }: { sha: string; href?: string }) {
     return (
         <li className="flex items-center gap-1" data-commit={sha}>
-            <span className="work-ref" title={sha}>
-                {shortSha(sha)}
-            </span>
+            {href === undefined ? (
+                <span className="work-ref" title={sha}>
+                    {shortSha(sha)}
+                </span>
+            ) : (
+                <a
+                    className="work-ref text-[var(--primary)] hover:underline"
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`Open ${sha} on the forge`}
+                    data-commit-link=""
+                >
+                    {shortSha(sha)}
+                </a>
+            )}
             <CopyButton text={sha} label={`Copy the commit ${shortSha(sha)}`} />
         </li>
     );
@@ -79,7 +101,7 @@ export function ProofBlock({ data }: { data: ShowResult }) {
             {commits.length > 0 && (
                 <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0" aria-label="Commits">
                     {commits.map((sha) => (
-                        <CommitLine key={sha} sha={sha} />
+                        <CommitLine key={sha} sha={sha} href={commitHref(data, sha)} />
                     ))}
                 </ul>
             )}
@@ -122,7 +144,9 @@ export function Pointers({ data }: { data: ShowResult }) {
     return (
         <ul className="flex flex-col" data-section="pointers">
             {pointers.map((pointer, index) => {
-                const view = pointerView(pointer);
+                const shown = pointerView(pointer);
+                const href = shown.href ?? (pointer.kind === "commit" ? commitHref(data, pointer.target) : undefined);
+                const view = href === undefined ? shown : { ...shown, href };
                 return (
                     <li
                         key={`${pointer.kind}:${pointer.target}:${index}`}
