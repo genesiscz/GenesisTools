@@ -62,7 +62,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   hint's value is its length in characters): `tools metrics query agent-context codemode.intervention --group-by kind`.
   Off by default. Settings and defaults: `enabled` false, `side` first (all, none), `probes` line (full), `paths`
   relative (absolute), `fold` auto (always, never), `foldAt` 5, `repeatAt` 4 (0 off), `spinner` true, `hint` once (off),
-  `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none), `results` line (full), `rows` label (engine), `code` open (button, summary), `codeLines` 30, `mark` dot (none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
+  `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none), `results` line (full), `rows` label (engine), `code` open (button, summary), `codeLines` 5 (a `more lines` button shows the rest), `codeWrap` cut (wrap: long lines continue on rows under them), `mark` dot (none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
 - `idleCompact` (on): compacts an idle session 56 minutes after its last turn, before the 1-hour prompt cache expires.
 - `agentModel`: a subagent's model in front of its description on its rows.
 - `agentRow`: the agents panel under the prompt names each subagent's model and effort beside its type.

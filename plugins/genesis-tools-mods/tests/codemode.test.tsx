@@ -603,6 +603,31 @@ test("a script's code shows after the mods reload: its facts keep it, not only t
     expect(drawn).not.toContain("the code of this script is not kept");
 });
 
+test("a script's header shows its first lines cut at the edge, and more lines shows the rest wrapped", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never" } }, []);
+    const code = Array.from({ length: 8 }, (_, n) => `const line${n} = ${"x".repeat(200)};`).join("\n");
+    on("turn.step", async function* () {
+        yield { kind: "tool", index: 0, id: "toolu_s1", name: "REPL" };
+        yield { kind: "input", index: 0, json: JSON.stringify({ description: "long", code }) };
+        yield { kind: "stop", stopReason: "tool_use", usage: null };
+
+        return { turnId: "t1", index: 0, answer: "", toolUses: [], stopReason: "tool_use", usage: null };
+    });
+    await runThroughEngine($, on, new Set());
+
+    const first = await mountRow($, "repl_1", "Read", { file_path: "/work/app/src/env.tsx", limit: 1 });
+    const source = async () => (await first.find({ type: "Code" }))?.props as { source: string; wrap?: string };
+    expect((await source()).source.split("\n")).toHaveLength(5);
+    expect((await source()).wrap).toBe("truncate-end");
+    expect(await first.find({ key: "toolu_s1:more-lines" })).toBeDefined();
+
+    await first.press({ key: "toolu_s1:more-lines" });
+    expect((await source()).source.split("\n")).toHaveLength(8);
+    expect((await source()).wrap).toBe("wrap");
+    await first.press({ key: "toolu_s1:fewer-lines" });
+    expect((await source()).source.split("\n")).toHaveLength(5);
+});
+
 test("a script of Agent calls draws no summary above each Agent row", async ($, on) => {
     engine(on, CODE_ON, []);
     sendScript(on, "agents");

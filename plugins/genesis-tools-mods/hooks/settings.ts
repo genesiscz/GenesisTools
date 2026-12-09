@@ -76,6 +76,7 @@ export interface ModsSettings {
         rows: "label" | "engine";
         code: "open" | "button" | "summary";
         codeLines: number;
+        codeWrap: "cut" | "wrap";
         mark: "dot" | "none";
     };
     cacheBand: { enabled: boolean; warnMinutes: number; cautionMinutes: number; others: boolean };
@@ -276,6 +277,7 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             rows: pick(code.rows, ["label", "engine"], d.codemode.rows),
             code: pick(code.code, ["open", "button", "summary"], d.codemode.code),
             codeLines: whole(code.codeLines, 1, 500, d.codemode.codeLines),
+            codeWrap: pick(code.codeWrap, ["cut", "wrap"], d.codemode.codeWrap),
             mark: pick(code.mark, ["dot", "none"], d.codemode.mark),
         },
         cacheBand: {

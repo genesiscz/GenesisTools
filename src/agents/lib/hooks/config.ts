@@ -433,7 +433,10 @@ export interface ModsConfig {
      * - `code`: a script's header (`⏺ script <description>` and its code) above its earliest drawn row or group
      *   line: `open` shows the code until `hide code`, `button` hides it until `code`, `summary` has no header
      *   and puts the `code` button only on a folded script's summary.
-     * - `codeLines`: how many lines of the code the header shows (1 to 500).
+     * - `codeLines`: how many lines of the code the header shows (1 to 500); a `more lines` button under them shows
+     *   the rest of the code, and `fewer lines` folds it back.
+     * - `codeWrap`: a line of those first lines that is wider than the terminal is cut at the edge (`cut`), so the
+     *   header takes `codeLines` rows at most, or wraps onto rows under it (`wrap`). The whole code always wraps.
      * - `mark`: `dot` draws a script's calls with a hollow dot (`◦ Read(...)`), because their output stays in the
      *   script unless it returns it, while a call of the model (`⏺ Read(...)`) enters the context; `none` does not.
      */
@@ -454,6 +457,7 @@ export interface ModsConfig {
         rows: "label" | "engine";
         code: "open" | "button" | "summary";
         codeLines: number;
+        codeWrap: "cut" | "wrap";
         mark: "dot" | "none";
     };
     /**

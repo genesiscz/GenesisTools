@@ -49,12 +49,12 @@ export const HINT_AFTER = 3;
 export const openScripts = atom({ plugin: "genesis-tools-mods", key: "openScripts" } as const, [] as OpenScripts);
 
 export const codeOpen = atom({ plugin: "genesis-tools-mods", key: "codeOpen" } as const, [] as OpenScripts);
+/** The script ids whose whole code the person opened with `more lines`; the newest 200. */
+export const codeMore = atom({ plugin: "genesis-tools-mods", key: "codeMore" } as const, [] as OpenScripts);
 
 /** Each script's code by script id, the newest MAX_SCRIPTS, for the `code` button; empty after a reload. */
 const codes = new Map<string, { description: string; code: string }>();
 
-/** The longest code the `code` button draws; the rest is one line that counts it. */
-const CODE_LINES = 60;
 /** Each script's lead row (script id to call id), the newest 200. */
 export const leadRows = atom({ plugin: "genesis-tools-mods", key: "leadRows" }, {} as Record<string, string>);
 
@@ -1092,6 +1092,7 @@ export async function drawScriptRow(
             ? plan.kind === "summary" || (plan.first && plan.folded)
             : claimHeader($, facts, props.tool_use_id, [props.tool_use_id]);
     const showCode = holds && (await codeShown($, facts.id, code));
+    const moreOpen = showCode && (await read($, codeMore)).includes(facts.id);
     const head = (open: boolean) => (
         <Box key={`${facts.id}:${plan.segment}:head`} flexDirection="row">
             <Text color={plan.part.failed > 0 ? "red" : "green"}>{"⏺ "}</Text>
@@ -1112,7 +1113,15 @@ export async function drawScriptRow(
         open || showCode ? (
             <Box key={`${facts.id}:${plan.segment}:${open ? "open" : "code"}`} flexDirection="column">
                 {head(open)}
-                {showCode ? codeLines(ui, facts.id, scriptCode(facts), code.codeLines) : null}
+                {showCode
+                    ? codeLines(ui, {
+                          id: facts.id,
+                          script: scriptCode(facts),
+                          code,
+                          whole: moreOpen,
+                          toggle: (isOpen) => void setCodeMore($, facts.id, isOpen),
+                      })
+                    : null}
                 {open ? callLines(ui, plan.facts, plan.segment, plan.part, showPath) : null}
             </Box>
         ) : (
@@ -1160,7 +1169,7 @@ export async function drawScriptRow(
 
         return (
             <Box key={`${facts.id}:${plan.segment}:headed`} flexDirection="column">
-                {scriptHeader($, ui, { facts, shown: showCode, code, key: props.tool_use_id })}
+                {scriptHeader($, ui, { facts, shown: showCode, code, key: props.tool_use_id, moreOpen })}
                 {sided}
             </Box>
         );
@@ -1262,10 +1271,10 @@ function codeButton($: EngineInterface, ui: ElementTable, id: string, shown: boo
 function scriptHeader(
     $: EngineInterface,
     ui: ElementTable,
-    args: { facts: ScriptFacts; shown: boolean; code: CodeSettings; key: string }
+    args: { facts: ScriptFacts; shown: boolean; code: CodeSettings; key: string; moreOpen: boolean }
 ): RenderElement {
     const { Box, Text } = ui;
-    const { facts, shown, code, key } = args;
+    const { facts, shown, code, key, moreOpen } = args;
 
     return (
         <Box key={`${key}:script-head`} flexDirection="column">
@@ -1276,7 +1285,15 @@ function scriptHeader(
                 {codeButton($, ui, facts.id, shown)}
                 {code.mark === "dot" ? <Text dimColor>{"  ◦ ran in the script, not in context"}</Text> : null}
             </Box>
-            {shown ? codeLines(ui, facts.id, scriptCode(facts), code.codeLines) : null}
+            {shown
+                ? codeLines(ui, {
+                      id: facts.id,
+                      script: scriptCode(facts),
+                      code,
+                      whole: moreOpen,
+                      toggle: (isOpen) => void setCodeMore($, facts.id, isOpen),
+                  })
+                : null}
         </Box>
     );
 }
@@ -1315,6 +1332,7 @@ export async function groupHeaders(
                 shown: await codeShown($, facts.id, code),
                 code,
                 key: `${groupId}:${facts.id}`,
+                moreOpen: (await read($, codeMore)).includes(facts.id),
             })
         )
     );
@@ -1436,19 +1454,34 @@ function scriptCode(facts: ScriptFacts): { code: string; total: number } | undef
     return { code, total: codes.get(facts.id)?.code ? lines : (facts.codeLineCount ?? lines) };
 }
 
+/** Shows a script's whole code (`more lines`) or only its first lines (`fewer lines`). */
+export async function setCodeMore($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
+    await update($, codeMore, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200));
+}
+
 /** Shows or hides a script's code (`code` / `hide code`). */
 export async function setCodeOpen($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
     await update($, codeOpen, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200));
 }
 
 /** A script's code as dim lines, cut at `max` lines; a note when the mods reloaded since it was sent. */
+/**
+ * A script's code: its first `codeLines` lines, each cut at the terminal's edge under `codeWrap cut`, and a
+ * `more lines` button that shows the rest, wrapped (Martin, 2026-12-09: a script of 8 long lines took 30 rows, "show
+ * the 5 lines as always and the rest extendable").
+ */
 function codeLines(
     ui: ElementTable,
-    id: string,
-    script: { code: string; total: number } | undefined,
-    max = CODE_LINES
+    args: {
+        id: string;
+        script: { code: string; total: number } | undefined;
+        code: CodeSettings;
+        whole: boolean;
+        toggle: (open: boolean) => void;
+    }
 ): RenderElement {
-    const { Box, Code, Text } = ui;
+    const { Box, Button, Code, Text } = ui;
+    const { id, script, code } = args;
 
     if (!script) {
         return (
@@ -1459,13 +1492,29 @@ function codeLines(
     }
 
     const lines = script.code.split("\n");
-    const shown = lines.slice(0, max);
+    const whole = lines.length > code.codeLines && args.whole;
+    const shown = whole ? lines : lines.slice(0, code.codeLines);
     const hidden = script.total - shown.length;
+    const more =
+        lines.length > code.codeLines ? (
+            <Button key={`${id}:${whole ? "fewer" : "more"}-lines`} dimColor onPress={() => args.toggle(!whole)}>
+                {whole ? "fewer lines" : `${grouped(lines.length - code.codeLines)} more lines`}
+            </Button>
+        ) : null;
 
     return (
         <Box key={`${id}:code`} flexDirection="column" paddingLeft={2}>
-            <Code key={`${id}:code:source`} source={shown.join("\n")} language="javascript" startLine={1} />
-            {hidden > 0 ? <Text key={`${id}:code:more`} dimColor>{`… ${hidden} more lines`}</Text> : null}
+            <Code
+                key={`${id}:code:source`}
+                source={shown.join("\n")}
+                language="javascript"
+                startLine={1}
+                wrap={whole || code.codeWrap === "wrap" ? "wrap" : "truncate-end"}
+            />
+            {more}
+            {hidden > 0 && whole ? (
+                <Text key={`${id}:code:cut`} dimColor>{`… ${grouped(hidden)} more lines the mod did not keep`}</Text>
+            ) : null}
         </Box>
     );
 }
