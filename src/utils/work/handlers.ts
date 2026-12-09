@@ -82,6 +82,7 @@ import {
     taggedItems,
     tagKey,
 } from "./tags";
+import { findTemplate, parseTemplates, templatedAdd, WORK_TEMPLATES_KEY } from "./templates";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
 import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
 import { setWatch, watchedItems, watcherOf } from "./watch";
@@ -357,6 +358,34 @@ function planRefusal(verb: string, p: { start?: string | null; due?: string | nu
     }
 
     return null;
+}
+
+/**
+ * The params of an add with its template's fields filled in (M1-15): the template is looked up by id or name among
+ * the saved "work.templates" and the built-ins, in the project the item lands in.
+ */
+function withTemplate(session: WorkSession, p: WorkParams<"add">): WorkParams<"add"> | Reply<never> {
+    if (p.template === undefined) {
+        return p;
+    }
+
+    const db = session.ctx.db;
+    const parentProject = p.parent === undefined ? undefined : sqlView(db).resolve(p.parent)?.item.project;
+    const project = parentProject ?? session.ctx.project;
+    const saved = parseTemplates(uiGet(db, [WORK_TEMPLATES_KEY])[WORK_TEMPLATES_KEY]?.value);
+    const template = findTemplate(saved, project, p.template);
+
+    if (template === undefined) {
+        return failReply("add", [
+            errorDiagnostic(
+                "NOT_FOUND",
+                `No template "${p.template}" in ${project}; \`tools work ui-get work.templates\` lists the saved ones, and bug-report, feature-acceptance and test-case are built in.`,
+                "template"
+            ),
+        ]);
+    }
+
+    return { ...p, ...templatedAdd(template, p) };
 }
 
 /** The session's context with this call's owner words and override. */
@@ -904,11 +933,23 @@ export const workHandlers: WorkHandlers = {
         );
     },
 
-    async add(p, session) {
-        const refused = planRefusal("add", p);
+    async add(given, session) {
+        const refused = planRefusal("add", given);
 
         if (refused !== null) {
             return refused;
+        }
+
+        const p = withTemplate(session, given);
+
+        if ("ok" in p) {
+            return p;
+        }
+
+        if (p.type === undefined) {
+            return failReply("add", [
+                errorDiagnostic("MISSING_TYPE", "add needs --type, or a --template that names one.", "type"),
+            ]);
         }
 
         const plan = { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) };
