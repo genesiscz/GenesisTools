@@ -196,7 +196,7 @@ function GroupSelect({
             disabled={disabled}
             onValueChange={(next) => onChange(WORK_GROUPS.find((name) => name === next))}
         >
-            <SelectTrigger className="h-7 w-auto gap-1 text-xs" aria-label={label}>
+            <SelectTrigger className="h-7 w-auto gap-1 text-xs hover:bg-[var(--work-wash)]" aria-label={label}>
                 <SelectValue />
             </SelectTrigger>
             <SelectContent>
