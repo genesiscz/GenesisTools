@@ -49,6 +49,8 @@ public struct WorkItemsView: View, Equatable {
     let projection: WorkItemsProjection?
     let filter: WorkFilter
     let selection: String?
+    /// The rows of a multi-row selection; they look selected like the open row.
+    let chosen: Set<String>
     let pending: Set<String>
     let indexLoading: Bool
     let indexFailure: String?
@@ -77,7 +79,7 @@ public struct WorkItemsView: View, Equatable {
         self.snapshot = snapshot; self.pending = pending
         _outlinePreferences = ObservedObject(wrappedValue: outlinePreferences ?? .shared)
         self.perform = { action in Task { await perform(action) } }
-        projection = nil; filter = .default; selection = nil
+        projection = nil; filter = .default; selection = nil; chosen = []
         foundElsewhere = nil; openElsewhere = { _ in }
         indexLoading = false; indexFailure = nil
         select = { _ in }; toggleExpansion = nil; showMore = {}; clearFilters = {}; retryIndex = {}
@@ -88,7 +90,8 @@ public struct WorkItemsView: View, Equatable {
     }
 
     public init(snapshot: WorkSnapshotValue, projection: WorkItemsProjection, filter: WorkFilter,
-                selection: String?, pending: Set<String>, indexLoading: Bool = false, indexFailure: String? = nil,
+                selection: String?, chosen: Set<String> = [], pending: Set<String>, indexLoading: Bool = false,
+                indexFailure: String? = nil,
                 foldedSections: Binding<Set<String>>? = nil, drafts: WorkItemInspectorDrafts? = nil,
                 outlinePreferences: WorkOutlinePreferences? = nil,
                 foundElsewhere: WorkItemDetail? = nil, openElsewhere: @escaping (String) -> Void = { _ in },
@@ -98,7 +101,7 @@ public struct WorkItemsView: View, Equatable {
         self.snapshot = snapshot; self.projection = projection; self.filter = filter
         self.foundElsewhere = foundElsewhere; self.openElsewhere = openElsewhere
         _outlinePreferences = ObservedObject(wrappedValue: outlinePreferences ?? .shared)
-        self.selection = selection; self.pending = pending
+        self.selection = selection; self.chosen = chosen; self.pending = pending
         self.indexLoading = indexLoading; self.indexFailure = indexFailure
         self.select = select; self.toggleExpansion = toggleExpansion; self.showMore = showMore
         self.clearFilters = clearFilters; self.retryIndex = retryIndex
@@ -117,7 +120,8 @@ public struct WorkItemsView: View, Equatable {
     /// a notice) skips this body with `.equatable()`.
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.snapshot == rhs.snapshot && lhs.projection == rhs.projection && lhs.filter == rhs.filter
-            && lhs.selection == rhs.selection && lhs.pending == rhs.pending && lhs.indexLoading == rhs.indexLoading
+            && lhs.selection == rhs.selection && lhs.chosen == rhs.chosen && lhs.pending == rhs.pending
+            && lhs.indexLoading == rhs.indexLoading
             && lhs.indexFailure == rhs.indexFailure && lhs.foundElsewhere == rhs.foundElsewhere
             && lhs.foldedSections?.wrappedValue == rhs.foldedSections?.wrappedValue && lhs.drafts === rhs.drafts
             && lhs.outlinePreferences === rhs.outlinePreferences
@@ -193,6 +197,7 @@ public struct WorkItemsView: View, Equatable {
                     ContainerRow(container: container, filtered: filter.isActive, showsRef: showsRef,
                                  handoffs: handoffs, pending: pending.intersection(shown),
                                  selection: selection.flatMap { shown.contains($0) ? $0 : nil },
+                                 chosen: chosen.intersection(shown),
                                  selectable: projection != nil, drafts: drafts ?? localDrafts, select: select,
                                  toggle: { open in
                                      if let toggleExpansion { toggleExpansion(container.ref, open) }
@@ -265,6 +270,9 @@ public struct WorkItemsView: View, Equatable {
         }
     }
 
+    /// The open row, or a row of a multi-row selection.
+    private func isSelected(_ ref: String) -> Bool { selection == ref || chosen.contains(ref) }
+
     /// A row shows its ID only while the reader searches by words, where a match can be the ID itself. At other
     /// times the ID is in the row's context menu and in the item details.
     private var showsRef: Bool { !filter.text.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -272,7 +280,7 @@ public struct WorkItemsView: View, Equatable {
     private func row(_ value: WorkRowValue, archive: Bool = false, choices: [HandoffChoice] = []) -> some View {
         ItemRow(value: value, detail: nil, summary: nil, accept: value.state == "spotted", archive: archive,
                 showActions: true, showsRef: showsRef, choices: choices, pending: pending.contains(value.ref),
-                selected: selection == value.ref, selectable: projection != nil, drafts: drafts ?? localDrafts,
+                selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
                 select: select, perform: perform).equatable()
     }
 
@@ -284,7 +292,7 @@ public struct WorkItemsView: View, Equatable {
                 detail: [value.userSees, value.why, value.where].compactMap { $0 }.joined(separator: " · "), summary: nil,
                 accept: accept, archive: false, showActions: true, showsRef: showsRef, choices: handoffs.forRow(row),
                 pending: pending.contains(value.ref),
-                selected: selection == value.ref, selectable: projection != nil, drafts: drafts ?? localDrafts,
+                selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
                 select: select, perform: perform, origin: value.origin).equatable()
     }
 
@@ -318,7 +326,7 @@ public struct WorkItemsView: View, Equatable {
                 }
                 ForEach(items.outline) { row in
                     OutlineRowView(row: row, showsRef: showsRef, choices: handoffs.forRow(row.node.row),
-                                   pending: pending.contains(row.ref), selected: selection == row.ref,
+                                   pending: pending.contains(row.ref), selected: isSelected(row.ref),
                                    selectable: projection != nil,
                                    dragToMove: outlinePreferences.dragToMove && projection != nil,
                                    drafts: drafts ?? localDrafts, select: select,
@@ -402,16 +410,20 @@ public struct WorkItemsView: View, Equatable {
         let handoffs: HandoffChoices
         let pending: Set<String>
         let selection: String?
+        /// The rows of a multi-row selection among this container's.
+        let chosen: Set<String>
         let selectable: Bool
         let drafts: WorkItemInspectorDrafts
         let select: (String) -> Void
         let toggle: (Bool) -> Void
+
+        private func isSelected(_ ref: String) -> Bool { selection == ref || chosen.contains(ref) }
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.container == rhs.container && lhs.filtered == rhs.filtered && lhs.showsRef == rhs.showsRef
                 && lhs.handoffs == rhs.handoffs && lhs.pending == rhs.pending && lhs.selection == rhs.selection
-                && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
+                && lhs.chosen == rhs.chosen && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
         }
 
         var body: some View {
@@ -431,7 +443,7 @@ public struct WorkItemsView: View, Equatable {
                                                 title: value.title, pairings: value.pairings),
                             detail: nil, summary: summary, accept: false, archive: false, showActions: false,
                             showsRef: showsRef, choices: [], pending: pending.contains(value.ref),
-                            selected: selection == value.ref,
+                            selected: isSelected(value.ref),
                             selectable: selectable, drafts: drafts, select: select, perform: perform).equatable()
                 }
                 if container.isExpanded {
@@ -444,7 +456,7 @@ public struct WorkItemsView: View, Equatable {
                             ItemRow(value: member, detail: nil, summary: nil, accept: member.state == "spotted",
                                     archive: false, showActions: true, showsRef: showsRef,
                                     choices: handoffs.forRow(member), pending: pending.contains(member.ref),
-                                    selected: selection == member.ref, selectable: selectable,
+                                    selected: isSelected(member.ref), selectable: selectable,
                                     drafts: drafts, select: select, perform: perform).equatable()
                         }
                     }
@@ -453,7 +465,7 @@ public struct WorkItemsView: View, Equatable {
                 }
             }
             .clipShape(Rectangle().inset(by: -3))
-            .liveRow(selected: selection == value.ref || container.isExpanded)
+            .liveRow(selected: isSelected(value.ref) || container.isExpanded)
         }
     }
 
