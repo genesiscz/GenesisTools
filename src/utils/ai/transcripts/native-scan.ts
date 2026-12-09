@@ -35,6 +35,35 @@ export function eachLine(text: string, visit: (line: string) => void): void {
 }
 
 /**
+ * The non-empty lines of a session file: from its whole text (split as `eachLine` splits it), or from lines a reader
+ * streams off the disk, so a scan over a multi-GB file never holds the file as one string.
+ */
+export function* nonEmptyLines(input: string | Iterable<string>): Generator<string> {
+    if (typeof input !== "string") {
+        for (const line of input) {
+            if (line.length > 0) {
+                yield line;
+            }
+        }
+
+        return;
+    }
+
+    let start = 0;
+
+    while (start < input.length) {
+        const newline = input.indexOf("\n", start);
+        const end = newline === -1 ? input.length : newline;
+
+        if (end > start) {
+            yield input.slice(start, end);
+        }
+
+        start = end + 1;
+    }
+}
+
+/**
  * Tool call id → its full input as one string, for the calls in `text` (a session file or its tail), read line by line
  * with one harness's line reader (its parse part's `toolInputKeys`). The transcript's `inputPreview` is only the key
  * argument (an Edit's path), so five different edits of one file would read as one call repeated five times.

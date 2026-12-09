@@ -569,8 +569,13 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
      * listing asks here and never parses a record itself.
      */
     midWork(records: readonly Record<string, unknown>[]): boolean;
-    /** Native data for session insights, or null when the provider has no additional data. */
-    scanInsights: ((text: string) => { native: NativeScan | null; defaultModel: string | null }) | null;
+    /**
+     * Native data for session insights, or null when the provider has no additional data. It folds the session file's
+     * lines one at a time (a whole text also works), so a multi-GB session is never held as one string.
+     */
+    scanInsights:
+        | ((lines: string | Iterable<string>) => { native: NativeScan | null; defaultModel: string | null })
+        | null;
     /**
      * What a file under one of `roots()` is to this reader, from its path relative to that root: a session's
      * transcript, a sub-agent's, or the metadata beside one; null for a file that `discover` and `read` never read (a

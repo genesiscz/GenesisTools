@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { transcriptAround } from "./around";
-import { transcriptEnvelope } from "./load";
+import { allTranscriptTurns, transcriptEnvelope } from "./load";
 import type { ResolvedTranscript } from "./resolve";
 import { searchTranscript } from "./search";
-import { indexedClaudeEnvelope, turnIndexFor } from "./turn-index";
+import { indexedClaudeEnvelope, indexedTurnPages, indexedTurnsWithin, turnIndexFor } from "./turn-index";
 
 let serial = 0;
 const USER_LINE = '{"type":"user","uuid":"u';
@@ -281,6 +281,40 @@ describe("a build in pages", () => {
 
         expect(index).not.toBeNull();
         await expectSameAsFullParse(resolved, dir);
+    });
+
+    test("pages of turns join into the whole parse, and a period reads only its turns with their index", async () => {
+        const { resolved, dir, file } = setup(conversation(40));
+        const options = { minBytes: 0, dir, budget: UNLIMITED };
+        const full = await allTranscriptTurns(resolved);
+
+        const pages = [...(indexedTurnPages(resolved, 7, options) ?? [])];
+        expect(pages.length).toBe(Math.ceil(full.length / 7));
+        expect(pages.flat()).toEqual(full);
+
+        const times = full.map((turn) => Date.parse(turn.at ?? ""));
+        const sinceMs = times[10] ?? 0;
+        const untilMs = times[30] ?? 0;
+        const expected = full
+            .map((turn, index) => ({ turn, index }))
+            .filter(({ turn }) => Date.parse(turn.at ?? "") >= sinceMs && Date.parse(turn.at ?? "") <= untilMs);
+        expect(expected.length).toBeGreaterThan(0);
+        expect(indexedTurnsWithin(resolved, { sinceMs, untilMs }, options)).toEqual(expected);
+        expect(indexedTurnsWithin(resolved, { sinceMs: 0, untilMs: 1 }, options)).toEqual([]);
+        expect(turnIndexFor(file, options)?.turnAts?.length).toBe(full.length);
+    });
+
+    test("an index written before turn times existed is built again with them", () => {
+        const { dir, file } = setup(conversation(10));
+        const built = turnIndexFor(file, { minBytes: 0, dir, budget: UNLIMITED });
+        const indexFile = `${dir}/${readdirSync(dir)[0]}`;
+        const old = SafeJSON.parse(readFileSync(indexFile, "utf8"), { strict: true }) as Record<string, unknown>;
+        delete old.turnAts;
+        writeFileSync(indexFile, SafeJSON.stringify(old, { strict: true }));
+
+        const again = turnIndexFor(file, { minBytes: 0, dir, budget: UNLIMITED });
+        expect(again?.turnAts?.length).toBe(built?.turnOffsets.length);
+        expect(again?.turnOffsets).toEqual(built?.turnOffsets ?? []);
     });
 
     test("a line longer than a page widens the page instead of stopping", async () => {

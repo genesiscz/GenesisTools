@@ -4,7 +4,14 @@ import { readLastLines } from "@genesiscz/utils/fs/read-lines";
 import type { TranscriptParser } from "@genesiscz/utils/harness/parts";
 import { logger } from "@genesiscz/utils/logger";
 import type { ResolvedTranscript } from "./resolve";
-import { INDEX_MIN_BYTES, indexedClaudeEnvelope, usesTurnIndex } from "./turn-index";
+import {
+    INDEX_MIN_BYTES,
+    indexedClaudeEnvelope,
+    indexedTurnPages,
+    indexedTurnsWithin,
+    UNCAPPED_BUILD,
+    usesTurnIndex,
+} from "./turn-index";
 import {
     DEFAULT_TURN_LIMIT,
     type SliceOptions,
@@ -40,6 +47,63 @@ const TAIL_WINDOWS = [256 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024] as const;
 
 /** A Claude session this large is read through its turn index or a tail window, never by a whole parse in a read. */
 export const FULL_PARSE_MAX_BYTES = 256 * 1024 * 1024;
+
+/** Turns per page of `transcriptTurnPages`: 500 kept the 2.2 GB session's fold at 1.1 GB RSS, 2000 at 2.0 GB. */
+const FOLD_PAGE_TURNS = 500;
+
+/** Refuses the whole parse of a large session: it would hold the whole file and all its turns (11 GB for 2.2 GB). */
+function refuseWholeParse(resolved: ResolvedTranscript, why: string): void {
+    const size = transcriptByteSize(resolved);
+    if (size >= FULL_PARSE_MAX_BYTES) {
+        throw new Error(
+            `${resolved.filePath} (${size} bytes) cannot be read by its turn index (${why}), and a whole parse of it is refused`
+        );
+    }
+}
+
+/**
+ * Every turn of a transcript, a page at a time, for a fold that needs them all (session insights). A large Claude
+ * session is read through its turn index, built here without a cap (one page in memory at a time); anything else is
+ * one page of the whole parse.
+ */
+export async function* transcriptTurnPages(resolved: ResolvedTranscript): AsyncGenerator<TranscriptTurn[]> {
+    if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= INDEX_MIN_BYTES) {
+        const pages = indexedTurnPages(resolved, FOLD_PAGE_TURNS, { budget: UNCAPPED_BUILD });
+        if (pages) {
+            yield* pages;
+            return;
+        }
+
+        refuseWholeParse(resolved, "no finished index");
+    }
+
+    yield await allTranscriptTurns(resolved);
+}
+
+/**
+ * The turns of a transcript with their session-wide index, for a caller that keeps only those in [since, until] (the
+ * timeline's session detail). A large Claude session parses only the pages of that period, found by the index's turn
+ * times; anything else is the whole parse, every turn returned, and the caller filters.
+ */
+export async function transcriptTurnsWithin(
+    resolved: ResolvedTranscript,
+    range: { since: Date; until: Date }
+): Promise<{ turn: TranscriptTurn; index: number }[]> {
+    if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= INDEX_MIN_BYTES) {
+        const found = indexedTurnsWithin(
+            resolved,
+            { sinceMs: range.since.getTime(), untilMs: range.until.getTime() },
+            { budget: UNCAPPED_BUILD }
+        );
+        if (found) {
+            return found;
+        }
+
+        refuseWholeParse(resolved, "no finished index with turn times");
+    }
+
+    return (await allTranscriptTurns(resolved)).map((turn, index) => ({ turn, index }));
+}
 
 export interface EnvelopeReadOptions {
     /**

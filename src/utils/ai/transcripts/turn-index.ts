@@ -74,6 +74,12 @@ export interface TurnIndex {
     indexedBytes: number;
     /** Byte offset of the line that produced each turn, in turn order. */
     turnOffsets: number[];
+    /**
+     * Each turn's time (epoch ms, null without one), beside `turnOffsets`, so a period of the session is found without
+     * parsing it. An index written before it existed lacks it, and one extended by such older code has fewer entries
+     * than turns: both are built again (`rebuildReason`).
+     */
+    turnAts?: (number | null)[];
     totals: TranscriptTotals;
     terminated: "end" | "error" | null;
     /**
@@ -243,6 +249,12 @@ function extend(input: {
     return true;
 }
 
+/** A turn time as the index keeps it: epoch ms, or null when the turn has none or it does not parse. */
+function timeOf(at: string | null | undefined): number | null {
+    const ms = at ? Date.parse(at) : Number.NaN;
+    return Number.isFinite(ms) ? ms : null;
+}
+
 /** Indexes the complete lines of one page that starts at byte `base`. */
 function indexPage(input: { index: TurnIndex; buffer: Buffer; base: number }): void {
     const { index, buffer, base } = input;
@@ -257,6 +269,7 @@ function indexPage(input: { index: TurnIndex; buffer: Buffer; base: number }): v
             const messageId = assistantMessageId(message);
             for (const turn of turns) {
                 index.turnOffsets.push(offset);
+                index.turnAts?.push(timeOf(turn.at));
 
                 // A later row of the same response replaces that response's usage, never adds to it.
                 if (messageId && turn.usage) {
@@ -358,6 +371,10 @@ function rebuildReason(input: {
         return "the file shrank";
     }
 
+    if (index.turnAts?.length !== index.turnOffsets.length) {
+        return "no turn times";
+    }
+
     if (index.tailHash !== tailHashOf(path, index.indexedBytes)) {
         return "new bytes where the index ended";
     }
@@ -413,6 +430,7 @@ export function turnIndexFor(path: string, options: TurnIndexOptions = {}): Turn
             tailHash: "",
             indexedBytes: 0,
             turnOffsets: [],
+            turnAts: [],
             totals: { modelCalls: 0 },
             terminated: null,
         };
@@ -542,6 +560,111 @@ function sparseIndexedTurns(path: string, index: TurnIndex, requested: number[])
  * The envelope `transcriptEnvelope` would return, read through the turn index. Null when the file is
  * small, not a plain Claude session file, or the index disagrees with the lines it points at.
  */
+/**
+ * Turns `offset` to `offset + limit` exactly as the full parse builds them, reading their lines plus the reach their
+ * tool results get (as in `indexedTurnAt`), not the rest of the file. Null when the lines disagree with the index.
+ */
+function indexedPageTurns(input: {
+    path: string;
+    index: TurnIndex;
+    offset: number;
+    limit: number;
+}): TranscriptTurn[] | null {
+    const { path, index, offset, limit } = input;
+    const total = index.turnOffsets.length;
+    const start = index.turnOffsets[offset];
+    const stopAt = Math.min(total, offset + limit + MAX_RESULT_REACH);
+    const stop = stopAt < total ? index.turnOffsets[stopAt] : index.indexedBytes;
+    const messages: ConversationMessage[] = [];
+    for (const { line } of linesOf(readRange(path, start, stop), start)) {
+        const message = messageOfLine(line);
+        if (message) {
+            messages.push(message);
+        }
+    }
+    const tail = claudeMessagesToTurns(messages);
+    if (tail.length !== stopAt - offset) {
+        logger.debug({ path, expected: stopAt - offset, got: tail.length }, "turn index mismatch");
+        return null;
+    }
+
+    return tail.slice(0, limit);
+}
+
+/** A build with no cap: an explicit read of a whole session (insights, a period of it), still one page in memory. */
+export const UNCAPPED_BUILD: IndexBuildBudget = { ms: Number.POSITIVE_INFINITY, bytes: Number.POSITIVE_INFINITY };
+
+/**
+ * Every turn of a session through its finished index, `pageTurns` at a time, so a fold over a multi-GB session holds
+ * one page and never the whole transcript. Null when the transcript has no index (small, another provider) or the
+ * build is not finished; a page whose lines disagree with the index throws.
+ */
+export function indexedTurnPages(
+    resolved: ResolvedTranscript,
+    pageTurns: number,
+    options: TurnIndexOptions = {}
+): Iterable<TranscriptTurn[]> | null {
+    const index = turnIndexOfTranscript(resolved, options);
+    if (!index) {
+        return null;
+    }
+
+    return (function* pages(): Generator<TranscriptTurn[]> {
+        for (let offset = 0; offset < index.turnOffsets.length; offset += pageTurns) {
+            const page = indexedPageTurns({ path: resolved.filePath, index, offset, limit: pageTurns });
+            if (!page) {
+                throw new Error(`The turn index of ${resolved.filePath} disagrees with its lines at turn ${offset}`);
+            }
+
+            yield page;
+        }
+    })();
+}
+
+/**
+ * The turns whose time is within [sinceMs, untilMs], with their session-wide index, read through the index's saved turn
+ * times: only the pages between the first and the last such turn are parsed. Null when the transcript has no finished
+ * index, the index keeps no turn times, or a page disagrees with the index.
+ */
+export function indexedTurnsWithin(
+    resolved: ResolvedTranscript,
+    range: { sinceMs: number; untilMs: number },
+    options: TurnIndexOptions = {}
+): { turn: TranscriptTurn; index: number }[] | null {
+    const index = turnIndexOfTranscript(resolved, options);
+    const ats = index?.turnAts;
+    if (!index || !ats || ats.length !== index.turnOffsets.length) {
+        return null;
+    }
+
+    const inside = (at: number | null | undefined): boolean =>
+        typeof at === "number" && at >= range.sinceMs && at <= range.untilMs;
+    const first = ats.findIndex(inside);
+    if (first === -1) {
+        return [];
+    }
+
+    const last = ats.findLastIndex(inside);
+    const found: { turn: TranscriptTurn; index: number }[] = [];
+    for (let offset = first; offset <= last; offset += WITHIN_PAGE_TURNS) {
+        const limit = Math.min(WITHIN_PAGE_TURNS, last - offset + 1);
+        const page = indexedPageTurns({ path: resolved.filePath, index, offset, limit });
+        if (!page) {
+            return null;
+        }
+
+        for (const [k, turn] of page.entries()) {
+            if (inside(ats[offset + k])) {
+                found.push({ turn, index: offset + k });
+            }
+        }
+    }
+
+    return found;
+}
+
+const WITHIN_PAGE_TURNS = 1000;
+
 export function indexedClaudeEnvelope(
     resolved: ResolvedTranscript,
     opts: SliceOptions = {},
@@ -579,27 +702,12 @@ export function indexedClaudeEnvelope(
     const offset = opts.offset ?? Math.max(0, total - limit);
     let turns: TranscriptTurn[] = [];
     if (offset < total) {
-        const start = index.turnOffsets[offset];
-        // The page plus the reach its tool results get (as in `indexedTurnAt`), not the rest of the
-        // file: `--offset 0` on a large session would otherwise parse every line after the page.
-        const stopAt = Math.min(total, offset + limit + MAX_RESULT_REACH);
-        const stop = stopAt < total ? index.turnOffsets[stopAt] : index.indexedBytes;
-        const messages: ConversationMessage[] = [];
-        for (const { line } of linesOf(readRange(resolved.filePath, start, stop), start)) {
-            const message = messageOfLine(line);
-            if (message) {
-                messages.push(message);
-            }
-        }
-        const tail = claudeMessagesToTurns(messages);
-        if (tail.length !== stopAt - offset) {
-            logger.debug(
-                { path: resolved.filePath, expected: stopAt - offset, got: tail.length },
-                "turn index mismatch"
-            );
+        const page = indexedPageTurns({ path: resolved.filePath, index, offset, limit });
+        if (!page) {
             return null;
         }
-        turns = tail.slice(0, limit);
+
+        turns = page;
     }
     // Same arithmetic as `sliceTurns`, so both paths agree even past the end.
     const nextOffset = offset + turns.length;

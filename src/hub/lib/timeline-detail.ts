@@ -3,13 +3,13 @@ import { decisionFiles } from "@app/question/lib/decisions/read";
 import { type DecisionRecord, readDecisions } from "@app/question/lib/decisions/store";
 import { readChangeLog } from "@genesiscz/utils/agents/change-log";
 import {
-    allTranscriptTurns,
     cleanTranscriptText,
     type ResolvedTranscript,
     resolveTranscript,
     type TranscriptTurn,
     totalsOf,
 } from "@genesiscz/utils/ai/transcripts";
+import { transcriptTurnsWithin } from "@genesiscz/utils/ai/transcripts/load";
 import { listSubagents, type SessionSubagent } from "@genesiscz/utils/ai/transcripts/subagents";
 import { startOfDay } from "@genesiscz/utils/date";
 import { FORGE_FACTS } from "@genesiscz/utils/git/origins/facts";
@@ -178,7 +178,11 @@ export class TimelineDetailError extends Error {}
 
 export interface TimelineDetailDeps {
     git: (args: string[], cwd: string) => Promise<string>;
-    transcript: (sessionId: string) => Promise<{ resolved: ResolvedTranscript; turns: TranscriptTurn[] }>;
+    /** The session's turns with their session-wide index; at least those in the range (a small session gives all). */
+    transcript: (
+        sessionId: string,
+        range: { since: Date; until: Date }
+    ) => Promise<{ resolved: ResolvedTranscript; turns: { turn: TranscriptTurn; index: number }[] }>;
     /** null when the session has no transcript this machine can read (Grok, a deleted one). */
     changes: (sessionId: string) => ComputedSessionChanges | null;
     subagents: (resolved: ResolvedTranscript) => SessionSubagent[];
@@ -249,8 +253,8 @@ async function sessionDetail(
     const since = request.since ?? startOfDay(now);
     const until = request.until ?? now;
     const warnings: string[] = [];
-    const { resolved, turns } = await deps.transcript(sessionId);
-    const period = turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => within(turn.at, since, until));
+    const { resolved, turns } = await deps.transcript(sessionId, { since, until });
+    const period = turns.filter(({ turn }) => within(turn.at, since, until));
     const prompts = period
         .filter(({ turn }) => turn.role === "user")
         .map(({ turn, index }) => ({ index, at: turn.at, text: excerpt(turn.text, 400) }))
@@ -607,9 +611,10 @@ const DETAIL_MAX_AGE_SECONDS: Record<TimelineDetailKind, number> = {
 
 export const realTimelineDetailDeps: TimelineDetailDeps = {
     git: (args, cwd) => git(args, cwd),
-    transcript: async (sessionId) => {
+    transcript: async (sessionId, range) => {
         const resolved = await resolveTranscript(sessionId);
-        return { resolved, turns: await allTranscriptTurns(resolved) };
+        // A large session parses only the pages of the period (its turn index keeps each turn's time).
+        return { resolved, turns: await transcriptTurnsWithin(resolved, range) };
     },
     changes: (sessionId) => {
         // The change log holds what a Bash command changed; the transcript alone names only the file tools' files.

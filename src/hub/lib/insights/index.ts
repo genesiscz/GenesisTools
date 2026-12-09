@@ -22,14 +22,14 @@ import {
     transcriptEnvelope,
 } from "@genesiscz/utils/ai/transcripts";
 import type { NativeScan } from "@genesiscz/utils/ai/transcripts/insights-types";
-import { transcriptParser } from "@genesiscz/utils/ai/transcripts/load";
+import { transcriptParser, transcriptTurnPages } from "@genesiscz/utils/ai/transcripts/load";
 import { readTail } from "@genesiscz/utils/ai/transcripts/native-scan";
-import { buildToolStats, buildTurnCosts, type CallPricer } from "@genesiscz/utils/ai/transcripts/turn-cost";
+import { type CallPricer, ToolStatsFold, TurnCostFold } from "@genesiscz/utils/ai/transcripts/turn-cost";
 import type { AgentId } from "@genesiscz/utils/ai/usage/spend/drivers";
 import { priceUsage } from "@genesiscz/utils/ai/usage/spend/priced-usage";
 import { concurrentMap } from "@genesiscz/utils/async";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { readWholeTextSync } from "@genesiscz/utils/fs/read-lines";
+import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage";
 import { cached } from "@genesiscz/utils/storage/cache-flag";
@@ -99,13 +99,22 @@ export function catalogPricer(agent: AgentId): CallPricer {
     };
 }
 
-function readText(path: string): string | null {
+/**
+ * The provider's native scan of a session file, folded over its lines as they stream off the disk (a `.jsonl.zst`
+ * rollout reads decompressed). The file is never one string: a 2.2 GB session could not be read whole at all.
+ */
+function nativeOf(resolved: ResolvedTranscript): { native: NativeScan | null; defaultModel: string | null } {
+    const scan = resolveHistoryProvider(resolved.provider).reader.scanInsights;
+
+    if (!scan || resolved.source !== "native") {
+        return { native: null, defaultModel: null };
+    }
+
     try {
-        // A `.jsonl.zst` rollout (Codex 0.164 compresses old ones) reads as its decompressed text.
-        return readWholeTextSync(path);
+        return scan(readLinesSync(resolved.filePath));
     } catch (err) {
-        log.warn({ err, path }, "session file unreadable");
-        return null;
+        log.warn({ err, path: resolved.filePath }, "session file unreadable");
+        return { native: null, defaultModel: null };
     }
 }
 
@@ -146,17 +155,7 @@ interface Loaded {
 /** `withNative: false` skips the second full read of the session file (a caller that needs no usage, model or folder). */
 async function loadTranscript(resolved: ResolvedTranscript, { withNative = true } = {}): Promise<Loaded> {
     const turns = await allTranscriptTurns(resolved);
-    let native: NativeScan | null = null;
-    let defaultModel: string | null = null;
-
-    if (withNative && resolved.source === "native") {
-        const scan = resolveHistoryProvider(resolved.provider).reader.scanInsights;
-        const text = scan ? readText(resolved.filePath) : null;
-
-        if (scan && text !== null) {
-            ({ native, defaultModel } = scan(text));
-        }
-    }
+    const { native, defaultModel } = withNative ? nativeOf(resolved) : { native: null, defaultModel: null };
 
     log.debug(
         {
@@ -259,23 +258,35 @@ async function computeInsights({
     thresholds: StuckThresholds;
     now: number;
 }): Promise<SessionInsights> {
-    const loaded = await loadTranscript(resolved);
-    const costs = buildTurnCosts({
-        turns: loaded.turns,
-        native: loaded.native,
-        defaultModel: loaded.defaultModel,
-        price: catalogPricer(resolved.provider),
-    });
-    const tools = buildToolStats({ turns: loaded.turns, native: loaded.native });
-    const firstPrompt = loaded.turns.find((turn) => turn.role === "user");
+    // Folded a page of turns at a time: a 2.2 GB session held every turn and the whole file, 15 GB (2026-12-09).
+    const { native, defaultModel } = nativeOf(resolved);
+    const costFold = new TurnCostFold({ native, defaultModel, price: catalogPricer(resolved.provider) });
+    const toolFold = new ToolStatsFold(native);
+    let firstPrompt: TranscriptTurn | undefined;
+    let turnCount = 0;
+
+    for await (const page of transcriptTurnPages(resolved)) {
+        for (const turn of page) {
+            costFold.add(turn);
+            toolFold.add(turn);
+            turnCount += 1;
+
+            if (!firstPrompt && turn.role === "user") {
+                firstPrompt = turn;
+            }
+        }
+    }
+
+    const costs = costFold.result();
+    const tools = toolFold.result();
     const result: SessionInsights = {
         sessionId: resolved.sessionId,
         provider: resolved.provider,
         filePath: resolved.filePath,
         title: firstPrompt ? firstPrompt.text.split("\n", 1)[0]?.trim().slice(0, 120) || null : null,
-        cwd: loaded.native?.cwd ?? null,
-        branch: loaded.native?.branch ?? null,
-        turnCount: loaded.turns.length,
+        cwd: native?.cwd ?? null,
+        branch: native?.branch ?? null,
+        turnCount,
         priced: costs.priced,
         pricingNote: INSIGHTS_PRICING_NOTE,
         totals: costs.totals,
