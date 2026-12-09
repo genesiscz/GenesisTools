@@ -35,7 +35,7 @@ const SEVERITY_OPTIONS = SEVERITIES.map((severity) => ({
 const SPOTTED = [
     { key: "where", label: "Where", empty: "Add where it happens", multiline: false, recommended: true },
     { key: "why", label: "Why", empty: "Add why it matters", multiline: true, recommended: true },
-    { key: "userSees", label: "A user sees", empty: "Add what a user sees", multiline: true, recommended: true },
+    { key: "userSees", label: "What a user sees", empty: "Add what a user sees", multiline: true, recommended: true },
     { key: "cost", label: "Cost", empty: "Not judged", multiline: false, recommended: false },
     { key: "measured", label: "Measured", empty: "Nothing measured", multiline: false, recommended: false },
 ] as const;
