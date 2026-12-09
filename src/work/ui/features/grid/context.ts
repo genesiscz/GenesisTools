@@ -16,6 +16,8 @@ export interface GridContextValue {
     words: readonly string[];
     /** The time of your last look; a row changed after it carries a dot (M2-10). Absent: no dots. */
     seenTs?: string;
+    /** The rows are filtered by whom they wait for and the Waiting for column is hidden: a title names the who. */
+    waitBadge?: boolean;
     /** A click on a tag chip: filter by it, or with exclude hide it; absent when a click edits the tags. */
     onTagFilter?: (tag: string, exclude: boolean) => void;
 }

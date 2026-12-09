@@ -9,6 +9,7 @@ import { MarkedText } from "@app/work/ui/components/MarkedText";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
+import { waitSaid } from "@app/work/ui/features/detail/waits-model";
 import { type GridFeatures, groupWords, isProjectNode, kitCellOf, TypeGlyph } from "@app/work/ui/features/grid/columns";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/features/grid/rows";
@@ -28,12 +29,13 @@ import {
     DropdownMenuTrigger,
 } from "@genesiscz/utils/ui/components/dropdown-menu";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
+import type { WaitingRow } from "@genesiscz/utils/work/model/item";
 import { ITEM_TYPES, type ItemType } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Link } from "@tanstack/react-router";
 import { flexRender, type Row } from "@tanstack/react-table";
 import { type TaskColumn, TaskRow } from "@ui/vitrinka/domain/task-row";
-import { ChevronRight, Ellipsis, FolderKanban, GripVertical, Plus } from "lucide-react";
+import { ChevronRight, Ellipsis, FolderKanban, GripVertical, Hourglass, Plus } from "lucide-react";
 import {
     type KeyboardEvent,
     type MouseEvent,
@@ -340,7 +342,7 @@ export const ItemRow = memo(function ItemRow({
     const item = row.original;
     const { node } = item;
     const project = isProjectNode(node);
-    const { words, seenTs } = useGridContext();
+    const { words, seenTs, waitBadge } = useGridContext();
     const own = useRef<HTMLDivElement | null>(null);
     const drag = useDraggable({ id: node.key, disabled: !canDrag || editing });
     const { setNodeRef: setDragRef } = drag;
@@ -487,6 +489,7 @@ export const ItemRow = memo(function ItemRow({
                         />
                     )}
                     {!project && <BlockedBadge blockedBy={node.blockedBy} itemRef={node.ref} />}
+                    {!project && waitBadge === true && node.waiting !== undefined && <WaitBadge wait={node.waiting} />}
                     {!project && <ChecksChip checks={node.checks} />}
                     {deeper && (
                         <button
@@ -715,5 +718,20 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
                 </span>
             )}
         </div>
+    );
+}
+
+/** Whom a row waits for, beside its title while the Waiting for column is hidden and the rows are filtered by it. */
+function WaitBadge({ wait }: { wait: WaitingRow }) {
+    return (
+        <span
+            className="work-count inline-flex max-w-40 shrink-0 items-center gap-1 rounded-sm border border-[var(--work-hairline)] px-1"
+            title={waitSaid(wait)}
+            data-wait-badge=""
+        >
+            <Hourglass className="size-3 shrink-0" aria-hidden="true" />
+            <span className="sr-only">Waits for </span>
+            <span className="min-w-0 truncate">{wait.who}</span>
+        </span>
     );
 }

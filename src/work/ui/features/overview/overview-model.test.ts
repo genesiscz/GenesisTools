@@ -307,6 +307,21 @@ describe("attention and project numbers", () => {
         expect(tabs.waits.map((n) => n.ref)).toEqual(["stuck"]);
         expect(tabs.created.map((n) => n.ref)).toEqual(["soon"]);
         expect(tabs.spotted.map((n) => n.ref)).toEqual(["spot"]);
+        expect(tabs.asked).toEqual([]);
+    });
+
+    test("my work: a wait that names the owner or me, in any case, lists under Waits for me", () => {
+        const since = "2026-12-08T10:00:00.000Z";
+        const waiting = [
+            node("q1", null, { type: "task", state: "open", waiting: { who: "Owner", what: "answer", since } }),
+            node("q2", null, { type: "task", state: "open", waiting: { who: "me", what: "decision", since } }),
+            node("q3", null, { type: "task", state: "open", waiting: { who: "UX", what: "review", since } }),
+            node("q4", null, { type: "task", state: "done", waiting: { who: "owner", what: "answer", since } }),
+        ];
+        expect(myWork(waiting, { created: new Set(), spotted: new Set() }).asked.map((n) => n.ref)).toEqual([
+            "q1",
+            "q2",
+        ]);
     });
 });
 
