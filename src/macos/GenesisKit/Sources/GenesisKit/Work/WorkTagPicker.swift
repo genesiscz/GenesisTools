@@ -198,6 +198,7 @@ struct WorkTagChip: View {
         HStack(spacing: 3) {
             Text(verbatim: name).lineLimit(1)
             if let remove {
+                // lint-rules-ignore: short list (the tags of one item, a few chips)
                 Button { remove(name) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
                     .buttonStyle(.genHoverPlain())
                     .frame(width: 14, height: 14)
