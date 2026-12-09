@@ -2,12 +2,13 @@
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { VerbDialog } from "@app/work/ui/features/board/VerbDialog";
-import { type StateVerb, useStateVerb, workQuery } from "@app/work/ui/lib/hooks";
+import { type StateVerb, useStateVerb, workKeys, workQuery } from "@app/work/ui/lib/hooks";
 import { verbLabel } from "@app/work/ui/lib/verbs";
 import { stateFace } from "@app/work/ui/lib/vocab";
-import { useQuery } from "@tanstack/react-query";
+import type { OutlineResult } from "@genesiscz/utils/work/tree";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { allowedVerbs } from "./model";
 import { InlineError } from "./parts";
 
@@ -35,6 +36,29 @@ function verbParams(verb: StateVerb, ref: string, said: string, commits: string[
     }
 }
 
+/** The open blockers of the item as an outline this tab already holds says them (the grid's, the board's, the timeline's). */
+function loadedBlockedBy(client: QueryClient, ref: string): number | undefined {
+    for (const [, outline] of client.getQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") })) {
+        const node = outline?.nodes.find((entry) => entry.ref === ref && entry.via !== "member");
+
+        if (node !== undefined) {
+            return node.blockedBy;
+        }
+    }
+
+    return undefined;
+}
+
+/**
+ * The count from a loaded outline, kept current as that outline refreshes. An item opened from a list then needs no read
+ * of its own for it, so the open is one read (show) and one draw instead of a second read and its draws (w_jx04jrby).
+ */
+function useLoadedBlockedBy(ref: string): number | undefined {
+    const client = useQueryClient();
+    const read = () => loadedBlockedBy(client, ref);
+    return useSyncExternalStore((listener) => client.getQueryCache().subscribe(listener), read, read);
+}
+
 export function StateControl({
     itemRef,
     title,
@@ -48,11 +72,14 @@ export function StateControl({
 }) {
     const verbs = allowedVerbs(state);
     // The open blockers come from the item's own outline node, so the count is the one the grid and the board show.
+    // An outline on screen already holds that node; only an item opened on its own (its page, a link) reads its own.
+    const loaded = useLoadedBlockedBy(itemRef);
     const own = useQuery({
         ...workQuery("outline", { project, root: itemRef, depth: 1, closed: true }, { project }),
         select: (data) => data.nodes.find((node) => node.ref === itemRef)?.blockedBy ?? 0,
+        enabled: loaded === undefined,
     });
-    const blockedBy = own.data ?? 0;
+    const blockedBy = loaded ?? own.data ?? 0;
 
     return (
         <div className="flex flex-wrap items-center gap-2" data-field="state">
