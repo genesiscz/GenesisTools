@@ -1,12 +1,12 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isTaskRegistered, registerTask, unregisterTask } from "@app/daemon/lib/register";
 // lint-rules-ignore: the session to-do items are read from the question tool's decision log until P9's switch
 import { decisionFiles } from "@app/question/lib/decisions/paths";
 // lint-rules-ignore: the session to-do items are read from the question tool's decision log until P9's switch
 import { kindOf, readDecisions } from "@app/question/lib/decisions/store";
 import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
