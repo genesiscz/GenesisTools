@@ -8,7 +8,7 @@ import { callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { useEffect, useSyncExternalStore } from "react";
-import { z } from "zod";
+import { z } from "zod/mini";
 
 export type CallLoose = (method: string, params: Record<string, unknown>) => Promise<Reply<unknown>>;
 
@@ -42,7 +42,7 @@ export interface UiDocOptions<T> {
 }
 
 const uiGetReply = z.object({
-    values: z.record(z.string(), z.object({ value: z.unknown(), rev: z.number() }).nullable()),
+    values: z.record(z.string(), z.nullable(z.object({ value: z.unknown(), rev: z.number() }))),
 });
 const uiSetReply = z.object({ rev: z.number() });
 

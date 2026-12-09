@@ -23,7 +23,7 @@ import { Button } from "@ui/arc/button/button";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { CircleHelp, SlidersHorizontal } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { z } from "zod";
+import { z } from "zod/mini";
 import { clampLeft, DEFAULT_LEFT, TimelineChart, type TimelineChartHandle } from "./TimelineChart";
 import styles from "./timeline.module.css";
 import {
@@ -63,12 +63,13 @@ const MAX_LINK_READS = 80;
  * not a setting of the store, so they stay in localStorage (the store's "web.settings" has no timeline key).
  */
 const PREFS_KEY = "gt-work-timeline";
-const prefsSchema = z
-    .object({
-        left: z.number().catch(DEFAULT_LEFT),
-        dependencies: z.boolean().catch(true),
-    })
-    .catch({ left: DEFAULT_LEFT, dependencies: true });
+const prefsSchema = z.catch(
+    z.object({
+        left: z.catch(z.number(), DEFAULT_LEFT),
+        dependencies: z.catch(z.boolean(), true),
+    }),
+    { left: DEFAULT_LEFT, dependencies: true }
+);
 type TimelinePrefs = z.output<typeof prefsSchema>;
 
 function readPrefs(): TimelinePrefs {
