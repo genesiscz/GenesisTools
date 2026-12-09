@@ -27,10 +27,13 @@ import {
     columnStates,
     type DropZone,
     dropMove,
+    dueBucket,
+    estimateBucket,
     expandedOf,
     filterKey,
     type GridColumn,
     type GridItem,
+    inBucketOrder,
     listItems,
     nextOverrides,
     nextSort,
@@ -44,6 +47,7 @@ import {
     ticksOf,
     toggledSelection,
     treeItems,
+    updatedBucket,
     withMoved,
     withWidth,
     zoneAt,
@@ -61,7 +65,7 @@ import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, workSettingsStore } from "@app/work/ui/lib/settings";
 import { DndContext, type DragEndEvent, type DragMoveEvent, DragOverlay } from "@dnd-kit/core";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { type ItemType, levelOf } from "@genesiscz/utils/work/model/vocab";
+import { type ItemType, isOpenState, levelOf } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { type ExpandedState, functionalUpdate, type Row, useTable } from "@tanstack/react-table";
 import { EmptyState } from "@ui/arc/empty-state/empty-state";
@@ -101,6 +105,7 @@ const GROUP_COLUMN: Record<WorkGroup, GridColumn> = {
     tag: "tags",
     due: "due",
     updated: "updated",
+    estimate: "estimate",
 };
 
 /** The px of the fixed parts of a row beside its cells: the type slot, the gaps, the cells' gutter and the padding. */
@@ -289,6 +294,19 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         const second = then === undefined ? undefined : GROUP_COLUMN[then];
         return second === undefined || second === first ? [first] : [first, second];
     }, [mode, group, then]);
+    // A group of buckets (due day, last change, estimate) comes in the buckets' order, not in the order first seen.
+    const tableItems = useMemo(() => {
+        const first = grouping[0];
+        const bucketOf =
+            first === "due"
+                ? (item: GridItem) => dueBucket(item.node.due, isOpenState(item.node.state))
+                : first === "updated"
+                  ? (item: GridItem) => updatedBucket(item.node.updatedTs)
+                  : first === "estimate"
+                    ? (item: GridItem) => estimateBucket(item.node.estimate)
+                    : undefined;
+        return bucketOf === undefined || first === undefined ? items : inBucketOrder(items, first, bucketOf);
+    }, [items, grouping]);
 
     // Every column in its order, shown or hidden, with its width: the settings of this page's scope. The tree and the
     // list each keep their own set once a person changes one; until then both use the shared set (M2-32).
@@ -336,7 +354,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const table = useTable({
         features: gridFeatures,
         columns: gridColumns,
-        data: items,
+        data: tableItems,
         getSubRows: (item) => item.subRows,
         getRowId: (item) => item.node.key,
         state: { expanded, sorting, grouping, columnVisibility, columnOrder },

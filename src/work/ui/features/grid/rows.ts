@@ -582,6 +582,40 @@ export function dueBucket(due: string | undefined, open: boolean, now: Date = ne
     return day === today ? "today" : day <= week ? "week" : "later";
 }
 
+/** The group of an estimate in hours: "hour", "half" (up to 4 h), "day" (up to 8 h), "days" (up to 24 h), "more" or "" (none). */
+export function estimateBucket(hours: number | undefined): string {
+    if (hours === undefined || !Number.isFinite(hours) || hours <= 0) {
+        return "";
+    }
+
+    return hours <= 1 ? "hour" : hours <= 4 ? "half" : hours <= 8 ? "day" : hours <= 24 ? "days" : "more";
+}
+
+/** The order of the bucket groups (due day, last change, estimate): nearest first, "no value" last. */
+const BUCKET_ORDER: Record<string, readonly string[]> = {
+    due: ["overdue", "today", "week", "later", "past", ""],
+    updated: ["today", "week", "older"],
+    estimate: ["hour", "half", "day", "days", "more", ""],
+};
+
+/** Items in the order of their bucket in `column`, so its groups come in that order (first seen is first drawn). */
+export function inBucketOrder<T>(items: readonly T[], column: string, bucketOf: (item: T) => string): T[] {
+    const order = BUCKET_ORDER[column];
+
+    if (order === undefined) {
+        return [...items];
+    }
+
+    const rank = (item: T) => {
+        const at = order.indexOf(bucketOf(item));
+        return at < 0 ? order.length : at;
+    };
+    return items
+        .map((item, at) => ({ item, at, rank: rank(item) }))
+        .sort((a, b) => a.rank - b.rank || a.at - b.at)
+        .map((entry) => entry.item);
+}
+
 /** The group of the last change: "today", "week" or "older". */
 export function updatedBucket(ts: string, now: Date = new Date()): string {
     const at = new Date(ts);

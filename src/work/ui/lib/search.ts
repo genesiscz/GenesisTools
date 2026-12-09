@@ -23,6 +23,7 @@ export const WORK_GROUPS = [
     "tag",
     "due",
     "updated",
+    "estimate",
 ] as const;
 export type WorkGroup = (typeof WORK_GROUPS)[number];
 
