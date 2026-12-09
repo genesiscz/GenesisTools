@@ -15,6 +15,8 @@ export type ChangeKind =
     | "linked"
     | "unlinked"
     | "pointed"
+    /** A pointer was taken off; the payload names its kind and target. */
+    | "unpointed"
     | "logged"
     | "delivered"
     | "paired"

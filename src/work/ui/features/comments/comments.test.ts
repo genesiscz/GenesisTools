@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import type { ChangeRow } from "@app/work/ui/features/activity/activity-model";
-import { attachmentComment, attachmentsIn, attachmentsOf, carriesFile, typedAttachment } from "./attachment-model";
+import {
+    attachmentComment,
+    attachmentsIn,
+    attachmentsOf,
+    carriesFile,
+    filesOf,
+    isPicture,
+    pointerOf,
+    storedFileUrl,
+    typedAttachment,
+} from "./attachment-model";
 import { checklistLabel, checklistOf, setTask } from "./checklist";
 import {
     itemRefsOf,
@@ -120,6 +130,25 @@ describe("attachments", () => {
         expect(attachmentComment({ kind: "path", target: "/tmp/a.log" }, "the log")).toBe(
             "Attached `/tmp/a.log`: the log"
         );
+    });
+
+    test("a stored copy has an address on the dashboard; a typed link or path is a url or file pointer", () => {
+        expect(
+            storedFileUrl("w_abc12345", "/home/x/.genesis-tools/work/attachments/w_abc12345/0a1b-shot one.png")
+        ).toBe("/api/work/attachment/w_abc12345/0a1b-shot%20one.png");
+        expect(storedFileUrl("w_abc12345", "/tmp/elsewhere/shot.png")).toBeUndefined();
+        expect(storedFileUrl("w_abc12345", "/x/attachments/w_other123/shot.png")).toBeUndefined();
+        expect(pointerOf({ kind: "link", target: "https://example.com" })).toEqual({
+            kind: "url",
+            target: "https://example.com",
+        });
+        expect(pointerOf({ kind: "path", target: "/tmp/a.log" })).toEqual({ kind: "file", target: "/tmp/a.log" });
+        expect(isPicture("/a/b.PNG")).toBe(true);
+        expect(isPicture("/a/b.log", "image/png")).toBe(true);
+        expect(isPicture("/a/b.log")).toBe(false);
+        const pasted = new File(["x"], "image.png", { type: "image/png" });
+        const named = filesOf({ files: [pasted] as unknown as FileList }, new Date("2026-12-09T10:11:12.000Z"));
+        expect(named.map((one) => one.name)).toEqual(["screenshot-2026-12-09T10-11-12.png"]);
     });
 
     test("a paste that carries a file is told apart", () => {

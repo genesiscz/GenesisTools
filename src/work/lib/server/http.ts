@@ -9,6 +9,12 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type WorkMethodName, workMethods } from "@genesiscz/utils/work/api";
+import {
+    ATTACHMENT_MAX_BYTES,
+    attachmentPath,
+    forgetAttachment,
+    storeAttachment,
+} from "@genesiscz/utils/work/attachments";
 import type { WorkDoor, WorkDoorCall } from "@genesiscz/utils/work/door";
 import { type WorkFeed, workFeed } from "@genesiscz/utils/work/store/feed";
 import { z } from "zod";
@@ -111,6 +117,61 @@ function events(request: Request, feed: WorkFeed): Response {
     });
 }
 
+const shownItem = z.object({ item: z.object({ id: z.string(), project: z.string() }) });
+
+/**
+ * `POST /api/work/attach/<ref>?name=<file name>` with the file as the body: the door copies it into the store's folder
+ * and points the item at the copy (kind "file"), as the owner at the surface web. A refused pointer takes the copy back.
+ */
+async function attachFile(request: Request, ref: string, name: string, call: WorkDoor["call"]): Promise<Response> {
+    if (Number(request.headers.get("content-length") ?? "0") > ATTACHMENT_MAX_BYTES) {
+        return refuse(413, "too-large", "A file over 20 MB is not kept; attach its path instead.");
+    }
+
+    const bytes = new Uint8Array(await request.arrayBuffer());
+
+    if (bytes.byteLength === 0) {
+        return refuse(400, "body", "The file is empty.");
+    }
+
+    if (bytes.byteLength > ATTACHMENT_MAX_BYTES) {
+        return refuse(413, "too-large", "A file over 20 MB is not kept; attach its path instead.");
+    }
+
+    const shown = await call("show", { ref }, {});
+
+    if (!shown.ok) {
+        return json(200, shown);
+    }
+
+    const read = shownItem.safeParse(shown.data);
+
+    if (!read.success) {
+        return refuse(500, "show", "The item came back without its id.");
+    }
+
+    const { id, project } = read.data.item;
+    const stored = storeAttachment({ item: id, name, bytes });
+    const mime = request.headers.get("content-type");
+    const reply = await call(
+        "point",
+        {
+            ref: id,
+            kind: "file",
+            target: stored.path,
+            label: name,
+            ...(mime !== null && mime.length > 0 ? { mime } : {}),
+        },
+        { atSurface: { project, surface: WORK_SURFACE } }
+    );
+
+    if (!reply.ok) {
+        forgetAttachment(stored);
+    }
+
+    return json(200, reply);
+}
+
 /** Answers a request under `/api/work`; `null` means the path is not this door's. */
 export function createWorkHttpHandler(options: WorkHttpOptions): (request: Request) => Promise<Response | null> {
     const call = options.call ?? callWorkHere;
@@ -141,6 +202,42 @@ export function createWorkHttpHandler(options: WorkHttpOptions): (request: Reque
             }
 
             return route === "/events" ? events(request, feed()) : json(200, { ok: true, seq: feed().head() });
+        }
+
+        const kept = /^\/attachment\/([wh]_[a-z0-9]+)\/([^/]+)$/.exec(route);
+
+        if (kept !== null) {
+            if (request.method !== "GET") {
+                return refuse(405, "method", "A stored file answers GET.");
+            }
+
+            const path = attachmentPath(kept[1], decodeURIComponent(kept[2]));
+            return path === null
+                ? refuse(404, "not-found", "No such stored file.")
+                : new Response(Bun.file(path), { headers: { "Cache-Control": "private, max-age=3600" } });
+        }
+
+        const attachTo = /^\/attach\/([^/]+)$/.exec(route)?.[1];
+
+        if (attachTo !== undefined) {
+            if (request.method !== "POST") {
+                return refuse(405, "method", "An attach is a POST.");
+            }
+
+            if (origin === null || request.headers.get(WORK_SURFACE_HEADER) !== WORK_SURFACE) {
+                return refuse(
+                    403,
+                    "surface",
+                    `A write needs this dashboard's origin and the header ${WORK_SURFACE_HEADER}: web.`
+                );
+            }
+
+            return attachFile(
+                request,
+                decodeURIComponent(attachTo),
+                url.searchParams.get("name") ?? "attachment",
+                call
+            );
         }
 
         const method = /^\/call\/([A-Za-z]+)$/.exec(route)?.[1];

@@ -2,7 +2,7 @@ import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
-import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId } from "../model/item";
+import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId, Pointer } from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
 import type { CreatedPayload, ItemPatch, MovedPayload } from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
@@ -82,6 +82,8 @@ export type WorkCommand =
     /** `comment` is the comment's id (the seq of its change). */
     | { verb: "comment-edit"; ref: string; comment: string; text: string }
     | { verb: "comment-delete"; ref: string; comment: string }
+    | { verb: "point"; ref: string; pointer: Pointer }
+    | { verb: "unpoint"; ref: string; kind: string; target: string }
     | { verb: "claim" | "release"; ref: string; ifRev?: number }
     | { verb: "add-member"; refs: string[]; to: string }
     | { verb: "reopen"; ref: string; why: string; ifRev?: number }
@@ -1629,6 +1631,54 @@ function decideReopen(cmd: Extract<WorkCommand, { verb: "reopen" }>, view: Store
     };
 }
 
+/** A pointer on an item: a link, a file, a PR. The same kind and target again updates its meta (its label). */
+function decidePoint(cmd: Extract<WorkCommand, { verb: "point" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const id = resolved.item.id;
+    return {
+        ok: true,
+        changes: [{ ...base(env, id), kind: "pointed", payload: { pointer: cmd.pointer } }],
+        legacy: [],
+        items: [id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+function decideUnpoint(cmd: Extract<WorkCommand, { verb: "unpoint" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const id = resolved.item.id;
+
+    if (!view.pointers(id).some((pointer) => pointer.kind === cmd.kind && pointer.target === cmd.target)) {
+        return fail(
+            "NOT_FOUND",
+            `${id} has no ${cmd.kind} pointer ${cmd.target}; \`tools work show ${id} --section refs\` lists them.`,
+            "pointer"
+        );
+    }
+
+    return {
+        ok: true,
+        changes: [
+            { ...base(env, id), kind: "unpointed", payload: { pointer: { kind: cmd.kind, target: cmd.target } } },
+        ],
+        legacy: [],
+        items: [id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
 function decideDelivered(cmd: Extract<WorkCommand, { verb: "delivered" }>, view: StoreView, env: WriteEnv): Decision {
     const resolved = view.resolve(cmd.ref);
 
@@ -2045,6 +2095,8 @@ function guardRoles(input: {
         }
         case "link":
         case "unlink":
+        case "point":
+        case "unpoint":
             return check(command.ref, "reference");
         case "accept":
             return first(
@@ -2279,6 +2331,10 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
         case "comment-edit":
         case "comment-delete":
             return decideCommentEdit(command, view, env);
+        case "point":
+            return decidePoint(command, view, env);
+        case "unpoint":
+            return decideUnpoint(command, view, env);
     }
 }
 
