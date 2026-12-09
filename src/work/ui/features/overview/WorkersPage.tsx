@@ -217,7 +217,10 @@ function WorkerBlock({
 function ClaimRow({ claim, gone }: { claim: ClaimLine; gone: boolean }) {
     return (
         <div className="flex items-center gap-1 pr-[var(--work-pad-x)]">
-            <ClaimLink claim={claim} gone={gone} />
+            {/* The row may shrink, so a long title truncates and the button stays inside the page. */}
+            <div className="min-w-0 flex-1">
+                <ClaimLink claim={claim} gone={gone} />
+            </div>
             {gone && <ReopenWithNote claim={claim} />}
         </div>
     );
