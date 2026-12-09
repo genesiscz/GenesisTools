@@ -2,6 +2,8 @@
  * The handler of each method of `workApi`. Every door calls these: the CLI, the MCP tools, the REPL and the actions
  * area. A handler returns a `Reply`; it never prints.
  */
+
+import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import {
     type Diagnostic,
     errorDiagnostic,
@@ -408,7 +410,7 @@ function withTemplate(session: WorkSession, p: WorkParams<"add">): WorkParams<"a
         return failReply("add", [
             errorDiagnostic(
                 "NOT_FOUND",
-                `No template "${p.template}" in ${project}; \`tools work ui-get work.templates\` lists the saved ones, and bug-report, feature-acceptance and test-case are built in.`,
+                `No template "${p.template}" in ${project}; \`${workTemplatesCommand()}\` lists the saved ones, and bug-report, feature-acceptance and test-case are built in.`,
                 "template"
             ),
         ]);

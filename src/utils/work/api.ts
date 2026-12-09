@@ -3,6 +3,7 @@
  * the `work` area of the actions registry are all made from it. Params stay flat, so each key is one CLI flag.
  */
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
+import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { z } from "zod";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES } from "./model/vocab";
@@ -332,7 +333,7 @@ export const workMethods = {
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Add a work item; under a handoff it becomes a new task of it. --template starts it from a template of the dashboard (`tools work ui-get work.templates` lists the saved ones).",
+        doc: `Add a work item; under a handoff it becomes a new task of it. --template starts it from a template of the dashboard (\`${workTemplatesCommand()}\` lists the saved ones).`,
     }),
     edit: defineMethod({
         name: "edit",

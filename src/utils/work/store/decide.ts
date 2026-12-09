@@ -1,3 +1,4 @@
+import { workShowCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import { mentionsOf } from "../mentions";
@@ -1407,7 +1408,7 @@ function decideCommentEdit(
     if (comment === undefined) {
         return fail(
             "NOT_FOUND",
-            `${id} has no comment ${cmd.comment}; \`tools work show ${id}\` lists them.`,
+            `${id} has no comment ${cmd.comment}; \`${workShowCommand(id)}\` lists them.`,
             "comment"
         );
     }
@@ -1678,7 +1679,7 @@ function decideUnpoint(cmd: Extract<WorkCommand, { verb: "unpoint" }>, view: Sto
     if (!view.pointers(id).some((pointer) => pointer.kind === cmd.kind && pointer.target === cmd.target)) {
         return fail(
             "NOT_FOUND",
-            `${id} has no ${cmd.kind} pointer ${cmd.target}; \`tools work show ${id} --section refs\` lists them.`,
+            `${id} has no ${cmd.kind} pointer ${cmd.target}; \`${workShowCommand(id, "refs")}\` lists them.`,
             "pointer"
         );
     }
