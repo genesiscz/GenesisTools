@@ -3,6 +3,7 @@
  * area. A handler returns a `Reply`; it never prints.
  */
 
+import { errorMessage } from "@genesiscz/utils/error-message";
 import { workTemplatesCommand, workTriggersInstallCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import {
     type Diagnostic,
@@ -1754,9 +1755,9 @@ export const workHandlers: WorkHandlers = {
                             item,
                             connector: pairing.connector,
                             state: "failed",
-                            note: String(error),
+                            note: errorMessage(error),
                         });
-                        total.notes.push(`${item}: ${String(error)}`);
+                        total.notes.push(`${item}: ${errorMessage(error)}`);
                     }
                 }
 
@@ -1787,7 +1788,7 @@ export const workHandlers: WorkHandlers = {
                 };
                 return okReply("sync", noteStandingDrift(sync.deps.db, await resolveDrift(sync.deps, options)));
             } catch (error) {
-                return failReply("sync", [errorDiagnostic("RESOLVE_FAILED", String(error), "resolve")]);
+                return failReply("sync", [errorDiagnostic("RESOLVE_FAILED", errorMessage(error), "resolve")]);
             }
         }
 
