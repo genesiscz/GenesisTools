@@ -4,7 +4,14 @@ import { readLastLines } from "@genesiscz/utils/fs/read-lines";
 import type { TranscriptParser } from "@genesiscz/utils/harness/parts";
 import { logger } from "@genesiscz/utils/logger";
 import type { ResolvedTranscript } from "./resolve";
-import { INDEX_MIN_BYTES, indexedClaudeEnvelope } from "./turn-index";
+import {
+    INDEX_MIN_BYTES,
+    indexedClaudeEnvelope,
+    indexedTurnPages,
+    indexedTurnsWithin,
+    UNCAPPED_BUILD,
+    usesTurnIndex,
+} from "./turn-index";
 import {
     DEFAULT_TURN_LIMIT,
     type SliceOptions,
@@ -38,6 +45,89 @@ export async function allTranscriptTurns(resolved: ResolvedTranscript): Promise<
 /** Tail windows a bounded read tries, smallest first (the widget's tail reply reads the same sizes). */
 const TAIL_WINDOWS = [256 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024] as const;
 
+/** A Claude session this large is read through its turn index or a tail window, never by a whole parse in a read. */
+export const FULL_PARSE_MAX_BYTES = 256 * 1024 * 1024;
+
+/** Turns per page of `transcriptTurnPages`: 500 kept the 2.2 GB session's fold at 1.1 GB RSS, 2000 at 2.0 GB. */
+const FOLD_PAGE_TURNS = 500;
+
+/** Refuses the whole parse of a large session: it would hold the whole file and all its turns (11 GB for 2.2 GB). */
+function refuseWholeParse(resolved: ResolvedTranscript, why: string): void {
+    const size = transcriptByteSize(resolved);
+    if (size >= FULL_PARSE_MAX_BYTES) {
+        throw new Error(
+            `${resolved.filePath} (${size} bytes) cannot be read by its turn index (${why}), and a whole parse of it is refused`
+        );
+    }
+}
+
+/**
+ * Every turn of a transcript, a page at a time, for a fold that needs them all (session insights). A large Claude
+ * session is read through its turn index, built here without a cap (one page in memory at a time); anything else is
+ * one page of the whole parse.
+ */
+export async function* transcriptTurnPages(resolved: ResolvedTranscript): AsyncGenerator<TranscriptTurn[]> {
+    if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= INDEX_MIN_BYTES) {
+        const pages = indexedTurnPages(resolved, FOLD_PAGE_TURNS, { budget: UNCAPPED_BUILD });
+        if (pages) {
+            yield* pages;
+            return;
+        }
+
+        refuseWholeParse(resolved, "no finished index");
+    }
+
+    yield await allTranscriptTurns(resolved);
+}
+
+/**
+ * The turns of a transcript with their session-wide index, for a caller that keeps only those in [since, until] (the
+ * timeline's session detail). A large Claude session parses only the pages of that period, found by the index's turn
+ * times; anything else is the whole parse, every turn returned, and the caller filters.
+ */
+export async function transcriptTurnsWithin(
+    resolved: ResolvedTranscript,
+    range: { since: Date; until: Date }
+): Promise<{ turn: TranscriptTurn; index: number }[]> {
+    if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= INDEX_MIN_BYTES) {
+        const found = indexedTurnsWithin(
+            resolved,
+            { sinceMs: range.since.getTime(), untilMs: range.until.getTime() },
+            { budget: UNCAPPED_BUILD }
+        );
+        if (found) {
+            return found;
+        }
+
+        refuseWholeParse(resolved, "no finished index with turn times");
+    }
+
+    return (await allTranscriptTurns(resolved)).map((turn, index) => ({ turn, index }));
+}
+
+/**
+ * Turns `[offset, offset + limit)` of a transcript with their session-wide position (no `offset`: the newest `limit`),
+ * for a caller that reads the newest turns and widens the page until it holds what it needs (the handoff composer). A
+ * large Claude session reads the page through its turn index, built here without a cap; anything else is the whole
+ * parse, every turn, at offset 0.
+ */
+export async function transcriptTurnPage(
+    resolved: ResolvedTranscript,
+    opts: { offset?: number; limit: number }
+): Promise<{ turns: TranscriptTurn[]; offset: number; total: number }> {
+    if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= INDEX_MIN_BYTES) {
+        const page = indexedClaudeEnvelope(resolved, opts, { budget: UNCAPPED_BUILD });
+        if (page?.turnCount !== undefined) {
+            return { turns: page.turns, offset: page.nextOffset - page.turns.length, total: page.turnCount };
+        }
+
+        refuseWholeParse(resolved, "no finished index");
+    }
+
+    const turns = await allTranscriptTurns(resolved);
+    return { turns, offset: 0, total: turns.length };
+}
+
 export interface EnvelopeReadOptions {
     /**
      * A tail request (no offset, no turn list) on a transcript without a turn index reads only the end of its file
@@ -63,11 +153,33 @@ export async function transcriptEnvelope(
         return indexed;
     }
 
-    if (read.boundedTail && opts.offset === undefined && !opts.turns) {
+    // A large Claude session whose index is still being built (each call adds a capped part) is never parsed whole
+    // here: that is a hot path, and a whole parse of a 2.2 GB session took over 60 s and 11 GB (2026-12-09).
+    const large = usesTurnIndex(resolved) && transcriptByteSize(resolved) >= FULL_PARSE_MAX_BYTES;
+
+    if ((read.boundedTail || large) && opts.offset === undefined && !opts.turns) {
         const tail = await transcriptTailEnvelope(resolved, opts.limit ?? DEFAULT_TURN_LIMIT, read);
         if (tail) {
             return tail;
         }
+    }
+
+    if (large) {
+        logger.info(
+            { file: resolved.filePath, offset: opts.offset, turns: opts.turns?.length },
+            "transcript: the turn index is still being built, so this page is empty instead of a whole parse"
+        );
+        return {
+            provider: resolved.provider,
+            sessionId: resolved.sessionId,
+            filePath: resolved.filePath,
+            byteSize: transcriptByteSize(resolved),
+            truncated: true,
+            nextOffset: opts.offset ?? 0,
+            turns: [],
+            terminated: null,
+            window: "building",
+        };
     }
 
     return (await keptSnapshot(resolved))(opts);
