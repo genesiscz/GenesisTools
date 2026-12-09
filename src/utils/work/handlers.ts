@@ -71,7 +71,7 @@ import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from
 import type { WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
-import { type ListFilter, selectItems, sqlView } from "./store/view";
+import { type CreatorMatch, type ListFilter, selectItems, sqlView } from "./store/view";
 import {
     canonicalTags,
     deleteFromRegistry,
@@ -298,6 +298,7 @@ function readFilterOf(
         blocked?: boolean;
         createdAfter?: string;
         createdBefore?: string;
+        createdBy?: string | string[];
     },
     actor: Actor
 ): Partial<ListFilter> {
@@ -311,6 +312,17 @@ function readFilterOf(
         blocked: p.blocked,
         createdAfter: p.createdAfter,
         createdBefore: p.createdBefore,
+        creators: listOf(p.createdBy)?.map((value): CreatorMatch => {
+            if (value === "owner" || value === "agent") {
+                return { kind: value };
+            }
+
+            if (value !== "me") {
+                return { session: value };
+            }
+
+            return actor.kind === "owner" ? { kind: "owner" } : { session: actor.sessionId ?? "-" };
+        }),
     });
 }
 
