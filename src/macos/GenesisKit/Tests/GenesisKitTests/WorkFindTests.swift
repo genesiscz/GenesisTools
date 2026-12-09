@@ -190,7 +190,8 @@ final class WorkFindTests: XCTestCase {
         XCTAssertEqual(fields["cost"], "4")
         XCTAssertEqual(fields["optional"], "null")
         XCTAssertEqual(fields["measured"], #"{"height":80,"width":120}"#)
-        XCTAssertEqual(fields["remind"], #"[{"at":"2026-12-01T09:00:00Z","label":"Check again"}]"#)
+        XCTAssertNil(fields["remind"], "reminders have their own section")
+        XCTAssertEqual(detail.item.reminders, [WorkReminder(at: "2026-12-01T09:00:00Z", label: "Check again")])
         XCTAssertEqual(detail.members?.map(\.ref), ["w_child0001"])
         XCTAssertEqual(detail.members?.first?.slot, "t1")
 

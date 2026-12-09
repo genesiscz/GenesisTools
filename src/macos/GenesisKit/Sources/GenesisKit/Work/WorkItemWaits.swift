@@ -63,6 +63,13 @@ public struct WorkTriggerDef: Equatable, Sendable, Decodable, Identifiable {
     }
 }
 
+/// One reminder of an item (`fields.remind`): the moment, and the words it shows.
+public struct WorkReminder: Equatable, Sendable, Decodable {
+    public var at: String
+    public var label: String?
+    public init(at: String, label: String? = nil) { self.at = at; self.label = label }
+}
+
 /// The triggers read of one item: each trigger's words and last check, and the kinds the add form offers.
 public struct WorkTriggers: Equatable, Sendable, Decodable {
     public struct Event: Equatable, Sendable, Decodable, Identifiable {
@@ -146,6 +153,30 @@ public struct WorkItemEdit: Equatable, Sendable {
 
     /// What a refused write could not do, before the item's title.
     var verb: String { changesWait ? "change the wait of" : "change the close check of" }
+
+    /// The edit that puts `item`'s wait or close check back as it was before this edit: the Undo of its notice.
+    func undoing(_ item: WorkItemDetail.Item) -> WorkItemEdit {
+        var back = WorkItemEdit()
+        if changesWait {
+            if let wait = item.wait {
+                back.waitingFor = .set(wait.who)
+                back.waitingWhat = wait.what
+                back.waitingNote = wait.note.map { .set($0) } ?? .clear
+                back.waitingLink = wait.link.map { .set($0) } ?? .clear
+            } else {
+                back.waitingFor = .clear
+            }
+        }
+        if closeCheck != nil || closeCheckCommand != nil {
+            if let check = item.closeCheck {
+                back.closeCheck = .set(check.text)
+                back.closeCheckCommand = check.command.map { .set($0) } ?? .clear
+            } else {
+                back.closeCheck = .clear
+            }
+        }
+        return back
+    }
 }
 
 /// A new one-shot trigger. Without a kind the store picks the kind that reads the target, and its first event.
@@ -282,7 +313,8 @@ public enum WorkWaitWords {
 struct WorkItemWaits: View {
     let item: WorkItemDetail.Item
     let pending: Bool
-    let write: @MainActor (WorkScreenAction) async -> Bool
+    /// A write and the write that takes it back (the Undo of its notice), if there is one.
+    let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
     let readTriggers: @MainActor () async throws -> WorkTriggers
     let externalLink: (String, URL) -> AnyView
 
@@ -343,7 +375,8 @@ struct WorkHint: View {
 private struct WorkWaitBlock: View {
     let item: WorkItemDetail.Item
     let pending: Bool
-    let write: @MainActor (WorkScreenAction) async -> Bool
+    /// A write and the write that takes it back (the Undo of its notice), if there is one.
+    let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
     let externalLink: (String, URL) -> AnyView
 
     var body: some View {
@@ -435,13 +468,16 @@ private struct WorkWaitBlock: View {
         Text(text).foregroundStyle(.secondary).gridColumnAlignment(.leading).frame(minWidth: 44, alignment: .leading)
     }
 
-    private func save(_ edit: WorkItemEdit) async -> Bool { await write(.edit(ref: item.id, edit: edit)) }
+    private func save(_ edit: WorkItemEdit) async -> Bool {
+        await write(.edit(ref: item.id, edit: edit), .edit(ref: item.id, edit: edit.undoing(item)))
+    }
 }
 
 private struct WorkTriggersBlock: View {
     let item: WorkItemDetail.Item
     let pending: Bool
-    let write: @MainActor (WorkScreenAction) async -> Bool
+    /// A write and the write that takes it back (the Undo of its notice), if there is one.
+    let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
     let read: @MainActor () async throws -> WorkTriggers
     let externalLink: (String, URL) -> AnyView
     @State private var loaded: WorkTriggers?
@@ -461,7 +497,10 @@ private struct WorkTriggersBlock: View {
                 ForEach(item.triggers) { def in
                     WorkTriggerRowView(def: def, row: loaded?.rows.first { $0.def.id == def.id },
                                        kinds: loaded?.kinds ?? [], pending: pending, externalLink: externalLink) {
-                        Task { await write(.untrigger(ref: item.id, id: def.id)) }
+                        // Its Undo adds the same trigger again, which checks its target from the start.
+                        let again = WorkTriggerRequest(ref: item.id, target: def.target, kind: def.kind, on: def.on,
+                                                       arg: def.arg, effect: def.effect)
+                        Task { await write(.untrigger(ref: item.id, id: def.id), .trigger(again)) }
                     }
                 }
             }
@@ -538,7 +577,8 @@ private struct WorkTriggerAddForm: View {
     let ref: String
     let kinds: [WorkTriggers.Kind]
     let pending: Bool
-    let write: @MainActor (WorkScreenAction) async -> Bool
+    /// A write and the write that takes it back (the Undo of its notice), if there is one.
+    let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
     let done: () -> Void
     @State private var form: WorkTriggerForm
     @State private var problem: String?
@@ -546,7 +586,7 @@ private struct WorkTriggerAddForm: View {
     @FocusState private var typing: Bool
 
     init(ref: String, kinds: [WorkTriggers.Kind], target: String, pending: Bool,
-         write: @escaping @MainActor (WorkScreenAction) async -> Bool, done: @escaping () -> Void) {
+         write: @escaping @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool, done: @escaping () -> Void) {
         self.ref = ref; self.kinds = kinds; self.pending = pending; self.write = write; self.done = done
         _form = State(initialValue: WorkTriggerForm(target: target))
     }
@@ -642,7 +682,7 @@ private struct WorkTriggerAddForm: View {
             problem = nil
             saving = true
             Task { @MainActor in
-                let saved = await write(.trigger(request))
+                let saved = await write(.trigger(request), nil)
                 saving = false
                 // A refused trigger keeps the form and what was typed; the notice says why.
                 if saved { done() }
@@ -654,7 +694,8 @@ private struct WorkTriggerAddForm: View {
 private struct WorkCloseCheckBlock: View {
     let item: WorkItemDetail.Item
     let pending: Bool
-    let write: @MainActor (WorkScreenAction) async -> Bool
+    /// A write and the write that takes it back (the Undo of its notice), if there is one.
+    let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
 
     var body: some View {
         let check = item.closeCheck
@@ -704,7 +745,9 @@ private struct WorkCloseCheckBlock: View {
         }
     }
 
-    private func save(_ edit: WorkItemEdit) async -> Bool { await write(.edit(ref: item.id, edit: edit)) }
+    private func save(_ edit: WorkItemEdit) async -> Bool {
+        await write(.edit(ref: item.id, edit: edit), .edit(ref: item.id, edit: edit.undoing(item)))
+    }
 }
 
 // MARK: - Editing one value in place
@@ -740,7 +783,8 @@ struct WorkInlineText: View {
         } else if let editTitle {
             openButton(editTitle)
         } else if value.isEmpty {
-            openButton(empty)
+            // Secondary, as every prompt of the inspector is: in the value's colour it read as a saved value.
+            openButton(empty).foregroundStyle(.secondary)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 shown.frame(maxWidth: .infinity, alignment: .leading)

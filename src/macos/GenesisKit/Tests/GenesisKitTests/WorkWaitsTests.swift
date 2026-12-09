@@ -161,6 +161,37 @@ final class WorkWaitsTests: XCTestCase {
     }
 }
 
+extension WorkWaitsTests {
+    /// Every change of a wait or a close check has an Undo that puts the old values back.
+    func testTheUndoOfAnEditPutsTheOldWaitAndCloseCheckBack() throws {
+        let item = try WorkWaitsFixture.detail().item
+        XCTAssertEqual(WorkItemEdit(waitingFor: .clear).undoing(item),
+                       WorkItemEdit(waitingFor: .set("Design"), waitingWhat: "review", waitingNote: .set("Asked on the thread"),
+                                    waitingLink: .set("https://example.com/mr/17")))
+        XCTAssertEqual(WorkItemEdit(closeCheckCommand: .clear).undoing(item),
+                       WorkItemEdit(closeCheck: .set("The icon matches the design"), closeCheckCommand: .set("echo checked")))
+        var bare = item
+        bare.wait = nil
+        bare.closeCheck = nil
+        XCTAssertEqual(WorkItemEdit(waitingFor: .set("Design")).undoing(bare), WorkItemEdit(waitingFor: .clear))
+        XCTAssertEqual(WorkItemEdit(closeCheck: .set("x")).undoing(bare), WorkItemEdit(closeCheck: .clear))
+    }
+
+    /// A typed field of another shape stays a text line, and the item still reads.
+    func testAFieldOfAnotherShapeStaysTextAndTheItemStillReads() throws {
+        let json = WorkWaitsFixture.detailJSON
+            .replacingOccurrences(of: #""closeCheck": {"text": "The icon matches the design", "command": "echo checked"},"#,
+                                  with: #""closeCheck": "a plain sentence", "remind": [{"at": "2026-12-01T09:00:00Z"}],"#)
+        let item = try JSONDecoder().decode(WorkItemDetail.self, from: Data(json.utf8)).item
+        XCTAssertNil(item.closeCheck)
+        XCTAssertEqual(item.fields?["closeCheck"], "a plain sentence")
+        XCTAssertEqual(item.reminders, [WorkReminder(at: "2026-12-01T09:00:00Z")])
+        XCTAssertNil(item.fields?["remind"])
+        XCTAssertEqual(WorkWords.field("remind"), "Reminders")
+        XCTAssertEqual(WorkWords.field("userSees"), "What a user sees")
+    }
+}
+
 @MainActor
 extension WorkWaitsTests {
     /// The three sections drawn off screen and read back: what the user sees, not what the code says.
@@ -168,7 +199,7 @@ extension WorkWaitsTests {
         let item = try WorkWaitsFixture.detail().item
         let triggers = try WorkWaitsFixture.triggers()
         var reads = 0
-        let view = WorkItemWaits(item: item, pending: false, write: { _ in true },
+        let view = WorkItemWaits(item: item, pending: false, write: { _, _ in true },
                                  readTriggers: { reads += 1; return triggers },
                                  externalLink: { title, _ in AnyView(Text(title)) })
             .padding(16)
