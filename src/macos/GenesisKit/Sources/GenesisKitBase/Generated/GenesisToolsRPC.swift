@@ -6945,6 +6945,22 @@ public enum WorkListParamsWaitingWhatItem: String, Codable, Sendable {
     case value5 = "other"
 }
 
+public enum WorkListParamsAssignee: Codable, Sendable {
+    case option0(String)
+    case option1([String])
+    public init(from decoder: Decoder) throws {
+        if let value = try? String(from: decoder) { self = .option0(value); return }
+        if let value = try? [String](from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkListParamsAssignee variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
 public enum WorkListParamsOrder: String, Codable, Sendable {
     case value0 = "created"
     case value1 = "updated"
@@ -7014,13 +7030,14 @@ public struct WorkListParams: Codable, Sendable {
     public var `createdBy`: WorkListParamsCreatedBy?
     public var `waitingFor`: WorkListParamsWaitingFor?
     public var `waitingWhat`: [WorkListParamsWaitingWhatItem]?
+    public var `assignee`: WorkListParamsAssignee?
     public var `fields`: [String]?
     public var `limit`: Int?
     public var `after`: String?
     public var `order`: WorkListParamsOrder?
     public var `pairing`: [WorkListParamsPairingItem]?
     public var `call`: WorkListParamsCall?
-    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkListParamsStateItem]? = nil, `type`: [WorkListParamsTypeItem]? = nil, `severity`: [WorkListParamsSeverityItem]? = nil, `projects`: [String]? = nil, `tag`: WorkListParamsTag? = nil, `tagMode`: WorkListParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkListParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkListParamsCreatedBy? = nil, `waitingFor`: WorkListParamsWaitingFor? = nil, `waitingWhat`: [WorkListParamsWaitingWhatItem]? = nil, `fields`: [String]? = nil, `limit`: Int? = nil, `after`: String? = nil, `order`: WorkListParamsOrder? = nil, `pairing`: [WorkListParamsPairingItem]? = nil, `call`: WorkListParamsCall? = nil) {
+    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkListParamsStateItem]? = nil, `type`: [WorkListParamsTypeItem]? = nil, `severity`: [WorkListParamsSeverityItem]? = nil, `projects`: [String]? = nil, `tag`: WorkListParamsTag? = nil, `tagMode`: WorkListParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkListParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkListParamsCreatedBy? = nil, `waitingFor`: WorkListParamsWaitingFor? = nil, `waitingWhat`: [WorkListParamsWaitingWhatItem]? = nil, `assignee`: WorkListParamsAssignee? = nil, `fields`: [String]? = nil, `limit`: Int? = nil, `after`: String? = nil, `order`: WorkListParamsOrder? = nil, `pairing`: [WorkListParamsPairingItem]? = nil, `call`: WorkListParamsCall? = nil) {
         self.`project` = `project`
         self.`under` = `under`
         self.`deep` = `deep`
@@ -7042,6 +7059,7 @@ public struct WorkListParams: Codable, Sendable {
         self.`createdBy` = `createdBy`
         self.`waitingFor` = `waitingFor`
         self.`waitingWhat` = `waitingWhat`
+        self.`assignee` = `assignee`
         self.`fields` = `fields`
         self.`limit` = `limit`
         self.`after` = `after`
@@ -7049,7 +7067,7 @@ public struct WorkListParams: Codable, Sendable {
         self.`pairing` = `pairing`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `severity`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `fields`; case `limit`; case `after`; case `order`; case `pairing`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `severity`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `assignee`; case `fields`; case `limit`; case `after`; case `order`; case `pairing`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
@@ -7073,6 +7091,7 @@ public struct WorkListParams: Codable, Sendable {
         self.`createdBy` = try box.decodeIfPresent(WorkListParamsCreatedBy.self, forKey: .`createdBy`)
         self.`waitingFor` = try box.decodeIfPresent(WorkListParamsWaitingFor.self, forKey: .`waitingFor`)
         self.`waitingWhat` = try box.decodeIfPresent([WorkListParamsWaitingWhatItem].self, forKey: .`waitingWhat`)
+        self.`assignee` = try box.decodeIfPresent(WorkListParamsAssignee.self, forKey: .`assignee`)
         self.`fields` = try box.decodeIfPresent([String].self, forKey: .`fields`)
         self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
         self.`after` = try box.decodeIfPresent(String.self, forKey: .`after`)
@@ -7103,6 +7122,7 @@ public struct WorkListParams: Codable, Sendable {
         try box.encodeIfPresent(`createdBy`, forKey: .`createdBy`)
         try box.encodeIfPresent(`waitingFor`, forKey: .`waitingFor`)
         try box.encodeIfPresent(`waitingWhat`, forKey: .`waitingWhat`)
+        try box.encodeIfPresent(`assignee`, forKey: .`assignee`)
         try box.encodeIfPresent(`fields`, forKey: .`fields`)
         try box.encodeIfPresent(`limit`, forKey: .`limit`)
         try box.encodeIfPresent(`after`, forKey: .`after`)
@@ -7252,13 +7272,14 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
     public var `slot`: String?
     public var `parent`: String?
     public var `children`: Int?
+    public var `assignee`: String?
     public var `rank`: String?
     public var `due`: String?
     public var `tags`: [String]?
     public var `updated`: String?
     public var `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]?
     public var `waiting`: WorkListResultOption0ValueDataItemWaiting?
-    public init(`ref`: String? = nil, `state`: WorkListResultOption0ValueDataItemState? = nil, `type`: WorkListResultOption0ValueDataItemType? = nil, `severity`: WorkListResultOption0ValueDataItemSeverity? = nil, `worker`: String? = nil, `title`: String? = nil, `project`: String? = nil, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `rank`: String? = nil, `due`: String? = nil, `tags`: [String]? = nil, `updated`: String? = nil, `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]? = nil, `waiting`: WorkListResultOption0ValueDataItemWaiting? = nil) {
+    public init(`ref`: String? = nil, `state`: WorkListResultOption0ValueDataItemState? = nil, `type`: WorkListResultOption0ValueDataItemType? = nil, `severity`: WorkListResultOption0ValueDataItemSeverity? = nil, `worker`: String? = nil, `title`: String? = nil, `project`: String? = nil, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `assignee`: String? = nil, `rank`: String? = nil, `due`: String? = nil, `tags`: [String]? = nil, `updated`: String? = nil, `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]? = nil, `waiting`: WorkListResultOption0ValueDataItemWaiting? = nil) {
         self.`ref` = `ref`
         self.`state` = `state`
         self.`type` = `type`
@@ -7269,6 +7290,7 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`slot` = `slot`
         self.`parent` = `parent`
         self.`children` = `children`
+        self.`assignee` = `assignee`
         self.`rank` = `rank`
         self.`due` = `due`
         self.`tags` = `tags`
@@ -7276,7 +7298,7 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`pairings` = `pairings`
         self.`waiting` = `waiting`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `rank`; case `due`; case `tags`; case `updated`; case `pairings`; case `waiting` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `rank`; case `due`; case `tags`; case `updated`; case `pairings`; case `waiting` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decodeIfPresent(String.self, forKey: .`ref`)
@@ -7289,6 +7311,7 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`slot` = try box.decodeIfPresent(String.self, forKey: .`slot`)
         self.`parent` = try box.decodeIfPresent(String.self, forKey: .`parent`)
         self.`children` = try box.decodeIfPresent(Int.self, forKey: .`children`)
+        self.`assignee` = try box.decodeIfPresent(String.self, forKey: .`assignee`)
         self.`rank` = try box.decodeIfPresent(String.self, forKey: .`rank`)
         self.`due` = try box.decodeIfPresent(String.self, forKey: .`due`)
         self.`tags` = try box.decodeIfPresent([String].self, forKey: .`tags`)
@@ -7308,6 +7331,7 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         try box.encodeIfPresent(`slot`, forKey: .`slot`)
         try box.encodeIfPresent(`parent`, forKey: .`parent`)
         try box.encodeIfPresent(`children`, forKey: .`children`)
+        try box.encodeIfPresent(`assignee`, forKey: .`assignee`)
         try box.encodeIfPresent(`rank`, forKey: .`rank`)
         try box.encodeIfPresent(`due`, forKey: .`due`)
         try box.encodeIfPresent(`tags`, forKey: .`tags`)
@@ -8663,8 +8687,9 @@ public struct WorkTreeResultOption0ValueDataContainersItemMembersItem: Codable, 
     public var `slot`: String?
     public var `parent`: String?
     public var `children`: Int?
+    public var `assignee`: String?
     public var `pairings`: [WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItem]?
-    public init(`ref`: String, `state`: WorkTreeResultOption0ValueDataContainersItemMembersItemState, `type`: WorkTreeResultOption0ValueDataContainersItemMembersItemType, `severity`: WorkTreeResultOption0ValueDataContainersItemMembersItemSeverity? = nil, `worker`: String? = nil, `title`: String, `project`: String, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `pairings`: [WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItem]? = nil) {
+    public init(`ref`: String, `state`: WorkTreeResultOption0ValueDataContainersItemMembersItemState, `type`: WorkTreeResultOption0ValueDataContainersItemMembersItemType, `severity`: WorkTreeResultOption0ValueDataContainersItemMembersItemSeverity? = nil, `worker`: String? = nil, `title`: String, `project`: String, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `assignee`: String? = nil, `pairings`: [WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItem]? = nil) {
         self.`ref` = `ref`
         self.`state` = `state`
         self.`type` = `type`
@@ -8675,9 +8700,10 @@ public struct WorkTreeResultOption0ValueDataContainersItemMembersItem: Codable, 
         self.`slot` = `slot`
         self.`parent` = `parent`
         self.`children` = `children`
+        self.`assignee` = `assignee`
         self.`pairings` = `pairings`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `pairings` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `pairings` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decode(String.self, forKey: .`ref`)
@@ -8690,6 +8716,7 @@ public struct WorkTreeResultOption0ValueDataContainersItemMembersItem: Codable, 
         self.`slot` = try box.decodeIfPresent(String.self, forKey: .`slot`)
         self.`parent` = try box.decodeIfPresent(String.self, forKey: .`parent`)
         self.`children` = try box.decodeIfPresent(Int.self, forKey: .`children`)
+        self.`assignee` = try box.decodeIfPresent(String.self, forKey: .`assignee`)
         self.`pairings` = try box.decodeIfPresent([WorkTreeResultOption0ValueDataContainersItemMembersItemPairingsItem].self, forKey: .`pairings`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -8704,6 +8731,7 @@ public struct WorkTreeResultOption0ValueDataContainersItemMembersItem: Codable, 
         try box.encodeIfPresent(`slot`, forKey: .`slot`)
         try box.encodeIfPresent(`parent`, forKey: .`parent`)
         try box.encodeIfPresent(`children`, forKey: .`children`)
+        try box.encodeIfPresent(`assignee`, forKey: .`assignee`)
         try box.encodeIfPresent(`pairings`, forKey: .`pairings`)
     }
 }
@@ -9215,6 +9243,22 @@ public enum WorkOutlineParamsWaitingWhatItem: String, Codable, Sendable {
     case value5 = "other"
 }
 
+public enum WorkOutlineParamsAssignee: Codable, Sendable {
+    case option0(String)
+    case option1([String])
+    public init(from decoder: Decoder) throws {
+        if let value = try? String(from: decoder) { self = .option0(value); return }
+        if let value = try? [String](from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkOutlineParamsAssignee variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
 public enum WorkOutlineParamsOrder: String, Codable, Sendable {
     case value0 = "rank"
     case value1 = "created"
@@ -9274,12 +9318,13 @@ public struct WorkOutlineParams: Codable, Sendable {
     public var `createdBy`: WorkOutlineParamsCreatedBy?
     public var `waitingFor`: WorkOutlineParamsWaitingFor?
     public var `waitingWhat`: [WorkOutlineParamsWaitingWhatItem]?
+    public var `assignee`: WorkOutlineParamsAssignee?
     public var `q`: String?
     public var `closed`: Bool?
     public var `order`: WorkOutlineParamsOrder?
     public var `limit`: Int?
     public var `call`: WorkOutlineParamsCall?
-    public init(`project`: String? = nil, `all`: Bool? = nil, `root`: String? = nil, `depth`: Int? = nil, `state`: [WorkOutlineParamsStateItem]? = nil, `type`: [WorkOutlineParamsTypeItem]? = nil, `severity`: [WorkOutlineParamsSeverityItem]? = nil, `projects`: [String]? = nil, `tag`: WorkOutlineParamsTag? = nil, `tagMode`: WorkOutlineParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkOutlineParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkOutlineParamsCreatedBy? = nil, `waitingFor`: WorkOutlineParamsWaitingFor? = nil, `waitingWhat`: [WorkOutlineParamsWaitingWhatItem]? = nil, `q`: String? = nil, `closed`: Bool? = nil, `order`: WorkOutlineParamsOrder? = nil, `limit`: Int? = nil, `call`: WorkOutlineParamsCall? = nil) {
+    public init(`project`: String? = nil, `all`: Bool? = nil, `root`: String? = nil, `depth`: Int? = nil, `state`: [WorkOutlineParamsStateItem]? = nil, `type`: [WorkOutlineParamsTypeItem]? = nil, `severity`: [WorkOutlineParamsSeverityItem]? = nil, `projects`: [String]? = nil, `tag`: WorkOutlineParamsTag? = nil, `tagMode`: WorkOutlineParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkOutlineParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkOutlineParamsCreatedBy? = nil, `waitingFor`: WorkOutlineParamsWaitingFor? = nil, `waitingWhat`: [WorkOutlineParamsWaitingWhatItem]? = nil, `assignee`: WorkOutlineParamsAssignee? = nil, `q`: String? = nil, `closed`: Bool? = nil, `order`: WorkOutlineParamsOrder? = nil, `limit`: Int? = nil, `call`: WorkOutlineParamsCall? = nil) {
         self.`project` = `project`
         self.`all` = `all`
         self.`root` = `root`
@@ -9299,13 +9344,14 @@ public struct WorkOutlineParams: Codable, Sendable {
         self.`createdBy` = `createdBy`
         self.`waitingFor` = `waitingFor`
         self.`waitingWhat` = `waitingWhat`
+        self.`assignee` = `assignee`
         self.`q` = `q`
         self.`closed` = `closed`
         self.`order` = `order`
         self.`limit` = `limit`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `all`; case `root`; case `depth`; case `state`; case `type`; case `severity`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `q`; case `closed`; case `order`; case `limit`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `all`; case `root`; case `depth`; case `state`; case `type`; case `severity`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `assignee`; case `q`; case `closed`; case `order`; case `limit`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
@@ -9327,6 +9373,7 @@ public struct WorkOutlineParams: Codable, Sendable {
         self.`createdBy` = try box.decodeIfPresent(WorkOutlineParamsCreatedBy.self, forKey: .`createdBy`)
         self.`waitingFor` = try box.decodeIfPresent(WorkOutlineParamsWaitingFor.self, forKey: .`waitingFor`)
         self.`waitingWhat` = try box.decodeIfPresent([WorkOutlineParamsWaitingWhatItem].self, forKey: .`waitingWhat`)
+        self.`assignee` = try box.decodeIfPresent(WorkOutlineParamsAssignee.self, forKey: .`assignee`)
         self.`q` = try box.decodeIfPresent(String.self, forKey: .`q`)
         self.`closed` = try box.decodeIfPresent(Bool.self, forKey: .`closed`)
         self.`order` = try box.decodeIfPresent(WorkOutlineParamsOrder.self, forKey: .`order`)
@@ -9354,6 +9401,7 @@ public struct WorkOutlineParams: Codable, Sendable {
         try box.encodeIfPresent(`createdBy`, forKey: .`createdBy`)
         try box.encodeIfPresent(`waitingFor`, forKey: .`waitingFor`)
         try box.encodeIfPresent(`waitingWhat`, forKey: .`waitingWhat`)
+        try box.encodeIfPresent(`assignee`, forKey: .`assignee`)
         try box.encodeIfPresent(`q`, forKey: .`q`)
         try box.encodeIfPresent(`closed`, forKey: .`closed`)
         try box.encodeIfPresent(`order`, forKey: .`order`)
@@ -9543,6 +9591,7 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
     public var `slot`: String?
     public var `parent`: String?
     public var `children`: Int
+    public var `assignee`: String?
     public var `key`: String
     public var `above`: String?
     public var `via`: WorkOutlineResultOption0ValueDataNodesItemVia
@@ -9565,7 +9614,7 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
     public var `checks`: WorkOutlineResultOption0ValueDataNodesItemChecks?
     public var `waiting`: WorkOutlineResultOption0ValueDataNodesItemWaiting?
     public var `triggers`: Int?
-    public init(`ref`: String, `state`: WorkOutlineResultOption0ValueDataNodesItemState, `type`: WorkOutlineResultOption0ValueDataNodesItemType, `severity`: WorkOutlineResultOption0ValueDataNodesItemSeverity? = nil, `worker`: String? = nil, `title`: String, `project`: String, `slot`: String? = nil, `parent`: String? = nil, `children`: Int, `key`: String, `above`: String? = nil, `via`: WorkOutlineResultOption0ValueDataNodesItemVia, `depth`: Int, `rollup`: WorkOutlineResultOption0ValueDataNodesItemRollup, `match`: Bool, `rank`: String? = nil, `tags`: [String], `for`: String? = nil, `start`: String? = nil, `due`: String? = nil, `estimate`: Double? = nil, `updatedTs`: String, `createdTs`: String, `stateSinceTs`: String, `blockedBy`: Int, `blocks`: Int, `ready`: Bool, `hours`: WorkOutlineResultOption0ValueDataNodesItemHours? = nil, `checks`: WorkOutlineResultOption0ValueDataNodesItemChecks? = nil, `waiting`: WorkOutlineResultOption0ValueDataNodesItemWaiting? = nil, `triggers`: Int? = nil) {
+    public init(`ref`: String, `state`: WorkOutlineResultOption0ValueDataNodesItemState, `type`: WorkOutlineResultOption0ValueDataNodesItemType, `severity`: WorkOutlineResultOption0ValueDataNodesItemSeverity? = nil, `worker`: String? = nil, `title`: String, `project`: String, `slot`: String? = nil, `parent`: String? = nil, `children`: Int, `assignee`: String? = nil, `key`: String, `above`: String? = nil, `via`: WorkOutlineResultOption0ValueDataNodesItemVia, `depth`: Int, `rollup`: WorkOutlineResultOption0ValueDataNodesItemRollup, `match`: Bool, `rank`: String? = nil, `tags`: [String], `for`: String? = nil, `start`: String? = nil, `due`: String? = nil, `estimate`: Double? = nil, `updatedTs`: String, `createdTs`: String, `stateSinceTs`: String, `blockedBy`: Int, `blocks`: Int, `ready`: Bool, `hours`: WorkOutlineResultOption0ValueDataNodesItemHours? = nil, `checks`: WorkOutlineResultOption0ValueDataNodesItemChecks? = nil, `waiting`: WorkOutlineResultOption0ValueDataNodesItemWaiting? = nil, `triggers`: Int? = nil) {
         self.`ref` = `ref`
         self.`state` = `state`
         self.`type` = `type`
@@ -9576,6 +9625,7 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
         self.`slot` = `slot`
         self.`parent` = `parent`
         self.`children` = `children`
+        self.`assignee` = `assignee`
         self.`key` = `key`
         self.`above` = `above`
         self.`via` = `via`
@@ -9599,7 +9649,7 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
         self.`waiting` = `waiting`
         self.`triggers` = `triggers`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `key`; case `above`; case `via`; case `depth`; case `rollup`; case `match`; case `rank`; case `tags`; case `for`; case `start`; case `due`; case `estimate`; case `updatedTs`; case `createdTs`; case `stateSinceTs`; case `blockedBy`; case `blocks`; case `ready`; case `hours`; case `checks`; case `waiting`; case `triggers` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `key`; case `above`; case `via`; case `depth`; case `rollup`; case `match`; case `rank`; case `tags`; case `for`; case `start`; case `due`; case `estimate`; case `updatedTs`; case `createdTs`; case `stateSinceTs`; case `blockedBy`; case `blocks`; case `ready`; case `hours`; case `checks`; case `waiting`; case `triggers` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decode(String.self, forKey: .`ref`)
@@ -9612,6 +9662,7 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
         self.`slot` = try box.decodeIfPresent(String.self, forKey: .`slot`)
         self.`parent` = try box.decodeIfPresent(String.self, forKey: .`parent`)
         self.`children` = try box.decode(Int.self, forKey: .`children`)
+        self.`assignee` = try box.decodeIfPresent(String.self, forKey: .`assignee`)
         self.`key` = try box.decode(String.self, forKey: .`key`)
         self.`above` = try box.decode(String?.self, forKey: .`above`)
         self.`via` = try box.decode(WorkOutlineResultOption0ValueDataNodesItemVia.self, forKey: .`via`)
@@ -9647,6 +9698,7 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
         try box.encodeIfPresent(`slot`, forKey: .`slot`)
         try box.encodeIfPresent(`parent`, forKey: .`parent`)
         try box.encode(`children`, forKey: .`children`)
+        try box.encodeIfPresent(`assignee`, forKey: .`assignee`)
         try box.encode(`key`, forKey: .`key`)
         try box.encode(`above`, forKey: .`above`)
         try box.encode(`via`, forKey: .`via`)
@@ -10142,7 +10194,8 @@ public struct WorkFacetsResultOption0ValueData: Codable, Sendable {
     public var `tags`: [WorkFacetsResultOption0ValueDataTagsItem]
     public var `workers`: [WorkFacetsResultOption0ValueDataWorkersItem]
     public var `waiting`: [String: Int]
-    public init(`projects`: [String: Int], `states`: [String: Int], `types`: [String: Int], `severities`: [String: Int], `tags`: [WorkFacetsResultOption0ValueDataTagsItem], `workers`: [WorkFacetsResultOption0ValueDataWorkersItem], `waiting`: [String: Int]) {
+    public var `assignees`: [String: Int]
+    public init(`projects`: [String: Int], `states`: [String: Int], `types`: [String: Int], `severities`: [String: Int], `tags`: [WorkFacetsResultOption0ValueDataTagsItem], `workers`: [WorkFacetsResultOption0ValueDataWorkersItem], `waiting`: [String: Int], `assignees`: [String: Int]) {
         self.`projects` = `projects`
         self.`states` = `states`
         self.`types` = `types`
@@ -10150,8 +10203,9 @@ public struct WorkFacetsResultOption0ValueData: Codable, Sendable {
         self.`tags` = `tags`
         self.`workers` = `workers`
         self.`waiting` = `waiting`
+        self.`assignees` = `assignees`
     }
-    private enum CodingKeys: String, CodingKey { case `projects`; case `states`; case `types`; case `severities`; case `tags`; case `workers`; case `waiting` }
+    private enum CodingKeys: String, CodingKey { case `projects`; case `states`; case `types`; case `severities`; case `tags`; case `workers`; case `waiting`; case `assignees` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`projects` = try box.decode([String: Int].self, forKey: .`projects`)
@@ -10161,6 +10215,7 @@ public struct WorkFacetsResultOption0ValueData: Codable, Sendable {
         self.`tags` = try box.decode([WorkFacetsResultOption0ValueDataTagsItem].self, forKey: .`tags`)
         self.`workers` = try box.decode([WorkFacetsResultOption0ValueDataWorkersItem].self, forKey: .`workers`)
         self.`waiting` = try box.decode([String: Int].self, forKey: .`waiting`)
+        self.`assignees` = try box.decode([String: Int].self, forKey: .`assignees`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -10171,6 +10226,7 @@ public struct WorkFacetsResultOption0ValueData: Codable, Sendable {
         try box.encode(`tags`, forKey: .`tags`)
         try box.encode(`workers`, forKey: .`workers`)
         try box.encode(`waiting`, forKey: .`waiting`)
+        try box.encode(`assignees`, forKey: .`assignees`)
     }
 }
 
@@ -14376,8 +14432,9 @@ public struct WorkAddParams: Codable, Sendable {
     public var `waitingLink`: String?
     public var `closeCheck`: String?
     public var `closeCheckCommand`: String?
+    public var `assignee`: String?
     public var `call`: WorkAddParamsCall?
-    public init(`title`: String, `type`: WorkAddParamsType? = nil, `template`: String? = nil, `parent`: String? = nil, `under`: String? = nil, `for`: String? = nil, `body`: String? = nil, `acceptance`: String? = nil, `tags`: [String]? = nil, `severity`: WorkAddParamsSeverity? = nil, `where`: String? = nil, `why`: String? = nil, `userSees`: String? = nil, `cost`: String? = nil, `measured`: String? = nil, `production`: Bool? = nil, `start`: String? = nil, `due`: String? = nil, `estimate`: Double? = nil, `waitingFor`: String? = nil, `waitingWhat`: WorkAddParamsWaitingWhat? = nil, `waitingNote`: String? = nil, `waitingLink`: String? = nil, `closeCheck`: String? = nil, `closeCheckCommand`: String? = nil, `call`: WorkAddParamsCall? = nil) {
+    public init(`title`: String, `type`: WorkAddParamsType? = nil, `template`: String? = nil, `parent`: String? = nil, `under`: String? = nil, `for`: String? = nil, `body`: String? = nil, `acceptance`: String? = nil, `tags`: [String]? = nil, `severity`: WorkAddParamsSeverity? = nil, `where`: String? = nil, `why`: String? = nil, `userSees`: String? = nil, `cost`: String? = nil, `measured`: String? = nil, `production`: Bool? = nil, `start`: String? = nil, `due`: String? = nil, `estimate`: Double? = nil, `waitingFor`: String? = nil, `waitingWhat`: WorkAddParamsWaitingWhat? = nil, `waitingNote`: String? = nil, `waitingLink`: String? = nil, `closeCheck`: String? = nil, `closeCheckCommand`: String? = nil, `assignee`: String? = nil, `call`: WorkAddParamsCall? = nil) {
         self.`title` = `title`
         self.`type` = `type`
         self.`template` = `template`
@@ -14403,9 +14460,10 @@ public struct WorkAddParams: Codable, Sendable {
         self.`waitingLink` = `waitingLink`
         self.`closeCheck` = `closeCheck`
         self.`closeCheckCommand` = `closeCheckCommand`
+        self.`assignee` = `assignee`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `type`; case `template`; case `parent`; case `under`; case `for`; case `body`; case `acceptance`; case `tags`; case `severity`; case `where`; case `why`; case `userSees`; case `cost`; case `measured`; case `production`; case `start`; case `due`; case `estimate`; case `waitingFor`; case `waitingWhat`; case `waitingNote`; case `waitingLink`; case `closeCheck`; case `closeCheckCommand`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `type`; case `template`; case `parent`; case `under`; case `for`; case `body`; case `acceptance`; case `tags`; case `severity`; case `where`; case `why`; case `userSees`; case `cost`; case `measured`; case `production`; case `start`; case `due`; case `estimate`; case `waitingFor`; case `waitingWhat`; case `waitingNote`; case `waitingLink`; case `closeCheck`; case `closeCheckCommand`; case `assignee`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
@@ -14433,6 +14491,7 @@ public struct WorkAddParams: Codable, Sendable {
         self.`waitingLink` = try box.decodeIfPresent(String.self, forKey: .`waitingLink`)
         self.`closeCheck` = try box.decodeIfPresent(String.self, forKey: .`closeCheck`)
         self.`closeCheckCommand` = try box.decodeIfPresent(String.self, forKey: .`closeCheckCommand`)
+        self.`assignee` = try box.decodeIfPresent(String.self, forKey: .`assignee`)
         self.`call` = try box.decodeIfPresent(WorkAddParamsCall.self, forKey: .`call`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -14462,6 +14521,7 @@ public struct WorkAddParams: Codable, Sendable {
         try box.encodeIfPresent(`waitingLink`, forKey: .`waitingLink`)
         try box.encodeIfPresent(`closeCheck`, forKey: .`closeCheck`)
         try box.encodeIfPresent(`closeCheckCommand`, forKey: .`closeCheckCommand`)
+        try box.encodeIfPresent(`assignee`, forKey: .`assignee`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
 }
@@ -14889,10 +14949,11 @@ public struct WorkEditParams: Codable, Sendable {
     public var `waitingLink`: GenesisToolsNullable<String>?
     public var `closeCheck`: GenesisToolsNullable<String>?
     public var `closeCheckCommand`: GenesisToolsNullable<String>?
+    public var `assignee`: GenesisToolsNullable<String>?
     public var `during`: String?
     public var `ifRev`: Int?
     public var `call`: WorkEditParamsCall?
-    public init(`ref`: String, `type`: WorkEditParamsType? = nil, `severity`: GenesisToolsNullable<WorkEditParamsSeverity>? = nil, `parent`: GenesisToolsNullable<String>? = nil, `for`: String? = nil, `title`: String? = nil, `body`: GenesisToolsNullable<String>? = nil, `acceptance`: GenesisToolsNullable<String>? = nil, `tags`: [String]? = nil, `where`: GenesisToolsNullable<String>? = nil, `why`: GenesisToolsNullable<String>? = nil, `userSees`: GenesisToolsNullable<String>? = nil, `cost`: GenesisToolsNullable<String>? = nil, `measured`: GenesisToolsNullable<String>? = nil, `production`: GenesisToolsNullable<Bool>? = nil, `start`: GenesisToolsNullable<String>? = nil, `due`: GenesisToolsNullable<String>? = nil, `estimate`: GenesisToolsNullable<Double>? = nil, `waitingFor`: GenesisToolsNullable<String>? = nil, `waitingWhat`: GenesisToolsNullable<WorkEditParamsWaitingWhat>? = nil, `waitingNote`: GenesisToolsNullable<String>? = nil, `waitingLink`: GenesisToolsNullable<String>? = nil, `closeCheck`: GenesisToolsNullable<String>? = nil, `closeCheckCommand`: GenesisToolsNullable<String>? = nil, `during`: String? = nil, `ifRev`: Int? = nil, `call`: WorkEditParamsCall? = nil) {
+    public init(`ref`: String, `type`: WorkEditParamsType? = nil, `severity`: GenesisToolsNullable<WorkEditParamsSeverity>? = nil, `parent`: GenesisToolsNullable<String>? = nil, `for`: String? = nil, `title`: String? = nil, `body`: GenesisToolsNullable<String>? = nil, `acceptance`: GenesisToolsNullable<String>? = nil, `tags`: [String]? = nil, `where`: GenesisToolsNullable<String>? = nil, `why`: GenesisToolsNullable<String>? = nil, `userSees`: GenesisToolsNullable<String>? = nil, `cost`: GenesisToolsNullable<String>? = nil, `measured`: GenesisToolsNullable<String>? = nil, `production`: GenesisToolsNullable<Bool>? = nil, `start`: GenesisToolsNullable<String>? = nil, `due`: GenesisToolsNullable<String>? = nil, `estimate`: GenesisToolsNullable<Double>? = nil, `waitingFor`: GenesisToolsNullable<String>? = nil, `waitingWhat`: GenesisToolsNullable<WorkEditParamsWaitingWhat>? = nil, `waitingNote`: GenesisToolsNullable<String>? = nil, `waitingLink`: GenesisToolsNullable<String>? = nil, `closeCheck`: GenesisToolsNullable<String>? = nil, `closeCheckCommand`: GenesisToolsNullable<String>? = nil, `assignee`: GenesisToolsNullable<String>? = nil, `during`: String? = nil, `ifRev`: Int? = nil, `call`: WorkEditParamsCall? = nil) {
         self.`ref` = `ref`
         self.`type` = `type`
         self.`severity` = `severity`
@@ -14917,11 +14978,12 @@ public struct WorkEditParams: Codable, Sendable {
         self.`waitingLink` = `waitingLink`
         self.`closeCheck` = `closeCheck`
         self.`closeCheckCommand` = `closeCheckCommand`
+        self.`assignee` = `assignee`
         self.`during` = `during`
         self.`ifRev` = `ifRev`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `type`; case `severity`; case `parent`; case `for`; case `title`; case `body`; case `acceptance`; case `tags`; case `where`; case `why`; case `userSees`; case `cost`; case `measured`; case `production`; case `start`; case `due`; case `estimate`; case `waitingFor`; case `waitingWhat`; case `waitingNote`; case `waitingLink`; case `closeCheck`; case `closeCheckCommand`; case `during`; case `ifRev`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `type`; case `severity`; case `parent`; case `for`; case `title`; case `body`; case `acceptance`; case `tags`; case `where`; case `why`; case `userSees`; case `cost`; case `measured`; case `production`; case `start`; case `due`; case `estimate`; case `waitingFor`; case `waitingWhat`; case `waitingNote`; case `waitingLink`; case `closeCheck`; case `closeCheckCommand`; case `assignee`; case `during`; case `ifRev`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decode(String.self, forKey: .`ref`)
@@ -14948,6 +15010,7 @@ public struct WorkEditParams: Codable, Sendable {
         if box.contains(.`waitingLink`) { self.`waitingLink` = try box.decodeNil(forKey: .`waitingLink`) ? .null : .value(box.decode(String.self, forKey: .`waitingLink`)) } else { self.`waitingLink` = nil }
         if box.contains(.`closeCheck`) { self.`closeCheck` = try box.decodeNil(forKey: .`closeCheck`) ? .null : .value(box.decode(String.self, forKey: .`closeCheck`)) } else { self.`closeCheck` = nil }
         if box.contains(.`closeCheckCommand`) { self.`closeCheckCommand` = try box.decodeNil(forKey: .`closeCheckCommand`) ? .null : .value(box.decode(String.self, forKey: .`closeCheckCommand`)) } else { self.`closeCheckCommand` = nil }
+        if box.contains(.`assignee`) { self.`assignee` = try box.decodeNil(forKey: .`assignee`) ? .null : .value(box.decode(String.self, forKey: .`assignee`)) } else { self.`assignee` = nil }
         self.`during` = try box.decodeIfPresent(String.self, forKey: .`during`)
         self.`ifRev` = try box.decodeIfPresent(Int.self, forKey: .`ifRev`)
         self.`call` = try box.decodeIfPresent(WorkEditParamsCall.self, forKey: .`call`)
@@ -14978,6 +15041,7 @@ public struct WorkEditParams: Codable, Sendable {
         try box.encodeIfPresent(`waitingLink`, forKey: .`waitingLink`)
         try box.encodeIfPresent(`closeCheck`, forKey: .`closeCheck`)
         try box.encodeIfPresent(`closeCheckCommand`, forKey: .`closeCheckCommand`)
+        try box.encodeIfPresent(`assignee`, forKey: .`assignee`)
         try box.encodeIfPresent(`during`, forKey: .`during`)
         try box.encodeIfPresent(`ifRev`, forKey: .`ifRev`)
         try box.encodeIfPresent(`call`, forKey: .`call`)

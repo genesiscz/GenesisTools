@@ -116,6 +116,16 @@ const waitPatch = {
         .describe("shell text that verifies it; --no-close-check-command clears only the command"),
 };
 
+// Assignee (w_vzmvwho2): who should do it, distinct from the worker who claimed it.
+const assigneeParam = z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+        "who should do it: a person, a role, a team, or me (the owner, or this session); the worker is who claims it"
+    );
+const assigneePatch = z.string().nullable().optional().describe("who should do it, or me; --no-assignee clears it");
+
 const ifRev = z
     .number()
     .int()
@@ -147,6 +157,11 @@ const readFilters = {
         .optional()
         .describe("whom it waits for, without case: any (every waiting item), none (no wait) or a who; several: any"),
     waitingWhat: z.array(z.enum(WAIT_KINDS)).optional().describe("what it waits for: answer, review, decision, …"),
+    assignee: oneOrMany
+        .optional()
+        .describe(
+            "who should do it, without case: me, any (every assigned item), none (no assignee) or a name; several: any"
+        ),
 };
 
 export const workMethods = {
@@ -167,7 +182,7 @@ export const workMethods = {
                 .array(z.string())
                 .optional()
                 .describe(
-                    "columns: ref,state,type,severity,worker,title,project,slot,parent,children,rank,due,tags,updated,created,waiting"
+                    "columns: ref,state,type,severity,worker,assignee,title,project,slot,parent,children,rank,due,tags,updated,created,waiting"
                 ),
             limit: z.number().int().positive().max(5000).optional(),
             after: z
@@ -245,7 +260,7 @@ export const workMethods = {
             limit: z.number().int().positive().max(20000).optional(),
         }),
         result: outlineResultSchema,
-        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, ready, hours? }[], truncated }`,
+        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, assignee?, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, ready, hours? }[], truncated }`,
         effect: "read",
         doc: "The whole tree of a project, of every project (one node of type project above each), or of one item: every level in order, each node with its depth, the counts below it, blockers and readiness.",
     }),
@@ -258,7 +273,7 @@ export const workMethods = {
             root: z.string().optional().describe("count this item and what is below it"),
         }),
         result: facetsSchema,
-        resultName: `${reply}, data: { projects, states, types, severities, tags: { tag, count }[], workers: { worker, count }[] }`,
+        resultName: `${reply}, data: { projects, states, types, severities, tags: { tag, count }[], workers: { worker, count }[], waiting, assignees }`,
         effect: "read",
         doc: "What the items of a project, or of one subtree, count per state, type, severity, tag and worker.",
     }),
@@ -379,6 +394,7 @@ export const workMethods = {
             ...spottedParams,
             ...planParams,
             ...waitParams,
+            assignee: assigneeParam,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
@@ -406,6 +422,7 @@ export const workMethods = {
             due: planParams.due.nullable().describe("the day it is due, YYYY-MM-DD; --no-due clears it"),
             estimate: planParams.estimate.nullable().describe("hours; --no-estimate clears it"),
             ...waitPatch,
+            assignee: assigneePatch,
             during: z.string().optional().describe("pair a spotted item with the task it was seen in"),
             ifRev,
         }),
