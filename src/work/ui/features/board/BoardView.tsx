@@ -13,7 +13,7 @@ import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { type CreatePrefill, openCreate } from "@app/work/ui/lib/create";
 import { type StateVerb, useOutline, useStateVerb, useWorkWrite, type WorkOk, writeWork } from "@app/work/ui/lib/hooks";
 import { moveInOutline, patchOutline } from "@app/work/ui/lib/outline";
-import type { WorkSearch } from "@app/work/ui/lib/search";
+import type { BoardLane, WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { ITEM_TYPES, type ItemType, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
@@ -36,6 +36,7 @@ import { BoardCardGhost, BoardCardView } from "./BoardCard";
 import styles from "./board.module.css";
 import {
     asksText,
+    type BoardBand,
     type BoardCard,
     type BoardGroup,
     boardGroupOf,
@@ -185,6 +186,28 @@ function columnAdd(
             return id === NO_VALUE ? into : elsewhere("unclaimed");
         case "due":
             return id === NO_VALUE ? into : elsewhere("with no due day");
+    }
+}
+
+/** What a band adds to its lane's prefill; null when a new item cannot start in it (another worker's band). */
+function bandPrefill(lanes: BoardLane, band: BoardBand, base: CreatePrefill): CreatePrefill | null {
+    if (band.id === NO_VALUE) {
+        return base;
+    }
+
+    switch (lanes) {
+        case "parent":
+            return band.node === undefined ? base : { ...base, parent: band.node.ref, project: band.node.project };
+        case "severity":
+            return isSeverity(band.id) ? { ...base, severity: band.id } : base;
+        case "project":
+            return { ...base, project: band.id, parent: undefined };
+        case "tag":
+            return { ...base, tags: [band.id] };
+        case "worker":
+            return null;
+        case "none":
+            return base;
     }
 }
 
@@ -631,12 +654,21 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
             return null;
         }
 
-        return board.bands.map((band) => ({
-            value: band.id,
-            title: band.label ?? band.node?.title ?? "No parent",
-            match: (card: BoardCard) => card.band === band.id,
-        }));
-    }, [board]);
+        return board.bands.map((band) => {
+            const name = band.label ?? band.node?.title ?? "No parent";
+            return {
+                value: band.id,
+                title: name,
+                match: (card: BoardCard) => card.band === band.id,
+                // Each band of each lane has its own + at its foot: the new item starts in that lane and that band (M1-4).
+                foot: (lane: string) => {
+                    const add = columnAdd(group, lane, COLUMN_TITLE[group](lane), project, search.under);
+                    const prefill = bandPrefill(lanes, band, add.prefill);
+                    return prefill === null ? null : <LaneAdd tip={`${add.tip}, in ${name}`} prefill={prefill} />;
+                },
+            };
+        });
+    }, [board, group, project, search.under, lanes]);
 
     if (board === null) {
         return outline.error !== null ? <ErrorNote error={outline.error} /> : <KanbanSkeleton lanes={6} />;
