@@ -13,6 +13,7 @@ const CLOSE_BRACE = 125;
 const OPEN_BRACKET = 91;
 const CLOSE_BRACKET = 93;
 const NULL_BYTES = Buffer.from("null");
+const ELLIPSIS_QUOTE = Buffer.from('…"');
 
 export interface JsonSpan {
     /** The first byte of the value. */
@@ -196,14 +197,80 @@ export function jsonItems(bytes: Buffer, at: number): JsonSpan[] | null {
 
 /** `bytes` with each span replaced by `null`. The spans must not overlap. */
 export function withJsonNulls(bytes: Buffer, spans: readonly JsonSpan[]): Buffer {
-    const sorted = [...spans].sort((a, b) => a.start - b.start);
+    return withJsonValues(
+        bytes,
+        spans.map((span) => ({ ...span, value: NULL_BYTES }))
+    );
+}
+
+/** A span and the JSON text that takes its place (`withJsonValues`). */
+export interface JsonReplacement extends JsonSpan {
+    value: Buffer;
+}
+
+/** `bytes` with each span replaced by its value. The spans must not overlap. */
+export function withJsonValues(bytes: Buffer, replacements: readonly JsonReplacement[]): Buffer {
+    const sorted = [...replacements].sort((a, b) => a.start - b.start);
     const parts: Buffer[] = [];
     let from = 0;
-    for (const span of sorted) {
-        parts.push(bytes.subarray(from, span.start), NULL_BYTES);
-        from = span.end;
+    for (const replacement of sorted) {
+        parts.push(bytes.subarray(from, replacement.start), replacement.value);
+        from = replacement.end;
     }
 
     parts.push(bytes.subarray(from));
     return Buffer.concat(parts);
+}
+
+/**
+ * The JSON string literal at `span` cut to at most `maxBytes` of its content, with "…" added when it was cut. The cut never splits a UTF-8 character or an escape, so the result always parses. Null when `span` is not
+ * a string.
+ */
+export function jsonStringPrefix({
+    bytes,
+    span,
+    maxBytes,
+}: {
+    bytes: Buffer;
+    span: JsonSpan;
+    maxBytes: number;
+}): Buffer | null {
+    if (bytes[span.start] !== QUOTE || bytes[span.end - 1] !== QUOTE || span.end - span.start < 2) {
+        return null;
+    }
+
+    const contentEnd = span.end - 1;
+    if (contentEnd - (span.start + 1) <= maxBytes) {
+        return bytes.subarray(span.start, span.end);
+    }
+
+    let cut = span.start + 1 + maxBytes;
+    while (cut > span.start + 1 && ((bytes[cut] ?? 0) & 0xc0) === 0x80) {
+        cut -= 1;
+    }
+
+    // An escape is a backslash and one byte, or a backslash, "u" and four hex digits: never end inside one.
+    for (let back = 1; back <= 5 && cut - back > span.start; back += 1) {
+        const at = cut - back;
+        if (bytes[at] === BACKSLASH && bytes[at + 1] === 117 && outsideEscape(bytes, at, span.start)) {
+            cut = at;
+            break;
+        }
+    }
+
+    if (!outsideEscape(bytes, cut, span.start)) {
+        cut -= 1;
+    }
+
+    return Buffer.concat([bytes.subarray(span.start, cut), ELLIPSIS_QUOTE]);
+}
+
+/** Whether the byte at `at` starts outside an escape: an even run of backslashes stands before it. */
+function outsideEscape(bytes: Buffer, at: number, floor: number): boolean {
+    let run = 0;
+    while (at - run - 1 > floor && bytes[at - run - 1] === BACKSLASH) {
+        run += 1;
+    }
+
+    return run % 2 === 0;
 }

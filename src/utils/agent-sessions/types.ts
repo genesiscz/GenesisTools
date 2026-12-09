@@ -542,6 +542,11 @@ export interface NativeSessionReader<Kind extends string = AgentKind> {
      */
     windowTurns(values: Record<string, unknown>[], context?: WindowContext): TranscriptTurn[];
     /**
+     * A line too long for a transcript window (over 64 KB), cut to the record `windowTurns` needs of it without
+     * decoding the whole line, or null when a window loses nothing of a neighbouring turn by skipping it.
+     */
+    windowRow(line: Buffer): Record<string, unknown> | null;
+    /**
      * The facts a session analysis reads from one transcript: its model calls, its compactions and the quota
      * readings it carries (`analysis-types.ts`). A harness whose files lack a fact answers `supported: false` with the
      * reason, so `tools ai sessions report`, `spend waste` and `limits drift` never parse a format themselves.

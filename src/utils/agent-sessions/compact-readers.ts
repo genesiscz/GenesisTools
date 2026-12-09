@@ -8,6 +8,7 @@ import { discoverClaudeHistorySources } from "./readers/claude-discovery";
 import { claudeMidWork } from "./readers/claude-mid-work";
 import { claudeClassifyPath, claudeReadSpawnLink } from "./readers/claude-paths";
 import { readClaudeStatistics } from "./readers/claude-statistics";
+import { claudeWindowRow } from "./readers/claude-window-row";
 import { claudeWorkflows } from "./readers/claude-workflows";
 import { createCodexHistoryOperations, readCodexSpawnLink } from "./readers/codex";
 import { codexAnalysis } from "./readers/codex-analysis";
@@ -46,6 +47,7 @@ export const claudeHistoryReader = createCompactHistoryReader({
     analysis: claudeAnalysis,
     workflows: claudeWorkflows,
     windowTurns: deferredWindowTurns(import.meta, "./readers/claude-window-turns", "claudeWindowTurns"),
+    windowRow: claudeWindowRow,
     roots: () => nativeSessionRoots("claude"),
     discover: discoverClaudeHistorySources,
     classifyPath: claudeClassifyPath,
@@ -76,6 +78,9 @@ export const codexHistoryReader = createCompactHistoryReader({
         "Codex has no workflow tool: a rollout records no multi-agent run, only spawned agent threads."
     ),
     windowTurns: deferredWindowTurns(import.meta, "./readers/codex-turns", "codexNativeLinesToTurns"),
+    // A Codex record is one whole response item and a turn's usage is its own small token_usage_record, so a skipped
+    // long line loses only its own text.
+    windowRow: () => null,
     roots: () => nativeSessionRootsWithLegacyHomes("codex"),
     discover: discoverCodexHistorySources,
     classifyPath: codexClassifyPath,
@@ -98,6 +103,8 @@ export const grokHistoryReader = createCompactHistoryReader({
     // Grok CLI has no multi-agent run tool and writes no run record or journal.
     workflows: noWorkflowReader("Grok has no workflow tool: its session folder holds no run record and no journal."),
     windowTurns: deferredWindowTurns(import.meta, "../ai/transcripts/grok", "grokNativeLinesToTurns"),
+    // A Grok message carries no usage another line completes, so a skipped long line loses only its own text.
+    windowRow: () => null,
     roots: () => nativeSessionRoots("grok"),
     discover: discoverGrokHistorySources,
     classifyPath: grokClassifyPath,

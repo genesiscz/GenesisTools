@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { sha256Json } from "./hash";
 import { parseConcatenatedJson, parseJSON, SafeJSON } from "./json";
-import { jsonItems, jsonMembers, jsonValueEnd, withJsonNulls } from "./json-spans";
+import { jsonItems, jsonMembers, jsonStringPrefix, jsonValueEnd, withJsonNulls } from "./json-spans";
 
 describe("SafeJSON", () => {
     it("retains persisted JSON hash bytes for recorder and timing-cache keys", () => {
@@ -186,6 +186,21 @@ describe("parseConcatenatedJson", () => {
 });
 
 describe("json spans", () => {
+    it("a string prefix never splits a character or an escape, so it always parses", () => {
+        const text = `ab\\"c\u00e9\n${"é".repeat(20)}${"😀".repeat(10)}`;
+        const bytes = Buffer.from(SafeJSON.stringify(text));
+        const whole = jsonStringPrefix({ bytes, span: { start: 0, end: bytes.length }, maxBytes: bytes.length });
+        expect(whole?.toString()).toBe(bytes.toString());
+        for (let maxBytes = 0; maxBytes < bytes.length - 2; maxBytes += 1) {
+            const cut = jsonStringPrefix({ bytes, span: { start: 0, end: bytes.length }, maxBytes });
+            const value: unknown = SafeJSON.parse(cut?.toString() ?? "", { strict: true });
+            expect(typeof value).toBe("string");
+            expect(text.startsWith(String(value).slice(0, -1))).toBe(true);
+            expect(String(value).endsWith("…")).toBe(true);
+        }
+        expect(jsonStringPrefix({ bytes: Buffer.from("[1]"), span: { start: 0, end: 3 }, maxBytes: 1 })).toBeNull();
+    });
+
     const text = `{"a": "q\\"}{[", "b":[1, {"c":"\\\\"}, true], "d" : null}`;
     const bytes = Buffer.from(text);
 

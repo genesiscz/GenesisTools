@@ -569,6 +569,76 @@ describe("bounded receipt transcript context", () => {
         ).toBe(3);
     });
 
+    test("a row too long for the window still places its response's usage as the full parse does", async () => {
+        // A line over 64 KB is never read whole, but a row of a response still decides where that response's usage
+        // goes: on its first visible row, with its last row's figures. The reader keeps that much of the long row.
+        const big = "y".repeat(70 * 1024);
+        const row = (content: unknown[], output: number) => {
+            serial += 1;
+            return line({
+                type: "assistant",
+                uuid: `a${serial}`,
+                timestamp: at(),
+                message: {
+                    id: "msg_long",
+                    model: "claude-test",
+                    role: "assistant",
+                    content,
+                    usage: { input_tokens: 100, cache_read_input_tokens: 50, output_tokens: output },
+                },
+            });
+        };
+        const longFirst = setup(
+            user("before") +
+                row([{ type: "text", text: `\n ${big}` }], 1) +
+                row([{ type: "text", text: "row two" }], 2) +
+                row([{ type: "tool_use", id: "long-tool", name: "Bash", input: { command: "echo" } }], 3) +
+                toolResult("long-tool", "done")
+        );
+        const first = transcriptAround({
+            resolved: longFirst.resolved,
+            anchor: {
+                kind: "native",
+                provider: "claude",
+                sessionId: "session",
+                receivedAt: 0,
+                toolCallId: "long-tool",
+            },
+            radius: 3,
+            before: 2,
+            after: 0,
+        });
+        expect(first.skippedLines).toBe(1);
+        const firstTurns = [...first.before, ...first.around];
+        expect(
+            firstTurns.map((turn) => [turn.text.length > 100 ? "long" : turn.text, turn.usage?.outputTokens])
+        ).toEqual([
+            ["long", 3],
+            ["row two", undefined],
+            ["", undefined],
+        ]);
+        expect(firstTurns[0]?.text.endsWith("y…")).toBe(true);
+
+        const rowOneAt = 1_700_000_000_000 + (serial + 2) * 1000;
+        const longLast = setup(
+            user("before") +
+                row([{ type: "text", text: "row one" }], 1) +
+                row([{ type: "text", text: "row two" }], 2) +
+                row([{ type: "tool_use", id: "big-tool", name: "Write", input: { content: big } }], 3) +
+                toolResult("big-tool", "done")
+        );
+        const last = transcriptAround({
+            resolved: longLast.resolved,
+            anchor: { kind: "receipt-time", provider: "claude", sessionId: "session", receivedAt: rowOneAt },
+            radius: 1,
+            before: 0,
+            after: 1,
+        });
+        expect(last.around[0]?.text).toBe("row one");
+        expect(last.around[0]?.usage?.outputTokens).toBe(3);
+        expect(last.after.map((turn) => turn.text)).toEqual(["row two"]);
+    });
+
     test("receipt time and missing native anchors are explicit fallbacks", () => {
         const fixture = setup(user("first") + user("nearest"));
         const receivedAt = 1_700_000_000_000 + serial * 1000;

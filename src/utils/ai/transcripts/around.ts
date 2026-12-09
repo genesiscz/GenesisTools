@@ -154,6 +154,7 @@ export function transcriptAround({
         cursor = buffer.length;
     }
     const rows: LocatedRecord[] = [];
+    const windowRow = resolveHistoryProvider(resolved.provider).reader.windowRow;
     let gapBefore = false;
     while (cursor < buffer.length) {
         signal?.throwIfAborted();
@@ -162,13 +163,16 @@ export function transcriptAround({
             result.skippedLines += 1;
             break;
         }
-        if (end - cursor > MAX_LINE_BYTES) {
-            gapBefore = true;
+        const long = end - cursor > MAX_LINE_BYTES;
+        // A line too long to read whole still counts as skipped, but the reader keeps what a neighbouring turn needs
+        // of it (a Claude response's usage belongs on its first row with its last row's figures).
+        const value = long
+            ? windowRow(buffer.subarray(cursor, end))
+            : parseTranscriptLine(buffer.toString("utf8", cursor, end));
+        if (long) {
             result.skippedLines += 1;
-            cursor = end + 1;
-            continue;
         }
-        const value = parseTranscriptLine(buffer.toString("utf8", cursor, end));
+
         if (value) {
             const rawAt = value.timestamp;
             const at =
@@ -181,7 +185,9 @@ export function transcriptAround({
             gapBefore = false;
         } else {
             gapBefore = true;
-            result.skippedLines += 1;
+            if (!long) {
+                result.skippedLines += 1;
+            }
         }
         cursor = end + 1;
     }
