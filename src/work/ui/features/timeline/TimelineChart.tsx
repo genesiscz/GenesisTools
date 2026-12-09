@@ -26,6 +26,7 @@ import {
     useRef,
     useState,
 } from "react";
+import type { SprintBand } from "./Sprints";
 import styles from "./timeline.module.css";
 import {
     type DaySpan,
@@ -135,6 +136,8 @@ export interface TimelineChartProps {
     onOpen: (ref: string) => void;
     onToggle: (key: string) => void;
     onCommit: (row: TimelineRow, span: DaySpan) => void;
+    /** The sprint that holds today, shaded behind the bars (w_jdvvcrif). */
+    sprint?: SprintBand;
 }
 
 export function TimelineChart({
@@ -152,6 +155,7 @@ export function TimelineChart({
     onOpen,
     onToggle,
     onCommit,
+    sprint,
 }: TimelineChartProps) {
     const keysId = useId();
     const arrowId = `gt-arrow-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
@@ -388,6 +392,10 @@ export function TimelineChart({
         "--gt-header": `${HEADER}px`,
     } as CSSProperties;
     const todayShown = todayOffset >= 0 && todayOffset < shownDays;
+    // The sprint band, cut to the drawn days.
+    const sprintFrom = sprint === undefined ? 0 : Math.max(sprint.start - origin, 0);
+    const sprintTo = sprint === undefined ? -1 : Math.min(sprint.end - origin, shownDays - 1);
+    const sprintStyle = { "--d": sprintFrom, "--len": sprintTo - sprintFrom + 1 } as CSSProperties;
     const edges = useMemo(
         () => dependencyEdges(rows, links, critical, origin, scale, rowPx),
         [rows, links, critical, origin, scale, rowPx]
@@ -458,6 +466,14 @@ export function TimelineChart({
                             >
                                 Today
                             </span>
+                        )}
+                        {sprint !== undefined && sprintTo >= sprintFrom && (
+                            <span
+                                className={styles.sprintStrip}
+                                style={sprintStyle}
+                                title={`${sprint.name}: ${dayLabel(sprint.start)} to ${dayLabel(sprint.end)}`}
+                                data-sprint-strip={sprint.name}
+                            />
                         )}
                     </div>
                 </div>
@@ -573,6 +589,14 @@ export function TimelineChart({
                                     />
                                 ))}
                             </svg>
+                        )}
+                        {sprint !== undefined && sprintTo >= sprintFrom && (
+                            <span
+                                className={styles.sprintBand}
+                                style={sprintStyle}
+                                aria-hidden="true"
+                                data-sprint-band={sprint.name}
+                            />
                         )}
                         {todayShown && (
                             <span
