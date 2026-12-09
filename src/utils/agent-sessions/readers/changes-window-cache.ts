@@ -11,6 +11,23 @@ const IDLE_MS = 10 * 60_000;
  */
 export const MAX_RECORD_BYTES = 64 * 1024 * 1024;
 
+let scratch: Buffer | null = null;
+onReleaseMemory("session-changes read buffer", () => {
+    scratch = null;
+});
+
+/**
+ * A read buffer of at least `bytes` (at most `CHUNK_BYTES` kept between calls), shared by the synchronous folds of
+ * this folder: its content is valid until the next call. A caller that needs more grows its own copy.
+ */
+export function readBuffer(bytes: number): Buffer {
+    if (!scratch || scratch.length < bytes) {
+        scratch = Buffer.allocUnsafe(Math.max(bytes, Math.min(CHUNK_BYTES, scratch?.length ?? 0)));
+    }
+
+    return scratch;
+}
+
 export function changesCache<T>(name: string) {
     const entries = new Map<string, { used: number; state: T }>();
     let timer: ReturnType<typeof setTimeout> | undefined;

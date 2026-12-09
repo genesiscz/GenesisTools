@@ -7,7 +7,8 @@ import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import type { FoldedFacts } from "./claude-changes-facts";
 
-const strings = z.array(z.string());
+/** Checked in place, without the copy a schema parse makes of every element (`isStoredCall`). */
+const strings = z.custom<string[]>((value) => isStrings(value));
 const time = z.number().nullable();
 const position = z.number().int().nonnegative();
 const ledger = z.object({ id: z.string(), offset: position, at: time });
@@ -22,20 +23,87 @@ const call = ledger.extend({
     hasCommand: z.boolean(),
     wildcard: z.boolean(),
 });
-const numbers = z.array(z.tuple([z.string(), z.number()]));
+type StoredCall = z.infer<typeof call>;
+
+function isStrings(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isTime(value: unknown): value is number | null {
+    return value === null || typeof value === "number";
+}
+
+/**
+ * `call` checked in place. A session holds about a hundred thousand calls, and a schema parse copies each one with
+ * its four arrays: that copy was most of the 460 MB a 42 MB facts file took to load.
+ */
+function isStoredCall(value: unknown): value is StoredCall {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return false;
+    }
+
+    const { id, offset, at, kind, dir, writes, scripts, ran, ranSince, sources, hasCommand, wildcard } =
+        value as Record<string, unknown>;
+    return (
+        typeof id === "string" &&
+        typeof offset === "number" &&
+        Number.isInteger(offset) &&
+        offset >= 0 &&
+        isTime(at) &&
+        (kind === "file" || kind === "shell") &&
+        (dir === null || typeof dir === "string") &&
+        isStrings(writes) &&
+        isStrings(scripts) &&
+        isStrings(ran) &&
+        isTime(ranSince) &&
+        isStrings(sources) &&
+        typeof hasCommand === "boolean" &&
+        typeof wildcard === "boolean"
+    );
+}
+
+function isPairs<T>(value: unknown, isSecond: (item: unknown) => item is T): value is Array<[string, T]> {
+    return (
+        Array.isArray(value) &&
+        value.every(
+            (item) => Array.isArray(item) && item.length === 2 && typeof item[0] === "string" && isSecond(item[1])
+        )
+    );
+}
+
+function isNumber(value: unknown): value is number {
+    return typeof value === "number";
+}
+
+function isNullableString(value: unknown): value is string | null {
+    return value === null || typeof value === "string";
+}
+
+function isLedger(value: unknown): value is z.infer<typeof ledger> {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return false;
+    }
+
+    const { id, offset, at } = value as Record<string, unknown>;
+    return (
+        typeof id === "string" && typeof offset === "number" && Number.isInteger(offset) && offset >= 0 && isTime(at)
+    );
+}
+
+const numbers = z.custom<Array<[string, number]>>((value) => isPairs(value, isNumber));
 const file = z.object({
     ino: position,
     consumed: position,
     mark: z.string(),
     facts: z.object({
-        ledger: z.array(ledger),
-        calls: z.array(call),
+        ledger: z.custom<Array<z.infer<typeof ledger>>>((value) => Array.isArray(value) && value.every(isLedger)),
+        calls: z.custom<StoredCall[]>((value) => Array.isArray(value) && value.every(isStoredCall)),
         promptIds: strings,
         cwds: strings,
         texts: z.array(z.tuple([z.string(), z.object({ text: z.string(), source: z.string(), at: time }).nullable()])),
         errorIds: strings,
         resultIds: strings,
-        finishedTurns: z.array(z.tuple([z.string(), z.string().nullable()])),
+        finishedTurns: z.custom<Array<[string, string | null]>>((value) => isPairs(value, isNullableString)),
         newestBackupTime: numbers,
         backupOffsets: numbers,
         cursor: z.string().nullable(),
@@ -59,6 +127,15 @@ const versioned = z.object({ version: z.number().int() });
  * after it writes the current version.
  */
 const REBUILT_VERSIONS: ReadonlySet<number> = new Set([1]);
+
+function callsById(calls: readonly StoredCall[]): Map<string, StoredCall> {
+    const byId = new Map<string, StoredCall>();
+    for (const entry of calls) {
+        byId.set(entry.id, entry);
+    }
+
+    return byId;
+}
 
 /** These are only candidates: advanceClaudeFacts checks each inode and consumed prefix before using its state. */
 export function loadClaudeFacts(session: string): Map<string, FoldedFacts> {
@@ -92,7 +169,7 @@ export function loadClaudeFacts(session: string): Map<string, FoldedFacts> {
                     state: {
                         ...facts,
                         ledger: new Map(facts.ledger.map((entry) => [entry.id, entry])),
-                        calls: new Map(facts.calls.map((entry) => [entry.id, entry])),
+                        calls: callsById(facts.calls),
                         promptIds: new Set(facts.promptIds),
                         cwds: new Set(facts.cwds),
                         texts: new Map(facts.texts),

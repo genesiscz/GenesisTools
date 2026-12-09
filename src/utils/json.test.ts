@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { sha256Json } from "./hash";
 import { parseConcatenatedJson, parseJSON, SafeJSON } from "./json";
+import { jsonItems, jsonMembers, jsonValueEnd, withJsonNulls } from "./json-spans";
 
 describe("SafeJSON", () => {
     it("retains persisted JSON hash bytes for recorder and timing-cache keys", () => {
@@ -181,5 +182,40 @@ describe("parseConcatenatedJson", () => {
         " \t\r\n",
     ])("rejects malformed input %j", (input) => {
         expect(() => parseConcatenatedJson(input)).toThrow();
+    });
+});
+
+describe("json spans", () => {
+    const text = `{"a": "q\\"}{[", "b":[1, {"c":"\\\\"}, true], "d" : null}`;
+    const bytes = Buffer.from(text);
+
+    it("finds each member's value, skipping brackets and escaped quotes inside strings", () => {
+        const found = jsonMembers(bytes, 0);
+        expect(found?.end).toBe(bytes.length);
+        expect(found?.members.map(({ key, start, end }) => [key, bytes.toString("utf8", start, end)])).toEqual([
+            ["a", `"q\\"}{["`],
+            ["b", `[1, {"c":"\\\\"}, true]`],
+            ["d", "null"],
+        ]);
+        const b = found?.members[1];
+        expect(jsonItems(bytes, b?.start ?? 0)?.map(({ start, end }) => bytes.toString("utf8", start, end))).toEqual([
+            "1",
+            `{"c":"\\\\"}`,
+            "true",
+        ]);
+    });
+
+    it("replaces spans with null and stays valid JSON", () => {
+        const members = jsonMembers(bytes, 0)?.members ?? [];
+        const nulled = withJsonNulls(bytes, [members[1], members[0]]);
+        expect(SafeJSON.parse(nulled.toString(), { strict: true })).toEqual({ a: null, b: null, d: null });
+    });
+
+    it("answers null for a repeated key, an escaped key, an unclosed value or a non-object", () => {
+        expect(jsonMembers(Buffer.from(`{"a":1,"a":2}`), 0)).toBeNull();
+        expect(jsonMembers(Buffer.from(`{"\\u0061":1}`), 0)).toBeNull();
+        expect(jsonMembers(Buffer.from(`{"a":"open}`), 0)).toBeNull();
+        expect(jsonMembers(Buffer.from("[1]"), 0)).toBeNull();
+        expect(jsonValueEnd(Buffer.from(`"x\\\\"`), 0)).toBe(5);
     });
 });

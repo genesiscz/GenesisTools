@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { type JsonSpan, jsonItems, jsonMembers, skipJsonSpace, withJsonNulls } from "@genesiscz/utils/json-spans";
 import { logger } from "@genesiscz/utils/logger";
 import { nativeHome } from "@genesiscz/utils/providers/session-paths";
 import { applyReplacement, fileToolVia, isShellTool } from "@genesiscz/utils/session-changes/tool-calls";
@@ -280,6 +281,107 @@ export const PARSED_LINE_MARKERS = ['"promptId"', '"tool_use"', '"file-history-'
 /** True when `parseLines` reads this line at all. */
 export function isParsedLine(line: string): boolean {
     return PARSED_LINE_MARKERS.some((marker) => line.includes(marker));
+}
+
+/** A tool result line under this is parsed whole: finding its spans would cost more than it saves. */
+const SLIM_MIN_BYTES = 8 * 1024;
+const TOOL_RESULT_BYTES = Buffer.from('"tool_result"');
+const PARSED_LINE_MARKER_BYTES = PARSED_LINE_MARKERS.map((marker) => Buffer.from(marker));
+
+/**
+ * A tool result line without the parts `parseLines` never reads for it, or null to parse it whole. The result's text
+ * (`content` of each tool_result block) and the `toolUseResult` are replaced by null when every result on the line
+ * answers a call `state` already holds that is neither a file tool nor a shell call: `applyToolResult` reads the
+ * `toolUseResult` only for those, and `promptText` returns null for any line with a tool result. A result whose call
+ * is unknown goes to `ParseHooks.unmatched` whole. Read, Grep and Agent results are most of a transcript's bytes, and
+ * decoding them only to drop them was most of a window parse's peak memory.
+ */
+export function slimToolResultLine(line: Buffer, state: ParseState): Buffer | null {
+    if (line.length < SLIM_MIN_BYTES || !line.includes(TOOL_RESULT_BYTES)) {
+        return null;
+    }
+
+    const top = jsonMembers(line, skipJsonSpace(line, 0));
+    if (!top || skipJsonSpace(line, top.end) !== line.length) {
+        return null;
+    }
+
+    const message = top.members.find((member) => member.key === "message");
+    const content = message
+        ? jsonMembers(line, message.start)?.members.find((member) => member.key === "content")
+        : null;
+    const blocks = content ? jsonItems(line, content.start) : null;
+    if (!blocks) {
+        return null;
+    }
+
+    const drop: JsonSpan[] = [];
+    let results = 0;
+    for (const block of blocks) {
+        const fields = jsonMembers(line, block.start)?.members;
+        if (!fields) {
+            if (line[block.start] === 123) {
+                return null;
+            }
+
+            continue;
+        }
+
+        const type = fields.find((field) => field.key === "type");
+        const typeText = type ? line.toString("utf8", type.start, type.end) : "";
+        if (typeText.includes("\\")) {
+            return null;
+        }
+
+        if (typeText !== '"tool_result"') {
+            continue;
+        }
+
+        results++;
+        const id = fields.find((field) => field.key === "tool_use_id");
+        const idText = id && line[id.start] === 34 ? line.toString("utf8", id.start + 1, id.end - 1) : null;
+        const call = idText === null || idText.includes("\\") ? undefined : state.calls.get(idText);
+        if (!call || fileToolVia(call.name) || call.command !== null) {
+            return null;
+        }
+
+        const text = fields.find((field) => field.key === "content");
+        if (text) {
+            drop.push(text);
+        }
+    }
+
+    if (results === 0) {
+        return null;
+    }
+
+    const result = top.members.find((member) => member.key === "toolUseResult");
+    if (result) {
+        drop.push(result);
+    }
+
+    return withJsonNulls(line, drop);
+}
+
+/**
+ * The lines of `bytes` (whole lines, the last without its newline) that `parseLines` reads, decoded one at a time as
+ * it asks for them, so `slimToolResultLine` sees the calls of every earlier line in `state`.
+ */
+export function* parsedLineTexts(bytes: Buffer, state: ParseState): Generator<string> {
+    let start = 0;
+    while (start < bytes.length) {
+        let end = bytes.indexOf(10, start);
+        if (end === -1) {
+            end = bytes.length;
+        }
+
+        const line = bytes.subarray(start, end);
+        if (line.length > 0 && PARSED_LINE_MARKER_BYTES.some((marker) => line.includes(marker))) {
+            yield (slimToolResultLine(line, state) ?? line).toString("utf8");
+        }
+
+        start = end + 1;
+    }
 }
 
 export function parseLines(
