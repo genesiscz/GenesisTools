@@ -143,6 +143,10 @@ public struct WorkItemInspector: View {
                 }
             }
             fields(detail.item)
+            WorkItemWaits(item: detail.item, pending: model.pending.contains(ref),
+                          write: { await model.write($0) },
+                          readTriggers: { try await model.triggers(for: ref) },
+                          externalLink: externalLink)
             if let body = detail.item.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                body != detail.item.title {
                 section("Description") { WorkInspectorMarkdown(text: body) }
@@ -549,11 +553,7 @@ public struct WorkItemInspector: View {
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 12, weight: .semibold)).accessibilityAddTraits(.isHeader)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        WorkInspectorSection(title, content: content)
     }
 
     private func textSection(_ title: String, _ text: String) -> some View {

@@ -508,7 +508,8 @@ public enum WorkWords {
         return (outgoing ? out : incoming)[kind] ?? fallback(kind)
     }
     public static func field(_ value: String) -> String {
-        ["where": "Where", "why": "Why", "userSees": "What the user sees", "existedBefore": "Existed before"][value]
+        ["where": "Where", "why": "Why", "userSees": "What the user sees", "existedBefore": "Existed before",
+         "waitingFor": "Waiting for", "closeCheck": "Close check", "triggers": "Triggers"][value]
             ?? fallback(value)
     }
     public static func fallback(_ value: String) -> String {

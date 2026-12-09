@@ -17,14 +17,29 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var rev: Int?
         public var fields: [String: String]?
         public var checkoutPath: String?
+        /// Whom the item waits for; nil while it waits for nobody.
+        public var wait: WorkWait?
+        public var closeCheck: WorkCloseCheck?
+        /// The armed one-shot triggers.
+        public var triggers: [WorkTriggerDef] = []
 
         public init(id: String, title: String, type: String, state: String, project: String? = nil,
                     body: String? = nil, acceptance: String? = nil, severity: String? = nil,
                     worker: String? = nil, tags: [String]? = nil, rev: Int? = nil,
-                    fields: [String: String]? = nil) {
+                    fields: [String: String]? = nil, wait: WorkWait? = nil, closeCheck: WorkCloseCheck? = nil,
+                    triggers: [WorkTriggerDef] = []) {
             self.id = id; self.title = title; self.type = type; self.state = state
             self.project = project; self.body = body; self.acceptance = acceptance
             self.severity = severity; self.worker = worker; self.tags = tags; self.rev = rev; self.fields = fields
+            self.wait = wait; self.closeCheck = closeCheck; self.triggers = triggers
+        }
+
+        /// The fields with a section of their own in the inspector; the others show as text.
+        private struct TypedFields: Decodable {
+            static let keys: Set<String> = ["waitingFor", "closeCheck", "triggers"]
+            var waitingFor: WorkWait?
+            var closeCheck: WorkCloseCheck?
+            var triggers: [WorkTriggerDef]?
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -50,7 +65,12 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             worker = try box.decodeIfPresent(WorkDetailActor.self, forKey: .worker)?.label
             tags = try box.decodeIfPresent([String].self, forKey: .tags)
             rev = try box.decodeIfPresent(Int.self, forKey: .rev)
+            let typed = try box.decodeIfPresent(TypedFields.self, forKey: .fields)
+            wait = typed?.waitingFor
+            closeCheck = typed?.closeCheck
+            triggers = typed?.triggers ?? []
             fields = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .fields)?
+                .filter { !TypedFields.keys.contains($0.key) }
                 .mapValues { $0.workDetailText }
         }
     }
@@ -122,6 +142,10 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             if let measured = payload["measured"]?.workDetailString {
                 summary = [summary, measured].compactMap { $0 }.joined(separator: "\n")
             }
+            // A firing says what happened and where: "MR !17 was approved" and the MR's address.
+            if kind == "triggered", let url = payload["url"]?.workDetailString {
+                summary = [summary, url].compactMap { $0 }.joined(separator: "\n")
+            }
             action = Self.action(kind, payload: payload)
         }
 
@@ -166,6 +190,7 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                 }
                 return "delivery: " + (receipt?["outcome"]?.workDetailString.map(WorkWords.word) ?? "Unknown").lowercased()
             case "paired": return "paired it"
+            case "triggered": return "fired a trigger"
             case "unpaired": return "unpaired it"
             default: return WorkWords.word(kind)
             }

@@ -250,12 +250,19 @@ public enum WorkScreenAction: Equatable, Sendable {
     case setTags(ref: String, tags: [String])
     /// A new item with the fields of the create sheet. It has no ref until the store answers; its parent stands in.
     case create(WorkNewItem)
+    /// Fields of the item's wait or close check.
+    case edit(ref: String, edit: WorkItemEdit)
+    /// A one-shot trigger on the item.
+    case trigger(WorkTriggerRequest)
+    /// A trigger taken off the item before it fires; the journal keeps it.
+    case untrigger(ref: String, id: String)
 
     public var ref: String {
         switch self {
         case let .claim(ref), let .release(ref), let .comment(ref, _), let .accept(ref), let .drop(ref, _), let .finish(ref, _), let .reopen(ref, _),
              let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _), let .move(ref, _, _, _),
-             let .addChild(ref, _, _), let .setTags(ref, _): return ref
+             let .addChild(ref, _, _), let .setTags(ref, _), let .edit(ref, _), let .untrigger(ref, _): return ref
+        case let .trigger(request): return request.ref
         case let .confirm(refs), let .acceptMany(refs), let .dropMany(refs, _): return refs.first ?? ""
         case let .create(item): return item.parent ?? ""
         }
@@ -292,6 +299,9 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .create: return "Added"
         case .acceptMany: return "Accepted"
         case .dropMany: return "Dropped"
+        case let .edit(_, edit): return edit.done
+        case .trigger: return "Trigger added"
+        case .untrigger: return "Trigger removed"
         }
     }
 
@@ -314,6 +324,9 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .create: return "add"
         case .acceptMany: return "accept"
         case .dropMany: return "drop"
+        case let .edit(_, edit): return edit.verb
+        case .trigger: return "add a trigger to"
+        case .untrigger: return "remove a trigger from"
         }
     }
 }
@@ -497,6 +510,8 @@ public protocol WorkSource: AnyObject {
     func awaitingConfirm(project: String?) async throws -> [WorkRowValue]
     /// The tag registry with its counts: every tag holding `query`, saved ones first; for an empty query every tag.
     func tags(project: String?, query: String) async throws -> [WorkTagValue]
+    /// The triggers of one item with their last check, and the kinds a new trigger may have.
+    func triggers(item: String, project: String?) async throws -> WorkTriggers
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
     /// Store changes from any writer and the service's connection state.
     func changes() -> AsyncStream<WorkSourceEvent>
@@ -605,6 +620,10 @@ extension WorkSource {
     /// The tag registry: every tag with `query` in its name, saved ones first; an empty query lists every tag.
     public func tags(project: String?, query: String) async throws -> [WorkTagValue] {
         throw WorkSourceError("This source cannot read the tag registry.")
+    }
+
+    public func triggers(item: String, project: String?) async throws -> WorkTriggers {
+        throw WorkSourceError("This source cannot read the triggers.")
     }
 }
 
@@ -866,6 +885,18 @@ public final class LiveWorkSource: WorkSource {
             guard let kind = WorkAddParamsType(rawValue: type) else { throw WorkSourceError("Choose a known work type.") }
             outcome = try decode(await rpc.work.add(WorkAddParams(title: title, type: kind, parent: parent,
                                                                   call: .init(project: project))))
+        case let .edit(ref, edit):
+            outcome = try decode(await rpc.work.edit(Self.editParams(ref: ref, edit: edit, project: project)))
+        case let .trigger(request):
+            guard let effect = WorkTriggerParamsEffect(rawValue: request.effect) else {
+                throw WorkSourceError("Choose what a firing does.")
+            }
+            outcome = try decode(await rpc.work.trigger(WorkTriggerParams(ref: request.ref, target: request.target,
+                                                                          kind: request.kind, on: request.on,
+                                                                          arg: request.arg, effect: effect,
+                                                                          call: .init(project: project))))
+        case let .untrigger(ref, id):
+            outcome = try decode(await rpc.work.untrigger(WorkUntriggerParams(ref: ref, id: id, call: .init(project: project))))
         case let .sync(ref, itemProject):
             let params = WorkSyncParams(release: ref, call: .init(project: itemProject ?? project))
             let result: SyncData = try reply(await rpc.work.sync(params))
@@ -879,6 +910,29 @@ public final class LiveWorkSource: WorkSource {
             return WorkActionOutcome(ok: true, message: "Pushed to \(Plural.count(result.pushed, "connector"))")
         }
         return Self.outcome(outcome, done: action.done)
+    }
+
+    static func editParams(ref: String, edit: WorkItemEdit, project: String) throws -> WorkEditParams {
+        func nullable(_ value: WorkItemEdit.Text?) -> GenesisToolsNullable<String>? {
+            switch value {
+            case nil: return nil
+            case let .set(text): return .value(text)
+            case .clear: return .null
+            }
+        }
+        var what: GenesisToolsNullable<WorkEditParamsWaitingWhat>?
+        if let raw = edit.waitingWhat {
+            guard let kind = WorkEditParamsWaitingWhat(rawValue: raw) else { throw WorkSourceError("Choose what it waits for.") }
+            what = .value(kind)
+        }
+        return WorkEditParams(ref: ref, waitingFor: nullable(edit.waitingFor), waitingWhat: what,
+                              waitingNote: nullable(edit.waitingNote), waitingLink: nullable(edit.waitingLink),
+                              closeCheck: nullable(edit.closeCheck), closeCheckCommand: nullable(edit.closeCheckCommand),
+                              call: .init(project: project))
+    }
+
+    public func triggers(item: String, project: String?) async throws -> WorkTriggers {
+        try reply(await rpc.work.triggers(WorkTriggersParams(item: item, call: .init(project: project))))
     }
 
     private static func outcome(_ outcome: Envelope<IgnoredData>, done: String) -> WorkActionOutcome {
