@@ -34,7 +34,7 @@ tools work doctor --parity      # a pure read: 0 differences expected
 ```text
 tools work spot "<title>" --type <type> [--where <path:line>] [--why "<text>"] [--user-sees "<text>"]
      [--severity <level>] [--cost "<text>"] [--existed-before] [--production] [--during <ref>]
-tools work add "<title>" --type <type> [--parent <ref>] [--under <handoff>] [--for <who>]
+tools work add "<title>" (--type <type> | --template <id|name>) [--parent <ref>] [--under <handoff>] [--for <who>]
      [--start <day>] [--due <day>] [--estimate <hours>] [--tags <t,…>] [--severity] [--where] [--why]
      [--user-sees] [--cost] [--measured] [--production]
 tools work edit <ref> [--type] [--severity | --no-severity] [--parent | --no-parent] [--for] [--title]

@@ -685,6 +685,43 @@ describe("comments and watches (UX round P5)", () => {
         });
     });
 
+    test("add --template fills the fields the call leaves out, from a built-in or a saved template (M1-15)", async () => {
+        const bug = (await call<{ items: Item[] }>("add", { title: "crash on save", template: "bug-report" })).items[0];
+        expect(bug.type).toBe("bug");
+        expect(bug.body).toContain("Steps:");
+        expect(bug.acceptance).toContain("A test covers it");
+
+        await call("uiSet", {
+            key: "work.templates",
+            value: {
+                v: 1,
+                templates: [
+                    {
+                        id: "agent-check",
+                        name: "Agent check",
+                        type: "check",
+                        fields: { title: "Check: ", tags: ["agents"], estimate: "90m", body: "from the template" },
+                    },
+                ],
+            },
+        });
+        const check = (
+            await call<{ items: Item[] }>("add", { title: "login works", template: "agent check", body: "my own text" })
+        ).items[0];
+        expect(check).toMatchObject({ type: "check", title: "Check: login works", body: "my own text" });
+        expect(check.tags).toContain("agents");
+        expect(check.fields.estimate).toBe(1.5);
+
+        expect(await callWork("add", { title: "x", template: "nope" }, session())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "NOT_FOUND" }],
+        });
+        expect(await callWork("add", { title: "x" }, session())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "MISSING_TYPE" }],
+        });
+    });
+
     test("watch, watching and show agree per watcher; off stops it", async () => {
         const made = (await call<{ items: Item[] }>("add", { type: "epic", title: "watched" })).items[0];
         expect(await call<unknown>("watch", { ref: made.id })).toEqual({ item: made.id, watching: true });
