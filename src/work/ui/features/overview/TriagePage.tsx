@@ -4,6 +4,7 @@ import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { Term } from "@app/work/ui/lib/glossary";
 import { useMove, useStateVerb, useWorkWrite, workQuery, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { selection, useIsSelected, useSelection } from "@app/work/ui/lib/selection";
 import { pushUndo, workUndo } from "@app/work/ui/lib/undo";
@@ -293,7 +294,9 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
             <div className="work-main">
                 <div className="work-scroll flex flex-col pb-16" data-triage={project} data-bulk-anchor>
                     <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
-                        <h1 className="text-base font-medium">Triage</h1>
+                        <h1 className="text-base font-medium">
+                            <Term word="triage" />
+                        </h1>
                         <p className="text-[0.8125rem] text-muted-foreground">
                             What nobody owns in{" "}
                             <Link to="/p/$project" params={{ project }} className="text-foreground hover:underline">

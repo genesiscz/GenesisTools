@@ -4,6 +4,7 @@
  */
 
 import { ATTACHMENT_KINDS } from "@app/work/ui/features/comments/attachment-model";
+import { Term } from "@app/work/ui/lib/glossary";
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { Markdown } from "@ui/components/markdown";
@@ -92,7 +93,9 @@ export function ProofBlock({ data }: { data: ShowResult }) {
             data-section="proof"
         >
             <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">Proof</span>
+                <span className="font-medium text-foreground">
+                    <Term word="proof" />
+                </span>
                 <span>
                     {proof.state === "fixed" ? "Fixed" : "Done"} by {proof.actor}, <When ts={proof.ts} />
                 </span>
