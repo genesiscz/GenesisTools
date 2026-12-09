@@ -1,5 +1,6 @@
 /** The properties of an item: its type, severity, owner, tags, parent, dates and the facts the store keeps. */
 import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
+import { WorkerLink } from "@app/work/ui/features/overview/WorkerLink";
 import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -7,6 +8,7 @@ import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { severityFace, typeFace } from "@app/work/ui/lib/vocab";
 import { ITEM_TYPES, type ItemType, isDerivedTag, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
+import { workerLabel } from "@genesiscz/utils/work/row";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
@@ -278,7 +280,9 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     <span className="text-muted-foreground">Nobody claimed it</span>
                 ) : (
                     <span title={actorTitle(item.worker)}>
-                        {actorLabel(item.worker)}
+                        <WorkerLink worker={workerLabel(item.worker) ?? actorLabel(item.worker)}>
+                            {actorLabel(item.worker)}
+                        </WorkerLink>
                         {item.worker.model !== null && (
                             <span className="text-muted-foreground"> · {item.worker.model}</span>
                         )}

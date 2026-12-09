@@ -7,7 +7,7 @@ import {
     parseSeen,
 } from "@app/work/ui/features/activity/activity-model";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
-import { attentionLines, myWork, projectStats, sortProjectStats, workerCards } from "./needs-model";
+import { attentionLines, myWork, projectStats, sortProjectStats, workerCards, workerLastSeen } from "./needs-model";
 import {
     acceptableRefs,
     acceptTitle,
@@ -23,6 +23,7 @@ import {
     triageSections,
 } from "./overview-model";
 import { moveProject, orderProjects, projectCounts, titleCount } from "./sidebar-projects";
+import { workerAnchor } from "./WorkerLink";
 
 function triageRow(ref: string, group: TriageRow["group"], extra: Partial<TriageRow> = {}): TriageRow {
     return {
@@ -399,5 +400,21 @@ describe("the sidebar's projects", () => {
         expect(titleCount(counts, "waits")).toBe(2);
         expect(titleCount(counts, "open")).toBe(6);
         expect(titleCount(counts, "none")).toBe(0);
+    });
+});
+
+describe("the workers page", () => {
+    test("last seen is the worker's own newest journal line, by harness and session or by the owner's surface", () => {
+        const changes = [
+            { ts: "2026-12-08T10:00:00.000Z", actor: "3f4e9da4-89b7-462b-a99f-f730998b02a0", surface: "claude-code" },
+            { ts: "2026-12-08T12:00:00.000Z", actor: "3f4e9da4-89b7-462b-a99f-f730998b02a0", surface: "claude-code" },
+            { ts: "2026-12-08T13:00:00.000Z", actor: "3f4e9da4-89b7-462b-a99f-f730998b02a0", surface: "codex" },
+            { ts: "2026-12-08T14:00:00.000Z", actor: "owner", surface: "web" },
+        ];
+        expect(workerLastSeen(changes, "claude-code 3f4e9da4")).toBe("2026-12-08T12:00:00.000Z");
+        expect(workerLastSeen(changes, "Owner · web")).toBe("2026-12-08T14:00:00.000Z");
+        expect(workerLastSeen(changes, "Owner · cli")).toBeUndefined();
+        expect(workerLastSeen(changes, "grok 0000aaaa")).toBeUndefined();
+        expect(workerAnchor("Owner · web")).toBe("worker-owner-web");
     });
 });

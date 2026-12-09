@@ -294,6 +294,39 @@ export function workerCards(nodes: readonly OutlineNode[], goneRefs: ReadonlySet
     );
 }
 
+/** A journal line as the workers page reads it: who wrote it and when. */
+export interface ActorChange {
+    ts: string;
+    /** "owner", or the session id. */
+    actor: string;
+    /** The harness or the owner's surface. */
+    surface?: string;
+}
+
+/**
+ * The newest journal line the worker itself wrote, by the store's worker label ("claude-code 3f4e9da4" is the
+ * harness and the first 8 characters of the session id; "Owner · web" the owner at that surface). Undefined when
+ * none of the given lines is its.
+ */
+export function workerLastSeen(changes: readonly ActorChange[], worker: string): string | undefined {
+    const owner = /^Owner(?: · (.+))?$/.exec(worker);
+    const agent = owner === null ? /^(\S+) (\S{1,8})$/.exec(worker) : null;
+    let newest: string | undefined;
+
+    for (const change of changes) {
+        const mine =
+            owner !== null
+                ? change.actor === "owner" && (owner[1] === undefined || change.surface === owner[1])
+                : agent !== null && change.surface === agent[1] && change.actor.startsWith(agent[2] ?? "");
+
+        if (mine && (newest === undefined || change.ts > newest)) {
+            newest = change.ts;
+        }
+    }
+
+    return newest;
+}
+
 /** An owner worker label: the store names the owner "Owner" or "Owner · <surface>". */
 export function isOwnerWorker(worker: string | undefined): boolean {
     return worker === "Owner" || (worker?.startsWith("Owner · ") ?? false);

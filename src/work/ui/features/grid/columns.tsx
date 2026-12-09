@@ -17,6 +17,7 @@ import {
     updatedBucket,
 } from "@app/work/ui/features/grid/rows";
 import { StateControl } from "@app/work/ui/features/grid/StateControl";
+import { WorkerLink } from "@app/work/ui/features/overview/WorkerLink";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { GRID_COLUMNS } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
@@ -387,7 +388,12 @@ export const gridColumns = column.columns([
         getGroupingValue: (item) => (item.node.worker === undefined ? "" : workerText(item.node.worker)),
         cell: ({ row }) => {
             const { worker } = row.original.node;
-            return worker === undefined ? null : <TextCell text={workerText(worker)} title={worker} />;
+            // The name opens the worker's card on the Workers page (M3-11).
+            return worker === undefined ? null : (
+                <WorkerLink worker={worker} title={`${worker}: what it holds`}>
+                    {workerText(worker)}
+                </WorkerLink>
+            );
         },
     }),
     column.accessor((item) => item.node.for, {

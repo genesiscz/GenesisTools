@@ -5,6 +5,7 @@
  */
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { WorkerLink } from "@app/work/ui/features/overview/WorkerLink";
 import { TagDot } from "@app/work/ui/features/tags/colors";
 import type { BOARD_CARD_FIELDS } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
@@ -105,7 +106,7 @@ function facesOf({ card, fields, group, today }: BoardCardFaceProps) {
                         size="xs"
                         tip={false}
                     />
-                    <span className="min-w-0 truncate">{node.worker}</span>
+                    <WorkerLink worker={node.worker}>{node.worker}</WorkerLink>
                 </span>
             ) : undefined,
     };
