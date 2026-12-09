@@ -118,6 +118,30 @@
     bottom: auto;
 }
 
+/* A bar too short for its title (Arc hides the name under 92 px) shows the title right of it, as a marker does
+   (W2-20). The bar is the size container, so the label sits outside it and still reads its width. */
+.mark {
+    container: work-bar / inline-size;
+}
+.barOutside {
+    position: absolute;
+    top: 0;
+    left: calc(100% + 8px);
+    display: none;
+    height: 100%;
+    align-items: center;
+    color: var(--arc-foreground);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+}
+@container work-bar (max-width: 92px) {
+    .barOutside {
+        display: flex;
+    }
+}
+
 /* A bar that starts left of the view keeps its label at the view's left edge (W1-49). --gt-view is the scroll offset,
    --gt-x the bar's first day. */
 .barLabel.barLabel {
