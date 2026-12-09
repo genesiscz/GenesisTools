@@ -70,9 +70,9 @@ function Face({ field, node }: { field: EditField; node: OutlineNode }): ReactNo
 
     if (field === "tags") {
         return node.tags.length === 0 ? null : (
-            <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+            <span className={TAG_LINE} title={node.tags.join(", ")}>
                 {node.tags.map((tag) => (
-                    <RegistryTagChip key={tag} name={tag} className="shrink-0" />
+                    <RegistryTagChip key={tag} name={tag} className="min-w-0 max-w-full" />
                 ))}
             </span>
         );
@@ -113,6 +113,13 @@ function said(field: EditField, node: OutlineNode): string {
 }
 
 /**
+ * The chips of a tags cell on one line: a chip that does not fit wraps to a second line the cell hides, so no chip is
+ * cut in the middle of a word, and the cell's title lists them all. A first chip wider than the cell ends in an
+ * ellipsis.
+ */
+const TAG_LINE = "flex h-6 min-w-0 flex-wrap content-start items-center gap-1 overflow-hidden py-0.5";
+
+/**
  * A tag chip of a row that filters (M3-18): a click keeps only rows with the tag, Cmd or Ctrl hides them. A second
  * click takes the filter away again.
  */
@@ -120,7 +127,7 @@ function FilterChip({ name, onFilter }: { name: string; onFilter: (tag: string, 
     return (
         <button
             type="button"
-            className="shrink-0 rounded focus-visible:outline-2 focus-visible:outline-vk-accent"
+            className="min-w-0 max-w-full cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-vk-accent [&:hover>span]:border-foreground/50"
             title={`Show only items tagged ${name}. Cmd-click hides them.`}
             aria-label={`Filter by the tag ${name}`}
             data-tag-filter={name}
@@ -129,7 +136,7 @@ function FilterChip({ name, onFilter }: { name: string; onFilter: (tag: string, 
                 onFilter(name, event.metaKey || event.ctrlKey);
             }}
         >
-            <RegistryTagChip name={name} className="pointer-events-none" />
+            <RegistryTagChip name={name} className="pointer-events-none max-w-full" />
         </button>
     );
 }
@@ -149,7 +156,7 @@ export function EditCell({ field, node }: { field: EditField; node: OutlineNode 
         return (
             <Popover open={open} onOpenChange={setOpen}>
                 <span className="group/tags -mx-1 flex h-6 min-w-0 flex-1 items-center gap-1 px-1">
-                    <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+                    <span className={TAG_LINE} title={node.tags.join(", ")}>
                         {node.tags.map((tag) => (
                             <FilterChip key={tag} name={tag} onFilter={onTagFilter} />
                         ))}
