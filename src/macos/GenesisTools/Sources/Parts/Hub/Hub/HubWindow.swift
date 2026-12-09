@@ -315,9 +315,11 @@ package func runHub(_ args: [String]) -> Never {
 
     let app = NSApplication.shared
     // A snapshot run must never become the active app: it would take the keystrokes of whoever is
-    // typing (their words ended up in the hub's search field, 2026-09-24).
-    app.setActivationPolicy(request.isScripted ? .prohibited : .regular)
+    // typing (their words ended up in the hub's search field, 2026-09-24). A `--no-activate` launch may not become
+    // active until it has launched (Hub/HubLaunchGate.swift).
+    let launchGate = MainActor.assumeIsolated { HubLaunchGate(scripted: request.isScripted, activates: activate) }
     let delegate = HubAppDelegate()
+    delegate.launchGate = launchGate
     app.delegate = delegate
     installBrowserURLForwarder()
     if !request.isScripted {
@@ -462,6 +464,8 @@ package func runHub(_ args: [String]) -> Never {
         window.makeKeyAndOrderFront(nil)
         if activate {
             app.activate(ignoringOtherApps: true)
+        } else {
+            MainActor.assumeIsolated { model.onSettled = launchGate.releaseOnSettle(model.onSettled) }
         }
         // Polls pause while nobody can see the window (Hub/HubVisibility.swift); scripted runs never pause.
         MainActor.assumeIsolated { HubVisibility.shared.watch(window) }
@@ -477,7 +481,9 @@ package func runHub(_ args: [String]) -> Never {
             }
             window.makeKeyAndOrderFront(nil)
             if later.activate {
-                app.activate(ignoringOtherApps: true)
+                MainActor.assumeIsolated {
+                    launchGate.bringForward("a request asked for the hub") { app.activate(ignoringOtherApps: true) }
+                }
             }
         }
     }
@@ -521,6 +527,8 @@ package func runHub(_ args: [String]) -> Never {
 
 private final class HubAppDelegate: NSObject, NSApplicationDelegate {
     weak var window: NSWindow?
+    /// Holds a `--no-activate` launch back from becoming active (Hub/HubLaunchGate.swift).
+    var launchGate: HubLaunchGate?
     /// The hub window's key handlers. Held here so they last as long as the app does.
     var keymapRegistrations: [KeymapRegistration] = []
 
@@ -537,7 +545,8 @@ private final class HubAppDelegate: NSObject, NSApplicationDelegate {
     /// (Sources/App/AppDock.swift).
     @MainActor
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        AppDock.reopenHub(window)
+        launchGate?.release("a Dock click")
+        return AppDock.reopenHub(window)
     }
 
     @MainActor
