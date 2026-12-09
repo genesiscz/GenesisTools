@@ -182,6 +182,47 @@ final class SettingsControlsTests: XCTestCase {
         XCTAssertEqual(model.snapshot?.state.preferences.showWidget, false)
     }
 
+    func testASettingsReadThatAnswersTakesAwayTheErrorOfAnEarlierReadThatDidNot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("widget-settings-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try snapshotJSON(showWidget: true).write(to: directory.appendingPathComponent("snapshot.json"), atomically: true, encoding: .utf8)
+        try Data("{}".utf8).write(to: directory.appendingPathComponent("state.json"))
+        let failed = directory.appendingPathComponent("failed-once")
+        let script = directory.appendingPathComponent("tools")
+        // The first snapshot fails, as one killed on a busy Mac does; every later one answers.
+        try """
+        #!/bin/sh
+        if [ ! -f '\(failed.path)' ]; then touch '\(failed.path)'; echo 'busy' >&2; exit 1; fi
+        cat '\(directory.path)/snapshot.json'
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let domain = "settings-tests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let model = WidgetModel(binaryPath: script.path, stateRoot: directory.path, defaults: defaults,
+                                appearance: NativeSettingsAppearance(defaults: defaults, notificationNamespace: domain,
+                                                                     observeExternalChanges: false))
+        defer { model.stop() }
+        model.startSettings()
+        var deadline = ContinuousClock.now + .seconds(5)
+        while model.error == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNotNil(model.error, "the failed read shows")
+        XCTAssertTrue(model.errorIsSettingsRead)
+
+        model.refreshSettings()
+        deadline = ContinuousClock.now + .seconds(5)
+        while model.snapshot == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(model.settingsLoaded)
+        XCTAssertNil(model.error, "a read that answers takes the stale read error away")
+
+        // An error of another kind stays until the user closes it, even after a good read.
+        model.fail("Keep at least one source enabled.")
+        model.refreshSettings()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(model.error, "Keep at least one source enabled.")
+    }
+
     func testTheSettingsFaceWatchesTheStateFileHubWidgetReads() {
         XCTAssertEqual(WidgetModel.widgetStateFile(stateRoot: "/fixture/root/", environment: [:]), "/fixture/root/state.json")
         XCTAssertEqual(WidgetModel.widgetStateFile(stateRoot: nil, environment: ["GENESIS_TOOLS_HOME": "/fixture/home"]),
