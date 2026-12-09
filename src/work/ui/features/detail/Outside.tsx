@@ -293,11 +293,13 @@ function ResolveButton({
                         variant="primary"
                         disabled={busy}
                         onClick={() => {
+                            // The question closes either way: a refusal shows in place under the two buttons, where
+                            // the open question would cover it.
                             onConfirm()
-                                .then(() => setOpen(false))
                                 .catch((error: unknown) =>
                                     console.debug("[work detail] the resolve was refused", error)
-                                );
+                                )
+                                .finally(() => setOpen(false));
                         }}
                     >
                         {label}
