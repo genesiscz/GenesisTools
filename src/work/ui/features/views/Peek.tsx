@@ -208,10 +208,14 @@ export function PeekHost() {
                 return;
             }
 
-            timer.current = window.setTimeout(
-                () => setPeek((current) => (current?.via === "key" ? current : { ref, anchor, via: "hover" })),
-                delay
-            );
+            timer.current = window.setTimeout(() => {
+                // A person typing (the add row, a title, a search) gets no card over the field.
+                if (typesText(document.activeElement)) {
+                    return;
+                }
+
+                setPeek((current) => (current?.via === "key" ? current : { ref, anchor, via: "hover" }));
+            }, delay);
         };
 
         document.addEventListener("pointerover", onOver);

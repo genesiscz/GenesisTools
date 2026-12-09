@@ -39,6 +39,7 @@ import {
     memo,
     type ReactNode,
     useCallback,
+    useEffect,
     useLayoutEffect,
     useRef,
     useState,
@@ -529,13 +530,26 @@ export interface AddRowProps {
     measure: (el: Element | null) => void;
     onSubmit: (title: string, type: ItemType) => void;
     onCancel: () => void;
+    /** Changes when the row moves below the item just added: the field takes the focus again and comes into view. */
+    place?: string;
 }
 
 /** The quick add row: a type picker in the type slot and the title field on the title's place. */
-export function AddRow({ index, depth, mode, label, pending, measure, onSubmit, onCancel }: AddRowProps) {
+export function AddRow({ index, depth, mode, label, pending, measure, onSubmit, onCancel, place }: AddRowProps) {
     const [type, setType] = useState<ItemType>("task");
     const [title, setTitle] = useState("");
     const face = typeFace(type);
+    const input = useRef<HTMLInputElement>(null);
+
+    // The row moved below the new item: the field stays open for the next one, focused and in view (W1-10, W2-53).
+    useEffect(() => {
+        if (place === undefined) {
+            return;
+        }
+
+        input.current?.focus({ preventScroll: true });
+        input.current?.closest("[data-add]")?.scrollIntoView({ block: "nearest" });
+    }, [place]);
 
     return (
         <TaskRow
@@ -580,10 +594,14 @@ export function AddRow({ index, depth, mode, label, pending, measure, onSubmit, 
                     }}
                 >
                     <input
+                        ref={input}
                         aria-label={label}
-                        placeholder={`${label}. Enter adds, Escape closes.`}
+                        // Where it lands is the row's place and indent, and the field's name and tooltip say it in words.
+                        placeholder="New item title"
+                        title={`${label}. Enter adds, Escape closes.`}
                         value={title}
-                        disabled={pending}
+                        // Kept enabled while the add is sent, so the focus stays here for the next title.
+                        aria-busy={pending}
                         // The person pressed the add key or button, so the field takes the focus.
                         autoFocus
                         onChange={(event) => setTitle(event.currentTarget.value)}
@@ -596,12 +614,19 @@ export function AddRow({ index, depth, mode, label, pending, measure, onSubmit, 
                             }
                         }}
                         onBlur={() => {
-                            if (title.trim().length === 0) {
-                                onCancel();
-                            }
+                            // A move of the row (below the item just added) blurs the field for a moment: the row
+                            // takes the focus back, so only a blur that lasts closes an empty field.
+                            window.setTimeout(() => {
+                                if (document.activeElement !== input.current && input.current?.value.trim() === "") {
+                                    onCancel();
+                                }
+                            }, 150);
                         }}
                         className="min-w-0 flex-1 bg-transparent [font:var(--t-ui)] text-vk-foreground outline-none placeholder:text-vk-muted-foreground"
                     />
+                    <span aria-hidden="true" className="ms-2 flex-none text-vk-muted-foreground text-xs">
+                        Enter adds, Esc closes
+                    </span>
                 </form>
             }
             data={{ "data-index": index, "data-add": "true" }}
