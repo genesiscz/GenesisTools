@@ -272,6 +272,7 @@ final class WorkNotifyTests: XCTestCase {
             expected("dropped", .inherit),
             expected("sync-held", .level("inbox")),
             expected("sync-failed", .inherit),
+            expected("triggered", .inherit),
         ])
         XCTAssertNotNil(screen.notifyCommand)
     }
@@ -392,7 +393,7 @@ enum WorkNotifyPictureFixture {
     static let project = "Orchard"
     static let size = CGSize(width: 1100, height: 600)
     static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
-                          "dropped", "commented", "sync-held", "sync-failed"]
+                          "dropped", "commented", "sync-held", "sync-failed", "triggered"]
     static let types = ["bug", "task", "handoff"]
     static let rows: [WorkNotifyRow] = types.enumerated().map { typeIndex, type in
         // "fixed" came after the other columns. It sits on the project layer, so every older cell keeps the layer and

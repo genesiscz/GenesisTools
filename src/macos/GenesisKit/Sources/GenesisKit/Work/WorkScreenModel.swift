@@ -1099,8 +1099,8 @@ public final class WorkScreenModel: ObservableObject {
                 shown.message = action.refs.count > 1 ? "Confirmed \(itemTitle)" : "Confirmed: \(itemTitle)"
             case let .addChild(_, childTitle, _):
                 shown.message = "Added “\(childTitle)” below “\(itemTitle)”"
-            case .setTags:
-                shown.message = "Tags saved: \(itemTitle)"
+            case .setTags, .edit, .trigger, .untrigger:
+                shown.message = "\(action.done): \(itemTitle)"
             case .acceptMany, .dropMany:
                 shown.message = action.refs.count > 1 ? "\(action.done) \(itemTitle)" : "\(action.done): \(itemTitle)"
             case let .create(newItem):
@@ -1190,6 +1190,12 @@ public final class WorkScreenModel: ObservableObject {
     }
 
     /// The parents a new item can take: the open items read on screen.
+    /// The triggers read of one item: each trigger's words and last check, and the kinds a new trigger may have.
+    public func triggers(for ref: String) async throws -> WorkTriggers {
+        let project = itemDetail?.item.id == ref ? itemDetail?.item.project : nil
+        return try await source.triggers(item: ref, project: project ?? self.project)
+    }
+
     public func parentTargets() -> [WorkMoveTarget] { moveTargets(for: "") }
 
     /// The open items of every project whose words match `query`, as parents of a new item.
