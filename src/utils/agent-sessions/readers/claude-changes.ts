@@ -1,21 +1,27 @@
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { readPrefixMark } from "@genesiscz/utils/ai/transcripts/file-scan";
-import { splitLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { SessionToolCall, SessionTranscript } from "@genesiscz/utils/session-changes/types";
 import type { SessionChangesRead } from "../types";
-import { CHUNK_BYTES, changesCache, type LineFold, sameGeneration } from "./changes-window-cache";
+import {
+    CHUNK_BYTES,
+    changesCache,
+    grownGeneration,
+    type LineFold,
+    readBuffer,
+    sameGeneration,
+} from "./changes-window-cache";
 import {
     applyToolResult,
     backupReader,
     emptyParseState,
     finishTranscript,
     isParsedLine,
-    PARSED_LINE_MARKERS,
     type ParseCursor,
     type ParseState,
+    parsedLineTexts,
     parseLines,
     readClaudeTranscript,
     subagentFiles,
@@ -69,24 +75,38 @@ export function advanceFrom(
     agentId: string | null,
     fold: FileFold | null,
     start: number,
-    verified?: LineFold<unknown>
+    verified?: LineFold<unknown>,
+    until?: number
 ): FileFold | null {
     const fd = openSync(path, "r");
     try {
         const stat = fstatSync(fd);
-        const { size, ino } = stat;
-        if (verified && !sameGeneration(verified, stat)) {
+        const { ino } = stat;
+        // A live session grows while it is read: only the bytes its facts covered are read, and hashed to prove them.
+        const grown = verified !== undefined && grownGeneration(verified, stat);
+        if (verified && !grown && !sameGeneration(verified, stat)) {
             return null;
         }
+        // A window bounded at its end reads up to a turn start inside the verified bytes and hashes none of them.
+        const bounded = verified !== undefined && until !== undefined && until < verified.consumed;
+        const size = bounded ? until : verified ? verified.consumed : stat.size;
         if (start > size) {
             return null;
         }
-        const candidate = fold?.start === start && fold.ino === ino && fold.consumed <= size;
-        if (verified && candidate && fold.consumed === verified.consumed && fold.mark === verified.mark) {
+        // A bounded fold resumes only as the same range of the same facts.
+        const candidate =
+            fold?.start === start &&
+            fold.ino === ino &&
+            fold.consumed <= size &&
+            (!bounded || fold.mark === verified.mark);
+        if (verified && candidate && fold.consumed === size && fold.mark === verified.mark) {
             return fold;
         }
-        let prefix = verified && !candidate ? undefined : readPrefixMark(fd, candidate ? fold.consumed : start);
-        const usable = candidate && prefix?.digest() === fold.mark;
+        let prefix =
+            bounded || (verified && !candidate && !grown)
+                ? undefined
+                : readPrefixMark(fd, candidate ? fold.consumed : start);
+        const usable = candidate && (bounded || prefix?.digest() === fold.mark);
         const current: FileFold =
             usable && fold
                 ? fold
@@ -100,7 +120,7 @@ export function advanceFrom(
                       prompts: [],
                       unmatched: [],
                   };
-        if (candidate && !usable) {
+        if (candidate && !usable && !bounded) {
             prefix = readPrefixMark(fd, start);
         }
 
@@ -109,36 +129,56 @@ export function advanceFrom(
             unmatched: (result: UnmatchedResult) => current.unmatched.push(result),
         };
         let at = current.consumed;
-        let carry = Buffer.alloc(0);
+        // One read buffer for every chunk: a new one per chunk, and a copy of each carried tail, were a fold's largest
+        // garbage (two 8 MB buffers per chunk), and the allocator kept their pages long after the fold.
+        let buffer = readBuffer(Math.min(CHUNK_BYTES, size - at));
+        let kept = 0;
         while (at < size) {
-            const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, size - at));
-            const got = readSync(fd, chunk, 0, chunk.length, at);
+            if (kept === buffer.length) {
+                const grown = Buffer.allocUnsafe(buffer.length * 2);
+                buffer.copy(grown, 0, 0, kept);
+                buffer = grown;
+            }
+
+            const got = readSync(fd, buffer, kept, Math.min(buffer.length - kept, size - at), at);
             if (got === 0) {
                 break;
             }
 
             at += got;
-            const bytes = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, got)]) : chunk.subarray(0, got);
+            const bytes = buffer.subarray(0, kept + got);
             const lastNewline = bytes.lastIndexOf(10);
             if (lastNewline === -1) {
-                carry = Buffer.from(bytes);
+                kept = bytes.length;
                 continue;
             }
 
             // Only the lines a parse reads are decoded: decoding the whole chunk made a string of every line, about 30%
             // of them lines no rule reads. A cold fold of a 329 MB session (170 sub-agent files) peaked at 630 MB RSS
             // that way and at 450 MB this way (2026-11-03, three interleaved runs each).
-            const lines = splitLinesSync([bytes.subarray(0, lastNewline)], { containing: PARSED_LINE_MARKERS });
+            const lines = parsedLineTexts(bytes.subarray(0, lastNewline), current.state);
             parseLines(lines, agentId, current.state, current.cursor, hooks);
             current.consumed += lastNewline + 1;
             prefix?.update(bytes.subarray(0, lastNewline + 1));
-            carry = Buffer.from(bytes.subarray(lastNewline + 1));
+            kept = bytes.length - lastNewline - 1;
+            buffer.copyWithin(0, lastNewline + 1, bytes.length);
         }
 
+        const carry = buffer.subarray(0, kept);
         const checkpoint = prefix?.finish();
-        if (
+        const now = fstatSync(fd);
+        if (bounded) {
+            // The facts hashed these bytes this call; a rewrite since would have changed the inode or shortened the file.
+            if (current.consumed !== size || (!sameGeneration(verified, now) && !grownGeneration(verified, now))) {
+                return null;
+            }
+        } else if (grown) {
+            if (current.consumed !== verified.consumed || checkpoint?.digest !== verified.mark || now.ino !== ino) {
+                return null;
+            }
+        } else if (
             checkpoint?.stable === false ||
-            (verified && (current.consumed !== verified.consumed || !sameGeneration(verified, fstatSync(fd))))
+            (verified && (current.consumed !== verified.consumed || !sameGeneration(verified, now)))
         ) {
             return null;
         }
