@@ -190,7 +190,8 @@ Include header: `x-api-include-additional-messages: true`
 | Context | Unit | Example |
 |---------|------|---------|
 | Segment values | Seconds | 3600 = 1h, 5400 = 1.5h |
-| `actualsTotal` | Seconds | 27000 = 7.5h |
+| `actualsTotal` (timesheet) | Hours (decimal) | 42.5 |
+| `totalActuals` (time entry) | Seconds | 27000 = 7.5h |
 | `workTime` / `hoursPerDay` | Hours (decimal) | 7.5 |
 | `etc` (estimate to complete) | Minutes | 450 = 7.5h |
 

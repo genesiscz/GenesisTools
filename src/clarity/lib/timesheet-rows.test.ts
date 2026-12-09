@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { addTaskRows, diffCatalogue, findOpenCopies, removeTaskRows } from "@app/clarity/lib/timesheet-rows";
+import {
+    addTaskRows,
+    diffCatalogue,
+    findOpenCopies,
+    formatSecondsAsHours,
+    formatTimesheetTotal,
+    removeTaskRows,
+} from "@app/clarity/lib/timesheet-rows";
 import type { TimesheetResponse } from "@genesiscz/utils/clarity";
 
 const ROW = {
@@ -306,5 +313,16 @@ describe("findOpenCopies", () => {
         expect(found.map((each) => [each.closed.taskId, each.copies.map((copy) => copy.taskId)])).toEqual([
             [700042, [700142]],
         ]);
+    });
+});
+
+describe("timesheet totals", () => {
+    test("actualsTotal is hours, so the header shows it as it is", () => {
+        expect(formatTimesheetTotal({ actualsTotal: 42.5 })).toBe("42.50h");
+        expect(formatTimesheetTotal({ actualsTotal: 8.5 })).toBe("8.50h");
+    });
+
+    test("segment values are seconds", () => {
+        expect(formatSecondsAsHours(27000)).toBe("7.50h");
     });
 });
