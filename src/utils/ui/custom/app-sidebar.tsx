@@ -152,9 +152,11 @@ export function AppSidebar({
                                             >
                                                 <LinkComponent to={item.url}>
                                                     <Icon className="h-4 w-4" />
-                                                    <span>{item.title}</span>
+                                                    <span className="min-w-0 flex-1 truncate" title={item.title}>
+                                                        {item.title}
+                                                    </span>
                                                     {item.accessoryLabel && (
-                                                        <span className="ml-auto text-[10px] font-mono text-amber-500/70">
+                                                        <span className="ml-auto shrink-0 text-[10px] font-mono text-amber-500/70">
                                                             {item.accessoryLabel}
                                                         </span>
                                                     )}
