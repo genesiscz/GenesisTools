@@ -343,7 +343,7 @@ function triggerSettingsOf(session: WorkSession): TriggerSettings {
     return resolveTriggerSettings(readWorkConfig(session.configPath).value.machine?.triggers);
 }
 
-/** The machine's reminder settings (w_q6oyrv10). */
+/** The machine's reminder settings (w_q6oyrv10, w_uaw57n2p). */
 function reminderSettingsOf(session: WorkSession): ReminderSettings {
     return resolveReminderSettings(readWorkConfig(session.configPath).value.machine?.reminders);
 }
@@ -571,8 +571,10 @@ function readFilterOf(
         waitingWhat?: WaitKind[];
         assignee?: string | string[];
         snoozed?: "hide" | "show" | "only";
+        waitingDays?: number;
     },
-    actor: Actor
+    actor: Actor,
+    now: string
 ): Partial<ListFilter> {
     return strip({
         projects: p.projects,
@@ -589,6 +591,11 @@ function readFilterOf(
         assignees: assigneeFilter(p.assignee, actor),
         // Snooze (w_5ijkz4x5): list and outline leave out a snoozed item unless asked.
         snoozed: p.snoozed ?? "hide",
+        // Old waits (w_uaw57n2p): the cutoff is the caller's clock less the days.
+        waitingSinceBefore:
+            p.waitingDays === undefined
+                ? undefined
+                : new Date(Date.parse(now) - p.waitingDays * 86_400_000).toISOString(),
         creators: listOf(p.createdBy)?.map((value): CreatorMatch => {
             if (value === "owner" || value === "agent") {
                 return { kind: value };
@@ -1001,7 +1008,7 @@ export const workHandlers: WorkHandlers = {
             states: p.state,
             types: p.type,
             severities: p.severity,
-            ...readFilterOf(p, session.ctx.actor),
+            ...readFilterOf(p, session.ctx.actor, nowOf(session)),
             pairingStates: p.pairing,
             limit: p.limit,
             after: p.after,
@@ -1140,7 +1147,7 @@ export const workHandlers: WorkHandlers = {
                 states: p.state,
                 types: p.type,
                 severities: p.severity,
-                ...readFilterOf(p, session.ctx.actor),
+                ...readFilterOf(p, session.ctx.actor, nowOf(session)),
                 localNow: localMinute(new Date(nowOf(session))),
                 q: p.q,
                 closed: p.closed,
@@ -2049,7 +2056,7 @@ export const workHandlers: WorkHandlers = {
             )
             .filter((row) => p.failing !== true || row.state.failures > 0);
         const scheduled = await port.scheduled();
-        // Reminders (w_q6oyrv10) run in the same daemon task, so an open item with a due day needs it too.
+        // Reminders (w_q6oyrv10, w_uaw57n2p) run in the same daemon task, so an open item with a due day or a wait needs it.
         const reminders = reminderSettingsOf(session);
         const needsTask = rows.length > 0 || reminderSubjectCount(db, reminders) > 0;
         return okReply(
@@ -2106,7 +2113,7 @@ export const workHandlers: WorkHandlers = {
                 return reply.ok && reply.data.noop !== true ? "fired" : "gone";
             },
         });
-        // Reminders (w_q6oyrv10): the same pass tells the due days, each once, as the trigger actor.
+        // Reminders (w_q6oyrv10, w_uaw57n2p): the same pass tells due days and old waits, each once, as the trigger actor.
         const reminded = await runRemindersOnce({
             db,
             now: new Date(nowOf(session)),

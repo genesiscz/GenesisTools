@@ -3911,6 +3911,7 @@
       "waitingWhat": [],
       "assignee": "fixture",
       "snoozed": "hide",
+      "waitingDays": 0,
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -3982,6 +3983,7 @@
       ],
       "assignee": [],
       "snoozed": "hide",
+      "waitingDays": 0,
       "fields": [
         "fixture"
       ],
@@ -4111,6 +4113,7 @@
         "fixture"
       ],
       "snoozed": "hide",
+      "waitingDays": 0,
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4216,6 +4219,7 @@
       "waitingWhat": [],
       "assignee": "fixture",
       "snoozed": "hide",
+      "waitingDays": 0,
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4261,6 +4265,7 @@
       "waitingWhat": [],
       "assignee": "fixture",
       "snoozed": "hide",
+      "waitingDays": 0,
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4316,6 +4321,7 @@
       "waitingWhat": [],
       "assignee": "fixture",
       "snoozed": "hide",
+      "waitingDays": 0,
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -5117,6 +5123,7 @@
       "waitingWhat": [],
       "assignee": "fixture",
       "snoozed": "hide",
+      "waitingDays": 0,
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5189,6 +5196,7 @@
       ],
       "assignee": [],
       "snoozed": "hide",
+      "waitingDays": 0,
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5342,6 +5350,7 @@
         "fixture"
       ],
       "snoozed": "hide",
+      "waitingDays": 0,
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5465,6 +5474,7 @@
       "waitingWhat": [],
       "assignee": "fixture",
       "snoozed": "hide",
+      "waitingDays": 0,
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5507,6 +5517,7 @@
       "waitingWhat": [],
       "assignee": "fixture",
       "snoozed": "hide",
+      "waitingDays": 0,
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5559,6 +5570,7 @@
       "waitingWhat": [],
       "assignee": "fixture",
       "snoozed": "hide",
+      "waitingDays": 0,
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -15905,6 +15917,10 @@
             "due": {
               "enabled": true,
               "hour": -9007199254740991
+            },
+            "wait": {
+              "enabled": true,
+              "afterDays": -9007199254740991
             }
           }
         },
@@ -15984,6 +16000,10 @@
             "due": {
               "enabled": true,
               "hour": -9007199254740991
+            },
+            "wait": {
+              "enabled": true,
+              "afterDays": -9007199254740991
             }
           }
         },
@@ -16098,6 +16118,10 @@
             "due": {
               "enabled": true,
               "hour": -9007199254740991
+            },
+            "wait": {
+              "enabled": true,
+              "afterDays": -9007199254740991
             }
           }
         },

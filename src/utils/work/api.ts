@@ -173,6 +173,13 @@ const readFilters = {
         .enum(["hide", "show", "only"])
         .optional()
         .describe("hide (default): leave out items snoozed until a later day; show: list them too; only: only those"),
+    // Old waits (w_uaw57n2p): the list of the waits a nudge is about.
+    waitingDays: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("only waits open at least this many days, e.g. 7 for the waits older than a week"),
 };
 
 export const workMethods = {
@@ -882,7 +889,7 @@ export const workMethods = {
         resultName: `${reply}, data: { at, power, dryRun, checked, fired: { item, trigger, text }[], failed: { item, trigger, error }[], skipped: { reason, count }[] }`,
         effect: "reversible",
         reaches: ["user"],
-        doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. The same pass tells the reminders of due days, each once (machine.reminders). --dry-run reads the forge and the clock and writes nothing, not even the run state.",
+        doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. The same pass tells the reminders of due days and old waits, each once (machine.reminders). --dry-run reads the forge and the clock and writes nothing, not even the run state.",
     }),
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger that clears it then.
     snooze: defineMethod({
