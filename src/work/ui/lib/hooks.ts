@@ -19,6 +19,7 @@ import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
+import type { CloseCheck, WaitingFor } from "@genesiscz/utils/work/model/item";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     keepPreviousData,
@@ -149,6 +150,33 @@ const FIELD_LABEL: Record<string, string> = {
     cost: "Cost",
 };
 
+/** The keys of an edit that change the wait; any of them can start, change or end the whole wait. */
+const WAIT_KEYS: ReadonlySet<string> = new Set(["waitingFor", "waitingWhat", "waitingNote", "waitingLink"]);
+/** The keys of an edit that change the close check. */
+const CLOSE_CHECK_KEYS: ReadonlySet<string> = new Set(["closeCheck", "closeCheckCommand"]);
+
+/**
+ * The edit that puts the whole wait back: who, what, note and link, or no wait. The store starts `since` again when a
+ * wait comes back, so an undone "Stop waiting" counts its age from the undo.
+ */
+function waitBefore(wait: WaitingFor | undefined): Record<string, unknown> {
+    return wait === undefined
+        ? { waitingFor: null }
+        : {
+              waitingFor: wait.who,
+              waitingWhat: wait.what,
+              waitingNote: wait.note ?? null,
+              waitingLink: wait.link ?? null,
+          };
+}
+
+/** The edit that puts the close check back: its text and its command, or no close check. */
+function closeCheckBefore(check: CloseCheck | undefined): Record<string, unknown> {
+    return check === undefined
+        ? { closeCheck: null }
+        : { closeCheck: check.text, closeCheckCommand: check.command ?? null };
+}
+
 /** The value each edited key had before, or undefined when one of them cannot be put back. */
 export function editInverse(
     shown: WorkResults["show"],
@@ -186,6 +214,10 @@ export function editInverse(
             }
 
             before[key] = fields[key];
+        } else if (WAIT_KEYS.has(key)) {
+            Object.assign(before, waitBefore(item.fields.waitingFor));
+        } else if (CLOSE_CHECK_KEYS.has(key)) {
+            Object.assign(before, closeCheckBefore(item.fields.closeCheck));
         } else {
             return undefined;
         }
@@ -197,6 +229,14 @@ export function editInverse(
 function editLabel(title: string, params: Record<string, unknown>): string {
     const keys = Object.keys(params).filter((key) => key !== "ref");
     const only = keys.length === 1 ? keys[0] : undefined;
+
+    if (keys.some((key) => WAIT_KEYS.has(key))) {
+        return params.waitingFor === null ? `Wait of "${title}" cleared` : `Wait of "${title}" changed`;
+    }
+
+    if (keys.some((key) => CLOSE_CHECK_KEYS.has(key))) {
+        return `Close check of "${title}" changed`;
+    }
 
     if (only !== undefined && only !== "body" && only !== "acceptance" && only !== "tags") {
         const value = params[only];
@@ -231,6 +271,23 @@ function placeInCache(
 }
 
 const UNDO_WHY = "Undone in the dashboard.";
+
+/** The id of the trigger a write added: the one on the replied item that was not there before. */
+function addedTriggerId(data: unknown, known: ReadonlySet<string>): string | undefined {
+    const items = recordOf(data).items;
+    const fields = recordOf(Array.isArray(items) ? recordOf(items[0]).fields : undefined);
+    const defs = Array.isArray(fields.triggers) ? fields.triggers : [];
+
+    for (const def of defs) {
+        const id = recordOf(def).id;
+
+        if (typeof id === "string" && !known.has(id)) {
+            return id;
+        }
+    }
+
+    return undefined;
+}
 
 function refsParam(params: Record<string, unknown>): string[] {
     if (Array.isArray(params.refs)) {
@@ -290,6 +347,39 @@ export async function planUndo(
         const other = method === "link" ? "unlink" : "link";
         const word = method === "link" ? "Linked" : "Unlinked";
         return () => ({ label: `${word} ${ref} and ${String(params.to)}`, undo: write(other, params), redo });
+    }
+
+    if ((method === "trigger" || method === "untrigger") && ref !== undefined) {
+        const shown = unwrapWork("show", await callWork("show", { ref }, call));
+        const held = shown.item.fields.triggers ?? [];
+        const named = shown.item.title;
+
+        if (method === "untrigger") {
+            const def = held.find((one) => one.id === params.id);
+
+            if (def === undefined) {
+                return undefined;
+            }
+
+            // The trigger comes back under a new id, so the removal has no redo: the id it names is gone.
+            const again = {
+                ref,
+                target: def.target,
+                kind: def.kind,
+                on: def.on,
+                ...(def.arg !== undefined ? { arg: def.arg } : {}),
+                effect: def.effect,
+            };
+            return () => ({ label: `Trigger of "${named}" removed`, undo: write("trigger", again) });
+        }
+
+        const known = new Set(held.map((one) => one.id));
+        return (reply) => {
+            const id = addedTriggerId(reply.data, known);
+            return id === undefined
+                ? undefined
+                : { label: `Trigger of "${named}" added`, undo: write("untrigger", { ref, id }) };
+        };
     }
 
     const refs = refsParam(params);
