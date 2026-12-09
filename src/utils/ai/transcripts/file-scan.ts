@@ -109,8 +109,8 @@ interface ScanEntry<S> {
     state: S;
 }
 
-const MARK_CACHE_LIMIT = 4000;
-/** Per file and offset: the verified prefix hash, for a file whose generation did not move. */
+const MARK_CACHE_LIMIT = 40_000;
+/** Per file and offset: the verified prefix hash, for a file whose generation did not move. Twice SCAN_CACHE_LIMIT. */
 const marks = new Map<string, { generation: string } & SavedPrefix>();
 
 function prefixIdentity(fd: number): { key: string; generation: string } {
@@ -295,8 +295,12 @@ export function markBefore(fd: number, offset: number): string {
     return readPrefixMark(fd, offset).finish().digest;
 }
 
-/** Most entries kept: one per sub-agent file and parent transcript a hub list reads. */
-const SCAN_CACHE_LIMIT = 4000;
+/**
+ * Most entries kept: one per sub-agent file and parent transcript a hub list reads. Above the number of files one
+ * roster read visits (about 9,000 on 2026-12-09), or the read evicts each entry before it comes round again and
+ * rescans every file whole (READ_AGENT_CACHE_LIMIT in subagents.ts).
+ */
+const SCAN_CACHE_LIMIT = 20_000;
 const scanCache = new Map<string, ScanEntry<unknown>>();
 
 /**

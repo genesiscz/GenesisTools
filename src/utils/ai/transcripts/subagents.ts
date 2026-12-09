@@ -198,8 +198,13 @@ interface ReadAgentEntry {
     agent: Omit<SessionSubagent, "state">;
 }
 
-/** Most sub-agents kept: every agent of every parent a hub list shows, with room to spare. */
-const READ_AGENT_CACHE_LIMIT = 4000;
+/**
+ * Most sub-agents kept. The widget roster reads every agent of every parent row in its 168-hour window on each run
+ * (9,001 sub-agent files under 349 parents on 2026-12-09), in the same order each time, so a cap under that count
+ * evicts each entry before its next read and every run read every transcript again: 37 s of CPU per run, run after
+ * run. At 20,000 a repeated read of the same roster cost 0.9 s of CPU instead of 25 s.
+ */
+const READ_AGENT_CACHE_LIMIT = 20_000;
 const readAgentCache = new Map<string, ReadAgentEntry>();
 
 function metaIdentity(path: string): { mtimeMs: number; size: number } {
