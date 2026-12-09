@@ -6,6 +6,7 @@
 import { ItemPicker as FindItem } from "@app/work/ui/components/pickers";
 import { openPower } from "@app/work/ui/features/power/open";
 import { LinkGraph } from "@app/work/ui/features/views/LinkGraph";
+import { openCreate } from "@app/work/ui/lib/create";
 import { useMove, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typeFace } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -189,6 +190,28 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
             <AddChild parent={item.id} parentType={item.type} project={item.project} />
             {item.type !== "handoff" && (
                 <div className="flex flex-wrap gap-2" data-power-children="">
+                    {/* The full create dialog, for a mouse: every field, not only a title (M1-27). */}
+                    <button
+                        type="button"
+                        className="work-link h-7 px-1 text-xs"
+                        onClick={() => openCreate({ project: item.project, parent: item.id })}
+                    >
+                        Add a child…
+                    </button>
+                    <button
+                        type="button"
+                        className="work-link h-7 px-1 text-xs"
+                        onClick={() => {
+                            const above = data.ancestors.at(-1);
+                            openCreate({
+                                project: item.project,
+                                after: item.id,
+                                ...(above !== undefined && above.type !== "handoff" ? { parent: above.ref } : {}),
+                            });
+                        }}
+                    >
+                        Add after it…
+                    </button>
                     <button
                         type="button"
                         className="work-link h-7 px-1 text-xs"
