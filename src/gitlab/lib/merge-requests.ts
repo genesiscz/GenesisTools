@@ -105,10 +105,15 @@ export async function listOpenMrs(api: ProjectApi): Promise<MrSummary[]> {
 }
 
 export async function fetchMr(api: ProjectApi, iid: number): Promise<MrWithNotes> {
-    const raw = await restGet<RawMr>(api, `${mrBase(api)}/${iid}`);
+    const summary = await fetchMrSummary(api, iid);
     const notes = await fetchMrNotes(api, iid);
 
-    return withNotes(toSummary(raw), notes);
+    return withNotes(summary, notes);
+}
+
+/** One MR without its notes: a poll that needs only the state and the head makes one request, not every note page. */
+export async function fetchMrSummary(api: ProjectApi, iid: number): Promise<MrSummary> {
+    return toSummary(await restGet<RawMr>(api, `${mrBase(api)}/${iid}`));
 }
 
 /**
