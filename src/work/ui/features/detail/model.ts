@@ -141,6 +141,8 @@ export interface ChangeLine {
     tone?: "neutral" | "success" | "danger";
     initials: string;
     actorTitle?: string;
+    /** The owner made it (from this page, another tab or the CLI): the feed shows it but does not announce it. */
+    own: boolean;
     /** The lines a text change took out and put in, when the log holds the text before it. */
     diff?: TextDiff;
     /** The values this change replaced, which a person can put back. */
@@ -160,7 +162,7 @@ function joined(...parts: (string | undefined)[]): string | undefined {
     return kept.length > 0 ? kept.join(" · ") : undefined;
 }
 
-type Described = Omit<ChangeLine, "id" | "at" | "kind" | "actor" | "initials" | "actorTitle">;
+type Described = Omit<ChangeLine, "id" | "at" | "kind" | "actor" | "own" | "initials" | "actorTitle">;
 
 /** What a line knows beyond its own change: the titles of other items, and each field's value before the change. */
 export interface LineContext {
@@ -287,6 +289,7 @@ export function changeLine(change: Change, context: LineContext = {}): ChangeLin
         at: change.ts,
         kind: change.kind,
         actor: actorLabel(change.actor),
+        own: change.actor.kind === "owner",
         initials: actorInitials(change.actor),
         ...(title !== undefined ? { actorTitle: title } : {}),
         ...line,
