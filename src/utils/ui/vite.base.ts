@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
@@ -39,6 +39,13 @@ export interface DashboardViteConfig {
      * API route files. The client dependency scan reads them but does not follow their imports.
      */
     serverOnlyDirs?: string[];
+    /**
+     * In the production SSR build, load the repository's TypeScript modules outside `root` from their source files
+     * at run time (Bun), instead of bundling them. A module that loads a sibling by name (`toolParts`,
+     * `requireSibling`, `moduleDir(import.meta)`) finds nothing beside a bundled chunk, so a bundled server
+     * answers 500 once it reaches one. Needs Bun to run the built server; the dev server is unchanged.
+     */
+    ssrRepoModulesFromSource?: boolean;
 }
 
 /**
@@ -51,20 +58,89 @@ export interface DashboardViteConfig {
  * The alias also reaches SSR code that Vite inlines (TanStack Start's own
  * packages), so the polyfill hands out the real module on a server runtime.
  */
-const BROWSER_ASYNC_HOOKS_POLYFILL = resolve(__dirname, "browser-async-hooks.ts");
+/**
+ * A path with its symlinks resolved, or the path itself when it does not exist. A dashboard in a worktree under
+ * `/tmp` (a link to `/private/tmp`) had its root and aliases on the link while Vite resolved every package to the real
+ * path, so one module could be served under both spellings and a hot update loaded React a second time ("Invalid hook
+ * call"). Every path this config hands Vite goes through here, so each file has one spelling.
+ */
+function canonicalPath(path: string): string {
+    return existsSync(path) ? realpathSync(path) : path;
+}
+
+/** This file's folder, `src/utils/ui`, with its symlinks resolved. */
+const HERE = canonicalPath(__dirname);
+
+const BROWSER_ASYNC_HOOKS_POLYFILL = resolve(HERE, "browser-async-hooks.ts");
 
 /**
  * Absolute path to the published `@genesiscz/utils` package root (src/utils).
  *
  * This file lives at `src/utils/ui/vite.base.ts`, so the package root is its
  * parent directory — resolved from `__dirname` exactly like the `@ui` alias
- * below (`resolve(__dirname, ".")`). Anchoring on `__dirname` (not the passed
+ * below (`HERE`). Anchoring on `__dirname` (not the passed
  * `root`, which is the dashboard's UI dir) makes the alias authoritative and
  * correct in both the main repo and any git worktree, so browser resolution of
  * `@genesiscz/utils/*` subpaths never depends on the package's `exports` map
  * being complete.
  */
-const UTILS_PACKAGE_ROOT = resolve(__dirname, "..");
+const UTILS_PACKAGE_ROOT = resolve(HERE, "..");
+
+/**
+ * Builds with `NODE_ENV=production` whenever Vite builds in production mode. Vite keeps a `NODE_ENV` the shell
+ * already exports, so a shell with `NODE_ENV=development` made `vite build` ship React's development build (jsxDEV
+ * and its checks, about three times slower per frame). `vite build --mode development` still builds for development.
+ * The config hook runs before Vite reads `NODE_ENV` to decide `isProduction`.
+ */
+export function productionNodeEnvForBuild(): Plugin {
+    return {
+        name: "gt-production-node-env-for-build",
+        config(_config, { command, mode }) {
+            if (command === "build" && mode === "production" && !env.node.isProduction()) {
+                process.env.NODE_ENV = "production";
+            }
+        },
+    };
+}
+
+/**
+ * The `ssrRepoModulesFromSource` option: in the SSR build, a TypeScript module of the repository's `src/` outside the
+ * dashboard's `root` stays external, imported by its absolute path, so Bun runs it from source with its own
+ * `import.meta`. Every importer reaches the same file, so each module still has one instance. `.tsx` files stay
+ * bundled: they can import CSS, which only Vite understands.
+ */
+export function ssrRepoModulesFromSource({ root, repoSrc }: { root: string; repoSrc: string }): Plugin {
+    const rootPrefix = `${normalizePath(root).replace(/\/$/, "")}/`;
+    const srcPrefix = `${normalizePath(repoSrc).replace(/\/$/, "")}/`;
+
+    return {
+        name: "gt-ssr-repo-modules-from-source",
+        // Before Vite's own resolver, which would settle every id first.
+        enforce: "pre",
+        apply: "build",
+        applyToEnvironment: (environment) => environment.name === "ssr",
+        async resolveId(source, importer, options) {
+            if (!importer || source.startsWith("\0")) {
+                return null;
+            }
+
+            const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+
+            if (!resolved || resolved.external || resolved.id.includes("?")) {
+                return null;
+            }
+
+            const file = normalizePath(resolved.id);
+            const isRepoModule = file.startsWith(srcPrefix) && !file.startsWith(rootPrefix);
+
+            if (!isRepoModule || !file.endsWith(".ts") || file.endsWith(".d.ts")) {
+                return null;
+            }
+
+            return { id: file, external: "absolute" };
+        },
+    };
+}
 
 /**
  * Dependency-scan plugin that stops at server-only code.
@@ -94,6 +170,23 @@ export function stopDepScanAtServerCode(dirs: string[]): Rolldown.Plugin {
             }
 
             return { id: source, external: true };
+        },
+    };
+}
+
+const COMMENT_JSON_BROWSER = resolve(HERE, "comment-json.browser.ts");
+
+/**
+ * Gives the browser bundle a native-JSON stand-in for `comment-json`, which `SafeJSON` imports. The server side keeps
+ * the real parser (config files may carry comments); the pages only read JSON a server or the page wrote. A dashboard
+ * opts in through its `plugins`.
+ */
+export function browserStrictJson(): Plugin {
+    return {
+        name: "browser-strict-json",
+        enforce: "pre",
+        resolveId(source, _importer, options) {
+            return source === "comment-json" && options?.ssr !== true ? COMMENT_JSON_BROWSER : null;
         },
     };
 }
@@ -249,7 +342,7 @@ function resolveDashboardCacheDir(root: string): string {
 }
 
 export function createDashboardViteConfig({
-    root,
+    root: configuredRoot,
     port,
     plugins: extraPlugins = [],
     aliases = {},
@@ -259,7 +352,9 @@ export function createDashboardViteConfig({
     watchDirs: extraWatchDirs = [],
     host = true,
     serverOnlyDirs = [],
+    ssrRepoModulesFromSource: loadRepoModulesFromSource = false,
 }: DashboardViteConfig): UserConfig {
+    const root = canonicalPath(configuredRoot);
     const {
         plugins: _ignored,
         resolve: _resolveIgnored,
@@ -274,7 +369,7 @@ export function createDashboardViteConfig({
     const allAliases: Record<string, string> = {
         "@app": resolve(root, "src"),
         "@genesiscz/utils": UTILS_PACKAGE_ROOT,
-        ...aliases,
+        ...Object.fromEntries(Object.entries(aliases).map(([find, path]) => [find, canonicalPath(path)])),
     };
     const appDir = allAliases["@app"];
     const aliasArray = Object.entries(allAliases)
@@ -282,7 +377,16 @@ export function createDashboardViteConfig({
         .map(([find, replacement]) => ({ find, replacement }));
     const externalWatchDirs = appDir ? deriveWatchDirs(root, appDir, extraWatchDirs) : [];
 
-    const corePlugins: PluginOption[] = [pinNodeModules(root), tailwindcss(), capDashboardLog()];
+    const corePlugins: PluginOption[] = [
+        productionNodeEnvForBuild(),
+        pinNodeModules(root),
+        tailwindcss(),
+        capDashboardLog(),
+    ];
+
+    if (loadRepoModulesFromSource) {
+        corePlugins.push(ssrRepoModulesFromSource({ root, repoSrc: resolve(UTILS_PACKAGE_ROOT, "..") }));
+    }
 
     if (externalWatchDirs.length > 0) {
         corePlugins.push(watchExternalDirs(externalWatchDirs));
@@ -308,7 +412,7 @@ export function createDashboardViteConfig({
             // the devtools still gets the browser's console lines in its server output, as `[Client] …`.
             forwardConsole: false,
             fs: {
-                allow: [root, resolve(__dirname, "../../..")],
+                allow: [root, resolve(HERE, "../../..")],
             },
             watch: {
                 ignored: ["**/routeTree.gen.ts"],
@@ -322,7 +426,7 @@ export function createDashboardViteConfig({
             // dedup is already handled by `pinNodeModules` above.
             dedupe: ["solid-js"],
             alias: [
-                { find: "@ui", replacement: resolve(__dirname, ".") },
+                { find: "@ui", replacement: HERE },
                 { find: "node:async_hooks", replacement: BROWSER_ASYNC_HOOKS_POLYFILL },
                 ...aliasArray,
             ],

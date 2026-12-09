@@ -16,6 +16,26 @@ const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const SIDEBAR_WIDTH = "16rem";
 const SIDEBAR_WIDTH_MOBILE = "18rem";
 const SIDEBAR_WIDTH_ICON = "3rem";
+const SIDEBAR_WIDTH_STORAGE_KEY = "sidebar_width";
+/** The narrowest and widest a person can drag the sidebar, in CSS pixels. */
+export const SIDEBAR_WIDTH_MIN = 192;
+export const SIDEBAR_WIDTH_MAX = 480;
+/** How far the pointer moves on the rail before a press is a drag and no longer a click that toggles. */
+const SIDEBAR_DRAG_THRESHOLD = 3;
+
+export function clampSidebarWidth(width: number): number {
+    return Math.round(Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, width)));
+}
+
+function readSidebarWidth(): number | null {
+    try {
+        const stored = Number(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY) ?? Number.NaN);
+        return Number.isFinite(stored) ? clampSidebarWidth(stored) : null;
+    } catch (error) {
+        console.debug("[sidebar] no stored width", error);
+        return null;
+    }
+}
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 const MOBILE_BREAKPOINT = 768;
 
@@ -27,6 +47,11 @@ type SidebarContextProps = {
     setOpenMobile: (open: boolean) => void;
     isMobile: boolean;
     toggleSidebar: () => void;
+    /** The width a person dragged the sidebar to, in CSS pixels; null keeps the default width. */
+    width: number | null;
+    setWidth: (width: number | null) => void;
+    resizing: boolean;
+    setResizing: (resizing: boolean) => void;
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
@@ -114,6 +139,32 @@ function SidebarProvider({
         return () => window.removeEventListener("keydown", handleKeyDown);
     }, [toggleSidebar]);
 
+    // undefined until the stored width is read, so the first render does not overwrite what is stored.
+    const [storedWidth, setWidth] = React.useState<number | null | undefined>(undefined);
+    const width = storedWidth ?? null;
+    const [resizing, setResizing] = React.useState(false);
+
+    // The stored width loads after hydration, so the server and the first client render agree.
+    React.useLayoutEffect(() => {
+        setWidth(readSidebarWidth());
+    }, []);
+
+    React.useEffect(() => {
+        if (resizing || storedWidth === undefined) {
+            return;
+        }
+
+        try {
+            if (storedWidth === null) {
+                window.localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
+            } else {
+                window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(storedWidth));
+            }
+        } catch (error) {
+            console.debug("[sidebar] the width was not stored", error);
+        }
+    }, [storedWidth, resizing]);
+
     // We add a state so that we can do data-state="expanded" or "collapsed".
     // This makes it easier to style the sidebar with Tailwind classes.
     const state = open ? "expanded" : "collapsed";
@@ -127,8 +178,12 @@ function SidebarProvider({
             openMobile,
             setOpenMobile,
             toggleSidebar,
+            width,
+            setWidth,
+            resizing,
+            setResizing,
         }),
-        [state, open, setOpen, isMobile, openMobile, toggleSidebar]
+        [state, open, setOpen, isMobile, openMobile, toggleSidebar, width, resizing]
     );
 
     return (
@@ -136,15 +191,18 @@ function SidebarProvider({
             <TooltipProvider delayDuration={0}>
                 <div
                     data-slot="sidebar-wrapper"
+                    data-resizing={resizing ? "true" : undefined}
                     style={
                         {
-                            "--sidebar-width": SIDEBAR_WIDTH,
+                            "--sidebar-width": width === null ? SIDEBAR_WIDTH : `${width}px`,
                             "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
                             ...style,
                         } as React.CSSProperties
                     }
                     className={cn(
                         "group/sidebar-wrapper has-data-[variant=inset]:bg-sidebar flex min-h-svh w-full",
+                        // While a drag resizes the sidebar, its edge follows the pointer with no easing.
+                        "data-[resizing=true]:cursor-col-resize data-[resizing=true]:select-none data-[resizing=true]:**:data-[slot=sidebar-gap]:transition-none data-[resizing=true]:**:data-[slot=sidebar-container]:transition-none",
                         className
                     )}
                     {...props}
@@ -277,16 +335,82 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
     );
 }
 
-function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
-    const { toggleSidebar } = useSidebar();
+/**
+ * The edge of the sidebar. A drag resizes it (the width is kept in this browser), and a click hides or shows it.
+ */
+function SidebarRail({ className, onClick, onPointerDown, ...props }: React.ComponentProps<"button">) {
+    const { toggleSidebar, state, setWidth, setResizing } = useSidebar();
+    const dragged = React.useRef(false);
+
+    const startDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+        onPointerDown?.(event);
+        dragged.current = false;
+
+        if (event.defaultPrevented || event.button !== 0 || state === "collapsed") {
+            return;
+        }
+
+        const rail = event.currentTarget;
+        const sidebar = rail.closest('[data-slot="sidebar"]');
+        const container = sidebar?.querySelector('[data-slot="sidebar-container"]');
+
+        if (!(container instanceof HTMLElement)) {
+            return;
+        }
+
+        const fromLeft = sidebar?.getAttribute("data-side") !== "right";
+        const startX = event.clientX;
+        const startWidth = container.getBoundingClientRect().width;
+        rail.setPointerCapture(event.pointerId);
+
+        const move = (moveEvent: PointerEvent) => {
+            const delta = fromLeft ? moveEvent.clientX - startX : startX - moveEvent.clientX;
+
+            if (!dragged.current && Math.abs(delta) < SIDEBAR_DRAG_THRESHOLD) {
+                return;
+            }
+
+            if (!dragged.current) {
+                dragged.current = true;
+                setResizing(true);
+            }
+
+            setWidth(clampSidebarWidth(startWidth + delta));
+        };
+        const end = () => {
+            rail.removeEventListener("pointermove", move);
+            rail.removeEventListener("pointerup", end);
+            rail.removeEventListener("pointercancel", end);
+
+            if (dragged.current) {
+                setResizing(false);
+            }
+        };
+
+        rail.addEventListener("pointermove", move);
+        rail.addEventListener("pointerup", end);
+        rail.addEventListener("pointercancel", end);
+    };
 
     return (
-        <IconTooltip tooltip="Toggle sidebar">
+        <IconTooltip tooltip="Drag to resize, click to hide">
             <button
                 data-sidebar="rail"
                 data-slot="sidebar-rail"
+                aria-label="Resize or hide the sidebar"
                 tabIndex={-1}
-                onClick={toggleSidebar}
+                onPointerDown={startDrag}
+                onClick={(event) => {
+                    onClick?.(event);
+
+                    // The click that ends a drag only ends the drag.
+                    if (dragged.current) {
+                        dragged.current = false;
+                        return;
+                    }
+
+                    toggleSidebar();
+                }}
                 className={cn(
                     "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
                     "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",

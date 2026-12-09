@@ -5,17 +5,22 @@ import { executeHandoffActions, getHandoff, type HandoffDeps, postHandoff } from
 import { byFor, freshEnv, type TestEnv } from "@app/handoff/test-utils";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import { workMethods } from "@genesiscz/utils/work/api";
+import { changeSummary } from "@genesiscz/utils/work/changes";
 import { originFor } from "@genesiscz/utils/work/connectors/types";
 import { callWork, type WorkSession } from "@genesiscz/utils/work/handlers";
 import { parityOf } from "@genesiscz/utils/work/legacy/shadow";
 import { type Actor, asItemId, type Item } from "@genesiscz/utils/work/model/item";
+import { notifyActionOf } from "@genesiscz/utils/work/notify";
 import type { SessionDelivery } from "@genesiscz/utils/work/ports";
-import { listItems, showItem } from "@genesiscz/utils/work/read";
+import { listItems, type ShowResult, showItem } from "@genesiscz/utils/work/read";
 import { reopen } from "@genesiscz/utils/work/reopen";
 import { projectRuleLoader, setWorkConfigValue } from "@genesiscz/utils/work/rules/load";
 import { type WorkContext, write } from "@genesiscz/utils/work/service";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { journalHead } from "@genesiscz/utils/work/store/rows";
+import { sqlView } from "@genesiscz/utils/work/store/view";
+import type { Facets, OutlineResult } from "@genesiscz/utils/work/tree";
 import { legacyHandoffs } from "./adapters";
 import { ownerAtSurface } from "./adapters/actor";
 import { openLegacySource } from "./adapters/legacy-source";
@@ -34,6 +39,7 @@ import {
     pacedCall,
     patchOf,
     rateLimitPause,
+    readTasks,
     syncLinks,
     trackerFacts,
     trackerSettings,
@@ -231,15 +237,21 @@ describe("doors", () => {
         const { toolGroup } = await import("./mcp/genesis-tools");
         const group = toolGroup();
         expect(Object.keys(group.entries).sort()).toEqual([
+            "work_changes",
             "work_config",
             "work_context",
+            "work_facets",
             "work_list",
+            "work_outline",
             "work_projects",
             "work_reopen",
             "work_show",
             "work_spot",
+            "work_tags",
             "work_tree",
             "work_triage",
+            "work_uiGet",
+            "work_watching",
             "work_write",
         ]);
         const spotted = await group.entries.work_spot.handler({
@@ -261,6 +273,465 @@ describe("doors", () => {
             (p: Record<string, unknown>) => Promise<{ ok: boolean; verb: string }>
         >;
         expect(await work.list({ limit: 1 })).toMatchObject({ ok: true, verb: "list" });
+    });
+
+    test("confirm and the list filters of the owner's wait answer through the method table (P18)", async () => {
+        const spotted = await write(ctx(), { verb: "spot", title: "an idea", type: "idea", fields: {} });
+        const id = spotted.ok ? spotted.data.items[0].id : "";
+        await write(ctx(), { verb: "finish", ref: id, proof: "done here" });
+        const session = (who: Actor): WorkSession => ({
+            ctx: { ...ctx(), actor: who },
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("a list and a confirm need no context report");
+            },
+        });
+
+        for (const params of [{ state: ["fixed"] }, { tag: "awaits-owner" }]) {
+            expect(await callWork("list", params, session(actor))).toMatchObject({
+                ok: true,
+                data: [{ ref: id, state: "fixed" }],
+            });
+        }
+
+        expect(await callWork("confirm", { refs: [id] }, session({ ...actor, kind: "owner" }))).toMatchObject({
+            ok: true,
+            data: { items: [{ id, state: "done" }] },
+        });
+        expect(await callWork("list", { tag: "awaits-owner" }, session(actor))).toMatchObject({ ok: true, data: [] });
+    });
+});
+
+describe("the tree through the doors (Tools Work Web P3)", () => {
+    function session(): WorkSession {
+        return {
+            ctx: ctx(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+        const reply = await callWork(method, params, session());
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    test("edit sets and clears the text, the acceptance and the tags; show carries the pairings", async () => {
+        const made = (await call<{ items: Item[] }>("add", { title: "texts", type: "task" })).items[0].id as string;
+
+        await call("edit", {
+            ref: made,
+            body: "# Why\nit matters",
+            acceptance: "it works",
+            tags: [" web ", "ui", "web", ""],
+        });
+        let shown = await call<ShowResult>("show", { ref: made });
+        expect(shown.item).toMatchObject({ body: "# Why\nit matters", acceptance: "it works", tags: ["web", "ui"] });
+        expect(shown.pairings).toBeUndefined();
+
+        await call("edit", { ref: made, body: null, acceptance: "", tags: [] });
+        shown = await call<ShowResult>("show", { ref: made });
+        expect(shown.item.body).toBeUndefined();
+        expect(shown.item.acceptance).toBeUndefined();
+        expect(shown.item.tags).toEqual([]);
+        const same = await callWork("edit", { ref: made, tags: [] }, session());
+        expect(same.ok && same.receipt?.changes.length).toBe(0);
+
+        db.run(
+            "INSERT INTO pairings (item, connector, remote_key, born, origin, state, updated_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [made, "tracker", "4242", "local", "{}", "in-sync", "2026-12-07T12:00:00.000Z"]
+        );
+        shown = await call<ShowResult>("show", { ref: made });
+        expect(shown.pairings).toMatchObject([{ connector: "tracker", remoteKey: "4242", state: "in-sync" }]);
+    });
+
+    test("add, move, edit, outline, list, show and facets read and write one tree", async () => {
+        const made = async (title: string, more: Record<string, unknown> = {}) =>
+            (await call<{ items: Item[] }>("add", { title, type: "task", ...more })).items[0].id as string;
+        const epic = await made("epic", { type: "epic" });
+        const a = await made("a", { parent: epic, due: "2026-12-24", estimate: 2 });
+        const b = await made("b", { parent: a });
+        const c = await made("c", { parent: epic });
+        const refs = async () => (await call<OutlineResult>("outline", { root: epic })).nodes.map((node) => node.ref);
+
+        const first = await call<OutlineResult>("outline", { root: epic });
+        expect(first.nodes.map((node) => [node.ref, node.depth])).toEqual([
+            [epic, 0],
+            [a, 1],
+            [b, 2],
+            [c, 1],
+        ]);
+        expect(first.nodes[1]).toMatchObject({ due: "2026-12-24", estimate: 2, rollup: { total: 1, open: 1 } });
+        expect(workMethods.outline.result.parse(first)).toEqual(first);
+
+        await call("move", { ref: c, before: a });
+        expect(await refs()).toEqual([epic, c, a, b]);
+        const cycle = await callWork("move", { ref: epic, parent: b }, session());
+        expect(cycle.ok).toBe(false);
+        expect(cycle.diagnostics[0].code).toBe("PARENT_CYCLE");
+
+        await call("move", { ref: b, parent: null });
+        await call("edit", { ref: a, parent: null, due: null });
+        const shown = await call<ShowResult>("show", { ref: a });
+        expect(shown.ancestors).toEqual([]);
+        expect(shown.item.fields).toEqual({ estimate: 2 });
+        await call("edit", { ref: b, parent: a });
+        expect((await call<ShowResult>("show", { ref: b })).ancestors.map((row) => row.ref)).toEqual([a]);
+        expect((await call<ShowResult>("show", { ref: a })).children.map((row) => row.ref)).toEqual([b]);
+
+        const rows = async (params: Record<string, unknown>) =>
+            (await call<{ ref: string }[]>("list", params)).map((row) => row.ref);
+        expect(await rows({ under: epic, deep: true })).toEqual([c]);
+        expect(await rows({ under: a, deep: true })).toEqual([b]);
+        expect(await rows({ top: true, project: "TestProj" })).toEqual([epic, a]);
+        expect(await rows({ q: "epic" })).toEqual([epic]);
+        expect(
+            await call<unknown[]>("list", { under: epic, fields: ["ref", "parent", "children", "due", "tags"] })
+        ).toEqual([{ ref: c, parent: epic, children: 0, tags: [] }]);
+
+        const counted = await call<Facets>("facets", { project: "TestProj" });
+        expect(counted).toMatchObject({ types: { epic: 1, task: 3 }, states: { open: 4 } });
+        expect(workMethods.facets.result.parse(counted)).toEqual(counted);
+
+        const bad = await callWork("add", { title: "x", type: "task", due: "24.12." }, session());
+        expect(bad.ok).toBe(false);
+        expect(bad.diagnostics[0]).toMatchObject({ code: "INVALID_DATE", field: "due" });
+    });
+});
+
+describe("write params and guards (UX round P2)", () => {
+    function session(): WorkSession {
+        return {
+            ctx: ctx(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+        const reply = await callWork(method, params, session());
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    async function add(params: Record<string, unknown>): Promise<Item> {
+        return (await call<{ items: Item[] }>("add", { type: "task", ...params })).items[0];
+    }
+
+    test("add takes the severity, the tags and the spotted fields; edit clears one with null", async () => {
+        const made = await add({
+            title: "spotted fields",
+            type: "bug",
+            severity: "high",
+            tags: ["perf"],
+            where: "src/a.ts:3",
+            why: "it is slow",
+            userSees: "a spinner",
+            measured: "4 s, target 1 s",
+            production: true,
+        });
+        expect(made).toMatchObject({
+            severity: "high",
+            tags: ["perf"],
+            fields: {
+                where: "src/a.ts:3",
+                why: "it is slow",
+                userSees: "a spinner",
+                measured: "4 s, target 1 s",
+                production: true,
+            },
+        });
+
+        await call("edit", { ref: made.id, where: null, severity: null, cost: "an hour" });
+        const shown = showItem(db, made.id)?.item;
+        expect(shown?.fields.where).toBeUndefined();
+        expect(shown?.severity).toBeUndefined();
+        expect(shown?.fields.cost).toBe("an hour");
+    });
+
+    test("a stale ifRev is refused with REV_CONFLICT, names the changed fields, and writes nothing", async () => {
+        const made = await add({ title: "first" });
+        const read = made.rev;
+        await call("edit", { ref: made.id, title: "changed elsewhere" });
+        const head = journalHead(db);
+
+        const stale = await callWork("edit", { ref: made.id, title: "my draft", ifRev: read }, session());
+        expect(stale).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "REV_CONFLICT", data: { rev: read + 1, fields: ["title"] } }],
+        });
+        expect(journalHead(db)).toBe(head);
+        expect(showItem(db, made.id)?.item.title).toBe("changed elsewhere");
+
+        const claimStale = await callWork("claim", { ref: made.id, ifRev: read }, session());
+        expect(claimStale).toMatchObject({ ok: false, diagnostics: [{ code: "REV_CONFLICT" }] });
+        expect(await call("edit", { ref: made.id, title: "my draft", ifRev: read + 1 })).toMatchObject({
+            items: [{ title: "my draft" }],
+        });
+    });
+
+    test("move --project carries the item and its whole subtree, and leaves a parent of the old project", async () => {
+        const epic = await add({ title: "old epic", type: "epic" });
+        const parent = await add({ title: "parent", parent: epic.id });
+        const one = await add({ title: "one", parent: parent.id });
+        const two = await add({ title: "two", parent: parent.id });
+
+        await call("move", { ref: parent.id, project: "Other" });
+        expect([parent, one, two, epic].map((item) => showItem(db, item.id)?.item.project)).toEqual([
+            "Other",
+            "Other",
+            "Other",
+            "TestProj",
+        ]);
+        expect(showItem(db, parent.id)?.ancestors).toEqual([]);
+        expect(showItem(db, one.id)?.ancestors.map((row) => row.ref)).toEqual([parent.id]);
+    });
+
+    test("one edit of the title, the severity and the tags is one change; a start after the due day warns", async () => {
+        const made = await add({ title: "several" });
+        const head = journalHead(db);
+        const reply = await callWork(
+            "edit",
+            { ref: made.id, title: "renamed", severity: "low", tags: ["ui"], start: "2026-12-20", due: "2026-12-10" },
+            session()
+        );
+        expect(reply).toMatchObject({ ok: true, diagnostics: [{ code: "START_AFTER_DUE", field: "start" }] });
+        expect(journalHead(db)).toBe(head + 1);
+    });
+
+    test("a param the schema lacks is dropped with a PARAM_IGNORED warning", async () => {
+        const reply = await callWork("add", { title: "extra", type: "task", colour: "red" }, session());
+        expect(reply).toMatchObject({
+            ok: true,
+            diagnostics: [{ code: "PARAM_IGNORED", severity: "warning", data: { keys: ["colour"] } }],
+        });
+    });
+
+    test("one reopen writes its reason once", async () => {
+        const made = await add({ title: "slow login" });
+        await call("finish", { ref: made.id, proof: "bun run test, Mac, abc1234" });
+        await call("reopen", { ref: made.id, why: "Login still takes 4 s", deliver: "never" });
+
+        const log = showItem(db, made.id)?.log ?? [];
+        expect(
+            log.filter((change) => SafeJSON.stringify(change.payload).includes("Login still takes 4 s"))
+        ).toHaveLength(1);
+    });
+});
+
+describe("comments and watches (UX round P5)", () => {
+    const other: Actor = { ...actor, sessionId: "sess-b", sessionTitle: "session b" };
+    const owner: Actor = { ...actor, kind: "owner", harness: "web", sessionId: null, sessionTitle: null };
+
+    function session(who: Actor = actor): WorkSession {
+        return {
+            ctx: { ...ctx(), actor: who },
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>, who: Actor = actor): Promise<T> {
+        const reply = await callWork(method, params, session(who));
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    async function commented(): Promise<{ ref: string; comment: string }> {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "talked about" })).items[0];
+        await call("comment", { ref: made.id, text: "first words" });
+        const shown = await call<ShowResult>("show", { ref: made.id });
+        const entry = shown.log.find((change) => change.kind === "commented");
+        return { ref: made.id, comment: String(Reflect.get(Object(entry?.payload), "id")) };
+    }
+
+    test("the writer edits its own comment; show gives the new text, the journal keeps the old", async () => {
+        const { ref, comment } = await commented();
+        await call("commentEdit", { ref, comment, text: "better words" });
+
+        const shown = await call<ShowResult>("show", { ref });
+        const comments = shown.log.filter((change) => change.kind.startsWith("comment"));
+        expect(comments).toHaveLength(1);
+        // Before toMatchObject: bun's asymmetric matcher writes itself into the object it checks.
+        expect(changeSummary(comments[0])).toMatch(/^ {2}better words {2}\(edited \d{4}-\d\d-\d\dT\d\d:\d\d\)$/);
+        expect(comments[0].payload).toMatchObject({ id: comment, text: "better words", edited: expect.any(String) });
+        const kept = db
+            .query<{ payload: string }, []>("SELECT payload FROM changes WHERE kind = 'comment-edited'")
+            .get();
+        expect(SafeJSON.parse(kept?.payload ?? "null")).toMatchObject({
+            text: "better words",
+            previous: "first words",
+        });
+    });
+
+    test("another session may not edit or delete the comment; the owner may delete it", async () => {
+        const { ref, comment } = await commented();
+
+        for (const [method, extra] of [
+            ["commentEdit", { text: "not mine" }],
+            ["commentDelete", {}],
+        ] as const) {
+            const refused = await callWork(method, { ref, comment, ...extra }, session(other));
+            expect(refused).toMatchObject({ ok: false, diagnostics: [{ code: "NOT_YOUR_COMMENT" }] });
+        }
+
+        await call("commentDelete", { ref, comment }, owner);
+        const shown = await call<ShowResult>("show", { ref });
+        const entry = shown.log.find((change) => change.kind === "commented");
+        expect(entry?.payload).toEqual({ id: comment, deleted: true });
+        expect(entry === undefined ? "" : changeSummary(entry)).toBe(`  comment ${comment} deleted`);
+        expect(await callWork("commentEdit", { ref, comment, text: "again" }, session())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "COMMENT_DELETED" }],
+        });
+    });
+
+    test("a comment that names the item's live worker reaches it once, with a receipt; other names are data only", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "held" })).items[0];
+        await call("claim", { ref: made.id });
+        const sent: string[] = [];
+        const telling: WorkSession = {
+            ...session(owner),
+            ctx: {
+                ...ctx(),
+                actor: owner,
+                ports: {
+                    ...ctx().ports,
+                    delivery: {
+                        async place() {
+                            return { label: "pane", live: true };
+                        },
+                        async deliver(input) {
+                            sent.push(input.text);
+                            return { outcome: "delivered", to: null, at: "2026-12-09T00:00:00.000Z" };
+                        },
+                    },
+                },
+            },
+        };
+
+        const told = await callWork(
+            "comment",
+            { ref: made.id, text: "@session-a use the new endpoint; @bob knows why" },
+            telling
+        );
+        expect(told).toMatchObject({ ok: true, data: { told: { receipt: { outcome: "delivered" } } } });
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toContain("owner mentioned you on");
+        expect(sent[0]).toContain("use the new endpoint");
+
+        await callWork("comment", { ref: made.id, text: "only @bob this time", mentions: ["@Carol"] }, telling);
+        expect(sent).toHaveLength(1);
+
+        const shown = await call<ShowResult>("show", { ref: made.id });
+        const said = shown.log.filter((change) => change.kind === "commented").map((change) => change.payload);
+        expect(said.map((payload) => Reflect.get(Object(payload), "mentions"))).toEqual([
+            ["session-a", "bob"],
+            ["bob", "carol"],
+        ]);
+        const deliveries = shown.log.filter((change) => change.kind === "delivered");
+        expect(deliveries).toHaveLength(1);
+        const quiet = {
+            ...deliveries[0],
+            payload: {
+                key: Reflect.get(Object(deliveries[0].payload), "key"),
+                receipt: { outcome: "nobody-alive", to: null, at: "" },
+            },
+        };
+        expect(notifyActionOf(quiet)).toBeNull();
+    });
+
+    test("point adds a link with its label, the same pointer again updates it, and unpoint takes it off", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "with links" })).items[0];
+        await call("point", { ref: made.id, kind: "url", target: "https://example.com/spec", label: "the spec" });
+        await call("point", { ref: made.id, kind: "url", target: "https://example.com/spec", label: "the new spec" });
+        const shown = await call<ShowResult>("show", { ref: made.id });
+        expect(shown.pointers).toEqual([
+            { kind: "url", target: "https://example.com/spec", meta: { label: "the new spec" } },
+        ]);
+        const added = shown.log.find((change) => change.kind === "pointed");
+        expect(added === undefined ? "" : changeSummary(added)).toBe("  url https://example.com/spec");
+
+        await call("unpoint", { ref: made.id, kind: "url", target: "https://example.com/spec" });
+        expect((await call<ShowResult>("show", { ref: made.id })).pointers).toEqual([]);
+        expect(
+            await callWork("unpoint", { ref: made.id, kind: "url", target: "https://example.com/spec" }, session())
+        ).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "NOT_FOUND" }],
+        });
+    });
+
+    test("add --template fills the fields the call leaves out, from a built-in or a saved template (M1-15)", async () => {
+        const bug = (await call<{ items: Item[] }>("add", { title: "crash on save", template: "bug-report" })).items[0];
+        expect(bug.type).toBe("bug");
+        expect(bug.body).toContain("Steps:");
+        expect(bug.acceptance).toContain("A test covers it");
+
+        await call("uiSet", {
+            key: "work.templates",
+            value: {
+                v: 1,
+                templates: [
+                    {
+                        id: "agent-check",
+                        name: "Agent check",
+                        type: "check",
+                        fields: { title: "Check: ", tags: ["agents"], estimate: "90m", body: "from the template" },
+                    },
+                ],
+            },
+        });
+        const check = (
+            await call<{ items: Item[] }>("add", { title: "login works", template: "agent check", body: "my own text" })
+        ).items[0];
+        expect(check).toMatchObject({ type: "check", title: "Check: login works", body: "my own text" });
+        expect(check.tags).toContain("agents");
+        expect(check.fields.estimate).toBe(1.5);
+
+        expect(await callWork("add", { title: "x", template: "nope" }, session())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "NOT_FOUND" }],
+        });
+        expect(await callWork("add", { title: "x" }, session())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "MISSING_TYPE" }],
+        });
+    });
+
+    test("watch, watching and show agree per watcher; off stops it", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "epic", title: "watched" })).items[0];
+        expect(await call<unknown>("watch", { ref: made.id })).toEqual({ item: made.id, watching: true });
+        expect(await call<unknown>("watching", {})).toEqual({ items: [made.id] });
+        expect((await call<ShowResult>("show", { ref: made.id })).watching).toBe(true);
+        expect((await call<ShowResult>("show", { ref: made.id }, owner)).watching).toBe(false);
+        expect(await call<unknown>("watching", { who: "owner" })).toEqual({ items: [] });
+
+        await call("watch", { ref: made.id, on: false });
+        expect(await call<unknown>("watching", {})).toEqual({ items: [] });
     });
 });
 
@@ -325,6 +796,33 @@ describe("batch call shape", () => {
         const reply = await callWork("batch", { calls }, liveSession(true));
         expect(reply.ok).toBe(false);
         expect(reply.diagnostics.map((d) => d.code)).toContain("BATCH_STOPPED");
+    });
+
+    test('a "$n" ref names the item an earlier call made, so one batch builds three levels', async () => {
+        const calls = [
+            { method: "add", params: { title: "pasted top", type: "epic" } },
+            { method: "add", params: { title: "pasted middle", type: "feature", parent: "$1" } },
+            { method: "add", params: { title: "pasted bottom", type: "task", parent: "$2", tags: ["$1"] } },
+        ];
+        const reply = await callWork("batch", { calls }, liveSession(false));
+        expect(reply.ok).toBe(true);
+
+        const rows = listItems(db, { q: "pasted bottom" });
+        const bottom = rows.ok ? rows.rows.find((row) => row.title === "pasted bottom") : undefined;
+        expect(bottom).toBeDefined();
+        const shown = showItem(db, bottom?.ref ?? "");
+        expect(shown?.ancestors.map((row) => row.title)).toEqual(["pasted top", "pasted middle"]);
+        // Only a ref param is read as a ref: a tag "$1" stays a tag.
+        expect(shown?.item.tags).toEqual(["$1"]);
+    });
+
+    test('a "$n" ref to a call that made no item stops the batch before that call', async () => {
+        const calls = [{ method: "add", params: { title: "orphan", type: "task", parent: "$3" } }];
+        const reply = await callWork("batch", { calls }, liveSession(false));
+        expect(reply.ok).toBe(false);
+        expect(reply.diagnostics.map((d) => d.code)).toEqual(["BATCH_REF"]);
+        const rows = listItems(db, { q: "orphan" });
+        expect(rows.ok && rows.rows).toEqual([]);
     });
 });
 
@@ -598,6 +1096,93 @@ describe("the tracker connector", () => {
         expect(hasLink(links, { rel: "relates", target: "3541" })).toBe(false);
     });
 
+    test("a pull with the tree reads each task once with its children, level by level, and names each parent by its id", async () => {
+        // The door's answer to get {kind: "task", include: ["children"]}: the task's own row, its parentId left out
+        // at the top, and its children as compact rows.
+        const tasks: Record<string, Record<string, unknown>> = {
+            "10": {
+                id: 10,
+                title: "epic",
+                type: "epic",
+                status: "todo",
+                body: "the plan",
+                children: [{ id: 11 }, { id: 12 }],
+            },
+            "11": {
+                id: 11,
+                title: "feature",
+                type: "story",
+                status: "in_progress",
+                parentId: 10,
+                children: [{ id: 13 }],
+            },
+            "12": { id: 12, title: "bug", type: "bug", status: "done", parentId: 10, children: [] },
+            "13": { id: 13, title: "task", type: "task", status: "todo", parentId: 11, children: [] },
+        };
+        const calls: Record<string, unknown>[] = [];
+        const call = async (_server: string, _tool: string, args?: Record<string, unknown>) => {
+            calls.push(args ?? {});
+            const task = tasks[String(args?.id)];
+            return { content: [{ type: "text", text: SafeJSON.stringify(task) }] };
+        };
+        const settings = trackerSettings.parse({ server: "tracker", project: "demo" });
+
+        const read = await readTasks(call, settings, { remoteKeys: ["10"], tree: true });
+        expect(read.map(({ remoteKey, parentKey }) => [remoteKey, parentKey])).toEqual([
+            ["10", null],
+            ["11", "10"],
+            ["12", "10"],
+            ["13", "11"],
+        ]);
+        expect(read[0]).toMatchObject({ title: "epic", body: "the plan", state: "open" });
+        expect(calls).toEqual(
+            ["10", "11", "12", "13"].map((id) => ({ kind: "task", id, include: ["children"], lens: "all" }))
+        );
+
+        calls.length = 0;
+        expect((await readTasks(call, settings, { remoteKeys: ["13"] })).map(({ remoteKey }) => remoteKey)).toEqual([
+            "13",
+        ]);
+        expect(calls).toEqual([{ kind: "task", id: "13" }]);
+    });
+
+    test("pull --tree pages the children of a task whose read lists the full 200 through the list door", async () => {
+        const childIds = Array.from({ length: 202 }, (_, index) => 11 + index);
+        const calls: { tool: string; args?: Record<string, unknown> }[] = [];
+        const call = async (_server: string, tool: string, args?: Record<string, unknown>) => {
+            calls.push({ tool, args });
+
+            if (tool === "list") {
+                const first = args?.cursor === undefined;
+                const page = first ? childIds.slice(0, 200) : childIds.slice(200);
+                const body = { tasks: page.map((id) => ({ id })), ...(first ? { nextCursor: "page-2" } : {}) };
+                return { content: [{ type: "text", text: SafeJSON.stringify(body) }] };
+            }
+
+            const id = Number(args?.id);
+            const task =
+                id === 10
+                    ? {
+                          id,
+                          title: "epic",
+                          status: "todo",
+                          children: childIds.slice(0, 200).map((child) => ({ id: child })),
+                      }
+                    : { id, title: `child ${id}`, status: "todo", parentId: 10, children: [] };
+            return { content: [{ type: "text", text: SafeJSON.stringify(task) }] };
+        };
+        const settings = trackerSettings.parse({ server: "tracker", project: "demo" });
+
+        const read = await readTasks(call, settings, { remoteKeys: ["10"], tree: true });
+
+        expect(read).toHaveLength(203);
+        expect(read.at(-1)).toMatchObject({ remoteKey: "212", parentKey: "10" });
+        expect(calls.filter(({ tool }) => tool === "list").map(({ args }) => args)).toEqual([
+            { kind: "task", project: "demo", parent: 10, lens: "all", limit: 200 },
+            { kind: "task", project: "demo", parent: 10, lens: "all", limit: 200, cursor: "page-2" },
+        ]);
+    });
+
     test("the links follow the item: a missing one is made, a dropped one this side made is deleted, a hand-made one stays", async () => {
         const calls: { tool: string; args?: Record<string, unknown> }[] = [];
         const call = async (_server: string, tool: string, args?: Record<string, unknown>) => {
@@ -659,5 +1244,84 @@ describe("the tracker connector", () => {
         expect(calls).toEqual(["create"]);
         expect([...unanswered]).toEqual([]);
         expect(linksOf({ id: 40 })).toBeUndefined();
+    });
+});
+
+describe("unaccept and logged hours (UX round F1)", () => {
+    function session(): WorkSession {
+        return {
+            ctx: ctx(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+        const reply = await callWork(method, params, session());
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    test("unaccept takes an accept back, and refuses once a claim followed it", async () => {
+        const id = await spot("accepted by mistake");
+        await call("accept", { refs: [id] });
+        expect(showItem(db, id)?.item.state).toBe("open");
+
+        await call("unaccept", { refs: [id] });
+        expect(showItem(db, id)?.item.state).toBe("spotted");
+
+        await call("accept", { refs: [id] });
+        await call("claim", { ref: id });
+        await call("release", { ref: id });
+        const refused = await callWork("unaccept", { refs: [id] }, session());
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics.map((d) => d.code)).toEqual(["UNACCEPT_REFUSED"]);
+        expect(showItem(db, id)?.item.state).toBe("open");
+    });
+
+    test("log takes hours, and the outline sums them as spent with the hours left", async () => {
+        const epic = (await call<{ items: Item[] }>("add", { type: "epic", title: "hours epic", estimate: 1 }))
+            .items[0];
+        const task = (
+            await call<{ items: Item[] }>("add", { type: "task", title: "hours task", parent: epic.id, estimate: 5 })
+        ).items[0];
+        await call("log", { ref: task.id, result: "partly", note: "first pass", hours: 2 });
+        await call("log", { ref: task.id, result: "partly", hours: 1.5 });
+        await call("log", { ref: task.id, result: "failed" });
+
+        const shown = await call<OutlineResult>("outline", { root: epic.id });
+        const top = shown.nodes.find((node) => node.ref === epic.id);
+        const leaf = shown.nodes.find((node) => node.ref === task.id);
+        expect(leaf?.hours).toEqual({ estimate: 5, spent: 3.5, left: 1.5 });
+        expect(top?.hours).toEqual({ estimate: 6, spent: 3.5, left: 2.5 });
+
+        const bare = (await call<{ items: Item[] }>("add", { type: "task", title: "no hours", estimate: 2 })).items[0];
+        const alone = await call<OutlineResult>("outline", { root: bare.id });
+        expect(alone.nodes[0]?.hours).toEqual({ estimate: 2 });
+    });
+    test("the owner frees an item another session holds: the claim ends and the item is open", async () => {
+        const id = (await call<{ items: Item[] }>("add", { type: "task", title: "held by a gone session" })).items[0]
+            .id;
+        await call("claim", { ref: id });
+        expect(showItem(db, id)?.item.state).toBe("active");
+
+        const owner: Actor = { ...actor, kind: "owner", harness: "web", sessionId: null, sessionTitle: null };
+        const reply = await callWork("release", { ref: id }, { ...session(), ctx: { ...ctx(), actor: owner } });
+        expect(reply.ok).toBe(true);
+        expect(showItem(db, id)?.item.state).toBe("open");
+        expect(sqlView(db).claims({ item: id, active: true })).toEqual([]);
+
+        // Another session's release of a claim it does not hold stays a no-op.
+        await call("claim", { ref: id });
+        const other: Actor = { ...actor, sessionId: "sess-other" };
+        await callWork("release", { ref: id }, { ...session(), ctx: { ...ctx(), actor: other } });
+        expect(showItem(db, id)?.item.state).toBe("active");
     });
 });

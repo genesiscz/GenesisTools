@@ -27,6 +27,12 @@ interface AppShellProps {
     themeKey?: DashboardKey;
     gridBackground?: boolean;
     scanLinesEffect?: boolean;
+    /** A 44 px top bar for a dense app. Default: the 64 px bar. */
+    compact?: boolean;
+    /** Classes of the content area. Default `p-6`; a full-bleed app passes `p-0`. */
+    mainClassName?: string;
+    /** The element of the top bar's title. Default "h1"; an app whose pages carry their own h1 passes "p". */
+    titleTag?: "h1" | "p";
     children: React.ReactNode;
 }
 
@@ -41,6 +47,9 @@ export function AppShell({
     themeKey,
     gridBackground,
     scanLinesEffect,
+    compact,
+    mainClassName,
+    titleTag: TitleTag = "h1",
     children,
 }: AppShellProps) {
     return (
@@ -58,13 +67,20 @@ export function AppShell({
                 )}
 
                 {sidebar}
-                <SidebarInset className="bg-transparent">
-                    <header className="sticky top-0 z-10 flex min-h-16 items-center gap-3 border-b border-primary/20 bg-background/70 backdrop-blur-xl px-4 py-2.5">
+                <SidebarInset className="min-w-0 bg-transparent">
+                    <header
+                        className={cn(
+                            "sticky top-0 z-10 flex items-center gap-3 border-b border-primary/20 bg-background/70 backdrop-blur-xl px-4",
+                            compact ? "min-h-11 py-1" : "min-h-16 py-2.5"
+                        )}
+                    >
                         <SidebarTrigger className="size-9 p-2 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 transition-colors rounded-lg shrink-0" />
                         <Separator orientation="vertical" className="h-6 bg-amber-500/20 shrink-0" />
                         {title && (
                             <div className="flex flex-col justify-center leading-tight">
-                                <h1 className="text-sm font-semibold tracking-tight gradient-text">{title}</h1>
+                                <TitleTag className="text-sm font-semibold tracking-tight gradient-text">
+                                    {title}
+                                </TitleTag>
                                 {description && <p className="text-[10px] text-muted-foreground">{description}</p>}
                             </div>
                         )}
@@ -79,7 +95,8 @@ export function AppShell({
                         </div>
                     </header>
 
-                    <main className="flex-1 p-6">{children}</main>
+                    {/* SidebarInset is the page's one main landmark; the content area is a plain box in it. */}
+                    <div className={cn("flex-1", mainClassName ?? "p-6")}>{children}</div>
                 </SidebarInset>
             </SidebarProvider>
         </ThemeProvider>

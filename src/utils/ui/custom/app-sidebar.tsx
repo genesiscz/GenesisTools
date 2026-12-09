@@ -34,6 +34,8 @@ export interface SidebarNavGroup {
     label: string;
     theme: SidebarGroupTheme;
     items: SidebarNavItem[];
+    /** What the group shows under its items: a tree or a picker that belongs to this place in the sidebar. */
+    content?: ReactNode;
 }
 
 interface AppSidebarProps {
@@ -115,8 +117,8 @@ export function AppSidebar({
             </SidebarHeader>
 
             <SidebarContent className="px-2">
-                {navGroups.map((group) => (
-                    <SidebarGroup key={group.label}>
+                {navGroups.map((group, index) => (
+                    <SidebarGroup key={group.label || `group-${index}`}>
                         {group.label && (
                             <SidebarGroupLabel className={`${groupLabel[group.theme]} text-[10px] font-semibold`}>
                                 <span className="first-letter:uppercase">{group.label}</span>
@@ -150,9 +152,11 @@ export function AppSidebar({
                                             >
                                                 <LinkComponent to={item.url}>
                                                     <Icon className="h-4 w-4" />
-                                                    <span>{item.title}</span>
+                                                    <span className="min-w-0 flex-1 truncate" title={item.title}>
+                                                        {item.title}
+                                                    </span>
                                                     {item.accessoryLabel && (
-                                                        <span className="ml-auto text-[10px] font-mono text-amber-500/70">
+                                                        <span className="ml-auto shrink-0 text-[10px] font-mono text-amber-500/70">
                                                             {item.accessoryLabel}
                                                         </span>
                                                     )}
@@ -162,6 +166,7 @@ export function AppSidebar({
                                     );
                                 })}
                             </SidebarMenu>
+                            {group.content}
                         </SidebarGroupContent>
                     </SidebarGroup>
                 ))}

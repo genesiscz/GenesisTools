@@ -11,14 +11,16 @@ import {
     type TableShape,
 } from "@genesiscz/utils/output/formatter";
 import type { Reply } from "@genesiscz/utils/output/reply";
-import { escapeTerminalControls } from "@genesiscz/utils/string";
+import { clipOneLine, escapeTerminalControls } from "@genesiscz/utils/string";
+import { type ChangesResult, changeSummary } from "./changes";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
-import type { Change } from "./model/change";
+import type { RowPairings } from "./pairing-rows";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
 import type { WriteData } from "./service";
+import type { Facets, OutlineResult } from "./tree";
 
 const ROW_COLUMNS: TableShape["columns"] = [
     { key: "slot", title: "Slot" },
@@ -35,7 +37,15 @@ export function rowLine(row: ItemRow): string {
     return (row.slot ? [row.slot, ...cells] : cells).join("  ");
 }
 
-function isItemRow(row: ItemRow | Record<string, unknown>): row is ItemRow {
+/** The pairings a `list --pairing` row carries, one indented line each. */
+function pairingLines(row: RowPairings): string[] {
+    return (row.pairings ?? []).map(
+        (pairing) =>
+            `    ${pairing.connector} ${pairing.remoteKey}  ${pairing.state}${pairing.note ? `: ${clipOneLine(escapeTerminalControls(pairing.note), 160)}` : ""}`
+    );
+}
+
+function isItemRow(row: ListResult[number]): row is ItemRow & RowPairings {
     return (
         typeof row.ref === "string" &&
         typeof row.state === "string" &&
@@ -73,45 +83,6 @@ const writeFormatter = defineFormatter<WriteData>({
     },
 });
 
-function summary(change: Change): string {
-    const p = change.payload;
-
-    if (p === null || typeof p !== "object") {
-        return "";
-    }
-
-    const read = (key: string): unknown => Reflect.get(p, key);
-    const from = read("from");
-    const to = read("to");
-
-    if (typeof from === "string" && typeof to === "string") {
-        const why = read("why");
-        return `  ${from} → ${to}${typeof why === "string" ? `: ${why}` : ""}`;
-    }
-
-    const text = read("text");
-
-    if (typeof text === "string") {
-        return `  ${text.slice(0, 100)}`;
-    }
-
-    const kind = read("kind");
-
-    if (typeof kind === "string" && typeof to === "string") {
-        return `  ${kind} ${to}`;
-    }
-
-    const result = read("result");
-
-    if (typeof result === "string") {
-        const measured = read("measured");
-        return `  ${result}${typeof measured === "string" ? ` (${measured})` : ""}`;
-    }
-
-    const title = read("title");
-    return typeof title === "string" ? `  ${title}` : "";
-}
-
 /** The reason and the rule of a role override the change carries, for the end of its log line. */
 function overrideNote(change: ShowResult["log"][number]): string {
     const facts = change.stamp?.facts ?? [];
@@ -134,6 +105,8 @@ function showText(data: ShowResult, section: string | undefined): string[] {
     const head = [
         `${item.id}  ${item.state}  ${item.type}${item.severity ? `  ${item.severity}` : ""}  ${item.project}`,
         item.title,
+        ...(data.ancestors.length > 0 ? [`path: ${data.ancestors.map((row) => row.ref).join(" > ")}`] : []),
+        ...(data.rollup !== undefined ? [`below: ${data.rollup.open}/${data.rollup.total} open`] : []),
     ];
     const fieldLines = Object.entries(item.fields).map(
         ([k, v]) => `  ${k}: ${typeof v === "string" ? v : SafeJSON.stringify(v)}`
@@ -144,7 +117,7 @@ function showText(data: ShowResult, section: string | undefined): string[] {
     ];
     const log = data.log.map(
         (c) =>
-            `  ${c.ts.slice(0, 16)}  ${c.kind}  ${c.actor.sessionTitle ?? c.actor.sessionId ?? c.actor.harness}${summary(c)}${overrideNote(c)}`
+            `  ${c.ts.slice(0, 16)}  ${c.kind}  ${c.actor.sessionTitle ?? c.actor.sessionId ?? c.actor.harness}${changeSummary(c)}${overrideNote(c)}`
     );
 
     switch (section) {
@@ -167,9 +140,31 @@ function showText(data: ShowResult, section: string | undefined): string[] {
                 ...(data.members && data.members.length > 0
                     ? ["members:", ...data.members.map((m) => `  ${rowLine(m)}`)]
                     : []),
+                ...(data.members === undefined && data.children.length > 0
+                    ? ["children:", ...data.children.map((child) => `  ${rowLine(child)}`)]
+                    : []),
                 `log: ${data.log.length} changes (--section log)`,
             ];
     }
+}
+
+function outlineText(data: OutlineResult): string[] {
+    if (data.nodes.length === 0) {
+        return ["(no items)"];
+    }
+
+    const lines = data.nodes.map((node) => {
+        const below = node.rollup.total > 0 ? `  ${node.rollup.open}/${node.rollup.total} open` : "";
+        const row = [node.ref, node.state, node.type].join("  ");
+        const path = node.match || node.type === "project" ? "" : "  (path)";
+        return `${"  ".repeat(node.depth)}${node.slot ? `${node.slot}  ` : ""}${row}${below}  ${node.title}${path}`;
+    });
+    return data.truncated ? [...lines, "(cut at the limit: narrow it with --root, or raise --limit)"] : lines;
+}
+
+function countsLine(counts: Record<string, number>): string {
+    const parts = Object.entries(counts).map(([name, count]) => `${name} ${count}`);
+    return parts.length > 0 ? parts.join(", ") : "-";
 }
 
 function factLine(fact: ContextFact, explain: boolean): string {
@@ -203,6 +198,7 @@ function triageText(rows: TriageRow[], ctx: FormatContext): string[] {
                 row.spottedIn ? `${row.spottedIn.ref} (${row.spottedIn.state}) ${row.spottedIn.title}` : undefined,
             ],
             ["spotted by", row.spottedBy],
+            ["fixed by", row.group === "awaits-owner" ? row.worker : undefined],
         ];
 
         for (const [label, value] of details) {
@@ -276,7 +272,9 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: (rows) =>
                 rows.length === 0
                     ? ["(no items)"]
-                    : rows.map((row) => (isItemRow(row) ? rowLine(row) : SafeJSON.stringify(row))),
+                    : rows.flatMap((row) =>
+                          isItemRow(row) ? [rowLine(row), ...pairingLines(row)] : [SafeJSON.stringify(row)]
+                      ),
             table: (rows) => ({
                 columns:
                     rows.length > 0 && !isItemRow(rows[0])
@@ -286,6 +284,25 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             }),
         }),
         projects: defineFormatter<string[]>({ text: (projects) => projects }),
+        changes: defineFormatter<ChangesResult>({
+            text: (d) =>
+                d.changes.length === 0
+                    ? [`(no changes; head ${d.head})`]
+                    : d.changes.map(
+                          (c) => `${c.seq}  ${c.ts.slice(0, 16)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}`
+                      ),
+            table: (d) => ({
+                columns: [
+                    { key: "seq", title: "Seq" },
+                    { key: "ts", title: "When" },
+                    { key: "project", title: "Project" },
+                    { key: "item", title: "Item" },
+                    { key: "actor", title: "Who" },
+                    { key: "summary", title: "What", max: 100 },
+                ],
+                rows: d.changes.map((c) => ({ ...c })),
+            }),
+        }),
         show: defineFormatter<ShowResult>({ text: (data) => showText(data, view.section) }),
         tree: defineFormatter<TreeResult>({
             text: (data) => [
@@ -294,6 +311,31 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                     `${c.ref}  ${c.type}  ${c.state}  ${c.open}/${c.total} open  ${c.title}`,
                     ...c.members.map((m) => `  ${rowLine(m)}`),
                 ]),
+            ],
+        }),
+        outline: defineFormatter<OutlineResult>({
+            text: outlineText,
+            table: (data) => ({
+                columns: [
+                    { key: "depth", title: "Depth" },
+                    { key: "ref", title: "Ref" },
+                    { key: "state", title: "State" },
+                    { key: "type", title: "Type" },
+                    { key: "open", title: "Open" },
+                    { key: "total", title: "Below" },
+                    { key: "title", title: "Title", max: 100 },
+                ],
+                rows: data.nodes.map((node) => ({ ...node, open: node.rollup.open, total: node.rollup.total })),
+            }),
+        }),
+        facets: defineFormatter<Facets>({
+            text: (data) => [
+                `projects: ${countsLine(data.projects)}`,
+                `states: ${countsLine(data.states)}`,
+                `types: ${countsLine(data.types)}`,
+                `severities: ${countsLine(data.severities)}`,
+                `tags: ${data.tags.map((row) => `${row.tag} ${row.count}`).join(", ") || "-"}`,
+                `workers: ${data.workers.map((row) => `${row.worker} ${row.count}`).join(", ") || "-"}`,
             ],
         }),
         triage: defineFormatter<TriageRow[]>({
@@ -380,14 +422,27 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         spot: writeFormatter,
         add: writeFormatter,
         edit: writeFormatter,
+        move: writeFormatter,
         link: writeFormatter,
         unlink: writeFormatter,
         accept: writeFormatter,
+        unaccept: writeFormatter,
         claim: writeFormatter,
         release: writeFormatter,
         finish: writeFormatter,
+        confirm: writeFormatter,
         drop: writeFormatter,
         comment: writeFormatter,
+        commentEdit: writeFormatter,
+        commentDelete: writeFormatter,
+        point: writeFormatter,
+        unpoint: writeFormatter,
+        watch: defineFormatter<WorkResults["watch"]>({
+            text: (d) => [`${d.item}  ${d.watching ? "watching" : "not watching"}`],
+        }),
+        watching: defineFormatter<WorkResults["watching"]>({
+            text: (d) => (d.items.length === 0 ? ["(watching nothing)"] : d.items),
+        }),
         log: writeFormatter,
         handoff: writeFormatter,
         addMember: writeFormatter,
@@ -427,6 +482,42 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         sync: defineFormatter<WorkResults["sync"]>({
             text: (d) => syncLines(d),
         }),
+        tags: defineFormatter<WorkResults["tags"]>({
+            text: (d) =>
+                d.tags.length === 0
+                    ? ["(no tags)"]
+                    : d.tags.map(
+                          (t) =>
+                              `${t.name}  ${t.usages} items (${t.open} open)${t.saved ? "  saved" : ""}${t.scope ? `  [${t.scope}]` : ""}${t.variants.length > 0 ? `  also ${t.variants.join(", ")}` : ""}`
+                      ),
+            table: (d) => ({
+                columns: [
+                    { key: "name", title: "Tag" },
+                    { key: "saved", title: "Saved" },
+                    { key: "usages", title: "Items" },
+                    { key: "open", title: "Open" },
+                    { key: "scope", title: "Scope" },
+                    { key: "variants", title: "Other spellings" },
+                ],
+                rows: d.tags.map((t) => ({ ...t, variants: t.variants.join(", ") })),
+            }),
+        }),
+        tagSet: defineFormatter<WorkResults["tagSet"]>({
+            text: (d) => [
+                `${d.tag.name}  ${d.tag.saved ? "saved" : "ad hoc"}${d.tag.color ? `  ${d.tag.color}` : ""}  ${d.tag.usages} items`,
+            ],
+        }),
+        tagRename: defineFormatter<WorkResults["tagRename"]>({
+            text: (d) => [`${d.merged ? "merged" : "renamed"} on ${d.items} items`],
+        }),
+        tagDelete: defineFormatter<WorkResults["tagDelete"]>({ text: (d) => [`removed from ${d.items} items`] }),
+        uiGet: defineFormatter<WorkResults["uiGet"]>({
+            text: (d) =>
+                Object.entries(d.values).map(([key, entry]) =>
+                    entry === null ? `${key}  (none)` : `${key}  rev ${entry.rev}  ${SafeJSON.stringify(entry.value)}`
+                ),
+        }),
+        uiSet: defineFormatter<WorkResults["uiSet"]>({ text: (d) => [`rev ${d.rev}`] }),
         batch: defineFormatter<Reply<unknown>[]>({
             text: (replies) => replies.map((r, i) => `${i + 1}. ${r.verb}: ${r.ok ? "ok" : "failed"}`),
         }),

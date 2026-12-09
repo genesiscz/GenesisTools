@@ -31,7 +31,7 @@ export async function callWorkHere(
         {
             actor:
                 options.atSurface !== undefined
-                    ? ownerAtSurface(options.atSurface.project, "hub")
+                    ? ownerAtSurface(options.atSurface.project, options.atSurface.surface ?? "hub")
                     : actorHere({ model: !read }),
             quiet: options.quiet ?? true,
         }

@@ -66,7 +66,7 @@ describe("port registry", () => {
         const ports = Object.values(DASHBOARDS).map((entry) => entry.port);
 
         expect(ports.toSorted((a, b) => a - b)).toEqual([
-            3000, 3042, 3069, 3071, 3072, 3073, 3074, 3075, 3076, 3077, 3088, 3096, 7243, 7251,
+            3000, 3042, 3069, 3071, 3072, 3073, 3074, 3075, 3076, 3077, 3078, 3088, 3096, 7243, 7251,
         ]);
 
         for (const entry of Object.values(DASHBOARDS)) {

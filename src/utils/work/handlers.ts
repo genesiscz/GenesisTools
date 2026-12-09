@@ -2,8 +2,22 @@
  * The handler of each method of `workApi`. Every door calls these: the CLI, the MCP tools, the REPL and the actions
  * area. A handler returns a `Reply`; it never prints.
  */
-import { errorDiagnostic, failReply, infoDiagnostic, okReply, type Reply } from "@genesiscz/utils/output/reply";
+
+import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import {
+    type Diagnostic,
+    errorDiagnostic,
+    failReply,
+    infoDiagnostic,
+    okReply,
+    type Reply,
+    type ReplyReceipt,
+    warningDiagnostic,
+} from "@genesiscz/utils/output/reply";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
+import { dropAttachment, isStoredAttachment } from "./attachments";
+import { type ChangesResult, changesFeed } from "./changes";
+import { commentAndTell } from "./comment";
 import {
     noteStandingDrift,
     type PullReport,
@@ -22,8 +36,8 @@ import {
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
-import type { Item } from "./model/item";
-import { ITEM_TYPES, type ItemType, isOpenState, OPEN_STATES, type Severity } from "./model/vocab";
+import type { Actor, Item } from "./model/item";
+import { ITEM_TYPES, type ItemType, isDerivedTag, isOpenState, OPEN_STATES, type Severity } from "./model/vocab";
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
 import { pairingsForRows, type RowPairings } from "./pairing-rows";
 import {
@@ -59,7 +73,22 @@ import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from
 import type { WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
-import { selectItems } from "./store/view";
+import { type CreatorMatch, type ListFilter, selectItems, sqlView } from "./store/view";
+import {
+    canonicalTags,
+    deleteFromRegistry,
+    findTag,
+    listTags,
+    renameInRegistry,
+    setTag,
+    type TagRow,
+    taggedItems,
+    tagKey,
+} from "./tags";
+import { findTemplate, parseTemplates, templatedAdd, WORK_TEMPLATES_KEY } from "./templates";
+import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
+import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
+import { setWatch, watchedItems, watcherOf } from "./watch";
 
 export interface CallOptions {
     request?: string;
@@ -131,13 +160,16 @@ export interface ConfigResult {
     rows: ConfigRow[];
 }
 
-export type ListResult = (ItemRow | Record<string, unknown>)[];
+export type ListResult = ((ItemRow & RowPairings) | Record<string, unknown>)[];
 
 export interface WorkResults {
     list: ListResult;
     projects: string[];
+    changes: ChangesResult;
     show: ShowResult;
     tree: TreeResult;
+    outline: OutlineResult;
+    facets: Facets;
     triage: (TriageRow & RowPairings)[];
     context: ContextResult;
     config: ConfigResult;
@@ -145,14 +177,23 @@ export interface WorkResults {
     spot: WriteData;
     add: WriteData;
     edit: WriteData;
+    move: WriteData;
     link: WriteData;
     unlink: WriteData;
     accept: WriteData;
+    unaccept: WriteData;
     claim: WriteData;
     release: WriteData;
     finish: WriteData;
+    confirm: WriteData;
     drop: WriteData;
     comment: WriteData;
+    commentEdit: WriteData;
+    commentDelete: WriteData;
+    point: WriteData;
+    unpoint: WriteData;
+    watch: { item: string; watching: boolean };
+    watching: { items: string[] };
     log: WriteData;
     reopen: ReopenData;
     handoff: WriteData;
@@ -161,6 +202,12 @@ export interface WorkResults {
     unpair: { removed: boolean };
     pull: PullReport;
     sync: SyncReport;
+    tags: { tags: TagRow[] };
+    tagSet: { tag: TagRow };
+    tagRename: { items: number; merged: boolean };
+    tagDelete: { items: number };
+    uiGet: { values: Record<string, UiStateEntry | null> };
+    uiSet: { rev: number };
     batch: Reply<unknown>[];
 }
 
@@ -173,19 +220,21 @@ export type WorkHandlers = {
     [M in WorkMethodName]: (params: WorkParams<M>, session: WorkSession) => Promise<Reply<WorkResults[M]>>;
 };
 
-function fieldsOf(p: {
-    where?: string;
-    why?: string;
-    userSees?: string;
-    cost?: string;
-    existedBefore?: boolean;
-    production?: boolean;
+function fieldsOf<V extends string | null, B extends boolean | null>(p: {
+    where?: V;
+    why?: V;
+    userSees?: V;
+    cost?: V;
+    measured?: V;
+    existedBefore?: B;
+    production?: B;
 }) {
     return {
         ...(p.where !== undefined ? { where: p.where } : {}),
         ...(p.why !== undefined ? { why: p.why } : {}),
         ...(p.userSees !== undefined ? { userSees: p.userSees } : {}),
         ...(p.cost !== undefined ? { cost: p.cost } : {}),
+        ...(p.measured !== undefined ? { measured: p.measured } : {}),
         ...(p.existedBefore !== undefined ? { existedBefore: p.existedBefore } : {}),
         ...(p.production !== undefined ? { production: p.production } : {}),
     };
@@ -193,6 +242,181 @@ function fieldsOf(p: {
 
 function strip<T extends Record<string, unknown>>(value: T): T {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
+}
+
+/** The columns of `list --fields` that a plain row does not carry; each kind is read only when a caller asks for it. */
+const FAMILY_COLUMNS = ["parent", "children"];
+const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created"];
+/** The row of `list --order updated` without `--fields`: the plain row and when the item changed last. */
+const UPDATED_LIST_COLUMNS = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "updated"];
+
+/**
+ * The worker filter of list and outline. "me" is this session. An owner at the hub or the widget has no session, so
+ * "me" for an owner is every item whose last worker was an owner, at any surface.
+ */
+function workerFilter(worker: string | string[] | undefined, actor: Actor): Pick<ListFilter, "workers"> {
+    const values = listOf(worker);
+
+    if (values === undefined) {
+        return {};
+    }
+
+    return {
+        workers: values.map((value) => {
+            if (value === "none") {
+                return { none: true };
+            }
+
+            if (value !== "me") {
+                return { session: value };
+            }
+
+            return actor.kind === "owner" ? { kind: "owner" as const } : { session: actor.sessionId ?? "-" };
+        }),
+    };
+}
+
+/** One value or a comma list, or an array of them, as a list; absent stays absent. */
+function listOf(value: string | string[] | undefined): string[] | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+
+    return (Array.isArray(value) ? value : [value])
+        .flatMap((entry) => entry.split(","))
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+}
+
+/** The filters list and outline share, from the method table's params to the store's filter. */
+function readFilterOf(
+    p: {
+        projects?: string[];
+        tag?: string | string[];
+        tagMode?: "any" | "all";
+        notTag?: string[];
+        worker?: string | string[];
+        ready?: boolean;
+        blocked?: boolean;
+        createdAfter?: string;
+        createdBefore?: string;
+        createdBy?: string | string[];
+    },
+    actor: Actor
+): Partial<ListFilter> {
+    return strip({
+        projects: p.projects,
+        tags: listOf(p.tag),
+        tagMode: p.tagMode,
+        notTags: p.notTag,
+        ...workerFilter(p.worker, actor),
+        ready: p.ready,
+        blocked: p.blocked,
+        createdAfter: p.createdAfter,
+        createdBefore: p.createdBefore,
+        creators: listOf(p.createdBy)?.map((value): CreatorMatch => {
+            if (value === "owner" || value === "agent") {
+                return { kind: value };
+            }
+
+            if (value !== "me") {
+                return { session: value };
+            }
+
+            return actor.kind === "owner" ? { kind: "owner" } : { session: actor.sessionId ?? "-" };
+        }),
+    });
+}
+
+const LIST_ORDER = { created: undefined, updated: "updated", rank: "manual", due: "due" } as const;
+
+function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly string[]): Record<string, unknown>[] {
+    const refs = rows.map((row) => row.ref);
+    const family = fields.some((field) => FAMILY_COLUMNS.includes(field)) ? familyOf(db, refs) : null;
+    const items =
+        refs.length > 0 && fields.some((field) => ITEM_COLUMNS.includes(field))
+            ? new Map(selectItems(db, { ids: refs, limit: 5000 }).map((item) => [item.id as string, item]))
+            : null;
+    return rows.map((row) => {
+        const item = items?.get(row.ref);
+        const all: Record<string, unknown> = {
+            ...row,
+            ...family?.get(row.ref),
+            ...(item !== undefined
+                ? {
+                      rank: item.rank,
+                      due: item.fields.due,
+                      tags: item.tags,
+                      updated: item.updatedTs,
+                      created: item.createdTs,
+                  }
+                : {}),
+        };
+        return Object.fromEntries(fields.map((field) => [field, all[field]]));
+    });
+}
+
+function isDay(value: string): boolean {
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+}
+
+/** A planning date must be a real day. The check is here and not in the schema, so the reply names the flag. */
+function planRefusal(verb: string, p: { start?: string | null; due?: string | null }): Reply<never> | null {
+    for (const key of ["start", "due"] as const) {
+        const value = p[key];
+
+        if (typeof value === "string" && !isDay(value)) {
+            return failReply(verb, [
+                errorDiagnostic("INVALID_DATE", `--${key} takes a day as YYYY-MM-DD, not "${value}".`, key),
+            ]);
+        }
+    }
+
+    return null;
+}
+
+/**
+ * The params of an add with its template's fields filled in (M1-15): the template is looked up by id or name among
+ * the saved "work.templates" and the built-ins, in the project the item lands in.
+ */
+/**
+ * The session an add runs in: a child lives in its parent's project, whatever project the caller stands in (a web
+ * call without one, a CLI in another checkout), so it never lands in "unknown" beside its parent (W3-9). The rules
+ * the caller's project carried do not apply there, so they are left for the write to resolve.
+ */
+function inParentProject(session: WorkSession, parent: string | undefined): WorkSession {
+    const project = parent === undefined ? undefined : sqlView(session.ctx.db).resolve(parent)?.item.project;
+
+    if (project === undefined || project === session.ctx.project) {
+        return session;
+    }
+
+    const { rules: _callerRules, ...ctx } = session.ctx;
+    return { ...session, ctx: { ...ctx, project } };
+}
+
+function withTemplate(session: WorkSession, p: WorkParams<"add">): WorkParams<"add"> | Reply<never> {
+    if (p.template === undefined) {
+        return p;
+    }
+
+    const db = session.ctx.db;
+    const parentProject = p.parent === undefined ? undefined : sqlView(db).resolve(p.parent)?.item.project;
+    const project = parentProject ?? session.ctx.project;
+    const saved = parseTemplates(uiGet(db, [WORK_TEMPLATES_KEY])[WORK_TEMPLATES_KEY]?.value);
+    const template = findTemplate(saved, project, p.template);
+
+    if (template === undefined) {
+        return failReply("add", [
+            errorDiagnostic(
+                "NOT_FOUND",
+                `No template "${p.template}" in ${project}; \`${workTemplatesCommand()}\` lists the saved ones, and bug-report, feature-acceptance and test-case are built in.`,
+                "template"
+            ),
+        ]);
+    }
+
+    return { ...p, ...templatedAdd(template, p) };
 }
 
 /** The session's context with this call's owner words and override. */
@@ -333,6 +557,107 @@ function rulesForConfig(session: WorkSession, project: string): Promise<LoadedRu
         : loadWorkRules({ ...location, configPath: session.configPath });
 }
 
+/** A tag that a state gives is the store's: it has no registry row, and a rename or a delete never touches it. */
+function tagRefusal(verb: string, name: string, field: string): Reply<never> | null {
+    if (name === "") {
+        return failReply(verb, [errorDiagnostic("FIELD_REQUIRED", "A tag name is required.", field)]);
+    }
+
+    return isDerivedTag(name)
+        ? failReply(verb, [
+              errorDiagnostic("TAG_DERIVED", `The store sets ${name} from the state; it cannot be changed.`, field),
+          ])
+        : null;
+}
+
+function nowOf(session: WorkSession): string {
+    return session.ctx.now?.() ?? new Date().toISOString();
+}
+
+/** One write lock around a registry change; a dry run rolls it back after reading the result. */
+function inTransaction<T>(db: WorkContext["db"], dryRun: boolean, body: () => T): T {
+    db.run("BEGIN IMMEDIATE");
+
+    try {
+        const result = body();
+        db.run(dryRun ? "ROLLBACK" : "COMMIT");
+        return result;
+    } catch (error) {
+        db.run("ROLLBACK");
+        throw error;
+    }
+}
+
+/** The items side of a tag rename or delete: one write of one edit per item that carries the tag in any spelling. */
+async function retagItems(
+    session: WorkSession,
+    input: { verb: string; from: string; to: string | null; project?: string }
+): Promise<
+    | { ok: true; items: number; extra: { diagnostics?: Diagnostic[]; receipt?: ReplyReceipt; dryRun?: boolean } }
+    | { ok: false; reply: Reply<never> }
+> {
+    const refs = taggedItems(session.ctx.db, input.from, input.project);
+
+    if (refs.length === 0) {
+        return { ok: true, items: 0, extra: session.call.dryRun === true ? { dryRun: true } : {} };
+    }
+
+    const reply = await run(session, { verb: "retag", refs, from: input.from, to: input.to });
+
+    if (!reply.ok) {
+        return { ok: false, reply: failReply(input.verb, reply.diagnostics, reply.next) };
+    }
+
+    return {
+        ok: true,
+        items: reply.data.items.length,
+        extra: strip({ diagnostics: reply.diagnostics, receipt: reply.receipt, dryRun: reply.dryRun }),
+    };
+}
+
+/** The tags of an add or an edit in the registry's spelling, one per case-insensitive name. */
+function tagsOf(session: WorkSession, tags: string[] | undefined, ref?: string): string[] | undefined {
+    if (tags === undefined) {
+        return undefined;
+    }
+
+    const project = ref === undefined ? session.ctx.project : sqlView(session.ctx.db).resolve(ref)?.item.project;
+    return canonicalTags(session.ctx.db, tags, project);
+}
+
+/**
+ * Soft checks of an add or an edit that the store accepts: a start after the due day, a title that belongs in the
+ * text. They ride the reply (and a dry run's reply) as warnings on the field.
+ */
+function planWarnings(p: { title?: string; start?: string | null; due?: string | null }, item?: Item): Diagnostic[] {
+    const start = p.start === undefined ? item?.fields.start : (p.start ?? undefined);
+    const due = p.due === undefined ? item?.fields.due : (p.due ?? undefined);
+    const title = p.title?.trim() ?? "";
+    const out: Diagnostic[] = [];
+
+    if (start !== undefined && due !== undefined && start > due) {
+        out.push(warningDiagnostic("START_AFTER_DUE", `The start ${start} is after the due day ${due}.`, "start"));
+    }
+
+    if (title.length > TITLE_SOFT_LIMIT) {
+        out.push(
+            warningDiagnostic(
+                "TITLE_LONG",
+                `The title has ${title.length} characters; over ${TITLE_SOFT_LIMIT}, move the rest into the text.`,
+                "title"
+            )
+        );
+    }
+
+    return out;
+}
+
+const TITLE_SOFT_LIMIT = 200;
+
+function withWarnings<T>(reply: Reply<T>, warnings: readonly Diagnostic[]): Reply<T> {
+    return warnings.length === 0 ? reply : { ...reply, diagnostics: [...reply.diagnostics, ...warnings] };
+}
+
 export const workHandlers: WorkHandlers = {
     async list(p, session) {
         if (p.after !== undefined && p.under !== undefined) {
@@ -343,7 +668,16 @@ export const workHandlers: WorkHandlers = {
                 ),
             ]);
         }
-        const workerSession = p.worker === "me" ? (session.ctx.actor.sessionId ?? "-") : p.worker;
+
+        if (p.after !== undefined && p.order === "updated") {
+            return failReply("list", [
+                errorDiagnostic(
+                    "INCOMPATIBLE_FILTERS",
+                    "The after cursor pages by creation order; with order updated, ask for a limit instead."
+                ),
+            ]);
+        }
+
         const result = listItems(
             session.ctx.db,
             strip({
@@ -353,10 +687,14 @@ export const workHandlers: WorkHandlers = {
                 states: p.state,
                 types: p.type,
                 severities: p.severity,
-                tag: p.tag,
-                workerSession,
+                ...readFilterOf(p, session.ctx.actor),
+                pairingStates: p.pairing,
                 limit: p.limit,
                 after: p.after,
+                order: p.order === undefined ? undefined : LIST_ORDER[p.order],
+                deep: p.deep,
+                top: p.top,
+                q: p.q,
             })
         );
 
@@ -364,11 +702,28 @@ export const workHandlers: WorkHandlers = {
             return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
         }
 
-        const fields = p.fields;
-        const rows: ListResult = fields
-            ? result.rows.map((row) => Object.fromEntries(fields.map((f) => [f, Reflect.get(row, f)])))
-            : result.rows;
-        return okReply("list", rows);
+        const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);
+        const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
+
+        if (p.pairing === undefined) {
+            return okReply("list", rows);
+        }
+
+        // A row carries only the pairings in the asked states, the ones the filter matched it by.
+        const asked = new Set<string>(p.pairing);
+        const withPairings = await pairingsForRows(
+            session.ctx,
+            result.rows.map((row) => row.ref)
+        );
+        return okReply(
+            "list",
+            rows.map((row, index) => {
+                const pairings = withPairings(result.rows[index]).pairings?.filter((pairing) =>
+                    asked.has(pairing.state)
+                );
+                return pairings !== undefined && pairings.length > 0 ? { ...row, pairings } : row;
+            })
+        );
     },
 
     async projects(_p, session) {
@@ -384,7 +739,8 @@ export const workHandlers: WorkHandlers = {
     async show(p, session) {
         const db = session.ctx.db;
         const ref = p.ref.trim();
-        let shown = showItem(db, ref);
+        const watcher = watcherOf(session.ctx.actor);
+        let shown = showItem(db, ref, watcher);
         if (shown === null && ref.startsWith("t_")) {
             const imported = db
                 .query<{ item: string }, [string, string]>(
@@ -392,17 +748,29 @@ export const workHandlers: WorkHandlers = {
                 )
                 .get(SESSION_TODO_POINTER, ref);
             if (imported) {
-                shown = showItem(db, imported.item);
+                shown = showItem(db, imported.item, watcher);
             } else {
                 const row = session.legacySessionTodo?.(ref);
                 if (row) {
-                    shown = { item: legacySessionTodoItem(row), refs: { out: [], in: [] }, pointers: [], log: [] };
+                    shown = {
+                        item: legacySessionTodoItem(row),
+                        refs: { out: [], in: [] },
+                        pointers: [],
+                        log: [],
+                        ancestors: [],
+                        children: [],
+                        watching: false,
+                    };
                 }
             }
         }
-        return shown === null
-            ? failReply("show", [errorDiagnostic("NOT_FOUND", `No item ${p.ref}.`)])
-            : okReply("show", shown);
+        if (shown === null) {
+            return failReply("show", [errorDiagnostic("NOT_FOUND", `No item ${p.ref}.`)]);
+        }
+
+        // The pairings ride the read, so a detail view shows each outside copy with its state.
+        const { pairings } = (await pairingsForRows(session.ctx, [shown.item.id]))({ ref: shown.item.id });
+        return okReply("show", pairings === undefined ? shown : { ...shown, pairings });
     },
 
     async tree(p, session) {
@@ -439,6 +807,67 @@ export const workHandlers: WorkHandlers = {
             containers: out.map((row) => withPairings({ ...row, members: row.members.map(withPairings) })),
             spotted,
         });
+    },
+
+    async outline(p, session) {
+        const result = outline(
+            session.ctx.db,
+            strip({
+                project: p.project,
+                // No project, no projects and no root: every project.
+                all: p.all ?? (p.project === undefined && p.projects === undefined && p.root === undefined),
+                root: p.root,
+                depth: p.depth,
+                states: p.state,
+                types: p.type,
+                severities: p.severity,
+                ...readFilterOf(p, session.ctx.actor),
+                q: p.q,
+                closed: p.closed,
+                order: p.order,
+                limit: p.limit,
+            })
+        );
+        return "missing" in result
+            ? failReply("outline", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)])
+            : okReply("outline", result);
+    },
+
+    async facets(p, session) {
+        const result = facets(
+            session.ctx.db,
+            strip({
+                project: p.root === undefined ? p.project : undefined,
+                projects: p.projects,
+                all: p.all,
+                root: p.root,
+            })
+        );
+        return "missing" in result
+            ? failReply("facets", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)])
+            : okReply("facets", result);
+    },
+
+    async changes(p, session) {
+        const item = p.item === undefined ? undefined : (sqlView(session.ctx.db).resolve(p.item)?.item.id ?? p.item);
+        // The CLI gives every value as text: a number there is a seq.
+        const since = typeof p.since === "string" && /^\d+$/.test(p.since) ? Number(p.since) : p.since;
+        return okReply(
+            "changes",
+            changesFeed(
+                session.ctx.db,
+                strip({
+                    project: p.project,
+                    projects: p.projects,
+                    item,
+                    actor: p.actor,
+                    kinds: p.kinds,
+                    since,
+                    before: p.before,
+                    limit: p.limit,
+                })
+            )
+        );
     },
 
     async triage(p, session) {
@@ -535,11 +964,32 @@ export const workHandlers: WorkHandlers = {
         );
     },
 
-    async add(p, session) {
-        return run(
-            session,
+    async add(given, session) {
+        const refused = planRefusal("add", given);
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const p = withTemplate(session, given);
+
+        if ("ok" in p) {
+            return p;
+        }
+
+        if (p.type === undefined) {
+            return failReply("add", [
+                errorDiagnostic("MISSING_TYPE", "add needs --type, or a --template that names one.", "type"),
+            ]);
+        }
+
+        const plan = { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) };
+        const warnings = planWarnings(p);
+        const reply = await run(
+            inParentProject(session, p.parent),
             strip({
                 verb: "add" as const,
+                severity: p.severity,
                 title: p.title,
                 type: p.type,
                 parent: p.parent,
@@ -547,12 +997,22 @@ export const workHandlers: WorkHandlers = {
                 for: p.for,
                 body: p.body,
                 acceptance: p.acceptance,
+                tags: tagsOf(session, p.tags),
+                fields: Object.keys(plan).length > 0 ? plan : undefined,
             })
         );
+        return withWarnings(reply, warnings);
     },
 
     async edit(p, session) {
-        return run(
+        const refused = planRefusal("edit", p);
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const warnings = planWarnings(p, sqlView(session.ctx.db).resolve(p.ref)?.item);
+        const reply = await run(
             session,
             strip({
                 verb: "edit" as const,
@@ -562,8 +1022,28 @@ export const workHandlers: WorkHandlers = {
                 parent: p.parent,
                 for: p.for,
                 title: p.title,
+                body: p.body,
+                acceptance: p.acceptance,
+                tags: tagsOf(session, p.tags, p.ref),
                 during: p.during,
-                fields: fieldsOf(p),
+                fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
+                ifRev: p.ifRev,
+            })
+        );
+        return withWarnings(reply, warnings);
+    },
+
+    async move(p, session) {
+        return run(
+            session,
+            strip({
+                verb: "move" as const,
+                ref: p.ref,
+                parent: p.parent,
+                before: p.before,
+                after: p.after,
+                project: p.project,
+                ifRev: p.ifRev,
             })
         );
     },
@@ -577,33 +1057,118 @@ export const workHandlers: WorkHandlers = {
     },
 
     async accept(p, session) {
-        return run(session, strip({ verb: "accept" as const, refs: p.refs, type: p.type, severity: p.severity }));
+        return run(
+            session,
+            strip({ verb: "accept" as const, refs: p.refs, type: p.type, severity: p.severity, ifRev: p.ifRev })
+        );
+    },
+
+    async unaccept(p, session) {
+        return run(session, strip({ verb: "unaccept" as const, refs: p.refs, ifRev: p.ifRev }));
     },
 
     async claim(p, session) {
-        return run(session, { verb: "claim", ref: p.ref });
+        return run(session, strip({ verb: "claim" as const, ref: p.ref, ifRev: p.ifRev }));
     },
 
     async release(p, session) {
-        return run(session, { verb: "release", ref: p.ref });
+        return run(session, strip({ verb: "release" as const, ref: p.ref, ifRev: p.ifRev }));
     },
 
     async finish(p, session) {
-        return run(session, strip({ verb: "finish" as const, ref: p.ref, proof: p.proof, commits: p.commits }));
+        return run(
+            session,
+            strip({ verb: "finish" as const, ref: p.ref, proof: p.proof, commits: p.commits, ifRev: p.ifRev })
+        );
+    },
+
+    async confirm(p, session) {
+        return run(session, strip({ verb: "confirm" as const, refs: p.refs, ifRev: p.ifRev }));
     },
 
     async drop(p, session) {
-        return run(session, { verb: "drop", refs: p.refs, why: p.why });
+        return run(session, strip({ verb: "drop" as const, refs: p.refs, why: p.why, ifRev: p.ifRev }));
     },
 
     async comment(p, session) {
-        return run(session, { verb: "comment", ref: p.ref, text: p.text });
+        return commentAndTell(
+            callContext(session),
+            strip({
+                ref: p.ref,
+                text: p.text,
+                mentions: p.mentions,
+                request: session.call.request,
+                dryRun: session.call.dryRun,
+            })
+        );
+    },
+
+    async commentEdit(p, session) {
+        return run(session, { verb: "comment-edit", ref: p.ref, comment: p.comment, text: p.text });
+    },
+
+    async commentDelete(p, session) {
+        return run(session, { verb: "comment-delete", ref: p.ref, comment: p.comment });
+    },
+
+    async point(p, session) {
+        const meta: Record<string, string> = {
+            ...(p.label !== undefined ? { label: p.label } : {}),
+            ...(p.mime !== undefined ? { mime: p.mime } : {}),
+        };
+        const pointer = { kind: p.kind, target: p.target, ...(Object.keys(meta).length > 0 ? { meta } : {}) };
+        return run(session, { verb: "point", ref: p.ref, pointer });
+    },
+
+    async unpoint(p, session) {
+        const reply = await run(session, { verb: "unpoint", ref: p.ref, kind: p.kind, target: p.target });
+
+        // A stored copy goes with its last pointer, so the folder does not grow with removed screenshots (w_tgovp3em).
+        if (reply.ok && session.call.dryRun !== true && isStoredAttachment(p.target)) {
+            const named = session.ctx.db.query("SELECT 1 FROM pointers WHERE target = ? LIMIT 1").get(p.target);
+
+            if (named === null) {
+                dropAttachment(p.target);
+            }
+        }
+
+        return reply;
+    },
+
+    async watch(p, session) {
+        const db = session.ctx.db;
+        const item = sqlView(db).resolve(p.ref)?.item.id;
+
+        if (item === undefined) {
+            return failReply("watch", [errorDiagnostic("NOT_FOUND", `No item ${p.ref}.`, "ref")]);
+        }
+
+        const watching = p.on !== false;
+        const dryRun = session.call.dryRun === true;
+
+        if (!dryRun) {
+            setWatch(db, { item, who: watcherOf(session.ctx.actor), on: watching, now: nowOf(session) });
+        }
+
+        return okReply("watch", { item, watching }, dryRun ? { dryRun } : {});
+    },
+
+    async watching(p, session) {
+        const who = p.who === undefined || p.who === "me" ? watcherOf(session.ctx.actor) : p.who;
+        return okReply("watching", { items: watchedItems(session.ctx.db, who) });
     },
 
     async log(p, session) {
         return run(
             session,
-            strip({ verb: "log" as const, ref: p.ref, result: p.result, note: p.note, measured: p.measured })
+            strip({
+                verb: "log" as const,
+                ref: p.ref,
+                result: p.result,
+                note: p.note,
+                measured: p.measured,
+                hours: p.hours,
+            })
         );
     },
 
@@ -615,6 +1180,7 @@ export const workHandlers: WorkHandlers = {
                 ref: p.ref,
                 why: p.why,
                 deliver: p.deliver,
+                ifRev: p.ifRev,
                 request: session.call.request,
                 dryRun: session.call.dryRun,
             })
@@ -699,29 +1265,30 @@ export const workHandlers: WorkHandlers = {
         }
 
         const project = p.project ?? session.ctx.project;
-        if (session.call.dryRun === true) {
-            return okReply(
-                "pull",
-                { made: [], updated: [], drift: [] },
-                {
-                    dryRun: true,
-                    diagnostics: [
-                        infoDiagnostic(
-                            "PREVIEW",
-                            `Would pull ${p.keys.length} item(s) from ${p.connector} into ${project}.`
-                        ),
-                    ],
-                }
-            );
-        }
-
+        // A dry run reads the outside as a pull does, then throws its writes away.
+        const dryRun = session.call.dryRun === true;
         const random = session.ctx.random ?? randomItemSuffix;
         try {
             const report = await pullRemote(
                 { ...sync.deps, project, newId: () => newItemId(random) },
-                { connector: p.connector, remoteKeys: p.keys }
+                { connector: p.connector, remoteKeys: p.keys, tree: p.tree === true, preview: dryRun }
             );
-            return okReply("pull", report);
+
+            if (!dryRun) {
+                return okReply("pull", report);
+            }
+
+            const make = report.preview?.make.length ?? 0;
+            const update = report.preview?.update.length ?? 0;
+            return okReply("pull", report, {
+                dryRun: true,
+                diagnostics: [
+                    infoDiagnostic(
+                        "PREVIEW",
+                        `Would make ${make} and change ${update} item(s) from ${p.connector} in ${project}; nothing was written.`
+                    ),
+                ],
+            });
         } catch (error) {
             return failReply("pull", [errorDiagnostic("CONNECTOR_PULL_FAILED", String(error), "connector")]);
         }
@@ -881,11 +1448,149 @@ export const workHandlers: WorkHandlers = {
         return run(session, { verb: "add-member", refs: p.refs, to: p.to });
     },
 
+    async tags(p, session) {
+        return okReply("tags", {
+            tags: listTags(session.ctx.db, strip({ project: p.project, q: p.q, all: p.all, limit: p.limit })),
+        });
+    },
+
+    async tagSet(p, session) {
+        const name = p.name.trim();
+        const refused = tagRefusal("tagSet", name, "name");
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const db = session.ctx.db;
+        const scope = p.scope?.trim() ?? "";
+        const dryRun = session.call.dryRun === true;
+        const tag = inTransaction(db, dryRun, () => {
+            setTag(db, strip({ name, scope, saved: p.saved, color: p.color, note: p.note }), nowOf(session));
+            return findTag(db, name, scope === "" ? undefined : scope);
+        });
+
+        return tag === null
+            ? failReply("tagSet", [errorDiagnostic("NOT_FOUND", `No tag ${name}.`, "name")])
+            : okReply("tagSet", { tag }, dryRun ? { dryRun } : {});
+    },
+
+    async tagRename(p, session) {
+        const from = p.from.trim();
+        const to = p.to.trim();
+        const refused = tagRefusal("tagRename", from, "from") ?? tagRefusal("tagRename", to, "to");
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const db = session.ctx.db;
+        const source = findTag(db, from, p.project);
+
+        if (source === null) {
+            return failReply("tagRename", [errorDiagnostic("NOT_FOUND", `No tag ${from}.`, "from")]);
+        }
+
+        // A name that exists in any spelling merges, and the merge keeps that tag's spelling.
+        const target = tagKey(from) === tagKey(to) ? null : findTag(db, to, p.project);
+        const name = target?.name ?? to;
+        const retag = await retagItems(session, { verb: "tagRename", from, to: name, project: p.project });
+
+        if (!retag.ok) {
+            return retag.reply;
+        }
+
+        if (session.call.dryRun !== true) {
+            renameInRegistry(db, strip({ from, to: name, project: p.project, now: nowOf(session) }));
+        }
+
+        return okReply("tagRename", { items: retag.items, merged: target !== null }, retag.extra);
+    },
+
+    async tagDelete(p, session) {
+        const name = p.name.trim();
+        const refused = tagRefusal("tagDelete", name, "name");
+
+        if (refused !== null) {
+            return refused;
+        }
+
+        const db = session.ctx.db;
+
+        if (findTag(db, name, p.project) === null) {
+            return failReply("tagDelete", [errorDiagnostic("NOT_FOUND", `No tag ${name}.`, "name")]);
+        }
+
+        const retag = await retagItems(session, { verb: "tagDelete", from: name, to: null, project: p.project });
+
+        if (!retag.ok) {
+            return retag.reply;
+        }
+
+        if (session.call.dryRun !== true) {
+            deleteFromRegistry(db, strip({ name, project: p.project }));
+        }
+
+        return okReply("tagDelete", { items: retag.items }, retag.extra);
+    },
+
+    async uiGet(p, session) {
+        return okReply("uiGet", { values: uiGet(session.ctx.db, p.keys) });
+    },
+
+    async uiSet(p, session) {
+        const dryRun = session.call.dryRun === true;
+        const outcome = uiSet(session.ctx.db, {
+            key: p.key,
+            value: p.value,
+            ifRev: p.ifRev,
+            now: nowOf(session),
+            dryRun,
+        });
+
+        if (outcome.ok) {
+            return okReply("uiSet", { rev: outcome.rev }, dryRun ? { dryRun } : {});
+        }
+
+        if (outcome.code !== "REV_CONFLICT") {
+            return failReply("uiSet", [
+                errorDiagnostic(outcome.code, outcome.message, outcome.code === "BAD_KEY" ? "key" : "value"),
+            ]);
+        }
+
+        return failReply("uiSet", [
+            {
+                ...errorDiagnostic(
+                    "REV_CONFLICT",
+                    `${p.key} is at revision ${outcome.rev}, not ${p.ifRev}; read it again. Nothing was written.`,
+                    "ifRev"
+                ),
+                data: {
+                    rev: outcome.rev,
+                    ...(outcome.changedTs !== undefined ? { changedTs: outcome.changedTs } : {}),
+                    fields: ["value"],
+                },
+            },
+        ]);
+    },
+
     async batch(p, session) {
         const replies: Reply<unknown>[] = [];
 
         for (const [index, call] of p.calls.entries()) {
-            const reply = await callWork(call.method, call.params, {
+            const resolved = resolveBatchRefs(call.params, replies);
+
+            if ("missing" in resolved) {
+                return failReply("batch", [
+                    errorDiagnostic(
+                        "BATCH_REF",
+                        `Call ${index + 1} (${call.method}) names ${resolved.missing}, but no earlier call of this batch made an item; nothing after it ran.`,
+                        "calls"
+                    ),
+                ]);
+            }
+
+            const reply = await callWork(call.method, resolved.params, {
                 ...session,
                 call: {
                     ...session.call,
@@ -909,6 +1614,61 @@ export const workHandlers: WorkHandlers = {
     },
 };
 
+/** The params of a batch call that name items: there "$<n>" stands for the first item that call n (1-based) made. */
+const BATCH_REF_PARAMS: ReadonlySet<string> = new Set([
+    "ref",
+    "refs",
+    "from",
+    "parent",
+    "to",
+    "under",
+    "after",
+    "before",
+    "during",
+]);
+const BATCH_REF = /^\$(\d+)$/;
+
+function firstItemId(data: unknown): string | undefined {
+    if (typeof data !== "object" || data === null || !("items" in data) || !Array.isArray(data.items)) {
+        return undefined;
+    }
+
+    const first: unknown = data.items[0];
+    return typeof first === "object" && first !== null && "id" in first && typeof first.id === "string"
+        ? first.id
+        : undefined;
+}
+
+/**
+ * Puts the ids of the items earlier calls made in place of their "$<n>" refs, so one batch can build a tree: an epic,
+ * then a child with parent "$1", then a grandchild with parent "$2". A ref to a call that made no item is missing.
+ */
+export function resolveBatchRefs(
+    params: Record<string, unknown>,
+    replies: readonly Reply<unknown>[]
+): { params: Record<string, unknown> } | { missing: string } {
+    let missing: string | undefined;
+    const one = (value: unknown): unknown => {
+        const match = typeof value === "string" ? BATCH_REF.exec(value) : null;
+
+        if (match === null) {
+            return value;
+        }
+
+        const reply = replies[Number(match[1]) - 1];
+        const id = reply?.ok === true ? firstItemId(reply.data) : undefined;
+        missing ??= id === undefined ? String(value) : undefined;
+        return id ?? value;
+    };
+    const out = Object.fromEntries(
+        Object.entries(params).map(([key, value]) =>
+            BATCH_REF_PARAMS.has(key) ? [key, Array.isArray(value) ? value.map(one) : one(value)] : [key, value]
+        )
+    );
+
+    return missing === undefined ? { params: out } : { missing };
+}
+
 function isMethod(name: string): name is WorkMethodName {
     return Object.hasOwn(workMethods, name);
 }
@@ -929,5 +1689,28 @@ export async function callWork(method: string, params: unknown, session: WorkSes
     }
 
     const handler = workHandlers[method] as (p: unknown, s: WorkSession) => Promise<Reply<unknown>>;
-    return handler(parsed.data, session);
+    const reply = await handler(parsed.data, session);
+    const ignored = ignoredKeys(params, Object.keys(workMethods[method].params.shape));
+
+    if (ignored.length === 0) {
+        return reply;
+    }
+
+    // An older caller keeps working: the key is dropped, and the reply says so instead of refusing.
+    const warning: Diagnostic = {
+        ...warningDiagnostic(
+            "PARAM_IGNORED",
+            `${method} has no param ${ignored.join(", ")}; ${ignored.length === 1 ? "it was" : "they were"} ignored.`
+        ),
+        data: { keys: ignored },
+    };
+    return { ...reply, diagnostics: [...reply.diagnostics, warning] };
+}
+
+function ignoredKeys(params: unknown, known: readonly string[]): string[] {
+    if (params === null || typeof params !== "object" || Array.isArray(params)) {
+        return [];
+    }
+
+    return Object.keys(params).filter((key) => !known.includes(key));
 }

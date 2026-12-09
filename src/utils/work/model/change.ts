@@ -8,13 +8,20 @@ export type ChangeKind =
     | "claimed"
     | "released"
     | "commented"
+    /** A comment's text changed; the payload keeps the text it had. */
+    | "comment-edited"
+    /** A comment was taken back; the payload keeps the text it had, and `show` no longer shows it. */
+    | "comment-deleted"
     | "linked"
     | "unlinked"
     | "pointed"
+    /** A pointer was taken off; the payload names its kind and target. */
+    | "unpointed"
     | "logged"
     | "delivered"
     | "paired"
-    | "unpaired";
+    | "unpaired"
+    | "ranked";
 
 export type ChangeOrigin = { via: "local" } | { via: "legacy"; uid: string } | { via: "connector"; id: string };
 

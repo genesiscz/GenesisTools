@@ -26,6 +26,8 @@ export interface ReopenInput {
     /** `never` reopens without a message to the worker. */
     deliver?: "auto" | "never";
     dryRun?: boolean;
+    /** The revision the caller read; a change since refuses the reopen with REV_CONFLICT. */
+    ifRev?: number;
 }
 
 export function reopenMessage(item: Item, why: string): string {
@@ -58,7 +60,12 @@ export async function reopen(ctx: WorkContext, input: ReopenInput): Promise<Repl
 
     const moved = await write(
         ctx,
-        { verb: "reopen", ref: input.ref, why: input.why },
+        {
+            verb: "reopen",
+            ref: input.ref,
+            why: input.why,
+            ...(input.ifRev !== undefined ? { ifRev: input.ifRev } : {}),
+        },
         { dryRun: input.dryRun, ...(input.request !== undefined ? { request: input.request } : {}) }
     );
 

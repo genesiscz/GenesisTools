@@ -2,55 +2,34 @@
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { NextAction } from "@genesiscz/utils/output/reply";
+import { type ChecklistCount, checklistCount } from "./checklist";
 import type { Change } from "./model/change";
 import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item";
 import { asItemId, stampOf } from "./model/item";
-import type { ItemState, ItemType, Severity } from "./model/vocab";
+import type { ItemState, ItemType, Severity, TriageGroup } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
+import { type ItemRepository, repositoryOf } from "./repository";
+import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
-import { type ListFilter, type StoreView, selectItems, sqlView } from "./store/view";
+import { type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
+import { ancestorsOf, descendantIds, type Rollup, rollupOf, rootIds } from "./tree";
+import { isWatching } from "./watch";
+import type { PairingRow } from "./wire";
+
+export { type ItemRow, toRow, workerLabel } from "./row";
 
 export interface ListQuery extends ListFilter {
     /** Members of a handoff, or children of an item in the plan tree. */
     under?: string;
     /** Items spotted during this handoff or during one of its members. */
     spottedIn?: string;
+    /** With `under`: every level below it, not only the first. */
+    deep?: boolean;
+    /** Only the tops of the tree: an item with no parent that no handoff holds. */
+    top?: boolean;
 }
 
-export interface ItemRow {
-    ref: string;
-    state: ItemState;
-    type: ItemType;
-    severity?: Severity;
-    worker?: string;
-    title: string;
-    project: string;
-    slot?: string;
-}
-
-export function workerLabel(worker: WorkerStamp | undefined): string | undefined {
-    if (worker === undefined) {
-        return undefined;
-    }
-
-    const session = worker.sessionId ? worker.sessionId.slice(0, 8) : "?";
-    return `${worker.harness} ${session}`;
-}
-
-export function toRow(item: Item, slot?: string): ItemRow {
-    return {
-        ref: item.id,
-        state: item.state,
-        type: item.type,
-        ...(item.severity !== undefined ? { severity: item.severity } : {}),
-        ...(item.worker !== undefined ? { worker: workerLabel(item.worker) } : {}),
-        title: item.title,
-        project: item.project,
-        ...(slot !== undefined ? { slot } : {}),
-    };
-}
-
-function idsUnder(db: Database, ref: string): { ids: string[]; slots: Map<string, string> } | null {
+function idsUnder(db: Database, ref: string, deep: boolean): { ids: string[]; slots: Map<string, string> } | null {
     const view = sqlView(db);
     const resolved = view.resolve(ref);
 
@@ -74,7 +53,7 @@ function idsUnder(db: Database, ref: string): { ids: string[]; slots: Map<string
         }
     }
 
-    return { ids, slots };
+    return { ids: deep ? descendantIds(db, resolved.item.id) : ids, slots };
 }
 
 function idsSpottedIn(db: Database, ref: string): string[] | null {
@@ -111,7 +90,7 @@ export function listItems(db: Database, query: ListQuery): ListResult {
         return { ok: false, missing: query.after };
     }
     if (query.under !== undefined) {
-        const under = idsUnder(db, query.under);
+        const under = idsUnder(db, query.under, query.deep === true);
 
         if (under === null) {
             return { ok: false, missing: query.under };
@@ -119,6 +98,12 @@ export function listItems(db: Database, query: ListQuery): ListResult {
 
         filter.ids = intersect(filter.ids, under.ids);
         slots = under.slots;
+        filter.order = query.order === "updated" ? "updated" : "manual";
+    }
+
+    if (query.top === true) {
+        filter.ids = intersect(filter.ids, rootIds(db, query.project));
+        filter.order = query.order === "updated" ? "updated" : "manual";
     }
 
     if (query.spottedIn !== undefined) {
@@ -137,7 +122,7 @@ export function listItems(db: Database, query: ListQuery): ListResult {
 
     const rows = selectItems(db, filter).map((item) => toRow(item, slots.get(item.id)));
 
-    if (slots.size > 0) {
+    if (slots.size > 0 && filter.order !== "updated") {
         rows.sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot));
     }
 
@@ -178,11 +163,6 @@ export function membersByContainer(db: Database, containers: readonly string[]):
     return groups;
 }
 
-function slotOrder(slot: string | undefined): number {
-    const n = slot !== undefined ? Number.parseInt(slot.replace(/^\D+/, ""), 10) : Number.NaN;
-    return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
-}
-
 function intersect(current: string[] | undefined, next: string[]): string[] {
     const ids = new Set(next);
     return current === undefined ? next : current.filter((id) => ids.has(id));
@@ -194,9 +174,84 @@ export interface ShowResult {
     pointers: Pointer[];
     log: Change[];
     members?: ItemRow[];
+    /** The path above it, the top first. */
+    ancestors: ItemRow[];
+    /** Its children in the plan tree, in the manual order. */
+    children: ItemRow[];
+    /** The counts of everything below it; absent when nothing is. */
+    rollup?: Rollup;
+    /** Its outside copies, one per connector; absent when it has none. Only the `show` method reads them. */
+    pairings?: PairingRow[];
+    /** Whether the reader watches it. */
+    watching: boolean;
+    /** The git repository its work happened in, with the forge's commit pages; absent when no change names one. */
+    repository?: ItemRepository;
 }
 
-export function showItem(db: Database, ref: string): ShowResult | null {
+/** A comment's payload as `show` gives it: its id, its newest text, and when it was edited or that it was deleted. */
+export interface ShownComment {
+    id: string;
+    text?: string;
+    edited?: string;
+    deleted?: boolean;
+    /** The people its newest text names. */
+    mentions?: string[];
+}
+
+/**
+ * The log as a reader sees it: each comment carries its id and its newest text, a deleted one loses its text, and the
+ * edit and delete changes fold into the comment they changed. The journal keeps every one of them.
+ */
+export function foldComments(log: Change[]): Change[] {
+    const comments = new Map<number, ShownComment>();
+
+    for (const change of log) {
+        const payload = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
+        const text = Reflect.get(payload, "text");
+        const mentions = Reflect.get(payload, "mentions");
+        const named = Array.isArray(mentions) ? { mentions: mentions.map(String) } : {};
+
+        if (change.kind === "commented") {
+            comments.set(change.seq, {
+                id: String(change.seq),
+                ...(typeof text === "string" ? { text } : {}),
+                ...named,
+            });
+            continue;
+        }
+
+        const target = comments.get(Number(Reflect.get(payload, "comment")));
+
+        if (target === undefined) {
+            continue;
+        }
+
+        if (change.kind === "comment-edited" && typeof text === "string") {
+            target.text = text;
+            target.edited = change.ts;
+            delete target.mentions;
+            Object.assign(target, named);
+        }
+
+        if (change.kind === "comment-deleted") {
+            delete target.text;
+            delete target.mentions;
+            target.deleted = true;
+        }
+    }
+
+    return log.flatMap((change) => {
+        if (change.kind === "comment-edited" || change.kind === "comment-deleted") {
+            return [];
+        }
+
+        const comment = change.kind === "commented" ? comments.get(change.seq) : undefined;
+        return [comment === undefined ? change : { ...change, payload: comment }];
+    });
+}
+
+/** One item with its context; `watcher` (see `watcherOf`) sets `watching`. */
+export function showItem(db: Database, ref: string, watcher?: string): ShowResult | null {
     const view = sqlView(db);
     const resolved = view.resolve(ref);
 
@@ -206,12 +261,33 @@ export function showItem(db: Database, ref: string): ShowResult | null {
 
     const item = resolved.item;
     const out = view.refsFrom(item.id);
+    const children = db
+        .query<StoredItemRow, [string]>(
+            `SELECT * FROM items WHERE id IN (SELECT from_id FROM refs WHERE kind = 'parent' AND to_id = ?)
+             ORDER BY ${SIBLING_ORDER}`
+        )
+        .all(item.id)
+        .map((row) => toRow(rowToItem(row)));
     const result: ShowResult = {
         item,
         refs: { out, in: view.refsTo(item.id) },
         pointers: view.pointers(item.id),
-        log: view.changes(item.id),
+        log: foldComments(view.changes(item.id)),
+        ancestors: ancestorsOf(db, item.id),
+        children,
+        watching: watcher !== undefined && isWatching(db, item.id, watcher),
     };
+    const rollup = rollupOf(db, [item.id]).get(item.id);
+
+    if (rollup !== undefined && rollup.total > 0) {
+        result.rollup = rollup;
+    }
+
+    const repository = repositoryOf(db, item);
+
+    if (repository !== undefined) {
+        result.repository = repository;
+    }
 
     if (item.type === "handoff" || item.type === "epic") {
         const listed = listItems(db, { under: item.id });
@@ -240,6 +316,13 @@ export function workerOf(db: Database, id: ItemId): WorkerStamp | null {
     return latestClaim(view, item, false) ?? item.worker ?? null;
 }
 
+/** The session that holds a live claim on it (or on its handoff), or null. */
+export function holderOf(db: Database, id: ItemId): WorkerStamp | null {
+    const view = sqlView(db);
+    const item = view.item(id);
+    return item === null ? null : latestClaim(view, item, true);
+}
+
 function latestClaim(view: StoreView, item: Item, activeOnly: boolean): WorkerStamp | null {
     const claims = [item.id, ...view.memberships(item.id).map(({ handoff }) => handoff)].flatMap((id) =>
         view.claims({ item: id, ...(activeOnly ? { active: true } : {}) })
@@ -248,7 +331,7 @@ function latestClaim(view: StoreView, item: Item, activeOnly: boolean): WorkerSt
     return claims[0]?.by ?? null;
 }
 
-export type TriageGroup = "spotted" | "reopened-no-worker" | "active-worker-gone" | "spotted-in-finished";
+export type { TriageGroup } from "./model/vocab";
 
 export interface TriageRow {
     ref: string;
@@ -262,7 +345,13 @@ export interface TriageRow {
     severity?: Severity;
     spottedIn?: { ref: string; title: string; state: ItemState };
     spottedBy?: string;
+    /** The harness of the session that spotted it, so a page can name a session without a title as "harness · id". */
+    spottedHarness?: string;
+    /** When it was created (spotted), so a triage row can say its age. */
+    createdTs: string;
     worker?: string;
+    /** The ticked and all task lines of its acceptance text, so the line says "2/3" before a confirm. */
+    checks?: ChecklistCount;
     next: NextAction[];
 }
 
@@ -271,6 +360,13 @@ export type Liveness = (sessionId: string, harness: string) => Promise<boolean |
 
 function triageNext(item: Item, group: TriageGroup): NextAction[] {
     const ref = item.id;
+
+    if (group === "awaits-owner") {
+        return [
+            { do: "confirm it", call: { method: "confirm", params: { refs: [ref] } } },
+            { do: "reject it with the reason", call: { method: "reopen", params: { ref, why: "<text>" } } },
+        ];
+    }
 
     if (group === "reopened-no-worker" || group === "active-worker-gone") {
         return [
@@ -288,7 +384,10 @@ function triageNext(item: Item, group: TriageGroup): NextAction[] {
     ];
 }
 
-/** The dangling check: what nobody owns, in four groups, each row with its context and its next actions. */
+/**
+ * The dangling check: what nobody owns, and what waits for the owner's confirm, in five groups, each row with its
+ * context and its next actions.
+ */
 export async function triage(db: Database, project: string | undefined, alive: Liveness): Promise<TriageRow[]> {
     const view = sqlView(db);
     const rows: TriageRow[] = [];
@@ -306,7 +405,7 @@ export async function triage(db: Database, project: string | undefined, alive: L
     };
     const candidates = selectItems(db, {
         ...(project !== undefined ? { project } : {}),
-        states: ["spotted", "reopened", "active"],
+        states: ["spotted", "reopened", "active", "fixed"],
         limit: 2000,
     });
 
@@ -322,11 +421,21 @@ export async function triage(db: Database, project: string | undefined, alive: L
 
         if (item.state === "spotted") {
             group = spottedIn !== null && !isOpenState(spottedIn.state) ? "spotted-in-finished" : "spotted";
+        } else if (item.state === "fixed") {
+            group = "awaits-owner";
+            worker = workerOf(db, item.id);
         } else {
             const workerFor = (row: Item) =>
                 row.state === "active" ? latestClaim(view, row, true) : workerOf(db, row.id);
             worker = workerFor(item);
-            const live = worker?.sessionId ? await probeOnce(worker.sessionId, worker.harness) : false;
+            // The owner is a person at a surface (the board, the widget), never a session that can die: a claim
+            // of the owner is live, so a drag to Active is not "worker gone" a moment later (W1-20).
+            const live =
+                worker?.kind === "owner"
+                    ? true
+                    : worker?.sessionId
+                      ? await probeOnce(worker.sessionId, worker.harness)
+                      : false;
             const current = view.item(item.id);
 
             if (current?.rev !== item.rev || current.state !== item.state) {
@@ -348,6 +457,7 @@ export async function triage(db: Database, project: string | undefined, alive: L
             continue;
         }
 
+        const checks = checklistCount(item.acceptance);
         rows.push({
             ref: item.id,
             group,
@@ -362,7 +472,10 @@ export async function triage(db: Database, project: string | undefined, alive: L
                 ? { spottedIn: { ref: spottedIn.id, title: spottedIn.title, state: spottedIn.state } }
                 : {}),
             spottedBy: item.createdBy.sessionTitle ?? item.createdBy.sessionId ?? item.createdBy.harness,
+            ...(item.createdBy.harness.length > 0 ? { spottedHarness: item.createdBy.harness } : {}),
+            createdTs: item.createdTs,
             ...(worker !== null ? { worker: workerLabel(worker) } : {}),
+            ...(checks !== undefined ? { checks } : {}),
             next: triageNext(item, group),
         });
     }
@@ -374,11 +487,15 @@ export function itemIds(values: string[]): ItemId[] {
     return values.map(asItemId);
 }
 
-/** What the widget counts per project (P8 decision 2): items to triage, items reopened, outside changes held. */
+/**
+ * What the widget counts per project (P8 decision 2): items to triage, items reopened, items an agent fixed that wait for
+ * the owner's confirm (P18), outside changes held.
+ */
 export interface ProjectCounts {
     project: string;
     spotted: number;
     reopened: number;
+    fixed: number;
     held: number;
 }
 
@@ -389,7 +506,7 @@ export function projectCounts(db: Database): ProjectCounts[] {
         let counts = byProject.get(project);
 
         if (counts === undefined) {
-            counts = { project, spotted: 0, reopened: 0, held: 0 };
+            counts = { project, spotted: 0, reopened: 0, fixed: 0, held: 0 };
             byProject.set(project, counts);
         }
 
@@ -397,11 +514,11 @@ export function projectCounts(db: Database): ProjectCounts[] {
     };
 
     for (const r of db
-        .query<{ project: string; spotted: number; reopened: number }, []>(
-            "SELECT project, SUM(state = 'spotted') AS spotted, SUM(state = 'reopened') AS reopened FROM items WHERE state IN ('spotted', 'reopened') GROUP BY project"
+        .query<{ project: string; spotted: number; reopened: number; fixed: number }, []>(
+            "SELECT project, SUM(state = 'spotted') AS spotted, SUM(state = 'reopened') AS reopened, SUM(state = 'fixed') AS fixed FROM items WHERE state IN ('spotted', 'reopened', 'fixed') GROUP BY project"
         )
         .all()) {
-        Object.assign(row(r.project), { spotted: r.spotted, reopened: r.reopened });
+        Object.assign(row(r.project), { spotted: r.spotted, reopened: r.reopened, fixed: r.fixed });
     }
 
     for (const r of db

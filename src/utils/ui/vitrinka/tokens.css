@@ -1,0 +1,498 @@
+/* The look of the vitrinka kit in src/utils/ui/vitrinka. One file: every variable and every colour utility the copied
+ * components and app-rules.css read is defined here.
+ *
+ * Use: import it, then app-rules.css, from the app's Tailwind entry:
+ *   @import "@ui/vitrinka/tokens.css";
+ *   @import "@ui/vitrinka/app-rules.css";
+ *
+ * Looks:
+ * - "native" (the default): every colour comes from the dashboard theme tokens in src/utils/ui/theme, so the dashboard
+ *   themes (native, cyberpunk, gold-bento, and the .light and .wow classes) repaint the kit. Sizes, type, motion and
+ *   layers keep vitrinka's metrics.
+ * - "vitrinka" (opt-in): data-look="vitrinka" on the root, or on any subtree, gives vitrinka's own palette.
+ *
+ * Values from vitrinka's internal/web/static/style.css (the palette, the spacing, the radii, the type, the layers)
+ * and internal/web/src/app.css (the rows, the widths, the motion vocabulary, the hues), commit 105f7bf7946714080091c3cc3efe965a1f2b22ab.
+ *
+ * Colour mapping:
+ *   vitrinka variable     native look (dashboard theme token)                                     vitrinka look (dark / light)
+ *   --bg                  var(--background)                                                       #141213 / #f6f2ee
+ *   --bg-sb               var(--sidebar)                                                          #0f0e0f / #f1ebe5
+ *   --surface             var(--card)                                                             #1d1a1b / #fff
+ *   --surface-2           var(--muted)                                                            #252122 / #ece5dd
+ *   --text                var(--foreground)                                                       #dbd7d0 / #29292c
+ *   --text-2              var(--muted-foreground)                                                 #adaaa6 / #49494b
+ *   --text-3              color-mix(in oklab, var(--muted-foreground) 80%, var(--background))     #9c9893 / #585658   (derived)
+ *   --hairline            var(--border)                                                           #292526 / #e6e0d9
+ *   --hairline-2          color-mix(in oklab, var(--border) 90%, var(--foreground))               #363132 / #d9d1c8   (derived)
+ *   --vk-accent           var(--primary)                                                          #e95038 / #cb331b   (vitrinka --accent, renamed)
+ *   --vk-accent-ink       var(--primary)                                                          #e95038 / #b02a13   (vitrinka --accent-ink (text in the accent), renamed)
+ *   --vk-on-accent        var(--primary-foreground)                                               #fff / #fff   (new: the ink on the accent fill (was text-white))
+ *   --danger              var(--destructive)                                                      #fc7184 / #be0f4c
+ *   --scrim               color-mix(in oklab, var(--background) 70%, transparent)                 rgba(0, 0, 0, .55) / rgba(16, 17, 19, .35)   (derived)
+ *   --shadow-card         0 8px 30px color-mix(in oklab, var(--background) 60%, transparent)      0 8px 30px rgba(0, 0, 0, .35) / 0 8px 30px rgba(0, 0, 0, .08)   (derived)
+ *   --color-amber         var(--chart-1)                                                          #f5b83d / #8a5a00
+ *   --color-blue          var(--chart-2)                                                          #4f9cf9 / #1f5dd4
+ *   --color-green         var(--chart-3)                                                          #53c07e / #1e7d4b
+ *   --color-violet        var(--chart-4)                                                          #8b7cf6 / #6d3fd4
+ *   --color-type-bug      var(--destructive)                                                      #ff3966 / #c7054a
+ *   --color-type-qa       color-mix(in oklab, var(--chart-2) 50%, var(--chart-3))                 #3fb8b0   (derived)
+ *   --color-type-meeting  color-mix(in oklab, var(--chart-4) 50%, var(--chart-5))                 #a97fd6   (derived)
+ *
+ * "derived" means the theme has no counterpart, so the value is mixed from theme tokens with color-mix.
+ * The hues use the theme's chart slots: the native theme names them amber, cyan, green, purple and red. Gold-bento orders
+ * its slots differently, so its block takes the hues from the theme's named colours (apricot, periwinkle, sage, orchid).
+ * The state and palette names below derive from the variables above in every look, as in vitrinka's app.css.
+ *
+ * Renamed in the components, because the dashboard's shadcn tokens already use the names (vitrinka name -> kit name):
+ *   --accent -> --vk-accent; the utilities text-accent, border-accent, outline-accent -> text-vk-accent, border-vk-accent,
+ *   outline-vk-accent; bg-background -> bg-vk-background; text-foreground -> text-vk-foreground; text-muted-foreground and
+ *   outline-muted-foreground -> text-vk-muted-foreground and outline-vk-muted-foreground; text-white on the accent fill
+ *   -> text-vk-on-accent.
+ */
+
+@source "./";
+
+@custom-variant phone (@media (max-width: 760px));
+@custom-variant not-phone (@media (min-width: 761px));
+
+/* The colour utilities the components use (vitrinka's @theme, app.css:70-135), and three theme names. */
+@theme inline {
+  --color-vk-background: var(--bg);
+  --color-vk-foreground: var(--text);
+  --color-vk-muted-foreground: var(--text-2);
+  --color-vk-accent: var(--vk-accent);
+  --text-color-vk-accent: var(--vk-accent-ink, var(--vk-accent));
+  --color-vk-on-accent: var(--vk-on-accent);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-faint: var(--text-3);
+  --color-hairline: var(--hairline);
+  --color-hairline-2: var(--hairline-2);
+  --color-scrim: var(--scrim);
+  --radius-ctl: var(--r-ctl);
+  --radius-panel: var(--r-panel);
+  --shadow-float: var(--shadow-card);
+}
+
+/* Metrics: the same in every look. */
+:root {
+  /* Spacing and page layout */
+  --content-top: var(--sp-5);
+  --lane-gap: 32px;
+  --page-gutter: clamp(20px, 2.6vw, 40px);
+  --pm-modal-shift: var(--sb-cur, 0px);
+  --sa-b: env(safe-area-inset-bottom, 0px);
+  --sa-t: env(safe-area-inset-top, 0px);
+  /* vitrinka shifts a modal by its own sidebar (var(--sb-w)); the host sets its sidebar width here. vitrinka: var(--sb-w) */
+  --sb-cur: 0px;
+  --sb-w: 248px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-12: 48px;
+  --w-center-peek: 960px;
+  --w-lane-min: 232px;
+  --w-modal: 440px;
+  --w-peek: 600px;
+  --w-picker: 280px;
+  --w-point-min: 200px;
+  --w-props: 280px;
+  --w-quick: 640px;
+  --w-rail: 360px;
+  --w-read: 760px;
+  --w-table-title: 280px;
+  --x-lead: 28px;
+
+  /* Radii */
+  --r-card: 18px;
+  --r-check: 4px;
+  --r-ctl: 8px;
+  --r-panel: 14px;
+  --r-pill: 999px;
+
+  /* Control and row heights */
+  --ctl-h: 32px;
+  --ctl-h-lg: 40px;
+  --ctl-h-sm: 28px;
+  --kbd-h: 20px;
+  --lh-16: 16px;
+  --lh-20: 20px;
+  --row-actions-verb: 112px;
+  --row-col-age: 48px;
+  --row-col-assignee: 112px;
+  --row-col-due: 96px;
+  --row-col-env: 96px;
+  --row-col-epic: 160px;
+  --row-col-field: 120px;
+  --row-col-key: 64px;
+  --row-col-kind: 84px;
+  --row-col-labels: 144px;
+  --row-col-last: 144px;
+  --row-col-pri: 96px;
+  --row-col-progress: 64px;
+  --row-col-pts: 56px;
+  --row-col-reporter: 112px;
+  --row-col-sprint: 152px;
+  --row-col-stamp: 88px;
+  --row-col-state: 120px;
+  --row-col-type: 20px;
+  --row-col-who: 24px;
+  --row-group: 36px;
+  --row-in-dur: var(--duration-fast);
+  --row-list: 40px;
+  --row-move-dur: var(--duration-fast);
+  --row-nav: 28px;
+  --row-out-dur: var(--duration-quick);
+  --row-prop: 32px;
+  --row-prop-pitch: 36px;
+  --row-table: 32px;
+
+  /* Type */
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --t-caption: 400 12px/16px var(--sans);
+  --t-display: 800 36px/40px var(--sans);
+  --t-display-track: -0.02em;
+  --t-h2: 650 18px/24px var(--sans);
+  --t-h3: 600 16px/24px var(--sans);
+  --t-id: 500 12px/16px var(--mono);
+  /* The small head of a group, a lane and a menu. Native: the body face, no tracking. The vitrinka look sets its
+     own mono kicker again below. */
+  --t-kicker: 500 12px/16px var(--sans);
+  --t-kicker-track: 0;
+  --t-meta: 400 13px/20px var(--sans);
+  --t-read: 400 15px/24px var(--sans);
+  --t-task: 600 20px/28px var(--sans);
+  --t-task-track: -0.01em;
+  --t-title: 700 24px/32px var(--sans);
+  --t-title-track: -0.01em;
+  --t-ui: 400 14px/20px var(--sans);
+
+  /* Layers */
+  --z-dialog: 500;
+  --z-menu: 600;
+  --z-rail: 40;
+
+  /* Motion (the vocabulary of core/motion-tokens.generated.ts, read by core/motion.ts) */
+  --duration-stagger: 40ms;
+  --duration-micro: 80ms;
+  --duration-quick: 150ms;
+  --duration-fast: 250ms;
+  --duration-medium: 350ms;
+  --duration-slow: 400ms;
+  --duration-very-slow: 500ms;
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Tailwind's own value: the name is a Tailwind theme variable, so vitrinka's `ease-in-out` would change every dashboard utility. vitrinka: ease-in-out */
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  /* Tailwind's own value, for the same reason. vitrinka: ease-out */
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-linear: linear;
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --ease-bounce-strong: cubic-bezier(0.34, 3.85, 0.64, 1);
+  --distance-micro: 4px;
+  --distance-small: 6px;
+  --distance-base: 8px;
+  --distance-medium: 12px;
+  --distance-large: 30px;
+  --scale-large: 0.96;
+  --scale-medium: 0.97;
+  --scale-small: 0.98;
+  --scale-tiny: 0.99;
+  --blur-small: 2px;
+  --blur-medium: 3px;
+  --blur-large: 8px;
+  --resize-dur: 300ms;
+  --resize-ease: var(--ease-smooth-out);
+  --digit-dur: var(--duration-very-slow);
+  --digit-distance: var(--distance-base);
+  --digit-stagger: 70ms;
+  --digit-blur: var(--blur-small);
+  --digit-ease: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --count-pop-dur: var(--duration-quick);
+  --count-pop-stagger: var(--duration-stagger);
+  --badge-pop-scale: 0;
+  --text-swap-dur: var(--duration-quick);
+  --text-swap-translate-y: var(--distance-micro);
+  --text-swap-blur: var(--blur-small);
+  --text-swap-ease: var(--ease-in-out);
+  --dropdown-open-dur: var(--duration-fast);
+  --dropdown-close-dur: var(--duration-quick);
+  --dropdown-pre-scale: var(--scale-medium);
+  --dropdown-closing-scale: var(--scale-tiny);
+  --dropdown-ease: var(--ease-smooth-out);
+  --dropdown-nudge: var(--distance-micro);
+  --modal-open-dur: var(--duration-fast);
+  --modal-close-dur: var(--duration-quick);
+  --modal-scale: var(--scale-large);
+  --modal-scale-close: var(--scale-large);
+  --modal-ease: var(--ease-smooth-out);
+  --panel-open-dur: var(--duration-slow);
+  --panel-close-dur: var(--duration-medium);
+  --panel-translate-x: var(--distance-large);
+  --panel-translate-y: var(--distance-large);
+  --panel-blur: var(--blur-small);
+  --panel-ease: var(--ease-smooth-out);
+  --page-slide-dur: var(--duration-fast);
+  --page-fade-dur: var(--duration-fast);
+  --page-slide-distance: var(--distance-base);
+  --page-blur: var(--blur-medium);
+  --page-slide-ease: var(--ease-smooth-out);
+  --page-fade-ease: var(--ease-smooth-out);
+  --icon-swap-dur: var(--duration-fast);
+  --icon-swap-blur: var(--blur-small);
+  --icon-swap-start-scale: 0.25;
+  --icon-swap-ease: var(--ease-in-out);
+  --check-opacity-dur: var(--duration-very-slow);
+  --check-rotate-dur: var(--duration-very-slow);
+  --check-rotate-from: 80deg;
+  --check-bob-dur: var(--duration-very-slow);
+  --check-y-amount: var(--distance-medium);
+  --check-blur-dur: var(--duration-very-slow);
+  --check-blur-from: var(--blur-large);
+  --check-path-dur: var(--duration-very-slow);
+  --check-path-delay: var(--duration-micro);
+  --check-ease-out: var(--ease-smooth-out);
+  --check-ease-opacity: var(--ease-smooth-out);
+  --check-ease-rotate: var(--ease-smooth-out);
+  --check-ease-bob: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --check-ease-path: var(--ease-smooth-out);
+  --avatar-lift: -4px;
+  --avatar-scale: 1.05;
+  --avatar-falloff: 0.45;
+  --avatar-dur: 320ms;
+  --avatar-ease-in: var(--ease-smooth-out);
+  --avatar-ease-out: var(--ease-bounce-strong);
+  --shake-distance: var(--distance-small);
+  --shake-overshoot: var(--distance-micro);
+  --shake-dur-a: var(--duration-micro);
+  --shake-dur-b: 60ms;
+  --shake-ease: var(--ease-smooth-out);
+  --shimmer-dur: 2000ms;
+  --shimmer-band: 400%;
+  --shimmer-ease: var(--ease-linear);
+  --skeleton-reveal-dur: var(--duration-slow);
+  --skeleton-reveal-blur: var(--blur-small);
+  --skeleton-reveal-ease: var(--ease-in-out);
+  --tabs-dur: var(--duration-fast);
+  --tabs-ease: var(--ease-smooth-out);
+  --tt-delay: var(--duration-micro);
+  --tt-in-dur: var(--duration-quick);
+  --tt-out-dur: 50ms;
+  --tt-scale: var(--scale-small);
+  --tt-ease: var(--ease-out);
+  --tt-move-dur: 160ms;
+  --stagger-dur: var(--duration-very-slow);
+  --stagger-distance: var(--distance-medium);
+  --stagger-stagger: var(--duration-stagger);
+  --stagger-blur: var(--blur-medium);
+  --stagger-ease: var(--ease-smooth-out);
+  --tilt-perspective: 1000px;
+  --tilt-return: 1000ms;
+  --tilt-return-ease: var(--ease-smooth-out);
+  --tilt-follow: 400ms;
+  --tilt-follow-ease: var(--ease-smooth-out);
+  --tilt-glare-opacity: 0.32;
+  --tilt-glare-fade: 300ms;
+  --tilt-glare-ease: var(--ease-smooth-out);
+  --morph-open-dur: var(--duration-medium);
+  --morph-close-dur: var(--duration-fast);
+  --morph-ease: cubic-bezier(0.34, 1.25, 0.64, 1);
+  --morph-close-ease: var(--ease-smooth-out);
+  --morph-fade-dur: 200ms;
+  --morph-slide: var(--distance-medium);
+  --morph-scale: var(--scale-medium);
+  --morph-blur: var(--blur-small);
+  --acc-expand: var(--duration-fast);
+  --acc-collapse: var(--duration-fast);
+  --acc-chevron: var(--duration-fast);
+  --acc-ease: var(--ease-smooth-out);
+  --toast-open: var(--duration-medium);
+  --toast-close: var(--duration-fast);
+  --toast-distance: 16px;
+  --toast-blur: var(--blur-small);
+  --toast-scale: var(--scale-medium);
+  --toast-ease: var(--ease-smooth-out);
+  --toggle-dur: var(--duration-medium);
+  --toggle-travel: 14px;
+  --toggle-track: var(--duration-quick);
+  --toggle-ease: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --think-hold: 2000ms;
+  --think-swap: var(--duration-quick);
+  --think-gap: 50ms;
+  --think-distance: var(--distance-base);
+  --think-blur: var(--blur-small);
+  --think-shimmer: var(--shimmer-dur);
+  --think-ease: var(--ease-in-out);
+  --stream-gap: 60ms;
+  --stream-fade: var(--duration-medium);
+  --stream-blur: 1px;
+  --stream-ease: var(--ease-smooth-out);
+  --stack-open: var(--duration-medium);
+  --stack-close: var(--duration-fast);
+  --stack-scale: var(--scale-medium);
+  --stack-ease: var(--ease-smooth-out);
+  --busy-opacity: .62;
+  --nav-pending-dur: 1100ms;
+  --pulse-highlight-dur: 1600ms;
+  --breathe-dur: 1600ms;
+  --spin-dur: 900ms;
+  --run-pulse-dur: 2400ms;
+  --listen-ring-dur: 2800ms;
+  --caret-blink-dur: 1000ms;
+  --focus-dim-dur: 300ms;
+  --chrome-fade-dur: 240ms;
+  --cursor-glide-dur: 120ms;
+  --upload-progress-dur: 120ms;
+  --fresh-wash-dur: 2000ms;
+  --stream-reveal-dur: 1200ms;
+  --tt-calm-delay: 200ms;
+  --hint-ttl: 4000ms;
+  --pin-land-scale: 1.12;
+  --live-ring-scale: 3.2;
+  --hover-lift: -2px;
+  --arrow-nudge: 1px;
+  --rail-rest-scale: .5;
+  --aim-scale: 1.09;
+  --run-pulse-scale: .8;
+  --panel-fold-delay: 32ms;
+}
+
+/* Density and touch (app.css:613-631). */
+[data-density="compact"] {
+  --ctl-h: 28px;
+  --row-prop: 28px;
+  --row-group: 32px;
+  --row-list: 32px;
+  --row-prop-pitch: 32px;
+}
+@media (pointer: coarse) {
+  :root,
+  [data-density="compact"] {
+    --ctl-h: 36px;
+    --row-nav: 36px;
+    --row-list: 44px;
+  }
+}
+
+/* Look "native": colours from the dashboard theme tokens. Declared on every element that carries a theme class, so a
+   themed subtree repaints too. */
+:root, .light, .wow, .cyberpunk, .gold-bento {
+  --bg: var(--background);
+  --bg-sb: var(--sidebar);
+  --surface: var(--card);
+  --surface-2: var(--muted);
+  --text: var(--foreground);
+  --text-2: var(--muted-foreground);
+  --text-3: color-mix(in oklab, var(--muted-foreground) 80%, var(--background));
+  --hairline: var(--border);
+  --hairline-2: color-mix(in oklab, var(--border) 90%, var(--foreground));
+  --vk-accent: var(--primary);
+  --vk-accent-ink: var(--primary);
+  --vk-on-accent: var(--primary-foreground);
+  --danger: var(--destructive);
+  --scrim: color-mix(in oklab, var(--background) 70%, transparent);
+  --shadow-card: 0 8px 30px color-mix(in oklab, var(--background) 60%, transparent);
+  --color-amber: var(--chart-1);
+  --color-blue: var(--chart-2);
+  --color-green: var(--chart-3);
+  --color-violet: var(--chart-4);
+  --color-type-bug: var(--destructive);
+  --color-type-qa: color-mix(in oklab, var(--chart-2) 50%, var(--chart-3));
+  --color-type-meeting: color-mix(in oklab, var(--chart-4) 50%, var(--chart-5));
+}
+
+/* Gold-bento orders its chart slots another way, so there the hues come from the names the theme gives them, and the
+   type is the theme's own face. A state keeps its colour in every theme. */
+.gold-bento {
+  --color-amber: var(--apricot);
+  --color-blue: var(--periwinkle);
+  --color-green: var(--sage);
+  --color-violet: var(--orchid);
+  --color-type-qa: var(--teal);
+  --color-type-meeting: var(--orchid);
+  --sans: var(--gb-sans);
+}
+
+/* Look "vitrinka", dark (style.css:23-73, app.css:70-135). */
+[data-look="vitrinka"],
+[data-look="vitrinka"] :is(.light, .wow, .cyberpunk, .gold-bento) {
+  --t-kicker: 700 11px/16px var(--mono);
+  --t-kicker-track: .14em;
+  --bg: #141213;
+  --bg-sb: #0f0e0f;
+  --surface: #1d1a1b;
+  --surface-2: #252122;
+  --text: #dbd7d0;
+  --text-2: #adaaa6;
+  --text-3: #9c9893;
+  --hairline: #292526;
+  --hairline-2: #363132;
+  --vk-accent: #e95038;
+  --vk-accent-ink: #e95038;
+  --vk-on-accent: #fff;
+  --danger: #fc7184;
+  --scrim: rgba(0, 0, 0, .55);
+  --shadow-card: 0 8px 30px rgba(0, 0, 0, .35);
+  --color-amber: #f5b83d;
+  --color-blue: #4f9cf9;
+  --color-green: #53c07e;
+  --color-violet: #8b7cf6;
+  --color-type-bug: #ff3966;
+  --color-type-qa: #3fb8b0;
+  --color-type-meeting: #a97fd6;
+}
+
+/* Look "vitrinka", light (style.css:200-239, app.css:644-660). */
+.light[data-look="vitrinka"],
+.light [data-look="vitrinka"],
+[data-look="vitrinka"] .light {
+  --bg: #f6f2ee;
+  --bg-sb: #f1ebe5;
+  --surface: #fff;
+  --surface-2: #ece5dd;
+  --text: #29292c;
+  --text-2: #49494b;
+  --text-3: #585658;
+  --hairline: #e6e0d9;
+  --hairline-2: #d9d1c8;
+  --vk-accent: #cb331b;
+  --vk-accent-ink: #b02a13;
+  --vk-on-accent: #fff;
+  --danger: #be0f4c;
+  --scrim: rgba(16, 17, 19, .35);
+  --shadow-card: 0 8px 30px rgba(0, 0, 0, .08);
+  --color-amber: #8a5a00;
+  --color-blue: #1f5dd4;
+  --color-green: #1e7d4b;
+  --color-violet: #6d3fd4;
+  --color-type-bug: #c7054a;
+  --color-palette-teal: #0b665c;
+  --color-palette-plum: #b0176d;
+}
+
+/* Names derived from the colours above, in every look (app.css :root). Declared wherever a look or a theme sets the
+   colours, so they recompute there. */
+:root, .light, .wow, .cyberpunk, .gold-bento, [data-look] {
+  --btn-primary-fill: var(--vk-accent);
+  --color-state-backlog: var(--text-3);
+  --color-state-todo: var(--text);
+  --color-state-in_progress: var(--color-amber);
+  --color-state-in_review: var(--color-blue);
+  --color-state-done: var(--color-green);
+  --color-state-cancelled: color-mix(in srgb, var(--text-3) 80%, var(--surface));
+  --color-palette-accent: var(--vk-accent);
+  --color-palette-amber: var(--color-amber);
+  --color-palette-blue: var(--color-blue);
+  --color-palette-green: var(--color-green);
+  --color-palette-red: var(--color-type-bug);
+  --color-palette-violet: var(--color-violet);
+  --color-palette-teal: var(--color-type-qa);
+  --color-palette-plum: var(--color-type-meeting);
+  --color-palette-ink: var(--text);
+  --color-palette-muted: var(--text-2);
+}

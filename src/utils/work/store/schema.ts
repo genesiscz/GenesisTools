@@ -1,4 +1,7 @@
 import type { Migration } from "@genesiscz/utils/database/migrations";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { ranksFor } from "../model/rank";
+import { ITEM_STATES, isDerivedTag, isOneOf, tagsForState } from "../model/vocab";
 
 /** The scope of the work store's migrations in `_migrations`. */
 export const WORK_SCHEMA_SCOPE = "work";
@@ -131,6 +134,122 @@ export const WORK_MIGRATIONS: Migration[] = [
             if (columns.some(({ name }) => name === "edit_credential")) {
                 db.run("ALTER TABLE handoffs RENAME TO handoff_meta");
             }
+        },
+    },
+    {
+        id: "2026-12-work-v3-rank",
+        description: "one manual order: every item gets a rank, filled once in creation order",
+        apply(db) {
+            db.run("ALTER TABLE items ADD COLUMN rank TEXT");
+            const ids = db.query<{ id: string }, []>("SELECT id FROM items ORDER BY created_ts, id").all();
+            const ranks = ranksFor(ids.length);
+            const update = db.prepare("UPDATE items SET rank = ? WHERE id = ?");
+
+            for (const [index, { id }] of ids.entries()) {
+                update.run(ranks[index], id);
+            }
+
+            db.run("CREATE INDEX items_rank ON items(rank)");
+        },
+    },
+    {
+        id: "2026-12-work-v4-awaits-owner",
+        description:
+            "a state may give a tag (fixed gives awaits-owner): every row carries the tags of its state and no typed copy",
+        apply(db) {
+            // The state column has no constraint, so the new state needs no DDL. A row from an older build may hold
+            // a typed awaits-owner tag; the store owns that tag now, so the row keeps only what its state gives.
+            const rows = db
+                .query<{ id: string; state: string; tags: string }, []>("SELECT id, state, tags FROM items")
+                .all();
+            const update = db.prepare("UPDATE items SET tags = ? WHERE id = ?");
+
+            for (const row of rows) {
+                const parsed: unknown = SafeJSON.parse(row.tags, { strict: true });
+
+                if (!Array.isArray(parsed) || !isOneOf(ITEM_STATES, row.state)) {
+                    continue;
+                }
+
+                const tags = parsed.filter((tag): tag is string => typeof tag === "string");
+                const next = tagsForState(tags, row.state);
+
+                if (next.length !== parsed.length || next.some((tag, index) => tag !== parsed[index])) {
+                    update.run(SafeJSON.stringify(next, { strict: true }), row.id);
+                }
+            }
+        },
+    },
+    {
+        id: "2026-12-work-v5-tags",
+        description:
+            "the tag registry: saved, colour, note and scope of a tag word; one unsaved row per tag in use, spelled as most items spell it",
+        apply(db) {
+            db.run(`CREATE TABLE tags (
+                scope TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL COLLATE NOCASE,
+                saved INTEGER NOT NULL DEFAULT 0,
+                color TEXT,
+                note TEXT,
+                created_ts TEXT NOT NULL,
+                updated_ts TEXT NOT NULL,
+                PRIMARY KEY (scope, name)
+            )`);
+            // Items are not rewritten: each keeps the spelling it was given until a rename or a merge.
+            const rows = db
+                .query<{ tag: string; n: number }, []>(
+                    `SELECT j.value AS tag, COUNT(*) AS n FROM items, json_each(items.tags) AS j
+                     WHERE json_valid(items.tags) AND typeof(j.value) = 'text' GROUP BY j.value`
+                )
+                .all();
+            const best = new Map<string, { tag: string; n: number }>();
+
+            for (const row of rows) {
+                const key = row.tag.trim().toLowerCase();
+                const held = best.get(key);
+
+                if (key === "" || isDerivedTag(row.tag)) {
+                    continue;
+                }
+
+                if (held === undefined || row.n > held.n || (row.n === held.n && row.tag < held.tag)) {
+                    best.set(key, row);
+                }
+            }
+
+            const now = new Date().toISOString();
+            const insert = db.prepare(
+                "INSERT OR IGNORE INTO tags (scope, name, saved, created_ts, updated_ts) VALUES ('', ?, 0, ?, ?)"
+            );
+
+            for (const { tag } of best.values()) {
+                insert.run(tag, now, now);
+            }
+        },
+    },
+    {
+        id: "2026-12-work-v6-ui-state",
+        description: "durable UI state: one row per namespaced key (web.settings, work.templates) with a revision",
+        apply(db) {
+            db.run(`CREATE TABLE ui_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                rev INTEGER NOT NULL,
+                updated_ts TEXT NOT NULL
+            )`);
+        },
+    },
+    {
+        id: "2026-12-work-v7-watch",
+        description: "who watches which item: one row per item and watcher (the owner, or a session)",
+        apply(db) {
+            db.run(`CREATE TABLE watches (
+                item TEXT NOT NULL,
+                who TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                PRIMARY KEY (item, who)
+            )`);
+            db.run("CREATE INDEX watches_who ON watches (who, ts)");
         },
     },
 ];

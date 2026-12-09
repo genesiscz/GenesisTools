@@ -1,6 +1,6 @@
 import type { Pairing } from "../connectors/types";
 import type { DeliveryReceipt } from "../ports";
-import type { ItemFields, Pointer } from "./item";
+import type { ItemFields, ItemFieldsPatch, Pointer } from "./item";
 import type { ItemState, ItemType, LogResult, RefKind, Severity } from "./vocab";
 
 /** The fields a `created` change carries; the id, the actor and the time come from the change itself. */
@@ -27,7 +27,7 @@ export interface ItemPatch {
     for?: string | null;
     project?: string;
     tags?: string[];
-    fields?: Partial<ItemFields>;
+    fields?: ItemFieldsPatch;
 }
 
 export interface EditedPayload {
@@ -44,8 +44,29 @@ export interface MovedPayload {
     reconcile?: boolean;
 }
 
+/** A new place in the manual order. It is no edit: the item keeps its revision and its update time. */
+export interface RankedPayload {
+    rank: string;
+}
+
 export interface CommentedPayload {
     text: string;
+    /** The people it names, lower case, each once ("owner", a session title as a mention holds it). */
+    mentions?: string[];
+}
+
+/** `comment` is the seq of the `commented` change, the comment's id. */
+export interface CommentEditedPayload {
+    comment: number;
+    text: string;
+    previous: string;
+    /** The people the new text names. */
+    mentions?: string[];
+}
+
+export interface CommentDeletedPayload {
+    comment: number;
+    previous: string;
 }
 
 export interface LinkPayload {
@@ -58,10 +79,24 @@ export interface PointedPayload {
     pointer: Pointer;
 }
 
+export interface UnpointedPayload {
+    pointer: Pick<Pointer, "kind" | "target">;
+}
+
+/**
+ * A release. Empty when a session gives back its own claim; the owner who frees an item held by other sessions (a gone
+ * one, M3-11) names the claims it ends.
+ */
+export interface ReleasedPayload {
+    sessions?: string[];
+}
+
 export interface LoggedPayload {
     result: LogResult;
     note?: string;
     measured?: string;
+    /** The hours this attempt took; the outline sums them into `hours.spent`. */
+    hours?: number;
 }
 
 export interface DeliveredPayload {
