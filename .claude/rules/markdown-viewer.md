@@ -61,6 +61,11 @@ day of review (PRs #499, #501).
 - The window's frame autosave name is set on the controller (`windowFrameAutosaveName`) after `super.init`; set on
   the window before, `NSWindowController.init(window:)` drops it.
 
+- The vendored `Resources/webview/mermaid.min.js` (11.15.0) carries one local patch: a label wraps when its measured
+  width is within 0.5 px of the wrap width (`Math.abs(f.width-r)<.5`), not exactly equal. At some page zoom steps
+  WebKit measures 200.00001525878906 for a 200 px label, so the stock check never wrapped it and every long label was
+  cut on the right. Re-apply it after any mermaid update; `MarkdownMermaidLabelWebTests` fails without it.
+
 ## Martin's UX calls for this viewer (2026-10-13)
 - Lists of changes fold untracked files by folder and build only the rows on screen (an AppKit table; no pages and
   no "Show more" since 2026-10-25); counts are meaningful.
