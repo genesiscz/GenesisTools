@@ -16051,6 +16051,12 @@
             "everyMinutes": -9007199254740991,
             "onBattery": "normal",
             "batteryEveryMinutes": -9007199254740991
+          },
+          "reminders": {
+            "due": {
+              "enabled": true,
+              "hour": -9007199254740991
+            }
           }
         },
         "diagnostics": [],
@@ -16124,6 +16130,12 @@
             "everyMinutes": -9007199254740991,
             "onBattery": "normal",
             "batteryEveryMinutes": -9007199254740991
+          },
+          "reminders": {
+            "due": {
+              "enabled": true,
+              "hour": -9007199254740991
+            }
           }
         },
         "diagnostics": [
@@ -16232,6 +16244,12 @@
             "everyMinutes": -9007199254740991,
             "onBattery": "normal",
             "batteryEveryMinutes": -9007199254740991
+          },
+          "reminders": {
+            "due": {
+              "enabled": true,
+              "hour": -9007199254740991
+            }
           }
         },
         "diagnostics": [],
@@ -16357,7 +16375,8 @@
           "checked": -9007199254740991,
           "fired": [],
           "failed": [],
-          "skipped": []
+          "skipped": [],
+          "reminded": []
         },
         "diagnostics": [],
         "next": [],
@@ -16414,6 +16433,13 @@
             {
               "reason": "battery",
               "count": -9007199254740991
+            }
+          ],
+          "reminded": [
+            {
+              "item": "fixture",
+              "reminder": "due",
+              "text": "fixture"
             }
           ]
         },
@@ -16485,7 +16511,8 @@
           "checked": -9007199254740991,
           "fired": [],
           "failed": [],
-          "skipped": []
+          "skipped": [],
+          "reminded": []
         },
         "diagnostics": [],
         "next": [],

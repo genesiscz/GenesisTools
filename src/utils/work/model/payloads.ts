@@ -1,6 +1,6 @@
 import type { Pairing } from "../connectors/types";
 import type { DeliveryReceipt } from "../ports";
-import type { TriggerDef } from "../triggers/types";
+import type { ReminderId, TriggerDef } from "../triggers/types";
 import type { ItemFields, ItemFieldsPatch, Pointer } from "./item";
 import type { ItemState, ItemType, LogResult, RefKind, Severity } from "./vocab";
 
@@ -120,4 +120,11 @@ export interface TriggeredPayload {
     text: string;
     url?: string;
     set: ItemPatch;
+}
+
+/** A reminder was told (w_q6oyrv10): the journal row is the only "told" fact of its reminder and key. */
+export interface RemindedPayload {
+    reminder: ReminderId;
+    key: string;
+    text: string;
 }

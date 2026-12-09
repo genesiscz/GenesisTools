@@ -101,6 +101,8 @@ export interface TriggersResult {
     kinds: { id: string; label: string; events: TriggerEventSpec[] }[];
     scheduled: boolean | null;
     settings: TriggerSettings;
+    /** The machine's reminder settings (w_q6oyrv10). */
+    reminders: ReminderSettings;
 }
 
 export const TRIGGER_SKIP_REASONS = ["battery", "not-due", "closed-item", "deadline"] as const;
@@ -114,4 +116,29 @@ export interface TriggerRunReport {
     fired: { item: string; trigger: string; text: string }[];
     failed: { item: string; trigger: string; error: string }[];
     skipped: { reason: TriggerSkipReason; count: number }[];
+    /** The reminders told, or that a dry run would tell (w_q6oyrv10). */
+    reminded: ReminderSent[];
+}
+
+// Reminders (w_q6oyrv10 due days): the triggers run derives them from an item's own fields (triggers/reminders.ts).
+
+/** The reminders a triggers run tells: `due` on an item's due day and on the day after. */
+export const REMINDER_IDS = ["due"] as const;
+export type ReminderId = (typeof REMINDER_IDS)[number];
+
+/** Each reminder's setting on this Mac (`machine.reminders.<id>`); a missing key falls back to the default. */
+export interface ReminderSettings {
+    /** The due day and the day after it, each told once to the inbox, from `hour` (local time, 0 to 23). */
+    due: { enabled: boolean; hour: number };
+}
+
+export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = { due: { enabled: true, hour: 9 } };
+
+export const REMINDER_LIMITS = { hour: { min: 0, max: 23 } } as const;
+
+/** One reminder a run told, or that a dry run would tell. */
+export interface ReminderSent {
+    item: string;
+    reminder: ReminderId;
+    text: string;
 }

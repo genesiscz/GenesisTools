@@ -276,6 +276,8 @@ export function applyChange(db: Database, change: NewChange): Change {
         case "comment-deleted":
         case "logged":
         case "delivered":
+        // A reminder (w_q6oyrv10) changes nothing on the item.
+        case "reminded":
             break;
         default: {
             const unknown: never = change.kind;
@@ -283,8 +285,9 @@ export function applyChange(db: Database, change: NewChange): Change {
         }
     }
 
-    // A new place in the order is no edit: the revision and the update time stay.
-    if (change.kind !== "created" && change.kind !== "ranked") {
+    // A new place in the order is no edit: the revision and the update time stay. Nor is a reminder, so an editor's
+    // --if-rev still holds after one.
+    if (change.kind !== "created" && change.kind !== "ranked" && change.kind !== "reminded") {
         bump(db, change);
     }
 
