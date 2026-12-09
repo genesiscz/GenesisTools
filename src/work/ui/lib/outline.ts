@@ -47,6 +47,10 @@ export function outlineParams(project: string, search: WorkSearch): WorkInput<"o
         params.worker = search.worker;
     }
 
+    if (search.createdBy !== undefined) {
+        params.createdBy = search.createdBy;
+    }
+
     if (search.q !== undefined) {
         params.q = search.q;
     }

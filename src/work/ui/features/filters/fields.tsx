@@ -4,6 +4,7 @@
  * excluded, and several tags can be asked for all at once (M2-9, M3-19).
  */
 import {
+    creatorLabel,
     facetBase,
     facetCounts,
     foundItems,
@@ -187,6 +188,17 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
                 on: search.worker?.includes(entry.value) === true,
             })),
             toggle: (value) => ({ worker: toggleIn(search.worker, value) }),
+        },
+        {
+            id: "createdBy",
+            label: "Created by",
+            multi: true,
+            options: ["me", "owner", "agent"].map((value) => ({
+                value,
+                label: creatorLabel(value),
+                on: search.createdBy?.includes(value) === true,
+            })),
+            toggle: (value) => ({ createdBy: toggleIn(search.createdBy, value) }),
         },
         {
             id: "under",

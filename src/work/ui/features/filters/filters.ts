@@ -22,6 +22,7 @@ export const FILTER_KEYS = [
     "tagMode",
     "notTag",
     "worker",
+    "createdBy",
     "for",
     "under",
     "q",
@@ -42,6 +43,7 @@ export type FilterChipId =
     | "tag"
     | "notTag"
     | "worker"
+    | "createdBy"
     | "for"
     | "under"
     | "due"
@@ -62,6 +64,7 @@ const CHIP_KEYS: Record<FilterChipId, readonly (keyof WorkSearch)[]> = {
     tag: ["tag", "tagMode"],
     notTag: ["notTag"],
     worker: ["worker"],
+    createdBy: ["createdBy"],
     for: ["for"],
     under: ["under"],
     due: ["dueFrom", "dueTo"],
@@ -155,6 +158,10 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
         chips.push({ id: "worker", label: "Worker", value: search.worker.map(workerLabel).join(", ") });
     }
 
+    if (search.createdBy !== undefined) {
+        chips.push({ id: "createdBy", label: "Created by", value: search.createdBy.map(creatorLabel).join(", ") });
+    }
+
     if (search.for !== undefined) {
         chips.push({ id: "for", label: "For", value: search.for });
     }
@@ -180,6 +187,11 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
     }
 
     return chips;
+}
+
+/** The words of a creator value: me, an owner, an agent, or a session id as it is. */
+export function creatorLabel(value: string): string {
+    return value === "me" ? "Me" : value === "owner" ? "An owner" : value === "agent" ? "An agent" : value;
 }
 
 export function isFilterChipId(id: string): id is FilterChipId {
