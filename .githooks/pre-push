@@ -32,6 +32,10 @@ read -r local_ref local_sha remote_ref remote_sha <<EOF
 $first_line
 EOF
 
+# The checkout the push runs in. The stages that read files may run in a clone of the pushed commit instead (see
+# "pushed commit" below); the hook's own helpers always come from here.
+repo_root=$(pwd)
+
 # Every stage runs through scripts/ci/hook-stage.ts. `start` reads the power rules and the power state once and
 # decides every stage: each is a gate (pre-push.<stage>, a guard is pre-push.guard.<name>). A held stage prints why,
 # is recorded in tools metrics and exits 0; `start` lists the held stages up front, because a held guard says it only
@@ -46,8 +50,13 @@ if [ "${GT_PRE_PUSH_PROFILE:-1}" = "0" ]; then
 fi
 profile_dir=$(bun scripts/ci/hook-stage.ts start pre-push $profile_flag || true)
 
+tip_claimed=""
 profile_report() {
     rc=$?
+    cd "$repo_root"
+    if [ -n "$tip_claimed" ]; then
+        bun scripts/ci/pushed-tip.ts release "$$" || true
+    fi
     if [ -n "$profile_dir" ]; then
         bun scripts/ci/hook-stage.ts report "$profile_dir" "$rc" "$local_ref" "$local_sha" || true
     fi
@@ -59,23 +68,11 @@ stage() {
     name="$1"
     shift
     if [ -n "$profile_dir" ]; then
-        bun scripts/ci/hook-stage.ts run "$profile_dir" "$name" -- "$@"
+        bun "$repo_root/scripts/ci/hook-stage.ts" run "$profile_dir" "$name" -- "$@"
     else
         "$@"
     fi
 }
-
-# Biome runs on the files this push actually changes, not `biome check .`:
-# CI lints the committed checkout only, so untracked local scratch files
-# (e.g. scripts/_dump-*.ts from a parallel session) must not block a push.
-# --diff-filter=ACMR skips deletes; the empty-list guard matters because
-# biome exits 1 when given no files.
-# The personal-data probe runs here and ONLY here. It reads a needle list that
-# lives outside the repo, so a runner could only get it as a secret, and a hit
-# would echo the matched values into a public log. Sub-second on 800 needles.
-echo "▶ placeholder-check (local needle list)..."
-stage placeholder-check bash scripts/ci/placeholder-check.sh
-stage_done
 
 # A push that rewrites a branch must also move the open PRs stacked on it (2026-11-19: a hand-made restack left one
 # child PR showing 133 commits instead of 8). Answers at once when no pushed branch is rewritten.
@@ -83,12 +80,52 @@ echo "▶ stack children (open PRs on a rewritten branch)..."
 printf '%s\n' "$push_lines" | stage stack-children bun scripts/git/stack-children-guard.ts "${1:-origin}"
 stage_done
 
-echo "▶ biome (push-range files)..."
 if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
     range_base=$(git merge-base "$local_sha" origin/master 2>/dev/null || echo "")
 else
     range_base="$remote_sha"
 fi
+
+# Every stage below reads files. When the checkout differs from the pushed commit (a tracked file, or an untracked
+# file a stage reads), they run in a clone of that commit (scripts/ci/pushed-tip.ts), because an uncommitted fix hid
+# the errors the commit carried and CI reported them later (2026-12-10). A clean checkout runs them here, as before.
+# GT_PRE_PUSH_TIP=disk runs them on the files on disk, whatever differs.
+checkout_differs() {
+    git diff --quiet "$local_sha" -- || return 0
+    git ls-files --others --exclude-standard | grep -Eq '\.([cm]?[jt]sx?|jsonc?|css|sh)$'
+}
+if [ "${GT_PRE_PUSH_TIP:-auto}" != "disk" ] && checkout_differs; then
+    echo "▶ pushed commit (the checkout differs from it, so the stages below read a clone of it)..."
+    tip_claimed=1
+    if ! tip_out=$(stage pushed-tip bun scripts/ci/pushed-tip.ts prepare "$local_sha" "$$"); then
+        echo "✖ could not check out the pushed commit: push refused. GT_PRE_PUSH_TIP=disk checks the files on disk instead."
+        exit 1
+    fi
+    tip_dir=$(printf '%s\n' "$tip_out" | tail -n 1)
+    if [ ! -d "$tip_dir/.git" ]; then
+        echo "✖ pushed-tip printed no clone ($tip_dir): push refused."
+        exit 1
+    fi
+    # Git sets GIT_DIR for its hooks. A git call in the clone that kept it would read the pushing checkout.
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+        GIT_NAMESPACE GIT_PREFIX
+    cd "$tip_dir"
+    stage_done
+fi
+
+# The personal-data probe runs here and ONLY here. It reads a needle list that
+# lives outside the repo, so a runner could only get it as a secret, and a hit
+# would echo the matched values into a public log. Sub-second on 800 needles.
+echo "▶ placeholder-check (local needle list)..."
+stage placeholder-check bash scripts/ci/placeholder-check.sh
+stage_done
+
+# Biome runs on the files this push actually changes, not `biome check .`:
+# CI lints the committed checkout only, so untracked local scratch files
+# (e.g. scripts/_dump-*.ts from a parallel session) must not block a push.
+# --diff-filter=ACMR skips deletes; the empty-list guard matters because
+# biome exits 1 when given no files.
+echo "▶ biome (push-range files)..."
 
 changed=""
 if [ -n "$range_base" ]; then
@@ -169,7 +206,7 @@ run_guard() {
         rc=0
         # The wrapper itself is the background job, so the watchdog's kill reaches it and it passes the signal on.
         if [ -n "$profile_dir" ]; then
-            bun scripts/ci/hook-stage.ts run "$profile_dir" "guard:$name" -- "$@" > "$guard_dir/$name.log" 2>&1 &
+            bun "$repo_root/scripts/ci/hook-stage.ts" run "$profile_dir" "guard:$name" -- "$@" > "$guard_dir/$name.log" 2>&1 &
         else
             "$@" > "$guard_dir/$name.log" 2>&1 &
         fi
