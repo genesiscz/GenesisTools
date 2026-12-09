@@ -264,6 +264,40 @@ function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, v
     );
 }
 
+/** The row's type glyph is the type's editor: a click opens the list of types, a pick changes it in place (M1-6). */
+function TypeCell({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, verb: RowVerb) => void }) {
+    const { node } = item;
+
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={`Type ${typeFace(node.type).label}, change it`}
+                    title={`${typeFace(node.type).label}: change the type`}
+                    className="flex items-center rounded-[var(--r-check)] hover:bg-vk-muted"
+                    onClick={(event) => event.stopPropagation()}
+                >
+                    <TypeGlyph type={node.type} />
+                </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" onClick={(event) => event.stopPropagation()}>
+                {ITEM_TYPES.map((type) => (
+                    <DropdownMenuItem
+                        key={type}
+                        disabled={type === node.type}
+                        onSelect={() => onVerb(item, `type:${type}`)}
+                    >
+                        <TypeGlyph type={type} />
+                        {typeFace(type).label}
+                    </DropdownMenuItem>
+                ))}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+}
+
 /** Pins the row's item to the sidebar or takes the pin away (M2-19); it mounts only while the menu is open. */
 function PinMenuItem({ itemRef }: { itemRef: string }) {
     const { isPinned, toggle } = useFavorites();
@@ -409,7 +443,7 @@ export const ItemRow = memo(function ItemRow({
                     project ? (
                         <FolderKanban className="size-3.5 text-vk-muted-foreground" />
                     ) : (
-                        <TypeGlyph type={node.type} />
+                        <TypeCell item={item} onVerb={onVerb} />
                     )
                 ) : null
             }
