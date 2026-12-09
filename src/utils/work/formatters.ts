@@ -16,6 +16,7 @@ import { type ChangesResult, changeSummary } from "./changes";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
+import type { CloseCheck, WaitingFor, WaitingRow } from "./model/item";
 import type { RowPairings } from "./pairing-rows";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
@@ -31,6 +32,52 @@ const ROW_COLUMNS: TableShape["columns"] = [
     { key: "worker", title: "Worker" },
     { key: "title", title: "Title", max: 100 },
 ];
+
+/** "UX · answer": whom an item waits for, and for what. */
+export function waitingLine(wait: Pick<WaitingRow, "who" | "what">): string {
+    return `${wait.who} · ${wait.what}`;
+}
+
+/** The wait and the close check of show, above its fields; a finished item still shows its close check. */
+function waitLines(wait: WaitingFor | undefined, check: CloseCheck | undefined): string[] {
+    const lines: string[] = [];
+
+    if (wait !== undefined) {
+        lines.push(`Waiting for: ${waitingLine(wait)} · since ${wait.since.slice(0, 10)}`);
+
+        if (wait.note !== undefined) {
+            lines.push(`  ${escapeTerminalControls(wait.note)}`);
+        }
+
+        if (wait.link !== undefined) {
+            lines.push(`  ${wait.link}`);
+        }
+    }
+
+    if (check !== undefined) {
+        lines.push("How to verify it can be closed:", ...check.text.split("\n").map((line) => `  ${line}`));
+
+        if (check.command !== undefined) {
+            lines.push(`  $ ${escapeTerminalControls(check.command)}`);
+        }
+    }
+
+    return lines;
+}
+
+/** Fields show prints in blocks of their own, not as raw values. */
+const BLOCK_FIELDS: ReadonlySet<string> = new Set(["waitingFor", "closeCheck", "triggers"]);
+
+/** A list row with picked columns: the wait reads as "UX · answer", not as an object. */
+function pickedRow(row: Record<string, unknown>): Record<string, unknown> {
+    const wait = row.waiting;
+
+    if (wait === undefined || wait === null || typeof wait !== "object" || !("who" in wait) || !("what" in wait)) {
+        return row;
+    }
+
+    return { ...row, waiting: `${String(wait.who)} · ${String(wait.what)}` };
+}
 
 export function rowLine(row: ItemRow): string {
     const cells = [row.ref, row.state, row.type, row.severity ?? "-", row.worker ?? "-", row.title];
@@ -108,9 +155,10 @@ function showText(data: ShowResult, section: string | undefined): string[] {
         ...(data.ancestors.length > 0 ? [`path: ${data.ancestors.map((row) => row.ref).join(" > ")}`] : []),
         ...(data.rollup !== undefined ? [`below: ${data.rollup.open}/${data.rollup.total} open`] : []),
     ];
-    const fieldLines = Object.entries(item.fields).map(
-        ([k, v]) => `  ${k}: ${typeof v === "string" ? v : SafeJSON.stringify(v)}`
-    );
+    const fieldLines = Object.entries(item.fields)
+        .filter(([k]) => !BLOCK_FIELDS.has(k))
+        .map(([k, v]) => `  ${k}: ${typeof v === "string" ? v : SafeJSON.stringify(v)}`);
+    const waits = waitLines(item.fields.waitingFor, item.fields.closeCheck);
     const refs = [
         ...data.refs.out.map((r) => `  → ${r.kind}${r.slot ? ` ${r.slot}` : ""} ${r.to}`),
         ...data.refs.in.map((r) => `  ← ${r.kind}${r.slot ? ` ${r.slot}` : ""} ${r.from}`),
@@ -135,6 +183,7 @@ function showText(data: ShowResult, section: string | undefined): string[] {
         default:
             return [
                 ...head,
+                ...waits,
                 ...(fieldLines.length > 0 ? ["fields:", ...fieldLines] : []),
                 ...(refs.length > 0 ? ["refs:", ...refs] : []),
                 ...(data.members && data.members.length > 0
@@ -273,14 +322,14 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 rows.length === 0
                     ? ["(no items)"]
                     : rows.flatMap((row) =>
-                          isItemRow(row) ? [rowLine(row), ...pairingLines(row)] : [SafeJSON.stringify(row)]
+                          isItemRow(row) ? [rowLine(row), ...pairingLines(row)] : [SafeJSON.stringify(pickedRow(row))]
                       ),
             table: (rows) => ({
                 columns:
                     rows.length > 0 && !isItemRow(rows[0])
                         ? Object.keys(rows[0]).map((key) => ({ key, title: key }))
                         : ROW_COLUMNS,
-                rows: rows.map((row) => ({ ...row })),
+                rows: rows.map((row) => pickedRow({ ...row })),
             }),
         }),
         projects: defineFormatter<string[]>({ text: (projects) => projects }),

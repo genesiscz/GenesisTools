@@ -21,6 +21,22 @@ export interface WaitingFor {
     since: string;
 }
 
+/** The wait as a list row, an outline node and the facets carry it: no note. */
+export type WaitingRow = Pick<WaitingFor, "who" | "what" | "since" | "link">;
+
+export function waitingRowOf(wait: WaitingFor | undefined): WaitingRow | undefined {
+    if (wait === undefined) {
+        return undefined;
+    }
+
+    return {
+        who: wait.who,
+        what: wait.what,
+        since: wait.since,
+        ...(wait.link !== undefined ? { link: wait.link } : {}),
+    };
+}
+
 /** How to verify that an item can be closed. */
 export interface CloseCheck {
     /** How to verify the item can be closed, markdown. */

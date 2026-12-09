@@ -7,8 +7,9 @@ import { workFormatters } from "./formatters";
 import { callWork, type WorkSession } from "./handlers";
 import { mirrorSessionTodos } from "./legacy/session-todos";
 import type { Actor } from "./model/item";
+import type { ShowResult } from "./read";
 import { resolveWorkRules } from "./rules/resolve";
-import { type WorkContext, write } from "./service";
+import { type WorkContext, type WriteData, write } from "./service";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
 import type { WorkCommand } from "./store/decide";
@@ -334,6 +335,79 @@ describe("the wire schemas of the read methods match what the handlers return", 
                 data(await callWork("outline", { worker: "me", closed: true }, sessionOf(owner)))
             );
             expect(outline.nodes.filter((node) => node.match).map((node) => node.ref)).toEqual([owners]);
+        } finally {
+            db.close();
+        }
+    });
+});
+
+describe("waits and close checks through the method table (WorkWaitsTriggers P2)", () => {
+    test("a wait takes an item off ready, list finds it by who without case, and clearing it makes it ready again", async () => {
+        const db = openWorkDb(":memory:");
+        try {
+            const session = sessionOf(ctx(db));
+            const added = data(
+                await callWork(
+                    "add",
+                    {
+                        title: "Card icon",
+                        type: "task",
+                        waitingFor: "UX",
+                        closeCheck: "the icon matches the design",
+                        closeCheckCommand: "bun run test",
+                    },
+                    session
+                )
+            ) as WriteData;
+            const ref = added.items[0].id;
+            data(await callWork("add", { title: "Banner text", type: "task" }, session));
+            const list = async (params: Record<string, unknown>) =>
+                workMethods.list.result.parse(
+                    data(await callWork("list", { project: "App", fields: ["ref", "waiting"], ...params }, session))
+                );
+
+            const found = await list({ waitingFor: "ux" });
+            expect(found).toEqual([{ ref, waiting: { who: "UX", what: "answer", since: expect.any(String) } }]);
+            expect(workFormatters().list.text(found, { tty: false, width: 120 })).toEqual([
+                `{"ref":"${ref}","waiting":"UX · answer"}`,
+            ]);
+            expect((await list({ waitingFor: "none" })).map((row) => row.ref)).not.toContain(ref);
+            expect(await list({ waitingFor: "any", waitingWhat: ["review"] })).toEqual([]);
+            expect((await list({ ready: true })).map((row) => row.ref)).not.toContain(ref);
+
+            const outlined = workMethods.outline.result.parse(
+                data(await callWork("outline", { project: "App" }, session))
+            );
+            expect(outlined.nodes.find((node) => node.ref === ref)).toMatchObject({
+                ready: false,
+                waiting: { who: "UX", what: "answer" },
+            });
+            const counted = workMethods.facets.result.parse(
+                data(await callWork("facets", { project: "App" }, session))
+            );
+            expect(counted.waiting).toEqual({ UX: 1 });
+
+            const shown = data(await callWork("show", { ref }, session)) as ShowResult;
+            const text = workFormatters().show.text(shown, { tty: false, width: 120 });
+            expect(text).toContain(
+                `Waiting for: UX · answer · since ${shown.item.fields.waitingFor?.since.slice(0, 10)}`
+            );
+            expect(text).toContain("  $ bun run test");
+
+            const refused = await callWork("finish", { ref }, session);
+            expect(refused.ok).toBe(false);
+            expect(refused.diagnostics[0]).toMatchObject({
+                code: "PROOF_REQUIRED",
+                data: { closeCheck: { text: "the icon matches the design", command: "bun run test" } },
+            });
+            expect(refused.next[0].call).toEqual({
+                method: "finish",
+                params: { ref, proof: "<the command, where it ran, the commit>" },
+            });
+
+            data(await callWork("edit", { ref, waitingFor: null }, session));
+            expect((await list({ ready: true })).map((row) => row.ref)).toContain(ref);
+            expect(await list({ waitingFor: "any" })).toEqual([]);
         } finally {
             db.close();
         }
