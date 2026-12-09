@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { literalTree, quotedLiteral, scanPatterns } from "./placeholder-patterns";
 
 const CHECK = join(import.meta.dir, "placeholder-check.sh");
 
@@ -41,7 +42,11 @@ async function git(cwd: string, args: string[]): Promise<void> {
  */
 async function run(
     files: Record<string, string | Uint8Array>,
-    { asRepo = true, markers = MARKERS }: { asRepo?: boolean; markers?: string | null } = {}
+    {
+        asRepo = true,
+        markers = MARKERS,
+        scan,
+    }: { asRepo?: boolean; markers?: string | null; scan?: "folded" | "per-needle" } = {}
 ): Promise<{ code: number; output: string }> {
     const root = mkdtempSync(join(tmpdir(), "placeholder-check-"));
 
@@ -55,6 +60,10 @@ async function run(
     }
 
     const env: Record<string, string | undefined> = { ...process.env };
+
+    if (scan !== undefined) {
+        env.PLACEHOLDER_CHECK_SCAN = scan;
+    }
 
     if (markers === null) {
         // Point HOME at an empty directory so the default marker path cannot
@@ -229,6 +238,42 @@ describe("placeholder check", () => {
     });
 
     /**
+     * The scan folds every `\Q…\E` needle into one prefix-tree pattern (placeholder-patterns.ts). These needles share
+     * a prefix, differ in case, hold non-ASCII letters and PCRE metacharacters, and one never closes its `\Q`: each
+     * must still hit its own file and be named, and the report must be the one the per-needle scan prints.
+     */
+    test("folded literal needles find and name the same lines as one pattern per needle", async () => {
+        const markers = [
+            "short\t\\Qacme\\E",
+            "long\t\\Qacme-corp.example\\E",
+            "accented\t\\QŽluťoučký kůň\\E",
+            "symbols\t\\Q(a+b)*[c]?\\E",
+            "open quote\t\\Qroadrunner",
+            "regex\t\\bbeep-\\d+\\b",
+        ].join("\n");
+        const files = {
+            "host.md": "see ACME-CORP.EXAMPLE/api\n",
+            "horse.md": "ŽLUťOUčKý kůň\n",
+            "math.md": "x = (A+B)*[C]?\n",
+            "bird.md": "RoadRunner was here\n",
+            "beep.md": "beep-42 now\n",
+            "clean.md": "acm corp, a+b, beep-x\n",
+        };
+        const markersPath = /\S*placeholder-markers-[^/\s]*\/markers\.txt/g;
+        const folded = await run(files, { markers, scan: "folded" });
+        const perNeedle = await run(files, { markers, scan: "per-needle" });
+
+        expect(folded.code).toBe(1);
+        expect(folded.output).toContain("5 line(s) in 5 tracked file(s)");
+        expect(folded.output).toContain("needle(s): short, long, accented, symbols, open quote, regex");
+        expect(folded.output).not.toContain("clean.md");
+        expect(folded.output).not.toContain("one pattern per needle");
+        expect(folded.output.replace(markersPath, "<markers>")).toBe(
+            perNeedle.output.replace(markersPath, "<markers>")
+        );
+    });
+
+    /**
      * The report cuts the path out of each hit line. In a UTF-8 locale macOS `cut` stopped at a byte that is not UTF-8
      * ("Illegal byte sequence"), and the check refused the push with no line and no count.
      */
@@ -251,5 +296,30 @@ describe("placeholder check", () => {
 
         expect(code).not.toBe(0);
         expect(output).toContain("not inside a git work tree");
+    });
+});
+
+describe("placeholder-patterns", () => {
+    test("folds literals into a prefix tree, ASCII letters in lower case and every other character as written", () => {
+        expect(literalTree(["abc", "ABD"])).toBe("ab(?:c|d)");
+        expect(literalTree(["a.b", "a-b"])).toBe("a(?:\\.b|\\-b)");
+        expect(literalTree(["Žluť", "žluť"])).toBe("(?:Žluť|žluť)");
+    });
+
+    test("ends a branch at a literal that a longer one starts with", () => {
+        expect(literalTree(["acme-corp", "acme"])).toBe("acme");
+    });
+
+    test("reads only a whole \\Q…\\E needle as a literal", () => {
+        expect(quotedLiteral("\\Qa.b\\E")).toBe("a.b");
+        expect(quotedLiteral("\\Qopen")).toBe("open");
+        expect(quotedLiteral("\\Qa\\Eb")).toBeUndefined();
+        expect(quotedLiteral("\\Q\\E")).toBeUndefined();
+        expect(quotedLiteral("\\bword\\b")).toBeUndefined();
+    });
+
+    test("passes every other needle through and splits a tree that is over the size bound", () => {
+        expect(scanPatterns(["\\Qbbbb\\E", "x+", "\\Qaaaa\\E"])).toEqual(["(?:aaaa|bbbb)", "x+"]);
+        expect(scanPatterns(["\\Qbbbb\\E", "x+", "\\Qaaaa\\E"], 5)).toEqual(["aaaa", "bbbb", "x+"]);
     });
 });
