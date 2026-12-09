@@ -9,6 +9,7 @@ import { ALL_PROJECTS_SCOPE } from "@app/work/ui/features/grid/GridView";
 import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@app/work/ui/features/grid/rows";
 import { moveProject, orderProjects } from "@app/work/ui/features/overview/sidebar-projects";
 import { TemplatesSettings } from "@app/work/ui/features/power";
+import { GLOSSARY } from "@app/work/ui/lib/glossary";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
 import {
@@ -36,7 +37,7 @@ import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/d
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { useQuery } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
-import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 
 const THEME_LABEL: Record<DashboardThemeName, string> = {
     native: "Native",
@@ -912,6 +913,21 @@ function SettingsGroups() {
                         onChange={(tagClick) => updateSettings({ tagClick })}
                     />
                 </Setting>
+            </Group>
+
+            <Group title="Glossary">
+                {/* The app's own words, from the same source as the tooltips on them (W3-10). */}
+                <dl
+                    className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-[var(--work-pad-x)] py-2 text-[0.8125rem]"
+                    data-glossary
+                >
+                    {Object.values(GLOSSARY).map((entry) => (
+                        <Fragment key={entry.word}>
+                            <dt className="font-medium">{entry.word}</dt>
+                            <dd className="m-0 text-muted-foreground">{entry.means}</dd>
+                        </Fragment>
+                    ))}
+                </dl>
             </Group>
 
             <Group title="Saved views">

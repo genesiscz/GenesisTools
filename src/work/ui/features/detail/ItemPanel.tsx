@@ -14,6 +14,7 @@ import { PinButton } from "@app/work/ui/features/views/PinButton";
 import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
 import type { ItemPanelProps } from "@app/work/ui/lib/contracts";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { Term } from "@app/work/ui/lib/glossary";
 import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typesText } from "@app/work/ui/lib/layers";
 import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
@@ -439,12 +440,12 @@ function ItemDetail({
                 <Attachments data={data} />
             </Section>
             {data.pointers.length > 0 && (
-                <Section title="Pointers" count={data.pointers.length}>
+                <Section title={<Term word="pointers" />} count={data.pointers.length}>
                     <Pointers data={data} />
                 </Section>
             )}
             {(data.pairings ?? []).length > 0 && (
-                <Section title="Pairings">
+                <Section title={<Term word="pairings" />}>
                     <Pairings data={data} />
                 </Section>
             )}
@@ -456,11 +457,15 @@ function ItemDetail({
         <details className="text-xs" data-section="details">
             <summary className="cursor-default text-muted-foreground">Details</summary>
             <dl className="mt-2 grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
-                <dt className="text-muted-foreground">Revision</dt>
+                <dt className="text-muted-foreground">
+                    <Term word="revision" />
+                </dt>
                 <dd className="work-ref">{item.rev}</dd>
                 {item.rank !== undefined && (
                     <>
-                        <dt className="text-muted-foreground">Rank</dt>
+                        <dt className="text-muted-foreground">
+                            <Term word="rank" />
+                        </dt>
                         <dd className="work-ref">{item.rank}</dd>
                     </>
                 )}
