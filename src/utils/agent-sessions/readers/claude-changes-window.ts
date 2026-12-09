@@ -157,8 +157,8 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
                 continue;
             }
 
-            const turn = mainFacts.state.finishedTurns.get(call.id);
-            const at = turn ? indexOf.get(turn) : undefined;
+            // The turn the result line is in: its promptId may name an earlier turn, but the line is read only here.
+            const at = mainFacts.state.landedTurns.get(call.id);
             if (at === undefined) {
                 return ledger.length;
             }
@@ -234,12 +234,14 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
             const ids = [...agentFacts.state.promptIds];
             const phantom = agentFacts.state.unplaced || ids.some((id) => !isMainTurn(id));
             phantomCapable += Number(phantom);
-            // An explicit turn or a result for a held call takes precedence over a copied file's old mtime.
+            // An explicit turn or a result for a held call takes precedence over the file's newest line time. That time,
+            // not the mtime, says when it ended: a copy or a sync gives a file of old turns a new mtime.
             if (
                 !forced.has(file.path) &&
                 !phantom &&
                 cut.at !== null &&
-                agentFacts.mtime < cut.at - 5000 &&
+                agentFacts.state.lastAt !== null &&
+                agentFacts.state.lastAt < cut.at - 5000 &&
                 ids.every((id) => earlierTurns.has(id)) &&
                 ![...agentFacts.state.resultIds].some((id) => held.has(id))
             ) {

@@ -4,13 +4,14 @@ import { analyzeCommand } from "@genesiscz/utils/session-changes/command";
 import { fileToolVia, isShellTool } from "@genesiscz/utils/session-changes/tool-calls";
 import type { WindowWriter } from "../types";
 import { advanceLines, type LineFold } from "./changes-window-cache";
-import { claudeChangeUse, historyBackups, PARSED_LINE_MARKERS } from "./claude-changes-parse";
+import { claudeChangeUse, editedText, historyBackups, PARSED_LINE_MARKERS } from "./claude-changes-parse";
 
 const [PROMPT, USE, HISTORY] = PARSED_LINE_MARKERS.map((s) => Buffer.from(s));
 const CWD = Buffer.from('"cwd"');
 const RESULT = Buffer.from('"tool_use_id"');
 const ERROR = Buffer.from('"is_error"');
 const UNICODE = Buffer.from("\\u");
+const TIMESTAMP = Buffer.from('"timestamp"');
 
 interface LedgerEntry {
     id: string;
@@ -35,6 +36,13 @@ interface FactCall {
     sources: string[];
     hasCommand: boolean;
     wildcard: boolean;
+    /** How many turns the main file had when the call started: a result after a later prompt landed in a later turn. */
+    turn: number;
+}
+/** An Edit of a script whose result has not come yet: the result's original text and these edits give the new text. */
+interface PendingEdit {
+    target: string;
+    input: Record<string, unknown>;
 }
 /** A script's text as an earlier call of the same file wrote it, with that call and its time. */
 export interface ScriptText {
@@ -46,10 +54,14 @@ export interface ScriptText {
 /** A text over this is never kept: the facts store holds each kept text, and a script is short. */
 const SCRIPT_TEXT_BYTES = 64 * 1024;
 
+function runnableName(path: string): boolean {
+    const name = basename(path);
+    return /\.(?:sh|zsh|bash)$/.test(name) || !name.includes(".");
+}
+
 /** Only what a shell can run as a script is kept: `*.sh`, `*.zsh`, `*.bash`, a file with no extension or a shebang. */
 function scriptText(path: string, text: string, source: string, at: number | null): ScriptText | null {
-    const name = basename(path);
-    const runnable = /\.(?:sh|zsh|bash)$/.test(name) || !name.includes(".") || text.startsWith("#!");
+    const runnable = runnableName(path) || text.startsWith("#!");
     return runnable && Buffer.byteLength(text) <= SCRIPT_TEXT_BYTES ? { text, source, at } : null;
 }
 
@@ -87,15 +99,46 @@ function emptyFacts() {
         resultIds: new Set<string>(),
         // The last result's timestamp decides whether matchRows can resolve its call by id.
         finishedTurns: new Map<string, string | null>(),
+        // The ledger index of the turn a main call's result landed in, kept only when a later prompt came before it.
+        landedTurns: new Map<string, number>(),
+        // Edits of a script by name, until their result gives the script's new text. Only those results are parsed.
+        edits: new Map<string, PendingEdit>(),
         duplicateIds: false,
         newestBackupTime: new Map<string, number>(),
         backupOffsets: new Map<string, number>(),
         cursor: null as string | null,
         unplaced: false,
+        // A sub-agent file's newest line time the full parse reads: the window skips a file that ended before its cut.
+        lastAt: null as number | null,
     };
 }
 export type FileFacts = ReturnType<typeof emptyFacts>;
 export type FoldedFacts = LineFold<FileFacts>;
+
+/** A later text of a path replaces what a pending Edit of it would give. */
+function setText(facts: FileFacts, path: string, text: ScriptText | null): void {
+    facts.texts.set(path, text);
+    for (const [id, edit] of facts.edits) {
+        if (edit.target === path) {
+            facts.edits.delete(id);
+        }
+    }
+}
+
+function noteTime(facts: FileFacts, at: string): void {
+    const ms = Date.parse(at);
+    if (Number.isFinite(ms)) {
+        facts.lastAt = Math.max(facts.lastAt ?? ms, ms);
+    }
+}
+
+/** A main call's result after a later prompt: the window must read to the turn it landed in. */
+function land(facts: FileFacts, id: string, main: boolean): void {
+    const call = main ? facts.calls.get(id) : undefined;
+    if (call && facts.ledger.size > call.turn) {
+        facts.landedTurns.set(id, facts.ledger.size - 1);
+    }
+}
 
 function object(value: unknown): Record<string, unknown> | null {
     return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -137,6 +180,8 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
             const resultPos = bytes.indexOf(RESULT);
             const fastId = resultPos < 0 ? undefined : singleString(bytes, RESULT, resultPos);
             const ownCall = fastId ? facts.calls.get(fastId) : undefined;
+            const timePos = main ? -1 : bytes.indexOf(TIMESTAMP);
+            const lineAt = timePos < 0 ? undefined : singleString(bytes, TIMESTAMP, timePos);
             const errorPos = bytes.indexOf(ERROR);
             const commonSuccess =
                 errorPos < 0 ||
@@ -145,6 +190,8 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
             if (
                 !hasUse &&
                 !history &&
+                !(fastId && facts.edits.has(fastId)) &&
+                (main || lineAt !== undefined) &&
                 knownCwd &&
                 knownPrompt &&
                 commonSuccess &&
@@ -154,6 +201,10 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
             ) {
                 if (fastId) {
                     facts.resultIds.add(fastId);
+                    land(facts, fastId, main);
+                }
+                if (lineAt !== undefined) {
+                    noteTime(facts, lineAt);
                 }
                 return;
             }
@@ -188,6 +239,9 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
                 facts.cwds.add(cwd);
             }
             const at = typeof entry.timestamp === "string" ? entry.timestamp : null;
+            if (!main && at) {
+                noteTime(facts, at);
+            }
             if (typeof entry.promptId === "string" && entry.promptId) {
                 facts.promptIds.add(entry.promptId);
                 if (entry.type === "user") {
@@ -208,6 +262,17 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
                 if (block?.type === "tool_result" && typeof block.tool_use_id === "string") {
                     const id = block.tool_use_id;
                     facts.resultIds.add(id);
+                    land(facts, id, main);
+                    const edit = facts.edits.get(id);
+                    if (edit) {
+                        facts.edits.delete(id);
+                        const after =
+                            block.is_error === true ? undefined : editedText(edit.input, object(entry.toolUseResult));
+                        const source = facts.calls.get(id);
+                        if (after !== undefined && source) {
+                            setText(facts, edit.target, scriptText(edit.target, after, id, source.at));
+                        }
+                    }
                     if (at && Number.isFinite(Date.parse(at)) && typeof entry.promptId === "string") {
                         facts.finishedTurns.set(id, entry.promptId);
                     } else {
@@ -243,7 +308,11 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
                     const target = resolve(filePath);
                     writes.set(target, "");
                     const content = via === "write" && typeof use.input.content === "string" ? use.input.content : null;
-                    facts.texts.set(target, content === null ? null : scriptText(target, content, id, use.startedAt));
+                    setText(facts, target, content === null ? null : scriptText(target, content, id, use.startedAt));
+                    // A script's Edit: its result carries the text before it, so the run of the script can be read.
+                    if (via === "edit" && runnableName(target)) {
+                        facts.edits.set(id, { target, input: use.input });
+                    }
                 }
                 if (command) {
                     analyzeCommand({
@@ -261,7 +330,7 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
                     });
                     wildcard = !cwd && writes.size > 0;
                     for (const [path, text] of writes) {
-                        facts.texts.set(path, scriptText(path, text, id, use.startedAt));
+                        setText(facts, path, scriptText(path, text, id, use.startedAt));
                     }
                 }
                 const since = [...ran.values()].map((text) => text.at ?? 0);
@@ -281,6 +350,7 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
                     sources: [...new Set([...ran.values()].map((text) => text.source))],
                     hasCommand: command !== null,
                     wildcard,
+                    turn: facts.ledger.size,
                 });
             }
         },

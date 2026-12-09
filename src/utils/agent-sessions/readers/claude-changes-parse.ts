@@ -96,6 +96,11 @@ function fileToolBytes(
     return original === null ? {} : { before: original, after: applyEdits(original, input) };
 }
 
+/** A successful Edit's text after it, as the full parse computes it from the harness's result; undefined when unknown. */
+export function editedText(input: Json, result: Json | null): string | undefined {
+    return fileToolBytes("edit", input, result).after ?? undefined;
+}
+
 function harnessDetected(result: Json | null): { path: string; created: boolean }[] | undefined {
     const diff = record(result?.bashEditDiff);
 

@@ -22,6 +22,7 @@ const call = ledger.extend({
     sources: strings,
     hasCommand: z.boolean(),
     wildcard: z.boolean(),
+    turn: position,
 });
 type StoredCall = z.infer<typeof call>;
 
@@ -42,7 +43,7 @@ function isStoredCall(value: unknown): value is StoredCall {
         return false;
     }
 
-    const { id, offset, at, kind, dir, writes, scripts, ran, ranSince, sources, hasCommand, wildcard } =
+    const { id, offset, at, kind, dir, writes, scripts, ran, ranSince, sources, hasCommand, wildcard, turn } =
         value as Record<string, unknown>;
     return (
         typeof id === "string" &&
@@ -58,7 +59,10 @@ function isStoredCall(value: unknown): value is StoredCall {
         isTime(ranSince) &&
         isStrings(sources) &&
         typeof hasCommand === "boolean" &&
-        typeof wildcard === "boolean"
+        typeof wildcard === "boolean" &&
+        typeof turn === "number" &&
+        Number.isInteger(turn) &&
+        turn >= 0
     );
 }
 
@@ -104,29 +108,48 @@ const file = z.object({
         errorIds: strings,
         resultIds: strings,
         finishedTurns: z.custom<Array<[string, string | null]>>((value) => isPairs(value, isNullableString)),
+        landedTurns: numbers,
+        edits: z.array(
+            z.tuple([z.string(), z.object({ target: z.string(), input: z.record(z.string(), z.unknown()) })])
+        ),
         newestBackupTime: numbers,
         backupOffsets: numbers,
         cursor: z.string().nullable(),
         unplaced: z.boolean(),
+        lastAt: time,
         duplicateIds: z.boolean(),
     }),
 });
 
+/**
+ * JSON with every non-ASCII character escaped as \\uXXXX. Bun keeps an all-ASCII file as a one-byte string, while a
+ * single other character makes `readFileSync(..., "utf8")` return a two-byte one: 121 MB for a 42 MB file. A file of
+ * version 2 or older may hold raw UTF-8; the loader reads both.
+ */
+function asciiJson(value: unknown): string {
+    return SafeJSON.stringify(value, { strict: true }).replace(
+        /[\u0080-\uffff]/g,
+        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`
+    );
+}
+
 const cachePath = (session: string) => toolDataDir("agents", "changes-facts", "claude", `${session}.json`);
 /**
  * The shape on disk. Version 2 (2026-12-09) keeps the scripts a file wrote and what each run of them read, so a run
- * of a known script is no longer a writer of every path.
+ * of a known script is no longer a writer of every path. Version 3 (2026-12-09) keeps the turn a main call's late
+ * result landed in, the text a script's Edit gave it and a sub-agent file's newest line time, and the file is ASCII.
  */
-export const CLAUDE_FACTS_VERSION = 2;
+export const CLAUDE_FACTS_VERSION = 3;
 const disk = z.object({ version: z.literal(CLAUDE_FACTS_VERSION), files: z.record(z.string(), file) });
 const versioned = z.object({ version: z.number().int() });
 
 /**
- * The older versions this loader migrates. Version 1 did not keep the texts of the scripts a session wrote, so its
- * facts cannot be completed in place: the migration drops them, the next read folds every file again, and the save
- * after it writes the current version.
+ * The older versions this loader migrates. Version 1 did not keep the texts of the scripts a session wrote, and
+ * version 2 did not keep the turns late results landed in or the Edit results of scripts, so their facts cannot be
+ * completed in place: the migration drops them, the next read folds every file again, and the save after it writes
+ * the current version.
  */
-const REBUILT_VERSIONS: ReadonlySet<number> = new Set([1]);
+const REBUILT_VERSIONS: ReadonlySet<number> = new Set([1, 2]);
 
 function callsById(calls: readonly StoredCall[]): Map<string, StoredCall> {
     const byId = new Map<string, StoredCall>();
@@ -176,6 +199,8 @@ export function loadClaudeFacts(session: string): Map<string, FoldedFacts> {
                         errorIds: new Set(facts.errorIds),
                         resultIds: new Set(facts.resultIds),
                         finishedTurns: new Map(facts.finishedTurns),
+                        landedTurns: new Map(facts.landedTurns),
+                        edits: new Map(facts.edits),
                         newestBackupTime: new Map(facts.newestBackupTime),
                         backupOffsets: new Map(facts.backupOffsets),
                     },
@@ -214,6 +239,8 @@ export function saveClaudeFacts(session: string, folds: ReadonlyMap<string, Fold
                     errorIds: [...state.errorIds],
                     resultIds: [...state.resultIds],
                     finishedTurns: [...state.finishedTurns],
+                    landedTurns: [...state.landedTurns],
+                    edits: [...state.edits],
                     newestBackupTime: [...state.newestBackupTime],
                     backupOffsets: [...state.backupOffsets],
                 },
@@ -221,13 +248,9 @@ export function saveClaudeFacts(session: string, folds: ReadonlyMap<string, Fold
         ])
     );
     try {
-        atomicWriteFileSync(
-            cachePath(session),
-            SafeJSON.stringify({ version: CLAUDE_FACTS_VERSION, files }, { strict: true }),
-            {
-                mode: 0o600,
-            }
-        );
+        atomicWriteFileSync(cachePath(session), asciiJson({ version: CLAUDE_FACTS_VERSION, files }), {
+            mode: 0o600,
+        });
     } catch (error) {
         logger.debug({ error, session }, "could not save Claude changes facts");
     }

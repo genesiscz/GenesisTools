@@ -169,6 +169,50 @@ it("keeps a run a wildcard when another file, a failed Write or an earlier wildc
     expect(wildcards).toEqual(["run-bad", "unknown", "run-good"]);
 });
 
+it("reads a run of a script the session edited with the text its Edit result gives, and keeps an unknown one a wildcard", () => {
+    const { transcript } = claudeFixture("basic");
+    if (!transcript) {
+        throw new Error("missing Claude fixture");
+    }
+    const edit = (id: string, file: string, seconds: number) =>
+        use(
+            id,
+            "Edit",
+            { file_path: `/work/acme/${file}`, old_string: "echo hi", new_string: "cat > made.txt <<'E'\nx\nE" },
+            seconds
+        );
+    writeFileSync(
+        transcript,
+        `${jsonl([
+            prompt("p1", "", 1),
+            edit("edit", "hook", 2),
+            result("p1", "edit", 3, { toolUseResult: { originalFile: "#!/bin/sh\necho hi\n" } }),
+            use("run", "Bash", { command: "bash /work/acme/hook" }, 4),
+            // Run before the Edit's result: the text it ran is not known yet.
+            edit("edit-early", "early", 5),
+            use("run-early", "Bash", { command: "bash /work/acme/early" }, 6),
+            result("p1", "edit-early", 7, { toolUseResult: { originalFile: "echo hi\n" } }),
+            // Claude echoes no original text for a large file, and a failed Edit changed nothing.
+            edit("edit-big", "big.sh", 8),
+            result("p1", "edit-big", 9, { toolUseResult: { originalFile: null } }),
+            use("run-big", "Bash", { command: "bash /work/acme/big.sh" }, 10),
+            edit("edit-bad", "bad", 11),
+            result("p1", "edit-bad", 12, { isError: true, toolUseResult: { originalFile: "echo hi\n" } }),
+            use("run-bad", "Bash", { command: "bash /work/acme/bad" }, 13),
+        ])}\n`
+    );
+    const folded = advanceClaudeFacts(transcript, true);
+    const facts = sessionFacts(new Map([[transcript, folded]]));
+    expect(facts.writersOf("/work/acme/made.txt").map((w) => [w.callId, w.wildcard])).toEqual([
+        ["run", false],
+        ["run-early", true],
+        ["run-big", true],
+        ["run-bad", true],
+    ]);
+    expect(folded.state.edits.size).toBe(0);
+    expect(auditClaudeFacts(transcript).writers).toBe(true);
+});
+
 it("migrates version 1 facts by rebuilding them, and saves the current version", async () => {
     const f = claudeFixture("basic");
     const transcript = f.transcript;
@@ -186,6 +230,27 @@ it("migrates version 1 facts by rebuilding them, and saves the current version",
         const saved = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
         expect(saved.version).toBe(CLAUDE_FACTS_VERSION);
         expect(loadClaudeFacts(f.session).get(transcript)?.state.texts).toBeInstanceOf(Map);
+    });
+});
+
+it("saves the facts as ASCII, so a non-ASCII path or script text reads back as the same one-byte string", async () => {
+    const f = claudeFixture("basic");
+    const transcript = f.transcript;
+    if (!transcript) {
+        throw new Error("missing Claude fixture");
+    }
+    writeFileSync(
+        transcript,
+        `${jsonl([prompt("p1", "", 1), ...createFile("p1", "café", "/work/acme/café.sh", 2, "echo naïve 🚀")])}\n`
+    );
+    const folds = new Map([[transcript, advanceClaudeFacts(transcript, true)]]);
+    await env.testing.withOverrides({ GENESIS_TOOLS_HOME: f.home, GENESIS_TOOLS_CHANGES_READ_ONLY: undefined }, () => {
+        saveClaudeFacts(f.session, folds);
+        const bytes = readFileSync(toolDataDir("agents", "changes-facts", "claude", `${f.session}.json`));
+        expect(bytes.some((byte) => byte > 127)).toBe(false);
+        expect(loadClaudeFacts(f.session).get(transcript)?.state.texts.get("/work/acme/café.sh")?.text).toBe(
+            "echo naïve 🚀"
+        );
     });
 });
 
