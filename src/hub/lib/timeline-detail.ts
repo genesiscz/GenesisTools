@@ -183,8 +183,11 @@ export interface TimelineDetailDeps {
         sessionId: string,
         range: { since: Date; until: Date }
     ) => Promise<{ resolved: ResolvedTranscript; turns: { turn: TranscriptTurn; index: number }[] }>;
-    /** null when the session has no transcript this machine can read (Grok, a deleted one). */
-    changes: (sessionId: string) => ComputedSessionChanges | null;
+    /**
+     * The session's changes, at least every turn from `since` on; null when the session has no transcript this machine
+     * can read (Grok, a deleted one).
+     */
+    changes: (sessionId: string, since: Date) => ComputedSessionChanges | null;
     subagents: (resolved: ResolvedTranscript) => SessionSubagent[];
     /** The cached PR list of these projects. */
     /** `maxCacheAgeSeconds` bounds the list's cache (unset: its own 5 min), as a detail request asks. */
@@ -266,7 +269,7 @@ async function sessionDetail(
     let filesTotal = 0;
 
     try {
-        const changes = deps.changes(sessionId);
+        const changes = deps.changes(sessionId, since);
 
         if (changes) {
             const merged = mergeTurnFiles(changes.turns.filter((turn) => within(turn.at, since, until)));
@@ -616,9 +619,10 @@ export const realTimelineDetailDeps: TimelineDetailDeps = {
         // A large session parses only the pages of the period (its turn index keeps each turn's time).
         return { resolved, turns: await transcriptTurnsWithin(resolved, range) };
     },
-    changes: (sessionId) => {
+    changes: (sessionId, since) => {
         // The change log holds what a Bash command changed; the transcript alone names only the file tools' files.
-        const loaded = loadSessionChanges({ sessionId, log: readChangeLog(sessionId) });
+        // Only the turns from `since` on are computed; an earlier command is still read when it feeds a later one.
+        const loaded = loadSessionChanges({ sessionId, log: readChangeLog(sessionId), onlySince: since.getTime() });
         return loaded.transcriptPath ? loaded : null;
     },
     subagents: (resolved) => listSubagents(resolved).subagents,

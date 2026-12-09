@@ -48,6 +48,12 @@ export interface SessionChangesInput {
      * turns is still read when it could feed a later one: a heredoc, or a script the session wrote.
      */
     onlyTools?: readonly string[];
+    /**
+     * Compute only the turns from this time on (epoch ms), with the same rule as `onlyTools`: every earlier turn comes
+     * back with no files, a turn without a time is computed. The timeline's session detail shows one period, and a
+     * window whose older commands were all analysed grew to the whole session for their writers.
+     */
+    onlySince?: number;
 }
 
 function directoryNow(path: string): boolean {
@@ -688,8 +694,16 @@ export function computeChanges(
               ...rows.filter((row) => row.toolUseId && wanted.has(row.toolUseId)).map((row) => row.turn),
           ])
         : null;
-    const inScope = (turnId: string) => scope === null || scope.has(turnId);
     const turns = new Map<string, TurnChanges>();
+    const inScope = (turnId: string) => {
+        if (scope !== null && !scope.has(turnId)) {
+            return false;
+        }
+
+        const at = input.onlySince === undefined ? undefined : turns.get(turnId)?.at;
+        const ms = at ? Date.parse(at) : Number.NaN;
+        return input.onlySince === undefined || !Number.isFinite(ms) || ms >= input.onlySince;
+    };
     const previous = new Map(settled?.turns.map((turn) => [turn.turnId, turn]));
     const reused = new Set<string>();
 

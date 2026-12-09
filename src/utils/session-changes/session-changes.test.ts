@@ -605,6 +605,30 @@ describe("computeSessionChanges", () => {
         expect(p2(scoped)?.files.map((file) => file.path)).toEqual([`${REPO}/src/out.ts`]);
     });
 
+    it("computes only the turns from onlySince on, each exactly as the whole session does", () => {
+        const scoped = compute({ transcript, log, onlySince: Date.parse(at(100)) });
+        const scopedTurn = (id: string) => scoped.turns.find((item) => item.turnId === id);
+
+        expect(scopedTurn("p2")).toEqual(turn("p2"));
+        expect(scopedTurn("p3")).toEqual(turn("p3"));
+        expect(scopedTurn("p1")?.files).toEqual([]);
+
+        // An earlier turn's heredoc still feeds a later turn's run.
+        const scripted = transcriptOf(
+            "fixture-session",
+            [
+                ["p1", "write a script", 0],
+                ["p2", "run it", 10],
+            ],
+            [writeScript("heredoc", "echo hi > src/out.ts", [1, 2]), runScript]
+        );
+        const runLog = [row("p1", `${REPO}/gen.sh`, 2), row("p2", `${REPO}/src/out.ts`, 12)];
+        const p2 = (changes: ReturnType<typeof compute>) => changes.turns.find((item) => item.turnId === "p2");
+        expect(p2(compute({ transcript: scripted, log: runLog, onlySince: Date.parse(at(10)) }))).toEqual(
+            p2(compute({ transcript: scripted, log: runLog }))
+        );
+    });
+
     it("keeps a call's analysis across asks of one session, and still replays the script it wrote", () => {
         // A resident process asks again as the session grows: the second ask sees the script's run appended.
         const first = transcriptOf(
