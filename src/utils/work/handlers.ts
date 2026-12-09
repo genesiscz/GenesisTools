@@ -248,6 +248,9 @@ export interface WorkResults {
     // Snooze (w_5ijkz4x5).
     snooze: WriteData;
     unsnooze: WriteData;
+    // Outside blockers (w_v164gb6b).
+    block: WriteData;
+    unblock: WriteData;
     triggers: TriggersResult;
     triggersRun: TriggerRunReport;
     batch: Reply<unknown>[];
@@ -473,6 +476,10 @@ function snoozedHidden(db: WorkContext["db"], query: ListQuery): Diagnostic[] {
           ]
         : [];
 }
+
+// Outside blockers (w_v164gb6b).
+/** The events that clear an outside blocker when none is given: it merged, or it was closed without a merge. */
+const BLOCKER_EVENTS: readonly string[] = ["merged", "closed"];
 
 function strip<T extends Record<string, unknown>>(value: T): T {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
@@ -2144,6 +2151,127 @@ export const workHandlers: WorkHandlers = {
 
     async unsnooze(p, session) {
         return run(session, strip({ verb: "unsnooze" as const, ref: p.ref, ifRev: p.ifRev }));
+    },
+
+    // Outside blockers (w_v164gb6b): the kind that reads the target arms one note trigger per event that clears it.
+    async block(p, session) {
+        const port = session.ctx.ports.triggers;
+        const kinds = port?.kinds() ?? [];
+        const target = p.target.trim();
+        const kind =
+            p.kind !== undefined
+                ? kinds.find((candidate) => candidate.id === p.kind)
+                : kinds.find((candidate) => candidate.accepts(target));
+
+        if (p.kind !== undefined && kind === undefined) {
+            return port === undefined
+                ? triggersMissing("block")
+                : failReply("block", [
+                      errorDiagnostic(
+                          "NO_TRIGGER_KIND",
+                          `No trigger kind ${p.kind}. Kinds: ${kinds.map((k) => k.id).join(", ")}.`,
+                          "kind"
+                      ),
+                  ]);
+        }
+
+        if (kind?.network === false) {
+            return failReply("block", [
+                errorDiagnostic(
+                    "NOT_OUTSIDE",
+                    `${target} is a ${kind.label.toLowerCase()}, not an MR, a PR or a work item; snooze ${p.ref} --until ${target} puts the item away until then.`,
+                    "target"
+                ),
+            ]);
+        }
+
+        if (kind === undefined) {
+            if (p.on !== undefined || p.arg !== undefined) {
+                return failReply("block", [
+                    errorDiagnostic(
+                        "BAD_EVENT",
+                        `No trigger kind reads ${target}, so --on and --arg mean nothing.`,
+                        "on"
+                    ),
+                ]);
+            }
+
+            const reply = await run(
+                session,
+                strip({
+                    verb: "block" as const,
+                    ref: p.ref,
+                    blocker: strip({ target, label: target, note: p.note }),
+                    clears: [],
+                    ifRev: p.ifRev,
+                })
+            );
+            return reply.ok && reply.data.noop !== true
+                ? withWarnings(reply, [
+                      warningDiagnostic(
+                          "NO_TRIGGER_KIND",
+                          `No trigger kind ${port === undefined ? "is at this door" : "reads it"}, so nothing clears ${target} by itself; unblock ${p.ref} "${target}" does. An MR or PR URL, or an ADO work item, clears itself.`,
+                          "target"
+                      ),
+                  ])
+                : reply;
+        }
+
+        const normalized = await kind.normalize(target);
+
+        if (!normalized.ok) {
+            return failReply("block", [errorDiagnostic("BAD_TARGET", normalized.error, "target")]);
+        }
+
+        const events = kind.events.map((spec) => spec.id).join(", ");
+        const chosen =
+            p.on !== undefined
+                ? kind.events.filter((spec) => spec.id === p.on)
+                : kind.events.filter((spec) => BLOCKER_EVENTS.includes(spec.id));
+
+        if (chosen.length === 0) {
+            return failReply("block", [
+                p.on !== undefined
+                    ? errorDiagnostic("BAD_EVENT", `${kind.id} has no event ${p.on}; its events: ${events}.`, "on")
+                    : errorDiagnostic(
+                          "EVENT_REQUIRED",
+                          `${kind.id} has no merged or closed event; name the one that clears it with --on (${events}), for example --on state-is --arg Closed.`,
+                          "on"
+                      ),
+            ]);
+        }
+
+        const [first] = chosen;
+
+        if (p.on !== undefined && first.arg === "state" && p.arg === undefined) {
+            return failReply("block", [
+                errorDiagnostic("ARG_REQUIRED", `${first.id} needs --arg <state>, the state that clears it.`, "arg"),
+            ]);
+        }
+
+        if (p.arg !== undefined && (p.on === undefined || first.arg === undefined)) {
+            return failReply("block", [
+                errorDiagnostic("BAD_ARG", `${p.on ?? "merged and closed"} take no --arg.`, "arg"),
+            ]);
+        }
+
+        const reply = await run(
+            session,
+            strip({
+                verb: "block" as const,
+                ref: p.ref,
+                blocker: strip({ kind: kind.id, target: normalized.target, label: normalized.label, note: p.note }),
+                clears: chosen.map((spec) => strip({ on: spec.id, arg: p.arg })),
+                ifRev: p.ifRev,
+            })
+        );
+        return reply.ok && reply.data.noop !== true && port !== undefined
+            ? { ...reply, next: [...reply.next, ...(await scheduleHint(port))] }
+            : reply;
+    },
+
+    async unblock(p, session) {
+        return run(session, strip({ verb: "unblock" as const, ref: p.ref, blocker: p.blocker, ifRev: p.ifRev }));
     },
 
     async batch(p, session) {

@@ -185,7 +185,7 @@ export interface ListFilter {
     workers?: WorkerMatch[];
     /** Open or reopened, unclaimed, not blocked by an open item, and no open item below it; false: the others. */
     ready?: boolean;
-    /** An open item blocks it (a "blocks" link from it); false: none does. */
+    /** An open item blocks it (a "blocks" link from it), or an outside blocker (fields.blockers); false: neither. */
     blocked?: boolean;
     /** Created at or after this time or day (ISO). */
     createdAfter?: string;
@@ -227,12 +227,15 @@ const OPEN_SQL = OPEN_STATES.map((state) => `'${state}'`).join(", ");
 /** An open item blocks it. */
 const BLOCKED_SQL = `EXISTS (SELECT 1 FROM refs b JOIN items s ON s.id = b.from_id
     WHERE b.kind = 'blocks' AND b.to_id = items.id AND s.state IN (${OPEN_SQL}))`;
+/** Something outside the store blocks it (fields.blockers, w_v164gb6b). */
+const OUTSIDE_BLOCKED_SQL = "COALESCE(json_array_length(items.fields, '$.blockers'), 0) > 0";
 /** The item waits for someone (fields.waitingFor). */
 const WAITING_SQL = "json_extract(items.fields, '$.waitingFor') IS NOT NULL";
-/** Open or reopened, waits for nobody, unclaimed, not blocked, and no open child or member. */
+/** Open or reopened, waits for nobody, unclaimed, not blocked (by an item or from outside), and no open child or member. */
 const READY_SQL = `(items.state IN ('open', 'reopened')
     AND NOT ${WAITING_SQL}
     AND NOT ${BLOCKED_SQL}
+    AND NOT ${OUTSIDE_BLOCKED_SQL}
     AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.item = items.id AND c.active = 1)
     AND NOT EXISTS (SELECT 1 FROM refs k JOIN items d ON d.id = k.from_id
         WHERE k.kind = 'parent' AND k.to_id = items.id AND d.state IN (${OPEN_SQL}))
@@ -313,7 +316,9 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
     }
 
     if (filter.blocked !== undefined) {
-        clauses.push(filter.blocked ? BLOCKED_SQL : `NOT ${BLOCKED_SQL}`);
+        // An open item or something outside the store (w_v164gb6b) blocks it.
+        const blocked = `(${BLOCKED_SQL} OR ${OUTSIDE_BLOCKED_SQL})`;
+        clauses.push(filter.blocked ? blocked : `NOT ${blocked}`);
     }
 
     if (filter.ready !== undefined) {

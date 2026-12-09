@@ -35,6 +35,8 @@ export const itemRowSchema = z.object({
     children: z.number().int().optional(),
     // Assignee (w_vzmvwho2): who should do it; the worker is who claimed it.
     assignee: z.string().optional(),
+    // Outside blockers (w_v164gb6b): how many MRs, PRs or ADO items block it.
+    outsideBlockers: z.number().int().optional(),
 });
 
 const pairingRowSchema = z.object({
@@ -115,6 +117,8 @@ export const outlineNodeSchema = itemRowSchema.extend({
     waiting: waitingRowSchema.optional(),
     /** How many triggers it holds. */
     triggers: z.number().int().optional(),
+    // Outside blockers (w_v164gb6b): how many MRs, PRs or ADO items block it; ready is false while any does.
+    outsideBlockers: z.number().int().optional(),
 });
 
 export const outlineResultSchema = z.object({

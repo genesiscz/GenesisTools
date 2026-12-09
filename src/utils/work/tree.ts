@@ -64,6 +64,8 @@ export interface OutlineNode extends Omit<ItemRow, "type"> {
     waiting?: WaitingRow;
     /** How many triggers it holds. */
     triggers?: number;
+    /** How many MRs, PRs or ADO items block it (fields.blockers, w_v164gb6b); ready is false while any does. */
+    outsideBlockers?: number;
     hours?: OutlineHours;
     /** The ticked and all task lines of its acceptance text; absent when it has none. */
     checks?: ChecklistCount;
@@ -612,6 +614,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         const item = rowToItem(row);
         const below = descendants(node.id);
         const blockedBy = facts.blockedBy.get(node.id) ?? 0;
+        const outside = item.fields.blockers?.length ?? 0;
         const openBelow = (graph.below.get(node.id) ?? []).some((edge) => {
             const state = graph.items.get(edge.below)?.state;
             return state !== undefined && isOpenState(state);
@@ -643,9 +646,11 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
                 item.fields.waitingFor === undefined &&
                 !facts.claimed.has(node.id) &&
                 blockedBy === 0 &&
+                outside === 0 &&
                 !openBelow,
             ...(hours !== undefined ? { hours } : {}),
             ...(checks !== undefined ? { checks } : {}),
+            ...(outside > 0 ? { outsideBlockers: outside } : {}),
             ...(item.fields.waitingFor !== undefined ? { waiting: waitingRowOf(item.fields.waitingFor) } : {}),
             ...(item.fields.triggers !== undefined && item.fields.triggers.length > 0
                 ? { triggers: item.fields.triggers.length }

@@ -1471,4 +1471,11 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
         expect((await commandOf("list")).flags).toContain("--snoozed");
         expect((await commandOf("outline")).flags).toContain("--snoozed");
     });
+
+    test("outside blockers: block takes the ref and the target, unblock the ref and the blocker", async () => {
+        const block = await commandOf("block");
+        expect(block.args).toEqual(["ref", "target"]);
+        expect(block.flags).toEqual(expect.arrayContaining(["--kind", "--on", "--arg", "--note", "--if-rev"]));
+        expect((await commandOf("unblock")).args).toEqual(["ref", "blocker"]);
+    });
 });
