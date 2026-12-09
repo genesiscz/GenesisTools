@@ -19,6 +19,7 @@ import { projectRuleLoader, setWorkConfigValue } from "@genesiscz/utils/work/rul
 import { type WorkContext, write } from "@genesiscz/utils/work/service";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { journalHead } from "@genesiscz/utils/work/store/rows";
+import { sqlView } from "@genesiscz/utils/work/store/view";
 import type { Facets, OutlineResult } from "@genesiscz/utils/work/tree";
 import { legacyHandoffs } from "./adapters";
 import { ownerAtSurface } from "./adapters/actor";
@@ -1267,5 +1268,23 @@ describe("unaccept and logged hours (UX round F1)", () => {
         const bare = (await call<{ items: Item[] }>("add", { type: "task", title: "no hours", estimate: 2 })).items[0];
         const alone = await call<OutlineResult>("outline", { root: bare.id });
         expect(alone.nodes[0]?.hours).toEqual({ estimate: 2 });
+    });
+    test("the owner frees an item another session holds: the claim ends and the item is open", async () => {
+        const id = (await call<{ items: Item[] }>("add", { type: "task", title: "held by a gone session" })).items[0]
+            .id;
+        await call("claim", { ref: id });
+        expect(showItem(db, id)?.item.state).toBe("active");
+
+        const owner: Actor = { ...actor, kind: "owner", harness: "web", sessionId: null, sessionTitle: null };
+        const reply = await callWork("release", { ref: id }, { ...session(), ctx: { ...ctx(), actor: owner } });
+        expect(reply.ok).toBe(true);
+        expect(showItem(db, id)?.item.state).toBe("open");
+        expect(sqlView(db).claims({ item: id, active: true })).toEqual([]);
+
+        // Another session's release of a claim it does not hold stays a no-op.
+        await call("claim", { ref: id });
+        const other: Actor = { ...actor, sessionId: "sess-other" };
+        await callWork("release", { ref: id }, { ...session(), ctx: { ...ctx(), actor: other } });
+        expect(showItem(db, id)?.item.state).toBe("active");
     });
 });
