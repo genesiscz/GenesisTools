@@ -77,35 +77,38 @@ export function SearchPage({
         <div className="work-page">
             <h1 className="sr-only">Search every project</h1>
             <div className="work-bar">
-                <div className="min-w-[18rem] flex-1">
-                    <Input
-                        label="Search every project"
-                        type="search"
-                        value={typed}
-                        placeholder="Words, a ref, tag:perf, severity:high, is:ready"
-                        autoFocus
-                        onChange={(event) => setTyped(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                            if (event.key === "Enter") {
-                                onSearchChange({ q: typed.trim() === "" ? undefined : typed });
-                            }
-                        }}
+                {/* The bar's controls stand in the results' column, so the field lines up with the rows under it. */}
+                <div className="mx-auto flex w-full max-w-[calc(64rem_-_2*var(--work-pad-x))] flex-wrap items-center gap-3">
+                    <div className="min-w-[18rem] flex-1">
+                        <Input
+                            label="Search every project"
+                            type="search"
+                            value={typed}
+                            placeholder="Words, a ref, tag:perf, severity:high, is:ready"
+                            autoFocus
+                            onChange={(event) => setTyped(event.currentTarget.value)}
+                            onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                    onSearchChange({ q: typed.trim() === "" ? undefined : typed });
+                                }
+                            }}
+                        />
+                    </div>
+                    <ProjectSelect value={search.project} onChange={(project) => onSearchChange({ project })} />
+                    <Checkbox
+                        label="Done and dropped too"
+                        checked={search.closed === true}
+                        onCheckedChange={(on) => onSearchChange({ closed: on === true ? true : undefined })}
                     />
+                    {asked && outline.data !== undefined && (
+                        <span className="work-count" aria-live="polite">
+                            {total === 1 ? "1 item" : `${total} items`} in{" "}
+                            {groups.length === 1 ? "1 project" : `${groups.length} projects`}
+                            {outline.data.truncated ? ", cut at the read limit" : ""}
+                            {outline.isFetching ? ", updating" : ""}
+                        </span>
+                    )}
                 </div>
-                <ProjectSelect value={search.project} onChange={(project) => onSearchChange({ project })} />
-                <Checkbox
-                    label="Done and dropped too"
-                    checked={search.closed === true}
-                    onCheckedChange={(on) => onSearchChange({ closed: on === true ? true : undefined })}
-                />
-                {asked && outline.data !== undefined && (
-                    <span className="work-count" aria-live="polite">
-                        {total === 1 ? "1 item" : `${total} items`} in{" "}
-                        {groups.length === 1 ? "1 project" : `${groups.length} projects`}
-                        {outline.data.truncated ? ", cut at the read limit" : ""}
-                        {outline.isFetching ? ", updating" : ""}
-                    </span>
-                )}
             </div>
             <WithDetail item={search.item} onClose={() => onSearchChange({ item: undefined })} onOpenItem={onOpenItem}>
                 <div className="work-scroll" data-search-results="">
