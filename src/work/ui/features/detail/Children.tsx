@@ -5,6 +5,7 @@
  */
 import { ItemPicker as FindItem } from "@app/work/ui/components/pickers";
 import { openPower } from "@app/work/ui/features/power/open";
+import { LinkGraph } from "@app/work/ui/features/views/LinkGraph";
 import { useMove, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typeFace } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -175,6 +176,15 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
                         />
                     ))}
                 </div>
+            )}
+            {item.type === "epic" && (data.members ?? []).length > 1 && (
+                <details className="flex flex-col gap-1" data-field="link-graph">
+                    <summary className="cursor-pointer text-xs text-muted-foreground">Link graph</summary>
+                    <LinkGraph
+                        members={(data.members ?? []).map((member) => member.ref)}
+                        titles={new Map((data.members ?? []).map((member) => [member.ref, member.title]))}
+                    />
+                </details>
             )}
             <AddChild parent={item.id} parentType={item.type} project={item.project} />
             {item.type !== "handoff" && (
