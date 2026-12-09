@@ -9,6 +9,7 @@ import { useMove, useStateVerb, useWorkWrite, workQuery, writeWorkLoose } from "
 import { selection, useIsSelected, useSelection } from "@app/work/ui/lib/selection";
 import { pushUndo, workUndo } from "@app/work/ui/lib/undo";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { Checkbox } from "@genesiscz/utils/ui/arc/checkbox/checkbox";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
@@ -362,7 +363,10 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                             hint={
                                 <>
                                     Spotted items land here, and work whose session is gone. An agent spots one with{" "}
-                                    <code className="work-ref">tools work spot "&lt;title&gt;" --type bug</code>.
+                                    <code className="work-ref">
+                                        {toolCommand("work", "spot")} "&lt;title&gt;" --type bug
+                                    </code>
+                                    .
                                 </>
                             }
                         />

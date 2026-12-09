@@ -9,6 +9,7 @@ import { dayKey, formatDate } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { Progress } from "@genesiscz/utils/ui/arc/progress/progress";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
@@ -700,8 +701,8 @@ function ProjectBlock({ project, active = NO_LINES, issues, pending: sharedPendi
                     ))}
                     {issues.length > ISSUES_SHOWN && (
                         <p className="work-row text-muted-foreground">
-                            {issues.length - ISSUES_SHOWN} more: <code className="work-ref">tools work sync</code> lists
-                            them
+                            {issues.length - ISSUES_SHOWN} more:{" "}
+                            <code className="work-ref">{toolCommand("work sync")}</code> lists them
                         </p>
                     )}
                 </Column>
