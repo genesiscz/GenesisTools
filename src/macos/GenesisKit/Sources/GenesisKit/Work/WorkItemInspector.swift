@@ -143,8 +143,20 @@ public struct WorkItemInspector: View {
                 }
             }
             fields(detail.item)
+            if !detail.item.reminders.isEmpty {
+                section("Reminders") {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(detail.item.reminders.enumerated()), id: \.offset) { _, reminder in
+                            Text(verbatim: [WorkWaitWords.day(reminder.at, time: true), reminder.label]
+                                .compactMap { $0 }.joined(separator: " · "))
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .accessibilityIdentifier("work.detail.reminders")
+                }
+            }
             WorkItemWaits(item: detail.item, pending: model.pending.contains(ref),
-                          write: { await model.write($0) },
+                          write: { await model.write($0, undo: $1) },
                           readTriggers: { try await model.triggers(for: ref) },
                           externalLink: externalLink)
             if let body = detail.item.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

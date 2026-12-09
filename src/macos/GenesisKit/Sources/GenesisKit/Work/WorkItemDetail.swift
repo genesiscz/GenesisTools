@@ -22,6 +22,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var closeCheck: WorkCloseCheck?
         /// The armed one-shot triggers.
         public var triggers: [WorkTriggerDef] = []
+        /// `fields.remind`: when the item reminds its owner, and the words of each reminder.
+        public var reminders: [WorkReminder] = []
 
         public init(id: String, title: String, type: String, state: String, project: String? = nil,
                     body: String? = nil, acceptance: String? = nil, severity: String? = nil,
@@ -34,12 +36,36 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             self.wait = wait; self.closeCheck = closeCheck; self.triggers = triggers
         }
 
-        /// The fields with a section of their own in the inspector; the others show as text.
+        /// The fields with a section of their own in the inspector; the others show as text. A value of another shape
+        /// stays a text field, so one odd value never hides the item.
         private struct TypedFields: Decodable {
-            static let keys: Set<String> = ["waitingFor", "closeCheck", "triggers"]
             var waitingFor: WorkWait?
             var closeCheck: WorkCloseCheck?
             var triggers: [WorkTriggerDef]?
+            var remind: [WorkReminder]?
+            /// The keys read here, null ones included; a key whose value did not decode is not among them.
+            var read: Set<String> = []
+
+            private enum CodingKeys: String, CodingKey, CaseIterable { case waitingFor, closeCheck, triggers, remind }
+
+            init(from decoder: Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                var read: Set<String> = []
+                func value<T: Decodable>(_ key: CodingKeys) -> T? {
+                    guard box.contains(key) else { return nil }
+                    guard let value = try? box.decodeIfPresent(T.self, forKey: key) else {
+                        if (try? box.decodeNil(forKey: key)) == true { read.insert(key.rawValue) }
+                        return nil
+                    }
+                    read.insert(key.rawValue)
+                    return value
+                }
+                waitingFor = value(.waitingFor)
+                closeCheck = value(.closeCheck)
+                triggers = value(.triggers)
+                remind = value(.remind)
+                self.read = read
+            }
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -69,8 +95,10 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             wait = typed?.waitingFor
             closeCheck = typed?.closeCheck
             triggers = typed?.triggers ?? []
+            reminders = typed?.remind ?? []
+            let read = typed?.read ?? []
             fields = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .fields)?
-                .filter { !TypedFields.keys.contains($0.key) }
+                .filter { !read.contains($0.key) }
                 .mapValues { $0.workDetailText }
         }
     }

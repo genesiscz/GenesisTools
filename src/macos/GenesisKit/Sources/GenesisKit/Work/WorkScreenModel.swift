@@ -1037,10 +1037,16 @@ public final class WorkScreenModel: ObservableObject {
     @discardableResult
     public func write(_ action: WorkScreenAction) async -> Bool { await write(action, history: nil) }
 
+    /// A write whose notice offers Undo, which runs `inverse` as a write of its own.
+    @discardableResult
+    public func write(_ action: WorkScreenAction, undo inverse: WorkScreenAction?) async -> Bool {
+        await write(action, history: nil, inverse: inverse)
+    }
+
     /// A move that Undo takes back or Redo does again; neither is a new step on the undo list.
     private enum MoveHistory { case undo, redo }
 
-    private func write(_ action: WorkScreenAction, history: MoveHistory?) async -> Bool {
+    private func write(_ action: WorkScreenAction, history: MoveHistory?, inverse: WorkScreenAction? = nil) async -> Bool {
         let project: String?
         if case let .create(newItem) = action { project = newItem.project }
         else { project = itemRef == action.ref ? (itemDetail?.item.project ?? self.project) : self.project }
@@ -1129,6 +1135,8 @@ public final class WorkScreenModel: ObservableObject {
            let step = recordMove(ref: ref, title: itemTitle, from: origin,
                                  to: WorkMovePlace(parent: parent, before: before, after: after)) {
             undo = [.undo { [weak self] _ in self?.undoFromNotice(step) }]
+        } else if result.ok, let inverse {
+            undo = [.undo { [weak self] _ in Task { @MainActor in await self?.write(inverse) } }]
         }
         stackedNotices[notice.id] = result.ok
             ? noticeStack.push(.init(text: shown.message, actions: undo), replacing: replacing)

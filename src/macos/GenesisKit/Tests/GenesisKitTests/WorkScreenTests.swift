@@ -1015,6 +1015,29 @@ final class WorkScreenTests: XCTestCase {
         await settle { model.notice?.message == "Moved “Keyboard folding” back below “Plan the outline”" }
     }
 
+    /// A removed wait, check or trigger comes back with the Undo of its notice, which runs the write that takes it back.
+    func testAWriteWithItsInverseOffersAnUndoThatRunsTheInverse() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        let stop = WorkScreenAction.edit(ref: "w_spot0002", edit: WorkItemEdit(waitingFor: .clear))
+        let back = WorkScreenAction.edit(ref: "w_spot0002", edit: WorkItemEdit(waitingFor: .set("Design"), waitingWhat: "review"))
+        let saved = await model.write(stop, undo: back)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(source.performed, [stop])
+        let notice = try XCTUnwrap(model.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
+        notice.actions.first { $0.label == "Undo" }?.perform(notice.id)
+        await settle { source.performed.count == 2 }
+        XCTAssertEqual(source.performed.last, back)
+
+        // A refused write has nothing to take back.
+        source.writeResult = WorkActionOutcome(ok: false, message: "Refused")
+        let before = model.noticeStack.notices.filter { $0.actions.contains { $0.label == "Undo" } }.count
+        _ = await model.write(stop, undo: back)
+        XCTAssertEqual(model.noticeStack.notices.filter { $0.actions.contains { $0.label == "Undo" } }.count, before)
+    }
+
     private func fixedFixture() -> WorkSnapshotValue {
         var snapshot = fixture()
         snapshot.triage += [
