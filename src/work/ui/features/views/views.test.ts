@@ -6,6 +6,7 @@ import { toggleCardField } from "../board/BoardBar";
 import { entriesByDay, monthWeeks, overdueNodes, unscheduledNodes, weekDays } from "./calendar-model";
 import { flowWeeks, type JournalRow, percentile } from "./charts-model";
 import { addMonths, dayRange, weekOf } from "./days";
+import { layoutLinkGraph } from "./link-graph";
 import { isPinned, parseFavorites, parseRecents, RECENTS_MAX, recordRecent, togglePin } from "./pins";
 import { chainLinks, chainWords, highlightParts, queryWords, resultsByProject, snippetOf } from "./search-model";
 import { createUiDocStore, type DocStorage } from "./ui-doc";
@@ -315,5 +316,36 @@ describe("board display", () => {
     test("a card field turns on in the vocabulary's order", () => {
         expect(toggleCardField(["ref", "type"], "severity", true)).toEqual(["type", "ref", "severity"]);
         expect(toggleCardField(["type", "ref"], "type", false)).toEqual(["ref"]);
+    });
+});
+
+describe("the link graph of an epic", () => {
+    test("an item another follows up, rechecks, duplicates or blocks stands left of it; related sets no order", () => {
+        const layout = layoutLinkGraph(
+            ["a", "b", "c", "d"],
+            [
+                { from: "b", kind: "follow-up-of", to: "a" },
+                { from: "b", kind: "follow-up-of", to: "a" },
+                { from: "b", kind: "blocks", to: "c" },
+                { from: "d", kind: "related", to: "a" },
+                { from: "c", kind: "duplicate-of", to: "x" },
+            ]
+        );
+        const at = Object.fromEntries(layout.nodes.map((node) => [node.ref, node.layer]));
+        expect(at).toEqual({ a: 0, b: 1, c: 2, d: 0, x: 0 });
+        expect(layout.edges).toHaveLength(4);
+        expect(layout.nodes.find((node) => node.ref === "x")?.outside).toBe(true);
+        expect(layout.layers).toBe(3);
+    });
+
+    test("a cycle ends instead of pushing items right forever", () => {
+        const layout = layoutLinkGraph(
+            ["a", "b"],
+            [
+                { from: "a", kind: "blocks", to: "b" },
+                { from: "b", kind: "blocks", to: "a" },
+            ]
+        );
+        expect(layout.layers).toBeLessThanOrEqual(2);
     });
 });
