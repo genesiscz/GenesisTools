@@ -21,7 +21,7 @@ import { harnessDriver } from "@genesiscz/utils/ai/providers/harness-index";
 import { isMissingPathError } from "@genesiscz/utils/fs/canonical";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { nonEmptyString as text } from "@genesiscz/utils/string";
+import { detachedCopy, nonEmptyString as text } from "@genesiscz/utils/string";
 import { scanClaudeToolCalls } from "./file-scan";
 import type { ResolvedTranscript } from "./resolve";
 
@@ -185,7 +185,10 @@ function promptText(record: JsonRecord | null, maxChars: number): string | null 
                     .join("\n")
               : "";
     const unwrapped = TEAMMATE_ENVELOPE.exec(raw)?.[1] ?? raw;
-    return text(unwrapped.slice(0, maxChars));
+    // The read-agent cache keeps this for every sub-agent: a slice would keep the whole prompt record alive
+    // (31 MB of 15 KB workflow and teammate prompts in a heap snapshot, 2026-12-09).
+    const prompt = text(unwrapped.slice(0, maxChars));
+    return prompt === null ? null : detachedCopy(prompt);
 }
 
 interface ReadAgentEntry {

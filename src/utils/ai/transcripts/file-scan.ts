@@ -12,6 +12,7 @@
  */
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
+import { detachedCopy } from "@genesiscz/utils/string";
 
 const CHUNK_BYTES = 4 * 1024 * 1024;
 
@@ -410,7 +411,8 @@ export function scanClaudeToolCalls(path: string): ToolCallScan | null {
             scan.toolCalls++;
             const agent = CLAUDE_AGENT_CALL.exec(slice.toString("latin1"));
             if (agent) {
-                scan.agentCalls.push(agent[1]);
+                // Kept in the scan cache: a capture points into its window string (see detachedCopy).
+                scan.agentCalls.push(detachedCopy(agent[1]));
             }
         },
     });
@@ -490,8 +492,14 @@ export function readTaskNotifications(path: string): Map<string, TaskNotificatio
                     return;
                 }
 
-                const toolUseId = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(body)?.[1] ?? null;
-                notifications.set(taskId, { taskId, toolUseId, status });
+                const toolUseId = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(body)?.[1];
+                // Kept in the scan cache for every parent transcript. A regex capture points into its 1,500-byte
+                // window, so 24,882 kept notifications held 44 MB of windows alive (heap snapshot, 2026-12-09).
+                notifications.set(taskId, {
+                    taskId: detachedCopy(taskId),
+                    toolUseId: toolUseId === undefined ? null : detachedCopy(toolUseId),
+                    status: detachedCopy(status),
+                });
             },
         }) ?? new Map()
     );
