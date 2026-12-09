@@ -330,6 +330,8 @@ function TriggerAdd({
             <div className="flex flex-wrap items-center gap-2">
                 <Combobox
                     label="Kind of the trigger"
+                    // The empty value is "from the address"; the picker shows its placeholder for an empty value.
+                    placeholder="Kind from the address"
                     trigger="quiet"
                     className="w-auto flex-none"
                     value={form.kind}
