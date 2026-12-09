@@ -919,6 +919,34 @@ describe("the connector methods", () => {
         expect(missing.ok ? "" : missing.diagnostics[0].code).toBe("NOT_FOUND");
         expect(id).toMatch(/^w_/);
     });
+
+    test("a refused drift resolve names the reason without the class name of the error", async () => {
+        const id = await spot("s1", "bug", "ours");
+        await runSyncOnce(deps());
+        const pairing = selectPairings(db, { item: id })[0];
+        applyChange(db, {
+            v: 1,
+            ts: new Date().toISOString(),
+            item: id,
+            actor: actor("s1"),
+            kind: "paired",
+            payload: {
+                pairing: {
+                    ...pairing,
+                    connector: "missing",
+                    state: "drift",
+                    note: "changed outside, owned here: title",
+                },
+            },
+            origin: { via: "connector", id: "missing" },
+        });
+
+        const reply = await callWork("sync", { resolve: id, take: "theirs" }, session(true));
+        const diagnostic = reply.ok ? undefined : reply.diagnostics[0];
+        expect(diagnostic?.code).toBe("RESOLVE_FAILED");
+        expect(diagnostic?.message).toContain("missing");
+        expect(diagnostic?.message.startsWith("Error")).toBe(false);
+    });
 });
 
 describe("what a push makes outside", () => {
