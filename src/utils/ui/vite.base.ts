@@ -174,6 +174,23 @@ export function stopDepScanAtServerCode(dirs: string[]): Rolldown.Plugin {
     };
 }
 
+const COMMENT_JSON_BROWSER = resolve(HERE, "comment-json.browser.ts");
+
+/**
+ * Gives the browser bundle a native-JSON stand-in for `comment-json`, which `SafeJSON` imports. The server side keeps
+ * the real parser (config files may carry comments); the pages only read JSON a server or the page wrote. A dashboard
+ * opts in through its `plugins`.
+ */
+export function browserStrictJson(): Plugin {
+    return {
+        name: "browser-strict-json",
+        enforce: "pre",
+        resolveId(source, _importer, options) {
+            return source === "comment-json" && options?.ssr !== true ? COMMENT_JSON_BROWSER : null;
+        },
+    };
+}
+
 /**
  * Vite plugin that watches directories outside root so SSR module cache
  * invalidates when files imported via path aliases (e.g. @app) change.
