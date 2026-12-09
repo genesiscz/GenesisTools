@@ -4,7 +4,9 @@
  * follows the density setting; only the horizontal scale is a number here, because a drag turns pixels into days. Only
  * the rows in the frame are drawn (and a few on each side), because a project outline has over a thousand rows.
  */
+
 import gantt from "@app/work/ui/arc-pro/blocks/gantt-timeline/gantt-timeline.module.css";
+import { ItemLink, openInNewTab } from "@app/work/ui/components/ItemLink";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { stateFace, type Tone } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -13,6 +15,7 @@ import { ChevronRight } from "lucide-react";
 import {
     type CSSProperties,
     type KeyboardEvent,
+    type MouseEvent,
     type PointerEvent,
     type RefObject,
     useEffect,
@@ -786,14 +789,15 @@ function NameRow({ row, index, selected, onOpen, onToggle }: NameRowProps) {
                     <span className={styles.headCount}> {node.rollup.total}</span>
                 </span>
             ) : (
-                <button
-                    type="button"
+                <ItemLink
+                    itemRef={node.ref}
+                    onOpen={onOpen}
                     className={cn(styles.title, row.parent && styles.parent)}
                     title={node.title}
-                    onClick={() => onOpen(node.ref)}
+                    data-peek-ref={node.ref}
                 >
                     {node.title}
-                </button>
+                </ItemLink>
             )}
             {date !== undefined && (
                 <span
@@ -1039,7 +1043,10 @@ function Bar({
         onLive(undefined);
 
         if (!live.moved) {
-            onOpen(node.ref);
+            if (!openInNewTab(event, node.ref)) {
+                onOpen(node.ref);
+            }
+
             return;
         }
 
@@ -1163,7 +1170,17 @@ function Bar({
                 className={cn(gantt.bar, styles.mark)}
                 style={{ left: dayX(shown.start), width: dayX(shown.len), top, ...tone }}
                 {...flags}
-                {...(derived ? { onClick: () => onOpen(node.ref), onKeyDown, onFocus: handlers.onFocus } : handlers)}
+                {...(derived
+                    ? {
+                          onClick: (event: MouseEvent<HTMLButtonElement>) => {
+                              if (!openInNewTab(event, node.ref)) {
+                                  onOpen(node.ref);
+                              }
+                          },
+                          onKeyDown,
+                          onFocus: handlers.onFocus,
+                      }
+                    : handlers)}
             >
                 <span className={gantt.track}>
                     <span className={gantt.fill} style={{ width: percent(row.done) }} />

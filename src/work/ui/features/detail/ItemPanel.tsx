@@ -5,6 +5,7 @@
  * and pairings, one feed of activity, and the internals under "Details". The modal is wide, so it puts the
  * properties in a second column beside the text.
  */
+import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { Attachments } from "@app/work/ui/features/comments/Attachments";
 import { checklistLabel, checklistOf } from "@app/work/ui/features/comments/checklist";
@@ -28,7 +29,7 @@ import { EmptyState } from "@ui/vitrinka/layout/empty-state";
 import { RecordFlow, RecordHost, RecordHostClose, RecordTitle } from "@ui/vitrinka/layout/record-host";
 import { Section } from "@ui/vitrinka/layout/section";
 import { FileQuestion, SquareArrowOutUpRight, X } from "lucide-react";
-import { useDeferredValue, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, useDeferredValue, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Activity } from "./Activity";
 import { Children } from "./Children";
 import { revConflictOf } from "./conflict";
@@ -333,11 +334,22 @@ function ItemDetail({
             params: { ref: item.id, ...patch, ...(ifRev !== undefined ? { ifRev } : {}) },
             call: { project: item.project },
         });
-    // The path above only: the title stands right under it. A long title is cut, so the path stays one line.
-    const crumbs = data.ancestors.map((row) => ({
+    // The path above, then this item's ref: the breadcrumb takes its last crumb as the page itself, so without the ref
+    // the parent would be plain text. The title stands right under it. A long title is cut, so the path stays one line.
+    const above = data.ancestors.map((row) => ({
         label: row.title.length > CRUMB_CHARS ? `${row.title.slice(0, CRUMB_CHARS - 1)}…` : row.title,
-        onClick: () => onOpenItem(row.ref),
+        // A real link: Cmd-click opens the ancestor in a new tab, a plain click opens it here.
+        href: itemHref(row.ref),
+        onClick: (event: MouseEvent<HTMLElement>) => {
+            if (!isPlainClick(event)) {
+                return;
+            }
+
+            event.preventDefault();
+            onOpenItem(row.ref);
+        },
     }));
+    const crumbs = [...above, { label: item.id }];
     const titleMoved = item.title !== titleBase.current.title;
 
     const head = (
