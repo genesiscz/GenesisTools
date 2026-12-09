@@ -231,6 +231,61 @@ store adds and removes it with the state, and leaves out a typed copy), shows in
   an agent will do. An item in a handoff slot keeps the plain refusal, and `--override "<why>"` closes the item at
   once, as before.
 
+## Waits, triggers and close checks
+
+An item can wait for somebody: a person, a role such as UX, or a team. The wait has a who, a what (`answer`,
+`review`, `decision`, `merge`, `deploy` or `other`), an optional note and link, and the time it started. A
+trigger watches one thing outside the store (an MR, a PR, an ADO work item or a day) and fires once: by default it
+clears the wait (effect `ready`), and it always tells the inbox. A close check says how to verify the item can be
+closed, with an optional shell command.
+
+```text
+tools work add|edit <ref> --waiting-for <who> [--waiting-what <what>] [--waiting-note "<text>"] [--waiting-link <url>]
+tools work edit <ref> --no-waiting-for                       (clears the whole wait)
+tools work add|edit <ref> --close-check "<text>" [--close-check-command "<shell>"]
+tools work edit <ref> --no-close-check | --no-close-check-command
+tools work list --waiting-for <who|any|none> [--waiting-what <what,…>]
+tools work trigger <ref> <target> [--kind <kind>] [--on <event>] [--arg <arg>] [--effect ready|note]
+tools work untrigger <ref> <id>                              (the id is r<n>, as show and triggers print it)
+tools work triggers [--project <p>] [--item <ref>] [--failing]
+tools work triggers-run [--item <ref>] [--force] [--dry-run]
+tools work triggers-install | triggers-uninstall
+tools work finish <ref> --run-check [--proof "<text>"]
+```
+
+- A who matches without case. `--waiting-for any` lists every waiting item and `none` every item that waits for
+  nobody. `--ready` leaves out a waiting item.
+- The target picks the kind: a GitLab MR (URL or `group/project!17`), a GitHub PR (URL or `owner/repo#42`), an ADO
+  work item (URL or id) or a day `YYYY-MM-DD[THH:mm]`. The events: `merged` (the default of an MR or a PR),
+  `approved` (`--arg <user>` names the approver), `new-commit` and `closed`; `state-changed` and
+  `state-is` (`--arg <state>`) for an ADO item; `reached` for a day.
+- A review wait with a link (`--waiting-what review --waiting-link <MR or PR URL>`) arms an `approved` trigger by
+  itself. A link that no kind reads keeps the wait and warns `NO_TRIGGER_KIND`.
+- A firing writes one `triggered` change and one inbox line. Its notify action is `triggered` (default level
+  `inbox`):
+  `tools work config-set --scope global --notify '{"type":"*","action":"triggered","level":"banner"}'`.
+- A finish without a proof refuses `PROOF_REQUIRED` and names the close check. `--run-check` runs the stored
+  command in a terminal after a y/N question and adds its result to the proof. It refuses `CLOSE_CHECK_NEEDS_TTY`
+  without a terminal, `NO_CLOSE_CHECK_COMMAND` when the check has no command, and `CLOSE_CHECK_DECLINED` on no.
+  The dashboard and the MCP tools show the command and never run it.
+
+**Install the checks once per Mac.** `tools work triggers-install` adds the daemon task `work-triggers`, which
+runs `triggers-run` every 5 minutes; until then a trigger fires only on a manual `triggers-run`. The cadence is a
+machine setting in `~/.genesis-tools/work/config.json`, because each Mac checks for itself:
+
+```bash
+tools work config set machine.triggers.everyMinutes 10           # a forge check on power (default 10)
+tools work config set machine.triggers.onBattery '"slow"'        # normal, slow (default) or skip
+tools work config set machine.triggers.batteryEveryMinutes 30    # the slow cadence on battery (default 30)
+```
+
+On battery only a forge check slows down or stops; a day is checked as on power. `tools work triggers` prints each armed trigger with its last
+check, next check and last error, the kinds with their events, whether the task is installed, and the cadence.
+
+The dashboard shows all three in the item panel (sections "Waiting for", "Triggers" and "Close check"). The list
+has a column "Waiting for" in the column picker, a filter "Waiting for" (Anyone, Not waiting, or a who) and the
+view "Waiting on others". Settings has a read-only card "Triggers" with the commands above.
+
 ## One method table, four doors
 
 `workApi` (`src/utils/work/api.ts`) lists every method once. `toCliCommands` makes the commands above from it, the
