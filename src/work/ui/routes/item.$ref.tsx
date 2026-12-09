@@ -16,10 +16,13 @@ function ItemPage() {
     const navigate = Route.useNavigate();
     const router = useRouter();
     const canGoBack = useCanGoBack();
-    const project = useItem(ref).data?.item.project;
+    const read = useItem(ref).data;
+    const project = read?.item.project;
 
     return (
         <div className="work-scroll">
+            {/* The page's one heading; the title itself is an editable field below. */}
+            <h1 className="sr-only">{read?.item.title ?? ref}</h1>
             {project !== undefined && (
                 <nav className="work-bar" aria-label="Where this item belongs">
                     {canGoBack ? (
