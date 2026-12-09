@@ -276,4 +276,29 @@ describe("undo of an edit", () => {
     test("a severity that was never set cannot be put back", () => {
         expect(editInverse(shown, { ref: "w_a", severity: "high" })).toBeUndefined();
     });
+
+    test("a wait and a close check come back whole, and a new one is cleared", () => {
+        const waiting = {
+            ...shown,
+            item: {
+                ...shown.item,
+                fields: {
+                    waitingFor: { who: "UX", what: "review", link: "https://example.com/pr/1", since: "2026-12-01" },
+                    closeCheck: { text: "Loads fast", command: "bun run test" },
+                },
+            },
+        } as unknown as WorkResults["show"];
+        expect(editInverse(waiting, { ref: "w_a", waitingFor: null })).toEqual({
+            waitingFor: "UX",
+            waitingWhat: "review",
+            waitingNote: null,
+            waitingLink: "https://example.com/pr/1",
+        });
+        expect(editInverse(waiting, { ref: "w_a", closeCheckCommand: null })).toEqual({
+            closeCheck: "Loads fast",
+            closeCheckCommand: "bun run test",
+        });
+        expect(editInverse(shown, { ref: "w_a", waitingFor: "alice" })).toEqual({ waitingFor: null });
+        expect(editInverse(shown, { ref: "w_a", closeCheck: "Check it" })).toEqual({ closeCheck: null });
+    });
 });
