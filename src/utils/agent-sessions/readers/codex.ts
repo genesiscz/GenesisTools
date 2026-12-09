@@ -8,7 +8,7 @@ import { readJsonlForward } from "@genesiscz/utils/agent-sessions/read-forward";
 import type { JsonRecord, JsonValue } from "@genesiscz/utils/agent-sessions/source-scan";
 import { asRecord, blocksMetadata, scanJsonlRecords } from "@genesiscz/utils/agent-sessions/source-scan";
 import { isWrapperUserText } from "@genesiscz/utils/agent-sessions/user-text";
-import { eachLine } from "@genesiscz/utils/ai/transcripts/native-scan";
+import { nonEmptyLines } from "@genesiscz/utils/ai/transcripts/native-scan";
 import { isRecord } from "@genesiscz/utils/ai/usage/transcripts/parse-helpers";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -1504,11 +1504,13 @@ export function createCodexHistoryOperations(): CodexHistoryOperations {
         continuedIn: async () => undefined,
         currentModel: codexCurrentModel,
         readToolCalls: codexToolCalls,
-        scanInsights: (text) => {
+        scanInsights: (lines) => {
             let defaultModel: string | null = null;
-            eachLine(text, (row) => {
+
+            for (const row of nonEmptyLines(lines)) {
                 defaultModel = codexModelOfRow(row)?.model ?? defaultModel;
-            });
+            }
+
             return { native: null, defaultModel };
         },
         rowAnchors: codexRowAnchors,
