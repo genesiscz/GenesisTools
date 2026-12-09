@@ -2,6 +2,7 @@
  * One formatter per method of `workApi`. The table is typed by the results, so a method without a formatter does not
  * compile. A table shape gives md, json-compact and toon with no more code.
  */
+import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     defineFormatter,
@@ -74,6 +75,11 @@ function waitLines(wait: WaitingFor | undefined, check: CloseCheck | undefined):
 }
 
 /** "r3  github-pr https://…  on approved → ready". */
+/** A stored UTC time as the local minute the reader lives in ("2026-12-09 23:32"), never a sliced ISO string. */
+function minuteOf(ts: string): string {
+    return formatLocalDateTimeStamp(ts, { seconds: false });
+}
+
 function triggerDefLine(
     def: TriggerDef,
     wait: WaitingFor | undefined,
@@ -92,7 +98,7 @@ function triggerDefLine(
 function triggersText(data: TriggersResult): string[] {
     const rows = data.rows.map((row) => {
         const state = row.state;
-        const last = state.lastCheckTs === null ? "never checked" : `checked ${state.lastCheckTs.slice(0, 16)}`;
+        const last = state.lastCheckTs === null ? "never checked" : `checked ${minuteOf(state.lastCheckTs)}`;
         const error =
             state.lastError !== null ? `  failed ${state.failures}x: ${clipOneLine(state.lastError, 120)}` : "";
         return `${row.item}  ${row.def.id}  ${row.label} → ${row.def.effect}  ${last}${error}  ${row.title}`;
@@ -256,7 +262,7 @@ function showText(data: ShowResult, section: string | undefined): string[] {
     ];
     const log = data.log.map(
         (c) =>
-            `  ${c.ts.slice(0, 16)}  ${c.kind}  ${c.actor.sessionTitle ?? c.actor.sessionId ?? c.actor.harness}${changeSummary(c)}${overrideNote(c)}`
+            `  ${minuteOf(c.ts)}  ${c.kind}  ${c.actor.sessionTitle ?? c.actor.sessionId ?? c.actor.harness}${changeSummary(c)}${overrideNote(c)}`
     );
 
     switch (section) {
@@ -429,7 +435,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 d.changes.length === 0
                     ? [`(no changes; head ${d.head})`]
                     : d.changes.map(
-                          (c) => `${c.seq}  ${c.ts.slice(0, 16)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}`
+                          (c) => `${c.seq}  ${minuteOf(c.ts)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}`
                       ),
             table: (d) => ({
                 columns: [
@@ -695,7 +701,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                     trigger: row.def.id,
                     label: row.label,
                     effect: row.def.effect,
-                    last: row.state.lastCheckTs?.slice(0, 16) ?? "never",
+                    last: row.state.lastCheckTs === null ? "never" : minuteOf(row.state.lastCheckTs),
                     error: row.state.lastError ?? "",
                     title: row.title,
                 })),

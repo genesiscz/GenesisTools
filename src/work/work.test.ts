@@ -585,7 +585,7 @@ describe("comments and watches (UX round P5)", () => {
         const comments = shown.log.filter((change) => change.kind.startsWith("comment"));
         expect(comments).toHaveLength(1);
         // Before toMatchObject: bun's asymmetric matcher writes itself into the object it checks.
-        expect(changeSummary(comments[0])).toMatch(/^ {2}better words {2}\(edited \d{4}-\d\d-\d\dT\d\d:\d\d\)$/);
+        expect(changeSummary(comments[0])).toMatch(/^ {2}better words {2}\(edited \d{4}-\d\d-\d\d \d\d:\d\d\)$/);
         expect(comments[0].payload).toMatchObject({ id: comment, text: "better words", edited: expect.any(String) });
         const kept = db
             .query<{ payload: string }, []>("SELECT payload FROM changes WHERE kind = 'comment-edited'")

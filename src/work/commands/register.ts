@@ -7,6 +7,7 @@ import { decisionFiles } from "@app/question/lib/decisions/paths";
 import { kindOf, readDecisions } from "@app/question/lib/decisions/store";
 import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -218,7 +219,9 @@ const CLOSE_CHECK_TIMEOUT_MS = 10 * 60_000;
 function closeCheckLines(ref: string, facts: CloseCheckFacts): string[] {
     const setBy =
         facts.setBy !== null
-            ? [`  set by ${facts.setBy}${facts.setTs !== null ? ` at ${facts.setTs.slice(0, 16)}` : ""}`]
+            ? [
+                  `  set by ${facts.setBy}${facts.setTs !== null ? ` at ${formatLocalDateTimeStamp(facts.setTs, { seconds: false })}` : ""}`,
+              ]
             : [];
     return [
         `How to verify ${ref} can be closed: ${facts.check.text}`,
