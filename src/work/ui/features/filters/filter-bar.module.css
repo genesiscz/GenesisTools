@@ -35,6 +35,19 @@
     text-decoration: underline;
 }
 
+/* Narrow windows (M2-28): the toolbar keeps one line, so the chips go to a row of their own under it, at their full
+   width, instead of being squeezed to nothing between the search field and the buttons. */
+@media (max-width: 999px) {
+    .filters > [role="group"] > div:first-of-type {
+        flex: 1 0 100%;
+        order: 99;
+    }
+
+    .filters > [role="group"]:not(:has([data-chip-remove])) > div:first-of-type {
+        display: none;
+    }
+}
+
 .status:empty {
     display: none;
 }
