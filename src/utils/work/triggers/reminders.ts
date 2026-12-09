@@ -79,6 +79,12 @@ const waitReminder: ReminderRule = {
             return null;
         }
 
+        // A snooze (a wait with an `until`, added by the snooze work of the same round) is a wait the owner chose
+        // with its own end, so it is never nudged.
+        if ("until" in wait && wait.until !== undefined) {
+            return null;
+        }
+
         const since = Date.parse(wait.since);
         const days = Math.floor((now.getTime() - since) / DAY_MS);
         return Number.isFinite(days) && days >= settings.wait.afterDays
