@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { Item } from "@genesiscz/utils/work/model/item";
@@ -181,5 +182,29 @@ describe("attachments through the web door (ADR 0059)", () => {
             await post("show", { ref: id }, { origin: null, surface: false })
         );
         expect(after.pointers).toEqual([]);
+
+        // The copy went with its last pointer (w_tgovp3em).
+        expect(existsSync(file?.target ?? "")).toBe(false);
+        const gone = await handler(new Request(`${ORIGIN}/api/work/attachment/${id}/${name}`));
+        expect(gone?.status).toBe(404);
+    });
+
+    test("a copy that another item still points at stays when one pointer goes (w_tgovp3em)", async () => {
+        const first = (await data<{ items: Item[] }>(await post("add", { title: "first holder", type: "bug" })))
+            .items[0];
+        const second = (await data<{ items: Item[] }>(await post("add", { title: "second holder", type: "bug" })))
+            .items[0];
+        await data(await attach(first.id, new Uint8Array([137, 80, 78, 71, 9, 9])));
+        const shown = await data<{ pointers: { kind: string; target: string }[] }>(
+            await post("show", { ref: first.id }, { origin: null, surface: false })
+        );
+        const target = shown.pointers.find((pointer) => pointer.kind === "file")?.target ?? "";
+        await data(await post("point", { ref: second.id, kind: "file", target }));
+
+        await data(await post("unpoint", { ref: first.id, kind: "file", target }));
+        expect(existsSync(target)).toBe(true);
+
+        await data(await post("unpoint", { ref: second.id, kind: "file", target }));
+        expect(existsSync(target)).toBe(false);
     });
 });
