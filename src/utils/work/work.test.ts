@@ -1628,7 +1628,7 @@ describe("reminders (w_q6oyrv10)", () => {
         expect((await run(s)).reminded).toEqual([]);
         clock = at(16, 13);
         expect((await run(s)).reminded).toHaveLength(1);
-        expect(resolveReminderSettings({ due: { hour: 30 } })).toEqual({ due: { enabled: true, hour: 23 } });
+        expect(resolveReminderSettings({ due: { hour: 30 } }).due).toEqual({ enabled: true, hour: 23 });
     });
 
     test("triggers shows the reminder settings and names the daemon task once an open item has a due day", async () => {
@@ -1639,5 +1639,66 @@ describe("reminders (w_q6oyrv10)", () => {
         const reply = await callWork("triggers", {}, s);
         expect(workMethods.triggers.result.parse(data(reply)).reminders).toEqual(DEFAULT_REMINDER_SETTINGS);
         expect(reply.next.map((next) => next.do).join("\n")).toContain("no daemon task runs the triggers yet");
+    });
+    test("a wait is nudged once when it is N days old, a new who starts its own days, and machine.reminders.wait moves N or turns it off", async () => {
+        clock = at(1, 12);
+        const s = session();
+        const ref = (
+            data(await callWork("add", { title: "Card icon", type: "task", waitingFor: "UX" }, s)) as WriteData
+        ).items[0].id;
+        expect(selectItem(db, ref)?.fields.waitingFor?.since).toBe(at(1, 12));
+        const lines: NotifyLine[] = [];
+        const deps = {
+            db,
+            loadRules: (location: ProjectLocation) =>
+                loadWorkRules({ ...location, configPath: join(folder, "config.json") }),
+            inbox: async (line: NotifyLine) => void lines.push(line),
+        };
+        await runNotifyOnce(deps);
+
+        clock = at(7, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        clock = at(8, 12);
+        expect((await run(s)).reminded).toEqual([
+            { item: ref, reminder: "wait", text: "has waited 7 days for UX (answer)" },
+        ]);
+        clock = at(9, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.title, line.text])).toEqual([
+            ["wait-nudge", `task ${ref} still waits`, "Card icon: has waited 7 days for UX (answer)"],
+        ]);
+
+        data(await callWork("edit", { ref, waitingFor: "Design" }, s));
+        expect(selectItem(db, ref)?.fields.waitingFor?.since).toBe(at(9, 12));
+        clock = at(15, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        machine({ wait: { afterDays: 3 } });
+        expect((await run(s)).reminded).toEqual([
+            { item: ref, reminder: "wait", text: "has waited 6 days for Design (answer)" },
+        ]);
+
+        data(await callWork("edit", { ref, waitingFor: "QA" }, s));
+        machine({ wait: { enabled: false } });
+        clock = at(30, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        expect(resolveReminderSettings({ wait: { afterDays: 0 } }).wait).toEqual({ enabled: true, afterDays: 1 });
+    });
+
+    test("list --waiting-days lists only the waits open at least that many days", async () => {
+        clock = at(1, 12);
+        const s = session();
+        const addWait = async (title: string) =>
+            (data(await callWork("add", { title, type: "task", waitingFor: "UX" }, s)) as WriteData).items[0].id;
+        const old = await addWait("Card icon");
+        clock = at(6, 12);
+        const fresh = await addWait("Banner text");
+        await add(s, "Not waiting", "2026-12-20");
+        clock = at(9, 12);
+        const listed = async (waitingDays: number) =>
+            workMethods.list.result.parse(data(await callWork("list", { waitingDays }, s))).map((row) => row.ref);
+        expect(await listed(8)).toEqual([old]);
+        expect(await listed(2)).toEqual([old, fresh]);
+        expect(await listed(9)).toEqual([]);
     });
 });

@@ -105,10 +105,10 @@ function triggersText(data: TriggersResult): string[] {
                       ? "(the daemon config could not be read: nothing may run these triggers)"
                       : "(no daemon task runs these triggers; install it with triggers-install)",
               ];
-    const due = data.reminders.due;
+    const { due, wait } = data.reminders;
     return [
         ...(rows.length > 0 ? rows : ["(no triggers)"]),
-        `reminders: due days ${due.enabled ? `on, from ${String(due.hour).padStart(2, "0")}:00` : "off"}`,
+        `reminders: due days ${due.enabled ? `on, from ${String(due.hour).padStart(2, "0")}:00` : "off"}; waits ${wait.enabled ? `after ${wait.afterDays} days` : "off"}`,
         ...scheduled,
     ];
 }

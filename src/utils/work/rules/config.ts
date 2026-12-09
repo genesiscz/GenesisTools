@@ -44,8 +44,9 @@ export const NOTIFY_ACTIONS = [
     "sync-failed",
     // Last: the generated Swift enum numbers its cases by position.
     "triggered",
-    // Reminders (w_q6oyrv10), appended after triggered for the same reason.
+    // Reminders (w_q6oyrv10, w_uaw57n2p), appended after triggered for the same reason.
     "due",
+    "wait-nudge",
 ] as const;
 export type NotifyAction = (typeof NOTIFY_ACTIONS)[number];
 export const NOTIFY_LEVELS = ["off", "list", "inbox", "banner"] as const;
@@ -106,12 +107,23 @@ export const triggerSettingsSchema = z.object({
     batteryEveryMinutes: triggerMinutesSchema.optional(),
 });
 
-/** The reminders this Mac tells (w_q6oyrv10), one key per reminder; each key falls back to DEFAULT_REMINDER_SETTINGS. */
+/** The reminders this Mac tells (w_q6oyrv10, w_uaw57n2p), one key per reminder; a missing key takes its default. */
 export const reminderSettingsSchema = z.object({
     due: z
         .object({
             enabled: z.boolean().optional(),
             hour: z.number().int().min(REMINDER_LIMITS.hour.min).max(REMINDER_LIMITS.hour.max).optional(),
+        })
+        .optional(),
+    wait: z
+        .object({
+            enabled: z.boolean().optional(),
+            afterDays: z
+                .number()
+                .int()
+                .min(REMINDER_LIMITS.afterDays.min)
+                .max(REMINDER_LIMITS.afterDays.max)
+                .optional(),
         })
         .optional(),
 });

@@ -56,7 +56,7 @@ function rank(severity: Severity | undefined): number {
  * that waits for the owner's confirm is an inbox line too, because nothing else closes it.
  */
 export function defaultNotify(q: NotifyQuestion): NotifyLevel {
-    if (q.action === "fixed" || q.action === "triggered" || q.action === "due") {
+    if (q.action === "fixed" || q.action === "triggered" || q.action === "due" || q.action === "wait-nudge") {
         return "inbox";
     }
 
@@ -208,6 +208,7 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     "sync-failed": "could not be pushed",
     triggered: "was moved by a trigger",
     due: "is due",
+    "wait-nudge": "still waits",
 };
 
 const NOTICE_WORDS: Record<OwnerNotice, string> = {

@@ -101,7 +101,7 @@ export interface TriggersResult {
     kinds: { id: string; label: string; events: TriggerEventSpec[] }[];
     scheduled: boolean | null;
     settings: TriggerSettings;
-    /** The machine's reminder settings (w_q6oyrv10). */
+    /** The machine's reminder settings (w_q6oyrv10, w_uaw57n2p). */
     reminders: ReminderSettings;
 }
 
@@ -120,21 +120,27 @@ export interface TriggerRunReport {
     reminded: ReminderSent[];
 }
 
-// Reminders (w_q6oyrv10 due days): the triggers run derives them from an item's own fields (triggers/reminders.ts).
+// Reminders (w_q6oyrv10 due days, w_uaw57n2p old waits): the triggers run derives them from an item's own fields
+// (triggers/reminders.ts).
 
-/** The reminders a triggers run tells: `due` on an item's due day and on the day after. */
-export const REMINDER_IDS = ["due"] as const;
+/** The reminders a triggers run tells: `due` on an item's due day and the day after, `wait` once per old wait. */
+export const REMINDER_IDS = ["due", "wait"] as const;
 export type ReminderId = (typeof REMINDER_IDS)[number];
 
 /** Each reminder's setting on this Mac (`machine.reminders.<id>`); a missing key falls back to the default. */
 export interface ReminderSettings {
     /** The due day and the day after it, each told once to the inbox, from `hour` (local time, 0 to 23). */
     due: { enabled: boolean; hour: number };
+    /** A wait told once to the inbox when it has been open `afterDays` days (1 to 365). */
+    wait: { enabled: boolean; afterDays: number };
 }
 
-export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = { due: { enabled: true, hour: 9 } };
+export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
+    due: { enabled: true, hour: 9 },
+    wait: { enabled: true, afterDays: 7 },
+};
 
-export const REMINDER_LIMITS = { hour: { min: 0, max: 23 } } as const;
+export const REMINDER_LIMITS = { hour: { min: 0, max: 23 }, afterDays: { min: 1, max: 365 } } as const;
 
 /** One reminder a run told, or that a dry run would tell. */
 export interface ReminderSent {
