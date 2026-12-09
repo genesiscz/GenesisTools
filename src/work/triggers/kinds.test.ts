@@ -44,11 +44,11 @@ describe("the trigger kinds", () => {
     test("normalize stores a web URL for a forge and the local day for a date", async () => {
         const gitlab = gitlabMrKind({
             host: () => "https://gitlab.example.com",
-            mr: async () => ({ state: "opened", sha: "a" }),
+            mr: async () => ({ state: "opened", sha: "a", pipeline: null }),
             approvals: async () => ({ approved: false, approvedBy: [] }),
         });
         const github = githubPrKind({
-            pr: async () => ({ state: "OPEN", headRefOid: "a", reviewDecision: "", latestReviews: [] }),
+            pr: async () => ({ state: "OPEN", headRefOid: "a", reviewDecision: "", latestReviews: [], ci: null }),
         });
         const ado = adoItemKind({
             config: () => ({ org: "https://dev.azure.com/org", project: "My Project" }),
@@ -90,7 +90,7 @@ describe("the trigger kinds", () => {
             githubPrKind({
                 pr: async () => {
                     reads++;
-                    return { state, headRefOid: sha, reviewDecision: "", latestReviews: reviews };
+                    return { state, headRefOid: sha, reviewDecision: "", latestReviews: reviews, ci: null };
                 },
             });
         const url = "https://github.com/owner/repo/pull/42";
@@ -132,7 +132,7 @@ describe("the trigger kinds", () => {
     test("observe: a GitLab MR counts only a person's approval, and an ADO item fires on its state", async () => {
         const gitlab = gitlabMrKind({
             host: () => "https://gitlab.example.com",
-            mr: async () => ({ state: "merged", sha: "c" }),
+            mr: async () => ({ state: "merged", sha: "c", pipeline: null }),
             approvals: async () => ({ approved: true, approvedBy: [] }),
         });
         const mr = "https://gitlab.example.com/group/proj/-/merge_requests/17";
@@ -154,6 +154,48 @@ describe("the trigger kinds", () => {
             fired: { text: "#305949 is Resolved" },
         });
         expect(await ado.observe(def(ado, item, "state-is", "Closed"), null, ctx())).toMatchObject({ fired: null });
+    });
+
+    test("observe: pipeline-passed and pipeline-failed fire on the head's CI result, and a running one waits", async () => {
+        let ci: GitHubPrView["ci"] = "running";
+        const github = githubPrKind({
+            pr: async () => ({ state: "OPEN", headRefOid: "dddddddd4", reviewDecision: "", latestReviews: [], ci }),
+        });
+        const pr = "https://github.com/owner/repo/pull/42";
+        const passed = def(github, pr, "pipeline-passed");
+        const failed = def(github, pr, "pipeline-failed");
+        expect(github.events.map((event) => event.id)).toContain("pipeline-passed");
+        expect(await github.observe(passed, null, ctx())).toMatchObject({ ok: true, fired: null });
+        expect(await github.observe(failed, null, ctx())).toMatchObject({ ok: true, fired: null });
+
+        ci = "success";
+        const fresh = githubPrKind({
+            pr: async () => ({ state: "OPEN", headRefOid: "dddddddd4", reviewDecision: "", latestReviews: [], ci }),
+        });
+        expect(await fresh.observe(passed, null, ctx())).toMatchObject({
+            fired: { event: "pipeline-passed", text: "owner/repo#42's pipeline passed on dddddddd" },
+        });
+        expect(await fresh.observe(failed, null, ctx())).toMatchObject({ fired: null });
+
+        let pipeline: string | null = "canceled";
+        const gitlab = () =>
+            gitlabMrKind({
+                host: () => "https://gitlab.example.com",
+                mr: async () => ({ state: "opened", sha: "eeeeeeee5", pipeline }),
+                approvals: async () => ({ approved: false, approvedBy: [] }),
+            });
+        const mr = "https://gitlab.example.com/group/proj/-/merge_requests/17";
+        expect(await gitlab().observe(def(gitlab(), mr, "pipeline-failed"), null, ctx())).toMatchObject({
+            fired: { event: "pipeline-failed", text: "group/proj!17's pipeline failed on eeeeeeee" },
+        });
+        pipeline = null;
+        expect(await gitlab().observe(def(gitlab(), mr, "pipeline-passed"), null, ctx())).toMatchObject({
+            fired: null,
+        });
+        pipeline = "skipped";
+        expect(await gitlab().observe(def(gitlab(), mr, "pipeline-passed"), null, ctx())).toMatchObject({
+            fired: { text: "group/proj!17's pipeline passed on eeeeeeee" },
+        });
     });
 
     test("observe: a date fires from its local moment on, and a read stops when the run's signal aborts", async () => {

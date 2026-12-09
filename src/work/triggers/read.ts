@@ -2,6 +2,7 @@
  * What the trigger kinds share: one read per target within a short window, a read that stops when the run's signal
  * aborts, and the events of a pull or merge request, which a GitLab MR and a GitHub PR both answer.
  */
+import type { CiStatus } from "@genesiscz/utils/git/origins/prs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { TriggerDef, TriggerEventSpec, TriggerObservation } from "@genesiscz/utils/work/triggers/types";
 
@@ -51,7 +52,16 @@ export const PR_EVENTS = [
     { id: "approved", label: "approved", arg: "user" },
     { id: "new-commit", label: "gets a new commit" },
     { id: "closed", label: "closed without a merge" },
+    // CI events (w_9lvdobmb): the rolled-up pipeline or checks of the request's head commit.
+    { id: "pipeline-passed", label: "pipeline passes" },
+    { id: "pipeline-failed", label: "pipeline fails" },
 ] as const satisfies readonly TriggerEventSpec[];
+
+/** The CI status each pipeline event waits for, and the word its text says. */
+const CI_EVENTS: Record<string, { status: CiStatus; word: string }> = {
+    "pipeline-passed": { status: "success", word: "passed" },
+    "pipeline-failed": { status: "failed", word: "failed" },
+};
 
 /** What a pull or merge request answers, read once per observe. */
 export interface PrFacts {
@@ -61,6 +71,8 @@ export interface PrFacts {
     sha: string;
     /** The users whose approval stands; decided is true when the forge says the review is approved as a whole. */
     approvals(): Promise<{ by: string[]; decided: boolean }>;
+    /** The head commit's pipeline or checks rolled into one status; null when it has none. */
+    ci(): Promise<CiStatus | null>;
 }
 
 function previousSha(previous: string | null): string | null {
@@ -107,6 +119,15 @@ export async function observePr(def: TriggerDef, previous: string | null, facts:
                 ? approvals.by.find((user) => user.toLowerCase() === wanted)
                 : (approvals.by[0] ?? (approvals.decided ? "its reviewers" : undefined));
         return by !== undefined ? fire(`${facts.name} was approved by ${by}`) : wait;
+    }
+
+    const ciEvent = CI_EVENTS[def.on];
+
+    if (ciEvent !== undefined) {
+        // A pipeline that already ended as wanted counts on the first look, as merged does; a new commit's run starts over.
+        return (await facts.ci()) === ciEvent.status
+            ? fire(`${facts.name}'s pipeline ${ciEvent.word} on ${facts.sha.slice(0, 8)}`)
+            : wait;
     }
 
     return { ok: false, error: `no event ${def.on} on a pull request`, retryable: false };

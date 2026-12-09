@@ -1,6 +1,7 @@
-/** The gitlab-mr trigger kind: a merge request merges, is approved, gets a new commit or is closed. */
-import { resolveApi, resolveHost } from "@app/gitlab/lib/client";
-import { fetchMrApprovals, fetchMrSummary } from "@app/gitlab/lib/merge-requests";
+/** The gitlab-mr trigger kind: a merge request merges, is approved, gets a new commit, is closed, or its pipeline ends. */
+import { projectBase, resolveApi, resolveHost, restGet } from "@app/gitlab/lib/client";
+import { fetchMrApprovals } from "@app/gitlab/lib/merge-requests";
+import { glabPipelineStatus, rollupCi } from "@genesiscz/utils/git/origins/prs";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { observePr, PR_EVENTS, type PrFacts, readOnce, untilAborted } from "../read";
 
@@ -16,7 +17,8 @@ export interface MrTarget {
 export interface GitLabMrReaders {
     /** The host of a short "group/project!17": GITLAB_HOST, the default host or glab's. Throws when none is set. */
     host(): string;
-    mr(target: MrTarget): Promise<{ state: string; sha: string }>;
+    /** pipeline: GitLab's status of the head pipeline (success, failed, running, …); null without one. */
+    mr(target: MrTarget): Promise<{ state: string; sha: string; pipeline: string | null }>;
     approvals(target: MrTarget): Promise<{ approved: boolean; approvedBy: string[] }>;
 }
 
@@ -32,6 +34,13 @@ function mrUrl(target: MrTarget): string {
     return `${target.host}/${target.project}/-/merge_requests/${target.iid}`;
 }
 
+/** The facts a poll reads from one MR request: no notes, no diff. */
+interface RawMrFacts {
+    state: string;
+    sha: string;
+    head_pipeline?: { status?: string } | null;
+}
+
 async function projectApi(target: MrTarget) {
     return { ...(await resolveApi({ host: target.host })), project: target.project };
 }
@@ -39,8 +48,9 @@ async function projectApi(target: MrTarget) {
 export const GITLAB_READERS: GitLabMrReaders = {
     host: () => resolveHost(),
     mr: async (target) => {
-        const mr = await fetchMrSummary(await projectApi(target), target.iid);
-        return { state: mr.state, sha: mr.sha };
+        const api = await projectApi(target);
+        const mr = await restGet<RawMrFacts>(api, `${projectBase(api)}/merge_requests/${target.iid}`);
+        return { state: mr.state, sha: mr.sha, pipeline: mr.head_pipeline?.status ?? null };
     },
     approvals: async (target) => fetchMrApprovals(await projectApi(target), target.iid),
 };
@@ -98,6 +108,7 @@ export function gitlabMrKind(readers: GitLabMrReaders = GITLAB_READERS): Trigger
                     // GitLab calls an MR with no approval rule approved before anyone looked: only a person counts.
                     return { by: read.approvedBy, decided: false };
                 },
+                ci: async () => rollupCi([glabPipelineStatus(mr.pipeline)]),
             };
             return observePr(def, previous, facts);
         },
