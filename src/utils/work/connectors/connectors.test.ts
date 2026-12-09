@@ -920,6 +920,36 @@ describe("the connector methods", () => {
         expect(id).toMatch(/^w_/);
     });
 
+    test("a drift resolve through the door settles the pairing: theirs takes the outside title, ours pushes this one", async () => {
+        const made = await write(ctx("s1"), { verb: "add", title: "first", type: "bug" });
+        const id = made.ok ? made.data.items[0].id : asItemId("none");
+        await runSyncOnce(deps());
+        fake.editedOutside.set(`R-${id}`, "renamed outside");
+        fake.remote.set(`R-${id}`, { remoteKey: `R-${id}`, title: "renamed outside", state: "open" });
+        await write(ctx("s1"), { verb: "edit", ref: id, title: "renamed here" });
+        await runSyncOnce(deps());
+        expect(selectPairings(db, { item: id })[0].state).toBe("drift");
+
+        const theirs = await callWork("sync", { resolve: id, take: "theirs" }, session(true));
+        expect(theirs.ok && theirs.data).toMatchObject({ drift: 0 });
+        expect(selectItem(db, id)?.title).toBe("renamed outside");
+        // The panel reads the pairing back through show after the write, so the state it draws is this one.
+        const shown = await callWork("show", { ref: id }, session(true));
+        expect(shown.ok && shown.data.pairings).toEqual([
+            expect.objectContaining({ connector: "fake", state: "in-sync" }),
+        ]);
+
+        fake.editedOutside.set(`R-${id}`, "outside again");
+        await write(ctx("s1"), { verb: "edit", ref: id, title: "mine" });
+        await runSyncOnce(deps());
+        expect(selectPairings(db, { item: id })[0].state).toBe("drift");
+        const ours = await callWork("sync", { resolve: id, take: "ours" }, session(true));
+        expect(ours.ok && ours.data).toMatchObject({ pushed: 1, drift: 0 });
+        expect(fake.pushed.at(-1)?.force).toEqual(["title"]);
+        expect(selectItem(db, id)?.title).toBe("mine");
+        expect(selectPairings(db, { item: id })[0].state).toBe("in-sync");
+    });
+
     test("a refused drift resolve names the reason without the class name of the error", async () => {
         const id = await spot("s1", "bug", "ours");
         await runSyncOnce(deps());
