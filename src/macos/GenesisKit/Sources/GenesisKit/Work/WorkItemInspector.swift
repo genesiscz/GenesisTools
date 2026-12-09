@@ -115,7 +115,7 @@ public struct WorkItemInspector: View {
                 .frameProbe("work.detail.container-back")
             }
             if !detail.ancestors.isEmpty { path(detail.ancestors) }
-            itemHeading(detail.item, ref: ref)
+            itemHeading(detail.item, ref: ref, editsTags: true)
             if let previous = model.movedFrom {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("This item is no longer in \(previous)", systemImage: "arrow.right.circle")
@@ -197,7 +197,7 @@ public struct WorkItemInspector: View {
         .accessibilityIdentifier("work.detail.preview.\(ref)")
     }
 
-    private func itemHeading(_ item: WorkItemDetail.Item, ref: String) -> some View {
+    private func itemHeading(_ item: WorkItemDetail.Item, ref: String, editsTags: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 9) {
                 Image(systemName: WorkStateLook.symbol(item.state))
@@ -229,7 +229,14 @@ public struct WorkItemInspector: View {
             if let worker = item.worker, !worker.isEmpty {
                 Label(worker, systemImage: "person.crop.circle").foregroundStyle(.secondary)
             }
-            if let tags = item.tags, !tags.isEmpty {
+            if editsTags, let detail = model.itemDetail, detail.item.id == ref {
+                let tags = detail.item.tags ?? []
+                WorkTagField(tags: tags, derived: tags.filter(WorkTagField.stateTags.contains),
+                             disabled: model.pending.contains(ref),
+                             options: { [project = item.project] in try await model.tagOptions($0, project: project) },
+                             change: { next in Task { await model.write(.setTags(ref: ref, tags: next)) } })
+                    .accessibilityIdentifier("work.detail.tags")
+            } else if let tags = item.tags, !tags.isEmpty {
                 Text(verbatim: tags.joined(separator: " · ")).font(.system(size: 11))
                     .foregroundStyle(.secondary).textSelection(.enabled)
             }
@@ -557,7 +564,10 @@ public struct WorkItemInspector: View {
 
 /// The chooser of "Move to": the open items read on screen at once, and the open items of every project through the
 /// service once the typing pauses. Up and Down move the highlight, Return picks it, Esc closes.
-private struct WorkMovePicker: View {
+struct WorkMovePicker: View {
+    var heading = "Move below"
+    /// The line under the list; nil for none.
+    var note: String? = "The item and the items below it are not in the list."
     let targets: [WorkMoveTarget]
     /// The item's own project: its rows come first, and a row of another project names its project.
     let project: String?
@@ -595,7 +605,7 @@ private struct WorkMovePicker: View {
     var body: some View {
         let rows = shown
         VStack(alignment: .leading, spacing: 8) {
-            Text("Move below").font(.system(size: 12, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(heading).font(.system(size: 12, weight: .semibold)).accessibilityAddTraits(.isHeader)
             TextField("Find an item", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
@@ -623,8 +633,9 @@ private struct WorkMovePicker: View {
                 }
             }
             searchState
-            Text("The item and the items below it are not in the list.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+            if let note {
+                Text(note).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
         }
         .padding(12)
         .frame(width: 340)

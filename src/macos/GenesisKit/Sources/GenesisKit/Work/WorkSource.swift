@@ -242,19 +242,25 @@ public enum WorkScreenAction: Equatable, Sendable {
     case addChild(parent: String, title: String, type: String)
     /// The owner's confirm of items an agent fixed: each becomes done and keeps the agent's proof. One call for all.
     case confirm(refs: [String])
+    /// The item's own tags, all of them: the store keeps the tags its state sets.
+    case setTags(ref: String, tags: [String])
+    /// A new item with the fields of the create sheet. It has no ref until the store answers; its parent stands in.
+    case create(WorkNewItem)
 
     public var ref: String {
         switch self {
         case let .claim(ref), let .release(ref), let .comment(ref, _), let .accept(ref), let .drop(ref, _), let .finish(ref, _), let .reopen(ref, _),
              let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _), let .move(ref, _, _, _),
-             let .addChild(ref, _, _): return ref
+             let .addChild(ref, _, _), let .setTags(ref, _): return ref
         case let .confirm(refs): return refs.first ?? ""
+        case let .create(item): return item.parent ?? ""
         }
     }
 
-    /// Every item the write touches: the refs of a confirm, else the one item.
+    /// Every item the write touches: the refs of a confirm, none for a new item, else the one item.
     public var refs: [String] {
         if case let .confirm(refs) = self { return refs }
+        if case .create = self { return [] }
         return [ref]
     }
 
@@ -275,6 +281,8 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .move(_, .noParent, _, _): return "Parent removed"
         case .addChild: return "Added"
         case .confirm: return "Confirmed"
+        case .setTags: return "Tags saved"
+        case .create: return "Added"
         }
     }
 
@@ -293,6 +301,8 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .move: return "move"
         case .addChild: return "add a child to"
         case .confirm: return "confirm"
+        case .setTags: return "save the tags of"
+        case .create: return "add"
         }
     }
 }
@@ -305,9 +315,52 @@ public struct WorkActionOutcome: Equatable, Sendable {
     public var partial: Bool
     /// The rules a notification write changed, so Undo can put them back.
     public var changes: [WorkNotifyChange]
-    public init(ok: Bool, message: String, partial: Bool = false, changes: [WorkNotifyChange] = []) {
-        self.ok = ok; self.message = message; self.partial = partial; self.changes = changes
+    /// The ref of the item a create made, so the screen can open it.
+    public var created: String?
+    public init(ok: Bool, message: String, partial: Bool = false, changes: [WorkNotifyChange] = [], created: String? = nil) {
+        self.ok = ok; self.message = message; self.partial = partial; self.changes = changes; self.created = created
     }
+}
+
+/// A new item as the create sheet fills it: the fields of the web's create dialog. Dates are days (`YYYY-MM-DD`).
+public struct WorkNewItem: Equatable, Sendable {
+    public var type: String
+    public var title: String
+    public var project: String
+    public var parent: String?
+    public var severity: String?
+    public var tags: [String]
+    public var `for`: String?
+    public var start: String?
+    public var due: String?
+    /// Hours.
+    public var estimate: Double?
+    public var body: String?
+
+    public init(type: String = "task", title: String = "", project: String, parent: String? = nil, severity: String? = nil,
+                tags: [String] = [], for: String? = nil, start: String? = nil, due: String? = nil, estimate: Double? = nil,
+                body: String? = nil) {
+        self.type = type; self.title = title; self.project = project; self.parent = parent; self.severity = severity
+        self.tags = tags; self.for = `for`; self.start = start; self.due = due; self.estimate = estimate; self.body = body
+    }
+}
+
+/// A tag of the registry (`work.tags`) with its counts. Tags compare without case.
+public struct WorkTagValue: Identifiable, Equatable, Sendable, Decodable {
+    public var name: String
+    /// A tag somebody saved in the registry; the others are ad hoc, only used on items.
+    public var saved: Bool
+    /// The items that carry it, and how many of them are open.
+    public var usages: Int
+    public var open: Int
+    public var note: String?
+    public var id: String { name.lowercased() }
+
+    public init(name: String, saved: Bool = false, usages: Int = 0, open: Int = 0, note: String? = nil) {
+        self.name = name; self.saved = saved; self.usages = usages; self.open = open; self.note = note
+    }
+
+    public static func same(_ lhs: String, _ rhs: String) -> Bool { lhs.caseInsensitiveCompare(rhs) == .orderedSame }
 }
 
 public struct WorkActionNotice: Identifiable {
@@ -431,6 +484,8 @@ public protocol WorkSource: AnyObject {
     func below(ref: String) async throws -> [String]
     /// The items an agent fixed that wait for the owner's confirm, of one project or, for nil, of every project.
     func awaitingConfirm(project: String?) async throws -> [WorkRowValue]
+    /// The tag registry with its counts: every tag holding `query`, saved ones first; for an empty query every tag.
+    func tags(project: String?, query: String) async throws -> [WorkTagValue]
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
     /// Store changes from any writer and the service's connection state.
     func changes() -> AsyncStream<WorkSourceEvent>
@@ -535,6 +590,11 @@ extension WorkSource {
     public func awaitingConfirm(project: String?) async throws -> [WorkRowValue] {
         throw WorkSourceError("This source cannot read the items that wait for a confirm.")
     }
+
+    /// The tag registry: every tag with `query` in its name, saved ones first; an empty query lists every tag.
+    public func tags(project: String?, query: String) async throws -> [WorkTagValue] {
+        throw WorkSourceError("This source cannot read the tag registry.")
+    }
 }
 
 /// The `work` area through the generated client. Each answer is an `ActionOutcome` around the method's reply; it is
@@ -595,6 +655,36 @@ public final class LiveWorkSource: WorkSource {
         struct Row: Decodable { var ref: String }
         let rows: [Row] = try reply(await rpc.work.list(Self.belowParams(ref: ref)))
         return rows.map(\.ref)
+    }
+
+    public func tags(project: String?, query: String) async throws -> [WorkTagValue] {
+        struct Tags: Decodable { var tags: [WorkTagValue] }
+        let data: Tags = try reply(await rpc.work.tags(Self.tagsParams(project: project, query: query)))
+        return data.tags
+    }
+
+    /// Without a query every tag (the picker shows the saved ones, or all while none is saved); with one, the matches.
+    static func tagsParams(project: String?, query: String) -> WorkTagsParams {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return WorkTagsParams(project: project, q: query.isEmpty ? nil : query, all: query.isEmpty ? true : nil, limit: 200,
+                              call: project.map { WorkTagsParamsCall(project: $0) })
+    }
+
+    /// The create sheet's fields as `work.add` takes them; an empty text is left out.
+    static func addParams(_ item: WorkNewItem) throws -> WorkAddParams {
+        guard let type = WorkAddParamsType(rawValue: item.type) else { throw WorkSourceError("Choose a known work type.") }
+        let severity = try item.severity.map { value in
+            guard let severity = WorkAddParamsSeverity(rawValue: value) else { throw WorkSourceError("Choose a known severity.") }
+            return severity
+        }
+        func text(_ value: String?) -> String? {
+            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return value
+        }
+        return WorkAddParams(title: item.title.trimmingCharacters(in: .whitespacesAndNewlines), type: type,
+                             parent: text(item.parent), for: text(item.for), body: text(item.body),
+                             tags: item.tags.isEmpty ? nil : item.tags, severity: severity, start: text(item.start),
+                             due: text(item.due), estimate: item.estimate, call: .init(project: item.project))
     }
 
     /// Every project (no `project`), the open states only, matched by the service's word search.
@@ -751,6 +841,12 @@ public final class LiveWorkSource: WorkSource {
                                                                      after: after, project: project)))
         case let .confirm(refs):
             outcome = try decode(await rpc.work.confirm(WorkConfirmParams(refs: refs, call: .init(project: project))))
+        case let .setTags(ref, tags):
+            outcome = try decode(await rpc.work.edit(WorkEditParams(ref: ref, tags: tags, call: .init(project: project))))
+        case let .create(item):
+            struct Added: Decodable { struct Item: Decodable { var id: String }; var items: [Item] }
+            let added: Added = try reply(await rpc.work.add(Self.addParams(item)))
+            return WorkActionOutcome(ok: true, message: action.done, created: added.items.first?.id)
         case let .addChild(parent, title, type):
             guard let kind = WorkAddParamsType(rawValue: type) else { throw WorkSourceError("Choose a known work type.") }
             outcome = try decode(await rpc.work.add(WorkAddParams(title: title, type: kind, parent: parent,
