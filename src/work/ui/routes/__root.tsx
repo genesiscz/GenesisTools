@@ -560,7 +560,7 @@ function WorkShell({ children }: { children: ReactNode }) {
             sidebar={sidebar}
         >
             <SidebarFold />
-            {onProjectView && <h1 className="sr-only">{place}</h1>}
+            {(onProjectView || pathname === "/all" || pathname === "/tags") && <h1 className="sr-only">{place}</h1>}
             {missing && project !== undefined ? (
                 <UnknownProject project={project} projects={projects.data ?? []} />
             ) : (
