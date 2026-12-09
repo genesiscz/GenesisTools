@@ -63,6 +63,12 @@ export interface ItemFields {
     closeCheck?: CloseCheck;
     /** One-shot triggers; each leaves the item in the change that fires it. */
     triggers?: TriggerDef[];
+    // Assignee (w_vzmvwho2).
+    /**
+     * Who should do it, as typed: a person, a role or a team ("alice", "UX"), "owner", or a session id. The worker is
+     * who claimed it last; an assignee is known before anyone claims it. Matched without case.
+     */
+    assignee?: string;
 }
 
 /** A patch of the field bag; `null` clears a field. */

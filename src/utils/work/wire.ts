@@ -31,6 +31,8 @@ export const itemRowSchema = z.object({
     slot: z.string().optional(),
     parent: z.string().optional(),
     children: z.number().int().optional(),
+    // Assignee (w_vzmvwho2): who should do it; the worker is who claimed it.
+    assignee: z.string().optional(),
 });
 
 const pairingRowSchema = z.object({
@@ -130,6 +132,8 @@ export const facetsSchema = z.object({
     workers: z.array(z.object({ worker: z.string(), count: z.number().int() })),
     /** Items per whom they wait for. */
     waiting: counts,
+    // Assignee (w_vzmvwho2): items per assignee, spelled as most items spell it.
+    assignees: counts,
 });
 
 export const nextActionSchema = z.object({

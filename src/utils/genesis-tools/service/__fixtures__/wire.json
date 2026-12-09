@@ -4048,6 +4048,7 @@
       "createdBy": "fixture",
       "waitingFor": "fixture",
       "waitingWhat": [],
+      "assignee": "fixture",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4117,6 +4118,7 @@
       "waitingWhat": [
         "answer"
       ],
+      "assignee": [],
       "fields": [
         "fixture"
       ],
@@ -4153,6 +4155,7 @@
             "slot": "fixture",
             "parent": "fixture",
             "children": -9007199254740991,
+            "assignee": "fixture",
             "rank": "fixture",
             "due": "fixture",
             "tags": [],
@@ -4239,6 +4242,9 @@
         "fixture"
       ],
       "waitingWhat": [],
+      "assignee": [
+        "fixture"
+      ],
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4271,6 +4277,7 @@
             "slot": "fixture",
             "parent": "fixture",
             "children": -9007199254740991,
+            "assignee": "fixture",
             "rank": "fixture",
             "due": "fixture",
             "tags": [
@@ -4339,6 +4346,7 @@
       "createdBy": "fixture",
       "waitingFor": "fixture",
       "waitingWhat": [],
+      "assignee": "fixture",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4382,6 +4390,7 @@
       "createdBy": "fixture",
       "waitingFor": "fixture",
       "waitingWhat": [],
+      "assignee": "fixture",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4435,6 +4444,7 @@
       "createdBy": "fixture",
       "waitingFor": "fixture",
       "waitingWhat": [],
+      "assignee": "fixture",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -5036,6 +5046,7 @@
                   "slot": "fixture",
                   "parent": "fixture",
                   "children": -9007199254740991,
+                  "assignee": "fixture",
                   "pairings": []
                 }
               ]
@@ -5105,6 +5116,7 @@
                   "slot": "fixture",
                   "parent": "fixture",
                   "children": -9007199254740991,
+                  "assignee": "fixture",
                   "pairings": [
                     {
                       "connector": "fixture",
@@ -5230,6 +5242,7 @@
       "createdBy": "fixture",
       "waitingFor": "fixture",
       "waitingWhat": [],
+      "assignee": "fixture",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5300,6 +5313,7 @@
       "waitingWhat": [
         "answer"
       ],
+      "assignee": [],
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5333,6 +5347,7 @@
               "slot": "fixture",
               "parent": "fixture",
               "children": -9007199254740991,
+              "assignee": "fixture",
               "key": "fixture",
               "above": "fixture",
               "via": "root",
@@ -5446,6 +5461,9 @@
         "fixture"
       ],
       "waitingWhat": [],
+      "assignee": [
+        "fixture"
+      ],
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5479,6 +5497,7 @@
               "slot": "fixture",
               "parent": "fixture",
               "children": -9007199254740991,
+              "assignee": "fixture",
               "key": "fixture",
               "above": null,
               "via": "root",
@@ -5564,6 +5583,7 @@
       "createdBy": "fixture",
       "waitingFor": "fixture",
       "waitingWhat": [],
+      "assignee": "fixture",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5604,6 +5624,7 @@
       "createdBy": "fixture",
       "waitingFor": "fixture",
       "waitingWhat": [],
+      "assignee": "fixture",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5654,6 +5675,7 @@
       "createdBy": "fixture",
       "waitingFor": "fixture",
       "waitingWhat": [],
+      "assignee": "fixture",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5708,7 +5730,8 @@
           "severities": {},
           "tags": [],
           "workers": [],
-          "waiting": {}
+          "waiting": {},
+          "assignees": {}
         },
         "diagnostics": [],
         "next": [],
@@ -5763,7 +5786,8 @@
               "count": -9007199254740991
             }
           ],
-          "waiting": {}
+          "waiting": {},
+          "assignees": {}
         },
         "diagnostics": [
           {
@@ -5835,7 +5859,8 @@
           "severities": {},
           "tags": [],
           "workers": [],
-          "waiting": {}
+          "waiting": {},
+          "assignees": {}
         },
         "diagnostics": [],
         "next": [],
@@ -7918,6 +7943,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -7976,6 +8002,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -8061,6 +8088,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -8124,6 +8152,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -8166,6 +8195,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -8218,6 +8248,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -8266,6 +8297,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "during": "fixture",
       "ifRev": 0,
       "call": {
@@ -8325,6 +8357,7 @@
       "waitingLink": null,
       "closeCheck": null,
       "closeCheckCommand": null,
+      "assignee": null,
       "during": "fixture",
       "ifRev": 0,
       "call": {
@@ -8411,6 +8444,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "during": "fixture",
       "ifRev": 0,
       "call": {
@@ -8475,6 +8509,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "during": "fixture",
       "ifRev": 0,
       "call": {
@@ -8518,6 +8553,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "during": "fixture",
       "ifRev": 0,
       "call": {
@@ -8571,6 +8607,7 @@
       "waitingLink": "fixture",
       "closeCheck": "fixture",
       "closeCheckCommand": "fixture",
+      "assignee": "fixture",
       "during": "fixture",
       "ifRev": 0,
       "call": {

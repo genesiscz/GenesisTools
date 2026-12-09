@@ -1022,3 +1022,87 @@ describe("triggers (P3)", () => {
         expect(missing.diagnostics[0].code).toBe("TRIGGERS_MISSING");
     });
 });
+
+describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprints", () => {
+    function session(who: Actor = actor("s-a"), port?: TriggerPort): WorkSession {
+        const base = ctx(who.sessionId);
+        return {
+            ctx: { ...base, actor: who, ports: { ...base.ports, ...(port !== undefined ? { triggers: port } : {}) } },
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>, s: WorkSession = session()): Promise<T> {
+        const reply = await callWork(method, params, s);
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    async function added(params: Record<string, unknown>, s: WorkSession = session()): Promise<string> {
+        return (await call<WriteData>("add", { type: "task", ...params }, s)).items[0].id;
+    }
+
+    const refsOf = (rows: { ref?: string }[]) => rows.map((row) => row.ref);
+
+    describe("assignee (w_vzmvwho2)", () => {
+        test("me is the owner or this session, null clears it, and any or none are refused as a name", async () => {
+            const owner = session(actor(null, { kind: "owner", harness: "web" }));
+            const mine = await added({ title: "the owner's", assignee: "me" }, owner);
+            expect(selectItem(db, mine)?.fields.assignee).toBe("owner");
+            const agents = await added({ title: "the agent's", assignee: "Me" });
+            expect(selectItem(db, agents)?.fields.assignee).toBe("s-a");
+            const alices = await added({ title: "alice's", assignee: " alice " });
+            expect(selectItem(db, alices)?.fields.assignee).toBe("alice");
+
+            await call("edit", { ref: alices, assignee: null });
+            expect(selectItem(db, alices)?.fields.assignee).toBeUndefined();
+
+            for (const word of ["none", "ANY"]) {
+                const refused = await callWork("add", { title: "x", type: "task", assignee: word }, session());
+                expect(refused.ok).toBe(false);
+                expect(refused.diagnostics.map((d) => d.code)).toEqual(["BAD_ASSIGNEE"]);
+            }
+
+            const nobody = await callWork("edit", { ref: mine, assignee: "me" }, session(actor(null)));
+            expect(nobody.diagnostics.map((d) => d.code)).toEqual(["BAD_ASSIGNEE"]);
+        });
+
+        test("list and outline filter by assignee without case, rows carry it, facets count it; the worker stays apart", async () => {
+            const a = await added({ title: "first", assignee: "alice" });
+            const b = await added({ title: "second", assignee: "alice" });
+            const c = await added({ title: "third", assignee: "ALICE" });
+            const d = await added({ title: "fourth", assignee: "bob" });
+            const e = await added({ title: "fifth" });
+            const mine = await added({ title: "sixth", assignee: "me" });
+            await call("claim", { ref: a }, session(actor("s-b")));
+
+            const list = (assignee: unknown) => call<{ ref?: string; assignee?: string }[]>("list", { assignee });
+            expect(refsOf(await list("Alice"))).toEqual([a, b, c]);
+            expect(refsOf(await list("none"))).toEqual([e]);
+            expect(refsOf(await list("any"))).toEqual([a, b, c, d, mine]);
+            expect(refsOf(await list("me"))).toEqual([mine]);
+            expect(refsOf(await list(["bob", "me"]))).toEqual([d, mine]);
+
+            const rows = await list("alice");
+            expect(rows[0]).toMatchObject({ ref: a, assignee: "alice", worker: "claude s-b" });
+            expect(workFormatters().list.text?.(rows as never, {} as never)?.[0]).toContain("@alice");
+
+            const outline = await call<{ nodes: { ref: string; assignee?: string }[] }>("outline", {
+                project: "Proj",
+                assignee: "bob",
+            });
+            expect(outline.nodes.filter((node) => node.ref === d).map((node) => node.assignee)).toEqual(["bob"]);
+
+            const facets = await call<{ assignees: Record<string, number> }>("facets", { project: "Proj" });
+            expect(facets.assignees).toEqual({ alice: 3, bob: 1, "s-a": 1 });
+        });
+    });
+});
