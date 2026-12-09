@@ -65,6 +65,16 @@ private final class WorkMoveStep: Sendable {
     }
 }
 
+/// How a selection came, which decides whether the list scrolls to it.
+public enum WorkSelectionOrigin: Sendable {
+    /// A click on a row the reader sees: the list stays where it is.
+    case click
+    /// Up or Down: the list scrolls only when the row is not wholly on screen, without a glide.
+    case keyboard
+    /// A link, the history, the inspector or a find: the list brings the row into view.
+    case route
+}
+
 public enum WorkLiveState: Equatable, Sendable {
     case live, catchingUp, stopped(reason: String)
 }
@@ -123,6 +133,10 @@ public final class WorkScreenModel: ObservableObject {
         }
     }
     @Published public private(set) var itemRef: String?
+    /// The selected row's own fields while its read runs, so the inspector shows its title in the frame of the click.
+    @Published public private(set) var itemPreview: WorkItemDetail.Item?
+    /// How the newest selection came; the list reads it to decide whether to scroll.
+    public private(set) var selectionOrigin: WorkSelectionOrigin = .route
     @Published public private(set) var itemDetail: WorkItemDetail? {
         didSet { if let itemDetail { receivedDetail(itemDetail) } }
     }
@@ -667,14 +681,17 @@ public final class WorkScreenModel: ObservableObject {
         return WorkMoveTarget.candidates(for: ref, outline: [], rows: rows, excluding: Set(below))
     }
 
-    public func select(_ ref: String?) {
+    public func select(_ ref: String?, origin: WorkSelectionOrigin = .route) {
         guard let ref else { closeItem(); return }
         guard ref != itemRef else { return }
+        selectionOrigin = origin
         routeToReveal = nil
         movedFrom = nil
         parentRef = nil
         itemRef = ref
         let cached = cachedDetails[ref]
+        // An uncached item shows its row's fields at once; the read fills in the rest.
+        itemPreview = cached == nil ? previewItem(for: ref) : nil
         itemDetail = cached
         failure = nil
         if pane != .items { pane = .items }
@@ -687,7 +704,37 @@ public final class WorkScreenModel: ObservableObject {
         let current = itemRef.flatMap { refs.firstIndex(of: $0) }
         let next = current.map { min(max(0, $0 + (step > 0 ? 1 : -1)), refs.count - 1) }
             ?? (step > 0 ? 0 : refs.count - 1)
-        select(refs[next])
+        select(refs[next], origin: .keyboard)
+    }
+
+    /// What the rows on screen already know of `ref`: the inspector's first frame, before `work.show` answers.
+    func previewItem(for ref: String) -> WorkItemDetail.Item? {
+        func item(_ row: WorkRowValue) -> WorkItemDetail.Item {
+            WorkItemDetail.Item(id: row.ref, title: row.title, type: row.type, state: row.state,
+                                project: row.project ?? snapshot?.project ?? project, severity: row.severity, worker: row.worker)
+        }
+        if let snapshot {
+            if let row = snapshot.triage.first(where: { $0.ref == ref }) {
+                var fields: [String: String] = [:]
+                if let value = row.where { fields["where"] = value }
+                if let value = row.why { fields["why"] = value }
+                if let value = row.userSees { fields["userSees"] = value }
+                return WorkItemDetail.Item(id: ref, title: row.title, type: row.type, state: row.state, project: snapshot.project,
+                                           severity: row.severity, worker: row.worker, fields: fields.isEmpty ? nil : fields)
+            }
+            for container in snapshot.containers {
+                if container.ref == ref {
+                    return WorkItemDetail.Item(id: ref, title: container.title, type: container.type, state: container.state,
+                                               project: snapshot.project)
+                }
+                if let row = container.members.first(where: { $0.ref == ref }) { return item(row) }
+            }
+        }
+        if let node = outline?.nodes.first(where: { $0.ref == ref }) {
+            return WorkItemDetail.Item(id: ref, title: node.title, type: node.type, state: node.state, project: node.project,
+                                       severity: node.severity, worker: node.worker, tags: node.tags.isEmpty ? nil : node.tags)
+        }
+        return index.first { $0.ref == ref }.map(item)
     }
 
     private var routeToReveal: String?
@@ -755,6 +802,7 @@ public final class WorkScreenModel: ObservableObject {
         parentRef = nil
         itemRef = nil
         itemDetail = nil
+        itemPreview = nil
         failure = nil
         if project == nil, let first = projects.first { project = first }
         else { reload() }

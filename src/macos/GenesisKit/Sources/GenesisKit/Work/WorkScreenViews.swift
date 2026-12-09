@@ -44,7 +44,7 @@ public enum WorkStateLook {
 
 /// The Items pane consumes the model's projection; the legacy initializer renders the same rows.
 /// The host owns the find bar and scroll view.
-public struct WorkItemsView: View {
+public struct WorkItemsView: View, Equatable {
     let snapshot: WorkSnapshotValue
     let projection: WorkItemsProjection?
     let filter: WorkFilter
@@ -111,6 +111,16 @@ public struct WorkItemsView: View {
 
     private var items: WorkItemsProjection {
         projection ?? WorkItemsProjection(snapshot: snapshot, expanded: expanded)
+    }
+
+    /// What the list shows, without its callbacks: a host that redraws for something else (the item's detail arriving,
+    /// a notice) skips this body with `.equatable()`.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.snapshot == rhs.snapshot && lhs.projection == rhs.projection && lhs.filter == rhs.filter
+            && lhs.selection == rhs.selection && lhs.pending == rhs.pending && lhs.indexLoading == rhs.indexLoading
+            && lhs.indexFailure == rhs.indexFailure && lhs.foundElsewhere == rhs.foundElsewhere
+            && lhs.foldedSections?.wrappedValue == rhs.foldedSections?.wrappedValue && lhs.drafts === rhs.drafts
+            && lhs.outlinePreferences === rhs.outlinePreferences
     }
 
     /// The scroll ID of a section's header, so a count elsewhere (the hub's title bar) can bring that section into view.
@@ -515,6 +525,7 @@ public struct WorkItemsView: View {
 
     private struct ItemRow: View, Equatable {
         @Environment(\.compactWorkRows) private var compact
+        @Environment(\.workSelectionReveal) private var reveal
         let value: WorkRowValue
         let detail: String?
         let summary: String?
@@ -565,6 +576,8 @@ public struct WorkItemsView: View {
             }
             .padding(.vertical, detail == nil ? 0 : 3)
             .background(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+            // Only the selected row carries the marker, so a key step can ask whether the row is wholly on screen.
+            .background { if selected, let reveal { WorkSelectedRowMarker(ref: value.ref, reveal: reveal) } }
             .accessibilityElement(children: .contain)
             .id(value.ref)
             .liveRow(selected: selected)
