@@ -12,6 +12,9 @@ export function getRouter() {
                 retry: 1,
                 refetchOnWindowFocus: false,
             },
+            // A write while the network is gone fails at once with its error under the field, instead of waiting
+            // paused and being sent later without a word (W3-11).
+            mutations: { networkMode: "always" },
         },
     });
 
