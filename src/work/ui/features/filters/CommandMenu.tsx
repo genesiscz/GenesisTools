@@ -47,6 +47,7 @@ export function CommandMenu({ project }: CommandMenuProps) {
     const [open, setOpen] = useState(false);
     const [sheet, setSheet] = useState(false);
     const [request, setRequest] = useState<PaletteRequest>({});
+    const navigate = useNavigate();
 
     useWorkKeys({
         palette: () => {
@@ -58,6 +59,17 @@ export function CommandMenu({ project }: CommandMenuProps) {
             setOpen((was) => !was);
         },
         help: () => setSheet((was) => !was),
+        // The places: here, in the shell, so they work on every page, not only where the filter bar is.
+        "go-overview": () => void navigate({ to: "/" }),
+        "go-my-work": () => void navigate({ to: "/me" }),
+        "go-recent": () => {
+            setRequest({ only: "Recent" });
+            setOpen(true);
+        },
+        "go-project": () => {
+            setRequest({ only: "Projects" });
+            setOpen(true);
+        },
     });
 
     useEffect(
