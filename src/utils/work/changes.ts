@@ -3,6 +3,7 @@
  * lines and this feed use the same summary.
  */
 import type { Database } from "bun:sqlite";
+import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import type { Change } from "./model/change";
 import { journalHead, rowToChange } from "./store/rows";
 
@@ -82,7 +83,7 @@ export function changeSummary(change: Change): string {
 
     if (typeof text === "string") {
         const edited = read("edited");
-        return `  ${text.slice(0, 100)}${typeof edited === "string" ? `  (edited ${edited.slice(0, 16)})` : ""}`;
+        return `  ${text.slice(0, 100)}${typeof edited === "string" ? `  (edited ${formatLocalDateTimeStamp(edited, { seconds: false })})` : ""}`;
     }
 
     const kind = read("kind");
