@@ -242,6 +242,10 @@ function describe(change: Change, context: LineContext): Described {
             const pointer = record(p.pointer);
             return { title: `added a ${text(pointer.kind) ?? ""} pointer`, meta: text(pointer.target) };
         }
+        case "unpointed": {
+            const pointer = record(p.pointer);
+            return { title: `removed a ${text(pointer.kind) ?? ""} pointer`, meta: text(pointer.target) };
+        }
         case "logged": {
             const result = text(p.result) ?? "?";
             return {

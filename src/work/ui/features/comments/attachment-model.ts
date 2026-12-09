@@ -1,6 +1,7 @@
 /**
- * Attachments are links and file paths (the owner's decision 3): the ones an item's text, acceptance and comments name.
- * A picture has no place in the store yet, so a pasted screenshot is refused with a note and never sent as text.
+ * Attachments are pointers of the item (ADR 0059): a link (kind "url"), a file path (kind "file"), and a pasted or
+ * dropped file that the web door copied into the store's folder (kind "file", its target the stored copy). The links
+ * and paths that the text, acceptance and comments only name are listed beside them.
  */
 import type { Change } from "@genesiscz/utils/work/model/change";
 
@@ -89,7 +90,7 @@ export function typedAttachment(typed: string): TypedAttachment {
     }
 
     if (/^data:/i.test(text)) {
-        return { error: "A picture cannot be kept: the store holds no files yet. Save it and add its path." };
+        return { error: "Paste or drop the picture itself: the store keeps a copy of a file, not its text." };
     }
 
     if (/^(?:~|\.{1,2})?\/\S+$/.test(text) || /^[A-Za-z]:\\\S+$/.test(text)) {
@@ -116,4 +117,53 @@ export function carriesFile(data: Pick<DataTransfer, "types" | "files"> | null):
 }
 
 export const NO_FILES_NOTE =
-    "A screenshot or a file cannot be kept: the store holds no files yet. Save it and paste its path, or paste a link.";
+    "A comment holds text only. Paste or drop the screenshot or file into Attachments, which keeps a copy of it.";
+
+/** The pointer kinds the Attachments section shows; the other pointers (PRs, commits) stay under Pointers. */
+export const ATTACHMENT_KINDS: readonly string[] = ["url", "file"];
+
+/** The pointer of a typed link or path. */
+export function pointerOf(typed: { kind: "link" | "path"; target: string }): { kind: "url" | "file"; target: string } {
+    return { kind: typed.kind === "link" ? "url" : "file", target: typed.target };
+}
+
+/** The address the dashboard serves a stored copy at, or undefined for a file outside the store's folder. */
+export function storedFileUrl(item: string, target: string): string | undefined {
+    const folder = `/attachments/${item}/`;
+    const normal = target.replaceAll("\\", "/");
+    const at = normal.lastIndexOf(folder);
+
+    if (at < 0) {
+        return undefined;
+    }
+
+    const file = normal.slice(at + folder.length);
+    return file.length === 0 || file.includes("/")
+        ? undefined
+        : `/api/work/attachment/${item}/${encodeURIComponent(file)}`;
+}
+
+const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
+
+export function isPicture(target: string, mime?: string): boolean {
+    return mime?.startsWith("image/") === true || PICTURE.test(target);
+}
+
+/** The files a paste or a drop carries; a pasted screenshot has no name, so it gets one with its time. */
+export function filesOf(data: Pick<DataTransfer, "files"> | null, now: Date = new Date()): File[] {
+    if (data === null) {
+        return [];
+    }
+
+    return Array.from(data.files).map((file) =>
+        file.name.length > 0 && file.name !== "image.png"
+            ? file
+            : new File(
+                  [file],
+                  `screenshot-${now.toISOString().slice(0, 19).replaceAll(":", "-")}.${file.type.split("/")[1] ?? "png"}`,
+                  {
+                      type: file.type,
+                  }
+              )
+    );
+}
