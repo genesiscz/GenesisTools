@@ -73,6 +73,17 @@ async function ask(host: Host, id: string, rows: Parameters<typeof quoteOf>[0]):
 }
 
 /**
+ * Tools whose row Claude Code draws as nothing in the folded view: a code-mode `REPL` call (its script draws as the
+ * rows of its inner calls) and a `Poll`. `[ask]` and the time beside such a row stood alone, one empty line each
+ * (four of them for two scripts in col-fe session a1523c66, 2026-12-09). The full view (ctrl+o) draws them.
+ */
+const ROWLESS_TOOLS = new Set(["REPL", "Poll"]);
+
+export function drawsNoRow(tool: string, isExpanded: boolean | undefined): boolean {
+    return !isExpanded && ROWLESS_TOOLS.has(tool);
+}
+
+/**
  * A tool row with `[ask]` beside it once it finished, and the call's start time under it (`time`, from the toolTime
  * mod), or in its place while `[ask]` is off or the call runs. The row as drawn when neither shows.
  */

@@ -23,7 +23,7 @@ import {
     refreshAnswers,
     sendStaged,
 } from "../hooks/answers";
-import { quoteOf } from "../hooks/ask-row";
+import { drawsNoRow, quoteOf } from "../hooks/ask-row";
 import { cacheBand, cacheRowsOf, cacheTone, markEnded } from "../hooks/cache-band";
 import {
     addCheckout,
@@ -5897,4 +5897,11 @@ test("links: a work item id opens that item in the hub's Work mode, and stays te
         "`w_8hrsi77f`, xw_8hrsi77f, w_8hrsi77fz and h_8hrsi77f\n"
     );
     expect(await linkLine(reply(NO_LINKS), "w_8hrsi77f\n")).toBe("w_8hrsi77f\n");
+});
+
+test("ask row: a REPL or Poll row draws nothing when folded, so it gets no [ask] and no time", () => {
+    expect(drawsNoRow("REPL", undefined)).toBe(true);
+    expect(drawsNoRow("Poll", false)).toBe(true);
+    expect(drawsNoRow("REPL", true)).toBe(false);
+    expect(drawsNoRow("Bash", undefined)).toBe(false);
 });

@@ -16,7 +16,7 @@ import type { FlippedFiles, FoldAll, ShownCalls } from "../types";
 import { agentClock } from "./agent-clock";
 import { agentModelStep, spawnWithModel } from "./agent-model";
 import { agentsBand, agentsRow, noteTranscript, recordSpawn } from "./agents-band";
-import { askOnRow } from "./ask-row";
+import { askOnRow, drawsNoRow } from "./ask-row";
 import { bandTree } from "./band";
 import { cacheBand, cacheRow, markEnded } from "./cache-band";
 import {
@@ -1548,6 +1548,10 @@ export const register: Register = (on) => {
                 }
 
                 const drawn = await timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, await next(e)));
+
+                if (drawsNoRow(tool, e.props.isExpanded)) {
+                    return drawn;
+                }
 
                 const time = await callTimeOf($, hostOf($), [tool_use_id]);
 
