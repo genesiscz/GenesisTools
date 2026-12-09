@@ -61,7 +61,10 @@ public struct WorkItemInspector: View {
 
     public var body: some View {
         Group {
-            if let ref = model.itemRef {
+            if model.isMultiSelection {
+                ScrollView { WorkSelectionSummary(model: model).scrollOverflowContent() }
+                    .scrollOverflowHints()
+            } else if let ref = model.itemRef {
                 if let detail = model.itemDetail {
                     ScrollView {
                         contents(detail, ref: ref)

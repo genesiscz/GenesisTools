@@ -242,6 +242,10 @@ public enum WorkScreenAction: Equatable, Sendable {
     case addChild(parent: String, title: String, type: String)
     /// The owner's confirm of items an agent fixed: each becomes done and keeps the agent's proof. One call for all.
     case confirm(refs: [String])
+    /// Several spotted items accepted in one call (a multi-row selection).
+    case acceptMany(refs: [String])
+    /// Several items dropped with one reason in one call (a multi-row selection).
+    case dropMany(refs: [String], why: String)
     /// The item's own tags, all of them: the store keeps the tags its state sets.
     case setTags(ref: String, tags: [String])
     /// A new item with the fields of the create sheet. It has no ref until the store answers; its parent stands in.
@@ -252,15 +256,18 @@ public enum WorkScreenAction: Equatable, Sendable {
         case let .claim(ref), let .release(ref), let .comment(ref, _), let .accept(ref), let .drop(ref, _), let .finish(ref, _), let .reopen(ref, _),
              let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _), let .move(ref, _, _, _),
              let .addChild(ref, _, _), let .setTags(ref, _): return ref
-        case let .confirm(refs): return refs.first ?? ""
+        case let .confirm(refs), let .acceptMany(refs), let .dropMany(refs, _): return refs.first ?? ""
         case let .create(item): return item.parent ?? ""
         }
     }
 
     /// Every item the write touches: the refs of a confirm, none for a new item, else the one item.
     public var refs: [String] {
-        if case let .confirm(refs) = self { return refs }
-        if case .create = self { return [] }
+        switch self {
+        case let .confirm(refs), let .acceptMany(refs), let .dropMany(refs, _): return refs
+        case .create: return []
+        default: break
+        }
         return [ref]
     }
 
@@ -283,6 +290,8 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .confirm: return "Confirmed"
         case .setTags: return "Tags saved"
         case .create: return "Added"
+        case .acceptMany: return "Accepted"
+        case .dropMany: return "Dropped"
         }
     }
 
@@ -303,6 +312,8 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .confirm: return "confirm"
         case .setTags: return "save the tags of"
         case .create: return "add"
+        case .acceptMany: return "accept"
+        case .dropMany: return "drop"
         }
     }
 }
@@ -843,6 +854,10 @@ public final class LiveWorkSource: WorkSource {
             outcome = try decode(await rpc.work.confirm(WorkConfirmParams(refs: refs, call: .init(project: project))))
         case let .setTags(ref, tags):
             outcome = try decode(await rpc.work.edit(WorkEditParams(ref: ref, tags: tags, call: .init(project: project))))
+        case let .acceptMany(refs):
+            outcome = try decode(await rpc.work.accept(WorkAcceptParams(refs: refs, call: .init(project: project))))
+        case let .dropMany(refs, why):
+            outcome = try decode(await rpc.work.drop(WorkDropParams(refs: refs, why: why, call: .init(project: project))))
         case let .create(item):
             struct Added: Decodable { struct Item: Decodable { var id: String }; var items: [Item] }
             let added: Added = try reply(await rpc.work.add(Self.addParams(item)))

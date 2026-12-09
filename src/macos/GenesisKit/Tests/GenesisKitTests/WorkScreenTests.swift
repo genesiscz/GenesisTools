@@ -301,6 +301,49 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertEqual(WorkCreateSheet.day(Calendar.current.date(from: parts)), "2026-03-07")
     }
 
+    /// ⌘-click adds and removes rows, ⇧-click takes the run of shown rows from the anchor, ⌘A takes every shown row, a
+    /// verb on the selection is one call for all of its rows and ends it, and a plain click goes back to one row.
+    func testAMultiRowSelectionTogglesExtendsSelectsAllAndActsInOneCall() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        let shown = model.visibleRefs
+        XCTAssertGreaterThanOrEqual(shown.count, 4)
+        model.click(shown[0])
+        XCTAssertEqual(model.itemRef, shown[0])
+        XCTAssertFalse(model.isMultiSelection)
+        model.click(shown[2], command: true)
+        XCTAssertEqual(model.selectedRefs, [shown[0], shown[2]])
+        XCTAssertEqual(model.itemRef, shown[0], "the open row stays; the inspector shows the summary")
+        model.click(shown[3], shift: true)
+        XCTAssertEqual(model.selectedRefs, [shown[2], shown[3]], "⇧ extends from the newest clicked row")
+        model.click(shown[2], command: true)
+        XCTAssertFalse(model.isMultiSelection, "one row left is a single selection")
+        XCTAssertEqual(model.itemRef, shown[3])
+        model.selectAllShown()
+        XCTAssertEqual(model.selectedRefs, shown)
+        XCTAssertEqual(model.selectedItems.count, shown.count)
+        let spotted = model.selectedItems.filter { $0.state == "spotted" }.map(\.id)
+        XCTAssertEqual(spotted.count, 2)
+        await model.perform(.acceptMany(refs: spotted))
+        XCTAssertEqual(source.performed.last, .acceptMany(refs: spotted))
+        XCTAssertEqual(model.notice?.message, "Accepted 2 items")
+        XCTAssertFalse(model.isMultiSelection, "a verb on the selection ends it")
+        model.selectAllShown()
+        model.filter = WorkFilter(text: "parse", states: [])
+        XCTAssertFalse(model.isMultiSelection, "a new filter ends a selection the reader may not see")
+        model.selectAllShown()
+        model.click(shown[1])
+        XCTAssertFalse(model.isMultiSelection)
+        XCTAssertEqual(model.itemRef, shown[1])
+        let items = [WorkItemDetail.Item(id: "a", title: "A", type: "bug", state: "fixed"),
+                     WorkItemDetail.Item(id: "b", title: "B", type: "bug", state: "fixed"),
+                     WorkItemDetail.Item(id: "c", title: "C", type: "idea", state: "spotted")]
+        XCTAssertEqual(WorkSelectionSummary.states(items, unread: 1), "2 fixed · 1 spotted · 1 not read")
+        XCTAssertEqual(WorkScreenAction.dropMany(refs: ["a", "b"], why: "x").refs, ["a", "b"])
+    }
+
     func testAFailedChangeReloadRetriesWithoutAnotherWrite() async {
         let source = FakeWorkSource(fixture())
         let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
