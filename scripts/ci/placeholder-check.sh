@@ -150,7 +150,7 @@ if [ "$status" -gt 1 ]; then
 
     echo "::error:: \`git grep\` exited ${status} while scanning ${CHECKED} pattern(s) — this check checked nothing."
     echo "::error:: needle(s) that do not compile as PCRE:"
-    bisect fails_to_compile 0 "$CHECKED" | sed 's/^/    /'
+    bisect fails_to_compile 0 "$CHECKED" | LC_ALL=C sed 's/^/    /'
     exit "$status"
 fi
 
@@ -168,21 +168,24 @@ if [ -n "$hits" ]; then
         else
             echo "  ⚠ cannot name the needle for '${file}': the path holds a ':'; its lines are still listed below"
         fi
-    done < <(printf '%s\n' "$hits" | cut -d: -f1 | sort -u)
+    done < <(printf '%s\n' "$hits" | LC_ALL=C cut -d: -f1 | LC_ALL=C sort -u)
 
     matches_in_hits() {
         git grep -qIPi "$@" -- "${HIT_FILES[@]}"
     }
 
-    nlines=$(printf '%s\n' "$hits" | wc -l | tr -d ' ')
-    nfiles=$(printf '%s\n' "$hits" | cut -d: -f1 | sort -u | wc -l | tr -d ' ')
+    # The report handles the hit lines as bytes (LC_ALL=C): a matched file that holds an invalid UTF-8 sequence made
+    # `cut` fail with "Illegal byte sequence", and the push was refused with no line listed. Only these text tools
+    # run in the C locale; git grep keeps the caller's, which decides how a non-ASCII needle folds case.
+    nlines=$(printf '%s\n' "$hits" | LC_ALL=C wc -l | tr -d ' ')
+    nfiles=$(printf '%s\n' "$hits" | LC_ALL=C cut -d: -f1 | LC_ALL=C sort -u | LC_ALL=C wc -l | tr -d ' ')
     echo "✗ placeholder-check: ${nlines} line(s) in ${nfiles} tracked file(s) matched a local needle"
 
     if [ "${#HIT_FILES[@]}" -gt 0 ]; then
-        echo "  needle(s): $(bisect matches_in_hits 0 "$CHECKED" | paste -sd ',' - | sed 's/,/, /g')"
+        echo "  needle(s): $(bisect matches_in_hits 0 "$CHECKED" | LC_ALL=C paste -sd ',' - | LC_ALL=C sed 's/,/, /g')"
     fi
 
-    printf '%s\n' "$hits" | sed 's/^/    /'
+    printf '%s\n' "$hits" | LC_ALL=C sed 's/^/    /'
     echo
     echo "Replace the values above with placeholders before pushing."
     echo "Needles live in ${MARKERS} (not in git)."
