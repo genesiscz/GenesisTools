@@ -144,6 +144,68 @@ describe("checkTree", () => {
         expect(errors[0]).toContain("src/other/index.ts:2");
     });
 
+    // `tools work` makes one command per method of its method table (`toCliCommands(workApi, …)`), so no
+    // `.command("finish")` exists for the scan to read, and a util that named `tools work finish` failed (w_pb14xtm0).
+    test("accepts the verbs a tool makes from a method table, stops after one that takes arguments, and rejects others", () => {
+        const root = tree({
+            "src/utils/foo/api.ts": [
+                'import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";',
+                'const stray = defineMethod({ name: "stray", doc: "", effect: "read" });',
+                "export const fooMethods = {",
+                '    show: defineMethod({ name: "show", doc: "", effect: "read" }),',
+                '    finish: defineMethod({ name: "finish", doc: "", effect: "reversible" }),',
+                '    tagSet: defineMethod({ name: "tagSet", doc: "", effect: "reversible" }),',
+                "} as const;",
+                'export const fooApi = defineApi({ id: "foo", methods: Object.values(fooMethods) });',
+                'export const FOO_POSITIONAL = { show: ["ref"], finish: [] };',
+            ].join("\n"),
+            "src/foo/index.ts": [
+                'import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";',
+                'import { FOO_POSITIONAL, fooApi as api } from "@genesiscz/utils/foo/api";',
+                "toCliCommands(api, program, { positional: FOO_POSITIONAL, run });",
+            ].join("\n"),
+            "src/utils/foo/hints.ts": [
+                'toolCommand("foo finish");',
+                'toolCommand("foo show w-1");',
+                'toolCommand("foo finish now");',
+                'toolCommand("foo stray");',
+            ].join("\n"),
+        });
+
+        const errors = checkTree(root, ["src/foo/index.ts", "src/utils/foo/hints.ts"]);
+
+        expect(errors).toHaveLength(2);
+        expect(errors[0]).toContain('src/utils/foo/hints.ts:3 names `tools foo finish now`, but no command "now"');
+        expect(errors[1]).toContain('no command "stray"');
+    });
+
+    test("reads a method table declared in the calling file, with an inline positional table", () => {
+        const root = tree({
+            "src/foo/index.ts": [
+                'const api = defineApi({ id: "foo", methods: [defineMethod({ name: "show", doc: "" })] });',
+                'toCliCommands(api, program, { positional: { show: ["ref"] }, run });',
+            ].join("\n"),
+            "src/other/index.ts": 'toolCommand("foo show w-1");\ntoolCommand("foo gone");',
+        });
+
+        const errors = checkTree(root, ["src/other/index.ts"]);
+
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain('no command "gone"');
+    });
+
+    test("fails the scan when it cannot read a method table, instead of calling every verb stale", () => {
+        const root = tree({
+            "src/foo/index.ts": 'import { fooApi } from "./api";\ntoCliCommands(fooApi, program, { run });',
+            "src/foo/api.ts": "export const other = 1;",
+            "src/other/index.ts": 'toolCommand("foo finish");',
+        });
+
+        expect(() => checkTree(root, ["src/other/index.ts"])).toThrow(
+            "src/foo/index.ts passes fooApi to toCliCommands, but ./api declares no top-level fooApi"
+        );
+    });
+
     // `tools agents hooks mods enable|disable` registers both words in one loop.
     test("accepts the words of a const that is a choice of two literals, and still rejects others", () => {
         const root = tree({
@@ -333,6 +395,15 @@ describe("buildCommandIndex on this repository", () => {
 
         expect(index.hasTool("macos")).toBe(true);
         expect(index.commandWords("macos").has("permissions")).toBe(true);
+    });
+
+    test("knows the verbs tools work makes from its method table, and the ones that take arguments", () => {
+        const index = buildCommandIndex(join(import.meta.dir, "..", ".."));
+
+        expect(index.commandWords("work").has("finish")).toBe(true);
+        expect(index.commandWords("work").has("triage")).toBe(true);
+        expect(index.argumentCommands?.("work").has("finish")).toBe(true);
+        expect(index.argumentCommands?.("work").has("triage")).toBe(false);
     });
 });
 
