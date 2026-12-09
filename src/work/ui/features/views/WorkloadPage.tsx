@@ -3,6 +3,7 @@
  * over their working days. A cell turns warm from 80% of the weekly hours and red above them; a click lists the
  * items behind the number.
  */
+import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { workerLabel } from "@app/work/ui/features/filters/filters";
 import { workQuery } from "@app/work/ui/lib/hooks";
@@ -294,18 +295,18 @@ function LoadCell({
                             const TypeIcon = type.icon;
                             return (
                                 <li key={share.node.ref}>
-                                    <button
-                                        type="button"
+                                    <ItemLink
+                                        itemRef={share.node.ref}
+                                        onOpen={onOpen}
                                         className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-xs hover:bg-[var(--work-wash)]"
                                         data-peek-ref={share.node.ref}
-                                        onClick={() => onOpen(share.node.ref)}
                                     >
                                         <TypeIcon className={cn("size-3 flex-none", toneClass(type.tone))} />
                                         <span className="min-w-0 flex-1 truncate">{share.node.title}</span>
                                         <span className="flex-none tabular-nums text-muted-foreground">
                                             {hoursLabel(share.hours)}
                                         </span>
-                                    </button>
+                                    </ItemLink>
                                 </li>
                             );
                         })}

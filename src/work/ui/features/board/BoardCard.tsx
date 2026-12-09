@@ -3,6 +3,7 @@
  * line, and the progress of what hangs below it. The card is the one focusable node: Space lifts it, Enter and a
  * click open its detail.
  */
+import { openInNewTab } from "@app/work/ui/components/ItemLink";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { WorkerLink } from "@app/work/ui/features/overview/WorkerLink";
@@ -141,7 +142,14 @@ export function BoardCardView({ selected, onOpen, ...face }: BoardCardViewProps)
             ghost={item.dragging}
             selected={selected}
             onKeyDown={onKeyDown}
-            onClick={() => onOpen(ref)}
+            onClick={(event) => {
+                if (!openInNewTab(event, ref)) {
+                    onOpen(ref);
+                }
+            }}
+            onAuxClick={(event) => {
+                openInNewTab(event, ref);
+            }}
         />
     );
 }
