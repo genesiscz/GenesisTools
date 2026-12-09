@@ -1236,4 +1236,172 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
             );
         });
     });
+
+    describe("outside blockers (w_v164gb6b)", () => {
+        /** A test double of the forge, ADO and date kinds: an MR merges when the test says so. */
+        function outsidePort(merged: Set<string>): TriggerPort {
+            const mr: TriggerKind = {
+                id: "fake-mr",
+                label: "Fake MR",
+                network: true,
+                events: [
+                    { id: "merged", label: "is merged" },
+                    { id: "approved", label: "is approved", arg: "user" },
+                    { id: "closed", label: "is closed without a merge" },
+                ],
+                accepts: (input) => input.startsWith("https://forge.example.com/"),
+                normalize: async (input) => ({
+                    ok: true,
+                    target: input.trim(),
+                    label: `g/p!${input.trim().split("/").pop()}`,
+                }),
+                async observe(def) {
+                    const fired = def.on === "merged" && merged.has(def.target);
+                    return {
+                        ok: true,
+                        snapshot: fired ? "merged" : "open",
+                        fired: fired ? { event: "merged", text: `${def.target} was merged` } : null,
+                    };
+                },
+            };
+            const ado: TriggerKind = {
+                id: "fake-ado",
+                label: "Fake ADO",
+                network: true,
+                events: [
+                    { id: "state-changed", label: "changes state" },
+                    { id: "state-is", label: "reaches a state", arg: "state" },
+                ],
+                accepts: (input) => /^#?\d+$/.test(input.trim()),
+                normalize: async (input) => ({
+                    ok: true,
+                    target: input.trim().replace("#", ""),
+                    label: `#${input.trim().replace("#", "")}`,
+                }),
+                observe: async () => ({ ok: true, snapshot: "Active", fired: null }),
+            };
+            const day: TriggerKind = {
+                id: "fake-date",
+                label: "Date",
+                network: false,
+                events: [{ id: "reached", label: "is reached" }],
+                accepts: (input) => /^\d{4}-\d{2}-\d{2}/.test(input),
+                normalize: async (input) => ({ ok: true, target: input, label: input }),
+                observe: async () => ({ ok: true, snapshot: "waiting", fired: null }),
+            };
+            return { kinds: () => [mr, ado, day], power: async () => "ac", scheduled: async () => true };
+        }
+
+        const mrUrl = "https://forge.example.com/g/p/-/merge_requests/17";
+
+        test("an MR blocks an item: READY and --blocked count it, outline marks it, and its merge clears it", async () => {
+            const merged = new Set<string>();
+            const port = outsidePort(merged);
+            const base = session(actor("s-a"), port);
+            const s = { ...base, ctx: { ...base.ctx, now: () => "2026-11-17T10:00:00.000Z" } };
+            const later = { ...base, ctx: { ...base.ctx, now: () => "2026-11-17T12:00:00.000Z" } };
+            const ref = await added({ title: "ship after the MR" }, s);
+            const free = await added({ title: "free" }, s);
+            const reply = await callWork("block", { ref, target: mrUrl, note: "needs the new API" }, s);
+            expect(reply.ok).toBe(true);
+            const item = selectItem(db, ref);
+            expect(item?.fields.blockers).toEqual([
+                {
+                    id: "b2",
+                    kind: "fake-mr",
+                    target: mrUrl,
+                    label: "g/p!17",
+                    note: "needs the new API",
+                    triggers: ["r2", "r2.2"],
+                    addedTs: expect.any(String),
+                },
+            ]);
+            expect(item?.fields.triggers?.map((def) => [def.id, def.on, def.effect])).toEqual([
+                ["r2", "merged", "note"],
+                ["r2.2", "closed", "note"],
+            ]);
+
+            const listed = async (params: Record<string, unknown>) =>
+                refsOf(await call<{ ref?: string }[]>("list", params, s));
+            expect(await listed({ ready: true })).toEqual([free]);
+            expect(await listed({ blocked: true })).toEqual([ref]);
+            expect(await listed({ blocked: false })).toEqual([free]);
+            const rows = await call<{ ref: string; outsideBlockers?: number }[]>("list", {}, s);
+            expect(rows.find((row) => row.ref === ref)?.outsideBlockers).toBe(1);
+            const outline = await call<{
+                nodes: { ref: string; ready: boolean; blockedBy: number; outsideBlockers?: number }[];
+            }>("outline", { project: "Proj" }, s);
+            expect(outline.nodes.find((node) => node.ref === ref)).toMatchObject({
+                ready: false,
+                blockedBy: 0,
+                outsideBlockers: 1,
+            });
+            expect(outline.nodes.find((node) => node.ref === free)?.ready).toBe(true);
+            const shown = await call<Parameters<ReturnType<typeof workFormatters>["show"]["text"]>[0]>(
+                "show",
+                { ref },
+                s
+            );
+            expect(workFormatters().show.text(shown, { tty: false, width: 120 }).join("\n")).toContain(
+                "Blocked by: g/p!17 (b2) · its trigger clears it"
+            );
+
+            expect((await call<{ fired: unknown[] }>("triggersRun", {}, s)).fired).toEqual([]);
+            merged.add(mrUrl);
+            const run = await call<{ fired: { item: string }[] }>("triggersRun", {}, later);
+            expect(run.fired.map((fired) => fired.item)).toEqual([ref]);
+            expect(selectItem(db, ref)?.fields.blockers).toBeUndefined();
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+            const texts = selectChangesAfter(db, 0, 10_000)
+                .filter((change) => change.item === ref && change.kind === "triggered")
+                .map((change) => (change.payload as { text: string }).text);
+            expect(texts).toEqual([`${mrUrl} was merged; the outside blocker g/p!17 is cleared`]);
+            expect(await listed({ ready: true })).toEqual([ref, free]);
+        });
+
+        test("refusals, an ADO state, a text blocker, untrigger and unblock", async () => {
+            const s = session(actor("s-a"), outsidePort(new Set()));
+            const ref = await added({ title: "blocked twice" }, s);
+            const codes = async (params: Record<string, unknown>) =>
+                (await callWork("block", { ref, ...params }, s)).diagnostics.map((d) => d.code);
+            expect(await codes({ target: "2026-12-20" })).toEqual(["NOT_OUTSIDE"]);
+            expect(await codes({ target: "#1234" })).toEqual(["EVENT_REQUIRED"]);
+            expect(await codes({ target: "#1234", on: "state-is" })).toEqual(["ARG_REQUIRED"]);
+            expect(await codes({ target: mrUrl, arg: "alice" })).toEqual(["BAD_ARG"]);
+            expect(await codes({ target: mrUrl, on: "reopened" })).toEqual(["BAD_EVENT"]);
+            expect(await codes({ target: "legal sign-off", on: "merged" })).toEqual(["BAD_EVENT"]);
+
+            await call("block", { ref, target: "#1234", on: "state-is", arg: "Closed" }, s);
+            expect(selectItem(db, ref)?.fields.triggers?.map((def) => [def.kind, def.target, def.on, def.arg])).toEqual(
+                [["fake-ado", "1234", "state-is", "Closed"]]
+            );
+            expect(await codes({ target: "1234", on: "state-is", arg: "Closed" })).toEqual(["BLOCKER_EXISTS"]);
+            expect(await codes({ target: "legal sign-off" })).toEqual(["NO_TRIGGER_KIND"]);
+            await call("block", { ref, target: mrUrl, on: "merged" }, s);
+            const held = selectItem(db, ref)?.fields.blockers ?? [];
+            expect(held.map((blocker) => [blocker.id, blocker.label, blocker.triggers])).toEqual([
+                ["b2", "#1234", ["r2"]],
+                ["b3", "legal sign-off", []],
+                ["b4", "g/p!17", ["r4"]],
+            ]);
+
+            await call("untrigger", { ref, id: "r4" }, s);
+            expect(selectItem(db, ref)?.fields.blockers?.[2].triggers).toEqual([]);
+            expect((await callWork("unblock", { ref, blocker: "b9" }, s)).diagnostics[0].code).toBe("NO_BLOCKER");
+            await call("unblock", { ref, blocker: "legal sign-off" }, s);
+            await call("unblock", { ref, blocker: "#1234" }, s);
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+            await call("unblock", { ref, blocker: "b4" }, s);
+            expect(selectItem(db, ref)?.fields.blockers).toBeUndefined();
+
+            const plain = await added({ title: "no port" }, session());
+            const noPort = await callWork("block", { ref: plain, target: mrUrl }, session());
+            expect(noPort.ok).toBe(true);
+            expect(noPort.diagnostics.map((d) => d.code)).toEqual(["NO_TRIGGER_KIND"]);
+            await call("drop", { refs: [plain], why: "not needed" }, s);
+            expect(
+                (await callWork("block", { ref: plain, target: "#77", on: "state-changed" }, s)).diagnostics[0].code
+            ).toBe("ITEM_CLOSED");
+        });
+    });
 });

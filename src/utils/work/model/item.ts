@@ -44,6 +44,23 @@ export function waitingRowOf(wait: WaitingFor | undefined): WaitingRow | undefin
     };
 }
 
+// Outside blockers (w_v164gb6b).
+/** Something outside the store that blocks an item: an MR, a PR or an ADO item. READY leaves the item out meanwhile. */
+export interface OutsideBlocker {
+    /** "b<n>": n is the item's revision once it holds the blocker, so an id is never reused. */
+    id: string;
+    /** The trigger kind that read the target; absent when no kind reads it, and then only unblock clears it. */
+    kind?: string;
+    /** The kind's canonical form of it (a web URL), or the text as given when no kind reads it. */
+    target: string;
+    /** The kind's short name of it ("group/project!17", "owner/repo#42", "#1234"), or the target. */
+    label: string;
+    note?: string;
+    /** The ids of the triggers (fields.triggers, effect note) whose firing clears it: one per event. */
+    triggers: string[];
+    addedTs: string;
+}
+
 /** How to verify that an item can be closed. */
 export interface CloseCheck {
     /** How to verify the item can be closed, markdown. */
@@ -76,6 +93,9 @@ export interface ItemFields {
      * who claimed it last; an assignee is known before anyone claims it. Matched without case.
      */
     assignee?: string;
+    // Outside blockers (w_v164gb6b).
+    /** MRs, PRs and ADO items that block it; each leaves when its trigger fires or on unblock. */
+    blockers?: OutsideBlocker[];
 }
 
 /** A patch of the field bag; `null` clears a field. */

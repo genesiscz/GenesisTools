@@ -16,7 +16,7 @@ import { type ChangesResult, changeSummary } from "./changes";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
-import type { CloseCheck, WaitingFor, WaitingRow } from "./model/item";
+import type { CloseCheck, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
 import type { RowPairings } from "./pairing-rows";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
@@ -73,12 +73,19 @@ function waitLines(wait: WaitingFor | undefined, check: CloseCheck | undefined):
 }
 
 /** "r3  github-pr https://…  on approved → ready". */
-function triggerDefLine(def: TriggerDef, wait: WaitingFor | undefined): string {
+function triggerDefLine(
+    def: TriggerDef,
+    wait: WaitingFor | undefined,
+    blockers: readonly OutsideBlocker[] = []
+): string {
     const arg = def.arg !== undefined ? ` ${def.arg}` : "";
     // Snooze (w_5ijkz4x5): a snooze makes a fromWait trigger too, so the line names which wait made it.
     const maker = wait?.until !== undefined ? "the snooze" : "the review wait";
     const fromWait = def.fromWait === true ? `  (from ${maker})` : "";
-    return `${def.id}  ${def.kind} ${def.target}  on ${def.on}${arg} → ${def.effect}${fromWait}`;
+    // Outside blockers (w_v164gb6b): the line names the blocker the trigger clears.
+    const clears = blockers.find((blocker) => blocker.triggers.includes(def.id));
+    const blockerNote = clears !== undefined ? `  (clears the blocker ${clears.id})` : "";
+    return `${def.id}  ${def.kind} ${def.target}  on ${def.on}${arg} → ${def.effect}${fromWait}${blockerNote}`;
 }
 
 function triggersText(data: TriggersResult): string[] {
@@ -110,7 +117,7 @@ function triggerRunText(d: TriggerRunReport): string[] {
 }
 
 /** Fields show prints in blocks of their own, not as raw values. */
-const BLOCK_FIELDS: ReadonlySet<string> = new Set(["waitingFor", "closeCheck", "triggers"]);
+const BLOCK_FIELDS: ReadonlySet<string> = new Set(["waitingFor", "closeCheck", "triggers", "blockers"]);
 
 /** A list row with picked columns: the wait reads as "UX · answer", not as an object. */
 function pickedRow(row: Record<string, unknown>): Record<string, unknown> {
@@ -194,6 +201,19 @@ function overrideNote(change: ShowResult["log"][number]): string {
     return `  [override: ${reason}${rules.length > 0 ? `; ${rules.join("; ")}` : ""}]`;
 }
 
+// Outside blockers (w_v164gb6b).
+/** "Blocked by: owner/repo#42 (b5) · until it merges or closes", one line each, the note under it. */
+function blockerLines(blockers: readonly OutsideBlocker[] | undefined): string[] {
+    if (blockers === undefined || blockers.length === 0) {
+        return [];
+    }
+
+    return blockers.flatMap((blocker) => [
+        `Blocked by: ${blocker.label} (${blocker.id}) · ${blocker.triggers.length > 0 ? "its trigger clears it" : "unblock clears it"} · since ${blocker.addedTs.slice(0, 10)}`,
+        ...(blocker.note !== undefined ? [`  ${blocker.note}`] : []),
+    ]);
+}
+
 function showText(data: ShowResult, section: string | undefined): string[] {
     const { item } = data;
     const head = [
@@ -207,8 +227,14 @@ function showText(data: ShowResult, section: string | undefined): string[] {
         .map(([k, v]) => `  ${k}: ${typeof v === "string" ? v : SafeJSON.stringify(v)}`);
     const waits = [
         ...waitLines(item.fields.waitingFor, item.fields.closeCheck),
+        ...blockerLines(item.fields.blockers),
         ...(item.fields.triggers !== undefined && item.fields.triggers.length > 0
-            ? ["Triggers:", ...item.fields.triggers.map((def) => `  ${triggerDefLine(def, item.fields.waitingFor)}`)]
+            ? [
+                  "Triggers:",
+                  ...item.fields.triggers.map(
+                      (def) => `  ${triggerDefLine(def, item.fields.waitingFor, item.fields.blockers)}`
+                  ),
+              ]
             : []),
     ];
     const refs = [
@@ -628,6 +654,9 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         // Snooze (w_5ijkz4x5).
         snooze: writeFormatter,
         unsnooze: writeFormatter,
+        // Outside blockers (w_v164gb6b).
+        block: writeFormatter,
+        unblock: writeFormatter,
         triggers: defineFormatter<TriggersResult>({
             text: triggersText,
             table: (d) => ({
