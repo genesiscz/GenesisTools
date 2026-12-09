@@ -6,7 +6,6 @@
  */
 
 import { TagPicker } from "@app/work/ui/components/pickers";
-import { openPalette } from "@app/work/ui/features/filters/palette";
 import { registerCommands, type WorkCommand } from "@app/work/ui/lib/commands";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useItem, useOutline, useWorkWrite } from "@app/work/ui/lib/hooks";
@@ -24,7 +23,6 @@ import {
 } from "@genesiscz/utils/ui/components/command";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@genesiscz/utils/ui/components/dialog";
 import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
-import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui/arc/button/button";
 import { Textarea } from "@ui/arc/textarea/textarea";
 import { useEffect, useRef, useState } from "react";
@@ -90,7 +88,6 @@ function afterPaint(run: () => void): void {
 }
 
 export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkViewProps) {
-    const navigate = useNavigate();
     const { settings } = useWorkSettings(project);
     const view = search.view ?? settings.defaultView;
     const onGrid = view === "tree" || view === "list";
@@ -160,10 +157,6 @@ export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkVi
                 ?.querySelector<HTMLElement>("button, a[href], input, textarea, select, [tabindex='0']");
             target?.focus();
         },
-        "go-overview": () => void navigate({ to: "/" }),
-        "go-my-work": () => void navigate({ to: "/me" }),
-        "go-recent": () => openPalette({ only: "Recent" }),
-        "go-project": () => openPalette({ only: "Projects" }),
     });
 
     // A row that takes the focus (a click, Tab) is the cursor the menu's commands act on.
