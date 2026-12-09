@@ -1,11 +1,15 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { changesFeed } from "./changes";
 import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
 import { asItemId } from "./model/item";
 import type { ItemState, ItemType } from "./model/vocab";
 import { listItems, showItem, triage } from "./read";
+import { forgeOf } from "./repository";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
 import { ancestorsOf, descendantIds, facets, type OutlineNode, type OutlineQuery, outline, rollupOf } from "./tree";
@@ -332,5 +336,47 @@ describe("the reads around one item", () => {
         expect(shown?.children.map((row) => row.ref)).toEqual(["c"]);
         expect(shown?.rollup).toEqual({ total: 1, open: 1, states: { open: 1 } });
         expect(showItem(db, "c")?.rollup).toBeUndefined();
+    });
+});
+
+describe("the repository of an item (UX round F1, w_erbayib4)", () => {
+    test("forgeOf names the project page and the commit pages of GitHub and GitLab, and only the page elsewhere", () => {
+        expect(forgeOf("git@github.com:acme/app.git")).toEqual({
+            web: "https://github.com/acme/app",
+            commitBase: "https://github.com/acme/app/commit",
+        });
+        expect(forgeOf("https://gitlab.com/acme/group/app.git").commitBase).toBe(
+            "https://gitlab.com/acme/group/app/-/commit"
+        );
+        expect(forgeOf("/srv/git/app.git")).toEqual({});
+    });
+
+    test("show names the repo root of the item's newest change, else of its project, with the forge's pages", () => {
+        const root = mkdtempSync(join(tmpdir(), "work-repo-"));
+        mkdirSync(join(root, ".git"));
+        writeFileSync(join(root, ".git", "config"), '[remote "origin"]\n\turl = git@github.com:acme/app.git\n');
+        writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
+        make("w_repo_a");
+        make("w_repo_b");
+        expect(showItem(db, "w_repo_a")?.repository).toBeUndefined();
+
+        applyChange(db, {
+            v: 1,
+            item: asItemId("w_repo_a"),
+            actor: { ...actor, repoRoot: root },
+            ts: new Date(Date.UTC(2026, 11, 7, 11, 0, tick++)).toISOString(),
+            origin: { via: "local" },
+            kind: "commented",
+            payload: { text: "worked here" },
+        });
+
+        const expected = {
+            root,
+            remote: "git@github.com:acme/app.git",
+            commitBase: "https://github.com/acme/app/commit",
+        };
+        expect(showItem(db, "w_repo_a")?.repository).toMatchObject(expected);
+        expect(showItem(db, "w_repo_b")?.repository).toMatchObject(expected);
+        rmSync(root, { recursive: true, force: true });
     });
 });

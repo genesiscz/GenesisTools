@@ -8,6 +8,7 @@ import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item
 import { asItemId, stampOf } from "./model/item";
 import type { ItemState, ItemType, Severity, TriageGroup } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
+import { type ItemRepository, repositoryOf } from "./repository";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
 import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
 import { type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
@@ -183,6 +184,8 @@ export interface ShowResult {
     pairings?: PairingRow[];
     /** Whether the reader watches it. */
     watching: boolean;
+    /** The git repository its work happened in, with the forge's commit pages; absent when no change names one. */
+    repository?: ItemRepository;
 }
 
 /** A comment's payload as `show` gives it: its id, its newest text, and when it was edited or that it was deleted. */
@@ -278,6 +281,12 @@ export function showItem(db: Database, ref: string, watcher?: string): ShowResul
 
     if (rollup !== undefined && rollup.total > 0) {
         result.rollup = rollup;
+    }
+
+    const repository = repositoryOf(db, item);
+
+    if (repository !== undefined) {
+        result.repository = repository;
     }
 
     if (item.type === "handoff" || item.type === "epic") {
