@@ -206,7 +206,8 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     commented: "has a new comment",
     "sync-held": "has a change held for a lead or the owner",
     "sync-failed": "could not be pushed",
-    triggered: "was moved by a trigger",
+    // A note effect moves nothing, so the word says only that a trigger fired; the text says what it did.
+    triggered: "had a trigger fire",
     due: "is due",
     "wait-nudge": "still waits",
 };
