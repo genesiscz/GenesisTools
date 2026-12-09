@@ -5,6 +5,7 @@
  */
 import { parseDateInput } from "@app/work/ui/lib/dates";
 import { ITEM_TYPES, type ItemType, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
+import { parseEstimate } from "@genesiscz/utils/work/templates";
 
 export type QuickTokenKind = "tag" | "severity" | "due" | "for" | "parent" | "estimate" | "type";
 
@@ -30,7 +31,6 @@ export interface QuickAdd {
 }
 
 const SEVERITY_BY_NUMBER: Record<string, Severity> = { "1": "critical", "2": "high", "3": "medium", "4": "low" };
-const HOURS_PER_DAY = 8;
 
 function isSeverity(value: string): value is Severity {
     return (SEVERITIES as readonly string[]).includes(value);
@@ -40,19 +40,8 @@ function isItemType(value: string): value is ItemType {
     return (ITEM_TYPES as readonly string[]).includes(value);
 }
 
-/** Hours from "3h", "90m", "2d" (8 h a day), "1.5" (hours); undefined for anything else. */
-export function parseEstimate(text: string): number | undefined {
-    const match = /^(\d+(?:[.,]\d+)?)\s*(h|m|d)?$/i.exec(text.trim());
-
-    if (match === null || match[1] === undefined) {
-        return undefined;
-    }
-
-    const amount = Number(match[1].replace(",", "."));
-    const unit = (match[2] ?? "h").toLowerCase();
-    const hours = unit === "m" ? amount / 60 : unit === "d" ? amount * HOURS_PER_DAY : amount;
-    return Number.isFinite(hours) ? Math.round(hours * 100) / 100 : undefined;
-}
+/** Hours from "3h", "90m", "2d" (8 h a day), "1.5" (hours); it moved to the store's templates, which read it too. */
+export { parseEstimate };
 
 /** The meaning of one word, or undefined when it is plain title text. */
 function tokenOf(word: string, today: Date): QuickToken | undefined {
