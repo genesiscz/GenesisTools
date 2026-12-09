@@ -484,7 +484,7 @@ const INDEX_COLUMNS: { key: ProjectStatsKey | "project"; label: string; numeric:
     { key: "open", label: "Open", numeric: true },
     { key: "active", label: "Active", numeric: true },
     { key: "spotted", label: "Spotted", numeric: true },
-    { key: "waits", label: "Waits for you", numeric: true },
+    { key: "waits", label: "To confirm", numeric: true },
     { key: "overdue", label: "Overdue", numeric: true },
     { key: "dueSoon", label: "Due this week", numeric: true },
     { key: "closedShare", label: "Closed", numeric: true },

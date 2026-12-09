@@ -1,5 +1,6 @@
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { WAIT_KIND_LABEL, waitAge, waitSaid } from "@app/work/ui/features/detail/waits-model";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
@@ -17,7 +18,8 @@ const OUTLINE_LIMIT = 20000;
 const CREATED_LIMIT = 500;
 
 const TAB_EMPTY: Record<MyWorkTab, string> = {
-    active: "You hold no active item. Claim one with a in any view.",
+    active: "You hold no active item. Pick a row in any view and press A to claim it.",
+    asked: "Nothing waits for you. An item shows here when its Waiting for names owner or me.",
     waits: "No agent waits for your confirm.",
     created: "Nothing you created is open.",
     spotted: "Nothing you spotted is open.",
@@ -96,7 +98,7 @@ export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
                         </div>
                         <div className="work-rows border-t border-[var(--work-hairline)]">
                             {nodes.map((node) => (
-                                <MyWorkRow key={node.ref} node={node} />
+                                <MyWorkRow key={node.ref} node={node} showWait={tab === "asked"} />
                             ))}
                         </div>
                     </section>
@@ -111,7 +113,7 @@ export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
     );
 }
 
-function MyWorkRow({ node }: { node: OutlineNode }) {
+function MyWorkRow({ node, showWait }: { node: OutlineNode; showWait: boolean }) {
     const face = typeFace(node.type);
     const Icon = face.icon;
 
@@ -131,6 +133,11 @@ function MyWorkRow({ node }: { node: OutlineNode }) {
             <span className="work-row-title" title={node.title}>
                 {node.title}
             </span>
+            {showWait && node.waiting !== undefined && (
+                <span className="work-count flex-none whitespace-nowrap" title={waitSaid(node.waiting)} data-wait="">
+                    {WAIT_KIND_LABEL[node.waiting.what].toLowerCase()} · {waitAge(node.waiting.since)}
+                </span>
+            )}
             {node.due !== undefined && (
                 <span className="work-count flex-none whitespace-nowrap" title={`Due ${node.due}`}>
                     due {formatDate(node.due, "relative")}
