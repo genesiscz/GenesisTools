@@ -1,4 +1,5 @@
 /** The properties of an item: its type, severity, owner, tags, parent, dates and the facts the store keeps. */
+import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
 import { WorkerLink } from "@app/work/ui/features/overview/WorkerLink";
 import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
@@ -485,15 +486,16 @@ function ParentField({
                 {parent === undefined ? (
                     <span className="text-muted-foreground">No parent</span>
                 ) : (
-                    <button
-                        type="button"
+                    <ItemLink
+                        itemRef={parent}
+                        onOpen={onOpenItem}
                         className="min-w-0 truncate text-start hover:underline"
-                        onClick={() => onOpenItem(parent)}
+                        data-peek-ref={parent}
                     >
                         <span className="work-ref me-1">{parent}</span>
                         <span className="sr-only">, </span>
                         {parentRow?.title}
-                    </button>
+                    </ItemLink>
                 )}
                 <ItemPicker
                     label="Choose the parent"

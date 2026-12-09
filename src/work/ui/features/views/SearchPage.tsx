@@ -3,6 +3,7 @@
  * text around the first match, and the chains each item sits in (recheck of, follow-up of, duplicate of; M3-34).
  * Typed operators (tag:perf, severity:high, is:ready) filter like the list's search field.
  */
+import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { Marked } from "@app/work/ui/components/MarkedText";
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { parseQueryOperators } from "@app/work/ui/features/filters/filters";
@@ -182,16 +183,16 @@ function ResultRow({ node, words, detailed, current, onOpen }: ResultRowProps) {
                 <span className="work-ref flex-none">
                     <Marked parts={highlightParts(node.ref, words)} />
                 </span>
-                <button
-                    type="button"
+                <ItemLink
+                    itemRef={node.ref}
+                    onOpen={onOpen}
                     className="min-w-0 truncate text-left font-medium hover:underline"
                     aria-current={current ? "true" : undefined}
                     data-peek-ref={node.ref}
                     title={node.title}
-                    onClick={() => onOpen(node.ref)}
                 >
                     <Marked parts={highlightParts(node.title, words)} />
-                </button>
+                </ItemLink>
                 <span className={`flex-none text-xs ${toneClass(state.tone)}`}>{state.label}</span>
                 {node.tags.length > 0 && (
                     <span className="truncate text-xs text-muted-foreground">
@@ -233,14 +234,14 @@ function ResultDetail({ itemRef, words, onOpen }: { itemRef: string; words: stri
                     {links.map((link) => (
                         <span key={`${link.direction}:${link.kind}:${link.ref}`}>
                             <span className="text-muted-foreground">{chainWords(link)} </span>
-                            <button
-                                type="button"
+                            <ItemLink
+                                itemRef={link.ref}
+                                onOpen={onOpen}
                                 className="work-ref hover:underline"
                                 data-peek-ref={link.ref}
-                                onClick={() => onOpen(link.ref)}
                             >
                                 {link.ref}
-                            </button>
+                            </ItemLink>
                         </span>
                     ))}
                 </p>

@@ -1,3 +1,4 @@
+import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
@@ -322,13 +323,14 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                             {receipt.item !== undefined && (
                                 <>
                                     {" "}
-                                    <button
-                                        type="button"
+                                    <ItemLink
+                                        itemRef={receipt.item.ref}
+                                        onOpen={onOpenItem}
                                         className="text-foreground hover:underline"
-                                        onClick={() => onOpenItem(receipt.item?.ref)}
+                                        data-peek-ref={receipt.item.ref}
                                     >
                                         {receipt.item.title}
-                                    </button>{" "}
+                                    </ItemLink>{" "}
                                     <Link
                                         to="/p/$project"
                                         params={{ project }}
@@ -785,17 +787,18 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                 <TypeIcon className={cn("size-3.5", toneClass(type.tone))} />
             </span>
             <span className="work-ref">{row.ref}</span>
-            <button
-                type="button"
-                onClick={() => onOpen(row.ref)}
+            <ItemLink
+                itemRef={row.ref}
+                onOpen={onOpen}
                 className={cn(
                     "min-w-0 truncate text-start hover:underline focus-visible:underline",
                     detail !== undefined || row.where !== undefined ? "max-w-[45%] shrink-0" : "flex-1"
                 )}
                 title={row.title}
+                data-peek-ref={row.ref}
             >
                 {row.title}
-            </button>
+            </ItemLink>
             <ChecksChip checks={row.checks} />
             {/* The reason and the place sit on the title's line, so the list keeps one row per item; they give up room
                 before the title. */}
@@ -814,16 +817,16 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                 </span>
             )}
             {duplicates !== undefined && duplicates.length > 0 && (
-                <button
-                    type="button"
+                <ItemLink
+                    itemRef={duplicates[0] ?? row.ref}
+                    onOpen={onOpen}
                     className="flex-none text-[0.75rem] work-tone-warn hover:underline"
                     title={`Same title as ${duplicates.join(", ")}`}
-                    onClick={() => onOpen(duplicates[0] ?? row.ref)}
                     data-duplicate-of={duplicates.join(" ")}
                 >
                     Same title as {duplicates[0]}
                     {duplicates.length > 1 ? ` +${duplicates.length - 1}` : ""}
-                </button>
+                </ItemLink>
             )}
             {severity !== undefined && (
                 <span className={cn("flex-none text-[0.75rem]", toneClass(severity.tone))}>{severity.label}</span>

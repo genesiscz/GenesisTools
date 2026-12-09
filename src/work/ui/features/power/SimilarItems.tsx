@@ -2,6 +2,7 @@
  * "Similar items" (M3-17): while a title is typed in the create dialog or the spot dialog, the items of the project
  * that share most of its words, so a second report of one thing is caught before it is filed.
  */
+import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { useQuery } from "@tanstack/react-query";
@@ -68,14 +69,14 @@ export function SimilarItems({
                     return (
                         <li key={row.ref} className="flex items-center gap-2 text-xs">
                             <Icon aria-hidden="true" className="size-3.5 flex-none text-muted-foreground" />
-                            <button
-                                type="button"
+                            <ItemLink
+                                itemRef={row.ref}
+                                onOpen={(ref) => openItem(ref, row.project)}
                                 className="work-link min-w-0 flex-1 truncate text-left"
                                 title={`Open ${row.title}`}
-                                onClick={() => openItem(row.ref, row.project)}
                             >
                                 {row.title}
-                            </button>
+                            </ItemLink>
                             <span className="flex-none text-muted-foreground">{stateFace(row.state).label}</span>
                             <span className="work-ref flex-none">{row.ref}</span>
                             {action?.(row)}

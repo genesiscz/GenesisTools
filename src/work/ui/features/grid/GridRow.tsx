@@ -4,6 +4,7 @@
  * head of the list. Each one carries `data-index`, so the window measures its real height.
  */
 
+import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
 import { MarkedText } from "@app/work/ui/components/MarkedText";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
@@ -163,11 +164,6 @@ async function copyText(text: string, note: string): Promise<void> {
         console.debug("[work] the clipboard refused", error);
         toast.error("The browser did not allow the copy.");
     }
-}
-
-/** The address of an item's own page, for a new tab and "Copy link address" (W3-4). */
-function itemHref(ref: string): string {
-    return `/item/${encodeURIComponent(ref)}`;
 }
 
 function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, verb: RowVerb) => void }) {
@@ -404,14 +400,7 @@ export const ItemRow = memo(function ItemRow({
             title={node.title}
             onFocus={() => onFocusRow(index)}
             onClick={(event) => {
-                if (
-                    event.defaultPrevented ||
-                    event.button !== 0 ||
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.shiftKey ||
-                    event.altKey
-                ) {
+                if (!isPlainClick(event)) {
                     return;
                 }
 

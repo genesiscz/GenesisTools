@@ -3,6 +3,7 @@
  * week every day a span covers. Overdue open items sit in a strip above, open items without a due day in a list
  * beside it; dragging a card onto a day sets its due day through `edit`, with one undo.
  */
+import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
@@ -295,8 +296,9 @@ function Card({ node, role = "due", today, onOpen, showDay = false }: CardProps)
     ].filter((word) => word !== "");
 
     return (
-        <button
-            type="button"
+        <ItemLink
+            itemRef={node.ref}
+            onOpen={onOpen}
             draggable={role !== "span" && !closed}
             data-peek-ref={node.ref}
             data-calendar-card={role}
@@ -311,7 +313,6 @@ function Card({ node, role = "due", today, onOpen, showDay = false }: CardProps)
                 event.dataTransfer.setData(DRAG_TYPE, node.ref);
                 event.dataTransfer.effectAllowed = "move";
             }}
-            onClick={() => onOpen(node.ref)}
         >
             <TypeIcon className={cn("size-3 flex-none", toneClass(type.tone))} />
             {role === "start" && <span className="flex-none text-muted-foreground">starts</span>}
@@ -319,6 +320,6 @@ function Card({ node, role = "due", today, onOpen, showDay = false }: CardProps)
             {showDay && node.due !== undefined && (
                 <span className="flex-none text-muted-foreground">{shortDay(node.due)}</span>
             )}
-        </button>
+        </ItemLink>
     );
 }

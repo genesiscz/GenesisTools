@@ -1,5 +1,6 @@
 /** Small parts the sections of the item detail share: a row of the properties, an inline editor, a date. */
 
+import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useItem } from "@app/work/ui/lib/hooks";
@@ -226,17 +227,17 @@ export function ItemLine({
     return (
         <div className="work-row gap-2 px-0" data-ref={itemRef}>
             {state !== undefined ? <StateGlyph state={state} /> : <span className="work-glyph" />}
-            <button
-                type="button"
+            <ItemLink
+                itemRef={itemRef}
+                onOpen={onOpenItem}
                 className="work-row-title text-start hover:underline"
-                onClick={() => onOpenItem(itemRef)}
                 data-peek-ref={itemRef}
             >
                 <span className="work-ref me-2">{itemRef}</span>
                 {/* A pause between the ref and the title for a screen reader; the eye reads the gap. */}
                 <span className="sr-only">, </span>
                 {title ?? (read.isError ? "Not readable" : "")}
-            </button>
+            </ItemLink>
             {trailing}
         </div>
     );
