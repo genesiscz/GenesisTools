@@ -4,7 +4,7 @@
  * kit, drawn with the kit's row face, and a drop on a row is one `move` of the store.
  */
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
-import { clearChips } from "@app/work/ui/features/filters/filters";
+import { clearChips, toggleIn } from "@app/work/ui/features/filters/filters";
 import {
     CELL_WIDTH,
     DEFAULT_WIDTH,
@@ -50,6 +50,7 @@ import {
 } from "@app/work/ui/features/grid/rows";
 import { TemplateStarts } from "@app/work/ui/features/power/TemplateStarts";
 import { ViewShareMenu } from "@app/work/ui/features/share/CopyMenus";
+import { queryWords } from "@app/work/ui/features/views/search-model";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { openCreate } from "@app/work/ui/lib/create";
 import { useMove, useWorkWrite } from "@app/work/ui/lib/hooks";
@@ -186,8 +187,15 @@ function TopZone({ active }: { active: boolean }) {
     );
 }
 
+/** The list without one value, case-insensitively; undefined when nothing is left. */
+function without(list: readonly string[] | undefined, value: string): string[] | undefined {
+    const kept = (list ?? []).filter((one) => one.toLowerCase() !== value.toLowerCase());
+    return kept.length > 0 ? kept : undefined;
+}
+
 export function GridView({ project, search, mode, onSearchChange, onOpenItem, allProjects = false }: GridViewProps) {
     const outline = useGridOutline(project, search, allProjects);
+    const words = useMemo(() => queryWords(search.q ?? ""), [search.q]);
     const scope = allProjects ? ALL_PROJECTS_SCOPE : project;
     const [settings, writeSettings] = useWorkSettings(scope);
     const projectNames = useProjectNames();
@@ -451,6 +459,17 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         hadOpen.current = here;
     }, [search.item, fetched, outline.data]);
 
+    // Read through a ref, so a new search does not hand every row a new context.
+    const tagFilter = useRef({ search, onSearchChange });
+    tagFilter.current = { search, onSearchChange };
+    const filterByTag = useCallback((tag: string, exclude: boolean) => {
+        const { search: now, onSearchChange: change } = tagFilter.current;
+        change(
+            exclude
+                ? { notTag: toggleIn(now.notTag, tag), tag: without(now.tag, tag) }
+                : { tag: toggleIn(now.tag, tag), notTag: without(now.notTag, tag) }
+        );
+    }, []);
     const context = useMemo<GridContextValue>(
         () => ({
             project,
@@ -458,8 +477,11 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             titles,
             staleDays: settings.staleDays,
             reportError: (error) => setWriteError(error),
+            words,
+            ...(settings.changes.mark && settings.changes.seen !== null ? { seenTs: settings.changes.seen.ts } : {}),
+            ...(settings.tagClick === "filter" ? { onTagFilter: filterByTag } : {}),
         }),
-        [project, allProjects, titles, settings.staleDays]
+        [project, allProjects, titles, settings.staleDays, words, settings.changes, settings.tagClick, filterByTag]
     );
 
     const columnsKey = columns.join(" ");

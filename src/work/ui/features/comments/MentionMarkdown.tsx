@@ -34,6 +34,12 @@ export function MentionMarkdown({
                 anchor.removeAttribute("rel");
                 anchor.className = ITEM_HREF.test(href) ? `${MENTION_CLASS} font-mono text-[0.75rem]` : MENTION_CLASS;
                 anchor.dataset.mention = ITEM_HREF.test(href) ? "item" : "person";
+                // A resting pointer opens the item's peek card, as on a grid row (M2-30).
+                const item = ITEM_HREF.exec(href)?.[1];
+
+                if (item !== undefined) {
+                    anchor.dataset.peekRef = item;
+                }
             }
         }
     }, [linked]);

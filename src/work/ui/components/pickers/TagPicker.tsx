@@ -5,6 +5,7 @@
  */
 import { sameTag, type TagOption, useTagOptions } from "@app/work/ui/components/pickers/data";
 import { TagChip } from "@app/work/ui/components/pickers/TagChip";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { cn } from "@ui/vitrinka/core/cn";
 import { X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useState } from "react";
@@ -33,9 +34,12 @@ export function TagPicker({ project, value, onChange, autoFocus }: TagPickerProp
     }, [typed]);
 
     const options = useTagOptions(project, q);
+    // The tags of every project that this project hides (M3-20); a typed name still adds one.
+    const { hiddenTags } = useWorkSettings(project).settings;
     const word = typed.trim();
     const rows = (options.data ?? [])
         .filter((tag) => !value.some((chosen) => sameTag(chosen, tag.name)))
+        .filter((tag) => project === undefined || !hiddenTags.some((hidden) => sameTag(hidden, tag.name)))
         // The default list is the saved tags; ad hoc ones come only for a typed word.
         .filter((tag) => q !== "" || tag.saved || options.data?.every((other) => !other.saved))
         .slice(0, SHOWN);

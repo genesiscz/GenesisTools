@@ -161,6 +161,8 @@ export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkVi
             target?.focus();
         },
         "go-overview": () => void navigate({ to: "/" }),
+        "go-my-work": () => void navigate({ to: "/me" }),
+        "go-recent": () => openPalette({ only: "Recent" }),
         "go-project": () => openPalette({ only: "Projects" }),
     });
 

@@ -7,6 +7,7 @@ import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
 import { COLUMN_ORDER_HELP, ColumnList, GROUP_LABEL } from "@app/work/ui/features/grid/GridToolbar";
 import { ALL_PROJECTS_SCOPE } from "@app/work/ui/features/grid/GridView";
 import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@app/work/ui/features/grid/rows";
+import { moveProject, orderProjects } from "@app/work/ui/features/overview/sidebar-projects";
 import { TemplatesSettings } from "@app/work/ui/features/power";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
@@ -770,6 +771,149 @@ function SettingsGroups() {
                 <WidgetNoticeSettings />
             </Group>
 
+            <Group title="Sidebar, tab and marks">
+                <Setting
+                    name="sidebar"
+                    label="Projects in the sidebar"
+                    detail="Their order, and the ones you hide (the open project always shows). Up and down set the order."
+                    wide
+                >
+                    <ul className="flex flex-col gap-1" data-sidebar-projects>
+                        {moveList(projects.data ?? [], settings.sidebar.order).map((name, at, list) => {
+                            const hidden = settings.sidebar.hidden.includes(name);
+                            return (
+                                <li
+                                    key={name}
+                                    className="flex items-center gap-2 text-[0.8125rem]"
+                                    data-sidebar-project={name}
+                                >
+                                    <span className={hidden ? "flex-1 text-muted-foreground line-through" : "flex-1"}>
+                                        {name}
+                                    </span>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        disabled={at === 0}
+                                        aria-label={`Move ${name} up`}
+                                        onClick={() =>
+                                            updateSettings({
+                                                sidebar: {
+                                                    ...settings.sidebar,
+                                                    order: moveProject(
+                                                        projects.data ?? [],
+                                                        settings.sidebar.order,
+                                                        name,
+                                                        -1
+                                                    ),
+                                                },
+                                            })
+                                        }
+                                    >
+                                        Up
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        disabled={at === list.length - 1}
+                                        aria-label={`Move ${name} down`}
+                                        onClick={() =>
+                                            updateSettings({
+                                                sidebar: {
+                                                    ...settings.sidebar,
+                                                    order: moveProject(
+                                                        projects.data ?? [],
+                                                        settings.sidebar.order,
+                                                        name,
+                                                        1
+                                                    ),
+                                                },
+                                            })
+                                        }
+                                    >
+                                        Down
+                                    </Button>
+                                    <Switch
+                                        aria-label={`Show ${name} in the sidebar`}
+                                        checked={!hidden}
+                                        onCheckedChange={(shown) =>
+                                            updateSettings({
+                                                sidebar: {
+                                                    ...settings.sidebar,
+                                                    hidden: shown
+                                                        ? settings.sidebar.hidden.filter((one) => one !== name)
+                                                        : [...settings.sidebar.hidden, name],
+                                                },
+                                            })
+                                        }
+                                    />
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </Setting>
+                <Setting
+                    name="sidebar"
+                    label="Open counts in the sidebar"
+                    detail="A small number after each project: its items that are not done or dropped."
+                >
+                    <Switch
+                        aria-label="Open counts in the sidebar"
+                        checked={settings.sidebar.counts}
+                        onCheckedChange={(counts) => updateSettings({ sidebar: { ...settings.sidebar, counts } })}
+                    />
+                </Setting>
+                <Setting
+                    name="tab"
+                    label="Count in the tab title"
+                    detail="The browser tab starts with a number: what waits for your confirm, every open item, or nothing."
+                >
+                    <Choice
+                        label="Count in the tab title"
+                        list={TAB_COUNTS}
+                        labels={TAB_COUNT_LABEL}
+                        value={settings.tab.count}
+                        onChange={(count) => updateSettings({ tab: { ...settings.tab, count } })}
+                    />
+                </Setting>
+                <Setting
+                    name="tab"
+                    label="Filter changes and Back"
+                    detail="A filter change replaces the address, so Back leaves the page; or each change is a step Back undoes."
+                >
+                    <Choice
+                        label="Filter changes and Back"
+                        list={FILTER_HISTORY}
+                        labels={FILTER_HISTORY_LABEL}
+                        value={settings.tab.filterHistory}
+                        onChange={(filterHistory) => updateSettings({ tab: { ...settings.tab, filterHistory } })}
+                    />
+                </Setting>
+                <Setting
+                    name="changes"
+                    label="Mark changed rows"
+                    detail="A dot on grid rows that changed since your last look. Mark all as seen on the overview moves the look."
+                >
+                    <Switch
+                        aria-label="Mark changed rows"
+                        checked={settings.changes.mark}
+                        onCheckedChange={(mark) => updateSettings({ changes: { ...settings.changes, mark } })}
+                    />
+                </Setting>
+                <Setting
+                    name="tagClick"
+                    label="A click on a row's tag"
+                    detail="Filter by the tag (Cmd-click hides it; the pencil beside the tags edits them), or open the tag editor."
+                >
+                    <Choice
+                        label="A click on a row's tag"
+                        list={TAG_CLICKS}
+                        labels={TAG_CLICK_LABEL}
+                        value={settings.tagClick}
+                        onChange={(tagClick) => updateSettings({ tagClick })}
+                    />
+                </Setting>
+            </Group>
+
             <Group title="Saved views">
                 {/* The saved views live on the server (web.views); the Views menu shows the same list (W3-46). */}
                 <SavedViewsManager />
@@ -781,6 +925,25 @@ function SettingsGroups() {
             </Group>
         </>
     );
+}
+
+const TAB_COUNTS = ["waits", "open", "none"] as const;
+const TAB_COUNT_LABEL: Record<(typeof TAB_COUNTS)[number], string> = {
+    waits: "Waits for you",
+    open: "Open items",
+    none: "None",
+};
+const FILTER_HISTORY = ["replace", "push"] as const;
+const FILTER_HISTORY_LABEL: Record<(typeof FILTER_HISTORY)[number], string> = {
+    replace: "Back leaves the page",
+    push: "Back undoes a filter",
+};
+const TAG_CLICKS = ["filter", "edit"] as const;
+const TAG_CLICK_LABEL: Record<(typeof TAG_CLICKS)[number], string> = { filter: "Filters", edit: "Edits the tags" };
+
+/** Every project in the sidebar's order, hidden ones included, for the order list. */
+function moveList(projects: readonly string[], order: readonly string[]): string[] {
+    return orderProjects(projects, { order: [...order], hidden: [] });
 }
 
 const WORK_SETTING_DETAILS_SORT =

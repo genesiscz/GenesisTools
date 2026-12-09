@@ -3,6 +3,7 @@
  * text around the first match, and the chains each item sits in (recheck of, follow-up of, duplicate of; M3-34).
  * Typed operators (tag:perf, severity:high, is:ready) filter like the list's search field.
  */
+import { Marked } from "@app/work/ui/components/MarkedText";
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { parseQueryOperators } from "@app/work/ui/features/filters/filters";
 import { allOutlineParams } from "@app/work/ui/features/grid/data";
@@ -18,15 +19,7 @@ import { Input } from "@ui/arc/input/input";
 import { useEffect, useMemo, useState } from "react";
 import { PinButton } from "./PinButton";
 import { ProjectSelect, useOpenItem, WithDetail } from "./parts";
-import {
-    chainLinks,
-    chainWords,
-    highlightParts,
-    queryWords,
-    resultsByProject,
-    snippetOf,
-    type TextPart,
-} from "./search-model";
+import { chainLinks, chainWords, highlightParts, queryWords, resultsByProject, snippetOf } from "./search-model";
 
 export interface SearchPageSearch {
     q?: string;
@@ -165,25 +158,6 @@ export function SearchPage({
                 </div>
             </WithDetail>
         </div>
-    );
-}
-
-function Marked({ parts }: { parts: TextPart[] }) {
-    return (
-        <>
-            {parts.map((part, at) =>
-                part.hit ? (
-                    <mark
-                        key={at}
-                        className="rounded-sm bg-[color-mix(in_oklch,var(--primary)_28%,transparent)] px-0.5 text-inherit"
-                    >
-                        {part.text}
-                    </mark>
-                ) : (
-                    <span key={at}>{part.text}</span>
-                )
-            )}
-        </>
     );
 }
 

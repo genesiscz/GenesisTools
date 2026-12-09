@@ -5,9 +5,10 @@
  */
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import { registerCommands } from "@app/work/ui/lib/commands";
-import { useItem } from "@app/work/ui/lib/hooks";
+import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { parseWorkSearch } from "@app/work/ui/lib/search";
 import type { SidebarNavGroup } from "@genesiscz/utils/ui/custom";
+import { useQueries } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { CalendarDays, ChartColumn, FolderKanban, Gauge, Search, X } from "lucide-react";
 import { useEffect } from "react";
@@ -119,7 +120,85 @@ export function ViewsHost() {
         [navigate, item, project, itemPinned, projectPinned, toggle, views, pinnedViews.join()]
     );
 
-    return <PeekHost />;
+    return (
+        <>
+            <RecentCommands />
+            <PeekHost />
+        </>
+    );
+}
+
+const RECENT_ITEMS = 10;
+const RECENT_PROJECTS = 5;
+
+/** The last items and projects opened, as the "Recent" group of the command menu (M2-18); g r opens only them. */
+function RecentCommands() {
+    const navigate = useNavigate();
+    const { recents } = useRecents();
+    const items = recents.filter((recent) => recent.kind === "item").slice(0, RECENT_ITEMS);
+    const projects = recents.filter((recent) => recent.kind === "project").slice(0, RECENT_PROJECTS);
+    // The sidebar reads the same items, so these reads come from its cache.
+    const shown = useQueries({ queries: items.map((recent) => workQuery("show", { ref: recent.ref })) });
+    const facts = shown.map((read) => `${read.data?.item.title ?? ""}\u0000${read.data?.item.project ?? ""}`);
+    const key = [...items.map((recent) => recent.ref), ...projects.map((recent) => recent.ref), ...facts].join(
+        "\u0001"
+    );
+
+    // key holds every ref and title the commands name, so the list is registered again only when one changes.
+    useEffect(
+        () =>
+            registerCommands([
+                ...items.map((recent, at) => {
+                    const [title = "", project = ""] = (facts[at] ?? "").split("\u0000");
+                    return {
+                        id: `recent.item.${recent.ref}`,
+                        title: title === "" ? recent.ref : `${recent.ref} ${title}`,
+                        group: "Recent",
+                        run: () => {
+                            if (project === "") {
+                                void navigate({ to: "/item/$ref", params: { ref: recent.ref } });
+                                return;
+                            }
+
+                            void navigate({ to: "/p/$project", params: { project }, search: { item: recent.ref } });
+                        },
+                    };
+                }),
+                ...projects.map((recent) => ({
+                    id: `recent.project.${recent.ref}`,
+                    title: recent.ref,
+                    group: "Recent",
+                    run: () => void navigate({ to: "/p/$project", params: { project: recent.ref } }),
+                })),
+            ]),
+        [key, navigate]
+    );
+
+    return null;
+}
+
+/** The recent places as a list, for the overview (M2-18). */
+export function RecentPlaces({ limit = SHOWN_RECENTS }: { limit?: number }) {
+    const { recents } = useRecents();
+    const shown = recents.slice(0, limit);
+
+    return shown.length === 0 ? (
+        <p className="px-[var(--work-pad-x)] py-1 text-[0.8125rem] text-muted-foreground">
+            Items and projects you open show here.
+        </p>
+    ) : (
+        <ul
+            className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-x-4 px-[var(--work-pad-x)]"
+            aria-label="Recent places"
+            data-overview-recent
+        >
+            {shown.map((recent) => (
+                <li key={`${recent.kind}:${recent.ref}`} className="flex min-w-0 items-center">
+                    <PlaceLink place={recent} />
+                </li>
+            ))}
+        </ul>
+    );
 }
 
 function PinsAndRecents() {
