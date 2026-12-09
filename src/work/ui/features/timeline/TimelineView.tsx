@@ -24,6 +24,7 @@ import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { CircleHelp, SlidersHorizontal } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { z } from "zod/mini";
+import { SprintsMenu, sprintBand, useSprints } from "./Sprints";
 import { clampLeft, DEFAULT_LEFT, TimelineChart, type TimelineChartHandle } from "./TimelineChart";
 import styles from "./timeline.module.css";
 import {
@@ -181,6 +182,10 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
     const [pending, setPending] = useState<ReadonlyMap<string, PendingDates>>(() => new Map());
     const [failure, setFailure] = useState<string>();
     const [today] = useState(() => localToday());
+    // Sprints belong to one project: the page of one, or the page across projects narrowed to one (w_jdvvcrif).
+    const sprintProject = project.length > 0 ? project : search.projects?.length === 1 ? search.projects[0] : undefined;
+    const sprints = useSprints(sprintProject);
+    const band = useMemo(() => sprintBand(sprints), [sprints]);
 
     const all = useMemo(
         () => (outline.data === undefined ? [] : withPending(outline.data.nodes, pending)),
@@ -359,6 +364,7 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                 <button type="button" className="work-link" onClick={() => chart.current?.goToToday()}>
                     Today
                 </button>
+                {sprintProject !== undefined && <SprintsMenu project={sprintProject} sprints={sprints} />}
                 <Popover>
                     <PopoverTrigger asChild>
                         <Button variant="ghost" size="sm" aria-label="Display" data-e2e="work-timeline-display">
@@ -455,6 +461,7 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                     onOpen={onOpenItem}
                     onToggle={toggle}
                     onCommit={commit}
+                    sprint={band}
                 />
             </div>
         </div>
