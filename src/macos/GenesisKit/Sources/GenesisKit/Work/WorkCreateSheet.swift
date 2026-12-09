@@ -31,12 +31,6 @@ public struct WorkCreateSheet: View {
         return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
-    /// The new item of Cmd N: a task of the project on screen, below the open container when one is selected.
-    public static func draft(for model: WorkScreenModel) -> WorkNewItem? {
-        guard let project = model.itemDetail?.item.project ?? model.project ?? model.projects.first else { return nil }
-        return WorkNewItem(project: project)
-    }
-
     private var title: String { item.title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Hours as typed: a number with a dot or a comma; nil for empty or unreadable text.
