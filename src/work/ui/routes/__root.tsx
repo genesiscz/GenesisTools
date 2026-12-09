@@ -3,6 +3,7 @@ import { NoticeBell } from "@app/work/ui/features/comments/NoticeBell";
 import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
 import { orderProjects, projectCounts, titleCount } from "@app/work/ui/features/overview/sidebar-projects";
+import { useHandoffsNavGroup } from "@app/work/ui/features/power/handoffs-nav";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { changedOnScreen, type LiveStatus, useLiveWork } from "@app/work/ui/lib/live";
@@ -418,6 +419,7 @@ function WorkShell({ children }: { children: ReactNode }) {
     // The project nodes of a shallow read across projects carry the counts of every project (M2-21, M2-29).
     const counts = useQuery({ ...workQuery("outline", { all: true, depth: 1 }), select: projectCounts });
     const tabCount = titleCount(counts.data, settings.tab.count);
+    const handoffs = useHandoffsNavGroup(missing ? undefined : project);
 
     useEffect(() => {
         const title = documentTitle({
@@ -467,6 +469,8 @@ function WorkShell({ children }: { children: ReactNode }) {
               ]),
         // Search, calendar, workload and charts, then the pinned and the recent places (M2-18, M2-19).
         viewsNavGroup(),
+        // The open handoffs, so one made from the selection shows at once (M1-24).
+        ...(handoffs === null ? [] : [handoffs]),
         {
             label: "Projects",
             theme: "primary",
