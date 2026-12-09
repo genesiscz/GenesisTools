@@ -59,6 +59,17 @@ export function changeSummary(change: Change): string {
         return `  comment ${String(read("comment") ?? read("id"))} deleted`;
     }
 
+    const pointer = read("pointer");
+
+    if (pointer !== null && typeof pointer === "object") {
+        const kind = Reflect.get(pointer, "kind");
+        const target = Reflect.get(pointer, "target");
+
+        if (typeof kind === "string" && typeof target === "string") {
+            return `  ${kind} ${target}`;
+        }
+    }
+
     const from = read("from");
     const to = read("to");
 

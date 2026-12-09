@@ -480,6 +480,31 @@ export const workMethods = {
         effect: "reversible",
         doc: "Take back a comment: show marks it deleted with no text. Only its writer or the owner may; the journal keeps the text.",
     }),
+    point: defineMethod({
+        name: "point",
+        params: z.object({
+            ref,
+            kind: z
+                .string()
+                .regex(/^[a-z][a-z0-9-]{0,30}$/)
+                .describe("url (a link), file (a path, or a file the dashboard stored), pr, commit, …"),
+            target: z.string().min(1).max(4000),
+            label: z.string().max(200).optional().describe("what it is, shown beside it"),
+            mime: z.string().max(100).optional().describe("the media type of a stored file"),
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Attach a pointer to an item: a link (kind url), a file path (kind file), a PR or a commit. The same kind and target again updates its label.",
+    }),
+    unpoint: defineMethod({
+        name: "unpoint",
+        params: z.object({ ref, kind: z.string().min(1), target: z.string().min(1) }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Take a pointer off an item; the journal keeps it. A stored file stays in the store's folder.",
+    }),
     watch: defineMethod({
         name: "watch",
         params: z.object({ ref, on: z.boolean().optional().describe("false stops watching; default true") }),
@@ -749,6 +774,8 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     uiSet: ["key", "value"],
     commentEdit: ["ref", "comment", "text"],
     commentDelete: ["ref", "comment"],
+    point: ["ref", "kind", "target"],
+    unpoint: ["ref", "kind", "target"],
     watch: ["ref"],
     tagRename: ["from", "to"],
     tagDelete: ["name"],
