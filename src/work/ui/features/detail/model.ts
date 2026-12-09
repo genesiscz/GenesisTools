@@ -3,6 +3,7 @@
  * group, and where a dragged child lands. The panel draws these; nothing here reads the store.
  */
 import { typedTags } from "@app/work/ui/lib/tags";
+import { MENTION_KEY_PREFIX } from "@genesiscz/utils/work/mentions";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import type { Actor, ItemFields, Pointer, Reference } from "@genesiscz/utils/work/model/item";
 import {
@@ -253,7 +254,9 @@ function describe(change: Change, context: LineContext): Described {
             // The receipt's outcome repeats the verb when it went through; only another outcome is news.
             const outcome = text(record(p.receipt).outcome);
             return {
-                title: "told the worker it was reopened",
+                title: text(p.key)?.startsWith(MENTION_KEY_PREFIX)
+                    ? "told the worker it was mentioned"
+                    : "told the worker it was reopened",
                 meta: outcome === undefined || outcome === "delivered" ? undefined : outcome,
             };
         }

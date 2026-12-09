@@ -4,6 +4,19 @@
  * read them as they are; the dashboard draws them as links.
  */
 
+import { ITEM_REF, mentionName, OWNER_NAMES, outsideCode, PERSON } from "@genesiscz/utils/work/mentions";
+
+/** The parsing lives with the store, which keeps the people a comment names as data. */
+export {
+    itemRefsOf,
+    mentionName,
+    mentionsIn,
+    mentionsOf,
+    mentionsOwner,
+    OWNER_NAMES,
+    WORKER_NAME,
+} from "@genesiscz/utils/work/mentions";
+
 export type MentionTrigger = "#" | "@";
 
 export interface MentionQuery {
@@ -15,13 +28,6 @@ export interface MentionQuery {
 }
 
 const QUERY_AT_END = /(?:^|[\s([{])([#@])([\p{L}\p{N}_.:-]{0,40})$/u;
-const ITEM_REF = /(^|[^\w/[(-])(w_[a-z0-9]{8})\b(?![\]])/g;
-const PERSON = /(^|[\s(])@([\p{L}\p{N}_][\p{L}\p{N}_.-]*[\p{L}\p{N}_]|[\p{L}\p{N}_])/gu;
-const INLINE_CODE = /(`+)[\s\S]*?\1/g;
-const FENCE = /^\s*(`{3,}|~{3,})/;
-
-/** The words that name the owner in a mention. */
-export const OWNER_NAMES: readonly string[] = ["owner", "me"];
 
 /** The mention the caret stands in: the text before the caret ends with "#word" or "@word". */
 export function mentionAt(before: string): MentionQuery | null {
@@ -33,46 +39,6 @@ export function mentionAt(before: string): MentionQuery | null {
 
     const trigger = found[1] === "#" ? "#" : "@";
     return { trigger, query: found[2], length: found[1].length + found[2].length };
-}
-
-/** A person's name as a mention can hold it: one word, no spaces. */
-export function mentionName(name: string): string {
-    return name
-        .trim()
-        .replace(/[^\p{L}\p{N}_.]+/gu, "-")
-        .replace(/^-+|-+$/g, "");
-}
-
-/** Runs `replace` on the parts of a markdown text that are not code. */
-function outsideCode(markdown: string, replace: (text: string) => string): string {
-    let fence: string | null = null;
-
-    return markdown
-        .split("\n")
-        .map((line) => {
-            const opened = FENCE.exec(line);
-
-            if (opened !== null) {
-                const mark = opened[1].slice(0, 3);
-                fence = fence === null ? mark : fence === mark ? null : fence;
-                return line;
-            }
-
-            if (fence !== null) {
-                return line;
-            }
-
-            let out = "";
-            let from = 0;
-
-            for (const code of line.matchAll(INLINE_CODE)) {
-                out += replace(line.slice(from, code.index)) + code[0];
-                from = code.index + code[0].length;
-            }
-
-            return out + replace(line.slice(from));
-        })
-        .join("\n");
 }
 
 /** The address a person mention links to: the owner's own work, or the workers page. */
@@ -87,40 +53,6 @@ export function linkMentions(markdown: string): string {
             .replace(ITEM_REF, (_whole, lead: string, ref: string) => `${lead}[${ref}](/item/${ref})`)
             .replace(PERSON, (_whole, lead: string, name: string) => `${lead}[@${name}](${personHref(name)})`)
     );
-}
-
-/** The people a text mentions, lower case, each once. */
-export function mentionsOf(markdown: string): string[] {
-    const names = new Set<string>();
-
-    outsideCode(markdown, (text) => {
-        for (const found of text.matchAll(PERSON)) {
-            names.add(found[2].toLowerCase());
-        }
-
-        return text;
-    });
-
-    return [...names];
-}
-
-export function mentionsOwner(markdown: string): boolean {
-    return mentionsOf(markdown).some((name) => OWNER_NAMES.includes(name));
-}
-
-/** The item refs a text names, each once, in order. */
-export function itemRefsOf(markdown: string): string[] {
-    const refs = new Set<string>();
-
-    outsideCode(markdown, (text) => {
-        for (const found of text.matchAll(ITEM_REF)) {
-            refs.add(found[2]);
-        }
-
-        return text;
-    });
-
-    return [...refs];
 }
 
 /** The people to offer after "@": the owner first, then the given names, each once, filtered by the typed words. */
