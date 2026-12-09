@@ -40,7 +40,7 @@ async function git(cwd: string, args: string[]): Promise<void> {
  * silent-pass failure `require-grep.sh` exists to prevent.
  */
 async function run(
-    files: Record<string, string>,
+    files: Record<string, string | Uint8Array>,
     { asRepo = true, markers = MARKERS }: { asRepo?: boolean; markers?: string | null } = {}
 ): Promise<{ code: number; output: string }> {
     const root = mkdtempSync(join(tmpdir(), "placeholder-check-"));
@@ -226,6 +226,24 @@ describe("placeholder check", () => {
         expect(code).toBe(0);
         expect(output).toContain("800 pattern(s) checked");
         expect(elapsedMs).toBeLessThan(3000);
+    });
+
+    /**
+     * The report cuts the path out of each hit line. In a UTF-8 locale macOS `cut` stopped at a byte that is not UTF-8
+     * ("Illegal byte sequence"), and the check refused the push with no line and no count.
+     */
+    test("lists the hit lines of a file that holds bytes that are not UTF-8", async () => {
+        const contents = Buffer.concat([
+            Buffer.from([0xff]),
+            Buffer.from(" Wile E. Coyote "),
+            Buffer.from([0xfe, 0x0a]),
+        ]);
+        const { code, output } = await run({ "latin.md": contents });
+
+        expect(code).toBe(1);
+        expect(output).toContain("1 line(s) in 1 tracked file(s)");
+        expect(output).toContain("needle(s): real name");
+        expect(output).toContain("latin.md:1:");
     });
 
     test("refuses to run outside a git work tree rather than reporting clean", async () => {
