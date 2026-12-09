@@ -36,8 +36,16 @@ import {
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
-import type { Actor, Item } from "./model/item";
-import { ITEM_TYPES, type ItemType, isDerivedTag, isOpenState, OPEN_STATES, type Severity } from "./model/vocab";
+import { type Actor, type Item, waitingRowOf } from "./model/item";
+import {
+    ITEM_TYPES,
+    type ItemType,
+    isDerivedTag,
+    isOpenState,
+    OPEN_STATES,
+    type Severity,
+    type WaitKind,
+} from "./model/vocab";
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
 import { pairingsForRows, type RowPairings } from "./pairing-rows";
 import {
@@ -70,10 +78,10 @@ import {
 import type { Resolved } from "./rules/resolve";
 import type { RoleAsk } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
-import type { WorkCommand } from "./store/decide";
+import type { CloseCheckPatch, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
-import { type CreatorMatch, type ListFilter, selectItems, sqlView } from "./store/view";
+import { type CreatorMatch, type ListFilter, selectItems, sqlView, type WaitMatch } from "./store/view";
 import {
     canonicalTags,
     deleteFromRegistry,
@@ -240,13 +248,48 @@ function fieldsOf<V extends string | null, B extends boolean | null>(p: {
     };
 }
 
+/** The six wait params of add and edit as the store's wait patch: null clears the whole wait. */
+function waitPatchOf(p: {
+    waitingFor?: string | null;
+    waitingWhat?: WaitKind | null;
+    waitingNote?: string | null;
+    waitingLink?: string | null;
+}): WaitPatch | null | undefined {
+    if (p.waitingFor === null) {
+        return null;
+    }
+
+    const patch = strip({ who: p.waitingFor, what: p.waitingWhat, note: p.waitingNote, link: p.waitingLink });
+    return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+function closeCheckPatchOf(p: {
+    closeCheck?: string | null;
+    closeCheckCommand?: string | null;
+}): CloseCheckPatch | null | undefined {
+    if (p.closeCheck === null) {
+        return null;
+    }
+
+    const patch = strip({ text: p.closeCheck, command: p.closeCheckCommand });
+    return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+/** The waiting-for filter of list and outline: `any` and `none` are reserved words, as `me` and `none` are for the worker. */
+function waitingFilter(values: string | string[] | undefined): WaitMatch[] | undefined {
+    return listOf(values)?.map((value): WaitMatch => {
+        const lower = value.toLowerCase();
+        return lower === "any" ? { any: true } : lower === "none" ? { none: true } : { who: value };
+    });
+}
+
 function strip<T extends Record<string, unknown>>(value: T): T {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
 
 /** The columns of `list --fields` that a plain row does not carry; each kind is read only when a caller asks for it. */
 const FAMILY_COLUMNS = ["parent", "children"];
-const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created"];
+const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created", "waiting"];
 /** The row of `list --order updated` without `--fields`: the plain row and when the item changed last. */
 const UPDATED_LIST_COLUMNS = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "updated"];
 
@@ -301,6 +344,8 @@ function readFilterOf(
         createdAfter?: string;
         createdBefore?: string;
         createdBy?: string | string[];
+        waitingFor?: string | string[];
+        waitingWhat?: WaitKind[];
     },
     actor: Actor
 ): Partial<ListFilter> {
@@ -314,6 +359,8 @@ function readFilterOf(
         blocked: p.blocked,
         createdAfter: p.createdAfter,
         createdBefore: p.createdBefore,
+        waiting: waitingFilter(p.waitingFor),
+        waitingWhat: p.waitingWhat,
         creators: listOf(p.createdBy)?.map((value): CreatorMatch => {
             if (value === "owner" || value === "agent") {
                 return { kind: value };
@@ -349,6 +396,7 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
                       tags: item.tags,
                       updated: item.updatedTs,
                       created: item.createdTs,
+                      waiting: waitingRowOf(item.fields.waitingFor),
                   }
                 : {}),
         };
@@ -650,6 +698,44 @@ function planWarnings(p: { title?: string; start?: string | null; due?: string |
     }
 
     return out;
+}
+
+/**
+ * A finish without a proof: the refusal names the item's close check (in `data.closeCheck`), so every door shows how
+ * to verify it before the caller finishes it. The next action is the finish call, which each door prints in its own
+ * form (the CLI as `tools work finish <ref> --proof …`).
+ */
+function proofRequired(session: WorkSession, ref: string): Reply<never> {
+    const item = sqlView(session.ctx.db).resolve(ref)?.item;
+
+    if (item === undefined) {
+        return failReply("finish", [errorDiagnostic("NOT_FOUND", `No item ${ref}.`)]);
+    }
+
+    const check = item.fields.closeCheck;
+    const how =
+        check === undefined
+            ? ""
+            : ` How to verify it: ${check.text}${check.command !== undefined ? ` (run: ${check.command})` : ""}.`;
+    return failReply(
+        "finish",
+        [
+            {
+                ...errorDiagnostic(
+                    "PROOF_REQUIRED",
+                    `--proof is required: the command, where it ran, the commit.${how}`,
+                    "proof"
+                ),
+                data: { closeCheck: check ?? null },
+            },
+        ],
+        [
+            {
+                do: "finish it with its proof",
+                call: { method: "finish", params: { ref: item.id, proof: "<the command, where it ran, the commit>" } },
+            },
+        ]
+    );
 }
 
 const TITLE_SOFT_LIMIT = 200;
@@ -999,6 +1085,8 @@ export const workHandlers: WorkHandlers = {
                 acceptance: p.acceptance,
                 tags: tagsOf(session, p.tags),
                 fields: Object.keys(plan).length > 0 ? plan : undefined,
+                wait: waitPatchOf(p) ?? undefined,
+                closeCheck: closeCheckPatchOf(p) ?? undefined,
             })
         );
         return withWarnings(reply, warnings);
@@ -1027,6 +1115,8 @@ export const workHandlers: WorkHandlers = {
                 tags: tagsOf(session, p.tags, p.ref),
                 during: p.during,
                 fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
+                wait: waitPatchOf(p),
+                closeCheck: closeCheckPatchOf(p),
                 ifRev: p.ifRev,
             })
         );
@@ -1076,9 +1166,15 @@ export const workHandlers: WorkHandlers = {
     },
 
     async finish(p, session) {
+        const proof = p.proof?.trim();
+
+        if (proof === undefined || proof.length === 0) {
+            return proofRequired(session, p.ref);
+        }
+
         return run(
             session,
-            strip({ verb: "finish" as const, ref: p.ref, proof: p.proof, commits: p.commits, ifRev: p.ifRev })
+            strip({ verb: "finish" as const, ref: p.ref, proof: p.proof ?? proof, commits: p.commits, ifRev: p.ifRev })
         );
     },
 

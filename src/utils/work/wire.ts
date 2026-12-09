@@ -5,11 +5,19 @@
  */
 import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
-import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS } from "./model/vocab";
+import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
 
 const state = z.enum(ITEM_STATES);
 const type = z.enum(ITEM_TYPES);
+
+/** Whom an item waits for, as a list row, an outline node and the dashboard carry it (no note). */
+export const waitingRowSchema = z.object({
+    who: z.string(),
+    what: z.enum(WAIT_KINDS),
+    since: z.string(),
+    link: z.string().optional(),
+});
 
 export const itemRowSchema = z.object({
     ref: z.string(),
@@ -45,6 +53,7 @@ export const listRowSchema = itemRowSchema
         tags: z.array(z.string()).optional(),
         updated: z.string().optional(),
         pairings: z.array(pairingRowSchema).optional(),
+        waiting: waitingRowSchema.optional(),
     })
     .partial();
 
@@ -98,6 +107,7 @@ export const outlineNodeSchema = itemRowSchema.extend({
     ready: z.boolean(),
     hours: z.object({ estimate: z.number(), spent: z.number().optional(), left: z.number().optional() }).optional(),
     checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
+    waiting: waitingRowSchema.optional(),
 });
 
 export const outlineResultSchema = z.object({
@@ -115,6 +125,8 @@ export const facetsSchema = z.object({
     severities: counts,
     tags: z.array(z.object({ tag: z.string(), count: z.number().int() })),
     workers: z.array(z.object({ worker: z.string(), count: z.number().int() })),
+    /** Items per whom they wait for. */
+    waiting: counts,
 });
 
 export const nextActionSchema = z.object({

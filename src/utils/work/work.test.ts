@@ -735,3 +735,49 @@ describe("waits, close checks and triggers (P1)", () => {
         expect(defaultNotify({ type: "task", action: "triggered" })).toBe("inbox");
     });
 });
+
+describe("the wait and the close check in the store (P2)", () => {
+    test("a wait needs a who, a command needs a text, and since moves only when who or what changes", async () => {
+        const agent = ctx("s-a");
+        const refusedWait = await write(agent, { verb: "add", title: "x", type: "task", wait: { what: "review" } });
+        expect(refusedWait.ok).toBe(false);
+        expect(refusedWait.diagnostics[0].code).toBe("WAIT_NEEDS_WHO");
+        const refusedCheck = await write(agent, {
+            verb: "add",
+            title: "x",
+            type: "task",
+            closeCheck: { command: "bun run test" },
+        });
+        expect(refusedCheck.ok).toBe(false);
+        expect(refusedCheck.diagnostics[0].code).toBe("CLOSE_CHECK_NEEDS_TEXT");
+
+        const added = await write(agent, { verb: "add", title: "Banner text", type: "task", wait: { who: "UX" } });
+        const ref = added.ok ? added.data.items[0].id : "";
+        const first = selectItem(db, ref)?.fields.waitingFor;
+        expect(first).toMatchObject({ who: "UX", what: "answer" });
+
+        await write(agent, { verb: "edit", ref, wait: { note: "the copy for the banner" } });
+        const noted = selectItem(db, ref)?.fields.waitingFor;
+        expect(noted?.note).toBe("the copy for the banner");
+        expect(noted?.since).toBe(first?.since ?? "");
+
+        await write(agent, {
+            verb: "edit",
+            ref,
+            wait: { what: "review", link: "https://gitlab.example.com/g/p/-/merge_requests/17" },
+        });
+        const review = selectItem(db, ref)?.fields.waitingFor;
+        expect(review?.what).toBe("review");
+        expect(review?.since).not.toBe(first?.since);
+
+        await write(agent, {
+            verb: "edit",
+            ref,
+            closeCheck: { text: "the banner shows the copy", command: "bun run test" },
+        });
+        await write(agent, { verb: "edit", ref, closeCheck: { command: null } });
+        expect(selectItem(db, ref)?.fields.closeCheck).toEqual({ text: "the banner shows the copy" });
+        await write(agent, { verb: "edit", ref, wait: null, closeCheck: null });
+        expect(selectItem(db, ref)?.fields).toEqual({});
+    });
+});

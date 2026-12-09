@@ -3,11 +3,11 @@ import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
-import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId, Pointer } from "../model/item";
+import type { Actor, CloseCheck, Item, ItemFields, ItemFieldsPatch, ItemId, Pointer, WaitingFor } from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
 import type { CreatedPayload, ItemPatch, MovedPayload, ReleasedPayload } from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
-import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity } from "../model/vocab";
+import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity, WaitKind } from "../model/vocab";
 import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
 import type { DeliveryReceipt, LegacyAction } from "../ports";
 import { RULE_FIELDS, type RuleField, type WriteVerb } from "../rules/config";
@@ -15,6 +15,21 @@ import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
 import { rolesOf } from "../rules/roles";
 import { retagged } from "../tags";
 import type { Membership, Resolved, StoreView } from "./view";
+
+/** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
+export interface WaitPatch {
+    who?: string;
+    /** null: back to the default, answer. */
+    what?: WaitKind | null;
+    note?: string | null;
+    link?: string | null;
+}
+
+/** The close-check params of add and edit; a null command clears only the command. */
+export interface CloseCheckPatch {
+    text?: string;
+    command?: string | null;
+}
 
 export type WorkCommand =
     | {
@@ -38,6 +53,8 @@ export type WorkCommand =
           for?: string;
           tags?: string[];
           fields?: ItemFields;
+          wait?: WaitPatch;
+          closeCheck?: CloseCheckPatch;
           project?: string;
       }
     | {
@@ -57,6 +74,10 @@ export type WorkCommand =
           tags?: string[];
           /** A `null` value clears that field. */
           fields?: ItemFieldsPatch;
+          /** `null` clears the wait. */
+          wait?: WaitPatch | null;
+          /** `null` clears the close check. */
+          closeCheck?: CloseCheckPatch | null;
           /** Pair a spotted item with the task or handoff it was seen in (replaces an earlier pairing). */
           during?: string;
           ifRev?: number;
@@ -332,7 +353,97 @@ function pairSpot(
 const FLAG_OF: Partial<Record<RuleField, string>> = {
     userSees: "--user-sees",
     existedBefore: "--existed-before",
+    waitingFor: "--waiting-for",
+    closeCheck: "--close-check",
 };
+
+/** A text param: absent stays absent, null or blank clears, anything else is kept as given. */
+function textPart(given: string | null | undefined, current: string | undefined): string | undefined {
+    if (given === undefined) {
+        return current;
+    }
+
+    return given === null || given.trim().length === 0 ? undefined : given;
+}
+
+/**
+ * The wait an add or an edit leaves: `undefined` keeps the item's own, `null` clears it. `since` moves when the
+ * wait starts or its who or what changes; a new note or link keeps it.
+ */
+function nextWait(
+    current: WaitingFor | undefined,
+    patch: WaitPatch | null | undefined,
+    now: string
+): { value: WaitingFor | null | undefined } | { refused: Decision } {
+    if (patch === undefined) {
+        return { value: undefined };
+    }
+
+    if (patch === null) {
+        return { value: current === undefined ? undefined : null };
+    }
+
+    const typed = patch.who?.trim();
+    const who = typed !== undefined && typed.length > 0 ? typed : current?.who;
+
+    if (who === undefined) {
+        return {
+            refused: fail(
+                "WAIT_NEEDS_WHO",
+                "--waiting-what, --waiting-note and --waiting-link need --waiting-for <who> on an item that waits for nobody.",
+                "waitingFor"
+            ),
+        };
+    }
+
+    const what: WaitKind = patch.what === null ? "answer" : (patch.what ?? current?.what ?? "answer");
+    const note = textPart(patch.note, current?.note);
+    const link = textPart(patch.link, current?.link);
+    const moved = current === undefined || who !== current.who || what !== current.what;
+    const value: WaitingFor = {
+        who,
+        what,
+        ...(note !== undefined ? { note } : {}),
+        ...(link !== undefined ? { link } : {}),
+        since: moved ? now : current.since,
+    };
+    const same = current !== undefined && !moved && value.note === current.note && value.link === current.link;
+    return { value: same ? undefined : value };
+}
+
+/** The close check an add or an edit leaves: `undefined` keeps the item's own, `null` clears it. */
+function nextCloseCheck(
+    current: CloseCheck | undefined,
+    patch: CloseCheckPatch | null | undefined
+): { value: CloseCheck | null | undefined } | { refused: Decision } {
+    if (patch === undefined) {
+        return { value: undefined };
+    }
+
+    if (patch === null) {
+        return { value: current === undefined ? undefined : null };
+    }
+
+    const typed = patch.text?.trim();
+    const text = typed !== undefined && typed.length > 0 ? patch.text : current?.text;
+    const command = textPart(patch.command, current?.command);
+
+    if (text === undefined) {
+        return command === undefined
+            ? { value: undefined }
+            : {
+                  refused: fail(
+                      "CLOSE_CHECK_NEEDS_TEXT",
+                      "--close-check-command needs --close-check <text>: the text is what a person reads.",
+                      "closeCheck"
+                  ),
+              };
+    }
+
+    const value: CloseCheck = { text, ...(command !== undefined ? { command } : {}) };
+    const same = current !== undefined && value.text === current.text && value.command === current.command;
+    return { value: same ? undefined : value };
+}
 
 function flagOf(field: RuleField): string {
     return FLAG_OF[field] ?? `--${field}`;
@@ -482,6 +593,18 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         return fail("FIELD_REQUIRED", "A title is required.", "title");
     }
 
+    const wait = nextWait(undefined, cmd.wait, env.now);
+
+    if ("refused" in wait) {
+        return wait.refused;
+    }
+
+    const closeCheck = nextCloseCheck(undefined, cmd.closeCheck);
+
+    if ("refused" in closeCheck) {
+        return closeCheck.refused;
+    }
+
     const id = env.newId();
     const payload: CreatedPayload = {
         type: cmd.type,
@@ -489,7 +612,11 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         project: cmd.project ?? env.project,
         title,
         tags: tagsForState(cmd.tags ?? [], "open"),
-        fields: cleanFields(cmd.fields ?? {}),
+        fields: cleanFields({
+            ...cmd.fields,
+            ...(wait.value ? { waitingFor: wait.value } : {}),
+            ...(closeCheck.value ? { closeCheck: closeCheck.value } : {}),
+        }),
         ...(cmd.severity !== undefined ? { severity: cmd.severity } : {}),
         ...(cmd.body !== undefined ? { body: cmd.body } : {}),
         ...(cmd.acceptance !== undefined ? { acceptance: cmd.acceptance } : {}),
@@ -609,12 +736,26 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
         set.for = cmd.for;
     }
 
-    if (cmd.fields !== undefined) {
-        const fields = cleanFields(cmd.fields);
+    const wait = nextWait(item.fields.waitingFor, cmd.wait, env.now);
 
-        if (Object.keys(fields).length > 0) {
-            set.fields = fields;
-        }
+    if ("refused" in wait) {
+        return wait.refused;
+    }
+
+    const closeCheck = nextCloseCheck(item.fields.closeCheck, cmd.closeCheck);
+
+    if ("refused" in closeCheck) {
+        return closeCheck.refused;
+    }
+
+    const fields = cleanFields({
+        ...cmd.fields,
+        ...(wait.value !== undefined ? { waitingFor: wait.value } : {}),
+        ...(closeCheck.value !== undefined ? { closeCheck: closeCheck.value } : {}),
+    });
+
+    if (Object.keys(fields).length > 0) {
+        set.fields = fields;
     }
 
     if (cmd.title !== undefined && cmd.title.trim() !== item.title) {

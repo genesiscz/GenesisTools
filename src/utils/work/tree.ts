@@ -5,8 +5,8 @@
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type ChecklistCount, checklistCount } from "./checklist";
-import type { ItemId, WorkerStamp } from "./model/item";
-import { asItemId } from "./model/item";
+import type { ItemId, WaitingRow, WorkerStamp } from "./model/item";
+import { asItemId, waitingRowOf } from "./model/item";
 import type { ItemState, ItemType } from "./model/vocab";
 import { isOpenState, OPEN_STATES } from "./model/vocab";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
@@ -58,8 +58,10 @@ export interface OutlineNode extends Omit<ItemRow, "type"> {
     blockedBy: number;
     /** Open items it blocks. */
     blocks: number;
-    /** Open or reopened, unclaimed, not blocked, and no open item below it. */
+    /** Open or reopened, waits for nobody, unclaimed, not blocked, and no open item below it. */
     ready: boolean;
+    /** Whom it waits for (fields.waitingFor), without the note. */
+    waiting?: WaitingRow;
     hours?: OutlineHours;
     /** The ticked and all task lines of its acceptance text; absent when it has none. */
     checks?: ChecklistCount;
@@ -95,6 +97,8 @@ export interface Facets {
     severities: Record<string, number>;
     tags: { tag: string; count: number }[];
     workers: { worker: string; count: number }[];
+    /** Items per whom they wait for, counted without case and spelled as most items spell it. */
+    waiting: Record<string, number>;
 }
 
 const DEFAULT_DEPTH = 8;
@@ -632,11 +636,13 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             blocks: facts.blocks.get(node.id) ?? 0,
             ready:
                 (item.state === "open" || item.state === "reopened") &&
+                item.fields.waitingFor === undefined &&
                 !facts.claimed.has(node.id) &&
                 blockedBy === 0 &&
                 !openBelow,
             ...(hours !== undefined ? { hours } : {}),
             ...(checks !== undefined ? { checks } : {}),
+            ...(item.fields.waitingFor !== undefined ? { waiting: waitingRowOf(item.fields.waitingFor) } : {}),
         });
     }
 
@@ -807,11 +813,23 @@ export function facets(
                 severity: string | null;
                 tags: string;
                 worker: string | null;
+                who: string | null;
             },
             string[]
-        >(`SELECT project, state, type, severity, tags, worker FROM items${where}`)
+        >(
+            `SELECT project, state, type, severity, tags, worker, json_extract(fields, '$.waitingFor.who') AS who FROM items${where}`
+        )
         .all(...params);
-    const result: Facets = { projects: {}, states: {}, types: {}, severities: {}, tags: [], workers: [] };
+    const result: Facets = {
+        projects: {},
+        states: {},
+        types: {},
+        severities: {},
+        tags: [],
+        workers: [],
+        waiting: {},
+    };
+    const waits = new Map<string, Map<string, number>>();
     // Tags count without case: one entry per name, spelled as most items spell it.
     const tags = new Map<string, number>();
     const spellings = new Map<string, Map<string, number>>();
@@ -850,6 +868,18 @@ export function facets(
         if (worker !== undefined) {
             workers.set(worker, (workers.get(worker) ?? 0) + 1);
         }
+
+        if (typeof row.who === "string" && row.who.trim().length > 0) {
+            const key = row.who.trim().toLowerCase();
+            const forms = waits.get(key) ?? new Map<string, number>();
+            forms.set(row.who.trim(), (forms.get(row.who.trim()) ?? 0) + 1);
+            waits.set(key, forms);
+        }
+    }
+
+    for (const forms of waits.values()) {
+        const [name] = [...forms].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
+        result.waiting[name] = [...forms.values()].reduce((sum, n) => sum + n, 0);
     }
 
     const ranked = (counts: Map<string, number>) =>
