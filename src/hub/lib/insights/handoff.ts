@@ -73,15 +73,21 @@ export function code(text: string): string {
     return `${fence}${pad}${text}${pad}${fence}`;
 }
 
-/** The turns the range covers: from its first prompt up to the next prompt after its last one. */
+/** What the user typed: an Esc marker or a delivered peer message is not one of "the last N prompts". */
+function promptIndices(turns: readonly TranscriptTurn[]): number[] {
+    return turns.flatMap((turn, index) => (turn.role === "user" && !isHarnessDeliveryText(turn.text) ? [index] : []));
+}
+
+/**
+ * The turns the range covers: from its first prompt up to the next prompt after its last one. `turns` start at the
+ * session's turn `offset` (a window of a large session); the indexes returned are into `turns`.
+ */
 export function selectRange(
     turns: readonly TranscriptTurn[],
-    range: HandoffRange
+    range: HandoffRange,
+    offset = 0
 ): { start: number; end: number; prompts: number[] } {
-    // What the user typed: an Esc marker or a delivered peer message is not one of "the last N prompts".
-    const prompts = turns.flatMap((turn, index) =>
-        turn.role === "user" && !isHarnessDeliveryText(turn.text) ? [index] : []
-    );
+    const prompts = promptIndices(turns);
 
     if (prompts.length === 0) {
         return { start: 0, end: turns.length, prompts: [] };
@@ -100,11 +106,11 @@ export function selectRange(
             throw new HandoffRangeError(`--from ${range.from} comes after --to ${range.to}`);
         }
 
-        picked = prompts.filter((index) => index + 1 >= range.from && index + 1 <= range.to);
+        picked = prompts.filter((index) => offset + index + 1 >= range.from && offset + index + 1 <= range.to);
 
         if (picked.length === 0) {
             throw new HandoffRangeError(
-                `no prompt between #${range.from} and #${range.to}; prompts run from #${(prompts[0] ?? 0) + 1} to #${(prompts.at(-1) ?? 0) + 1}`
+                `no prompt between #${range.from} and #${range.to}; prompts run from #${offset + (prompts[0] ?? 0) + 1} to #${offset + (prompts.at(-1) ?? 0) + 1}`
             );
         }
     }
@@ -113,6 +119,73 @@ export function selectRange(
     const lastPrompt = picked.at(-1) ?? first;
     const next = prompts.find((index) => index > lastPrompt);
     return { start: first, end: next ?? turns.length, prompts: picked };
+}
+
+/**
+ * Whether a window of the session's turns, `turns` from its turn `offset` of `total`, composes the same draft of
+ * `range` as every turn would: it holds every prompt of the range, the prompt after it (or the session's end), and the
+ * range's goal (its first work prompt, else the last one before it). The session's first work prompt, which names a
+ * draft without a title, is not checked here.
+ */
+export function handoffWindowHolds(options: {
+    turns: readonly TranscriptTurn[];
+    offset: number;
+    total: number;
+    range: HandoffRange;
+}): boolean {
+    const { turns, offset, total, range } = options;
+    const toEnd = offset + turns.length >= total;
+
+    if (offset === 0 && toEnd) {
+        return true;
+    }
+
+    const prompts = promptIndices(turns);
+    let picked: number[];
+
+    if ("last" in range) {
+        // An invalid count throws the same error from any window.
+        if (!Number.isInteger(range.last) || range.last < 1) {
+            return true;
+        }
+
+        picked = prompts.slice(-range.last);
+
+        if (!toEnd || (offset > 0 && picked.length < range.last)) {
+            return false;
+        }
+    } else {
+        if (range.from > range.to) {
+            return true;
+        }
+
+        picked = prompts.filter((index) => offset + index + 1 >= range.from && offset + index + 1 <= range.to);
+
+        // A range that starts before the window or ends after it, or has no prompt (its error names the session's first
+        // and last prompt).
+        if (offset > range.from - 1 || (!toEnd && offset + turns.length < range.to) || picked.length === 0) {
+            return false;
+        }
+    }
+
+    const start = picked[0] ?? 0;
+    const lastPrompt = picked.at(-1) ?? start;
+    const next = prompts.find((index) => index > lastPrompt);
+
+    // The range's last turn is the one before the next prompt, or the session's last one.
+    if (next === undefined && !toEnd) {
+        return false;
+    }
+
+    const end = next ?? turns.length;
+    return (
+        turns.slice(start, end).some(isWorkPrompt) || (offset === 0 ? true : turns.slice(0, start).some(isWorkPrompt))
+    );
+}
+
+/** The session's first prompt that states work, which names a draft without a title. */
+export function firstWorkPrompt(turns: readonly TranscriptTurn[]): TranscriptTurn | undefined {
+    return turns.find(isWorkPrompt);
 }
 
 function isAbsolutePath(value: string): boolean {
@@ -323,18 +396,27 @@ function goalPrompt(turns: readonly TranscriptTurn[], start: number, end: number
 /** The markdown brief of `range`. Throws `HandoffRangeError` for a range with no prompt in it. */
 export function composeHandoff(options: {
     turns: readonly TranscriptTurn[];
+    /**
+     * The session's turn at which `turns` start: a window of the newest turns that `handoffWindowHolds` accepted. Its
+     * prompts keep their session-wide #N numbers.
+     */
+    offset?: number;
+    /** The session's first work prompt, for a window of the session that may not hold it; null when it has none. */
+    firstWorkPrompt?: TranscriptTurn | null;
     meta: HandoffMeta;
     range: HandoffRange;
 }): HandoffDraft {
     const { turns, meta } = options;
-    const { start, end, prompts } = selectRange(turns, options.range);
+    const offset = options.offset ?? 0;
+    const { start, end, prompts } = selectRange(turns, options.range, offset);
     const slice = turns.slice(start, end);
     const tools = slice.flatMap((turn) => turn.tools);
     const goalTurn = goalPrompt(turns, start, end);
-    const fromNumber = prompts.length > 0 ? (prompts[0] ?? 0) + 1 : 0;
-    const toNumber = prompts.length > 0 ? (prompts.at(-1) ?? 0) + 1 : 0;
+    const fromNumber = prompts.length > 0 ? offset + (prompts[0] ?? 0) + 1 : 0;
+    const toNumber = prompts.length > 0 ? offset + (prompts.at(-1) ?? 0) + 1 : 0;
     // Without a title, the session is named by its first working prompt, not by the range's.
-    const namedBy = turns.find(isWorkPrompt) ?? goalTurn;
+    const first = options.firstWorkPrompt !== undefined ? options.firstWorkPrompt : firstWorkPrompt(turns);
+    const namedBy = first ?? goalTurn;
     const name = meta.title?.trim() || (namedBy ? promptLabel(namedBy.text, 80) : meta.sessionId.slice(0, 8));
     const title = clipOneLine(`Continue: ${name}`, 120);
     const goal = goalTurn ? goalTurn.text.trim() : "";
@@ -394,7 +476,9 @@ export function composeHandoff(options: {
             .filter(Boolean)
             .join(" · ");
         const heading =
-            section.number > 0 ? `**#${start + section.index + 1}** ${section.label}` : `**Before the first prompt**`;
+            section.number > 0
+                ? `**#${offset + start + section.index + 1}** ${section.label}`
+                : `**Before the first prompt**`;
         lines.push(`- ${heading}`);
 
         if (summary) {

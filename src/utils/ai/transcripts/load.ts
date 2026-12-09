@@ -105,6 +105,29 @@ export async function transcriptTurnsWithin(
     return (await allTranscriptTurns(resolved)).map((turn, index) => ({ turn, index }));
 }
 
+/**
+ * Turns `[offset, offset + limit)` of a transcript with their session-wide position (no `offset`: the newest `limit`),
+ * for a caller that reads the newest turns and widens the page until it holds what it needs (the handoff composer). A
+ * large Claude session reads the page through its turn index, built here without a cap; anything else is the whole
+ * parse, every turn, at offset 0.
+ */
+export async function transcriptTurnPage(
+    resolved: ResolvedTranscript,
+    opts: { offset?: number; limit: number }
+): Promise<{ turns: TranscriptTurn[]; offset: number; total: number }> {
+    if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= INDEX_MIN_BYTES) {
+        const page = indexedClaudeEnvelope(resolved, opts, { budget: UNCAPPED_BUILD });
+        if (page?.turnCount !== undefined) {
+            return { turns: page.turns, offset: page.nextOffset - page.turns.length, total: page.turnCount };
+        }
+
+        refuseWholeParse(resolved, "no finished index");
+    }
+
+    const turns = await allTranscriptTurns(resolved);
+    return { turns, offset: 0, total: turns.length };
+}
+
 export interface EnvelopeReadOptions {
     /**
      * A tail request (no offset, no turn list) on a transcript without a turn index reads only the end of its file
