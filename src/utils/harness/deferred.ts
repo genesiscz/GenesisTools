@@ -1,4 +1,4 @@
-import type { NativeSessionReader, SessionChangesRead } from "@genesiscz/utils/agent-sessions/types";
+import type { NativeSessionReader, SessionChangesRead, WindowContext } from "@genesiscz/utils/agent-sessions/types";
 import type { TranscriptTurn } from "@genesiscz/utils/ai/transcripts/types";
 import { requireSibling } from "@genesiscz/utils/fs/module-dir";
 import type { PeerProcess, PeerSessionPart, TranscriptLocator } from "./parts";
@@ -27,10 +27,10 @@ function isTranscriptLocator(value: unknown): value is TranscriptLocator {
 }
 
 /** A window of native records to turns, the shape of `NativeSessionReader.windowTurns`. */
-type WindowTurns = (values: Record<string, unknown>[]) => TranscriptTurn[];
+type WindowTurns = (values: Record<string, unknown>[], context?: WindowContext) => TranscriptTurn[];
 
 function isWindowTurns(value: unknown): value is WindowTurns {
-    return typeof value === "function" && value.length <= 1;
+    return typeof value === "function" && value.length <= 2;
 }
 
 /**
@@ -69,7 +69,7 @@ function lazyExport<T>(
  */
 export function deferredWindowTurns(meta: ImportMeta, module: string, exportName: string): WindowTurns {
     const impl = lazyExport(meta, module, exportName, isWindowTurns, "window-turns function");
-    return (values) => impl()(values);
+    return (values, context) => impl()(values, context);
 }
 
 /** One session's changes as a reader reads them, the shape of `NativeSessionReader.readChanges`. */
