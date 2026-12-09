@@ -521,7 +521,8 @@ final class WorkScreenTests: XCTestCase {
         {"ref":"w_feat0001","state":"active","type":"feature","title":"Show the outline","project":"App",
          "parent":"w_epic0001","children":1,"key":"w_epic0001>w_feat0001","above":"w_epic0001","via":"parent","depth":1,
          "rollup":{"total":2,"open":1,"states":{"open":1,"done":1}},"match":false,"tags":["ux"],"estimate":1.5,
-         "updatedTs":"2026-12-07T10:00:00Z"}
+         "updatedTs":"2026-12-07T10:00:00Z","createdTs":"2026-12-06T10:00:00Z","stateSinceTs":"2026-12-07T09:00:00Z",
+         "blockedBy":0,"blocks":0,"ready":true}
         """.utf8)
         let generated = try JSONDecoder().decode(WorkOutlineResultOption0ValueDataNodesItem.self, from: bytes)
         let node = try JSONDecoder().decode(WorkOutlineNodeValue.self, from: JSONEncoder().encode(generated))
