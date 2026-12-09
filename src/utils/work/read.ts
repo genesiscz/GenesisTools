@@ -191,6 +191,8 @@ export interface ShownComment {
     text?: string;
     edited?: string;
     deleted?: boolean;
+    /** The people its newest text names. */
+    mentions?: string[];
 }
 
 /**
@@ -203,9 +205,15 @@ export function foldComments(log: Change[]): Change[] {
     for (const change of log) {
         const payload = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
         const text = Reflect.get(payload, "text");
+        const mentions = Reflect.get(payload, "mentions");
+        const named = Array.isArray(mentions) ? { mentions: mentions.map(String) } : {};
 
         if (change.kind === "commented") {
-            comments.set(change.seq, { id: String(change.seq), ...(typeof text === "string" ? { text } : {}) });
+            comments.set(change.seq, {
+                id: String(change.seq),
+                ...(typeof text === "string" ? { text } : {}),
+                ...named,
+            });
             continue;
         }
 
@@ -218,10 +226,13 @@ export function foldComments(log: Change[]): Change[] {
         if (change.kind === "comment-edited" && typeof text === "string") {
             target.text = text;
             target.edited = change.ts;
+            delete target.mentions;
+            Object.assign(target, named);
         }
 
         if (change.kind === "comment-deleted") {
             delete target.text;
+            delete target.mentions;
             target.deleted = true;
         }
     }
@@ -294,6 +305,13 @@ export function workerOf(db: Database, id: ItemId): WorkerStamp | null {
     }
 
     return latestClaim(view, item, false) ?? item.worker ?? null;
+}
+
+/** The session that holds a live claim on it (or on its handoff), or null. */
+export function holderOf(db: Database, id: ItemId): WorkerStamp | null {
+    const view = sqlView(db);
+    const item = view.item(id);
+    return item === null ? null : latestClaim(view, item, true);
 }
 
 function latestClaim(view: StoreView, item: Item, activeOnly: boolean): WorkerStamp | null {

@@ -446,11 +446,19 @@ export const workMethods = {
     }),
     comment: defineMethod({
         name: "comment",
-        params: z.object({ ref, text: z.string().min(1) }),
+        params: z.object({
+            ref,
+            text: z.string().min(1),
+            mentions: z
+                .array(z.string().min(1))
+                .optional()
+                .describe("people to mention beside the ones the text names with @ (owner, worker, a session title)"),
+        }),
         result: z.unknown(),
-        resultName: `${reply}, data: { items: Item[] }`,
+        resultName: `${reply}, data: { items: Item[], told?: { worker, receipt: { outcome: delivered|queued|nobody-alive|unknown }, key } }`,
         effect: "reversible",
-        doc: "Add a comment to an item.",
+        reaches: ["user"],
+        doc: "Add a comment to an item. The people it names are kept with it; naming the session that holds the item (@worker or its title) sends it the comment, with a delivery receipt.",
     }),
     commentEdit: defineMethod({
         name: "commentEdit",

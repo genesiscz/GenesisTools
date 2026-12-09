@@ -51,6 +51,8 @@ export interface RankedPayload {
 
 export interface CommentedPayload {
     text: string;
+    /** The people it names, lower case, each once ("owner", a session title as a mention holds it). */
+    mentions?: string[];
 }
 
 /** `comment` is the seq of the `commented` change, the comment's id. */
@@ -58,6 +60,8 @@ export interface CommentEditedPayload {
     comment: number;
     text: string;
     previous: string;
+    /** The people the new text names. */
+    mentions?: string[];
 }
 
 export interface CommentDeletedPayload {

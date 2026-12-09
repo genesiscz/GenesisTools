@@ -14,6 +14,7 @@ import {
 } from "@genesiscz/utils/output/reply";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import { type ChangesResult, changesFeed } from "./changes";
+import { commentAndTell } from "./comment";
 import {
     noteStandingDrift,
     type PullReport,
@@ -1016,7 +1017,16 @@ export const workHandlers: WorkHandlers = {
     },
 
     async comment(p, session) {
-        return run(session, { verb: "comment", ref: p.ref, text: p.text });
+        return commentAndTell(
+            callContext(session),
+            strip({
+                ref: p.ref,
+                text: p.text,
+                mentions: p.mentions,
+                request: session.call.request,
+                dryRun: session.call.dryRun,
+            })
+        );
     },
 
     async commentEdit(p, session) {
