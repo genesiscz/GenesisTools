@@ -4,6 +4,7 @@
  * The face of the value is the same as the read-only cell; an empty cell still takes a press.
  */
 import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
+import { waitAge, waitSaid, waitShort } from "@app/work/ui/features/detail/waits-model";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -17,11 +18,12 @@ import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Check, Pencil } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-export type EditField = "severity" | "for" | "tags" | "due" | "estimate";
+export type EditField = "severity" | "for" | "waiting" | "tags" | "due" | "estimate";
 
 const FIELD_NAME: Record<EditField, string> = {
     severity: "severity",
     for: "who it is for",
+    waiting: "wait",
     tags: "tags",
     due: "due day",
     estimate: "estimate",
@@ -57,6 +59,15 @@ function Face({ field, node }: { field: EditField; node: OutlineNode }): ReactNo
         return node.for === undefined ? null : <span className="min-w-0 truncate">{node.for}</span>;
     }
 
+    if (field === "waiting") {
+        return node.waiting === undefined ? null : (
+            <span className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 truncate">{waitShort(node.waiting)}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">{waitAge(node.waiting.since)}</span>
+            </span>
+        );
+    }
+
     if (field === "tags") {
         return node.tags.length === 0 ? null : (
             <span className="flex min-w-0 items-center gap-1 overflow-hidden">
@@ -90,6 +101,8 @@ function said(field: EditField, node: OutlineNode): string {
             return severityFace(node.severity)?.label ?? "No severity";
         case "for":
             return node.for ?? "Nobody";
+        case "waiting":
+            return node.waiting === undefined ? "Not waiting" : waitSaid(node.waiting);
         case "tags":
             return node.tags.length === 0 ? "No tags" : node.tags.join(", ");
         case "due":
@@ -248,6 +261,17 @@ function Editor({ field, node, onDone }: { field: EditField; node: OutlineNode; 
     if (field === "for") {
         return (
             <PersonPicker project={node.project} value={node.for} onChange={(person) => save({ for: person ?? "" })} />
+        );
+    }
+
+    if (field === "waiting") {
+        // A pick starts or moves the wait (an answer by default); Nobody ends it.
+        return (
+            <PersonPicker
+                project={node.project}
+                value={node.waiting?.who}
+                onChange={(person) => save({ waitingFor: person })}
+            />
         );
     }
 

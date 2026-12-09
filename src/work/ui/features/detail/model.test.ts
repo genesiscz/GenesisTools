@@ -18,6 +18,15 @@ import {
     textDiff,
     valuesBefore,
 } from "./model";
+import {
+    triggerCall,
+    triggerCheckWords,
+    triggerEventWords,
+    waitAge,
+    waitKindOf,
+    waitSaid,
+    waitShort,
+} from "./waits-model";
 
 const owner: Actor = {
     kind: "owner",
@@ -186,5 +195,117 @@ describe("item detail model", () => {
         expect(childTypes("epic")).not.toContain("epic");
         expect(childTypes("task")[0]).toBe("task");
         expect(childTypes("task")).toContain("epic");
+    });
+});
+
+describe("waits, triggers and close checks (spec WorkWaitsTriggers P6)", () => {
+    const kinds = [
+        {
+            id: "github-pr",
+            label: "GitHub PR",
+            events: [
+                { id: "merged", label: "merged" },
+                { id: "approved", label: "approved", arg: "user" as const },
+            ],
+        },
+        {
+            id: "ado-item",
+            label: "ADO work item",
+            events: [{ id: "state-is", label: "reaches the state", arg: "state" as const }],
+        },
+    ];
+
+    test("a wait reads as who and what, with its age in days", () => {
+        const now = new Date("2026-12-09T12:00:00.000Z");
+        expect(waitShort({ who: "UX", what: "answer" })).toBe("UX · answer");
+        expect(waitAge("2026-12-09T08:00:00.000Z", now)).toBe("today");
+        expect(waitAge("2026-12-06T08:00:00.000Z", now)).toBe("3 d");
+        expect(waitSaid({ who: "UX", what: "review", since: "2026-12-06T08:00:00.000Z" })).toMatch(
+            /^Waits for UX: a review, since /
+        );
+        expect(waitKindOf("deploy")).toBe("deploy");
+        expect(waitKindOf("lunch")).toBeUndefined();
+    });
+
+    test("an event reads in the kind's own words, with its argument", () => {
+        expect(triggerEventWords({ kind: "github-pr", on: "approved", arg: "alice" }, kinds)).toBe("approved by alice");
+        expect(triggerEventWords({ kind: "ado-item", on: "state-is", arg: "Done" }, kinds)).toBe(
+            "reaches the state Done"
+        );
+        expect(triggerEventWords({ kind: "github-pr", on: "merged" }, kinds)).toBe("merged");
+        expect(triggerEventWords({ kind: "gone", on: "fired" }, kinds)).toBe("fired");
+    });
+
+    test("a last check reads as not yet, as a time, or as a failure with its reason", () => {
+        const never = { lastCheckTs: null, nextCheckTs: null, failures: 0, lastError: null };
+        expect(triggerCheckWords(undefined)).toEqual({ text: "Not checked yet", failing: false });
+        expect(triggerCheckWords(never).text).toBe("Not checked yet");
+        expect(triggerCheckWords({ ...never, lastCheckTs: "2026-12-09T10:00:00.000Z" })).toMatchObject({
+            failing: false,
+        });
+        expect(triggerCheckWords({ ...never, failures: 2, lastError: "gh: not logged in" })).toEqual({
+            text: "Failed 2 times: gh: not logged in",
+            failing: true,
+        });
+    });
+
+    test("the add form leaves the kind and the event to the store unless a kind is picked", () => {
+        const form = { kind: "", target: " 2026-12-20 ", on: "merged", arg: "", effect: "ready" as const };
+        expect(triggerCall("w_a", form)).toEqual({ ref: "w_a", target: "2026-12-20", effect: "ready" });
+        expect(
+            triggerCall("w_a", {
+                kind: "github-pr",
+                target: "owner/repo#4",
+                on: "approved",
+                arg: " alice ",
+                effect: "note",
+            })
+        ).toEqual({
+            ref: "w_a",
+            target: "owner/repo#4",
+            kind: "github-pr",
+            on: "approved",
+            arg: "alice",
+            effect: "note",
+        });
+        expect(triggerCall("w_a", { ...form, target: "  " })).toHaveProperty("error");
+    });
+
+    test("the wait, the close check and the triggers stay out of the field rows, and their changes read as words", () => {
+        const def = {
+            id: "r3",
+            kind: "date",
+            target: "2026-12-20",
+            on: "reached",
+            effect: "ready" as const,
+            addedTs: "2026-12-09T10:00:00.000Z",
+        };
+        expect(
+            fieldRows({
+                where: "a.ts:3",
+                waitingFor: { who: "UX", what: "answer", since: "2026-12-09T10:00:00.000Z" },
+                closeCheck: { text: "the icon matches" },
+                triggers: [def],
+            })
+        ).toEqual([{ key: "where", label: "Where", value: "a.ts:3" }]);
+        expect(changeLine(change("edited", { set: { fields: { triggers: [def] } } })).meta).toBe(
+            "fields: triggers date 2026-12-20 · reached"
+        );
+        expect(changeLine(change("edited", { set: { fields: { triggers: [] } } })).meta).toBe("fields: triggers none");
+        expect(
+            changeLine(
+                change("triggered", {
+                    trigger: def,
+                    event: "reached",
+                    text: "2026-12-20 is reached",
+                    url: "https://example.com/pr/4",
+                    set: {},
+                })
+            )
+        ).toMatchObject({
+            title: "fired a trigger: 2026-12-20 is reached",
+            meta: "https://example.com/pr/4",
+            tone: "success",
+        });
     });
 });

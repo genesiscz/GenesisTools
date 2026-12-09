@@ -12,6 +12,7 @@ import {
     titleOptions,
     toggleIn,
     vocabOptions,
+    waitingLabel,
     workerLabel,
 } from "@app/work/ui/features/filters/filters";
 import { useFacets, useItem, useOutline, workQuery } from "@app/work/ui/lib/hooks";
@@ -109,6 +110,22 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
     ];
     const forWhom = [...new Set((nodes ?? []).flatMap((node) => (node.for === undefined ? [] : [node.for])))].sort();
     const parents = titleOptions(foundItems(epics.data ?? []));
+    // Whom items wait for, counted by the store without case; a who in the address stays even with no item left.
+    const waits = facets.data?.waiting;
+    const waitingValues = Object.entries(waits ?? {})
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, WORKER_LIMIT)
+        .map(([value, count]) => ({ value, count: count as number | undefined }));
+
+    for (const who of search.waiting ?? []) {
+        const word = who.toLowerCase();
+
+        if (word !== "any" && word !== "none" && !waitingValues.some((entry) => sameTag(entry.value, who))) {
+            waitingValues.push({ value: who, count: 0 });
+        }
+    }
+
+    const waitingAny = waits === undefined ? undefined : Object.values(waits).reduce((sum, n) => sum + n, 0);
 
     const specs: FilterFieldSpec[] = [
         {
@@ -199,6 +216,22 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
                 on: search.createdBy?.includes(value) === true,
             })),
             toggle: (value) => ({ createdBy: toggleIn(search.createdBy, value) }),
+        },
+        {
+            id: "waiting",
+            label: "Waiting for",
+            multi: true,
+            options: [
+                { value: "any", count: waitingAny },
+                { value: "none", count: undefined as number | undefined },
+                ...waitingValues,
+            ].map((entry) => ({
+                value: entry.value,
+                label: waitingLabel(entry.value),
+                count: entry.count,
+                on: search.waiting?.some((value) => sameTag(value, entry.value)) === true,
+            })),
+            toggle: (value) => ({ waiting: toggleTag(search.waiting, value) }),
         },
         {
             id: "under",
