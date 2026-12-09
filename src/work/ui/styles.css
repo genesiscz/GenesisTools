@@ -283,8 +283,16 @@
 }
 
 /* The kit's own tokens per look: Cyberpunk turns the lines, the raised surfaces and the accent to its cyan, Gold
-   bento raises its surfaces warm and rounds the rows. Native keeps the theme's values. */
+   bento raises its surfaces warm and rounds the rows. Native keeps the theme's values. With the kit palette
+   (data-look="vitrinka" on the same root) the kit's tokens win, so these stay out (W3-44); the sidebar's tokens are
+   the shell's and follow the theme either way (W2-3). */
 .cyberpunk {
+    --sidebar: color-mix(in oklab, var(--secondary) 6%, var(--background));
+    --sidebar-border: color-mix(in oklab, var(--secondary) 30%, var(--background));
+    --sidebar-primary: var(--secondary);
+}
+
+.cyberpunk:not([data-look="vitrinka"]) {
     --hairline: color-mix(in oklab, var(--secondary) 28%, var(--background));
     --hairline-2: color-mix(in oklab, var(--secondary) 42%, var(--background));
     --surface: color-mix(in oklab, var(--secondary) 7%, var(--card));
@@ -292,9 +300,6 @@
     --vk-accent: var(--secondary);
     --vk-accent-ink: var(--secondary);
     --vk-on-accent: var(--secondary-foreground);
-    --sidebar: color-mix(in oklab, var(--secondary) 6%, var(--background));
-    --sidebar-border: color-mix(in oklab, var(--secondary) 30%, var(--background));
-    --sidebar-primary: var(--secondary);
 }
 
 .cyberpunk .kit-row {
@@ -310,7 +315,7 @@
     box-shadow: inset 2px 0 0 var(--secondary);
 }
 
-.gold-bento {
+.gold-bento:not([data-look="vitrinka"]) {
     --hairline: color-mix(in oklab, var(--primary) 14%, var(--background));
     --surface: color-mix(in oklab, var(--primary) 5%, var(--card));
 }
