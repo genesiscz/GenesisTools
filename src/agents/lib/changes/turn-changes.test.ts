@@ -528,6 +528,29 @@ it("covers a period's script writer in one round when an edited script runs betw
     });
 });
 
+it("verifies a period's window against the full read of the same period, not the turns after it", async () => {
+    const { f, since, until } = periodFixture();
+    if (!f.transcript) {
+        throw new Error("missing Claude fixture");
+    }
+    // t38 changes a file: past the window's end, so the window leaves it out and the check must too.
+    appendFileSync(f.transcript, `${jsonl(createFile("t38", "after", `${REPO}/after`, 385))}\n`);
+    await inFixture(f, async () => {
+        await env.testing.withOverrides({ GENESIS_TOOLS_CHANGES_VERIFY: "1" }, async () => {
+            const rounds: ChangesRound[] = [];
+            loadRecentSessionChanges({
+                sessionId: f.session,
+                log: f.rows,
+                count: 0,
+                since,
+                until,
+                onRound: (round) => rounds.push(round),
+            });
+            expect(rounds.map((round) => round.fallback)).toEqual([undefined]);
+        });
+    });
+});
+
 it("reads a window again while the live transcript changes under it, and uses the full read after 3 tries", async () => {
     const f = claudeFixture("basic");
     if (!f.transcript) {

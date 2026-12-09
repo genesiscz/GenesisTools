@@ -292,10 +292,14 @@ export function loadRecentSessionChanges(input: {
             );
             if (verify) {
                 const expected = full();
+                // A period's window leaves out the turns after `until`, so only the period itself is compared.
                 const pick = (from: ComputedSessionChanges) =>
                     since === undefined
                         ? lastChangedTurns(from, count)
-                        : from.turns.filter((turn) => turn.files.length > 0 && !(Date.parse(turn.at ?? "") < since));
+                        : from.turns.filter((turn) => {
+                              const at = Date.parse(turn.at ?? "");
+                              return turn.files.length > 0 && !(at < since) && !(until !== undefined && at > until);
+                          });
                 const selected = pick(changes);
                 const other = pick(expected);
                 const mismatch = selected.findIndex((turn, i) => {
