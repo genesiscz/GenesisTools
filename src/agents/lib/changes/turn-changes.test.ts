@@ -528,6 +528,36 @@ it("covers a period's script writer in one round when an edited script runs betw
     });
 });
 
+it("leaves out a row logged under its call's own id when that call finished past the window's end", async () => {
+    const { f, since, until } = periodFixture();
+    if (!f.transcript) {
+        throw new Error("missing Claude fixture");
+    }
+    appendFileSync(
+        f.transcript,
+        `${jsonl([use("after-run", "Bash", { command: "echo x > x.txt" }, 381), result("t38", "after-run", 382)])}\n`
+    );
+    // The hook logged this row without the prompt, under the call's id: no turn of the ledger, so no later turn.
+    f.rows.push(row(f, "after-run", `${REPO}/x.txt`, 383, "after-run"));
+    await inFixture(f, async () => {
+        const rounds: ChangesRound[] = [];
+        const recent = loadRecentSessionChanges({
+            sessionId: f.session,
+            log: f.rows,
+            count: 0,
+            since,
+            until,
+            onRound: (round) => rounds.push(round),
+        });
+        const full = loadSessionChanges({ sessionId: f.session, log: f.rows, onlySince: since });
+        expect(rounds.map((round) => [round.rows, round.fallback])).toEqual([
+            [0, undefined],
+            [0, undefined],
+        ]);
+        expect(periodView(recent, since, until)).toBe(periodView(full, since, until));
+    });
+});
+
 it("verifies a period's window against the full read of the same period, not the turns after it", async () => {
     const { f, since, until } = periodFixture();
     if (!f.transcript) {

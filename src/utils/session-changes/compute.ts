@@ -748,6 +748,13 @@ export function computeChanges(
             if (finishedTurn && window.earlierTurns.has(finishedTurn) && !promptTurns?.has(row.turn)) {
                 return false;
             }
+
+            // Its call finished in a turn past the window's end, which the full read moves it to: none of its touches
+            // land in a turn this window computes. A row logged under the call's own id has no turn of the ledger, so
+            // the filter of later turns above lets it through, and covering it could never hold the call.
+            if (finishedTurn && window.laterTurns.has(finishedTurn) && !promptTurns?.has(row.turn)) {
+                return false;
+            }
             cover.add(row.toolUseId);
             triggers.rows++;
             return false;
