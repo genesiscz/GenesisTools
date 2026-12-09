@@ -29,6 +29,9 @@ import {
 import { addDays, addMonths, localDay, monthLabel, monthOf, shortDay, WEEKDAY_LABELS, weekOf } from "./days";
 import { ProjectSelect, scopeParams, useOpenItem, WithDetail } from "./parts";
 
+/** The overdue cards the strip above the month shows; the rest are counted after them. */
+const OVERDUE_SHOWN = 20;
+
 export interface CalendarSearch {
     mode?: CalendarMode;
     /** Any day of the shown month or week; today when absent. */
@@ -141,14 +144,22 @@ export function CalendarPage({
                         {overdue.length > 0 && (
                             <section
                                 aria-label="Overdue"
-                                className="flex items-center gap-2 overflow-x-auto rounded-md border border-[var(--work-hairline)] px-2 py-1.5"
+                                className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--work-hairline)] px-2 py-1.5"
                             >
                                 <span className="work-tone-danger flex-none text-xs font-medium">
                                     {overdue.length} overdue
                                 </span>
-                                {overdue.slice(0, 20).map((node) => (
+                                {overdue.slice(0, OVERDUE_SHOWN).map((node) => (
                                     <Card key={node.ref} node={node} today={today} onOpen={onOpenItem} showDay />
                                 ))}
+                                {overdue.length > OVERDUE_SHOWN && (
+                                    <span
+                                        className="work-count"
+                                        title="The strip shows the oldest ones. The Overdue view of a project lists them all."
+                                    >
+                                        {overdue.length - OVERDUE_SHOWN} more
+                                    </span>
+                                )}
                             </section>
                         )}
                         <div className="flex min-h-0 flex-1 gap-3">
