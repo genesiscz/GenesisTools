@@ -570,6 +570,8 @@ private struct WorkTriggerRowView: View {
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(KitPalette.hairline))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.detail.trigger.\(def.id)")
+        // At rest the remove control draws without its responder, as every row's controls do.
+        .liveRow()
     }
 }
 
