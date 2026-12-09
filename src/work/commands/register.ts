@@ -7,18 +7,22 @@ import { decisionFiles } from "@app/question/lib/decisions/paths";
 import { kindOf, readDecisions } from "@app/question/lib/decisions/store";
 import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import type { FormatFlags } from "@genesiscz/utils/output/formats";
 import { defineFormatter, emit, type Formatter } from "@genesiscz/utils/output/formatter";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
+import * as p from "@genesiscz/utils/prompts/p";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import { WORK_CLI_POSITIONAL, type WorkMethodName, workApi, workMethods } from "@genesiscz/utils/work/api";
+import { actorLabel } from "@genesiscz/utils/work/changes";
 import { callOptionsOf } from "@genesiscz/utils/work/door";
 import { workFormatters } from "@genesiscz/utils/work/formatters";
 import { type MirrorReport, mirrorSessionTodos } from "@genesiscz/utils/work/legacy/session-todos";
 import { ingestLegacyHandoff } from "@genesiscz/utils/work/legacy/shadow";
-import { showItem } from "@genesiscz/utils/work/read";
+import type { CloseCheck } from "@genesiscz/utils/work/model/item";
+import { type ShowResult, showItem } from "@genesiscz/utils/work/read";
 import { setWorkConfigValue, workConfigPath } from "@genesiscz/utils/work/rules/load";
 import { openWorkDb, withWorkDb } from "@genesiscz/utils/work/store/db";
 import type { Command } from "commander";
@@ -57,6 +61,13 @@ const VIEW_OPTIONS: Partial<Record<WorkMethodName, { flags: string; description:
     context: [{ flags: "--explain", description: "print the evidence of each fact and the candidates that lost" }],
     config: [{ flags: "--explain", description: "print the value of each layer" }],
     watch: [{ flags: "--off", description: "stop watching (the method's on: false)" }],
+    finish: [
+        {
+            flags: "--run-check",
+            description:
+                "run the item's stored close-check command first (a terminal only, after a yes); exit 0 adds it to the proof",
+        },
+    ],
 };
 
 function isMethod(name: string): name is WorkMethodName {
@@ -122,6 +133,17 @@ export async function runMethod(
         }
     }
 
+    if (method === "finish") {
+        const prepared = await prepareFinish(params, extra.runCheck === true, cliFinishIo());
+
+        if ("refused" in prepared) {
+            emitAs(prepared.refused, workFormatters().finish, formatFlags(extra));
+            return;
+        }
+
+        Object.assign(params, prepared.params);
+    }
+
     const reply = await callWorkHere(method, params, { ...callOptionsOf(extra), quiet: false });
     const formatters = workFormatters({
         ...(typeof params.section === "string" ? { section: params.section } : {}),
@@ -133,6 +155,182 @@ export async function runMethod(
 }
 
 const fileFormatter = defineFormatter<{ file: string }>({ text: (d) => [`wrote ${d.file}`] });
+
+/** What `finish --run-check` may do where it runs (spec 2026-12-09, P5 decision 3). */
+export type CloseCheckRun = "run" | "needs-tty" | "no-command";
+
+export function closeCheckRunPolicy(input: {
+    stdinTTY: boolean;
+    stdoutTTY: boolean;
+    hasCommand: boolean;
+}): CloseCheckRun {
+    if (!input.hasCommand) {
+        return "no-command";
+    }
+
+    return input.stdinTTY && input.stdoutTTY ? "run" : "needs-tty";
+}
+
+/** An item's close check and the change that set it, which the CLI shows before it runs the command. */
+export interface CloseCheckFacts {
+    check: CloseCheck;
+    setBy: string | null;
+    setTs: string | null;
+}
+
+function setsCloseCheck(payload: unknown): boolean {
+    if (typeof payload !== "object" || payload === null) {
+        return false;
+    }
+
+    const patch = "set" in payload && typeof payload.set === "object" && payload.set !== null ? payload.set : payload;
+    const fields = "fields" in patch ? patch.fields : undefined;
+    return typeof fields === "object" && fields !== null && "closeCheck" in fields;
+}
+
+export function closeCheckFacts(shown: ShowResult | null): CloseCheckFacts | null {
+    const check = shown?.item.fields.closeCheck;
+
+    if (shown === null || check === undefined) {
+        return null;
+    }
+
+    const setter = shown.log.findLast((change) => setsCloseCheck(change.payload));
+    return { check, setBy: setter !== undefined ? actorLabel(setter.actor) : null, setTs: setter?.ts ?? null };
+}
+
+/** What the CLI part of finish reads and asks; the tests pass a fake. */
+export interface FinishIo {
+    stdinTTY: boolean;
+    stdoutTTY: boolean;
+    cwd: string;
+    closeCheckOf(ref: string): CloseCheckFacts | null;
+    say(line: string): void;
+    confirm(question: string): Promise<boolean>;
+    /** The proof line typed at the prompt; null when the prompt was cancelled. */
+    askProof(): Promise<string | null>;
+    /** The command's exit code; null when a signal or the timeout ended it. */
+    runShell(command: string, cwd: string): Promise<number | null>;
+}
+
+const CLOSE_CHECK_TIMEOUT_MS = 10 * 60_000;
+
+function closeCheckLines(ref: string, facts: CloseCheckFacts): string[] {
+    const setBy =
+        facts.setBy !== null
+            ? [`  set by ${facts.setBy}${facts.setTs !== null ? ` at ${facts.setTs.slice(0, 16)}` : ""}`]
+            : [];
+    return [
+        `How to verify ${ref} can be closed: ${facts.check.text}`,
+        ...(facts.check.command !== undefined ? [`  $ ${facts.check.command}`] : []),
+        ...setBy,
+    ];
+}
+
+function finishRefused(code: string, message: string, data?: Record<string, unknown>): { refused: Reply<never> } {
+    return {
+        refused: failReply("finish", [{ ...errorDiagnostic(code, message), ...(data !== undefined ? { data } : {}) }]),
+    };
+}
+
+/**
+ * The CLI's own part of finish (spec 2026-12-09, P5): the proof prompt on a terminal, and `--run-check`, which runs
+ * the stored close-check command only on a terminal and only after a yes. It writes nothing; the finish call after it
+ * does. A stored command never runs from MCP, the web door, the Swift client or the daemon: none of them has this.
+ */
+export async function prepareFinish(
+    params: Record<string, unknown>,
+    runCheck: boolean,
+    io: FinishIo
+): Promise<{ params: Record<string, unknown> } | { refused: Reply<never> }> {
+    const ref = typeof params.ref === "string" ? params.ref : "";
+    const given = typeof params.proof === "string" && params.proof.trim().length > 0 ? params.proof.trim() : undefined;
+    const facts = io.closeCheckOf(ref);
+    const terminal = io.stdinTTY && io.stdoutTTY;
+
+    if (!runCheck) {
+        if (given !== undefined || !terminal) {
+            return { params };
+        }
+
+        for (const line of facts !== null ? closeCheckLines(ref, facts) : []) {
+            io.say(line);
+        }
+
+        const typed = (await io.askProof())?.trim();
+        return { params: typed !== undefined && typed.length > 0 ? { ...params, proof: typed } : params };
+    }
+
+    const command = facts?.check.command;
+    const policy = closeCheckRunPolicy({
+        stdinTTY: io.stdinTTY,
+        stdoutTTY: io.stdoutTTY,
+        hasCommand: command !== undefined,
+    });
+
+    if (policy === "no-command" || facts === null || command === undefined) {
+        return finishRefused(
+            "NO_CLOSE_CHECK_COMMAND",
+            `${ref} has no close-check command to run; nothing was finished.`
+        );
+    }
+
+    if (policy === "needs-tty") {
+        return finishRefused(
+            "CLOSE_CHECK_NEEDS_TTY",
+            `--run-check runs a stored command only on a terminal, after a yes. Run it in your own shell, then finish with its proof; nothing was finished:\n  $ ${command}`,
+            { command }
+        );
+    }
+
+    for (const line of closeCheckLines(ref, facts)) {
+        io.say(line);
+    }
+
+    if (!(await io.confirm(`Run this command in ${io.cwd}?`))) {
+        return finishRefused("CLOSE_CHECK_DECLINED", "The close check did not run; nothing was finished.");
+    }
+
+    const proof = given ?? (await io.askProof())?.trim();
+    const exit = await io.runShell(command, io.cwd);
+
+    if (exit !== 0) {
+        return finishRefused(
+            "CLOSE_CHECK_FAILED",
+            `The close check \`${command}\` ${exit === null ? "was stopped (a signal or the 10 minute limit)" : `exited ${exit}`}; nothing was finished.`,
+            { command, exit }
+        );
+    }
+
+    const ran = `Close check \`${command}\` exited 0 in ${io.cwd}`;
+    return { params: { ...params, proof: proof !== undefined && proof.length > 0 ? `${proof}. ${ran}` : ran } };
+}
+
+function cliFinishIo(): FinishIo {
+    return {
+        stdinTTY: process.stdin.isTTY === true,
+        stdoutTTY: process.stdout.isTTY === true,
+        cwd: process.cwd(),
+        closeCheckOf: (ref) => withWorkDb(undefined, (db) => closeCheckFacts(showItem(db, ref))),
+        say: (line) => out.printlnErr(line),
+        confirm: async (message) => (await p.confirm({ message, initialValue: false, cancel: "back" })) === true,
+        askProof: async () => {
+            const typed = await p.text({ message: "Proof: the command, where it ran, the commit", cancel: "back" });
+            return typeof typed === "string" ? typed : null;
+        },
+        runShell: async (command, cwd) => {
+            const child = Bun.spawn([env.paths.getShell(), "-c", command], {
+                cwd,
+                stdin: "inherit",
+                stdout: "inherit",
+                stderr: "inherit",
+                timeout: CLOSE_CHECK_TIMEOUT_MS,
+            });
+            const code = await child.exited;
+            return child.signalCode !== null ? null : code;
+        },
+    };
+}
 
 /** The daemon task runs a pass every five minutes; each trigger's own next check decides whether it reads. */
 const TRIGGERS_EVERY = "every 5 minutes";
