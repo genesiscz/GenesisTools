@@ -69,6 +69,7 @@ test("a registered fourth provider supports listing, content, detail and unavail
                 pendingCall: () => null,
             },
             windowTurns: () => [],
+            windowRow: () => null,
             readBackward: noBackwardRead,
             continuedIn: noContinuedIn,
             currentModel: noCurrentModel,
