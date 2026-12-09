@@ -493,7 +493,7 @@ export function addTags(tags: readonly string[], typed: string): string[] {
 const FIELD_LABEL: Record<string, string> = {
     where: "Where",
     why: "Why",
-    userSees: "A user sees",
+    userSees: "What a user sees",
     cost: "Cost",
     measured: "Measured",
     existedBefore: "Existed before",
