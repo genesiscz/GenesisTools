@@ -106,11 +106,12 @@ public final class JSONRPCSocketClient: @unchecked Sendable {
         public var errorDescription: String? {
             switch self {
             case let .remote(_, message): return message
-            case let .connect(code): return "the recorder's socket refused (\(String(cString: strerror(code))))"
+            // The recorder and the GenesisTools service both answer through this client.
+            case let .connect(code): return "the service's socket refused (\(String(cString: strerror(code))))"
             case .pathTooLong: return "the socket path is longer than a Unix socket allows"
-            case .notConnected: return "not connected to the recorder"
-            case let .timeout(method): return "the recorder did not answer \(method) in time"
-            case .closed: return "the recorder closed the connection"
+            case .notConnected: return "not connected to the service"
+            case let .timeout(method): return "the service did not answer \(method) in time"
+            case .closed: return "the service closed the connection"
             case .badMessage: return "the call could not be encoded"
             }
         }
