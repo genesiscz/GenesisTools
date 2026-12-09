@@ -2,8 +2,9 @@
  * The trigger kinds. A new kind is one folder beside these and one row here; the library reaches the table through
  * the `TriggerPort` (`WorkPorts.triggers`), and a saved trigger names its kind by the row's key.
  */
-import { isTaskRegistered } from "@app/daemon/lib/register";
+
 import { batteryPower } from "@genesiscz/utils/compress/transparent-run";
+import { isTaskRegistered } from "@genesiscz/utils/daemon/register";
 import type { PowerSource, TriggerKind, TriggerPort } from "@genesiscz/utils/work/triggers/types";
 import { adoItemKind } from "./ado-item";
 import { dateKind } from "./date";
