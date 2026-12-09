@@ -25,7 +25,13 @@ import { legacyHandoffs } from "./adapters";
 import { ownerAtSurface } from "./adapters/actor";
 import { openLegacySource } from "./adapters/legacy-source";
 import { BATCH_CALLS, BATCH_EXAMPLE, batchVerbs } from "./commands/batch-help";
-import { registerWorkCommands } from "./commands/register";
+import {
+    closeCheckFacts,
+    closeCheckRunPolicy,
+    type FinishIo,
+    prepareFinish,
+    registerWorkCommands,
+} from "./commands/register";
 import { connectorPort, syncNeededAfter } from "./connectors";
 import {
     factsOfPatch,
@@ -1324,5 +1330,110 @@ describe("unaccept and logged hours (UX round F1)", () => {
         const other: Actor = { ...actor, sessionId: "sess-other" };
         await callWork("release", { ref: id }, { ...session(), ctx: { ...ctx(), actor: other } });
         expect(showItem(db, id)?.item.state).toBe("active");
+    });
+});
+
+describe("the close check on the CLI (waits P5)", () => {
+    function session(): WorkSession {
+        return {
+            ctx: ctx(),
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("these calls need no context report");
+            },
+        };
+    }
+
+    function io(over: Partial<FinishIo> = {}): FinishIo & { said: string[]; ran: string[] } {
+        const said: string[] = [];
+        const ran: string[] = [];
+        return {
+            stdinTTY: false,
+            stdoutTTY: false,
+            cwd: "/work/repo",
+            closeCheckOf: (ref) => closeCheckFacts(showItem(db, ref)),
+            say: (line) => void said.push(line),
+            confirm: async () => true,
+            askProof: async () => "typed proof",
+            runShell: async (command) => {
+                ran.push(command);
+                return 0;
+            },
+            ...over,
+            said,
+            ran,
+        };
+    }
+
+    async function withCheck(command?: string): Promise<string> {
+        const reply = await callWork(
+            "add",
+            { title: "banner text", type: "task", closeCheck: "the banner shows", closeCheckCommand: command },
+            session()
+        );
+        return reply.ok ? String((reply.data as { items: Item[] }).items[0].id) : "";
+    }
+
+    test("the policy runs a stored command only with a command and both ends on a terminal", () => {
+        expect(closeCheckRunPolicy({ stdinTTY: true, stdoutTTY: true, hasCommand: true })).toBe("run");
+        expect(closeCheckRunPolicy({ stdinTTY: true, stdoutTTY: false, hasCommand: true })).toBe("needs-tty");
+        expect(closeCheckRunPolicy({ stdinTTY: false, stdoutTTY: true, hasCommand: true })).toBe("needs-tty");
+        expect(closeCheckRunPolicy({ stdinTTY: false, stdoutTTY: false, hasCommand: true })).toBe("needs-tty");
+        expect(closeCheckRunPolicy({ stdinTTY: true, stdoutTTY: true, hasCommand: false })).toBe("no-command");
+    });
+
+    test("--run-check without a terminal refuses, names the command, runs nothing and writes nothing", async () => {
+        const ref = await withCheck("bun test banner");
+        const head = journalHead(db);
+        const fake = io();
+        const prepared = await prepareFinish({ ref, proof: "x" }, true, fake);
+
+        expect("refused" in prepared && prepared.refused.diagnostics[0]).toMatchObject({
+            code: "CLOSE_CHECK_NEEDS_TTY",
+            data: { command: "bun test banner" },
+        });
+        expect("refused" in prepared ? prepared.refused.diagnostics[0].message : "").toContain("$ bun test banner");
+        expect(fake.ran).toEqual([]);
+        expect(journalHead(db)).toBe(head);
+        expect(sqlView(db).resolve(ref)?.item.state).toBe("open");
+
+        const bare = await withCheck();
+        const none = await prepareFinish({ ref: bare, proof: "x" }, true, io({ stdinTTY: true, stdoutTTY: true }));
+        expect("refused" in none && none.refused.diagnostics[0].code).toBe("NO_CLOSE_CHECK_COMMAND");
+    });
+
+    test("on a terminal it shows who set the check, asks, runs it, and adds the exit to the proof", async () => {
+        const ref = await withCheck("bun test banner");
+        const terminal = io({ stdinTTY: true, stdoutTTY: true });
+        const prepared = await prepareFinish({ ref, proof: "merged in owner/repo#42" }, true, terminal);
+
+        expect(prepared).toEqual({
+            params: { ref, proof: "merged in owner/repo#42. Close check `bun test banner` exited 0 in /work/repo" },
+        });
+        expect(terminal.ran).toEqual(["bun test banner"]);
+        expect(terminal.said[0]).toBe(`How to verify ${ref} can be closed: the banner shows`);
+        expect(terminal.said[1]).toBe("  $ bun test banner");
+        expect(terminal.said[2]).toStartWith("  set by ");
+
+        const failed = await prepareFinish(
+            { ref, proof: "x" },
+            true,
+            io({ stdinTTY: true, stdoutTTY: true, runShell: async () => 3 })
+        );
+        expect("refused" in failed && failed.refused.diagnostics[0]).toMatchObject({
+            code: "CLOSE_CHECK_FAILED",
+            data: { exit: 3 },
+        });
+        const declined = await prepareFinish(
+            { ref, proof: "x" },
+            true,
+            io({ stdinTTY: true, stdoutTTY: true, confirm: async () => false })
+        );
+        expect("refused" in declined && declined.refused.diagnostics[0].code).toBe("CLOSE_CHECK_DECLINED");
+
+        const asked = await prepareFinish({ ref }, false, io({ stdinTTY: true, stdoutTTY: true }));
+        expect(asked).toEqual({ params: { ref, proof: "typed proof" } });
+        expect(await prepareFinish({ ref }, false, io())).toEqual({ params: { ref } });
     });
 });
