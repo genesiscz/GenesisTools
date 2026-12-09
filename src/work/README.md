@@ -283,13 +283,18 @@ tools work config set machine.triggers.batteryEveryMinutes 30    # the slow cade
 
 **Reminders.** The same pass tells the inbox about due days: on an open item's due day and again on the day after,
 each once, from 09:00 local time. A day the Mac slept through is not told late, and an item due long ago sends
-nothing. The journal keeps one `reminded` change per reminder (it changes nothing on the item and keeps its
-revision), and its notify action is `due` (default level `inbox`). Due reminders are on by default: a due day is set
-on purpose, and the inbox line is the only notice when the list is closed.
+nothing. It also nudges a wait once when it has been open 7 days ("Card icon: has waited 7 days for UX (answer)");
+a new who or what starts the wait again, with its own nudge. The journal keeps one `reminded` change per reminder (it
+changes nothing on the item and keeps its revision). The notify actions are `due` and `wait-nudge` (default level
+`inbox` for both). Both are on by default: a due day is set on purpose, a wait that nobody answers for a week is the
+case the nudge exists for, and the inbox line is the only notice when the list is closed.
 
 ```bash
 tools work config set machine.reminders.due.enabled false        # no due reminders on this Mac (default true)
 tools work config set machine.reminders.due.hour 8               # the first hour a due reminder goes out (default 9)
+tools work config set machine.reminders.wait.afterDays 14        # nudge a wait after 14 days (default 7, 1 to 365)
+tools work config set machine.reminders.wait.enabled false       # no wait nudges on this Mac (default true)
+tools work list --waiting-for any --waiting-days 7               # the waits older than a week
 ```
 
 On battery only a forge check slows down or stops; a day is checked as on power. `tools work triggers` prints each armed trigger with its last

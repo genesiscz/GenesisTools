@@ -264,9 +264,10 @@ export const triggersResultSchema = z.object({
         onBattery: z.enum(TRIGGER_BATTERY_MODES),
         batteryEveryMinutes: z.number().int(),
     }),
-    // Reminders (w_q6oyrv10): the machine's setting of each reminder.
+    // Reminders (w_q6oyrv10, w_uaw57n2p): the machine's setting of each reminder.
     reminders: z.object({
         due: z.object({ enabled: z.boolean(), hour: z.number().int() }),
+        wait: z.object({ enabled: z.boolean(), afterDays: z.number().int() }),
     }),
 });
 

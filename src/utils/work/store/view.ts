@@ -206,6 +206,8 @@ export interface ListFilter {
     snoozed?: "hide" | "show" | "only";
     /** The local minute (YYYY-MM-DDTHH:mm) a snooze compares with; the real clock when absent. */
     localNow?: string;
+    /** Old waits (w_uaw57n2p): the wait started at or before this time (ISO). */
+    waitingSinceBefore?: string;
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
@@ -405,6 +407,12 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
                 : `(${SNOOZE_UNTIL_SQL} IS NULL OR ${SNOOZE_UNTIL_SQL} <= ?)`
         );
         params.push(filter.localNow ?? localMinute(new Date()));
+    }
+
+    // Old waits (w_uaw57n2p).
+    if (filter.waitingSinceBefore !== undefined) {
+        clauses.push("json_extract(items.fields, '$.waitingFor.since') <= ?");
+        params.push(filter.waitingSinceBefore);
     }
 
     if (filter.workerSession !== undefined) {
