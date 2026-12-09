@@ -146,6 +146,13 @@ export interface WorkerMatch {
     none?: boolean;
 }
 
+/** One way an item's wait matches: any wait, no wait, or a who (without case). */
+export interface WaitMatch {
+    any?: true;
+    none?: true;
+    who?: string;
+}
+
 /** One way an item's creator matches: a session, or any actor of a kind (an owner, an agent). */
 export interface CreatorMatch {
     session?: string;
@@ -178,6 +185,10 @@ export interface ListFilter {
     createdBefore?: string;
     /** Any of these creators. */
     creators?: CreatorMatch[];
+    /** Any of these waits. */
+    waiting?: WaitMatch[];
+    /** The wait is for one of these (WAIT_KINDS). */
+    waitingWhat?: string[];
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
@@ -199,8 +210,11 @@ const OPEN_SQL = OPEN_STATES.map((state) => `'${state}'`).join(", ");
 /** An open item blocks it. */
 const BLOCKED_SQL = `EXISTS (SELECT 1 FROM refs b JOIN items s ON s.id = b.from_id
     WHERE b.kind = 'blocks' AND b.to_id = items.id AND s.state IN (${OPEN_SQL}))`;
-/** Open or reopened, unclaimed, not blocked, and no open child or member. */
+/** The item waits for someone (fields.waitingFor). */
+const WAITING_SQL = "json_extract(items.fields, '$.waitingFor') IS NOT NULL";
+/** Open or reopened, waits for nobody, unclaimed, not blocked, and no open child or member. */
 const READY_SQL = `(items.state IN ('open', 'reopened')
+    AND NOT ${WAITING_SQL}
     AND NOT ${BLOCKED_SQL}
     AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.item = items.id AND c.active = 1)
     AND NOT EXISTS (SELECT 1 FROM refs k JOIN items d ON d.id = k.from_id
@@ -309,6 +323,32 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         if (any.length > 0) {
             clauses.push(`(${any.join(" OR ")})`);
         }
+    }
+
+    if (filter.waiting !== undefined && filter.waiting.length > 0) {
+        const any: string[] = [];
+
+        for (const wait of filter.waiting) {
+            if (wait.any === true) {
+                any.push(WAITING_SQL);
+            } else if (wait.none === true) {
+                any.push(`NOT ${WAITING_SQL}`);
+            } else if (wait.who !== undefined) {
+                any.push("lower(json_extract(items.fields, '$.waitingFor.who')) = ?");
+                params.push(wait.who.trim().toLowerCase());
+            }
+        }
+
+        if (any.length > 0) {
+            clauses.push(`(${any.join(" OR ")})`);
+        }
+    }
+
+    if (filter.waitingWhat !== undefined && filter.waitingWhat.length > 0) {
+        clauses.push(
+            `json_extract(items.fields, '$.waitingFor.what') IN (${filter.waitingWhat.map(() => "?").join(", ")})`
+        );
+        params.push(...filter.waitingWhat);
     }
 
     if (filter.workerSession !== undefined) {

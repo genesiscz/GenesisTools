@@ -6,7 +6,7 @@ import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { z } from "zod";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
-import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES } from "./model/vocab";
+import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
 import {
     changesResultSchema,
@@ -71,6 +71,48 @@ const spottedPatch = {
     production: z.boolean().nullable().optional().describe("a live user can hit it"),
 };
 
+/** The wait and the close check of an add (spec WorkWaitsTriggers P2): six flat params, one CLI flag each. */
+const waitParams = {
+    waitingFor: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("whom it waits for: a person, a role or a team (UX, alice), matched without case"),
+    waitingWhat: z
+        .enum(WAIT_KINDS)
+        .optional()
+        .describe("what it waits for: answer (default), review, decision, merge, deploy, other"),
+    waitingNote: z.string().optional().describe("what exactly it waits for"),
+    waitingLink: z.string().optional().describe("what it waits on, as a URL: the MR or PR of a review"),
+    closeCheck: z.string().optional().describe("how to verify it can be closed, markdown"),
+    closeCheckCommand: z
+        .string()
+        .optional()
+        .describe("shell text that verifies it; only the CLI runs it (finish --run-check, on a terminal)"),
+};
+
+/** The same six of an edit; null clears one (--no-waiting-for clears the whole wait). */
+const waitPatch = {
+    waitingFor: waitParams.waitingFor
+        .unwrap()
+        .nullable()
+        .optional()
+        .describe("whom it waits for; --no-waiting-for clears the wait"),
+    waitingWhat: waitParams.waitingWhat
+        .unwrap()
+        .nullable()
+        .optional()
+        .describe("what it waits for: answer, review, decision, merge, deploy, other"),
+    waitingNote: z.string().nullable().optional().describe("what exactly it waits for; --no-waiting-note clears it"),
+    waitingLink: z.string().nullable().optional().describe("what it waits on, as a URL; --no-waiting-link clears it"),
+    closeCheck: z.string().nullable().optional().describe("how to verify it can be closed; --no-close-check clears it"),
+    closeCheckCommand: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("shell text that verifies it; --no-close-check-command clears only the command"),
+};
+
 const ifRev = z
     .number()
     .int()
@@ -98,6 +140,10 @@ const readFilters = {
     createdBy: oneOrMany
         .optional()
         .describe("who created it: me, owner (any owner), agent (any agent) or a session id; several: any"),
+    waitingFor: oneOrMany
+        .optional()
+        .describe("whom it waits for, without case: any (every waiting item), none (no wait) or a who; several: any"),
+    waitingWhat: z.array(z.enum(WAIT_KINDS)).optional().describe("what it waits for: answer, review, decision, …"),
 };
 
 export const workMethods = {
@@ -118,7 +164,7 @@ export const workMethods = {
                 .array(z.string())
                 .optional()
                 .describe(
-                    "columns: ref,state,type,severity,worker,title,project,slot,parent,children,rank,due,tags,updated,created"
+                    "columns: ref,state,type,severity,worker,title,project,slot,parent,children,rank,due,tags,updated,created,waiting"
                 ),
             limit: z.number().int().positive().max(5000).optional(),
             after: z
@@ -329,6 +375,7 @@ export const workMethods = {
             severity: severity.optional(),
             ...spottedParams,
             ...planParams,
+            ...waitParams,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
@@ -355,13 +402,14 @@ export const workMethods = {
             start: planParams.start.nullable().describe("the day the work starts, YYYY-MM-DD; --no-start clears it"),
             due: planParams.due.nullable().describe("the day it is due, YYYY-MM-DD; --no-due clears it"),
             estimate: planParams.estimate.nullable().describe("hours; --no-estimate clears it"),
+            ...waitPatch,
             during: z.string().optional().describe("pair a spotted item with the task it was seen in"),
             ifRev,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Change the type, severity, parent, owner, title, text, acceptance, tags, dates or fields of an item.",
+        doc: "Change the type, severity, parent, owner, title, text, acceptance, tags, dates, fields, wait or close check of an item.",
     }),
     move: defineMethod({
         name: "move",
@@ -430,14 +478,18 @@ export const workMethods = {
         name: "finish",
         params: z.object({
             ref,
-            proof: z.string().min(1).describe("the command, where it ran, the commit"),
+            proof: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the command, where it ran, the commit; without it the finish refuses PROOF_REQUIRED"),
             commits: z.array(z.string()).optional(),
             ifRev,
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Finish an item with its proof; a task of a handoff is ticked there too. When the role rule refuses the finish and no override is given, the item waits for the owner as fixed.",
+        doc: "Finish an item with its proof; a task of a handoff is ticked there too. Without a proof it refuses PROOF_REQUIRED and names the item's close check. When the role rule refuses the finish and no override is given, the item waits for the owner as fixed.",
     }),
     confirm: defineMethod({
         name: "confirm",
