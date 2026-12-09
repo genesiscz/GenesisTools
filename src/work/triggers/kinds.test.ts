@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TriggerDef, TriggerKind } from "@genesiscz/utils/work/triggers/types";
-import { adoItemKind } from "./ado-item";
+import { type AdoItemFacts, adoItemKind } from "./ado-item";
 import { dateKind } from "./date";
 import { type GitHubPrView, githubPrKind } from "./github-pr";
 import { gitlabMrKind } from "./gitlab-mr";
@@ -160,6 +160,24 @@ describe("the trigger kinds", () => {
             fired: { text: "#305949 is Resolved" },
         });
         expect(await ado.observe(def(ado, item, "state-is", "Closed"), null, ctx())).toMatchObject({ fired: null });
+
+        // closed (w_4jahsc0v): the first event, so block and trigger without --on wait for the item to be done.
+        expect(ado.events[0]?.id).toBe("closed");
+        expect(await ado.observe(def(ado, item, "closed"), null, ctx())).toMatchObject({ fired: null });
+        const closedBy = async (facts: AdoItemFacts) => {
+            const kind = adoItemKind({ config: () => null, facts: async () => facts });
+            return kind.observe(def(kind, item, "closed"), "Active", ctx());
+        };
+        expect(await closedBy({ state: "Done", category: "Completed" })).toMatchObject({
+            snapshot: "Done",
+            fired: { event: "closed", text: "#305949 is Done" },
+        });
+        expect(await closedBy({ state: "Removed", category: "Removed" })).toMatchObject({ fired: { event: "closed" } });
+        expect(await closedBy({ state: "Closed", category: null })).toMatchObject({
+            fired: { text: "#305949 is Closed" },
+        });
+        // A process that files a state named Closed under Resolved: the category wins over the name.
+        expect(await closedBy({ state: "Closed", category: "Resolved" })).toMatchObject({ fired: null });
     });
 
     test("observe: pipeline-passed and pipeline-failed fire on the head's CI result, and a running one waits", async () => {
