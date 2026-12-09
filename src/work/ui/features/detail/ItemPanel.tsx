@@ -136,6 +136,69 @@ function usePageKeys(active: boolean): void {
     }, [active]);
 }
 
+/** The item dialog: the record host's card with the dialog role. */
+const ITEM_DIALOG = '[data-e2e="work-item-panel"][role="dialog"]';
+/** What Tab can stop on inside the dialog. */
+const TABBABLE =
+    'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+/** A popover, a menu or a list the dialog opened: portalled outside it, with Tab of its own. */
+const OWN_LAYER = "[data-radix-popper-content-wrapper], [role='dialog'], [role='menu'], [role='listbox']";
+
+/**
+ * The dialog host takes the focus when it opens and keeps Tab inside, as a dialog does: Escape and the keys reach it,
+ * a reader hears its name, and the view under the scrim takes no stray key. Closing gives the focus back to the row
+ * or the button that opened it.
+ */
+function useDialogFocus(active: boolean): void {
+    useEffect(() => {
+        if (!active) {
+            return;
+        }
+
+        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const frame = requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>(ITEM_DIALOG)?.focus({ preventScroll: true });
+        });
+        const onKeyDown = (event: KeyboardEvent): void => {
+            const box = document.querySelector<HTMLElement>(ITEM_DIALOG);
+            const focused = document.activeElement;
+
+            if (event.key !== "Tab" || event.defaultPrevented || box === null) {
+                return;
+            }
+
+            if (focused instanceof HTMLElement && !box.contains(focused) && focused.closest(OWN_LAYER) !== null) {
+                return;
+            }
+
+            const stops = [...box.querySelectorAll<HTMLElement>(TABBABLE)].filter((stop) => stop.offsetParent !== null);
+            const first = stops[0];
+            const last = stops.at(-1);
+
+            if (first === undefined || last === undefined) {
+                return;
+            }
+
+            const leaving = event.shiftKey ? focused === first || focused === box : focused === last;
+
+            if (leaving || !(focused instanceof Node) || !box.contains(focused)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+            }
+        };
+
+        document.addEventListener("keydown", onKeyDown);
+        return () => {
+            cancelAnimationFrame(frame);
+            document.removeEventListener("keydown", onKeyDown);
+
+            if (opener?.isConnected) {
+                opener.focus({ preventScroll: true });
+            }
+        };
+    }, [active]);
+}
+
 export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps) {
     const shown = useItem(itemRef);
     const inBrowser = useInBrowser();
@@ -147,6 +210,7 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
     const body = useDeferredValue<ShowResult | null | undefined>(data, null);
     const label = data === undefined ? `Item ${itemRef}` : `${typeFace(data.item.type).label} · ${data.item.title}`;
     usePageKeys(host === "drawer");
+    useDialogFocus(host === "modal");
 
     if (!inBrowser) {
         return <LoadingRows />;
