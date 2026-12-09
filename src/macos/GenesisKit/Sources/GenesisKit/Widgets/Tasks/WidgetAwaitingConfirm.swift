@@ -83,6 +83,7 @@ struct WidgetAwaitingList: View {
                 }
                 .disabled(!model.pending.isDisjoint(with: refs))
                 .accessibilityIdentifier("tasks.awaiting.confirm-all")
+                .frameProbe("tasks.awaiting.confirm-all")
             }
             ForEach(model.rows) { row in self.row(row) }
         }
