@@ -34,6 +34,9 @@
    whole row and took every click on a chip or a cell (W1-18). */
 .grid :global(.kit-tasks[data-pin] .kit-task > :is(.kit-task-type, .kit-task-key)) {
     position: relative;
+    /* The kit's sticky offsets would push a relative cell sideways: the ref slid under the held title and lost its
+       last letters. */
+    inset-inline-start: 0;
     box-shadow: none;
 }
 .grid :global(.kit-tasks[data-pin] .kit-task > .kit-task-title) {
@@ -138,6 +141,8 @@
     background-clip: content-box;
 }
 .scroller::-webkit-scrollbar-track { background: transparent; }
+/* Where the two bars meet: the browser paints a white square there otherwise. */
+.scroller::-webkit-scrollbar-corner { background: transparent; }
 
 /* A phone: the type, the title and the state only, and the title takes the width (M2-28). */
 @media (max-width: 720px) {
