@@ -14,6 +14,7 @@ import {
     withWidth,
 } from "@app/work/ui/features/grid/rows";
 import { WORK_GROUPS, type WorkGroup } from "@app/work/ui/lib/search";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { Checkbox } from "@genesiscz/utils/ui/components/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@genesiscz/utils/ui/components/select";
@@ -29,7 +30,7 @@ import {
     SlidersHorizontal,
     X,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { isValidElement, memo, type ReactNode } from "react";
 
 export const GROUP_LABEL: Record<WorkGroup, string> = {
     state: "State",
@@ -264,7 +265,61 @@ function ProjectsMenu({ all, picked, onChange }: NonNullable<GridToolbarProps["p
     );
 }
 
-export function GridToolbar({
+function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+    return a === b || (a.length === b.length && a.every((value, index) => value === b[index]));
+}
+
+function shareProps(node: ReactNode): Record<string, unknown> | undefined {
+    return isValidElement<Record<string, unknown>>(node) ? node.props : undefined;
+}
+
+function listProp(props: Record<string, unknown> | undefined, key: string): readonly unknown[] {
+    const value = props?.[key];
+    return Array.isArray(value) ? value : [];
+}
+
+/**
+ * The toolbar draws again only when what it shows changes (W1-63): the grid passes stable action wrappers, the share
+ * menu compares the rows it exports item by item, and the sort and column lists compare by value.
+ */
+function sameToolbar(prev: GridToolbarProps, next: GridToolbarProps): boolean {
+    const a = shareProps(prev.share);
+    const b = shareProps(next.share);
+    const sameShare =
+        prev.share === next.share ||
+        (a !== undefined &&
+            b !== undefined &&
+            a.scope === b.scope &&
+            sameItems(listProp(a, "nodes"), listProp(b, "nodes")) &&
+            sameItems(listProp(a, "columns"), listProp(b, "columns")));
+
+    return (
+        sameShare &&
+        prev.mode === next.mode &&
+        prev.count === next.count &&
+        prev.truncated === next.truncated &&
+        prev.group === next.group &&
+        prev.then === next.then &&
+        prev.hideContainers === next.hideContainers &&
+        SafeJSON.stringify(prev.sorting) === SafeJSON.stringify(next.sorting) &&
+        SafeJSON.stringify(prev.states) === SafeJSON.stringify(next.states) &&
+        (prev.projects === undefined) === (next.projects === undefined) &&
+        sameItems(prev.projects?.all ?? [], next.projects?.all ?? []) &&
+        sameItems(prev.projects?.picked ?? [], next.projects?.picked ?? []) &&
+        prev.onExpandAll === next.onExpandAll &&
+        prev.onCollapseAll === next.onCollapseAll &&
+        prev.onGroupChange === next.onGroupChange &&
+        prev.onClearSort === next.onClearSort &&
+        prev.onHideContainersChange === next.onHideContainersChange &&
+        prev.onColumnsChange === next.onColumnsChange &&
+        prev.onAdd === next.onAdd &&
+        prev.projects?.onChange === next.projects?.onChange
+    );
+}
+
+export const GridToolbar = memo(GridToolbarView, sameToolbar);
+
+function GridToolbarView({
     mode,
     count,
     truncated,
