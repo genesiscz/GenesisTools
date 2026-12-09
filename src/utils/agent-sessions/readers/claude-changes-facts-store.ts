@@ -16,6 +16,9 @@ const call = ledger.extend({
     dir: z.string().nullable(),
     writes: strings,
     scripts: strings,
+    ran: strings,
+    ranSince: time,
+    sources: strings,
     hasCommand: z.boolean(),
     wildcard: z.boolean(),
 });
@@ -29,6 +32,7 @@ const file = z.object({
         calls: z.array(call),
         promptIds: strings,
         cwds: strings,
+        texts: z.array(z.tuple([z.string(), z.object({ text: z.string(), source: z.string(), at: time }).nullable()])),
         errorIds: strings,
         resultIds: strings,
         finishedTurns: z.array(z.tuple([z.string(), z.string().nullable()])),
@@ -41,12 +45,39 @@ const file = z.object({
 });
 
 const cachePath = (session: string) => toolDataDir("agents", "changes-facts", "claude", `${session}.json`);
-const disk = z.object({ version: z.literal(1), files: z.record(z.string(), file) });
+/**
+ * The shape on disk. Version 2 (2026-12-09) keeps the scripts a file wrote and what each run of them read, so a run
+ * of a known script is no longer a writer of every path.
+ */
+export const CLAUDE_FACTS_VERSION = 2;
+const disk = z.object({ version: z.literal(CLAUDE_FACTS_VERSION), files: z.record(z.string(), file) });
+const versioned = z.object({ version: z.number().int() });
+
+/**
+ * The older versions this loader migrates. Version 1 did not keep the texts of the scripts a session wrote, so its
+ * facts cannot be completed in place: the migration drops them, the next read folds every file again, and the save
+ * after it writes the current version.
+ */
+const REBUILT_VERSIONS: ReadonlySet<number> = new Set([1]);
 
 /** These are only candidates: advanceClaudeFacts checks each inode and consumed prefix before using its state. */
 export function loadClaudeFacts(session: string): Map<string, FoldedFacts> {
     try {
-        const saved = disk.parse(SafeJSON.parse(readFileSync(cachePath(session), "utf8"), { strict: true }));
+        const raw = SafeJSON.parse(readFileSync(cachePath(session), "utf8"), { strict: true });
+        const { version } = versioned.parse(raw);
+        if (version !== CLAUDE_FACTS_VERSION) {
+            if (!REBUILT_VERSIONS.has(version)) {
+                throw new Error(`unknown Claude changes facts version ${version}`);
+            }
+
+            logger.debug(
+                { session, version, to: CLAUDE_FACTS_VERSION },
+                "rebuilding Claude changes facts of an older version"
+            );
+            return new Map();
+        }
+
+        const saved = disk.parse(raw);
         return new Map(
             Object.entries(saved.files).map(([path, { ino, consumed, mark, facts }]) => [
                 path,
@@ -64,6 +95,7 @@ export function loadClaudeFacts(session: string): Map<string, FoldedFacts> {
                         calls: new Map(facts.calls.map((entry) => [entry.id, entry])),
                         promptIds: new Set(facts.promptIds),
                         cwds: new Set(facts.cwds),
+                        texts: new Map(facts.texts),
                         errorIds: new Set(facts.errorIds),
                         resultIds: new Set(facts.resultIds),
                         finishedTurns: new Map(facts.finishedTurns),
@@ -101,6 +133,7 @@ export function saveClaudeFacts(session: string, folds: ReadonlyMap<string, Fold
                     calls: [...state.calls.values()],
                     promptIds: [...state.promptIds],
                     cwds: [...state.cwds],
+                    texts: [...state.texts],
                     errorIds: [...state.errorIds],
                     resultIds: [...state.resultIds],
                     finishedTurns: [...state.finishedTurns],
@@ -111,9 +144,13 @@ export function saveClaudeFacts(session: string, folds: ReadonlyMap<string, Fold
         ])
     );
     try {
-        atomicWriteFileSync(cachePath(session), SafeJSON.stringify({ version: 1, files }, { strict: true }), {
-            mode: 0o600,
-        });
+        atomicWriteFileSync(
+            cachePath(session),
+            SafeJSON.stringify({ version: CLAUDE_FACTS_VERSION, files }, { strict: true }),
+            {
+                mode: 0o600,
+            }
+        );
     } catch (error) {
         logger.debug({ error, session }, "could not save Claude changes facts");
     }

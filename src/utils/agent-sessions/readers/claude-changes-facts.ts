@@ -23,10 +23,56 @@ interface FactCall {
     offset: number;
     at: number | null;
     dir: string | null;
+    /** Paths this call gives a known text: a heredoc, a Write, or a heredoc inside a script it ran. */
     writes: string[];
+    /** The scripts it ran whose text this file did not know when it ran. */
     scripts: string[];
+    /** Scripts it ran (nested ones too) with a text an earlier call of this file wrote, read as the commands they are. */
+    ran: string[];
+    /** The earliest time one of those texts was written, so a wildcard writer after it can still change the run. */
+    ranSince: number | null;
+    /** The calls that wrote those texts: a failed Write makes the run unknown again. */
+    sources: string[];
     hasCommand: boolean;
     wildcard: boolean;
+}
+/** A script's text as an earlier call of the same file wrote it, with that call and its time. */
+export interface ScriptText {
+    text: string;
+    source: string;
+    at: number | null;
+}
+
+/** A text over this is never kept: the facts store holds each kept text, and a script is short. */
+const SCRIPT_TEXT_BYTES = 64 * 1024;
+
+/** Only what a shell can run as a script is kept: `*.sh`, `*.zsh`, `*.bash`, a file with no extension or a shebang. */
+function scriptText(path: string, text: string, source: string, at: number | null): ScriptText | null {
+    const name = basename(path);
+    const runnable = /\.(?:sh|zsh|bash)$/.test(name) || !name.includes(".") || text.startsWith("#!");
+    return runnable && Buffer.byteLength(text) <= SCRIPT_TEXT_BYTES ? { text, source, at } : null;
+}
+
+/**
+ * The file map a command is analysed with: its own heredocs first, then the scripts earlier calls of this file wrote.
+ * Only its own entries are iterated, so they are the paths this command gives a text.
+ */
+class ScriptFiles extends Map<string, string> {
+    constructor(private readonly known: ReadonlyMap<string, ScriptText | null>) {
+        super();
+    }
+
+    override get(path: string): string | undefined {
+        return super.has(path) ? super.get(path) : (this.known.get(path)?.text ?? undefined);
+    }
+
+    override has(path: string): boolean {
+        return super.has(path) || Boolean(this.known.get(path));
+    }
+
+    own(path: string): boolean {
+        return super.has(path);
+    }
 }
 
 function emptyFacts() {
@@ -35,6 +81,8 @@ function emptyFacts() {
         promptIds: new Set<string>(),
         cwds: new Set<string>(),
         calls: new Map<string, FactCall>(),
+        // The last text this file gave each path, kept for scripts only; null when the text is unknown.
+        texts: new Map<string, ScriptText | null>(),
         errorIds: new Set<string>(),
         resultIds: new Set<string>(),
         // The last result's timestamp decides whether matchRows can resolve its call by id.
@@ -185,21 +233,38 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
                     continue;
                 }
                 facts.unplaced ||= !facts.cursor;
-                const writes = new Map<string, string>();
+                // A command without a cwd resolves its paths differently in the full computation, so it reads no
+                // earlier script text here: each script it runs stays unknown.
+                const writes = new ScriptFiles(cwd ? facts.texts : new Map());
                 const scripts: string[] = [];
+                const ran = new Map<string, ScriptText>();
                 let wildcard = false;
                 if (via && filePath) {
-                    writes.set(resolve(filePath), "");
+                    const target = resolve(filePath);
+                    writes.set(target, "");
+                    const content = via === "write" && typeof use.input.content === "string" ? use.input.content : null;
+                    facts.texts.set(target, content === null ? null : scriptText(target, content, id, use.startedAt));
                 }
                 if (command) {
                     analyzeCommand({
                         command,
                         cwd: cwd ?? "/",
                         files: writes,
-                        onScript: (path) => scripts.push(basename(path)),
+                        onScript: (path) => {
+                            const known = writes.own(path) ? undefined : facts.texts.get(path);
+                            if (known) {
+                                ran.set(path, known);
+                            } else if (!writes.own(path)) {
+                                scripts.push(path);
+                            }
+                        },
                     });
                     wildcard = !cwd && writes.size > 0;
+                    for (const [path, text] of writes) {
+                        facts.texts.set(path, scriptText(path, text, id, use.startedAt));
+                    }
                 }
+                const since = [...ran.values()].map((text) => text.at ?? 0);
                 facts.errorIds.delete(id);
                 facts.finishedTurns.delete(id);
                 facts.duplicateIds ||= facts.calls.has(id);
@@ -211,6 +276,9 @@ export function advanceClaudeFacts(path: string, main: boolean, kept?: FoldedFac
                     dir: via && filePath ? dirname(filePath) : null,
                     writes: [...writes.keys()],
                     scripts,
+                    ran: [...ran.keys()],
+                    ranSince: since.length ? Math.min(...since) : null,
+                    sources: [...new Set([...ran.values()].map((text) => text.source))],
                     hasCommand: command !== null,
                     wildcard,
                 });
@@ -232,7 +300,7 @@ export function sessionFacts(files: ReadonlyMap<string, FoldedFacts>) {
         for (const call of state.calls.values()) {
             for (const path of call.writes) {
                 // Even a script with no heredoc can invoke one that writes files.
-                scripts.add(basename(path));
+                scripts.add(path);
             }
         }
         ambiguous ||= state.duplicateIds;
@@ -244,7 +312,9 @@ export function sessionFacts(files: ReadonlyMap<string, FoldedFacts>) {
     const dirs = new Set<string>();
     const writers = new Map<string, WindowWriter[]>();
     const wildcards: WindowWriter[] = [];
-    const invocations: WindowWriter[] = [];
+    // Which files give each path a text: a script one file wrote and another ran is read with the other's text.
+    const textFiles = new Map<string, Set<string>>();
+    const ordered: Array<{ call: FactCall; path: string }> = [];
     for (const [path, { state }] of files) {
         // As in merge(): apply this file's cross-file results before inserting its own calls.
         for (const id of state.resultIds) {
@@ -281,33 +351,47 @@ export function sessionFacts(files: ReadonlyMap<string, FoldedFacts>) {
                     finishedShellTurns.set(call.id, turn);
                 }
             }
-            const wildcard = call.wildcard || call.scripts.some((name) => scripts.has(name));
-            const writer = { callId: call.id, at: call.at, wildcard };
-            if (call.scripts.length && !wildcard) {
-                invocations.push(writer);
+            ordered.push({ call, path });
+            for (const target of call.writes) {
+                const owners = textFiles.get(target) ?? new Set<string>();
+                owners.add(path);
+                textFiles.set(target, owners);
             }
-            if (wildcard) {
-                wildcards.push(writer);
-            } else {
-                for (const target of call.writes) {
-                    const list = writers.get(target) ?? [];
-                    list.push(writer);
-                    writers.set(target, list);
-                }
-            }
+        }
+    }
+    const byTime = (a: WindowWriter, b: WindowWriter) => (a.at ?? 0) - (b.at ?? 0);
+    // In the order the calls ran, as the full computation reads them: a wildcard writer can change what a later run reads.
+    ordered.sort((a, b) => (a.call.at ?? 0) - (b.call.at ?? 0));
+    let firstWildcard = Infinity;
+    let lastWildcard = -Infinity;
+    for (const { call, path } of ordered) {
+        const at = call.at ?? 0;
+        const wildcard =
+            call.wildcard ||
+            // A script whose text this file did not know: another file, a failed Write, or an indirect heredoc wrote it.
+            call.scripts.some((script) => scripts.has(script)) ||
+            (call.scripts.length > 0 && at >= firstWildcard) ||
+            (call.ran.length > 0 &&
+                (call.ran.some((script) => [...(textFiles.get(script) ?? [])].some((owner) => owner !== path)) ||
+                    call.sources.some((id) => errors.has(id)) ||
+                    (lastWildcard >= (call.ranSince ?? 0) && lastWildcard <= at)));
+        const writer = { callId: call.id, at: call.at, wildcard };
+        if (wildcard) {
+            wildcards.push(writer);
+            firstWildcard = Math.min(firstWildcard, at);
+            lastWildcard = Math.max(lastWildcard, at);
+            continue;
+        }
+
+        for (const target of call.writes) {
+            const list = writers.get(target) ?? [];
+            list.push(writer);
+            writers.set(target, list);
         }
     }
     for (const [id, dir] of fileDirs) {
         if (!errors.has(id)) {
             dirs.add(dir);
-        }
-    }
-    const byTime = (a: WindowWriter, b: WindowWriter) => (a.at ?? 0) - (b.at ?? 0);
-    // An indirect heredoc can create another script whose name never appeared in a direct write.
-    const firstIndirect = wildcards.reduce((first, writer) => Math.min(first, writer.at ?? 0), Infinity);
-    for (const writer of invocations) {
-        if ((writer.at ?? 0) >= firstIndirect) {
-            wildcards.push({ ...writer, wildcard: true });
         }
     }
     wildcards.sort(byTime);
