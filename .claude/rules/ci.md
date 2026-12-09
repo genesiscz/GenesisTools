@@ -32,7 +32,14 @@ Loaded by Claude Code when you read, write or edit a file under `.github/`, `scr
   with an empty home, fetches `/` and reports the server log on failure. The separate `tool_command_guard` input
   runs the full command-reference scan. Push and PR workflows use the three core TypeScript projects.
 - **`lint-rules.ts` and `placeholder-check.sh` scan tracked files only** (`git ls-files`). Run them after the last commit, or after `git add` of every new file. A run before staging proves nothing about a new file.
-- **The pre-push lint-rules stage lints the pushed commit** (`--tip "$local_sha"`): the range ends at it, a changed file whose disk copy differs from it is read from the commit (a scratch copy with the same relative paths), the harness guard reads it too, and an unpushed edit of a rule file refuses the push. Before 2026-12-09 it read the disk, so a fix left uncommitted let a push that broke two Swift rules pass. The other pre-push stages (biome, the CI guards, the typecheck) still read the disk.
+- **The pre-push lint-rules stage lints the pushed commit** (`--tip "$local_sha"`): the range ends at it, a changed file whose disk copy differs from it is read from the commit (a scratch copy with the same relative paths), the harness guard reads it too, and an unpushed edit of a rule file refuses the push. Before 2026-12-09 it read the disk, so a fix left uncommitted let a push that broke two Swift rules pass. Since 2026-12-10 the other file stages read the pushed commit too (next item).
+- **The pre-push file stages check the pushed commit when the checkout differs from it** (`scripts/ci/pushed-tip.ts`).
+  - The hook first tests the checkout: `git diff --quiet <sha>` and the untracked code files, about 0.1 s. A clean checkout runs every stage in place, as before.
+  - Otherwise the probe, biome, the dashboard lint, lint-rules, the typecheck and the CI guards run in a shared clone of the pushed commit at `<git common dir>/genesis-pre-push-tip`. The clone is kept between pushes: one per repository, about the size of a checkout. Deleting it is safe; the next such push makes it again.
+  - Its `node_modules` folders hold one link per package into the checkout's; a workspace link points at the clone's own copy, never the checkout's files.
+  - One push holds the clone at a time (`genesis-pre-push-tip.owner`, a pidfile of the hook's shell); a claim whose process is gone is taken over.
+  - Git sets `GIT_DIR` for its hooks, so the hook unsets the git location variables before it enters the clone. A git call there that kept them would read the checkout.
+  - `GT_PRE_PUSH_TIP=disk` runs the stages on the files on disk. `bun scripts/benchmarks/pre-push/pushed-tip.ts --arms setup|typecheck` measures the cost.
 
 ## The transcript-seam lints
 
