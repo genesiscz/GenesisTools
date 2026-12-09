@@ -1,0 +1,18 @@
+{
+    "name": "pre-push-pushed-tip-typecheck",
+    "capturedAt": "2026-12-09T23:24:17.273Z",
+    "commit": "5e22ae10d1",
+    "loadAvg": [
+        7.4892578125,
+        9.103515625,
+        11.65478515625
+    ],
+    "hostname": "MartasBook.local",
+    "metrics": {
+        "checkout.wallMs": 2784,
+        "checkout.cpuMs": 3062,
+        "clone.wallMs": 2876,
+        "clone.cpuMs": 3189
+    },
+    "notes": "commits 000fff3bfe and 5e22ae10d1 alternate; load 7.3 9.5 12.0 before, 7.5 9.1 11.7 after; first typecheck without build info: checkout 19266 ms, clone 18669 ms | commit 5e22ae10d1 | uptime 0:24  up 12 days, 45 mins, 18 users, load averages: 7.49 9.10 11.65"
+}
