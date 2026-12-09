@@ -789,6 +789,10 @@ function SettingsGroups() {
                 <TriggerSettings />
             </Group>
 
+            <Group title="Reminders">
+                <ReminderSettings />
+            </Group>
+
             <Group title="Sidebar, tab and marks">
                 <Setting
                     name="sidebar"
@@ -1053,6 +1057,113 @@ function CommandLine({ command }: { command: string }) {
     );
 }
 
+interface NoticeRow {
+    type: string;
+    notify: readonly { action: string; resolved: { level: string } }[];
+}
+
+/** Where the notice of one action goes, per item type, in words, and the level the command to change it starts from. */
+function noticeLevels(rows: readonly NoticeRow[] | undefined, action: string): { words: string; level: string } {
+    const byLevel = new Map<string, string[]>();
+
+    for (const row of rows ?? []) {
+        const level = row.notify.find((entry) => entry.action === action)?.resolved.level;
+
+        if (level !== undefined) {
+            byLevel.set(level, [...(byLevel.get(level) ?? []), row.type]);
+        }
+    }
+
+    const levels = [...byLevel.entries()];
+    const words =
+        levels.length === 0
+            ? "The store has not said yet where the notice goes."
+            : levels.length === 1
+              ? `Every type sends its notice at the level ${levels[0][0]}.`
+              : `The notice level is ${levels.map(([level, types]) => `${level} for ${types.join(", ")}`).join("; ")}.`;
+    return { words, level: levels.length === 1 ? levels[0][0] : "inbox" };
+}
+
+function hourWords(hour: number): string {
+    return `${String(hour).padStart(2, "0")}:00`;
+}
+
+/**
+ * The reminders of this Mac (machine.reminders): the due day and an old wait, each told once to the inbox by the
+ * triggers run. The web writes only project and global settings, so these rows show the value and the command that
+ * changes it, as the trigger rows do.
+ */
+function ReminderSettings() {
+    const read = useQuery(workQuery("triggers", {}));
+    const config = useQuery(workQuery("config", {}));
+
+    if (read.isPending) {
+        return <LoadingRows />;
+    }
+
+    if (read.isError) {
+        return (
+            <div className="px-[var(--work-pad-x)] py-2.5">
+                <ErrorNote error={read.error} />
+            </div>
+        );
+    }
+
+    const { due, wait } = read.data.reminders;
+    const dueNotice = noticeLevels(config.data?.rows, "due");
+    const waitNotice = noticeLevels(config.data?.rows, "wait-nudge");
+    const machine = (key: string, value: string): string =>
+        toolCommand("work", "config", "set", `machine.reminders.${key}`, value);
+    const notify = (action: string, level: string): string =>
+        toolCommand(
+            "work",
+            "config-set",
+            "--scope",
+            "global",
+            "--notify",
+            `{"type":"*","action":"${action}","level":"${level}"}`
+        );
+
+    return (
+        <>
+            <Setting
+                name="reminders"
+                label="Due day"
+                detail={
+                    due.enabled
+                        ? `On. From ${hourWords(due.hour)} on the day an open item is due, and once more the day after while it stays open, the inbox gets one notice. ${dueNotice.words}`
+                        : `Off. No notice on the day an item is due. ${dueNotice.words}`
+                }
+                wide
+            >
+                <span className="text-[0.8125rem]" data-reminder="due">
+                    {due.enabled ? `On, from ${hourWords(due.hour)}` : "Off"}
+                </span>
+                <CommandLine command={machine("due.enabled", String(!due.enabled))} />
+                <CommandLine command={machine("due.hour", String(due.hour))} />
+                <CommandLine command={notify("due", dueNotice.level)} />
+            </Setting>
+            <Setting
+                name="reminders"
+                label="Old wait"
+                detail={
+                    wait.enabled
+                        ? `On. A wait open for ${wait.afterDays} days gets one notice; a snooze never does. ${waitNotice.words}`
+                        : `Off. No notice for a wait, however old. ${waitNotice.words}`
+                }
+                wide
+            >
+                <span className="text-[0.8125rem]" data-reminder="wait">
+                    {wait.enabled ? `On, after ${wait.afterDays} days` : "Off"}
+                </span>
+                <CommandLine command={machine("wait.enabled", String(!wait.enabled))} />
+                <CommandLine command={machine("wait.afterDays", String(wait.afterDays))} />
+                <CommandLine command={notify("wait-nudge", waitNotice.level)} />
+            </Setting>
+        </>
+    );
+}
+
 function batteryWords(settings: { onBattery: "normal" | "slow" | "skip"; batteryEveryMinutes: number }): string {
     switch (settings.onBattery) {
         case "normal":
@@ -1086,24 +1197,7 @@ function TriggerSettings() {
     }
 
     const { scheduled, settings } = read.data;
-    const byLevel = new Map<string, string[]>();
-
-    for (const row of config.data?.rows ?? []) {
-        const level = row.notify.find((entry) => entry.action === "triggered")?.resolved.level;
-
-        if (level !== undefined) {
-            byLevel.set(level, [...(byLevel.get(level) ?? []), row.type]);
-        }
-    }
-
-    const levels = [...byLevel.entries()];
-    const levelWords =
-        levels.length === 0
-            ? "The store has not said yet where the notice goes."
-            : levels.length === 1
-              ? `Every type sends its notice at the level ${levels[0][0]}.`
-              : `The notice level is ${levels.map(([level, types]) => `${level} for ${types.join(", ")}`).join("; ")}.`;
-    const level = levels.length === 1 ? levels[0][0] : "inbox";
+    const { words: levelWords, level } = noticeLevels(config.data?.rows, "triggered");
 
     return (
         <>
@@ -1194,8 +1288,8 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 interface SettingProps {
-    /** "triggers": a read-only row of the machine file, which a command changes. */
-    name: keyof WorkUiSettings | "theme" | "triggers";
+    /** "triggers" and "reminders": a read-only row of the machine file, which a command changes. */
+    name: keyof WorkUiSettings | "theme" | "triggers" | "reminders";
     label: string;
     detail: string;
     /** The control takes the whole width under the words (a set of chips). */
@@ -1204,7 +1298,7 @@ interface SettingProps {
 }
 
 function Setting({ name, label, detail, wide = false, children }: SettingProps) {
-    const unread = name !== "theme" && name !== "triggers" && NOT_READ_YET.has(name);
+    const unread = name !== "theme" && name !== "triggers" && name !== "reminders" && NOT_READ_YET.has(name);
 
     return (
         <div

@@ -294,6 +294,14 @@ function describe(change: Change, context: LineContext): Described {
             return { title: `unpaired it from ${text(p.connector) ?? "?"}` };
         case "ranked":
             return { title: "moved it in the order" };
+        case "reminded": {
+            // A due day or an old wait the triggers run told the inbox about once (w_q6oyrv10, w_uaw57n2p).
+            const reminder = text(p.reminder);
+            return {
+                title: `reminded: ${text(p.text) ?? "?"}`,
+                meta: reminder === "due" ? "Due-day reminder" : reminder === "wait" ? "Old-wait nudge" : undefined,
+            };
+        }
         case "triggered":
             return {
                 title: `fired a trigger: ${text(p.text) ?? text(p.event) ?? "?"}`,
