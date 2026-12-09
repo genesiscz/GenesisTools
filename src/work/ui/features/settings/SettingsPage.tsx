@@ -1047,7 +1047,7 @@ function WidgetNoticeSettings() {
 function CommandLine({ command }: { command: string }) {
     return (
         <div className="flex min-w-0 items-center gap-1" data-command="">
-            <code className="work-ref min-w-0 [overflow-wrap:anywhere]">{command}</code>
+            <code className="work-ref min-w-0 shrink [overflow-wrap:anywhere]">{command}</code>
             <CopyButton text={command} label="Copy the command" />
         </div>
     );

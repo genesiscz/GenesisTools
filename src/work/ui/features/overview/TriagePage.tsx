@@ -794,7 +794,7 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                 onOpen={onOpen}
                 className={cn(
                     "min-w-0 truncate text-start hover:underline focus-visible:underline",
-                    detail !== undefined || row.where !== undefined ? "max-w-[45%] shrink-0" : "flex-1"
+                    detail !== undefined || row.where !== undefined ? "min-w-32 max-w-[45%] shrink" : "flex-1"
                 )}
                 title={row.title}
                 data-peek-ref={row.ref}
@@ -835,7 +835,7 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
             )}
             {who !== undefined && (
                 <span
-                    className="work-count max-w-40 truncate"
+                    className="work-count min-w-0 max-w-40 shrink truncate"
                     title={
                         row.spottedIn?.title ??
                         (row.worker !== undefined ? `Worker ${row.worker}` : `Spotted by ${who}`)
