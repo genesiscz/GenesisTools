@@ -100,7 +100,7 @@ export function SectionHead({ title, count, level: asked = "section", as, lead, 
     </span>
   ) : null;
   const words = (
-    <span className="min-w-0 truncate">
+    <span className="min-w-0 truncate" title={typeof title === "string" ? (count !== undefined && count !== "" ? `${title} · ${count}` : title) : undefined}>
       <span id={id}>{title}</span>
       {count !== undefined && count !== "" ? <Count n={count} voice="kicker" /> : null}
     </span>
