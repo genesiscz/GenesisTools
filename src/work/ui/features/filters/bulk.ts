@@ -23,6 +23,7 @@ export const BULK_VERBS = [
     "estimate",
     "for",
     "move",
+    "link",
 ] as const;
 export type BulkVerb = (typeof BULK_VERBS)[number];
 
@@ -41,6 +42,7 @@ export const BULK_VERB_LABEL: Record<BulkVerb, string> = {
     estimate: "Set estimate",
     for: "Set who it is for",
     move: "Move under",
+    link: "Link to",
 };
 
 /** What each verb does, for its tooltip (W1-57): the words the Triage page used to be the only place for. */
@@ -59,6 +61,7 @@ export const BULK_VERB_DETAIL: Record<BulkVerb, string> = {
     estimate: "Give every item one estimate in hours, or clear it.",
     for: "Say who every item is for.",
     move: "Put every item under one parent.",
+    link: "Link every item to one item: related, blocks it, a duplicate, a recheck or a follow-up of it.",
 };
 
 /** The verbs that change the state; the others edit fields. */
