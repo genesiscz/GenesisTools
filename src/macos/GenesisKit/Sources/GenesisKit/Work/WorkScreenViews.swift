@@ -285,7 +285,7 @@ public struct WorkItemsView: View, Equatable {
                 accept: accept, archive: false, showActions: true, showsRef: showsRef, choices: handoffs.forRow(row),
                 pending: pending.contains(value.ref),
                 selected: selection == value.ref, selectable: projection != nil, drafts: drafts ?? localDrafts,
-                select: select, perform: perform).equatable()
+                select: select, perform: perform, origin: value.origin).equatable()
     }
 
     @ViewBuilder
@@ -540,9 +540,11 @@ public struct WorkItemsView: View, Equatable {
         let drafts: WorkItemInspectorDrafts
         let select: (String) -> Void
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
+        /// A triage row's maker and age, at the row's end.
+        var origin: WorkRowOrigin?
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.value == rhs.value && lhs.detail == rhs.detail && lhs.summary == rhs.summary
+            lhs.value == rhs.value && lhs.detail == rhs.detail && lhs.summary == rhs.summary && lhs.origin == rhs.origin
                 && lhs.accept == rhs.accept && lhs.archive == rhs.archive && lhs.showActions == rhs.showActions
                 && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices && lhs.pending == rhs.pending
                 && lhs.selected == rhs.selected && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
@@ -627,6 +629,24 @@ public struct WorkItemsView: View, Equatable {
                     .fixedSize(horizontal: true, vertical: false)
             } else if let worker = value.worker {
                 Text(worker).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(1)
+            }
+            if let origin {
+                HStack(spacing: 4) {
+                    if let harness = origin.harness { ProviderBadge(provider: harness, size: 13, tooltip: origin.tooltip) }
+                    if value.worker == nil, let by = origin.by {
+                        Text(verbatim: by).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(1)
+                            .truncationMode(.middle).frame(maxWidth: 140, alignment: .trailing)
+                    }
+                    if let created = UsageTime.date(origin.createdTs) {
+                        LiveAgo(date: created, style: .briefCompact).font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(KitPalette.faint)
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .instantTooltip(origin.tooltip)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(origin.tooltip)
+                .accessibilityIdentifier("work-origin-\(value.ref)")
             }
         }
 

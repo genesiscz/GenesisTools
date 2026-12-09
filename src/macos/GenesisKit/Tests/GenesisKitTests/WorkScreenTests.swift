@@ -229,6 +229,18 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertNil(model.itemPreview)
     }
 
+    /// The triage reply carries who spotted an item, in which harness and when; the row shows them at its end.
+    func testATriageRowCarriesItsMakerHarnessAndAge() throws {
+        let json = #"{"ref":"w_spot0009","group":"spotted","type":"bug","state":"spotted","title":"Row jumps","#
+            + #""spottedBy":"review agent","spottedHarness":"codex","createdTs":"2026-12-09T10:15:00.123Z","next":[]}"#
+        let value = try JSONDecoder().decode(WorkTriageValue.self, from: Data(json.utf8))
+        XCTAssertEqual(value.spottedHarness, "codex")
+        XCTAssertEqual(value.createdTs, "2026-12-09T10:15:00.123Z")
+        let origin = try XCTUnwrap(value.origin)
+        XCTAssertTrue(origin.tooltip.hasPrefix("Spotted by review agent in Codex, "), origin.tooltip)
+        XCTAssertNil(WorkTriageValue(ref: "w_x", group: "spotted", type: "bug", state: "spotted", title: "x").origin)
+    }
+
     func testAFailedChangeReloadRetriesWithoutAnotherWrite() async {
         let source = FakeWorkSource(fixture())
         let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
