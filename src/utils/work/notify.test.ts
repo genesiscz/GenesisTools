@@ -6,10 +6,13 @@ import { TestRepo } from "@genesiscz/utils/git/test-repo";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workHandlers } from "./handlers";
 import type { Actor } from "./model/item";
+import { NOTICES_KEY } from "./notices";
 import { defaultNotify, type NotifyDeps, type NotifyLine, resolveNotify, runNotifyOnce } from "./notify";
 import { type LoadProjectRules, loadWorkRules, projectRuleLoader, setWorkConfigValue } from "./rules/load";
 import { type WorkContext, write } from "./service";
 import { openWorkDb } from "./store/db";
+import { uiSet } from "./ui-state";
+import { setWatch } from "./watch";
 
 let db: Database;
 let configPath: string;
@@ -78,6 +81,49 @@ describe("the notifier (P8 decision 3)", () => {
         expect(delivered).toEqual(["first"]);
         await runNotifyOnce(deps);
         expect(delivered).toEqual(["first", "second"]);
+    });
+
+    test("owner notices: a mention of the owner is an inbox line by default; watched changes only once switched on", async () => {
+        const lines: NotifyLine[] = [];
+        const deps = { db, loadRules, inbox: async (line: NotifyLine) => void lines.push(line) };
+        await runNotifyOnce(deps);
+        const add = async (title: string, parent?: string): Promise<string> => {
+            const made = await write(ctx("s1"), {
+                verb: "add",
+                title,
+                type: parent === undefined ? "epic" : "task",
+                ...(parent !== undefined ? { parent } : {}),
+            });
+
+            if (!made.ok) {
+                throw new Error(made.diagnostics.map((d) => d.message).join("; "));
+            }
+
+            return made.data.items[0].id;
+        };
+        const epic = await add("watched epic");
+        const child = await add("child task", epic);
+        setWatch(db, { item: epic, who: "owner", on: true, now: "2026-12-09T00:00:00.000Z" });
+        await runNotifyOnce(deps);
+        expect(lines).toEqual([]);
+
+        await write(ctx("s1"), { verb: "edit", ref: child, title: "child task, renamed" });
+        await write(ctx("s1"), { verb: "comment", ref: child, text: "@owner have a look", mentions: ["owner"] });
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.item, line.level])).toEqual([["mentioned", child, "inbox"]]);
+
+        uiSet(db, {
+            key: NOTICES_KEY,
+            value: { v: 1, surfaces: { widget: { watched: true, mentions: false } } },
+            now: "2026-12-09T00:00:01.000Z",
+        });
+        lines.length = 0;
+        await write(ctx("s1"), { verb: "edit", ref: child, title: "renamed again" });
+        await write(ctx("s1"), { verb: "edit", ref: child, title: "and again" });
+        await write(ctx("s1"), { verb: "comment", ref: child, text: "@owner once more", mentions: ["owner"] });
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.item])).toEqual([["watched", child]]);
+        expect(lines[0].text).toStartWith("and again");
     });
 
     test("defaults: a production bug and an undelivered high reopen are inbox lines; the rest is the tree only", () => {

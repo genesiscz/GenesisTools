@@ -1,10 +1,13 @@
 import type { Database } from "bun:sqlite";
 import type { Actor } from "./model/item";
 
+/** The watcher id of the owner, on every surface. */
+export const OWNER_WATCHER = "owner";
+
 /** Who a watch belongs to: the owner on every surface (the web watches as the owner), else the session. */
 export function watcherOf(actor: Actor): string {
     if (actor.kind === "owner") {
-        return "owner";
+        return OWNER_WATCHER;
     }
 
     return actor.sessionId ?? actor.harness;
