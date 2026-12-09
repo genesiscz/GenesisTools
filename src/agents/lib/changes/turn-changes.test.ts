@@ -1,17 +1,23 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CHUNK_BYTES } from "@genesiscz/utils/agent-sessions/readers/changes-window-cache";
+import * as claudeChanges from "@genesiscz/utils/agent-sessions/readers/claude-changes";
+import { CLAUDE_FACTS_VERSION } from "@genesiscz/utils/agent-sessions/readers/claude-changes-facts-store";
+import { claudeChangesWindow } from "@genesiscz/utils/agent-sessions/readers/claude-changes-window";
 import { codexSessionChanges } from "@genesiscz/utils/agent-sessions/readers/codex-changes";
 import { codexChangesWindow } from "@genesiscz/utils/agent-sessions/readers/codex-changes-window";
 import {
+    at,
     claudeFixture,
     claudeFixtureNames,
     createFile,
     type Fixture,
     jsonl,
+    type Line,
     prompt,
     REPO,
+    result,
     row,
     use,
 } from "@genesiscz/utils/agent-sessions/readers/fixtures/changes/claude-sessions";
@@ -277,7 +283,7 @@ it("keeps an old named log-only row out of the window and preserves a true orpha
     });
 });
 
-it("reopens v1 facts, resumes an append and rebuilds a wrong prefix or version", async () => {
+it("reopens the current facts, resumes an append and rebuilds a wrong prefix or version", async () => {
     const f = claudeFixture("basic");
     const path = f.transcript;
     if (!path) {
@@ -293,7 +299,7 @@ it("reopens v1 facts, resumes an append and rebuilds a wrong prefix or version",
         };
         const saved = () => SafeJSON.parse(readFileSync(disk, "utf8"), { strict: true });
         read();
-        expect(saved().version).toBe(1);
+        expect(saved().version).toBe(CLAUDE_FACTS_VERSION);
         const prefix = saved().files[path].mark;
         read();
         expect(saved().files[path].mark).toBe(prefix);
@@ -308,7 +314,7 @@ it("reopens v1 facts, resumes an append and rebuilds a wrong prefix or version",
         writeFileSync(disk, SafeJSON.stringify(after, { strict: true }));
         read();
         expect(saved()).toEqual(correct);
-        after.version = 2;
+        after.version = CLAUDE_FACTS_VERSION + 1;
         writeFileSync(disk, SafeJSON.stringify(after, { strict: true }));
         read();
         expect(saved()).toEqual(correct);
@@ -330,5 +336,113 @@ it("uses the full reader when a foreign turn needs a launcher outside the cut", 
         const recent = loadRecentSessionChanges({ ...input, onRound: (r) => rounds.push(r) });
         expect(rounds.at(-1)?.fallback?.startsWith("F3")).toBe(true);
         expect(fullAnswer(f, 1, recent)).toBe(fullAnswer(f, 1, loadSessionChanges(input)));
+    });
+});
+
+/**
+ * Forty turns ten seconds apart; the period is t30 and t31. t25 writes gen.sh with a heredoc, t30 runs it (the log
+ * saw out.txt change), and a command of t31 gets its result in t34, so the full read moves that call to t34.
+ */
+function periodFixture() {
+    const f = claudeFixture("basic");
+    if (!f.transcript) {
+        throw new Error("missing Claude fixture");
+    }
+    const turns: Line[][] = Array.from({ length: 40 }, (_, i) => [prompt(`t${i}`, `ask ${i}`, i * 10)]);
+    turns[25].push(
+        use("gen", "Bash", { command: "cat > gen.sh <<'OUT'\ncat > out.txt <<'IN'\nx\nIN\nOUT" }, 251),
+        result("t25", "gen", 252)
+    );
+    turns[30].push(use("run", "Bash", { command: "bash gen.sh" }, 301), result("t30", "run", 302));
+    turns[31].push(use("late", "Bash", { command: "echo late > late.txt" }, 311));
+    turns[34].push(result("t34", "late", 342));
+    writeFileSync(f.transcript, `${jsonl([{ padding: "x".repeat(CHUNK_BYTES) }, ...turns.flat()])}\n`);
+    f.rows.length = 0;
+    f.rows.push(row(f, "t30", `${REPO}/out.txt`, 303, "run"));
+    return { f, since: Date.parse(at(300)), until: Date.parse(at(315)) };
+}
+
+function periodView(changes: ReturnType<typeof loadSessionChanges>, since: number, until: number) {
+    const turns = changes.turns.filter((turn) => {
+        const ms = turn.at ? Date.parse(turn.at) : Number.NaN;
+        return ms >= since && ms <= until;
+    });
+    return SafeJSON.stringify(
+        turns.map((turn) => [turn.turnId, turn.files, turn.excluded]),
+        { strict: true }
+    );
+}
+
+it("bounds a period's window at both ends: the turn before it, one turn after it and the turns of late results", async () => {
+    const { f, since, until } = periodFixture();
+    await inFixture(f, async () => {
+        const read = claudeChangesWindow(f.session, { turns: 1, since, until });
+        if (!read?.supported) {
+            throw new Error("expected a Claude window");
+        }
+        // t29 is the last turn before the period; t32 is past it, t33 the one-turn margin, and t34 holds t31's late
+        // result (plus its margin, t35).
+        expect(read.window.transcript.turns.map((turn) => turn.turnId)).toEqual([
+            "t29",
+            "t30",
+            "t31",
+            "t32",
+            "t33",
+            "t34",
+            "t35",
+        ]);
+        expect([...read.window.laterTurns]).toEqual(["t36", "t37", "t38", "t39"]);
+        expect(read.window.transcript.calls.find((call) => call.id === "late")?.turnId).toBe("t34");
+    });
+});
+
+it("computes a period from its bounded window exactly as the full read, with the earlier script it runs", async () => {
+    const { f, since, until } = periodFixture();
+    await inFixture(f, async () => {
+        const rounds: ChangesRound[] = [];
+        const recent = loadRecentSessionChanges({
+            sessionId: f.session,
+            log: f.rows,
+            count: 0,
+            since,
+            until,
+            onRound: (round) => rounds.push(round),
+        });
+        const full = loadSessionChanges({ sessionId: f.session, log: f.rows, onlySince: since });
+        expect(rounds.some((round) => round.fallback !== undefined)).toBe(false);
+        // t30 reads gen.sh, which t25 wrote: the window covers t25's call.
+        expect(rounds.some((round) => round.writers > 0)).toBe(true);
+        expect(periodView(full, since, until)).toContain("out.txt");
+        expect(periodView(recent, since, until)).toBe(periodView(full, since, until));
+    });
+});
+
+it("reads a window again while the live transcript changes under it, and uses the full read after 3 tries", async () => {
+    const f = claudeFixture("basic");
+    if (!f.transcript) {
+        throw new Error("missing Claude fixture");
+    }
+    appendFileSync(f.transcript, `${SafeJSON.stringify({ padding: "x".repeat(CHUNK_BYTES) })}\n`);
+    const real = claudeChanges.advanceFrom;
+    await inFixture(f, async () => {
+        let races = 2;
+        // A null fold is what advanceFrom answers when the file changed between the facts and the parse.
+        const fold = spyOn(claudeChanges, "advanceFrom").mockImplementation((...args) =>
+            races-- > 0 ? null : real(...args)
+        );
+        try {
+            releaseMemory();
+            expect(claudeChangesWindow(f.session, { turns: 1 })?.supported).toBe(true);
+            races = Number.POSITIVE_INFINITY;
+            releaseMemory();
+            fold.mockClear();
+            expect(claudeChangesWindow(f.session, { turns: 1 })).toEqual({
+                supported: false,
+                reason: "F6: unstable or unreadable Claude transcript",
+            });
+            expect(fold).toHaveBeenCalledTimes(3);
+        } finally {
+            fold.mockRestore();
+        }
     });
 });

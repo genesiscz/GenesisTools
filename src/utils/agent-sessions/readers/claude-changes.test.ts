@@ -7,6 +7,7 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { applyReplacement, computeSessionChanges } from "@genesiscz/utils/session-changes";
 import { advanceFrom, readClaudeTranscriptFolded } from "./claude-changes";
+import { advanceClaudeFacts } from "./claude-changes-facts";
 import { emptyParseState, parseClaudeTranscript, parseLines, readClaudeTranscript } from "./claude-changes-parse";
 import { AmbiguousSessionIdError, canonicalClaudeTranscript, canonicalClaudeTranscriptSync } from "./claude-locate";
 
@@ -316,4 +317,26 @@ it("invalidates a nonzero-start fold when the prefix changes without moving the 
     expect(next).not.toBe(old);
     expect(next?.mark).not.toEqual(old.mark);
     expect([...(next?.state.turns.keys() ?? [])]).toEqual(["p2"]);
+});
+
+it("reads a transcript that grew after its facts up to their end, and refuses one whose read bytes changed", () => {
+    const main = join(mkdtempSync(join(tmpdir(), "gt-window-")), "grown.jsonl");
+    const head = jsonl([prompt("p1", "one", 0)]);
+    const read = jsonl([prompt("p1", "one", 0), prompt("p2", "two", 10)]);
+    const appended = jsonl([prompt("p3", "three", 20)]);
+    writeFileSync(main, `${read}\n`);
+    const facts = advanceClaudeFacts(main, true);
+    appendFileSync(main, `${appended}\n`);
+    const start = Buffer.byteLength(head) + 1;
+
+    const grown = advanceFrom(main, null, null, start, facts);
+    expect(grown?.consumed).toBe(facts.consumed);
+    expect([...(grown?.state.turns.keys() ?? [])]).toEqual(["p2"]);
+    // A window bounded at its end stops at that turn start, inside the bytes the facts read.
+    const bounded = advanceFrom(main, null, null, 0, facts, start);
+    expect(bounded?.consumed).toBe(start);
+    expect([...(bounded?.state.turns.keys() ?? [])]).toEqual(["p1"]);
+
+    writeFileSync(main, `${read.replace("two", "TWO")}\n${appended}\n`);
+    expect(advanceFrom(main, null, null, start, facts)).toBeNull();
 });
