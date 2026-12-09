@@ -26,3 +26,9 @@ Rejected: the file inside `work.db` as a blob (the database grows with every scr
 journal pays for it); a content-hash name with no item folder (no way to see or clean up one item's files); the
 link as a comment (decision 3 of P18; a comment cannot be removed as an attachment, and the item has no list of them);
 base64 in the JSON body of `/api/work/call/point` (the door caps a body at 1 MB, smaller than a Retina screenshot).
+
+Update 2026-12-09 01:38 (w_tgovp3em): the clean-up happens at the unpoint itself. When the last pointer that names a stored copy
+goes, the `unpoint` handler deletes the copy, and the item's folder when it is left empty. The journal keeps the old
+path as text only. A path outside the attachments folder is never deleted, and a dry run deletes nothing. A periodic
+sweep was the alternative; it was not chosen because the web has no undo for an unpoint, so nothing could need the file
+again, and a sweep would need its own schedule.
