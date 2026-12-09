@@ -13,7 +13,7 @@ import { WORK_VIEWS } from "@app/work/ui/lib/search";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
-import { z } from "zod";
+import { z } from "zod/mini";
 
 export const WORK_LOOKS = ["native", "vitrinka"] as const;
 export const WORK_DENSITIES = ["compact", "comfortable"] as const;
@@ -53,121 +53,141 @@ const DEFAULT_GRID_COLUMNS: (typeof GRID_COLUMNS)[number][] = [
 ];
 
 const savedViewSchema = z.object({
-    name: z.string().min(1),
+    name: z.string().check(z.minLength(1)),
     /** Absent: the view works in every project. */
-    project: z.string().optional(),
+    project: z.optional(z.string()),
     /** The search part of a workspace URL. */
     search: z.string(),
 });
 
 const columnSchema = z.object({
-    id: z.string().min(1),
+    id: z.string().check(z.minLength(1)),
     visible: z.boolean(),
-    width: z.number().positive().optional(),
+    width: z.optional(z.number().check(z.positive())),
 });
 
 const settingsShape = {
     /** The colours of the vitrinka components: the theme's tokens, or vitrinka's own palette. */
-    look: z.enum(WORK_LOOKS).catch("native"),
+    look: z.catch(z.enum(WORK_LOOKS), "native"),
     /** Row height: 32 px or 40 px. */
-    density: z.enum(WORK_DENSITIES).catch("compact"),
+    density: z.catch(z.enum(WORK_DENSITIES), "compact"),
     /** The view a project opens in when its URL names none. */
-    defaultView: z.enum(WORK_VIEWS).catch("tree"),
+    defaultView: z.catch(z.enum(WORK_VIEWS), "tree"),
     /** Where an item's detail opens. */
-    detailPlacement: z.enum(DETAIL_PLACEMENTS).catch("drawer"),
+    detailPlacement: z.catch(z.enum(DETAIL_PLACEMENTS), "drawer"),
     /** Show done and dropped items when the URL does not say. */
-    showClosed: z.boolean().catch(false),
+    showClosed: z.catch(z.boolean(), false),
     /** How many levels of the tree are open at first. */
-    treeOpenLevels: z.number().int().min(0).max(8).catch(2),
+    treeOpenLevels: z.catch(z.int().check(z.minimum(0), z.maximum(8)), 2),
     /** A quiet toast when another session or the CLI changes an item on screen. */
-    toastOnRemoteChange: z.boolean().catch(true),
+    toastOnRemoteChange: z.catch(z.boolean(), true),
     /** Ask before an item is dropped. */
-    confirmDrop: z.boolean().catch(true),
-    boardCardFields: z
-        .array(z.enum(BOARD_CARD_FIELDS))
-        .catch(["type", "ref", "severity", "worker", "parent", "progress"]),
+    confirmDrop: z.catch(z.boolean(), true),
+    boardCardFields: z.catch(z.array(z.enum(BOARD_CARD_FIELDS)), [
+        "type",
+        "ref",
+        "severity",
+        "worker",
+        "parent",
+        "progress",
+    ]),
     /** The visible grid columns, in order. */
-    gridColumns: z.array(z.enum(GRID_COLUMNS)).catch(DEFAULT_GRID_COLUMNS),
-    savedViews: z.array(savedViewSchema).catch([]),
+    gridColumns: z.catch(z.array(z.enum(GRID_COLUMNS)), DEFAULT_GRID_COLUMNS),
+    savedViews: z.catch(z.array(savedViewSchema), []),
     /** Every grid column in its order, shown or hidden, with the width a person dragged it to. */
-    columns: z
-        .array(columnSchema)
-        .catch(GRID_COLUMNS.map((id) => ({ id, visible: DEFAULT_GRID_COLUMNS.includes(id) }))),
+    columns: z.catch(
+        z.array(columnSchema),
+        GRID_COLUMNS.map((id) => ({ id, visible: DEFAULT_GRID_COLUMNS.includes(id) }))
+    ),
     /** A view's own columns (M2-32): the tree and the list each may keep a set; a view without one uses `columns`. */
-    viewColumns: z.object({ tree: z.array(columnSchema).optional(), list: z.array(columnSchema).optional() }).catch({}),
+    viewColumns: z.catch(
+        z.object({ tree: z.optional(z.array(columnSchema)), list: z.optional(z.array(columnSchema)) }),
+        {}
+    ),
     /** The built-in views shown as tabs above the list, in their order (M2-22). */
-    quickViews: z
-        .array(z.string())
-        .catch(["my-active", "spotted", "overdue", "due-this-week", "unassigned", "no-severity"]),
+    quickViews: z.catch(z.array(z.string()), [
+        "my-active",
+        "spotted",
+        "overdue",
+        "due-this-week",
+        "unassigned",
+        "no-severity",
+    ]),
     /** The whole days an item may stay in a state before the grid marks it as stale (M3-14). */
-    staleDays: z
-        .object({
-            active: z.number().int().min(1).max(365).catch(3),
-            fixed: z.number().int().min(1).max(365).catch(7),
-            reopened: z.number().int().min(1).max(365).catch(2),
-        })
-        .catch({ active: 3, fixed: 7, reopened: 2 }),
+    staleDays: z.catch(
+        z.object({
+            active: z.catch(z.int().check(z.minimum(1), z.maximum(365)), 3),
+            fixed: z.catch(z.int().check(z.minimum(1), z.maximum(365)), 7),
+            reopened: z.catch(z.int().check(z.minimum(1), z.maximum(365)), 2),
+        }),
+        { active: 3, fixed: 7, reopened: 2 }
+    ),
     /** The sort keys of the grid, first one first; "-due" sorts down. Empty: the manual order. */
-    sort: z.array(z.string()).catch([]),
+    sort: z.catch(z.array(z.string()), []),
     /** At most two levels of grouping ("project", "state", "type", ...). */
-    groupBy: z.array(z.string()).max(2).catch([]),
+    groupBy: z.catch(z.array(z.string()).check(z.maxLength(2)), []),
     /** The projects the all-projects views show; empty means every project. */
-    projects: z.array(z.string()).catch([]),
+    projects: z.catch(z.array(z.string()), []),
     /** Hide an epic or a parent row whose children are on screen anyway. */
-    hideContainers: z.boolean().catch(false),
+    hideContainers: z.catch(z.boolean(), false),
     /** An epic's start and due follow its children when it has none of its own. */
-    deriveEpicDates: z.boolean().catch(false),
+    deriveEpicDates: z.catch(z.boolean(), false),
     /** The board's own choices: epics and features in the state lanes, empty columns, a limit of items per column. */
-    board: z
-        .object({
-            showContainers: z.boolean().catch(false),
-            hideEmpty: z.boolean().catch(false),
+    board: z.catch(
+        z.object({
+            showContainers: z.catch(z.boolean(), false),
+            hideEmpty: z.catch(z.boolean(), false),
             /** Column id ("active") to the most items it should hold; a column without one has no limit. */
-            wip: z.record(z.string(), z.number().int().positive()).catch({}),
-        })
-        .catch({ showContainers: false, hideEmpty: false, wip: {} }),
+            wip: z.catch(z.record(z.string(), z.int().check(z.positive())), {}),
+        }),
+        { showContainers: false, hideEmpty: false, wip: {} }
+    ),
     /** The small card of an item (M2-30): Space on a row opens it; a pointer resting on a title opens it after the delay. */
-    peek: z
-        .object({
-            hover: z.boolean().catch(true),
-            delayMs: z.number().int().min(100).max(3000).catch(600),
-        })
-        .catch({ hover: true, delayMs: 600 }),
+    peek: z.catch(
+        z.object({
+            hover: z.catch(z.boolean(), true),
+            delayMs: z.catch(z.int().check(z.minimum(100), z.maximum(3000)), 600),
+        }),
+        { hover: true, delayMs: 600 }
+    ),
     /** What raises a note in the dashboard. */
-    notify: z.object({ watched: z.boolean(), mentions: z.boolean() }).catch({ watched: true, mentions: true }),
+    notify: z.catch(z.object({ watched: z.boolean(), mentions: z.boolean() }), { watched: true, mentions: true }),
     /**
      * Your last look (M2-10): where "Mark all as seen" left the journal, kept on the server so every browser shares it,
      * and whether rows changed since then carry a dot.
      */
-    changes: z
-        .object({
-            seen: z.object({ seq: z.number().int().nonnegative(), ts: z.string() }).nullable().catch(null),
-            mark: z.boolean().catch(true),
-        })
-        .catch({ seen: null, mark: true }),
+    changes: z.catch(
+        z.object({
+            seen: z.catch(z.nullable(z.object({ seq: z.int().check(z.nonnegative()), ts: z.string() })), null),
+            mark: z.catch(z.boolean(), true),
+        }),
+        { seen: null, mark: true }
+    ),
     /** What a click on a tag chip in a row or on a card does: filter by the tag (Cmd excludes it) or edit the tags. */
-    tagClick: z.enum(["filter", "edit"]).catch("filter"),
+    tagClick: z.catch(z.enum(["filter", "edit"]), "filter"),
     /** Tags of every project that a project hides from its pickers (M3-20); set per project. */
-    hiddenTags: z.array(z.string()).catch([]),
+    hiddenTags: z.catch(z.array(z.string()), []),
     /** The projects in the sidebar: their order (the rest follow by name), the hidden ones, and count badges. */
-    sidebar: z
-        .object({
-            order: z.array(z.string()).catch([]),
-            hidden: z.array(z.string()).catch([]),
-            counts: z.boolean().catch(true),
-        })
-        .catch({ order: [], hidden: [], counts: true }),
+    sidebar: z.catch(
+        z.object({
+            order: z.catch(z.array(z.string()), []),
+            hidden: z.catch(z.array(z.string()), []),
+            counts: z.catch(z.boolean(), true),
+        }),
+        { order: [], hidden: [], counts: true }
+    ),
     /** The browser tab (M2-29): which count its title starts with, and whether a filter change adds a history entry. */
-    tab: z
-        .object({
-            count: z.enum(["none", "waits", "open"]).catch("waits"),
-            filterHistory: z.enum(["replace", "push"]).catch("replace"),
-        })
-        .catch({ count: "waits", filterHistory: "replace" }),
+    tab: z.catch(
+        z.object({
+            count: z.catch(z.enum(["none", "waits", "open"]), "waits"),
+            filterHistory: z.catch(z.enum(["replace", "push"]), "replace"),
+        }),
+        { count: "waits", filterHistory: "replace" }
+    ),
 };
 
 const settingsSchema = z.object(settingsShape);
-const overridesSchema = z.object(settingsShape).partial();
+const overridesSchema = z.partial(z.object(settingsShape));
 
 export type WebSettings = z.output<typeof settingsSchema>;
 /** The older name of WebSettings. */
@@ -300,7 +320,7 @@ export interface WorkSettingsStore {
 }
 
 const uiGetReply = z.object({
-    values: z.record(z.string(), z.object({ value: z.unknown(), rev: z.number() }).nullable()),
+    values: z.record(z.string(), z.nullable(z.object({ value: z.unknown(), rev: z.number() }))),
 });
 const uiSetReply = z.object({ rev: z.number() });
 

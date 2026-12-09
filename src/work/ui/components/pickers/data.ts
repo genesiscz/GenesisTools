@@ -4,7 +4,7 @@
  */
 import { callWork, callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api";
 import { useQuery } from "@tanstack/react-query";
-import { z } from "zod";
+import { z } from "zod/mini";
 
 export interface TagOption {
     name: string;
@@ -18,9 +18,9 @@ const tagsReply = z.object({
     tags: z.array(
         z.object({
             name: z.string(),
-            saved: z.boolean().catch(false),
-            usages: z.number().catch(0),
-            color: z.string().nullish(),
+            saved: z.catch(z.boolean(), false),
+            usages: z.catch(z.number(), 0),
+            color: z.nullish(z.string()),
         })
     ),
 });

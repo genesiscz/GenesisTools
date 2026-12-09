@@ -11,7 +11,7 @@ import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ITEM_STATES, ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
-import { z } from "zod";
+import { z } from "zod/mini";
 
 /** The keys of the search that narrow the rows. */
 export const FILTER_KEYS = [
@@ -331,12 +331,12 @@ export interface WebViewsDoc {
 export const WEB_VIEWS_KEY = "web.views";
 
 const webViewSchema = z.object({
-    id: z.string().min(1),
-    name: z.string().min(1),
-    scope: z.string().min(1),
+    id: z.string().check(z.minLength(1)),
+    name: z.string().check(z.minLength(1)),
+    scope: z.string().check(z.minLength(1)),
     search: z.string(),
-    columns: z.array(z.string()).optional(),
-    sort: z.array(z.string()).optional(),
+    columns: z.optional(z.array(z.string())),
+    sort: z.optional(z.array(z.string())),
 });
 
 const viewsDocSchema = z.object({ v: z.literal(1), views: z.array(z.unknown()) });
@@ -370,7 +370,11 @@ export function parseViewsDoc(raw: unknown): WebViewsDoc {
                 return [view.data];
             }
 
-            const old = z.object({ name: z.string().min(1), project: z.string().optional(), search: z.string() });
+            const old = z.object({
+                name: z.string().check(z.minLength(1)),
+                project: z.optional(z.string()),
+                search: z.string(),
+            });
             const legacy = old.safeParse(entry);
             return legacy.success
                 ? viewsFromSettings([legacy.data]).map((v) => ({ ...v, id: `v_legacy${index}` }))

@@ -4,7 +4,7 @@
  * in the ui_state key "work.notify", nested by surface, so a second surface gets its own pair; the web Settings
  * "Notices" group writes them. The rules of notify.ts stay as they are.
  */
-import { z } from "zod";
+import { z } from "zod/mini";
 
 export const NOTICES_KEY = "work.notify";
 export const OWNER_NOTICES = ["watched", "mentioned"] as const;
@@ -26,15 +26,16 @@ export interface NoticesDoc {
 export const DEFAULT_NOTICES: NoticesDoc = { v: 1, surfaces: { widget: { watched: false, mentions: true } } };
 
 const switchesSchema = z.object({
-    watched: z.boolean().catch(DEFAULT_NOTICES.surfaces.widget.watched),
-    mentions: z.boolean().catch(DEFAULT_NOTICES.surfaces.widget.mentions),
+    watched: z.catch(z.boolean(), DEFAULT_NOTICES.surfaces.widget.watched),
+    mentions: z.catch(z.boolean(), DEFAULT_NOTICES.surfaces.widget.mentions),
 });
 
 const docSchema = z.object({
     v: z.literal(1),
-    surfaces: z
-        .object({ widget: switchesSchema.catch(DEFAULT_NOTICES.surfaces.widget) })
-        .catch(DEFAULT_NOTICES.surfaces),
+    surfaces: z.catch(
+        z.object({ widget: z.catch(switchesSchema, DEFAULT_NOTICES.surfaces.widget) }),
+        DEFAULT_NOTICES.surfaces
+    ),
 });
 
 /** The stored doc, or the defaults for a key nobody wrote or a value no reader knows. */
