@@ -884,7 +884,15 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
         if (at >= 0) {
             pendingFocus.current = undefined;
-            setFocus(at);
+            const row = entries[at];
+
+            // The add row stays open below the item just made, for the next one (W1-10); else the new row takes the
+            // cursor.
+            if (adding !== undefined && row.kind === "row") {
+                setAdding({ ...adding, after: row.row.id, depth: row.row.original.node.depth });
+            } else {
+                setFocus(at);
+            }
         }
     }, [entries]);
 
@@ -1301,6 +1309,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                                         measure={measure}
                                                         onSubmit={submitAdd}
                                                         onCancel={() => setAdding(undefined)}
+                                                        place={adding?.after}
                                                     />
                                                 );
                                             }
