@@ -429,16 +429,19 @@ code {
    RESPONSIVE ADJUSTMENTS
    ============================================================================ */
 
-@media (max-width: 768px) {
-  body {
-    font-size: 14px;
-  }
+/* In the base layer, so a heading's own size utility (a dense app's text-base h1) wins on a narrow window too. */
+@layer base {
+  @media (max-width: 768px) {
+    body {
+      font-size: 14px;
+    }
 
-  h1 {
-    @apply text-2xl;
-  }
+    h1 {
+      @apply text-2xl;
+    }
 
-  h2 {
-    @apply text-xl;
+    h2 {
+      @apply text-xl;
+    }
   }
 }
