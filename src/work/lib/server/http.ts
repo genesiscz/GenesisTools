@@ -294,6 +294,14 @@ export function createWorkHttpHandler(options: WorkHttpOptions): (request: Reque
         const asked = body.data.call ?? {};
         const own = body.data.params?.project;
         const project = asked.project ?? (typeof own === "string" ? own : "unknown");
+        const parent = body.data.params?.parent;
+
+        // A new item needs a home: the call's project, or a parent to take it from. Without either it would land in
+        // a project named "unknown" that then shows in the sidebar (W3-9).
+        if ((method === "add" || method === "spot") && project === "unknown" && typeof parent !== "string") {
+            return refuse(400, "project", "A new item names its project (call.project) or a parent to take it from.");
+        }
+
         const doorCall: WorkDoorCall = {
             ...(asked.request !== undefined ? { request: asked.request } : {}),
             ...(asked.dryRun === true ? { dryRun: true } : {}),

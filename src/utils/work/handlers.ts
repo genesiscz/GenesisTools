@@ -365,6 +365,22 @@ function planRefusal(verb: string, p: { start?: string | null; due?: string | nu
  * The params of an add with its template's fields filled in (M1-15): the template is looked up by id or name among
  * the saved "work.templates" and the built-ins, in the project the item lands in.
  */
+/**
+ * The session an add runs in: a child lives in its parent's project, whatever project the caller stands in (a web
+ * call without one, a CLI in another checkout), so it never lands in "unknown" beside its parent (W3-9). The rules
+ * the caller's project carried do not apply there, so they are left for the write to resolve.
+ */
+function inParentProject(session: WorkSession, parent: string | undefined): WorkSession {
+    const project = parent === undefined ? undefined : sqlView(session.ctx.db).resolve(parent)?.item.project;
+
+    if (project === undefined || project === session.ctx.project) {
+        return session;
+    }
+
+    const { rules: _callerRules, ...ctx } = session.ctx;
+    return { ...session, ctx: { ...ctx, project } };
+}
+
 function withTemplate(session: WorkSession, p: WorkParams<"add">): WorkParams<"add"> | Reply<never> {
     if (p.template === undefined) {
         return p;
@@ -956,7 +972,7 @@ export const workHandlers: WorkHandlers = {
         const plan = { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) };
         const warnings = planWarnings(p);
         const reply = await run(
-            session,
+            inParentProject(session, p.parent),
             strip({
                 verb: "add" as const,
                 severity: p.severity,
