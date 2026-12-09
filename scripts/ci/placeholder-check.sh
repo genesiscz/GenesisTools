@@ -32,6 +32,11 @@
 #
 # Usage: bash scripts/ci/placeholder-check.sh [repo-root]
 # Exit 0 when clean or unconfigured, 1 on a hit, >1 when the scan itself broke.
+#
+# PLACEHOLDER_CHECK_SCAN=per-needle scans with one pattern per needle instead of
+# the folded patterns of placeholder-patterns.ts: the A/B arm of
+# scripts/benchmarks/placeholder-check/scan.ts, and the way out if folding ever
+# misbehaves. Both scans read the same files and find the same lines.
 
 set -euo pipefail
 
@@ -96,14 +101,42 @@ if [ "$CHECKED" -eq 0 ]; then
     exit 1
 fi
 
-# The needles as one `-e … -e …` argument list. ONE `git grep` over all of them
-# costs the same as a grep for one; a loop of one grep per needle spends ~7 ms
-# of process start per needle and took 143 s on 813 of them.
+# The needles as one `-e … -e …` argument list: ONE `git grep` over all of
+# them. A loop of one grep per needle spends ~7 ms of process start per needle
+# and took 143 s on 813 of them. The attribution and compile probes below use
+# this list, and so does the scan when the needles cannot be folded.
 ARGS=()
 
 for pattern in "${PATTERNS[@]}"; do
     ARGS+=(-e "$pattern")
 done
+
+# One `git grep` still matches every line against every pattern in turn, which
+# cost 16.6 s of CPU per push on 813 needles. placeholder-patterns.ts folds every
+# `\Q…\E` needle into one prefix-tree alternation and passes the rest through,
+# and the same scan costs 2.7 s (2026-12-09). The needles go to it through a
+# pipe, never a file. It answers `<needles read> <patterns written>` first; an
+# answer whose counts do not add up, or no bun, keeps the per-needle list.
+SCAN_ARGS=("${ARGS[@]}")
+
+if [ "${PLACEHOLDER_CHECK_SCAN:-folded}" != "per-needle" ] && command -v bun >/dev/null 2>&1; then
+    FOLDED=()
+    header=""
+
+    {
+        IFS= read -r -d '' header || true
+
+        while IFS= read -r -d '' folded; do
+            FOLDED+=(-e "$folded")
+        done
+    } < <(printf '%s\0' "${PATTERNS[@]}" | bun "$SCRIPT_DIR/placeholder-patterns.ts")
+
+    if [ "$header" = "${CHECKED} $((${#FOLDED[@]} / 2))" ] && [ "${#FOLDED[@]}" -gt 0 ]; then
+        SCAN_ARGS=("${FOLDED[@]}")
+    else
+        echo "  ⚠ the needles could not be folded into fewer patterns; scanning one pattern per needle"
+    fi
+fi
 
 # `-i` is not optional: a value is spelled however the person typing it felt
 # at the time, and a case-sensitive pass silently misses half of them.
@@ -111,7 +144,15 @@ done
 # 0 = matched, 1 = no match, anything above = the scan itself broke. A plain
 # `|| true` would turn that into empty output and report the tree clean, the
 # exact silent pass this repo has already shipped twice.
-hits=$(git grep -nIPi "${ARGS[@]}" -- .) && status=0 || status=$?
+hits=$(git grep -nIPi "${SCAN_ARGS[@]}" -- .) && status=0 || status=$?
+
+# A folded pattern is this script's own construction. If git refuses it (a size
+# or JIT limit), the per-needle scan answers instead, and a needle that does not
+# compile still breaks that scan and is named below.
+if [ "$status" -gt 1 ] && [ "${#SCAN_ARGS[@]}" -ne "${#ARGS[@]}" ]; then
+    echo "  ⚠ git grep exited ${status} on the folded patterns; scanning one pattern per needle"
+    hits=$(git grep -nIPi "${ARGS[@]}" -- .) && status=0 || status=$?
+fi
 
 # Halving is how a single flat scan still names its needles. `bisect PROBE LO HI`
 # prints the label of every needle in [LO, HI) for which PROBE, handed that
