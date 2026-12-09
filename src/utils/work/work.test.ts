@@ -1105,4 +1105,135 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
             expect(facets.assignees).toEqual({ alice: 3, bob: 1, "s-a": 1 });
         });
     });
+
+    describe("snooze (w_5ijkz4x5)", () => {
+        /** A test double of the date kind: a day is reached at local midnight. */
+        function datePort(): TriggerPort {
+            const kind: TriggerKind = {
+                id: "fake-date",
+                label: "Fake date",
+                network: false,
+                events: [{ id: "reached", label: "is reached" }],
+                accepts: (input) => /^\d{4}-\d{2}-\d{2}/.test(input.trim()),
+                normalize: async (input) =>
+                    /^\d{4}-(0[1-9]|1[0-2])-\d{2}(T\d{2}:\d{2})?$/.test(input.trim())
+                        ? { ok: true, target: input.trim(), label: input.trim() }
+                        : { ok: false, error: `${input} is not a day` },
+                async observe(def, _previous, { now }) {
+                    const [year, month, day] = def.target.slice(0, 10).split("-").map(Number);
+                    return now.getTime() >= new Date(year, month - 1, day).getTime()
+                        ? {
+                              ok: true,
+                              snapshot: "reached",
+                              fired: { event: "reached", text: `${def.target} was reached` },
+                          }
+                        : { ok: true, snapshot: "waiting", fired: null };
+                },
+            };
+            return { kinds: () => [kind], power: async () => "ac", scheduled: async () => true };
+        }
+
+        function at(now: string): WorkSession {
+            const s = session(actor("s-a"), datePort());
+            return { ...s, ctx: { ...s.ctx, now: () => now } };
+        }
+
+        const listed = async (params: Record<string, unknown>, s: WorkSession) =>
+            refsOf(await call<{ ref?: string }[]>("list", params, s));
+
+        test("a wait on me until the day and a date trigger: the lists hide it until the day, READY until the trigger fires", async () => {
+            const before = at("2026-11-17T10:00:00.000Z");
+            const ref = await added({ title: "put away" }, before);
+            const other = await added({ title: "stays" }, before);
+            const reply = await callWork("snooze", { ref, until: "2026-11-20", note: "after the release" }, before);
+            expect(reply.ok).toBe(true);
+            expect(reply.diagnostics.map((d) => d.code)).toEqual(["SNOOZED"]);
+            const item = selectItem(db, ref);
+            expect(item?.fields.waitingFor).toMatchObject({
+                who: "me",
+                what: "other",
+                note: "after the release",
+                until: "2026-11-20",
+            });
+            expect(
+                item?.fields.triggers?.map((def) => [def.kind, def.target, def.on, def.effect, def.fromWait])
+            ).toEqual([["fake-date", "2026-11-20", "reached", "ready", true]]);
+
+            const hidden = await callWork("list", {}, before);
+            expect(hidden.ok && refsOf(hidden.data as { ref?: string }[])).toEqual([other]);
+            expect(hidden.diagnostics.map((d) => d.code)).toEqual(["SNOOZED_HIDDEN"]);
+            expect(await listed({ snoozed: "show" }, before)).toEqual([ref, other]);
+            expect(await listed({ snoozed: "only" }, before)).toEqual([ref]);
+            expect(await listed({ ready: true, snoozed: "show" }, before)).toEqual([other]);
+            const outline = await call<{ nodes: { ref: string }[] }>("outline", { project: "Proj" }, before);
+            expect(outline.nodes.map((node) => node.ref)).not.toContain(ref);
+            const row = await call<{ waiting?: { until?: string } }[]>(
+                "list",
+                { snoozed: "only", fields: ["ref", "waiting"] },
+                before
+            );
+            expect(row[0].waiting?.until).toBe("2026-11-20");
+
+            // The day came, the trigger has not fired yet: the lists show it, READY does not.
+            const after = at("2026-11-21T08:00:00.000Z");
+            expect(await listed({}, after)).toEqual([ref, other]);
+            expect(await listed({ ready: true }, after)).toEqual([other]);
+
+            const run = await call<{ fired: { item: string }[] }>("triggersRun", {}, after);
+            expect(run.fired.map((fired) => fired.item)).toEqual([ref]);
+            expect(selectItem(db, ref)?.fields.waitingFor).toBeUndefined();
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+            const texts = selectChangesAfter(db, 0, 10_000)
+                .filter((change) => change.item === ref && change.kind === "triggered")
+                .map((change) => (change.payload as { text: string }).text);
+            expect(texts).toEqual(["2026-11-20 was reached; the snooze ends"]);
+            expect(await listed({ ready: true }, after)).toEqual([ref, other]);
+        });
+
+        test("a real wait, a past day, a bad day and a closed item refuse it; a second snooze moves the day; unsnooze ends it", async () => {
+            const s = at("2026-11-17T10:00:00.000Z");
+            const waiting = await added({ title: "waits for alice", waitingFor: "alice" }, s);
+            const codes = async (params: Record<string, unknown>) =>
+                (await callWork("snooze", params, s)).diagnostics.map((d) => d.code);
+            expect(await codes({ ref: waiting, until: "2026-11-20" })).toEqual(["WAIT_EXISTS"]);
+
+            const ref = await added({ title: "snoozed" }, s);
+            expect(await codes({ ref, until: "2026-11-01" })).toEqual(["SNOOZE_PAST"]);
+            expect(await codes({ ref, until: "tomorrow" })).toEqual(["INVALID_DATE"]);
+            expect(await codes({ ref, until: "2026-13-01" })).toEqual(["INVALID_DATE"]);
+
+            await call("snooze", { ref, until: "2026-11-20" }, s);
+            const since = selectItem(db, ref)?.fields.waitingFor?.since;
+            await call("snooze", { ref, until: "2026-11-25T09:30" }, s);
+            const moved = selectItem(db, ref);
+            expect(moved?.fields.waitingFor).toMatchObject({ until: "2026-11-25T09:30", since });
+            expect(moved?.fields.triggers?.map((def) => def.target)).toEqual(["2026-11-25T09:30"]);
+            expect((await callWork("snooze", { ref, until: "2026-11-25T09:30" }, s)).diagnostics[0].code).toBe(
+                "SNOOZED_ALREADY"
+            );
+
+            await call("edit", { ref, waitingNote: "a note" }, s);
+            expect(selectItem(db, ref)?.fields.waitingFor?.until).toBe("2026-11-25T09:30");
+
+            await call("unsnooze", { ref }, s);
+            expect(selectItem(db, ref)?.fields.waitingFor).toBeUndefined();
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+            expect((await callWork("unsnooze", { ref }, s)).diagnostics[0].code).toBe("NOT_SNOOZED");
+            expect((await callWork("unsnooze", { ref: waiting }, s)).diagnostics[0].code).toBe("NOT_SNOOZED");
+            expect(selectItem(db, waiting)?.fields.waitingFor?.who).toBe("alice");
+
+            await call("snooze", { ref, until: "2026-11-20" }, s);
+            await call("edit", { ref, waitingFor: "bob" }, s);
+            expect(selectItem(db, ref)?.fields.waitingFor).toMatchObject({ who: "bob" });
+            expect(selectItem(db, ref)?.fields.waitingFor?.until).toBeUndefined();
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+
+            await call("drop", { refs: [waiting], why: "not needed" }, s);
+            await call("edit", { ref: waiting, waitingFor: null }, s);
+            expect(await codes({ ref: waiting, until: "2026-11-20" })).toEqual(["ITEM_CLOSED"]);
+            expect((await callWork("snooze", { ref, until: "2026-11-20" }, session())).diagnostics[0].code).toBe(
+                "TRIGGERS_MISSING"
+            );
+        });
+    });
 });

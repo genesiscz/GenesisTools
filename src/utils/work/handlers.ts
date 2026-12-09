@@ -51,6 +51,7 @@ import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
 import { pairingsForRows, type RowPairings } from "./pairing-rows";
 import {
     type ItemRow,
+    type ListQuery,
     type Liveness,
     listItems,
     membersByContainer,
@@ -80,6 +81,7 @@ import {
 import type { Resolved } from "./rules/resolve";
 import type { RoleAsk } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
+import { isSnoozeUntil, localMinute } from "./snooze";
 import type { CloseCheckPatch, ReviewTarget, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
@@ -243,6 +245,9 @@ export interface WorkResults {
     uiSet: { rev: number };
     trigger: WriteData;
     untrigger: WriteData;
+    // Snooze (w_5ijkz4x5).
+    snooze: WriteData;
+    unsnooze: WriteData;
     triggers: TriggersResult;
     triggersRun: TriggerRunReport;
     batch: Reply<unknown>[];
@@ -454,6 +459,21 @@ function assigneeOf(
           };
 }
 
+// Snooze (w_5ijkz4x5).
+/** The note of a default list that left snoozed items out: how many, and how to list them; none when it left none. */
+function snoozedHidden(db: WorkContext["db"], query: ListQuery): Diagnostic[] {
+    const hidden = listItems(db, { ...query, snoozed: "only", after: undefined, limit: 5000 });
+    const count = hidden.ok ? hidden.rows.length : 0;
+    return count > 0
+        ? [
+              infoDiagnostic(
+                  "SNOOZED_HIDDEN",
+                  `${count} snoozed item${count === 1 ? " is" : "s are"} left out until the day; --snoozed show lists ${count === 1 ? "it" : "them"}.`
+              ),
+          ]
+        : [];
+}
+
 function strip<T extends Record<string, unknown>>(value: T): T {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
@@ -518,6 +538,7 @@ function readFilterOf(
         waitingFor?: string | string[];
         waitingWhat?: WaitKind[];
         assignee?: string | string[];
+        snoozed?: "hide" | "show" | "only";
     },
     actor: Actor
 ): Partial<ListFilter> {
@@ -534,6 +555,8 @@ function readFilterOf(
         waiting: waitingFilter(p.waitingFor),
         waitingWhat: p.waitingWhat,
         assignees: assigneeFilter(p.assignee, actor),
+        // Snooze (w_5ijkz4x5): list and outline leave out a snoozed item unless asked.
+        snoozed: p.snoozed ?? "hide",
         creators: listOf(p.createdBy)?.map((value): CreatorMatch => {
             if (value === "owner" || value === "agent") {
                 return { kind: value };
@@ -937,25 +960,25 @@ export const workHandlers: WorkHandlers = {
             ]);
         }
 
-        const result = listItems(
-            session.ctx.db,
-            strip({
-                project: p.project,
-                under: p.under,
-                spottedIn: p.spottedIn,
-                states: p.state,
-                types: p.type,
-                severities: p.severity,
-                ...readFilterOf(p, session.ctx.actor),
-                pairingStates: p.pairing,
-                limit: p.limit,
-                after: p.after,
-                order: p.order === undefined ? undefined : LIST_ORDER[p.order],
-                deep: p.deep,
-                top: p.top,
-                q: p.q,
-            })
-        );
+        const localNow = localMinute(new Date(nowOf(session)));
+        const query = strip({
+            project: p.project,
+            under: p.under,
+            spottedIn: p.spottedIn,
+            states: p.state,
+            types: p.type,
+            severities: p.severity,
+            ...readFilterOf(p, session.ctx.actor),
+            pairingStates: p.pairing,
+            limit: p.limit,
+            after: p.after,
+            order: p.order === undefined ? undefined : LIST_ORDER[p.order],
+            deep: p.deep,
+            top: p.top,
+            q: p.q,
+            localNow,
+        });
+        const result = listItems(session.ctx.db, query);
 
         if (!result.ok) {
             return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
@@ -964,8 +987,11 @@ export const workHandlers: WorkHandlers = {
         const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);
         const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
 
+        // Snooze (w_5ijkz4x5): the default list leaves snoozed items out and says how many.
+        const notes = p.snoozed === undefined ? snoozedHidden(session.ctx.db, query) : [];
+
         if (p.pairing === undefined) {
-            return okReply("list", rows);
+            return okReply("list", rows, { diagnostics: notes });
         }
 
         // A row carries only the pairings in the asked states, the ones the filter matched it by.
@@ -981,7 +1007,8 @@ export const workHandlers: WorkHandlers = {
                     asked.has(pairing.state)
                 );
                 return pairings !== undefined && pairings.length > 0 ? { ...row, pairings } : row;
-            })
+            }),
+            { diagnostics: notes }
         );
     },
 
@@ -1081,6 +1108,7 @@ export const workHandlers: WorkHandlers = {
                 types: p.type,
                 severities: p.severity,
                 ...readFilterOf(p, session.ctx.actor),
+                localNow: localMinute(new Date(nowOf(session))),
                 q: p.q,
                 closed: p.closed,
                 order: p.order,
@@ -2042,6 +2070,80 @@ export const workHandlers: WorkHandlers = {
             },
         });
         return okReply("triggersRun", report, { dryRun });
+    },
+
+    // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger of the kind that reads the day.
+    async snooze(p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("snooze");
+        }
+
+        const until = p.until.trim();
+
+        if (!isSnoozeUntil(until)) {
+            return failReply("snooze", [
+                errorDiagnostic(
+                    "INVALID_DATE",
+                    `--until takes a local day YYYY-MM-DD or YYYY-MM-DDTHH:mm, not "${p.until}".`,
+                    "until"
+                ),
+            ]);
+        }
+
+        const now = localMinute(new Date(nowOf(session)));
+
+        if (until <= now) {
+            return failReply("snooze", [
+                errorDiagnostic(
+                    "SNOOZE_PAST",
+                    `${until.replace("T", " ")} has passed (it is ${now.replace("T", " ")}); give a later day.`,
+                    "until"
+                ),
+            ]);
+        }
+
+        const kind = port.kinds().find((candidate) => candidate.accepts(until));
+        const on = kind?.events[0]?.id;
+
+        if (kind === undefined || on === undefined) {
+            return failReply("snooze", [
+                errorDiagnostic(
+                    "NO_TRIGGER_KIND",
+                    `No trigger kind reads the day ${until}; kinds: ${port
+                        .kinds()
+                        .map((k) => k.id)
+                        .join(", ")}.`,
+                    "until"
+                ),
+            ]);
+        }
+
+        const normalized = await kind.normalize(until);
+
+        if (!normalized.ok) {
+            return failReply("snooze", [errorDiagnostic("INVALID_DATE", normalized.error, "until")]);
+        }
+
+        const reply = await run(
+            session,
+            strip({
+                verb: "snooze" as const,
+                ref: p.ref,
+                until,
+                def: { kind: kind.id, target: normalized.target, on },
+                note: p.note,
+                ifRev: p.ifRev,
+            })
+        );
+        return reply.ok && reply.data.noop !== true
+            ? { ...reply, next: [...reply.next, ...(await scheduleHint(port))] }
+            : reply;
+    },
+
+    async unsnooze(p, session) {
+        return run(session, strip({ verb: "unsnooze" as const, ref: p.ref, ifRev: p.ifRev }));
     },
 
     async batch(p, session) {

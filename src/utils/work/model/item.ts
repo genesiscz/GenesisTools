@@ -19,10 +19,16 @@ export interface WaitingFor {
     link?: string;
     /** Set by the store when the wait starts or its who or what changes; a caller never sends it. */
     since: string;
+    // Snooze (w_5ijkz4x5).
+    /**
+     * The local day (YYYY-MM-DD) or minute (YYYY-MM-DDTHH:mm) a snooze ends: the lists leave the item out until then,
+     * and the date trigger made with it clears the wait. Only `snooze` sets it; a new who or what drops it.
+     */
+    until?: string;
 }
 
 /** The wait as a list row, an outline node and the facets carry it: no note. */
-export type WaitingRow = Pick<WaitingFor, "who" | "what" | "since" | "link">;
+export type WaitingRow = Pick<WaitingFor, "who" | "what" | "since" | "link" | "until">;
 
 export function waitingRowOf(wait: WaitingFor | undefined): WaitingRow | undefined {
     if (wait === undefined) {
@@ -34,6 +40,7 @@ export function waitingRowOf(wait: WaitingFor | undefined): WaitingRow | undefin
         what: wait.what,
         since: wait.since,
         ...(wait.link !== undefined ? { link: wait.link } : {}),
+        ...(wait.until !== undefined ? { until: wait.until } : {}),
     };
 }
 

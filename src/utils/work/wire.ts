@@ -18,6 +18,8 @@ export const waitingRowSchema = z.object({
     what: z.enum(WAIT_KINDS),
     since: z.string(),
     link: z.string().optional(),
+    // Snooze (w_5ijkz4x5): the local day or minute the snooze ends.
+    until: z.string().optional(),
 });
 
 export const itemRowSchema = z.object({

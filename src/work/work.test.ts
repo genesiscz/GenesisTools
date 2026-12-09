@@ -1462,4 +1462,13 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
         expect((await commandOf("list")).flags).toContain("--assignee");
         expect((await commandOf("outline")).flags).toContain("--assignee");
     });
+
+    test("snooze: snooze and unsnooze take the ref as an argument, snooze takes --until and --note, list takes --snoozed", async () => {
+        const snooze = await commandOf("snooze");
+        expect(snooze.args).toEqual(["ref"]);
+        expect(snooze.flags).toEqual(expect.arrayContaining(["--until", "--note", "--if-rev", "--dry-run"]));
+        expect((await commandOf("unsnooze")).args).toEqual(["ref"]);
+        expect((await commandOf("list")).flags).toContain("--snoozed");
+        expect((await commandOf("outline")).flags).toContain("--snoozed");
+    });
 });

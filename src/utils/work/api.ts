@@ -162,6 +162,11 @@ const readFilters = {
         .describe(
             "who should do it, without case: me, any (every assigned item), none (no assignee) or a name; several: any"
         ),
+    // Snooze (w_5ijkz4x5).
+    snoozed: z
+        .enum(["hide", "show", "only"])
+        .optional()
+        .describe("hide (default): leave out items snoozed until a later day; show: list them too; only: only those"),
 };
 
 export const workMethods = {
@@ -873,6 +878,31 @@ export const workMethods = {
         reaches: ["user"],
         doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. --dry-run reads the forge and the clock and writes nothing, not even the run state.",
     }),
+    // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger that clears it then.
+    snooze: defineMethod({
+        name: "snooze",
+        params: z.object({
+            ref,
+            until: z
+                .string()
+                .min(1)
+                .describe("the local day it comes back, YYYY-MM-DD (or a local time YYYY-MM-DDTHH:mm)"),
+            note: z.string().optional().describe("why it waits until then"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: 'Put an item away until a day: a wait on "me" with that day (waitingFor.until) and a date trigger that clears the wait then. list and outline leave it out until the day (--snoozed show lists it); READY leaves it out until the trigger fires. An item that waits for somebody refuses it; a second snooze moves the day.',
+    }),
+    unsnooze: defineMethod({
+        name: "unsnooze",
+        params: z.object({ ref, ifRev }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "End a snooze now: its wait and its date trigger go. A real wait stays (NOT_SNOOZED).",
+    }),
     batch: defineMethod({
         name: "batch",
         params: z.object({
@@ -943,4 +973,7 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     tagDelete: ["name"],
     trigger: ["ref", "target"],
     untrigger: ["ref", "id"],
+    // Snooze (w_5ijkz4x5).
+    snooze: ["ref"],
+    unsnooze: ["ref"],
 };

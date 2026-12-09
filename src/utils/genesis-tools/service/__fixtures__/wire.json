@@ -3910,6 +3910,7 @@
       "waitingFor": "fixture",
       "waitingWhat": [],
       "assignee": "fixture",
+      "snoozed": "hide",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -3980,6 +3981,7 @@
         "answer"
       ],
       "assignee": [],
+      "snoozed": "hide",
       "fields": [
         "fixture"
       ],
@@ -4026,7 +4028,8 @@
               "who": "fixture",
               "what": "answer",
               "since": "fixture",
-              "link": "fixture"
+              "link": "fixture",
+              "until": "fixture"
             }
           }
         ],
@@ -4106,6 +4109,7 @@
       "assignee": [
         "fixture"
       ],
+      "snoozed": "hide",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4160,7 +4164,8 @@
               "who": "fixture",
               "what": "answer",
               "since": "fixture",
-              "link": "fixture"
+              "link": "fixture",
+              "until": "fixture"
             }
           }
         ],
@@ -4208,6 +4213,7 @@
       "waitingFor": "fixture",
       "waitingWhat": [],
       "assignee": "fixture",
+      "snoozed": "hide",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4252,6 +4258,7 @@
       "waitingFor": "fixture",
       "waitingWhat": [],
       "assignee": "fixture",
+      "snoozed": "hide",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -4306,6 +4313,7 @@
       "waitingFor": "fixture",
       "waitingWhat": [],
       "assignee": "fixture",
+      "snoozed": "hide",
       "fields": [],
       "limit": 1,
       "after": "fixture",
@@ -5104,6 +5112,7 @@
       "waitingFor": "fixture",
       "waitingWhat": [],
       "assignee": "fixture",
+      "snoozed": "hide",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5175,6 +5184,7 @@
         "answer"
       ],
       "assignee": [],
+      "snoozed": "hide",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5244,7 +5254,8 @@
                 "who": "fixture",
                 "what": "answer",
                 "since": "fixture",
-                "link": "fixture"
+                "link": "fixture",
+                "until": "fixture"
               },
               "triggers": -9007199254740991
             }
@@ -5325,6 +5336,7 @@
       "assignee": [
         "fixture"
       ],
+      "snoozed": "hide",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5396,7 +5408,8 @@
                 "who": "fixture",
                 "what": "answer",
                 "since": "fixture",
-                "link": "fixture"
+                "link": "fixture",
+                "until": "fixture"
               },
               "triggers": -9007199254740991
             }
@@ -5445,6 +5458,7 @@
       "waitingFor": "fixture",
       "waitingWhat": [],
       "assignee": "fixture",
+      "snoozed": "hide",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5486,6 +5500,7 @@
       "waitingFor": "fixture",
       "waitingWhat": [],
       "assignee": "fixture",
+      "snoozed": "hide",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -5537,6 +5552,7 @@
       "waitingFor": "fixture",
       "waitingWhat": [],
       "assignee": "fixture",
+      "snoozed": "hide",
       "q": "fixture",
       "closed": true,
       "order": "rank",
@@ -16386,6 +16402,436 @@
     "params": {
       "item": "fixture",
       "force": true,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.snooze",
+    "params": {
+      "ref": "fixture",
+      "until": "fixture",
+      "note": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": null,
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.snooze",
+    "params": {
+      "ref": "fixture",
+      "until": "fixture",
+      "note": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": null,
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.snooze",
+    "params": {
+      "ref": "fixture",
+      "until": "fixture",
+      "note": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": null,
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.snooze",
+    "params": {
+      "ref": "fixture",
+      "until": "fixture",
+      "note": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.snooze",
+    "params": {
+      "ref": "fixture",
+      "until": "fixture",
+      "note": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.snooze",
+    "params": {
+      "ref": "fixture",
+      "until": "fixture",
+      "note": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.unsnooze",
+    "params": {
+      "ref": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": null,
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.unsnooze",
+    "params": {
+      "ref": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": null,
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.unsnooze",
+    "params": {
+      "ref": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": null,
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.unsnooze",
+    "params": {
+      "ref": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.unsnooze",
+    "params": {
+      "ref": "fixture",
+      "ifRev": 0,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.unsnooze",
+    "params": {
+      "ref": "fixture",
+      "ifRev": 0,
       "call": {
         "request": "fixture",
         "dryRun": true,

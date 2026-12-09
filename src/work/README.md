@@ -291,6 +291,8 @@ view "Waiting on others". Settings has a read-only card "Triggers" with the comm
 ```text
 tools work add|edit <ref> --assignee <who|me>      tools work edit <ref> --no-assignee
 tools work list|outline --assignee <me|any|none|who,…>
+tools work snooze <ref> --until <YYYY-MM-DD[THH:mm]> [--note "<why>"]      tools work unsnooze <ref>
+tools work list|outline [--snoozed hide|show|only]
 ```
 
 - **Assignee** (`fields.assignee`): who should do the item, as typed (a person, a role, a team). The worker is who
@@ -299,6 +301,13 @@ tools work list|outline --assignee <me|any|none|who,…>
   assignee) or a name; `any` and `none` are refused as a name (`BAD_ASSIGNEE`). A list row, an outline node
   and a tree member carry `assignee`, the text row prints it as `@alice` after the worker, and `facets` counts
   `assignees`.
+- **Snooze**: `snooze` puts an item away until a local day (or minute): a wait on `me` with `until`, and a date
+  trigger that clears the wait on that day. `list` and `outline` leave it out until the day (`--snoozed show` lists
+  it too, `--snoozed only` lists only snoozed items), and a default list says how many it left out
+  (`SNOOZED_HIDDEN`). READY leaves it out until the trigger fires, so the trigger task must run
+  (`triggers-install`). An item that waits for somebody refuses it (`WAIT_EXISTS`), a day that has passed is refused
+  (`SNOOZE_PAST`), a second snooze moves the day, and `unsnooze` ends it now. A new who or what of the wait ends the
+  snooze as well; a new note keeps it.
 
 ## One method table, four doors
 

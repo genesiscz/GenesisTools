@@ -3,6 +3,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { Change } from "../model/change";
 import type { Claim, Item, ItemId, Pointer, Reference } from "../model/item";
 import { OPEN_STATES } from "../model/vocab";
+import { localMinute } from "../snooze";
 import {
     type ItemRow,
     rowToItem,
@@ -198,6 +199,13 @@ export interface ListFilter {
     waitingWhat?: string[];
     /** Any of these assignees (fields.assignee). */
     assignees?: AssigneeMatch[];
+    /**
+     * Snooze (w_5ijkz4x5): "hide" leaves out an item whose wait has an `until` still ahead, "only" keeps only those,
+     * "show" (or absent) does not look. The list and outline handlers pass "hide" unless asked.
+     */
+    snoozed?: "hide" | "show" | "only";
+    /** The local minute (YYYY-MM-DDTHH:mm) a snooze compares with; the real clock when absent. */
+    localNow?: string;
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
@@ -230,6 +238,9 @@ const READY_SQL = `(items.state IN ('open', 'reopened')
         WHERE k.kind = 'parent' AND k.to_id = items.id AND d.state IN (${OPEN_SQL}))
     AND NOT EXISTS (SELECT 1 FROM refs m JOIN items d ON d.id = m.to_id
         WHERE m.kind = 'member' AND m.from_id = items.id AND d.state IN (${OPEN_SQL})))`;
+
+/** The local day or minute a snooze ends (fields.waitingFor.until, w_5ijkz4x5). */
+const SNOOZE_UNTIL_SQL = "json_extract(items.fields, '$.waitingFor.until')";
 
 /** Who should do the item (fields.assignee, w_vzmvwho2). */
 const ASSIGNEE_SQL = "json_extract(items.fields, '$.assignee')";
@@ -380,6 +391,15 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         if (any.length > 0) {
             clauses.push(`(${any.join(" OR ")})`);
         }
+    }
+
+    if (filter.snoozed === "hide" || filter.snoozed === "only") {
+        clauses.push(
+            filter.snoozed === "only"
+                ? `${SNOOZE_UNTIL_SQL} > ?`
+                : `(${SNOOZE_UNTIL_SQL} IS NULL OR ${SNOOZE_UNTIL_SQL} <= ?)`
+        );
+        params.push(filter.localNow ?? localMinute(new Date()));
     }
 
     if (filter.workerSession !== undefined) {

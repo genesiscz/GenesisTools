@@ -45,7 +45,12 @@ function waitLines(wait: WaitingFor | undefined, check: CloseCheck | undefined):
     const lines: string[] = [];
 
     if (wait !== undefined) {
-        lines.push(`Waiting for: ${waitingLine(wait)} · since ${wait.since.slice(0, 10)}`);
+        // Snooze (w_5ijkz4x5): a wait with an until reads as the snooze it is.
+        lines.push(
+            wait.until !== undefined
+                ? `Snoozed until ${wait.until.replace("T", " ")} · since ${wait.since.slice(0, 10)}`
+                : `Waiting for: ${waitingLine(wait)} · since ${wait.since.slice(0, 10)}`
+        );
 
         if (wait.note !== undefined) {
             lines.push(`  ${escapeTerminalControls(wait.note)}`);
@@ -68,9 +73,11 @@ function waitLines(wait: WaitingFor | undefined, check: CloseCheck | undefined):
 }
 
 /** "r3  github-pr https://…  on approved → ready". */
-function triggerDefLine(def: TriggerDef): string {
+function triggerDefLine(def: TriggerDef, wait: WaitingFor | undefined): string {
     const arg = def.arg !== undefined ? ` ${def.arg}` : "";
-    const fromWait = def.fromWait === true ? "  (from the review wait)" : "";
+    // Snooze (w_5ijkz4x5): a snooze makes a fromWait trigger too, so the line names which wait made it.
+    const maker = wait?.until !== undefined ? "the snooze" : "the review wait";
+    const fromWait = def.fromWait === true ? `  (from ${maker})` : "";
     return `${def.id}  ${def.kind} ${def.target}  on ${def.on}${arg} → ${def.effect}${fromWait}`;
 }
 
@@ -113,7 +120,8 @@ function pickedRow(row: Record<string, unknown>): Record<string, unknown> {
         return row;
     }
 
-    return { ...row, waiting: `${String(wait.who)} · ${String(wait.what)}` };
+    const until = "until" in wait && typeof wait.until === "string" ? ` · until ${wait.until}` : "";
+    return { ...row, waiting: `${String(wait.who)} · ${String(wait.what)}${until}` };
 }
 
 export function rowLine(row: ItemRow): string {
@@ -200,7 +208,7 @@ function showText(data: ShowResult, section: string | undefined): string[] {
     const waits = [
         ...waitLines(item.fields.waitingFor, item.fields.closeCheck),
         ...(item.fields.triggers !== undefined && item.fields.triggers.length > 0
-            ? ["Triggers:", ...item.fields.triggers.map((def) => `  ${triggerDefLine(def)}`)]
+            ? ["Triggers:", ...item.fields.triggers.map((def) => `  ${triggerDefLine(def, item.fields.waitingFor)}`)]
             : []),
     ];
     const refs = [
@@ -617,6 +625,9 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         }),
         trigger: writeFormatter,
         untrigger: writeFormatter,
+        // Snooze (w_5ijkz4x5).
+        snooze: writeFormatter,
+        unsnooze: writeFormatter,
         triggers: defineFormatter<TriggersResult>({
             text: triggersText,
             table: (d) => ({
