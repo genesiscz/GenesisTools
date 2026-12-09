@@ -969,6 +969,7 @@ describe("window dependencies", () => {
         transcript,
         transcriptPath: "fixture",
         earlierTurns: new Set(["p1"]),
+        laterTurns: new Set(),
         shellCalls: new Set(["old-shell", "run"]),
         editedDirs: [],
         writersOf: (path) => (path === `${REPO}/run.sh` ? [{ callId: "script", at: ms(1), wildcard: false }] : []),

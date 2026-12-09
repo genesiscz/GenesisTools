@@ -647,7 +647,8 @@ export function computeChanges(
 ) {
     const cover = new Set<string>();
     const triggers = { writers: 0, rows: 0 };
-    const rows = input.log ?? [];
+    // A row of a turn after the window's end belongs to a turn this window does not compute.
+    const rows = (input.log ?? []).filter((row) => !window?.laterTurns.has(row.turn));
     const calls = input.transcript?.calls ?? [];
     const findRoot = input.repoRoot ?? repoRootOf;
     const rootCache = new Map<string, string | null>();

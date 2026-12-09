@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { decisionFiles } from "@app/question/lib/decisions/read";
 import { type DecisionRecord, readDecisions } from "@app/question/lib/decisions/store";
-import { readChangeLog } from "@genesiscz/utils/agents/change-log";
 import {
     cleanTranscriptText,
     type ResolvedTranscript,
@@ -16,7 +15,11 @@ import { FORGE_FACTS } from "@genesiscz/utils/git/origins/facts";
 import { LOG_FORMAT, parseLogZ, parseNameStatusZ, parseNumstatZ } from "@genesiscz/utils/git/porcelain";
 import { type RepoFacts, repoFacts } from "@genesiscz/utils/git/repo-facts";
 import { logger } from "@genesiscz/utils/logger";
-import { type ComputedSessionChanges, loadSessionChanges, mergeTurnFiles } from "@genesiscz/utils/session-changes";
+import {
+    type ComputedSessionChanges,
+    loadRecentSessionChanges,
+    mergeTurnFiles,
+} from "@genesiscz/utils/session-changes";
 import type { Storage } from "@genesiscz/utils/storage";
 import { cached, capMaxCacheAge } from "@genesiscz/utils/storage/cache-flag";
 import { backendFor, type PrThread, prThreads, resolvePr, type ThreadsResult } from "./pr";
@@ -184,10 +187,10 @@ export interface TimelineDetailDeps {
         range: { since: Date; until: Date }
     ) => Promise<{ resolved: ResolvedTranscript; turns: { turn: TranscriptTurn; index: number }[] }>;
     /**
-     * The session's changes, at least every turn from `since` on; null when the session has no transcript this machine
-     * can read (Grok, a deleted one).
+     * The session's changes, at least every turn from `since` to `until`; null when the session has no transcript this
+     * machine can read (Grok, a deleted one).
      */
-    changes: (sessionId: string, since: Date) => ComputedSessionChanges | null;
+    changes: (sessionId: string, range: { since: Date; until: Date }) => ComputedSessionChanges | null;
     subagents: (resolved: ResolvedTranscript) => SessionSubagent[];
     /** The cached PR list of these projects. */
     /** `maxCacheAgeSeconds` bounds the list's cache (unset: its own 5 min), as a detail request asks. */
@@ -269,7 +272,7 @@ async function sessionDetail(
     let filesTotal = 0;
 
     try {
-        const changes = deps.changes(sessionId, since);
+        const changes = deps.changes(sessionId, { since, until });
 
         if (changes) {
             const merged = mergeTurnFiles(changes.turns.filter((turn) => within(turn.at, since, until)));
@@ -619,10 +622,17 @@ export const realTimelineDetailDeps: TimelineDetailDeps = {
         // A large session parses only the pages of the period (its turn index keeps each turn's time).
         return { resolved, turns: await transcriptTurnsWithin(resolved, range) };
     },
-    changes: (sessionId, since) => {
+    changes: (sessionId, { since, until }) => {
         // The change log holds what a Bash command changed; the transcript alone names only the file tools' files.
-        // Only the turns from `since` on are computed; an earlier command is still read when it feeds a later one.
-        const loaded = loadSessionChanges({ sessionId, log: readChangeLog(sessionId), onlySince: since.getTime() });
+        // Only the turns from `since` on are computed, from a window at the end of the transcript that grows back to
+        // a turn before `since` and to every earlier command that feeds one of them; a session the window cannot
+        // bound (a script nobody can read) is computed whole.
+        const loaded = loadRecentSessionChanges({
+            sessionId,
+            count: 0,
+            since: since.getTime(),
+            until: until.getTime(),
+        });
         return loaded.transcriptPath ? loaded : null;
     },
     subagents: (resolved) => listSubagents(resolved).subagents,

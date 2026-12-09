@@ -31,6 +31,8 @@ const windows = changesCache<Cache>("session-changes window folds");
 const prof = profiler.scope("session-changes");
 const { log } = logger.scoped("session-changes");
 const historyMarker = Buffer.from('"file-history-');
+/** Reads of one window while its live transcript keeps growing, before it falls back to the full computation. */
+const RACE_ATTEMPTS = 3;
 
 function readFacts(cache: Cache, paths: string[], sessionId: string) {
     if (!cache.facts && !cache.files.size) {
@@ -61,17 +63,18 @@ function checkedFold(
     agentId: string | null,
     kept: FileFold | undefined,
     start: number,
-    facts: FoldedFacts
+    facts: FoldedFacts,
+    end?: number
 ) {
     if (
         kept?.start === start &&
         kept.ino === facts.ino &&
-        kept.consumed === facts.consumed &&
+        kept.consumed === (end ?? facts.consumed) &&
         kept.mark === facts.mark
     ) {
         return kept;
     }
-    const fold = prof.measure("window parse", () => advanceFrom(path, agentId, kept ?? null, start, facts));
+    const fold = prof.measure("window parse", () => advanceFrom(path, agentId, kept ?? null, start, facts, end));
     if (!fold || fold.ino !== facts.ino || fold.mark !== facts.mark) {
         throw new Error("transcript changed between facts and window parse");
     }
@@ -104,6 +107,12 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
     const isMainTurn = (id: string) => mainFacts.state.ledger.has(id);
     const indexOf = new Map(ledger.map((entry, i) => [entry.id, i]));
     let index = Math.max(0, ledger.length - request.turns);
+    // A period starts the window at the last turn before it, so its first read already reaches back far enough.
+    if (request.since !== undefined) {
+        const since = request.since;
+        const first = ledger.findIndex((entry) => entry.at !== null && entry.at >= since);
+        index = Math.min(index, first === -1 ? ledger.length - 1 : Math.max(0, first - 1));
+    }
     const previous = cache.main ? ledger.findIndex((entry) => entry.offset === cache.main?.start) : -1;
     if (previous >= 0 && ledger.length - previous <= Math.max(4 * request.turns, request.turns + 64)) {
         index = Math.min(index, previous);
@@ -133,12 +142,40 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
         index = 0;
     }
     let lateResultCovers = 0;
+    const { until } = request;
+    // The first turn the window leaves out at its end: past `until`, plus one turn for the checkpoints Claude writes
+    // when the next prompt starts.
+    const endAfter = (from: number) => {
+        const first = until === undefined ? -1 : ledger.findIndex((e, i) => i > from && e.at !== null && e.at > until);
+        return first === -1 ? ledger.length : Math.min(ledger.length, first + 1);
+    };
+    // A result in a later turn finishes a call of the window and moves it into that turn, as the full parse does.
+    const lateEnd = (main: FileFold, end: number) => {
+        let next = end;
+        for (const call of main.state.calls.values()) {
+            if (call.finishedAt !== null || !mainFacts.state.resultIds.has(call.id)) {
+                continue;
+            }
+
+            const turn = mainFacts.state.finishedTurns.get(call.id);
+            const at = turn ? indexOf.get(turn) : undefined;
+            if (at === undefined) {
+                return ledger.length;
+            }
+
+            next = Math.max(next, Math.min(ledger.length, at + 2));
+        }
+
+        return next;
+    };
     for (let round = 0; round <= 16; round++) {
         const complete = index === 0;
         const earlierTurns = new Set(ledger.slice(0, index).map((entry) => entry.id));
+        const laterTurns = new Set<string>();
         const base: SessionChangesWindow = {
             transcriptPath: path,
             earlierTurns,
+            laterTurns,
             editedDirs: facts.editedDirs,
             shellCalls: facts.shellCalls,
             finishedShellTurns: facts.finishedShellTurns,
@@ -164,8 +201,21 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
         }
 
         const cut = ledger[index];
-        const main = checkedFold(path, null, cache.main, cut.offset, mainFacts);
-        cache.main = main;
+        let end = endAfter(index);
+        let main: FileFold;
+        for (;;) {
+            main = checkedFold(path, null, cache.main, cut.offset, mainFacts, ledger[end]?.offset);
+            cache.main = main;
+            const next = lateEnd(main, end);
+            if (next === end) {
+                break;
+            }
+
+            end = next;
+        }
+        for (const entry of ledger.slice(end)) {
+            laterTurns.add(entry.id);
+        }
         const opened: Array<{ fold: FileFold; parentToolUseId: string | null }> = [];
         const held = new Set(main.state.calls.keys());
         const unmatched = [...main.unmatched];
@@ -191,6 +241,17 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
                 cut.at !== null &&
                 agentFacts.mtime < cut.at - 5000 &&
                 ids.every((id) => earlierTurns.has(id)) &&
+                ![...agentFacts.state.resultIds].some((id) => held.has(id))
+            ) {
+                cache.agents.delete(file.path);
+                continue;
+            }
+            // A sub-agent of turns after the window's end only.
+            if (
+                !forced.has(file.path) &&
+                !phantom &&
+                ids.length > 0 &&
+                ids.every((id) => laterTurns.has(id)) &&
                 ![...agentFacts.state.resultIds].some((id) => held.has(id))
             ) {
                 cache.agents.delete(file.path);
@@ -283,7 +344,10 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
             backupReader(sessionId, (file) => backups.set(file, fileIdentity(file))),
             mainFacts.state.newestBackupTime
         );
-        transcript.turns = transcript.turns.filter((turn) => !earlierTurns.has(turn.turnId));
+        transcript.turns = transcript.turns.filter(
+            (turn) => !earlierTurns.has(turn.turnId) && !laterTurns.has(turn.turnId)
+        );
+        transcript.calls = transcript.calls.filter((call) => !laterTurns.has(call.turnId));
         transcript.cwds = facts.cwds;
         for (const key of cache.agents.keys()) {
             if (!cache.files.has(key)) {
@@ -298,6 +362,7 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
                 cutOffset: cut.offset,
                 bytesParsed: bytesParsed + cut.offset - start,
                 bytesTotal,
+                laterTurns: laterTurns.size,
                 subagentsOpened: opened.length,
                 subagentsTotal: agents.length,
                 forcedOpens: forced.size,
@@ -318,20 +383,29 @@ export function claudeChangesWindow(sessionId: string, request: ChangesWindowReq
     if (!path) {
         return null;
     }
-    try {
-        if (statSync(path).size < CHUNK_BYTES || path.endsWith(".zst")) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            if (statSync(path).size < CHUNK_BYTES || path.endsWith(".zst")) {
+                windows.delete(path);
+                return { supported: false, reason: "F5: small or compressed Claude transcript" };
+            }
+            return readWindow(
+                path,
+                request,
+                windows.get(path, () => ({ agents: new Map(), files: new Map() })),
+                sessionId
+            );
+        } catch (error) {
+            // A live session appends between the facts and the window parse. The kept folds resume at their end, so
+            // another attempt reads only what was appended.
+            if (attempt < RACE_ATTEMPTS && error instanceof Error && error.message.startsWith("transcript changed")) {
+                log.debug({ error, transcriptPath: path, attempt }, "Claude transcript grew during a window read");
+                continue;
+            }
+
             windows.delete(path);
-            return { supported: false, reason: "F5: small or compressed Claude transcript" };
+            log.info({ error, transcriptPath: path, attempt }, "F6: Claude changes window unavailable");
+            return { supported: false, reason: "F6: unstable or unreadable Claude transcript" };
         }
-        return readWindow(
-            path,
-            request,
-            windows.get(path, () => ({ agents: new Map(), files: new Map() })),
-            sessionId
-        );
-    } catch (error) {
-        windows.delete(path);
-        log.info({ error, transcriptPath: path }, "F6: Claude changes window unavailable");
-        return { supported: false, reason: "F6: unstable or unreadable Claude transcript" };
     }
 }

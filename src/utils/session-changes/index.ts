@@ -151,9 +151,30 @@ function copyAnswer(changes: RecentAnswer["changes"]): RecentAnswer["changes"] {
 }
 const answers = changesCache<{ last?: RecentAnswer }>("session-changes recent answers");
 
+/** The earliest time of a window's turns, or null when none has a time. */
+function windowStart(window: SessionChangesWindow): number | null {
+    let start: number | null = null;
+    for (const turn of window.transcript.turns) {
+        const ms = turn.at ? Date.parse(turn.at) : Number.NaN;
+        if (Number.isFinite(ms)) {
+            start = start === null ? ms : Math.min(start, ms);
+        }
+    }
+
+    return start;
+}
+
+/**
+ * The changes of a session's newest turns, read from a window at the end of its transcript that grows until it holds
+ * what they need. `count` asks for that many changed turns; `since` (epoch ms) asks for every turn from that time on
+ * instead, computes only those (`onlySince`), and wants the window to reach a turn before it.
+ */
 export function loadRecentSessionChanges(input: {
     sessionId: string;
     count: number;
+    since?: number;
+    /** With `since`: the turns after this time (epoch ms) may be left out of the window and its answer. */
+    until?: number;
     log?: SessionChangesInput["log"];
     initialTurns?: number;
     onRound?: (round: ChangesRound) => void;
@@ -173,7 +194,9 @@ export function loadRecentSessionChanges(input: {
     } else {
         revision = `file:${changeLogRevision(sessionId)}`;
     }
-    const key = `${count}:${input.initialTurns}:${revision}`;
+    const { since } = input;
+    const until = since === undefined ? undefined : input.until;
+    const key = `${count}:${since}:${until}:${input.initialTurns}:${revision}`;
     const entry = answers.get(sessionId, () => ({}));
     if (!verify && entry.last?.key === key && entry.last.unchanged()) {
         log.debug({ session: sessionId, count, rounds: 0 }, "recent session changes");
@@ -182,7 +205,7 @@ export function loadRecentSessionChanges(input: {
     entry.last = undefined;
     const rows = input.log ?? readChangeLog(sessionId);
     const filesystem = changesFilesystem();
-    const full = () => loadSessionChanges({ sessionId, log: rows, ...filesystem });
+    const full = () => loadSessionChanges({ sessionId, log: rows, onlySince: since, ...filesystem });
     let priorProviders: string[] = [];
     const remember = (result: ReturnType<typeof full>, window?: SessionChangesWindow) => {
         const current = window?.unchanged;
@@ -223,6 +246,8 @@ export function loadRecentSessionChanges(input: {
             const read = historyProvider(kind).reader.readChangesWindow(sessionId, {
                 turns: requested,
                 cover: [...covers],
+                since,
+                until,
             });
             if (read?.supported) {
                 window = read.window;
@@ -241,7 +266,7 @@ export function loadRecentSessionChanges(input: {
             .scope("session-changes")
             .measure("compute", () =>
                 computeChanges(
-                    { sessionId, log: rows, transcript: current.transcript, ...filesystem },
+                    { sessionId, log: rows, transcript: current.transcript, onlySince: since, ...filesystem },
                     current,
                     settled?.unchanged() ? settled.changes : undefined
                 )
@@ -251,7 +276,9 @@ export function loadRecentSessionChanges(input: {
         total.writers += triggers.writers;
         total.rows += triggers.rows;
         input.onRound?.({ round, requested, changed, late: window.lateResultCovers ?? 0, ...triggers });
-        if (!cover.length && changed >= count) {
+        const start = since === undefined ? null : windowStart(window);
+        const enough = since === undefined ? changed >= count : start !== null && start < since;
+        if (!cover.length && enough) {
             log.debug(
                 {
                     session: sessionId,
@@ -265,8 +292,12 @@ export function loadRecentSessionChanges(input: {
             );
             if (verify) {
                 const expected = full();
-                const selected = lastChangedTurns(changes, count);
-                const other = lastChangedTurns(expected, count);
+                const pick = (from: ComputedSessionChanges) =>
+                    since === undefined
+                        ? lastChangedTurns(from, count)
+                        : from.turns.filter((turn) => turn.files.length > 0 && !(Date.parse(turn.at ?? "") < since));
+                const selected = pick(changes);
+                const other = pick(expected);
                 const mismatch = selected.findIndex((turn, i) => {
                     const next = other[i];
                     return (

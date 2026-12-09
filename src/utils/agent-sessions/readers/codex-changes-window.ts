@@ -163,6 +163,9 @@ export function codexChangesWindow(sessionId: string, request: ChangesWindowRequ
                     working.every(([file, before]) => isDeepStrictEqual(fileIdentity(file), before)),
                 transcript,
                 earlierTurns,
+                // A rollout window always reads to the end of the rollout and ignores `since` and `until`: its ledger
+                // keeps no turn times to bound it.
+                laterTurns: new Set(),
                 editedDirs: [...facts.dirs],
                 shellCalls: new Set(),
                 writersOf: (path) => facts.writers.get(path) ?? [],

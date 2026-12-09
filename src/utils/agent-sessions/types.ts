@@ -16,6 +16,16 @@ export interface ChangesWindowRequest {
     turns: number;
     /** Calls whose final turn must be held. */
     cover?: readonly string[];
+    /**
+     * The window starts at the last turn before this time (epoch ms) at the latest, so one read holds a whole period.
+     * A provider whose ledger keeps no turn times grows the window by `turns` alone.
+     */
+    since?: number;
+    /**
+     * Turns that start after this time (epoch ms) may be left out, and are then named in `laterTurns`. A provider that
+     * cannot bound the end of its window reads to the end and leaves none out.
+     */
+    until?: number;
 }
 
 export interface WindowWriter {
@@ -26,6 +36,8 @@ export interface WindowWriter {
 
 export interface SessionChangesWindow extends SessionChangesRead {
     earlierTurns: ReadonlySet<string>;
+    /** Turns after the window's end (`ChangesWindowRequest.until`): neither read nor computed. */
+    laterTurns: ReadonlySet<string>;
     editedDirs: readonly string[];
     shellCalls: ReadonlySet<string>;
     /** Completed named commands with an explicit result turn. A log-only row for one belongs to that turn. */
