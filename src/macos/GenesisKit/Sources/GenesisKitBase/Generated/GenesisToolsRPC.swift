@@ -12210,6 +12210,7 @@ public enum WorkConfigResultOption0ValueDataRowsItemNotifyItemAction: String, Co
     case value8 = "commented"
     case value9 = "sync-held"
     case value10 = "sync-failed"
+    case value11 = "triggered"
 }
 
 public enum WorkConfigResultOption0ValueDataRowsItemNotifyItemResolvedLevel: String, Codable, Sendable {
@@ -12877,7 +12878,8 @@ public enum WorkConfigSetParamsNotifyAction: String, Codable, Sendable {
     case value8 = "commented"
     case value9 = "sync-held"
     case value10 = "sync-failed"
-    case value11 = "*"
+    case value11 = "triggered"
+    case value12 = "*"
 }
 
 public enum WorkConfigSetParamsNotifyLevel: String, Codable, Sendable {
@@ -12939,6 +12941,7 @@ public enum WorkConfigSetParamsRestoreItemAction: String, Codable, Sendable {
     case value8 = "commented"
     case value9 = "sync-held"
     case value10 = "sync-failed"
+    case value11 = "triggered"
 }
 
 public enum WorkConfigSetParamsRestoreItemFromOption0: String, Codable, Sendable {
@@ -13185,6 +13188,7 @@ public enum WorkConfigSetResultOption0ValueDataChangedItemAction: String, Codabl
     case value8 = "commented"
     case value9 = "sync-held"
     case value10 = "sync-failed"
+    case value11 = "triggered"
 }
 
 public enum WorkConfigSetResultOption0ValueDataChangedItemFromOption0: String, Codable, Sendable {

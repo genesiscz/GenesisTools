@@ -26,6 +26,7 @@ import {
     type WriteOutcome,
 } from "./store/transact";
 import { sqlView } from "./store/view";
+import type { TriggerPort } from "./triggers/types";
 
 export interface WorkPorts {
     legacy: LegacyHandoffs;
@@ -33,6 +34,8 @@ export interface WorkPorts {
     lineage?: LineageResolver;
     /** The connectors (P5); a door without them answers the connector methods with CONNECTORS_MISSING. */
     connectors?: ConnectorPort;
+    /** The trigger kinds; a door without them answers trigger, untrigger, triggers and triggersRun with TRIGGERS_MISSING. */
+    triggers?: TriggerPort;
 }
 
 export interface WorkContext {

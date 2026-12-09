@@ -49,7 +49,7 @@ function rank(severity: Severity | undefined): number {
  * that waits for the owner's confirm is an inbox line too, because nothing else closes it.
  */
 export function defaultNotify(q: NotifyQuestion): NotifyLevel {
-    if (q.action === "fixed") {
+    if (q.action === "fixed" || q.action === "triggered") {
         return "inbox";
     }
 
@@ -145,6 +145,8 @@ export function notifyActionOf(change: Change): NotifyAction | null {
         }
         case "commented":
             return "commented";
+        case "triggered":
+            return "triggered";
         case "paired": {
             const state = (change.payload as PairedPayload).pairing.state;
             return state === "held" ? "sync-held" : state === "failed" ? "sync-failed" : null;
@@ -195,6 +197,7 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     commented: "has a new comment",
     "sync-held": "has a change held for a lead or the owner",
     "sync-failed": "could not be pushed",
+    triggered: "was moved by a trigger",
 };
 
 const NOTICE_WORDS: Record<OwnerNotice, string> = {

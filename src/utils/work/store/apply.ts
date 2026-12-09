@@ -5,12 +5,14 @@ import { mergeFields, stampOf } from "../model/item";
 import type {
     CreatedPayload,
     EditedPayload,
+    ItemPatch,
     LinkPayload,
     MovedPayload,
     PairedPayload,
     PointedPayload,
     RankedPayload,
     ReleasedPayload,
+    TriggeredPayload,
     UnpairedPayload,
     UnpointedPayload,
 } from "../model/payloads";
@@ -80,8 +82,8 @@ const PATCH_COLUMNS: Record<string, string> = {
     project: "project",
 };
 
-function applyEdited(db: Database, change: NewChange): void {
-    const { set } = change.payload as EditedPayload;
+/** The patch of an `edited` change, and the one a `triggered` change carries. */
+function applyPatch(db: Database, change: NewChange, set: ItemPatch): void {
     const item = selectItem(db, change.item);
 
     if (item === null) {
@@ -225,7 +227,10 @@ export function applyChange(db: Database, change: NewChange): Change {
             applyCreated(db, change);
             break;
         case "edited":
-            applyEdited(db, change);
+            applyPatch(db, change, (change.payload as EditedPayload).set);
+            break;
+        case "triggered":
+            applyPatch(db, change, (change.payload as TriggeredPayload).set);
             break;
         case "moved":
             applyMoved(db, change);
