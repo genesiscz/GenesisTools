@@ -187,6 +187,8 @@ enum HubMenuCommands {
         HubMenuCommand(title: "New Agent Session", id: "hub.file.newSession", run: { hub in
             if let path = hub.paletteCurrentPath { hub.runPalette(.newSession(path), toggleGlass: toggleGlass) }
         }, enabled: { $0.paletteCurrentPath != nil }),
+        HubMenuCommand(title: "New Work Item…", id: "hub.work.newItem", run: { $0.work.screen.beginNewItem() },
+                       enabled: { $0.mode == .work }),
         HubMenuCommand(title: "New Handoff…", id: "hub.file.handoff", run: { overlay($0, "--handoff") },
                        enabled: { $0.selectedID != nil }),
         HubMenuCommand(title: "Prompt Library…", id: HubKeymap.promptLibrary, run: { overlay($0, "--prompts") }),

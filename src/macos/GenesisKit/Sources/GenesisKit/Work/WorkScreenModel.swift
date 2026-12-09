@@ -1098,6 +1098,15 @@ public final class WorkScreenModel: ObservableObject {
         return result.ok
     }
 
+    /// The new item of the open create sheet; nil while no sheet is open.
+    @Published public var newItem: WorkNewItem?
+
+    /// Opens the create sheet (⌘N): a task of the project on screen, or of the open item's project.
+    public func beginNewItem() {
+        guard newItem == nil, let project = itemDetail?.item.project ?? project ?? projects.first else { return }
+        newItem = WorkNewItem(project: project)
+    }
+
     /// The newest write's outcome as the source gave it, so a sheet can say why the store refused it.
     public private(set) var lastOutcome: WorkActionOutcome?
 

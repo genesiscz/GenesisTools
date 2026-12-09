@@ -862,6 +862,35 @@ extension HubWorkTests {
 
     /// This is the keyboard selection handler and the hub's real Back/Forward actions, without a global key monitor.
     /// WorkFindTests separately cover filtered order and end boundaries.
+    /// ⌘N opens the create sheet with the project on screen while Work is shown, and stays New Agent Session elsewhere.
+    func testCommandNOpensTheCreateSheetOnlyOnTheWorkScreen() async throws {
+        HubDefaults.isolate()
+        let hub = HubModel(wantedSession: nil, tab: .transcript, workSource: FakeWorkSource())
+        defer { hub.work.deactivate() }
+        await enter(hub.work)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        let dispatcher = KeymapDispatcher()
+        let held = HubKeymap.registerWindowCommands(model: hub, window: window, dispatcher: dispatcher)
+        defer { held.forEach { $0.cancel() } }
+        func commandN() -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: "n",
+                                         charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45)
+            return dispatcher.handle(event!)
+        }
+        XCTAssertTrue(hub.apply(HubRequest(["--mode", "work"])))
+        XCTAssertTrue(commandN())
+        XCTAssertEqual(hub.work.screen.newItem, WorkNewItem(project: try XCTUnwrap(hub.work.screen.project)))
+        hub.work.screen.newItem = nil
+        XCTAssertTrue(hub.apply(HubRequest(["--mode", "sessions"])))
+        _ = commandN()
+        XCTAssertNil(hub.work.screen.newItem, "outside Work, ⌘N is New Agent Session")
+    }
+
     func testKeyboardSelectionHandlersEnterHubBackAndForwardHistory() async throws {
         HubDefaults.isolate()
         let hub = HubModel(wantedSession: nil, tab: .transcript, workSource: FakeWorkSource())
