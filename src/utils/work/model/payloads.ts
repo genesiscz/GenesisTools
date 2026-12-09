@@ -83,6 +83,14 @@ export interface UnpointedPayload {
     pointer: Pick<Pointer, "kind" | "target">;
 }
 
+/**
+ * A release. Empty when a session gives back its own claim; the owner who frees an item held by other sessions (a gone
+ * one, M3-11) names the claims it ends.
+ */
+export interface ReleasedPayload {
+    sessions?: string[];
+}
+
 export interface LoggedPayload {
     result: LogResult;
     note?: string;

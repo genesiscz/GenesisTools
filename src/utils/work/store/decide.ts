@@ -4,7 +4,7 @@ import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
 import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId, Pointer } from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
-import type { CreatedPayload, ItemPatch, MovedPayload } from "../model/payloads";
+import type { CreatedPayload, ItemPatch, MovedPayload, ReleasedPayload } from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
 import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity } from "../model/vocab";
 import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
@@ -1546,6 +1546,22 @@ function decideClaim(
     if (cmd.verb === "release") {
         const session = env.actor.sessionId ?? `${env.actor.harness}:unknown`;
         const own = view.claims({ item: item.id, sessionIds: [session], active: true });
+        const held = view.claims({ item: item.id, active: true });
+
+        // The owner frees an item other sessions hold (a gone session's claim, M3-11): every claim ends, the item is open.
+        if (own.length === 0 && env.actor.kind === "owner" && held.length > 0) {
+            const payload: ReleasedPayload = {
+                sessions: held.map((claim) => claim.by.sessionId ?? `${claim.by.harness}:unknown`),
+            };
+            const freed: NewChange[] = [{ ...base(env, item.id), kind: "released", payload }];
+            const back = TRANSITIONS.release[item.state];
+
+            if (back !== undefined) {
+                freed.push(move(env, item, back));
+            }
+
+            return { ok: true, changes: freed, legacy: [], items: [item.id], diagnostics: [], next: [] };
+        }
 
         if (own.length === 0) {
             return { ok: true, changes: [], legacy: [], items: [item.id], diagnostics: [], next: [], noop: true };

@@ -10,6 +10,7 @@ import type {
     PairedPayload,
     PointedPayload,
     RankedPayload,
+    ReleasedPayload,
     UnpairedPayload,
     UnpointedPayload,
 } from "../model/payloads";
@@ -127,6 +128,21 @@ function applyMoved(db: Database, change: NewChange): void {
 }
 
 function applyClaim(db: Database, change: NewChange, active: boolean): void {
+    const ended = active ? undefined : (change.payload as ReleasedPayload | undefined)?.sessions;
+
+    // The owner's release ends the claims it names, not a claim of its own.
+    if (ended !== undefined) {
+        for (const session of ended) {
+            db.run("UPDATE claims SET ts = ?, active = 0 WHERE item = ? AND session_id = ?", [
+                change.ts,
+                change.item,
+                session,
+            ]);
+        }
+
+        return;
+    }
+
     const session = change.actor.sessionId ?? `${change.actor.harness}:unknown`;
     db.run(
         `INSERT INTO claims (item, session_id, by, ts, active) VALUES (?, ?, ?, ?, ?)
