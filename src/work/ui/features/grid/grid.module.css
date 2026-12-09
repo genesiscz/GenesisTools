@@ -38,11 +38,20 @@
     inset-inline-start: 0;
 }
 
-/* The selection box keeps its own place: the type glyph never gives way to it on the open row (W1-18). */
-.grid :global(.kit-task[data-selected]:not([data-checked]):not(:hover):not(:focus-within) .kit-lead-pick) {
+/* The selection box keeps its own place: the type glyph never gives way to it on the open row (W1-18). A click on
+   the title leaves the focus in the row, so only a keyboard focus (focus-visible) or the pointer shows the box. */
+.grid
+    :global(
+        .kit-task[data-selected]:not([data-checked]):not(:hover):not(:has(:focus-visible)) .kit-lead-pick
+    ) {
     opacity: 0;
 }
-.grid :global(.kit-task[data-selected]:not([data-checked]):not(:hover):not(:focus-within) .kit-task-type > :not(.kit-lead-pick)) {
+.grid
+    :global(
+        .kit-task[data-selected]:not([data-checked]):not(:hover):not(:has(:focus-visible))
+            .kit-task-type
+            > :not(.kit-lead-pick)
+    ) {
     opacity: 1;
 }
 

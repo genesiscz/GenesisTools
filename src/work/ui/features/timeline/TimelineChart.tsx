@@ -1171,6 +1171,9 @@ function Bar({
                         <span className={gantt.barName}>{node.title}</span>
                     </span>
                 </span>
+                <span className={styles.barOutside} aria-hidden="true">
+                    {node.title}
+                </span>
                 {derived ? null : (
                     <>
                         <span className={gantt.handle} data-edge="start" aria-hidden="true" />
