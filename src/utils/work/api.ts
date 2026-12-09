@@ -94,6 +94,9 @@ const readFilters = {
     blocked: z.boolean().optional().describe("an open item blocks it (a blocks link from it)"),
     createdAfter: z.string().optional().describe("created at or after this day or time (ISO)"),
     createdBefore: z.string().optional().describe("created before this day or time (ISO)"),
+    createdBy: oneOrMany
+        .optional()
+        .describe("who created it: me, owner (any owner), agent (any agent) or a session id; several: any"),
 };
 
 export const workMethods = {

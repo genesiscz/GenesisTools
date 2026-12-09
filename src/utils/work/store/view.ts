@@ -146,6 +146,12 @@ export interface WorkerMatch {
     none?: boolean;
 }
 
+/** One way an item's creator matches: a session, or any actor of a kind (an owner, an agent). */
+export interface CreatorMatch {
+    session?: string;
+    kind?: "owner" | "agent";
+}
+
 export interface ListFilter {
     project?: string;
     /** Any of these projects. */
@@ -170,6 +176,8 @@ export interface ListFilter {
     createdAfter?: string;
     /** Created before this time or day (ISO). */
     createdBefore?: string;
+    /** Any of these creators. */
+    creators?: CreatorMatch[];
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
@@ -283,6 +291,24 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
     if (filter.createdBefore !== undefined) {
         clauses.push("created_ts < ?");
         params.push(filter.createdBefore);
+    }
+
+    if (filter.creators !== undefined && filter.creators.length > 0) {
+        const any: string[] = [];
+
+        for (const creator of filter.creators) {
+            if (creator.kind !== undefined) {
+                any.push("json_extract(created_by, '$.kind') = ?");
+                params.push(creator.kind);
+            } else if (creator.session !== undefined) {
+                any.push("json_extract(created_by, '$.sessionId') = ?");
+                params.push(creator.session);
+            }
+        }
+
+        if (any.length > 0) {
+            clauses.push(`(${any.join(" OR ")})`);
+        }
     }
 
     if (filter.workerSession !== undefined) {
