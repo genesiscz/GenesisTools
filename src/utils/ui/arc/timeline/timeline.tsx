@@ -27,6 +27,8 @@ export interface TimelineEvent {
   icon?: ReactNode;
   /** Status of a system event. Always say the outcome in the title too, so it never rests on color. */
   tone?: "neutral" | "success" | "danger";
+  /** Slides in like any new row, but the status region does not announce it (the person's own change). */
+  quiet?: boolean;
 }
 
 /**
@@ -183,7 +185,8 @@ export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US
   const [known, setKnown] = useState(() => ({ ids, set: new Set(events.map(event => event.id)), fresh: new Set<string>(), announcement: "" }));
   if (known.ids !== ids) {
     const added = events.filter(event => !known.set.has(event.id));
-    setKnown({ ids, set: new Set(events.map(event => event.id)), fresh: new Set([...known.fresh, ...added.map(event => event.id)]), announcement: added.length ? `New update: ${added.map(event => [event.actor, event.title].filter(Boolean).join(" ")).join(". ")}` : known.announcement });
+    const told = added.filter(event => !event.quiet);
+    setKnown({ ids, set: new Set(events.map(event => event.id)), fresh: new Set([...known.fresh, ...added.map(event => event.id)]), announcement: told.length ? `New update: ${told.map(event => [event.actor, event.title].filter(Boolean).join(" ")).join(". ")}` : known.announcement });
   }
   // The bottom edge feathers while more updates wait below, and clears once the end is in view.
   const trackRef = useRef<HTMLDivElement>(null);
