@@ -153,6 +153,13 @@ export interface WaitMatch {
     who?: string;
 }
 
+/** One way an item's assignee matches (w_vzmvwho2): any assignee, no assignee, or a who (without case). */
+export interface AssigneeMatch {
+    any?: true;
+    none?: true;
+    who?: string;
+}
+
 /** One way an item's creator matches: a session, or any actor of a kind (an owner, an agent). */
 export interface CreatorMatch {
     session?: string;
@@ -189,6 +196,8 @@ export interface ListFilter {
     waiting?: WaitMatch[];
     /** The wait is for one of these (WAIT_KINDS). */
     waitingWhat?: string[];
+    /** Any of these assignees (fields.assignee). */
+    assignees?: AssigneeMatch[];
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
@@ -221,6 +230,9 @@ const READY_SQL = `(items.state IN ('open', 'reopened')
         WHERE k.kind = 'parent' AND k.to_id = items.id AND d.state IN (${OPEN_SQL}))
     AND NOT EXISTS (SELECT 1 FROM refs m JOIN items d ON d.id = m.to_id
         WHERE m.kind = 'member' AND m.from_id = items.id AND d.state IN (${OPEN_SQL})))`;
+
+/** Who should do the item (fields.assignee, w_vzmvwho2). */
+const ASSIGNEE_SQL = "json_extract(items.fields, '$.assignee')";
 
 /** The WHERE parts of a filter: everything but the page (`after`, `limit`) and the order. */
 export function filterClauses(filter: ListFilter): { clauses: string[]; params: (string | number)[] } {
@@ -349,6 +361,25 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
             `json_extract(items.fields, '$.waitingFor.what') IN (${filter.waitingWhat.map(() => "?").join(", ")})`
         );
         params.push(...filter.waitingWhat);
+    }
+
+    if (filter.assignees !== undefined && filter.assignees.length > 0) {
+        const any: string[] = [];
+
+        for (const match of filter.assignees) {
+            if (match.any === true) {
+                any.push(`${ASSIGNEE_SQL} IS NOT NULL`);
+            } else if (match.none === true) {
+                any.push(`${ASSIGNEE_SQL} IS NULL`);
+            } else if (match.who !== undefined) {
+                any.push(`lower(${ASSIGNEE_SQL}) = ?`);
+                params.push(match.who.trim().toLowerCase());
+            }
+        }
+
+        if (any.length > 0) {
+            clauses.push(`(${any.join(" OR ")})`);
+        }
     }
 
     if (filter.workerSession !== undefined) {

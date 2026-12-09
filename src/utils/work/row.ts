@@ -8,6 +8,8 @@ export interface ItemRow {
     type: ItemType;
     severity?: Severity;
     worker?: string;
+    /** Who should do it (fields.assignee, w_vzmvwho2); the worker is who claimed it. */
+    assignee?: string;
     title: string;
     project: string;
     slot?: string;
@@ -38,6 +40,7 @@ export function toRow(item: Item, slot?: string): ItemRow {
         type: item.type,
         ...(item.severity !== undefined ? { severity: item.severity } : {}),
         ...(item.worker !== undefined ? { worker: workerLabel(item.worker) } : {}),
+        ...(item.fields.assignee !== undefined ? { assignee: item.fields.assignee } : {}),
         title: item.title,
         project: item.project,
         ...(slot !== undefined ? { slot } : {}),

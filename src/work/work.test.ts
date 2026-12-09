@@ -1437,3 +1437,29 @@ describe("the close check on the CLI (waits P5)", () => {
         expect(await prepareFinish({ ref }, false, io())).toEqual({ params: { ref } });
     });
 });
+
+describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
+    async function commandOf(name: string): Promise<{ args: string[]; flags: string[]; aliases: string[] }> {
+        const { Command } = await import("commander");
+        const program = new Command();
+        registerWorkCommands(program);
+        const command = program.commands.find((candidate) => candidate.name() === name);
+
+        if (command === undefined) {
+            throw new Error(`no command ${name}`);
+        }
+
+        return {
+            args: command.registeredArguments.map((arg) => arg.name()),
+            flags: command.options.map((option) => option.long ?? ""),
+            aliases: command.aliases(),
+        };
+    }
+
+    test("assignee: add, edit, list and outline take --assignee, and edit clears it with --no-assignee", async () => {
+        expect((await commandOf("add")).flags).toContain("--assignee");
+        expect((await commandOf("edit")).flags).toEqual(expect.arrayContaining(["--assignee", "--no-assignee"]));
+        expect((await commandOf("list")).flags).toContain("--assignee");
+        expect((await commandOf("outline")).flags).toContain("--assignee");
+    });
+});

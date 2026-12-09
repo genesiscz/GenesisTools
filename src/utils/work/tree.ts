@@ -101,6 +101,8 @@ export interface Facets {
     workers: { worker: string; count: number }[];
     /** Items per whom they wait for, counted without case and spelled as most items spell it. */
     waiting: Record<string, number>;
+    /** Items per assignee (w_vzmvwho2), counted and spelled the same way. */
+    assignees: Record<string, number>;
 }
 
 const DEFAULT_DEPTH = 8;
@@ -784,6 +786,31 @@ export function familyOf(db: Database, ids: readonly string[]): Map<string, { pa
     return family;
 }
 
+/** One more item for a name typed by hand (a wait's who, an assignee): counted without case, per spelling. */
+function addSpelling(into: Map<string, Map<string, number>>, value: string | null): void {
+    if (typeof value !== "string" || value.trim().length === 0) {
+        return;
+    }
+
+    const spelled = value.trim();
+    const key = spelled.toLowerCase();
+    const forms = into.get(key) ?? new Map<string, number>();
+    forms.set(spelled, (forms.get(spelled) ?? 0) + 1);
+    into.set(key, forms);
+}
+
+/** The count of each name under the spelling most items use; a tie takes the first in order. */
+function bySpelling(counted: Map<string, Map<string, number>>): Record<string, number> {
+    const out: Record<string, number> = {};
+
+    for (const forms of counted.values()) {
+        const [name] = [...forms].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
+        out[name] = [...forms.values()].reduce((sum, n) => sum + n, 0);
+    }
+
+    return out;
+}
+
 /** What the items of a project, or the items from one item down, count per state, type, severity, tag and worker. */
 export function facets(
     db: Database,
@@ -819,10 +846,11 @@ export function facets(
                 tags: string;
                 worker: string | null;
                 who: string | null;
+                assignee: string | null;
             },
             string[]
         >(
-            `SELECT project, state, type, severity, tags, worker, json_extract(fields, '$.waitingFor.who') AS who FROM items${where}`
+            `SELECT project, state, type, severity, tags, worker, json_extract(fields, '$.waitingFor.who') AS who, json_extract(fields, '$.assignee') AS assignee FROM items${where}`
         )
         .all(...params);
     const result: Facets = {
@@ -833,8 +861,10 @@ export function facets(
         tags: [],
         workers: [],
         waiting: {},
+        assignees: {},
     };
     const waits = new Map<string, Map<string, number>>();
+    const assignees = new Map<string, Map<string, number>>();
     // Tags count without case: one entry per name, spelled as most items spell it.
     const tags = new Map<string, number>();
     const spellings = new Map<string, Map<string, number>>();
@@ -874,18 +904,12 @@ export function facets(
             workers.set(worker, (workers.get(worker) ?? 0) + 1);
         }
 
-        if (typeof row.who === "string" && row.who.trim().length > 0) {
-            const key = row.who.trim().toLowerCase();
-            const forms = waits.get(key) ?? new Map<string, number>();
-            forms.set(row.who.trim(), (forms.get(row.who.trim()) ?? 0) + 1);
-            waits.set(key, forms);
-        }
+        addSpelling(waits, row.who);
+        addSpelling(assignees, row.assignee);
     }
 
-    for (const forms of waits.values()) {
-        const [name] = [...forms].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
-        result.waiting[name] = [...forms.values()].reduce((sum, n) => sum + n, 0);
-    }
+    result.waiting = bySpelling(waits);
+    result.assignees = bySpelling(assignees);
 
     const ranked = (counts: Map<string, number>) =>
         [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([name, n]) => ({ name, count: n }));

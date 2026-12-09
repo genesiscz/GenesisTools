@@ -31,6 +31,7 @@ const ROW_COLUMNS: TableShape["columns"] = [
     { key: "type", title: "Type" },
     { key: "severity", title: "Sev" },
     { key: "worker", title: "Worker" },
+    { key: "assignee", title: "Assignee" },
     { key: "title", title: "Title", max: 100 },
 ];
 
@@ -116,7 +117,9 @@ function pickedRow(row: Record<string, unknown>): Record<string, unknown> {
 }
 
 export function rowLine(row: ItemRow): string {
-    const cells = [row.ref, row.state, row.type, row.severity ?? "-", row.worker ?? "-", row.title];
+    // Assignee (w_vzmvwho2): "@alice" after the worker, only when one is set.
+    const assignee = row.assignee !== undefined ? [`@${row.assignee}`] : [];
+    const cells = [row.ref, row.state, row.type, row.severity ?? "-", row.worker ?? "-", ...assignee, row.title];
     return (row.slot ? [row.slot, ...cells] : cells).join("  ");
 }
 
@@ -154,7 +157,7 @@ const writeFormatter = defineFormatter<WriteData>({
     },
     table(data) {
         return {
-            columns: ROW_COLUMNS.filter((c) => c.key !== "slot" && c.key !== "worker"),
+            columns: ROW_COLUMNS.filter((c) => c.key !== "slot" && c.key !== "worker" && c.key !== "assignee"),
             rows: data.items.map((item) => ({
                 ref: item.id,
                 state: item.state,
@@ -426,6 +429,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 `severities: ${countsLine(data.severities)}`,
                 `tags: ${data.tags.map((row) => `${row.tag} ${row.count}`).join(", ") || "-"}`,
                 `workers: ${data.workers.map((row) => `${row.worker} ${row.count}`).join(", ") || "-"}`,
+                `assignees: ${countsLine(data.assignees)}`,
             ],
         }),
         triage: defineFormatter<TriageRow[]>({

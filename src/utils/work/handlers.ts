@@ -83,7 +83,14 @@ import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from
 import type { CloseCheckPatch, ReviewTarget, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
-import { type CreatorMatch, type ListFilter, selectItems, sqlView, type WaitMatch } from "./store/view";
+import {
+    type AssigneeMatch,
+    type CreatorMatch,
+    type ListFilter,
+    selectItems,
+    sqlView,
+    type WaitMatch,
+} from "./store/view";
 import {
     canonicalTags,
     deleteFromRegistry,
@@ -378,6 +385,75 @@ function waitingFilter(values: string | string[] | undefined): WaitMatch[] | und
     });
 }
 
+// Assignee (w_vzmvwho2).
+/** The caller as an assignee: the owner is "owner", an agent its session id; null when the caller has neither. */
+function selfAssignee(actor: Actor): string | null {
+    return actor.kind === "owner" ? "owner" : actor.sessionId;
+}
+
+/** The assignee filter of list and outline: `me`, `any` and `none` are reserved words, as they are for the worker. */
+function assigneeFilter(values: string | string[] | undefined, actor: Actor): AssigneeMatch[] | undefined {
+    return listOf(values)?.map((value): AssigneeMatch => {
+        const lower = value.toLowerCase();
+
+        if (lower === "me") {
+            return { who: selfAssignee(actor) ?? "-" };
+        }
+
+        return lower === "any" ? { any: true } : lower === "none" ? { none: true } : { who: value };
+    });
+}
+
+/**
+ * The assignee an add or an edit stores: "me" is the caller (the owner, or this session), `null` clears it. `any` and
+ * `none` are words of the filter, so they are refused as a name.
+ */
+function assigneeOf(
+    verb: string,
+    value: string | null | undefined,
+    actor: Actor
+): { value: string | null | undefined } | { refused: Reply<never> } {
+    if (value === undefined || value === null) {
+        return { value };
+    }
+
+    const typed = value.trim();
+    const lower = typed.toLowerCase();
+
+    if (typed.length === 0) {
+        return { value: undefined };
+    }
+
+    if (lower === "any" || lower === "none") {
+        return {
+            refused: failReply(verb, [
+                errorDiagnostic(
+                    "BAD_ASSIGNEE",
+                    `"${typed}" is a word of the --assignee filter, not a name; give a person, a role, a team or me (--no-assignee clears it).`,
+                    "assignee"
+                ),
+            ]),
+        };
+    }
+
+    if (lower !== "me") {
+        return { value: typed };
+    }
+
+    const self = selfAssignee(actor);
+    return self !== null
+        ? { value: self }
+        : {
+              refused: failReply(verb, [
+                  errorDiagnostic(
+                      "BAD_ASSIGNEE",
+                      "This caller has no session, so me names nobody; give a name.",
+                      "assignee"
+                  ),
+              ]),
+          };
+}
+
 function strip<T extends Record<string, unknown>>(value: T): T {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
@@ -441,6 +517,7 @@ function readFilterOf(
         createdBy?: string | string[];
         waitingFor?: string | string[];
         waitingWhat?: WaitKind[];
+        assignee?: string | string[];
     },
     actor: Actor
 ): Partial<ListFilter> {
@@ -456,6 +533,7 @@ function readFilterOf(
         createdBefore: p.createdBefore,
         waiting: waitingFilter(p.waitingFor),
         waitingWhat: p.waitingWhat,
+        assignees: assigneeFilter(p.assignee, actor),
         creators: listOf(p.createdBy)?.map((value): CreatorMatch => {
             if (value === "owner" || value === "agent") {
                 return { kind: value };
@@ -1164,7 +1242,16 @@ export const workHandlers: WorkHandlers = {
             ]);
         }
 
-        const plan = { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) };
+        const assignee = assigneeOf("add", p.assignee, session.ctx.actor);
+
+        if ("refused" in assignee) {
+            return assignee.refused;
+        }
+
+        const plan = {
+            ...fieldsOf(p),
+            ...strip({ start: p.start, due: p.due, estimate: p.estimate, assignee: assignee.value ?? undefined }),
+        };
         const warnings = planWarnings(p);
         const reviewTarget = await reviewTargetOf(session, { what: p.waitingWhat, link: p.waitingLink }, warnings);
         const reply = await run(
@@ -1194,6 +1281,12 @@ export const workHandlers: WorkHandlers = {
 
         if (refused !== null) {
             return refused;
+        }
+
+        const assignee = assigneeOf("edit", p.assignee, session.ctx.actor);
+
+        if ("refused" in assignee) {
+            return assignee.refused;
         }
 
         const current = sqlView(session.ctx.db).resolve(p.ref)?.item;
@@ -1226,7 +1319,10 @@ export const workHandlers: WorkHandlers = {
                 acceptance: p.acceptance,
                 tags: tagsOf(session, p.tags, p.ref),
                 during: p.during,
-                fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
+                fields: {
+                    ...fieldsOf(p),
+                    ...strip({ start: p.start, due: p.due, estimate: p.estimate, assignee: assignee.value }),
+                },
                 wait: waitPatchOf(p),
                 closeCheck: closeCheckPatchOf(p),
                 reviewTarget,

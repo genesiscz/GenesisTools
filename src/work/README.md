@@ -286,6 +286,20 @@ The dashboard shows all three in the item panel (sections "Waiting for", "Trigge
 has a column "Waiting for" in the column picker, a filter "Waiting for" (Anyone, Not waiting, or a who) and the
 view "Waiting on others". Settings has a read-only card "Triggers" with the commands above.
 
+## Assignee, snooze, outside blockers and sprints
+
+```text
+tools work add|edit <ref> --assignee <who|me>      tools work edit <ref> --no-assignee
+tools work list|outline --assignee <me|any|none|who,…>
+```
+
+- **Assignee** (`fields.assignee`): who should do the item, as typed (a person, a role, a team). The worker is who
+  claimed it last; an assignee is known before anyone claims it. `--assignee me` stores `owner` for the owner and
+  the session id for an agent. The filter matches without case: `me`, `any` (every assigned item), `none` (no
+  assignee) or a name; `any` and `none` are refused as a name (`BAD_ASSIGNEE`). A list row, an outline node
+  and a tree member carry `assignee`, the text row prints it as `@alice` after the worker, and `facets` counts
+  `assignees`.
+
 ## One method table, four doors
 
 `workApi` (`src/utils/work/api.ts`) lists every method once. `toCliCommands` makes the commands above from it, the
