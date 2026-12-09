@@ -3,7 +3,7 @@
  * "web.recents" the last items and projects opened, newest first, at most 50. Both live in the server's UI state,
  * so a pin survives a storage clear and `tools work ui-get web.favorites` lists it.
  */
-import { z } from "zod";
+import { z } from "zod/mini";
 import { browserStorage, createUiDocStore, type UiDocStore, useUiDoc, workCall } from "./ui-doc";
 
 export const WEB_FAVORITES_KEY = "web.favorites";
@@ -36,12 +36,16 @@ export interface RecentsDoc {
     items: Recent[];
 }
 
-const pinSchema = z.object({ kind: z.enum(PIN_KINDS), ref: z.string().min(1), ts: z.string() });
-const recentSchema = z.object({ kind: z.enum(["item", "project"]), ref: z.string().min(1), ts: z.string() });
+const pinSchema = z.object({ kind: z.enum(PIN_KINDS), ref: z.string().check(z.minLength(1)), ts: z.string() });
+const recentSchema = z.object({
+    kind: z.enum(["item", "project"]),
+    ref: z.string().check(z.minLength(1)),
+    ts: z.string(),
+});
 const docSchema = z.object({ v: z.literal(1), items: z.array(z.unknown()) });
 
 /** Every entry that parses; a stored value of another shape gives an empty list. */
-function entries<T>(raw: unknown, schema: z.ZodType<T>): T[] {
+function entries<T>(raw: unknown, schema: z.ZodMiniType<T>): T[] {
     const doc = docSchema.safeParse(raw);
 
     if (!doc.success) {

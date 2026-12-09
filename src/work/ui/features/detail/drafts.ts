@@ -4,7 +4,7 @@
  * later shape can read this one.
  */
 import { SafeJSON } from "@genesiscz/utils/json";
-import { z } from "zod";
+import { z } from "zod/mini";
 
 export type DraftField = "body" | "acceptance" | "title";
 
@@ -19,7 +19,7 @@ export interface Draft {
 const draftSchema = z.object({
     v: z.literal(1),
     text: z.string(),
-    rev: z.number().int().nonnegative(),
+    rev: z.int().check(z.nonnegative()),
     ts: z.string(),
 });
 
