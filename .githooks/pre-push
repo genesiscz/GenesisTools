@@ -114,10 +114,12 @@ fi
 stage_done
 
 echo "▶ repo lint rules (roster audits run on demand)..."
+# --tip lints the pushed commit, not the disk: a changed file whose disk copy differs is read from the commit, so a fix
+# left uncommitted no longer lets a push that breaks a rule pass (2026-12-09).
 if [ -n "$range_base" ]; then
-    stage lint-rules bun scripts/ci/lint-rules.ts --no-rosters --changed "$range_base"
+    stage lint-rules bun scripts/ci/lint-rules.ts --no-rosters --changed "$range_base" --tip "$local_sha"
 else
-    stage lint-rules bun scripts/ci/lint-rules.ts --no-rosters
+    stage lint-rules bun scripts/ci/lint-rules.ts --no-rosters --tip "$local_sha"
 fi
 stage_done
 

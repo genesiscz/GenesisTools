@@ -31,7 +31,8 @@
  * Full measurements and the decision record live in the author's notes, out of repo.
  */
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { findInFiles, Lang, type NapiConfig, parse, type SgNode } from "@ast-grep/napi";
 import { TERMINAL_ENV_KEYS, TERMINAL_ENV_PREFIXES } from "@genesiscz/utils/agent/identity/terminals";
@@ -54,7 +55,7 @@ import { NATIVE_HOME_CLAUDE_RATCHET, NATIVE_HOME_CODEX_GROK_RATCHET } from "./na
 import { PROXY_PROVIDER_BRANCH_RATCHET } from "./proxy-provider-ratchet";
 import { parseRosters, ROSTER_DEFINITIONS, readRosters, rosterCounts, rosterGrowth } from "./rosters";
 import { SWIFT_ROSTERS, swiftRosterApplies, swiftRosterLines } from "./rosters/swift";
-import { spawnWithDeadline } from "./spawn-deadline";
+import { CI_CHILD_TIMEOUT_MS, spawnWithDeadline } from "./spawn-deadline";
 import {
     checkSwiftRowRules,
     checkSwiftStructRules,
@@ -2659,7 +2660,18 @@ export function ratchetAdditions(baseSource: string, headSource: string): string
     return additions;
 }
 
-function checkRatchetGrowth({ from, cwd, changed }: { from: string; cwd: string; changed: ReadonlySet<string> }): void {
+/** The current copy of each changed ratchet list: on disk, or in `tip` (`--tip`) when that is what is pushed. */
+function checkRatchetGrowth({
+    from,
+    cwd,
+    changed,
+    tip,
+}: {
+    from: string;
+    cwd: string;
+    changed: ReadonlySet<string>;
+    tip?: string;
+}): void {
     const inputs = RATCHET_INPUTS.filter((file) => changed.has(file));
 
     if (inputs.length === 0) {
@@ -2672,25 +2684,37 @@ function checkRatchetGrowth({ from, cwd, changed }: { from: string; cwd: string;
         throw new Error(`lint-rules: cannot read ratchet baseline: ${listed.stderr.toString()}`);
     }
 
-    for (const file of listed.stdout.toString().trim().split("\n").filter(Boolean)) {
-        if (!existsSync(join(cwd, file))) {
-            continue;
-        }
-
-        const previous = spawnWithDeadline(["git", "show", "--no-textconv", "--no-ext-diff", `${from}:${file}`], {
+    const show = (commit: string, file: string): string => {
+        const shown = spawnWithDeadline(["git", "show", "--no-textconv", "--no-ext-diff", `${commit}:${file}`], {
             cwd,
         });
 
-        if (previous.exitCode !== 0) {
-            throw new Error(`lint-rules: cannot read ${from}:${file}: ${previous.stderr.toString()}`);
+        if (shown.exitCode !== 0) {
+            throw new Error(`lint-rules: cannot read ${commit}:${file}: ${shown.stderr.toString()}`);
         }
 
+        return shown.stdout.toString();
+    };
+    const inTip = tip === undefined ? undefined : new Set(filesAt({ commit: tip, paths: inputs, cwd }));
+    const readCurrent = (file: string): string | undefined => {
+        if (tip === undefined) {
+            return existsSync(join(cwd, file)) ? readFileSync(join(cwd, file), "utf8") : undefined;
+        }
+
+        return inTip?.has(file) ? show(tip, file) : undefined;
+    };
+
+    for (const file of listed.stdout.toString().trim().split("\n").filter(Boolean)) {
+        const current = readCurrent(file);
+
+        if (current === undefined) {
+            continue;
+        }
+
+        const previous = show(from, file);
         const additions = file.endsWith("rosters.json")
-            ? rosterGrowth(
-                  parseRosters(previous.stdout.toString()),
-                  parseRosters(readFileSync(join(cwd, file), "utf8"))
-              )
-            : ratchetAdditions(previous.stdout.toString(), readFileSync(join(cwd, file), "utf8"));
+            ? rosterGrowth(parseRosters(previous), parseRosters(current))
+            : ratchetAdditions(previous, current);
 
         if (additions.length > 0) {
             throw new Error(`lint-rules: ratchet lists may only shrink (${file})\n${additions.join("\n")}`);
@@ -2700,20 +2724,31 @@ function checkRatchetGrowth({ from, cwd, changed }: { from: string; cwd: string;
 
 /**
  * `workingTree` compares the base with the files on disk (staged and unstaged edits of tracked files), not with HEAD:
- * a local run lints what an agent is about to commit, and the pre-push hook and CI keep comparing commits.
+ * a local run lints what an agent is about to commit, and the pre-push hook and CI keep comparing commits. `tip` (the
+ * pre-push hook's pushed commit) ends the range there instead of at HEAD, and reads the ratchet lists from it.
  */
 export function changedFiles(
     base: string,
-    { cwd = process.cwd(), workingTree = false }: { cwd?: string; workingTree?: boolean } = {}
+    { cwd = process.cwd(), workingTree = false, tip }: { cwd?: string; workingTree?: boolean; tip?: string } = {}
 ): Set<string> | null {
+    const head = tip ?? "HEAD";
     // Prefer the merge base, but fall back to diffing the ref directly. CI
     // checks out at depth 1 and fetches only the PR's base commit, so there is
     // no shared history for `merge-base` to walk — and GitHub's
     // `pull_request.base.sha` already IS the merge base.
-    const merged = spawnWithDeadline(["git", "merge-base", base, "HEAD"], { cwd });
+    const merged = spawnWithDeadline(["git", "merge-base", base, head], { cwd });
     const from = merged.exitCode === 0 ? merged.stdout.toString().trim() : base;
     const diff = spawnWithDeadline(
-        ["git", "diff", "--no-textconv", "--no-ext-diff", "--name-only", "-z", from, ...(workingTree ? [] : ["HEAD"])],
+        [
+            "git",
+            "diff",
+            "--no-textconv",
+            "--no-ext-diff",
+            "--name-only",
+            "-z",
+            from,
+            ...(workingTree && !tip ? [] : [head]),
+        ],
         {
             cwd,
         }
@@ -2727,7 +2762,7 @@ export function changedFiles(
     }
 
     const changed = new Set(diff.stdout.toString().split("\0").filter(Boolean));
-    checkRatchetGrowth({ from, cwd, changed });
+    checkRatchetGrowth({ from, cwd, changed, tip });
 
     // Automatic checks review changed source. A manual audit still expands a rule edit to all existing files.
     if (includeRosters && [...changed].some(isRuleInput)) {
@@ -2760,7 +2795,29 @@ export function isRuleInput(file: string): boolean {
     return RULE_INPUTS.has(file) || (includeRosters && ROSTER_RULE_INPUT.test(file));
 }
 
+/** The extensions `langFor` and the Swift checks read: a tracked file with another one is never linted. */
+const LINTED_EXTENSIONS = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "swift"];
+const LINTED_FILE = new RegExp(`\\.(?:${LINTED_EXTENSIONS.join("|")})$`);
+
+/** The value after a flag of this run, such as `--tip <commit>`. */
+function flagValue(flag: string): string | undefined {
+    const index = process.argv.indexOf(flag);
+    return index === -1 ? undefined : process.argv[index + 1];
+}
+
+/** The files of `paths` (every file when empty) that `commit` holds. */
+function filesAt({ commit, paths = [], cwd }: { commit: string; paths?: string[]; cwd?: string }): string[] {
+    const listed = spawnWithDeadline(["git", "ls-tree", "-r", "-z", "--name-only", commit, "--", ...paths], { cwd });
+
+    if (listed.exitCode !== 0) {
+        throw new Error(`lint-rules: cannot list the files of ${commit}: ${listed.stderr.toString().trim()}`);
+    }
+
+    return listed.stdout.toString().split("\0").filter(Boolean);
+}
+
 export async function targetFiles(): Promise<string[]> {
+    const tip = flagValue("--tip");
     const config = SafeJSON.parse(await Bun.file("biome.json").text()) as {
         files?: { includes?: string[] };
     };
@@ -2779,15 +2836,7 @@ export async function targetFiles(): Promise<string[]> {
         "git",
         "ls-files",
         "-z",
-        "*.ts",
-        "*.tsx",
-        "*.mts",
-        "*.cts",
-        "*.js",
-        "*.jsx",
-        "*.mjs",
-        "*.cjs",
-        "*.swift",
+        ...LINTED_EXTENSIONS.map((extension) => `*.${extension}`),
     ]);
 
     // A failed listing prints nothing on stdout: read as "no files", it passes every rule and lets the roster
@@ -2797,10 +2846,14 @@ export async function targetFiles(): Promise<string[]> {
     }
 
     // `git ls-files` lists the index, so a file deleted on disk but not staged is still there; nothing can read it.
-    const files = listed.stdout
-        .toString()
-        .split("\0")
-        .filter((file) => file && existsSync(file));
+    // With `--tip` the pushed commit's tree is the list: `findIn` reads a file the disk lacks from the commit.
+    const files =
+        tip === undefined
+            ? listed.stdout
+                  .toString()
+                  .split("\0")
+                  .filter((file) => file && existsSync(file))
+            : filesAt({ commit: tip }).filter((file) => LINTED_FILE.test(file));
 
     const included = files.filter(
         (file) => !excludes.some((prefix) => file === prefix || file.startsWith(`${prefix}/`))
@@ -2814,7 +2867,7 @@ export async function targetFiles(): Promise<string[]> {
         // A full audit lints every file and still refuses a ratchet list or roster allowance that grew against the
         // base, as a changed-files run does (`changedFiles` throws on growth).
         if (ratchetIndex !== -1) {
-            changedFiles(process.argv[ratchetIndex + 1] ?? "origin/master", { workingTree: true });
+            changedFiles(process.argv[ratchetIndex + 1] ?? "origin/master", { workingTree: tip === undefined, tip });
         }
 
         return included;
@@ -2822,6 +2875,7 @@ export async function targetFiles(): Promise<string[]> {
 
     const changed = changedFiles(process.argv[changedIndex + 1] ?? "origin/master", {
         workingTree: process.argv.includes("--working-tree"),
+        tip,
     });
 
     return changed === null ? included : included.filter((file) => changed.has(file));
@@ -2854,6 +2908,17 @@ export async function scanProcessToolSpawns(files: string[]): Promise<Finding[]>
 }
 
 async function scanAll(files: string[], options: { processToolOnly?: boolean } = {}): Promise<Finding[]> {
+    const kept = await findIn(files, options);
+
+    if (options.processToolOnly) {
+        return withinCountRatchets(kept);
+    }
+
+    return [...withinCountRatchets(kept), ...countRatchetShortfalls(kept, new Set(files))];
+}
+
+/** The findings in `files`, read from the current folder, suppressions applied; the count ratchets are the caller's. */
+async function findIn(files: string[], options: { processToolOnly?: boolean } = {}): Promise<Finding[]> {
     const testsByLang = groupByLang(files.filter(isTestFile));
     const byLang = groupByLang(files.filter((file) => !isTestFile(file) && !pluginsDisabledFor(file)));
 
@@ -3064,11 +3129,69 @@ async function scanAll(files: string[], options: { processToolOnly?: boolean } =
         return !isSuppressed(lines, finding.line);
     });
 
-    if (options.processToolOnly) {
-        return withinCountRatchets(kept);
+    return kept;
+}
+
+/** The files whose disk copy differs from `commit`: edited, staged, deleted or restored, but not committed there. */
+export function filesDifferingFrom(commit: string, cwd = process.cwd()): Set<string> {
+    const diff = spawnWithDeadline(
+        ["git", "diff", "--no-textconv", "--no-ext-diff", "--no-renames", "--name-only", "-z", commit],
+        { cwd }
+    );
+
+    if (diff.exitCode !== 0) {
+        throw new Error(
+            `lint-rules: cannot compare the files on disk with ${commit}: ${diff.stderr.toString().trim()}`
+        );
     }
 
-    return [...withinCountRatchets(kept), ...countRatchetShortfalls(kept, new Set(files))];
+    return new Set(diff.stdout.toString().split("\0").filter(Boolean));
+}
+
+/**
+ * A rule file this run loads from disk. With `--tip`, an edit of one that is not pushed would judge the push with rules
+ * the push does not carry. The roster manifest feeds rules only when the rosters run; its growth is read from the tip.
+ */
+function loadedRuleInput(file: string): boolean {
+    return isRuleInput(file) && (includeRosters || file !== "scripts/ci/rosters/rosters.json");
+}
+
+/** The findings in `files` as `commit` holds them: extracted into a scratch folder with the same relative paths. */
+async function findInCommit(commit: string, files: string[]): Promise<Finding[]> {
+    if (files.length === 0) {
+        return [];
+    }
+
+    const archive = spawnWithDeadline(["git", "archive", "--format=tar", commit, "--", ...files]);
+
+    if (archive.exitCode !== 0) {
+        throw new Error(
+            `lint-rules: cannot read ${files.length} file(s) of ${commit}: ${archive.stderr.toString().trim()}`
+        );
+    }
+
+    const scratch = mkdtempSync(join(tmpdir(), "lint-rules-tip-"));
+    const home = process.cwd();
+
+    try {
+        const extract = Bun.spawnSync(["tar", "-x", "-C", scratch], {
+            stdin: archive.stdout,
+            stderr: "pipe",
+            timeout: CI_CHILD_TIMEOUT_MS,
+            killSignal: "SIGKILL",
+        });
+
+        if (extract.exitCode !== 0) {
+            throw new Error(`lint-rules: cannot unpack the files of ${commit}: ${extract.stderr.toString().trim()}`);
+        }
+
+        // ast-grep, the Swift checks and the suppression read take the relative paths, so a rule sees `src/…` as ever.
+        process.chdir(scratch);
+        return await findIn(files);
+    } finally {
+        process.chdir(home);
+        rmSync(scratch, { recursive: true, force: true });
+    }
 }
 
 async function main(): Promise<number> {
@@ -3080,9 +3203,40 @@ async function main(): Promise<number> {
     const boot = Math.round(performance.now());
     const started = Date.now();
     const files = await targetFiles();
+    // `--tip <commit>` (the pre-push hook): lint the pushed commit, not the disk. A file whose disk copy differs from it
+    // is read from the commit, so a fix left uncommitted no longer passes a push that breaks a rule (2026-12-09).
+    const tip = flagValue("--tip");
+    const differing = tip === undefined ? new Set<string>() : filesDifferingFrom(tip);
+    const unpushedRules = [...differing].filter(loadedRuleInput).sort();
+
+    if (unpushedRules.length > 0) {
+        console.log(
+            `✖ lint-rules: the rules load from disk, and ${unpushedRules.length} rule file(s) differ from the pushed commit ${tip}:`
+        );
+
+        for (const file of unpushedRules) {
+            console.log(`    ${file}`);
+        }
+
+        console.log("  The verdict would use rules that are not pushed. Commit or stash those edits, then push again.");
+        return 1;
+    }
+
+    const fromTip = files.filter((file) => differing.has(file));
+
+    if (fromTip.length > 0) {
+        console.log(
+            `lint-rules: ${fromTip.length} file(s) differ on disk from the pushed commit ${tip}, so they are read from it`
+        );
+    }
+
     const listed = Date.now();
 
-    const findings = await scanAll(files);
+    const kept = [
+        ...(await findIn(files.filter((file) => !differing.has(file)))),
+        ...(tip === undefined ? [] : await findInCommit(tip, fromTip)),
+    ];
+    const findings = [...withinCountRatchets(kept), ...countRatchetShortfalls(kept, new Set(files))];
     const scanned = Date.now();
 
     for (const finding of findings) {
@@ -3090,7 +3244,9 @@ async function main(): Promise<number> {
     }
 
     // The harness list guard joins the lint in P8 (`HARNESS_GUARD_STRICT`); until then it runs as its own CI step.
-    const harnessViolations = HARNESS_GUARD_STRICT ? strictViolations(process.cwd()) : [];
+    const harnessViolations = HARNESS_GUARD_STRICT
+        ? strictViolations(process.cwd(), tip === undefined ? undefined : { tip, differing })
+        : [];
 
     for (const violation of harnessViolations) {
         console.log(`error harness-guard: ${violation} (bun scripts/ci/harness-guard.ts)`);

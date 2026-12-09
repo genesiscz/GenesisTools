@@ -46,6 +46,7 @@ Loaded by Claude Code when you read, write or edit a file under `.github/`, `scr
   with an empty home, fetches `/` and reports the server log on failure. The separate `tool_command_guard` input
   runs the full command-reference scan. Push and PR workflows use the three core TypeScript projects.
 - **`lint-rules.ts` and `placeholder-check.sh` scan tracked files only** (`git ls-files`). Run them after the last commit, or after `git add` of every new file. A run before staging proves nothing about a new file.
+- **The pre-push lint-rules stage lints the pushed commit** (`--tip "$local_sha"`): the range ends at it, a changed file whose disk copy differs from it is read from the commit (a scratch copy with the same relative paths), the harness guard reads it too, and an unpushed edit of a rule file refuses the push. Before 2026-12-09 it read the disk, so a fix left uncommitted let a push that broke two Swift rules pass. The other pre-push stages (biome, the CI guards, the typecheck) still read the disk.
 
 ## The transcript-seam lints
 
