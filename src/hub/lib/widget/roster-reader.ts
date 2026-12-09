@@ -43,9 +43,13 @@ const realTimer: RosterTimer = (callback, ms) => {
 
 /** How long a change waits for the rest of its burst before a requested run starts. */
 const SETTLE_MS = 250;
-/** The shortest pause between two requested runs, and the longest a steady stream of changes can stretch it to. */
+/**
+ * The shortest pause between two requested runs, and the longest a steady stream of changes can stretch it to. The
+ * longest is 30 s: a warm run reads ~9,000 sub-agent files and costs ~0.8 s of CPU, so a 15 s cap broke the 5% rule
+ * below as soon as a run cost more than 0.75 s (2026-12-09: 2-3 s of CPU a minute on passes alone).
+ */
 const MIN_GAP_MS = 4000;
-const MAX_GAP_MS = 15_000;
+const MAX_GAP_MS = 30_000;
 /**
  * The pause after a run is at least this many times the run's wall time (a loaded machine backs off) and its CPU
  * time (a steady stream of changes keeps the roster under 5% of a core: a warm run costs 0.1-0.5 s of CPU).
