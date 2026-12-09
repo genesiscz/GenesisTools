@@ -98,16 +98,42 @@ public struct WorkTriageValue: Identifiable, Equatable, Sendable, Decodable {
     public var userSees: String?
     public var severity: String?
     public var spottedBy: String?
+    /// The harness of the session that spotted it (`claude`, `codex`, `grok`), when a session did.
+    public var spottedHarness: String?
+    /// When the item was made, as the store wrote it (ISO 8601).
+    public var createdTs: String?
     public var worker: String?
     public var pairings: [WorkPairingValue]?
     public var id: String { ref }
 
     public init(ref: String, group: String, type: String, state: String, title: String, where: String? = nil,
                 why: String? = nil, userSees: String? = nil, severity: String? = nil, spottedBy: String? = nil,
-                worker: String? = nil, pairings: [WorkPairingValue]? = nil) {
+                spottedHarness: String? = nil, createdTs: String? = nil, worker: String? = nil,
+                pairings: [WorkPairingValue]? = nil) {
         self.ref = ref; self.group = group; self.type = type; self.state = state; self.title = title
         self.where = `where`; self.why = why; self.userSees = userSees; self.severity = severity
-        self.spottedBy = spottedBy; self.worker = worker; self.pairings = pairings
+        self.spottedBy = spottedBy; self.spottedHarness = spottedHarness; self.createdTs = createdTs
+        self.worker = worker; self.pairings = pairings
+    }
+
+    /// Who spotted it and when, as a triage row shows it.
+    var origin: WorkRowOrigin? {
+        guard spottedBy != nil || spottedHarness != nil || createdTs != nil else { return nil }
+        return WorkRowOrigin(by: spottedBy, harness: spottedHarness, createdTs: createdTs)
+    }
+}
+
+/// Who made a triage item and when: the row's last facts, as on the web's triage list.
+struct WorkRowOrigin: Equatable, Sendable {
+    var by: String?
+    var harness: String?
+    var createdTs: String?
+
+    var tooltip: String {
+        let agent = harness.map { Harness(rawValue: $0.lowercased())?.label ?? $0 }
+        let who = [by, agent.map { "in \($0)" }].compactMap { $0 }.joined(separator: " ")
+        let when = UsageTime.date(createdTs).map { $0.formatted(date: .abbreviated, time: .shortened) }
+        return [who.isEmpty ? nil : "Spotted by \(who)", when].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
