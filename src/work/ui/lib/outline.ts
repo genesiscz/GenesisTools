@@ -67,7 +67,25 @@ export function outlineParams(project: string, search: WorkSearch): WorkInput<"o
         params.blocked = search.blocked;
     }
 
+    // The store matches the wait without case, so every view and the page across projects filter alike.
+    if (search.waiting !== undefined) {
+        params.waitingFor = search.waiting;
+    }
+
     return params;
+}
+
+/**
+ * Whether a node's wait matches the wanted values: "any" is any wait, "none" no wait, another value one who without
+ * case; several values mean any of them. The store reads the outline by the same rule; a quick view counts with this.
+ */
+export function waitsFor(node: Pick<OutlineNode, "waiting">, wanted: readonly string[]): boolean {
+    const who = node.waiting?.who.toLowerCase();
+
+    return wanted.some((value) => {
+        const word = value.toLowerCase();
+        return word === "any" ? who !== undefined : word === "none" ? who === undefined : who === word;
+    });
 }
 
 /** True when the severity filter holds "none", which only the browser can apply. */

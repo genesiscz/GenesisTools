@@ -1,0 +1,441 @@
+/**
+ * The wait of an item, its triggers and its close check (spec WorkWaitsTriggers P6): whom it waits for and for what,
+ * the one-shot triggers that clear the wait, and how to verify the item can be closed. Every write is an edit, a
+ * trigger or an untrigger. The close-check command is shown and copied, never run here.
+ */
+import { PersonPicker } from "@app/work/ui/components/pickers";
+import type { WorkInput } from "@app/work/ui/lib/api";
+import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
+import type { ShowResult } from "@genesiscz/utils/work/read";
+import { TRIGGER_EFFECTS, type TriggerEffect } from "@genesiscz/utils/work/triggers/types";
+import { useQuery } from "@tanstack/react-query";
+import { Markdown } from "@ui/components/markdown";
+import { Button, IconButton } from "@ui/vitrinka/atoms/button";
+import { Combobox } from "@ui/vitrinka/collection/combobox";
+import { Section } from "@ui/vitrinka/layout/section";
+import { SquareArrowOutUpRight, X } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { CopyButton } from "./Outside";
+import { Hint, InlineError, InlineText, MARKDOWN_CLASS, PickerField, PropRow, When } from "./parts";
+import {
+    EFFECT_LABEL,
+    type TriggerForm,
+    type TriggerKindView,
+    triggerCall,
+    triggerCheckWords,
+    triggerEventWords,
+    WAIT_KIND_OPTIONS,
+    waitAge,
+    waitKindOf,
+} from "./waits-model";
+
+type EditPatch = Omit<WorkInput<"edit">, "ref">;
+
+const FIELD_CLASS =
+    "h-8 min-w-0 rounded-md border border-input bg-background px-2 text-sm outline-none focus:ring-1 focus:ring-ring";
+const EFFECT_OPTIONS = TRIGGER_EFFECTS.map((effect) => ({ value: effect, label: EFFECT_LABEL[effect] }));
+/** The kind choice that leaves the kind to the store: the one that reads the target. */
+const DETECT = "";
+const WEB_ADDRESS = /^https?:\/\//;
+
+/** One edit of the open item; a refusal is kept for the control that asked, in the store's own words. */
+function useItemEdit(data: ShowResult) {
+    const edit = useWorkWrite("edit");
+    const [error, setError] = useState<unknown>(null);
+    const save = (patch: EditPatch): Promise<unknown> => {
+        setError(null);
+        return edit.mutateAsync({ params: { ref: data.item.id, ...patch }, call: { project: data.item.project } });
+    };
+    const pick = (patch: EditPatch): void => {
+        save(patch).catch((failure: unknown) => setError(failure));
+    };
+
+    return { save, pick, error };
+}
+
+export function Waits({ data }: { data: ShowResult }) {
+    const triggers = data.item.fields.triggers ?? [];
+
+    return (
+        <>
+            <Section title="Waiting for">
+                <WaitBlock data={data} />
+            </Section>
+            <Section title="Triggers" count={triggers.length > 0 ? triggers.length : undefined}>
+                <TriggersBlock data={data} />
+            </Section>
+            <Section title="Close check">
+                <CloseCheckBlock data={data} />
+            </Section>
+        </>
+    );
+}
+
+function WaitBlock({ data }: { data: ShowResult }) {
+    const item = data.item;
+    const wait = item.fields.waitingFor;
+    const { save, pick, error } = useItemEdit(data);
+
+    if (wait === undefined) {
+        return (
+            <div className="flex flex-col gap-1" data-section="wait">
+                <Hint>
+                    Not waiting for anyone. Name a person, a role or a team; a trigger can clear the wait later.
+                </Hint>
+                <div>
+                    <PickerField
+                        label="Who it waits for"
+                        shown={<span className="work-link">Set who it waits for</span>}
+                    >
+                        {(close) => (
+                            <PersonPicker
+                                project={item.project}
+                                onChange={(who) => {
+                                    close();
+
+                                    if (who !== null) {
+                                        pick({ waitingFor: who });
+                                    }
+                                }}
+                            />
+                        )}
+                    </PickerField>
+                </div>
+                <InlineError error={error} />
+            </div>
+        );
+    }
+
+    const link = wait.link;
+
+    return (
+        <div className="flex flex-col gap-2" data-section="wait">
+            <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3">
+                <PropRow label="Who" field="waitingFor.who">
+                    <PickerField label="Who it waits for" shown={wait.who}>
+                        {(close) => (
+                            <PersonPicker
+                                project={item.project}
+                                value={wait.who}
+                                onChange={(who) => {
+                                    close();
+                                    pick({ waitingFor: who });
+                                }}
+                            />
+                        )}
+                    </PickerField>
+                </PropRow>
+                <PropRow label="What" field="waitingFor.what">
+                    <Combobox
+                        label="What it waits for"
+                        trigger="quiet"
+                        value={wait.what}
+                        options={WAIT_KIND_OPTIONS}
+                        onChange={(next) => {
+                            const what = waitKindOf(next);
+
+                            if (what !== undefined && what !== wait.what) {
+                                pick({ waitingWhat: what });
+                            }
+                        }}
+                    />
+                </PropRow>
+                <PropRow label="Note" field="waitingFor.note">
+                    <InlineText
+                        label="What exactly it waits for"
+                        multiline
+                        value={wait.note ?? ""}
+                        placeholder="Add what exactly it waits for"
+                        onSave={(note) => save({ waitingNote: note.length > 0 ? note : null })}
+                    />
+                </PropRow>
+                <PropRow label="Link" field="waitingFor.link">
+                    <span className="flex min-w-0 items-center gap-1">
+                        <InlineText
+                            label="What it waits on, as an address"
+                            value={link ?? ""}
+                            placeholder="Add the MR, PR or page it waits on"
+                            className="min-w-0 truncate"
+                            onSave={(next) => save({ waitingLink: next.length > 0 ? next : null })}
+                        />
+                        {link !== undefined && WEB_ADDRESS.test(link) && (
+                            <a
+                                href={link}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex size-6 flex-none items-center justify-center rounded text-muted-foreground hover:bg-[var(--work-wash)]"
+                                aria-label="Open the link in a new tab"
+                                title="Open the link in a new tab"
+                            >
+                                <SquareArrowOutUpRight className="size-3.5" />
+                            </a>
+                        )}
+                    </span>
+                </PropRow>
+                <PropRow label="Since" field="waitingFor.since">
+                    <When ts={wait.since} />
+                    <span className="text-muted-foreground"> · {waitAge(wait.since)}</span>
+                </PropRow>
+            </dl>
+            {wait.what === "review" && link === undefined && (
+                <Hint>A review wait with the MR or PR as its link arms an approved trigger by itself.</Hint>
+            )}
+            <div>
+                <Button size="sm" variant="ghost" onClick={() => pick({ waitingFor: null })}>
+                    Stop waiting
+                </Button>
+            </div>
+            <InlineError error={error} />
+        </div>
+    );
+}
+
+function TriggersBlock({ data }: { data: ShowResult }) {
+    const item = data.item;
+    const defs = item.fields.triggers ?? [];
+    const read = useQuery(workQuery("triggers", { item: item.id }));
+    const untrigger = useWorkWrite("untrigger");
+    const [adding, setAdding] = useState(false);
+    const kinds: TriggerKindView[] = read.data?.kinds ?? [];
+    const rows = new Map((read.data?.rows ?? []).map((row) => [row.def.id, row]));
+
+    return (
+        <div className="flex flex-col gap-2" data-section="triggers">
+            {defs.length === 0 ? (
+                <Hint>No trigger. A trigger watches an MR, a PR, an ADO work item or a day, and fires once.</Hint>
+            ) : (
+                <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                    {defs.map((def) => {
+                        const row = rows.get(def.id);
+                        const check = triggerCheckWords(row?.state);
+                        // The store's label names the kind, a target that is no address, and the event.
+                        const label = row?.label ?? `${def.target} · ${triggerEventWords(def, kinds)}`;
+
+                        return (
+                            <li
+                                key={def.id}
+                                className="flex items-start gap-2 rounded-md border border-[var(--work-hairline)] p-2 text-[0.8125rem]"
+                                data-trigger={def.id}
+                            >
+                                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                    <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+                                    {row?.url !== undefined && (
+                                        <a
+                                            className="work-link min-w-0 text-xs [overflow-wrap:anywhere]"
+                                            href={row.url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                        >
+                                            {row.url}
+                                        </a>
+                                    )}
+                                    <span className="text-muted-foreground">
+                                        {EFFECT_LABEL[def.effect]}
+                                        {def.fromWait === true ? "; armed by the review wait" : ""}
+                                    </span>
+                                    <span
+                                        className={cn(
+                                            "text-xs",
+                                            check.failing ? "work-tone-danger" : "text-muted-foreground"
+                                        )}
+                                        data-trigger-check={check.failing ? "failing" : "ok"}
+                                    >
+                                        {check.text}
+                                    </span>
+                                </div>
+                                <IconButton
+                                    size="sm"
+                                    aria-label={`Remove the trigger on ${label}`}
+                                    icon={<X className="size-3.5" />}
+                                    disabled={untrigger.isPending}
+                                    onClick={() =>
+                                        untrigger.mutate({
+                                            params: { ref: item.id, id: def.id },
+                                            call: { project: item.project },
+                                        })
+                                    }
+                                />
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+            {read.isError && <InlineError error={read.error} />}
+            <InlineError error={untrigger.error} />
+            {adding ? (
+                <TriggerAdd data={data} kinds={kinds} onDone={() => setAdding(false)} />
+            ) : (
+                <div>
+                    <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+                        Add a trigger
+                    </Button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function TriggerAdd({
+    data,
+    kinds,
+    onDone,
+}: {
+    data: ShowResult;
+    kinds: readonly TriggerKindView[];
+    onDone: () => void;
+}) {
+    const item = data.item;
+    const trigger = useWorkWrite("trigger");
+    // A review wait's link is what its trigger usually watches.
+    const [form, setForm] = useState<TriggerForm>({
+        kind: DETECT,
+        target: item.fields.waitingFor?.link ?? "",
+        on: "",
+        arg: "",
+        effect: "ready",
+    });
+    const [problem, setProblem] = useState<string>();
+    const kind = kinds.find((entry) => entry.id === form.kind);
+    const event = kind?.events.find((entry) => entry.id === form.on) ?? kind?.events[0];
+
+    const submit = (submitted: FormEvent<HTMLFormElement>): void => {
+        submitted.preventDefault();
+        const params = triggerCall(item.id, form);
+
+        if ("error" in params) {
+            setProblem(params.error);
+            return;
+        }
+
+        setProblem(undefined);
+        trigger.mutate({ params, call: { project: item.project } }, { onSuccess: onDone });
+    };
+
+    return (
+        <form
+            className="flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
+            aria-label="Add a trigger"
+            onSubmit={submit}
+        >
+            <input
+                // The person pressed "Add a trigger" to type what it watches.
+                autoFocus
+                aria-label="What to watch"
+                placeholder="An MR or PR address, an ADO work item, or a day like 2026-12-20"
+                className={FIELD_CLASS}
+                value={form.target}
+                onChange={(changed) => setForm({ ...form, target: changed.currentTarget.value })}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+                <Combobox
+                    label="Kind of the trigger"
+                    trigger="quiet"
+                    className="w-auto flex-none"
+                    value={form.kind}
+                    options={[
+                        { value: DETECT, label: "Kind from the address" },
+                        ...kinds.map((entry) => ({ value: entry.id, label: entry.label })),
+                    ]}
+                    onChange={(next) => setForm({ ...form, kind: next, on: "", arg: "" })}
+                />
+                {kind !== undefined && event !== undefined && (
+                    <Combobox
+                        label="The event"
+                        trigger="quiet"
+                        className="w-auto flex-none"
+                        value={event.id}
+                        options={kind.events.map((entry) => ({ value: entry.id, label: entry.label }))}
+                        onChange={(next) => setForm({ ...form, on: next, arg: "" })}
+                    />
+                )}
+                <Combobox
+                    label="What a firing does"
+                    trigger="quiet"
+                    className="w-auto flex-none"
+                    value={form.effect}
+                    options={EFFECT_OPTIONS}
+                    onChange={(next) =>
+                        setForm({
+                            ...form,
+                            effect:
+                                TRIGGER_EFFECTS.find((effect): effect is TriggerEffect => effect === next) ?? "ready",
+                        })
+                    }
+                />
+            </div>
+            {event?.arg !== undefined && (
+                <input
+                    aria-label={event.arg === "user" ? "Who approves" : "The state it waits for"}
+                    placeholder={
+                        event.arg === "user" ? "Who approves; empty: any named approver" : "The state, like Done"
+                    }
+                    className={FIELD_CLASS}
+                    value={form.arg}
+                    onChange={(changed) => setForm({ ...form, arg: changed.currentTarget.value })}
+                />
+            )}
+            <div className="flex gap-2">
+                <Button size="sm" variant="primary" type="submit" disabled={trigger.isPending}>
+                    Add the trigger
+                </Button>
+                <Button size="sm" variant="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+            </div>
+            <InlineError error={problem ?? trigger.error} />
+        </form>
+    );
+}
+
+function CloseCheckBlock({ data }: { data: ShowResult }) {
+    const check = data.item.fields.closeCheck;
+    const { save, pick, error } = useItemEdit(data);
+
+    return (
+        <div className="flex flex-col gap-2 text-[0.8125rem]" data-section="close-check">
+            <InlineText
+                label="How to verify it can be closed"
+                multiline
+                value={check?.text ?? ""}
+                placeholder="Add how to verify it can be closed"
+                display={check === undefined ? undefined : <Markdown md={check.text} className={MARKDOWN_CLASS} />}
+                onSave={(text) => save({ closeCheck: text.length > 0 ? text : null })}
+            />
+            {check !== undefined &&
+                (check.command === undefined ? (
+                    <InlineText
+                        label="A shell command that verifies it"
+                        value=""
+                        placeholder="Add a shell command that verifies it"
+                        onSave={(command) => save({ closeCheckCommand: command.length > 0 ? command : null })}
+                    />
+                ) : (
+                    <div className="flex flex-col gap-1" data-close-check-command="">
+                        <div className="flex items-start gap-1">
+                            <pre className="m-0 min-w-0 flex-1 overflow-x-auto rounded-md border border-[var(--work-hairline)] bg-[var(--work-wash)] p-2 font-mono text-xs">
+                                <code>{check.command}</code>
+                            </pre>
+                            <CopyButton text={check.command} label="Copy the command" />
+                        </div>
+                        <p className="m-0 text-xs text-muted-foreground">
+                            Run it in a terminal. The dashboard shows the command and never runs it.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <InlineText
+                                label="The command that verifies it"
+                                value={check.command}
+                                placeholder="Add a shell command that verifies it"
+                                display={<span className="text-xs text-muted-foreground">Change the command</span>}
+                                onSave={(command) => save({ closeCheckCommand: command.length > 0 ? command : null })}
+                            />
+                            <Button size="sm" variant="ghost" onClick={() => pick({ closeCheckCommand: null })}>
+                                Remove the command
+                            </Button>
+                        </div>
+                    </div>
+                ))}
+            <InlineError error={error} />
+        </div>
+    );
+}

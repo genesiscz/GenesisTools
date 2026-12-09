@@ -41,6 +41,7 @@ import { InlineText } from "./parts";
 import { References } from "./References";
 import { StateControl } from "./StateControl";
 import { TextBlock } from "./TextBlock";
+import { Waits } from "./Waits";
 
 const CRUMB_CHARS = 40;
 /** A Page Down moves the panel by this share of what it shows, so a line of the last screen stays in view. */
@@ -496,6 +497,7 @@ function ItemDetail({
                     </div>
                     <div className="flex min-w-0 flex-col gap-6">
                         {propertiesSection}
+                        <Waits data={data} />
                         {outside}
                         {details}
                     </div>
@@ -508,6 +510,7 @@ function ItemDetail({
         <RecordFlow className="flex flex-col gap-6 px-4 py-4 pb-16" data-item={item.id}>
             {head}
             {propertiesSection}
+            <Waits data={data} />
             {texts}
             {outside}
             {activity}

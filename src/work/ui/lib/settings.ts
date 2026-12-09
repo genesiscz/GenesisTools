@@ -27,6 +27,7 @@ export const GRID_COLUMNS = [
     "severity",
     "worker",
     "for",
+    "waiting",
     "tags",
     "progress",
     "due",

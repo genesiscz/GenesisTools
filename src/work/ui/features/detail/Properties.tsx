@@ -12,12 +12,11 @@ import type { ShowResult } from "@genesiscz/utils/work/read";
 import { workerLabel } from "@genesiscz/utils/work/row";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
-import { type ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ItemPicker } from "./ItemPicker";
 import { actorLabel, actorTitle, fieldRows, formatHours, parseHours, shortSha } from "./model";
-import { InlineError, InlineText, PropRow, When } from "./parts";
+import { InlineError, InlineText, PickerField, PropRow, When } from "./parts";
 
 type EditPatch = Omit<WorkInput<"edit">, "ref">;
 
@@ -50,7 +49,6 @@ function useEdit(ref: string, project: string): (patch: EditPatch) => Promise<un
     return (patch) => edit.mutateAsync({ params: { ref, ...patch }, call: { project } });
 }
 
-/** A value that opens a picker in a popover: the value reads like text, the picker sits under it. */
 /** The hours its own log lines name (M3-6); 0 when none does. */
 function spentHours(data: ShowResult): number {
     let total = 0;
@@ -64,38 +62,6 @@ function spentHours(data: ShowResult): number {
     }
 
     return total;
-}
-
-function PickerField({
-    label,
-    shown,
-    children,
-    width = "w-72",
-}: {
-    label: string;
-    shown: ReactNode;
-    children: (close: () => void) => ReactNode;
-    width?: string;
-}) {
-    const [open, setOpen] = useState(false);
-
-    return (
-        <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-                <button
-                    type="button"
-                    className="-mx-1 max-w-full rounded px-1 text-start hover:bg-[var(--work-wash)] focus-visible:outline-2"
-                    aria-label={`${label}, change it`}
-                    aria-expanded={open}
-                >
-                    {shown}
-                </button>
-            </PopoverTrigger>
-            <PopoverContent className={`flex ${width} flex-col gap-2 p-2`} aria-label={label}>
-                {open && children(() => setOpen(false))}
-            </PopoverContent>
-        </Popover>
-    );
 }
 
 export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {

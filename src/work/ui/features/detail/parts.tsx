@@ -6,6 +6,7 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { useItem } from "@app/work/ui/lib/hooks";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Input } from "@ui/vitrinka/atoms/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 
 /** The store's own words for a refused write, small enough to sit under a field. */
@@ -50,6 +51,39 @@ export const MARKDOWN_CLASS = [
 /** A quiet line for an empty part: what is missing and how to fill it. */
 export function Hint({ children }: { children: ReactNode }) {
     return <p className="text-[0.8125rem] text-muted-foreground">{children}</p>;
+}
+
+/** A value that opens a picker in a popover: the value reads like text, the picker sits under it. */
+export function PickerField({
+    label,
+    shown,
+    children,
+    width = "w-72",
+}: {
+    label: string;
+    shown: ReactNode;
+    children: (close: () => void) => ReactNode;
+    width?: string;
+}) {
+    const [open, setOpen] = useState(false);
+
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <button
+                    type="button"
+                    className="-mx-1 max-w-full rounded px-1 text-start hover:bg-[var(--work-wash)] focus-visible:outline-2"
+                    aria-label={`${label}, change it`}
+                    aria-expanded={open}
+                >
+                    {shown}
+                </button>
+            </PopoverTrigger>
+            <PopoverContent className={`flex ${width} flex-col gap-2 p-2`} aria-label={label}>
+                {open && children(() => setOpen(false))}
+            </PopoverContent>
+        </Popover>
+    );
 }
 
 /** A time in the person's own zone, in the dashboard's one date format; the stored value is its title. */

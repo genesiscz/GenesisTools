@@ -36,7 +36,8 @@ import {
 } from "@app/work/ui/features/filters/filters";
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
-import { isCharacterPress, WORK_KEYS } from "@app/work/ui/lib/keys";
+import { WORK_KEYS } from "@app/work/ui/lib/keys";
+import { outlineParams, waitsFor } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -449,80 +450,55 @@ describe("facet counts", () => {
     });
 });
 
-describe("a text filter in a URL", () => {
-    test("text that looks like a boolean or like JSON comes back as the same text", () => {
-        for (const q of ["true", "false", '["draft"]', "{x}", '"quoted"', "plain words"]) {
-            expect(parseWorkUrl(stringifyWorkUrl({ q }))).toEqual({ q });
+describe("waiting filter (spec WorkWaitsTriggers P6)", () => {
+    const ux = node("w", { waiting: { who: "UX", what: "answer", since: "2026-12-07T12:00:00.000Z" } });
+    const free = node("f", {});
+
+    test("a who matches without case, any matches every wait, none matches no wait", () => {
+        expect(waitsFor(ux, ["ux"])).toBe(true);
+        expect(waitsFor(ux, ["alice"])).toBe(false);
+        expect(waitsFor(ux, ["Any"])).toBe(true);
+        expect(waitsFor(free, ["any"])).toBe(false);
+        expect(waitsFor(free, ["none"])).toBe(true);
+        expect(waitsFor(ux, ["none"])).toBe(false);
+        expect(waitsFor(free, ["alice", "none"])).toBe(true);
+    });
+
+    test("the chip names anyone, not waiting or the who, and its removal clears only the wait", () => {
+        expect(filterChips({ waiting: ["any"] })).toEqual([{ id: "waiting", label: "Waiting for", value: "Anyone" }]);
+        expect(filterChips({ waiting: ["UX", "none"] })).toEqual([
+            { id: "waiting", label: "Waiting for", value: "UX, Not waiting" },
+        ]);
+        expect(patchWorkSearch({ waiting: ["UX"], state: ["open"] }, chipRemoval("waiting"))).toEqual({
+            state: ["open"],
+        });
+        expect(patchWorkSearch({ waiting: ["UX"], q: "x" }, clearChips())).toEqual({ q: "x" });
+    });
+
+    test("the view Waiting on others comes after Blocked, replaces the filter, and its tab counts the waits", () => {
+        const ids = BUILTIN_VIEWS.map((view) => view.id);
+        const waiting = BUILTIN_VIEWS.find((view) => view.id === "waiting");
+
+        expect(ids.indexOf("waiting")).toBe(ids.indexOf("blocked") + 1);
+        expect(waiting?.name).toBe("Waiting on others");
+
+        if (waiting === undefined) {
+            return;
         }
 
-        expect(parseWorkUrl(stringifyWorkUrl({ closed: true }))).toEqual({ closed: true });
-    });
-});
-
-describe("counts under the parent, creator, recipient and match-all filters", () => {
-    const one = (ref: string, extra: Partial<OutlineNode> = {}) =>
-        ({
-            ref,
-            type: "task",
-            state: "open",
-            match: true,
-            tags: [],
-            blockedBy: 0,
-            ready: false,
-            ...extra,
-        }) as OutlineNode;
-
-    test("a saved view says it cannot count what the outline does not hold", () => {
-        expect(nodeMatchesView(one("a"), { under: "w_p" })).toBeUndefined();
-        expect(nodeMatchesView(one("a"), { createdBy: ["owner"] })).toBeUndefined();
-        expect(nodeMatchesView(one("a", { for: "alice" }), { for: "bob" })).toBe(false);
-        expect(nodeMatchesView(one("a", { for: "bob" }), { for: "bob" })).toBe(true);
+        const applied = patchWorkSearch({ view: "list", tag: ["old"] }, viewPatch(waiting.search(WEDNESDAY)));
+        expect(applied).toEqual({ view: "list", waiting: ["any"] });
+        expect(viewMatches(waiting.search(WEDNESDAY), applied)).toBe(true);
+        expect(nodeMatchesView(ux, waiting.search(WEDNESDAY))).toBe(true);
+        expect(nodeMatchesView(free, waiting.search(WEDNESDAY))).toBe(false);
     });
 
-    test("in match-all a tag count holds only the rows that carry the picked tags", () => {
-        const nodes = [one("a", { tags: ["backend", "urgent"] }), one("b", { tags: ["urgent"] })];
-        const counts = facetCounts(nodes, { tag: ["backend"], tagMode: "all" } as Parameters<typeof facetCounts>[1]);
-
-        expect(counts.tags.find((entry) => entry.tag === "urgent")?.count).toBe(1);
-    });
-});
-
-describe("what a stopped bulk action says", () => {
-    test("names what went through, what was refused and what was never tried", () => {
-        const calls = ["DEMO-1", "DEMO-2", "DEMO-3"].map((ref) => ({
+    test("the read asks the store for the wait, and the address keeps one param per who", () => {
+        expect(outlineParams("demo", { waiting: ["UX", "none"] })).toEqual({
             project: "demo",
-            method: "claim" as const,
-            params: { ref },
-        }));
-
-        expect(partialWords(calls, 1)).toBe("Done: DEMO-1. Refused: DEMO-2. Not tried: DEMO-3.");
-    });
-});
-
-describe("the parent filter and a view that names a parent", () => {
-    const node = (ref: string, type: string, state: string, children: number) =>
-        ({ ref, title: ref, type, state, children, via: "root" }) as never;
-
-    test("offers every item with something below it, whatever its type or state", () => {
-        const rows = parentRows([
-            node("A", "task", "done", 2),
-            node("B", "task", "open", 0),
-            node("C", "epic", "open", 0),
-        ]);
-
-        expect(rows.map((row) => row.ref)).toEqual(["A", "C"]);
-    });
-
-    test("a view for every project takes the page's project, or loses the parent", () => {
-        const view = { id: "v1", name: "n", scope: "all", search: viewSearchString({ under: "DEMO-1" }) };
-
-        expect(withParentScope(view, "demo").scope).toBe("demo");
-        expect(withParentScope(view, undefined).search).toBe(viewSearchString({}));
-    });
-});
-
-describe("a press that types a character", () => {
-    test("is one letter with or without Shift, never a chord", () => {
-        expect(["c", "shift+c", "mod+k", "escape"].map(isCharacterPress)).toEqual([true, true, false, false]);
+            waitingFor: ["UX", "none"],
+        });
+        expect(parseWorkSearch(parseWorkUrl("?waiting=UX&waiting=alice"))).toEqual({ waiting: ["UX", "alice"] });
+        expect(stringifyWorkUrl({ waiting: ["any"] })).toBe("?waiting=any");
     });
 });

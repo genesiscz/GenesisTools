@@ -72,6 +72,8 @@ export const workSearchSchema = z.object({
     /** Who made the item: "me", "owner", "agent" or a session id; several mean any of them (M2-4). */
     createdBy: listOf(z.string().check(z.minLength(1))),
     for: text,
+    /** Whom an item waits for, without case: "any" (every waiting item), "none" (no wait) or a who; several: any. */
+    waiting: listOf(z.string().check(z.minLength(1))),
     /** Only what hangs under this item. */
     under: text,
     q: text,
