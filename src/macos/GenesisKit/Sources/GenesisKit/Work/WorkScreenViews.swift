@@ -333,7 +333,8 @@ public struct WorkItemsView: View, Equatable {
                                    dragToMove: outlinePreferences.dragToMove && projection != nil,
                                    dropping: outlineDrag.ref != nil,
                                    drafts: drafts ?? localDrafts, select: select,
-                                   toggle: { open in toggleExpansion?(row.id, open) }, perform: perform)
+                                   toggle: { open in toggleExpansion?(row.id, open) },
+                                   beginDrag: { outlineDrag.begin($0) }, perform: perform)
                         .equatable()
                 }
                 if items.outlineTruncated {
@@ -488,6 +489,8 @@ public struct WorkItemsView: View, Equatable {
         let drafts: WorkItemInspectorDrafts
         let select: (String) -> Void
         let toggle: (Bool) -> Void
+        /// Starts a plan-tree drag; the parent owns the drag state, so the row does not observe it.
+        let beginDrag: (String) -> Void
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
         @State private var targeted = false
 
@@ -528,7 +531,7 @@ public struct WorkItemsView: View, Equatable {
             if dragToMove {
                 content
                     .onDrag {
-                        WorkOutlineDrag.shared.begin(node.ref)
+                        beginDrag(node.ref)
                         return NSItemProvider(object: node.ref as NSString)
                     }
                     // The drop target comes only while a plan-tree drag runs, as an overlay, so the row keeps its
