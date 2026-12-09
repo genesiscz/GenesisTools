@@ -1684,13 +1684,18 @@ describe("reminders (w_q6oyrv10)", () => {
         expect((await run(s)).reminded).toEqual([]);
         expect(resolveReminderSettings({ wait: { afterDays: 0 } }).wait).toEqual({ enabled: true, afterDays: 1 });
 
-        // A snooze (a wait with `until`) is never nudged; the same wait without one is.
+        // w_n27bbdr6: a snooze (a wait on me with `until`) that lasts longer than afterDays is never nudged; the
+        // same wait without `until` is, on its eighth day.
         const plain = { who: "me", what: "other" as const, since: at(1, 12) };
-        const snoozed = { ...plain, until: "2026-12-31" };
+        const snoozed = { ...plain, until: "2026-12-20" };
         const settings = resolveReminderSettings(undefined);
         const rule = reminderRuleOf("wait");
-        expect(rule?.owed({ waitingFor: snoozed }, new Date(at(30, 12)), settings)).toBeNull();
-        expect(rule?.owed({ waitingFor: plain }, new Date(at(30, 12)), settings)).toMatchObject({ key: at(1, 12) });
+        expect(rule?.owed({ waitingFor: snoozed }, new Date(at(9, 12)), settings)).toBeNull();
+        expect(rule?.owed({ waitingFor: snoozed }, new Date(at(19, 12)), settings)).toBeNull();
+        expect(rule?.owed({ waitingFor: plain }, new Date(at(9, 12)), settings)).toEqual({
+            key: at(1, 12),
+            text: "has waited 8 days for me (other)",
+        });
     });
 
     test("list --waiting-days lists only the waits open at least that many days", async () => {
