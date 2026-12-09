@@ -317,6 +317,8 @@ export interface WorkSettingsStore {
     /** Reads the server once; later calls return the same promise. */
     start(): Promise<void>;
     update(patch: Partial<WebSettings>, scope: SettingsScope, project?: string): Promise<void>;
+    /** Takes a document another tab of this browser wrote (W3-8). Nothing is written back. */
+    adopt(doc: WebSettingsDoc): void;
 }
 
 const uiGetReply = z.object({
@@ -441,6 +443,9 @@ export function createWorkSettingsStore(options: {
             );
             return started;
         },
+        adopt(doc) {
+            set({ ...state, doc });
+        },
         update(patch, scope, project) {
             const doc = patchDoc(state.doc, patch, scope, project);
             set({ ...state, doc });
@@ -488,6 +493,24 @@ export function workSettingsStore(): WorkSettingsStore {
         storage: browserStorage,
         onChange: (doc) => applyDocument(doc),
     });
+
+    // Another tab saved its settings: this one shows them at once. Its next write finds the newer revision on the
+    // server and puts its change on top of it.
+    if (typeof window !== "undefined") {
+        const store = shared;
+        window.addEventListener("storage", (event) => {
+            if (event.key !== LOCAL_DOC_KEY || event.newValue === null) {
+                return;
+            }
+
+            try {
+                store.adopt(parseSettingsDoc(SafeJSON.parse(event.newValue, { strict: true })));
+            } catch (error) {
+                console.debug("[work] settings from another tab could not be read", error);
+            }
+        });
+    }
+
     return shared;
 }
 
