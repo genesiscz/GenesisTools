@@ -11,6 +11,7 @@ import { originFor } from "@genesiscz/utils/work/connectors/types";
 import { callWork, type WorkSession } from "@genesiscz/utils/work/handlers";
 import { parityOf } from "@genesiscz/utils/work/legacy/shadow";
 import { type Actor, asItemId, type Item } from "@genesiscz/utils/work/model/item";
+import { notifyActionOf } from "@genesiscz/utils/work/notify";
 import type { SessionDelivery } from "@genesiscz/utils/work/ports";
 import { listItems, type ShowResult, showItem } from "@genesiscz/utils/work/read";
 import { reopen } from "@genesiscz/utils/work/reopen";
@@ -605,6 +606,61 @@ describe("comments and watches (UX round P5)", () => {
             ok: false,
             diagnostics: [{ code: "COMMENT_DELETED" }],
         });
+    });
+
+    test("a comment that names the item's live worker reaches it once, with a receipt; other names are data only", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "held" })).items[0];
+        await call("claim", { ref: made.id });
+        const sent: string[] = [];
+        const telling: WorkSession = {
+            ...session(owner),
+            ctx: {
+                ...ctx(),
+                actor: owner,
+                ports: {
+                    ...ctx().ports,
+                    delivery: {
+                        async place() {
+                            return { label: "pane", live: true };
+                        },
+                        async deliver(input) {
+                            sent.push(input.text);
+                            return { outcome: "delivered", to: null, at: "2026-12-09T00:00:00.000Z" };
+                        },
+                    },
+                },
+            },
+        };
+
+        const told = await callWork(
+            "comment",
+            { ref: made.id, text: "@session-a use the new endpoint; @bob knows why" },
+            telling
+        );
+        expect(told).toMatchObject({ ok: true, data: { told: { receipt: { outcome: "delivered" } } } });
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toContain("owner mentioned you on");
+        expect(sent[0]).toContain("use the new endpoint");
+
+        await callWork("comment", { ref: made.id, text: "only @bob this time", mentions: ["@Carol"] }, telling);
+        expect(sent).toHaveLength(1);
+
+        const shown = await call<ShowResult>("show", { ref: made.id });
+        const said = shown.log.filter((change) => change.kind === "commented").map((change) => change.payload);
+        expect(said.map((payload) => Reflect.get(Object(payload), "mentions"))).toEqual([
+            ["session-a", "bob"],
+            ["bob", "carol"],
+        ]);
+        const deliveries = shown.log.filter((change) => change.kind === "delivered");
+        expect(deliveries).toHaveLength(1);
+        const quiet = {
+            ...deliveries[0],
+            payload: {
+                key: Reflect.get(Object(deliveries[0].payload), "key"),
+                receipt: { outcome: "nobody-alive", to: null, at: "" },
+            },
+        };
+        expect(notifyActionOf(quiet)).toBeNull();
     });
 
     test("watch, watching and show agree per watcher; off stops it", async () => {
