@@ -34,6 +34,7 @@ import {
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
 import { WORK_KEYS } from "@app/work/ui/lib/keys";
+import { outlineParams, waitsFor } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -411,5 +412,58 @@ describe("facet counts", () => {
         expect(nodeMatchesView(nodes[0], { worker: ["me"] })).toBeUndefined();
         expect(nodeMatchesView(node("f", { due: "2026-12-10" }), dueRange("this-week", WEDNESDAY))).toBe(true);
         expect(nodeMatchesView(node("g", {}), dueRange("this-week", WEDNESDAY))).toBe(false);
+    });
+});
+
+describe("waiting filter (spec WorkWaitsTriggers P6)", () => {
+    const ux = node("w", { waiting: { who: "UX", what: "answer", since: "2026-12-07T12:00:00.000Z" } });
+    const free = node("f", {});
+
+    test("a who matches without case, any matches every wait, none matches no wait", () => {
+        expect(waitsFor(ux, ["ux"])).toBe(true);
+        expect(waitsFor(ux, ["alice"])).toBe(false);
+        expect(waitsFor(ux, ["Any"])).toBe(true);
+        expect(waitsFor(free, ["any"])).toBe(false);
+        expect(waitsFor(free, ["none"])).toBe(true);
+        expect(waitsFor(ux, ["none"])).toBe(false);
+        expect(waitsFor(free, ["alice", "none"])).toBe(true);
+    });
+
+    test("the chip names anyone, not waiting or the who, and its removal clears only the wait", () => {
+        expect(filterChips({ waiting: ["any"] })).toEqual([{ id: "waiting", label: "Waiting for", value: "Anyone" }]);
+        expect(filterChips({ waiting: ["UX", "none"] })).toEqual([
+            { id: "waiting", label: "Waiting for", value: "UX, Not waiting" },
+        ]);
+        expect(patchWorkSearch({ waiting: ["UX"], state: ["open"] }, chipRemoval("waiting"))).toEqual({
+            state: ["open"],
+        });
+        expect(patchWorkSearch({ waiting: ["UX"], q: "x" }, clearChips())).toEqual({ q: "x" });
+    });
+
+    test("the view Waiting on others comes after Blocked, replaces the filter, and its tab counts the waits", () => {
+        const ids = BUILTIN_VIEWS.map((view) => view.id);
+        const waiting = BUILTIN_VIEWS.find((view) => view.id === "waiting");
+
+        expect(ids.indexOf("waiting")).toBe(ids.indexOf("blocked") + 1);
+        expect(waiting?.name).toBe("Waiting on others");
+
+        if (waiting === undefined) {
+            return;
+        }
+
+        const applied = patchWorkSearch({ view: "list", tag: ["old"] }, viewPatch(waiting.search(WEDNESDAY)));
+        expect(applied).toEqual({ view: "list", waiting: ["any"] });
+        expect(viewMatches(waiting.search(WEDNESDAY), applied)).toBe(true);
+        expect(nodeMatchesView(ux, waiting.search(WEDNESDAY))).toBe(true);
+        expect(nodeMatchesView(free, waiting.search(WEDNESDAY))).toBe(false);
+    });
+
+    test("the read asks the store for the wait, and the address keeps one param per who", () => {
+        expect(outlineParams("demo", { waiting: ["UX", "none"] })).toEqual({
+            project: "demo",
+            waitingFor: ["UX", "none"],
+        });
+        expect(parseWorkSearch(parseWorkUrl("?waiting=UX&waiting=alice"))).toEqual({ waiting: ["UX", "alice"] });
+        expect(stringifyWorkUrl({ waiting: ["any"] })).toBe("?waiting=any");
     });
 });

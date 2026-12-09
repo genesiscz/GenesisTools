@@ -1,6 +1,7 @@
-import { LoadingRows } from "@app/work/ui/components/notes";
+import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { BoardDisplay } from "@app/work/ui/features/board/BoardBar";
 import { useWidgetNotices } from "@app/work/ui/features/comments/widget-notices";
+import { CopyButton } from "@app/work/ui/features/detail/Outside";
 import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
 import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
@@ -28,6 +29,7 @@ import {
 } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { stateFace } from "@app/work/ui/lib/vocab";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
 import SegmentedControl from "@genesiscz/utils/ui/arc/segmented-control/segmented-control";
@@ -772,6 +774,10 @@ function SettingsGroups() {
                 <WidgetNoticeSettings />
             </Group>
 
+            <Group title="Triggers">
+                <TriggerSettings />
+            </Group>
+
             <Group title="Sidebar, tab and marks">
                 <Setting
                     name="sidebar"
@@ -1026,6 +1032,147 @@ function WidgetNoticeSettings() {
     );
 }
 
+/** One command of a read-only setting, with a copy button: the change happens in a terminal, not here. */
+function CommandLine({ command }: { command: string }) {
+    return (
+        <div className="flex min-w-0 items-center gap-1" data-command="">
+            <code className="work-ref min-w-0 [overflow-wrap:anywhere]">{command}</code>
+            <CopyButton text={command} label="Copy the command" />
+        </div>
+    );
+}
+
+function batteryWords(settings: { onBattery: "normal" | "slow" | "skip"; batteryEveryMinutes: number }): string {
+    switch (settings.onBattery) {
+        case "normal":
+            return "On battery the checks run as on power.";
+        case "slow":
+            return `On battery a forge check runs every ${settings.batteryEveryMinutes} minutes; a date is checked as on power.`;
+        case "skip":
+            return "On battery the forge checks wait for power; a date is checked as on power.";
+    }
+}
+
+/**
+ * The trigger checks of this Mac, read-only (spec WorkWaitsTriggers P6): whether the daemon task runs them, how often
+ * on power and on battery, and the notice a firing sends. The cadence is a setting of the machine file, because each
+ * Mac checks for itself, so each row names the command that changes it.
+ */
+function TriggerSettings() {
+    const read = useQuery(workQuery("triggers", {}));
+    const config = useQuery(workQuery("config", {}));
+
+    if (read.isPending) {
+        return <LoadingRows />;
+    }
+
+    if (read.isError) {
+        return (
+            <div className="px-[var(--work-pad-x)] py-2.5">
+                <ErrorNote error={read.error} />
+            </div>
+        );
+    }
+
+    const { scheduled, settings } = read.data;
+    const byLevel = new Map<string, string[]>();
+
+    for (const row of config.data?.rows ?? []) {
+        const level = row.notify.find((entry) => entry.action === "triggered")?.resolved.level;
+
+        if (level !== undefined) {
+            byLevel.set(level, [...(byLevel.get(level) ?? []), row.type]);
+        }
+    }
+
+    const levels = [...byLevel.entries()];
+    const levelWords =
+        levels.length === 0
+            ? "The store has not said yet where the notice goes."
+            : levels.length === 1
+              ? `Every type sends its notice at the level ${levels[0][0]}.`
+              : `The notice level is ${levels.map(([level, types]) => `${level} for ${types.join(", ")}`).join("; ")}.`;
+    const level = levels.length === 1 ? levels[0][0] : "inbox";
+
+    return (
+        <>
+            <Setting
+                name="triggers"
+                label="Who runs the checks"
+                detail={
+                    scheduled === true
+                        ? "The daemon task work-triggers checks the due triggers every 5 minutes."
+                        : scheduled === false
+                          ? "No daemon task runs them yet, so a trigger fires only on a manual run. Install the task in a terminal."
+                          : "The daemon config cannot be read, so it is not known whether a task runs them."
+                }
+                wide={scheduled !== true}
+            >
+                {scheduled === true ? (
+                    <span className="text-[0.8125rem]" data-triggers-scheduled="">
+                        Scheduled
+                    </span>
+                ) : (
+                    <CommandLine command={toolCommand("work", "triggers-install")} />
+                )}
+            </Setting>
+            <Setting
+                name="triggers"
+                label="How often on power"
+                detail={`Every ${settings.everyMinutes} minutes. Each Mac checks for itself, so the machine file keeps it.`}
+                wide
+            >
+                <CommandLine
+                    command={toolCommand(
+                        "work",
+                        "config",
+                        "set",
+                        "machine.triggers.everyMinutes",
+                        String(settings.everyMinutes)
+                    )}
+                />
+            </Setting>
+            <Setting name="triggers" label="On battery" detail={batteryWords(settings)} wide>
+                <CommandLine
+                    command={toolCommand(
+                        "work",
+                        "config",
+                        "set",
+                        "machine.triggers.onBattery",
+                        `"${settings.onBattery}"`
+                    )}
+                />
+                <CommandLine
+                    command={toolCommand(
+                        "work",
+                        "config",
+                        "set",
+                        "machine.triggers.batteryEveryMinutes",
+                        String(settings.batteryEveryMinutes)
+                    )}
+                />
+            </Setting>
+            <Setting
+                name="triggers"
+                label="When a trigger fires"
+                detail={`It clears the item's wait, or only notes it. ${levelWords}`}
+                wide
+            >
+                <CommandLine
+                    command={toolCommand(
+                        "work",
+                        "config-set",
+                        "--scope",
+                        "global",
+                        "--notify",
+                        `{"type":"*","action":"triggered","level":"${level}"}`
+                    )}
+                />
+            </Setting>
+        </>
+    );
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
     return (
         <section className="pt-5" aria-label={title}>
@@ -1036,7 +1183,8 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 interface SettingProps {
-    name: keyof WorkUiSettings | "theme";
+    /** "triggers": a read-only row of the machine file, which a command changes. */
+    name: keyof WorkUiSettings | "theme" | "triggers";
     label: string;
     detail: string;
     /** The control takes the whole width under the words (a set of chips). */
@@ -1045,7 +1193,7 @@ interface SettingProps {
 }
 
 function Setting({ name, label, detail, wide = false, children }: SettingProps) {
-    const unread = name !== "theme" && NOT_READ_YET.has(name);
+    const unread = name !== "theme" && name !== "triggers" && NOT_READ_YET.has(name);
 
     return (
         <div

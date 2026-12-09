@@ -5,6 +5,7 @@
  */
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { WORK_KEYS, type WorkKeySpec } from "@app/work/ui/lib/keys";
+import { waitsFor } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, SEVERITY_FILTERS, type SeverityFilter, type WorkSearch } from "@app/work/ui/lib/search";
 import type { SavedView } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
@@ -24,6 +25,7 @@ export const FILTER_KEYS = [
     "worker",
     "createdBy",
     "for",
+    "waiting",
     "under",
     "q",
     "closed",
@@ -45,6 +47,7 @@ export type FilterChipId =
     | "worker"
     | "createdBy"
     | "for"
+    | "waiting"
     | "under"
     | "due"
     | "closed"
@@ -66,6 +69,7 @@ const CHIP_KEYS: Record<FilterChipId, readonly (keyof WorkSearch)[]> = {
     worker: ["worker"],
     createdBy: ["createdBy"],
     for: ["for"],
+    waiting: ["waiting"],
     under: ["under"],
     due: ["dueFrom", "dueTo"],
     closed: ["closed"],
@@ -166,6 +170,10 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
         chips.push({ id: "for", label: "For", value: search.for });
     }
 
+    if (search.waiting !== undefined) {
+        chips.push({ id: "waiting", label: "Waiting for", value: search.waiting.map(waitingLabel).join(", ") });
+    }
+
     if (search.under !== undefined) {
         chips.push({ id: "under", label: "Parent", value: names.under ?? search.under });
     }
@@ -192,6 +200,12 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
 /** The words of a creator value: me, an owner, an agent, or a session id as it is. */
 export function creatorLabel(value: string): string {
     return value === "me" ? "Me" : value === "owner" ? "An owner" : value === "agent" ? "An agent" : value;
+}
+
+/** The words of a waiting filter value: anyone, not waiting, or the who as it was typed. */
+export function waitingLabel(value: string): string {
+    const word = value.toLowerCase();
+    return word === "any" ? "Anyone" : word === "none" ? "Not waiting" : value;
 }
 
 export function isFilterChipId(id: string): id is FilterChipId {
@@ -276,6 +290,8 @@ export const BUILTIN_VIEWS: readonly BuiltinView[] = [
     // What can be handed out now (M3-5, M2-11): open, unclaimed, no open blocker, no open item below it.
     { id: "ready", name: "Ready", search: () => ({ ready: true }) },
     { id: "blocked", name: "Blocked", search: () => ({ blocked: true }) },
+    // Every item that waits for somebody: a person, a role or a team (spec WorkWaitsTriggers P6).
+    { id: "waiting", name: "Waiting on others", search: () => ({ waiting: ["any"] }) },
     {
         id: "recently-changed",
         name: "Recently changed",
@@ -647,7 +663,8 @@ export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>):
         (search.dueFrom === undefined || (due !== undefined && due >= search.dueFrom)) &&
         (search.dueTo === undefined || (due !== undefined && due <= search.dueTo)) &&
         (search.ready === undefined || node.ready === search.ready) &&
-        (search.blocked === undefined || node.blockedBy > 0 === search.blocked)
+        (search.blocked === undefined || node.blockedBy > 0 === search.blocked) &&
+        (search.waiting === undefined || waitsFor(node, search.waiting))
     );
 }
 

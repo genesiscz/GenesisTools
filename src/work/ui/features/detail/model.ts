@@ -83,6 +83,9 @@ const KEY_WORD: Record<string, string> = {
     body: "text",
     userSees: "what a user sees",
     existedBefore: "existed before",
+    waitingFor: "wait",
+    closeCheck: "close check",
+    triggers: "triggers",
 };
 
 function fieldWord(key: string): string {
@@ -190,7 +193,22 @@ function editMeta(key: string, value: unknown, context: LineContext): string {
         return `parent: ${named(value, context.titles)}`;
     }
 
+    // A trigger reads as its kind, target and event; its id and its time stay in the store.
+    if (key === "fields" && Array.isArray(record(value).triggers)) {
+        const words = Object.entries(record(value)).map(([inner, entry]) =>
+            inner === "triggers" && Array.isArray(entry)
+                ? `triggers ${entry.length === 0 ? "none" : entry.map(triggerWords).join(", ")}`
+                : `${fieldWord(inner)} ${brief(entry)}`
+        );
+        return `${fieldWord(key)}: ${words.join(", ")}`;
+    }
+
     return `${fieldWord(key)}: ${brief(value)}`;
+}
+
+function triggerWords(def: unknown): string {
+    const p = record(def);
+    return `${text(p.kind) ?? "?"} ${text(p.target) ?? "?"} · ${text(p.on) ?? "?"}`;
 }
 
 function describe(change: Change, context: LineContext): Described {
@@ -276,6 +294,12 @@ function describe(change: Change, context: LineContext): Described {
             return { title: `unpaired it from ${text(p.connector) ?? "?"}` };
         case "ranked":
             return { title: "moved it in the order" };
+        case "triggered":
+            return {
+                title: `fired a trigger: ${text(p.text) ?? text(p.event) ?? "?"}`,
+                meta: text(p.url),
+                tone: "success",
+            };
         default:
             return { title: change.kind };
     }
@@ -469,12 +493,21 @@ const FIELD_LABEL: Record<string, string> = {
     remind: "Reminders",
 };
 
+/** The fields the panel shows in sections of their own: the wait, the close check and the triggers (Waits.tsx). */
+const OWN_SECTION_FIELDS: ReadonlySet<string> = new Set(["waitingFor", "closeCheck", "triggers"]);
+
 /** The planning dates and the estimate have their own controls; these are the other fields, as words. */
 export function fieldRows(fields: ItemFields): { key: string; label: string; value: string }[] {
     const rows: { key: string; label: string; value: string }[] = [];
 
     for (const [key, value] of Object.entries(fields)) {
-        if (key === "start" || key === "due" || key === "estimate" || value === undefined) {
+        if (
+            key === "start" ||
+            key === "due" ||
+            key === "estimate" ||
+            OWN_SECTION_FIELDS.has(key) ||
+            value === undefined
+        ) {
             continue;
         }
 
