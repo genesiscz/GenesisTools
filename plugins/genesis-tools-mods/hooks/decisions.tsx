@@ -403,7 +403,7 @@ export function forgetDecisions(): void {
 export async function readChat(host: Host): Promise<void> {
     chat = chatDecisions(await timedPart(host, "decisions.messages", sessionMessages(host)));
     await settleTicks(host);
-    host.redraw();
+    host.redraw("decisions");
     await findAskRows(
         host,
         currentDecisions().map((decision) => decision.n)
@@ -934,7 +934,7 @@ async function decisionsPane(host: Host, kit: Kit): Promise<RenderElement> {
                                             flipped.add(decision.n);
                                         }
 
-                                        host.redraw();
+                                        host.redraw("decisions");
                                     },
                                 },
                                 <Text color={tail.color} dimColor={!tail.color} wrap="truncate-end">
@@ -1055,7 +1055,7 @@ async function decisionsPane(host: Host, kit: Kit): Promise<RenderElement> {
                             : "Shows the answered, done and closed decisions; an opened one marks the answer given.",
                         onPress: () => {
                             historyFlipped = !historyFlipped;
-                            host.redraw();
+                            host.redraw("decisions");
                         },
                     })}
                     {showsHistory ? history.map((held) => group(held.title, held.rows)) : null}
