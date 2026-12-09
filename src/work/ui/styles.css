@@ -147,7 +147,6 @@
 
 .work-ref,
 .work-count {
-    flex: none;
     font-family: var(--font-mono, ui-monospace, monospace);
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
@@ -339,6 +338,15 @@ li[data-anchored] {
     --sidebar: var(--card);
 }
 
+/* A ref or a count keeps its width by default. The rule sits in a layer, so a utility on one (shrink, flex-1) still lets
+   it give up room: a long path or a long worker name truncates instead of pushing the row's buttons out. */
+@layer components {
+    .work-ref,
+    .work-count {
+        flex: none;
+    }
+}
+
 /* A checkbox and a switch read as controls in every theme: an empty box keeps a border the eye finds on a popover
    (the theme's input colour is one step off the popover), and both take a hover ring like the buttons beside them. */
 [data-slot="checkbox"]:not([data-state="checked"]):not(:disabled) {
@@ -360,7 +368,10 @@ li[data-anchored] {
         scrollbar-width: none;
     }
 
-    .work-bar > * {
+    /* The second selector outweighs a control's own module rule (Arc's segmented control shrinks by default), so the
+       view switch and the timeline zoom keep their tabs whole and the bar scrolls instead. */
+    .work-bar > *,
+    .work-bar > [class] {
         flex: none;
     }
 
