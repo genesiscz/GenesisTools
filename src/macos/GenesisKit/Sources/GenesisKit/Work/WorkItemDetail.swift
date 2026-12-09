@@ -174,19 +174,30 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
 
     public var item: Item
     public var members: [WorkRowValue]?
+    /// The items above this one in the plan tree, root first.
+    public var ancestors: [WorkRowValue]
+    /// The items right below this one in the plan tree.
+    public var children: [WorkRowValue]
+    /// How many items sit below this one on every level; nil when none does.
+    public var rollup: WorkRollupValue?
     public var refs: [Ref]
     public var pointers: [Pointer]
     public var log: [Event]
 
-    public init(item: Item, members: [WorkRowValue]? = nil, refs: [Ref] = [], pointers: [Pointer] = [], log: [Event] = []) {
+    public init(item: Item, members: [WorkRowValue]? = nil, refs: [Ref] = [], pointers: [Pointer] = [], log: [Event] = [],
+                ancestors: [WorkRowValue] = [], children: [WorkRowValue] = [], rollup: WorkRollupValue? = nil) {
         self.item = item; self.members = members; self.refs = refs; self.pointers = pointers; self.log = log
+        self.ancestors = ancestors; self.children = children; self.rollup = rollup
     }
 
-    private enum CodingKeys: String, CodingKey { case item, members, refs, pointers, log }
+    private enum CodingKeys: String, CodingKey { case item, members, ancestors, children, rollup, refs, pointers, log }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         item = try box.decode(Item.self, forKey: .item)
         members = try box.decodeIfPresent([WorkRowValue].self, forKey: .members)
+        ancestors = try box.decodeIfPresent([WorkRowValue].self, forKey: .ancestors) ?? []
+        children = try box.decodeIfPresent([WorkRowValue].self, forKey: .children) ?? []
+        rollup = try box.decodeIfPresent(WorkRollupValue.self, forKey: .rollup)
         let relationships = try box.decodeIfPresent(References.self, forKey: .refs)
         refs = (relationships?.out ?? []).map { Ref(kind: $0.kind, other: $0.to, outgoing: true, byTitle: $0.by?.sessionTitle) }
             + (relationships?.incoming ?? []).map { Ref(kind: $0.kind, other: $0.from, outgoing: false, byTitle: $0.by?.sessionTitle) }

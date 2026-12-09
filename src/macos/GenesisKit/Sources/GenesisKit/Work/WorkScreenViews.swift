@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 private struct CompactWorkRowsKey: EnvironmentKey {
     static let defaultValue = false
@@ -21,6 +23,7 @@ public enum WorkStateLook {
         case "done": return "checkmark.circle.fill"
         case "dropped": return "xmark.circle"
         case "reopened": return "arrow.uturn.backward.circle"
+        case "fixed": return "checkmark.seal"
         default: return "questionmark.circle"
         }
     }
@@ -33,6 +36,7 @@ public enum WorkStateLook {
         case "done": return KitPalette.added
         case "dropped": return KitPalette.faint
         case "reopened": return KitPalette.removed
+        case "fixed": return KitHue.care.ink
         default: return KitPalette.dim
         }
     }
@@ -40,11 +44,13 @@ public enum WorkStateLook {
 
 /// The Items pane consumes the model's projection; the legacy initializer renders the same rows.
 /// The host owns the find bar and scroll view.
-public struct WorkItemsView: View {
+public struct WorkItemsView: View, Equatable {
     let snapshot: WorkSnapshotValue
     let projection: WorkItemsProjection?
     let filter: WorkFilter
     let selection: String?
+    /// The rows of a multi-row selection; they look selected like the open row.
+    let chosen: Set<String>
     let pending: Set<String>
     let indexLoading: Bool
     let indexFailure: String?
@@ -61,14 +67,22 @@ public struct WorkItemsView: View {
     /// The reason and proof drafts. A host that also shows the inspector gives the store both share.
     @State private var localDrafts: WorkItemInspectorDrafts
     private let drafts: WorkItemInspectorDrafts?
+    @ObservedObject private var outlinePreferences: WorkOutlinePreferences
+    /// A plan-tree drag in progress gives the rows their drop targets.
+    @ObservedObject private var outlineDrag = WorkOutlineDrag.shared
+    private let foundElsewhere: WorkItemDetail?
+    private let openElsewhere: (String) -> Void
 
     /// Reason actions clear their draft only when `perform` acknowledges the write.
     public init(snapshot: WorkSnapshotValue, pending: Set<String>, expandAll: Bool = false,
                 foldedSections: Binding<Set<String>>? = nil, drafts: WorkItemInspectorDrafts? = nil,
+                outlinePreferences: WorkOutlinePreferences? = nil,
                 perform: @escaping @MainActor (WorkScreenAction) async -> Bool) {
         self.snapshot = snapshot; self.pending = pending
+        _outlinePreferences = ObservedObject(wrappedValue: outlinePreferences ?? .shared)
         self.perform = { action in Task { await perform(action) } }
-        projection = nil; filter = .default; selection = nil
+        projection = nil; filter = .default; selection = nil; chosen = []
+        foundElsewhere = nil; openElsewhere = { _ in }
         indexLoading = false; indexFailure = nil
         select = { _ in }; toggleExpansion = nil; showMore = {}; clearFilters = {}; retryIndex = {}
         self.foldedSections = foldedSections
@@ -78,13 +92,18 @@ public struct WorkItemsView: View {
     }
 
     public init(snapshot: WorkSnapshotValue, projection: WorkItemsProjection, filter: WorkFilter,
-                selection: String?, pending: Set<String>, indexLoading: Bool = false, indexFailure: String? = nil,
+                selection: String?, chosen: Set<String> = [], pending: Set<String>, indexLoading: Bool = false,
+                indexFailure: String? = nil,
                 foldedSections: Binding<Set<String>>? = nil, drafts: WorkItemInspectorDrafts? = nil,
+                outlinePreferences: WorkOutlinePreferences? = nil,
+                foundElsewhere: WorkItemDetail? = nil, openElsewhere: @escaping (String) -> Void = { _ in },
                 select: @escaping (String) -> Void, toggleExpansion: @escaping (String, Bool) -> Void,
                 showMore: @escaping () -> Void, clearFilters: @escaping () -> Void,
                 retryIndex: @escaping () -> Void, perform: @escaping @MainActor (WorkScreenAction) async -> Bool) {
         self.snapshot = snapshot; self.projection = projection; self.filter = filter
-        self.selection = selection; self.pending = pending
+        self.foundElsewhere = foundElsewhere; self.openElsewhere = openElsewhere
+        _outlinePreferences = ObservedObject(wrappedValue: outlinePreferences ?? .shared)
+        self.selection = selection; self.chosen = chosen; self.pending = pending
         self.indexLoading = indexLoading; self.indexFailure = indexFailure
         self.select = select; self.toggleExpansion = toggleExpansion; self.showMore = showMore
         self.clearFilters = clearFilters; self.retryIndex = retryIndex
@@ -99,22 +118,37 @@ public struct WorkItemsView: View {
         projection ?? WorkItemsProjection(snapshot: snapshot, expanded: expanded)
     }
 
+    /// What the list shows, without its callbacks: a host that redraws for something else (the item's detail arriving,
+    /// a notice) skips this body with `.equatable()`.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.snapshot == rhs.snapshot && lhs.projection == rhs.projection && lhs.filter == rhs.filter
+            && lhs.selection == rhs.selection && lhs.chosen == rhs.chosen && lhs.pending == rhs.pending
+            && lhs.indexLoading == rhs.indexLoading
+            && lhs.indexFailure == rhs.indexFailure && lhs.foundElsewhere == rhs.foundElsewhere
+            && lhs.foldedSections?.wrappedValue == rhs.foldedSections?.wrappedValue && lhs.drafts === rhs.drafts
+            && lhs.outlinePreferences === rhs.outlinePreferences
+    }
+
     /// The scroll ID of a section's header, so a count elsewhere (the hub's title bar) can bring that section into view.
     public static func sectionID(_ title: String) -> String { "work.section." + title }
+    public static let outlineTitle = "Plan tree"
     public static let containersTitle = "Handoffs and epics"
     public static let spottedTitle = "Spotted"
     public static let reopenedTitle = "Reopened, nobody working"
+    public static let awaitingTitle = "Waits for your confirm"
     public static let otherTitle = "Other matching items"
     public static let archiveTitle = "Done and dropped"
 
     /// False while the state filter leaves out every open state: then the three open sections are not on screen.
     public static func showsOpenSections(_ filter: WorkFilter) -> Bool {
-        filter.states.isEmpty || !filter.states.isDisjoint(with: [.open, .spotted, .reopened])
+        filter.states.isEmpty || !filter.states.isDisjoint(with: [.open, .fixed, .spotted, .reopened])
     }
 
     /// The section that shows a row, so a selection that arrives by the keyboard or a route can open a folded one.
     public static func sectionTitle(of ref: String, in items: WorkItemsProjection) -> String? {
+        if items.outline.contains(where: { $0.ref == ref }) { return outlineTitle }
         if items.containers.contains(where: { $0.ref == ref || $0.members.contains { $0.ref == ref } }) { return containersTitle }
+        if items.awaitingConfirm.contains(where: { $0.ref == ref }) { return awaitingTitle }
         if items.spotted.contains(where: { $0.ref == ref }) { return spottedTitle }
         if items.reopened.contains(where: { $0.ref == ref }) { return reopenedTitle }
         if items.other.contains(where: { $0.ref == ref }) { return otherTitle }
@@ -127,10 +161,17 @@ public struct WorkItemsView: View {
         let items = items
         VStack(alignment: .leading, spacing: 22) {
             if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil {
-                EmptyState(symbol: "magnifyingglass", text: "No item matches", detail: filter.text)
-                Button("Clear filters", action: clearFilters)
-                    .buttonStyle(.genHoverPlain())
-                    .accessibilityIdentifier("work-clear-empty-filters")
+                // A ref names one item in the whole store, so the empty list of this project says where it is.
+                if let found = foundElsewhere, let home = found.item.project {
+                    EmptyState(symbol: "arrow.turn.up.right", text: "\(found.item.id) is in \(home)", detail: found.item.title,
+                               actionTitle: "Open it in \(home)", action: { openElsewhere(found.item.id) },
+                               secondary: .init("Clear filters", symbol: "xmark", perform: clearFilters))
+                        .accessibilityIdentifier("work-found-elsewhere")
+                } else {
+                    EmptyState(symbol: "magnifyingglass", text: "No item matches", detail: filter.text,
+                               actionTitle: "Clear filters", action: clearFilters)
+                        .accessibilityIdentifier("work-clear-empty-filters")
+                }
             } else { sections(items) }
         }
         .accessibilityIdentifier("work-items")
@@ -138,18 +179,27 @@ public struct WorkItemsView: View {
         .onGeometryChange(for: Bool.self) { $0.size.width < 510 } action: { compact = $0 }
     }
 
+    /// An epic with a place in the plan tree shows there, so the empty text names only what is missing.
+    static func noContainersText(_ snapshot: WorkSnapshotValue, hasOutline: Bool) -> String {
+        hasOutline && snapshot.containers.contains { $0.type != "handoff" }
+            ? "No open handoff in \(snapshot.project). Its epics are in the plan tree."
+            : "No open handoff or epic in \(snapshot.project)"
+    }
+
     @ViewBuilder
     private func sections(_ items: WorkItemsProjection) -> some View {
         let handoffs = HandoffChoices(snapshot.openHandoffs)
         if Self.showsOpenSections(filter) {
+            if items.hasOutline || items.outlineFailure != nil { outline(items, handoffs: handoffs) }
             section(Self.containersTitle, count: items.containers.count,
-                    empty: "No open handoff or epic in \(snapshot.project)") {
+                    empty: Self.noContainersText(snapshot, hasOutline: items.hasOutline)) {
                 ForEach(items.containers) { container in
                     // A container redraws for its own rows only: its own ref, and its tasks while they are shown.
                     let shown = Set(container.isExpanded ? container.members.map(\.ref) : []).union([container.ref])
                     ContainerRow(container: container, filtered: filter.isActive, showsRef: showsRef,
                                  handoffs: handoffs, pending: pending.intersection(shown),
                                  selection: selection.flatMap { shown.contains($0) ? $0 : nil },
+                                 chosen: chosen.intersection(shown),
                                  selectable: projection != nil, drafts: drafts ?? localDrafts, select: select,
                                  toggle: { open in
                                      if let toggleExpansion { toggleExpansion(container.ref, open) }
@@ -157,6 +207,20 @@ public struct WorkItemsView: View {
                                      else { expanded.remove(container.ref) }
                                  }, perform: perform)
                         .equatable()
+                }
+            }
+            if !items.awaitingConfirm.isEmpty || filter.states == [.fixed] {
+                section(Self.awaitingTitle, count: items.awaitingConfirm.count, empty: "Nothing waits for your confirm") {
+                    if items.awaitingConfirm.count > 1 {
+                        let refs = items.awaitingConfirm.map(\.ref)
+                        KitButton("Confirm \(refs.count) shown", symbol: "checkmark.seal.fill", kind: .ghost, size: .small,
+                                  tooltip: "Confirm every item this section shows, in one step") {
+                            _ = perform(.confirm(refs: refs))
+                        }
+                        .disabled(!pending.isDisjoint(with: refs))
+                        .accessibilityIdentifier("work-confirm-shown")
+                    }
+                    ForEach(items.awaitingConfirm) { triage($0, accept: false, handoffs: handoffs) }
                 }
             }
             section(Self.spottedTitle, count: items.spotted.count, empty: "Nothing spotted waits for a look") {
@@ -208,6 +272,9 @@ public struct WorkItemsView: View {
         }
     }
 
+    /// The open row, or a row of a multi-row selection.
+    private func isSelected(_ ref: String) -> Bool { selection == ref || chosen.contains(ref) }
+
     /// A row shows its ID only while the reader searches by words, where a match can be the ID itself. At other
     /// times the ID is in the row's context menu and in the item details.
     private var showsRef: Bool { !filter.text.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -215,7 +282,7 @@ public struct WorkItemsView: View {
     private func row(_ value: WorkRowValue, archive: Bool = false, choices: [HandoffChoice] = []) -> some View {
         ItemRow(value: value, detail: nil, summary: nil, accept: value.state == "spotted", archive: archive,
                 showActions: true, showsRef: showsRef, choices: choices, pending: pending.contains(value.ref),
-                selected: selection == value.ref, selectable: projection != nil, drafts: drafts ?? localDrafts,
+                selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
                 select: select, perform: perform).equatable()
     }
 
@@ -227,8 +294,8 @@ public struct WorkItemsView: View {
                 detail: [value.userSees, value.why, value.where].compactMap { $0 }.joined(separator: " · "), summary: nil,
                 accept: accept, archive: false, showActions: true, showsRef: showsRef, choices: handoffs.forRow(row),
                 pending: pending.contains(value.ref),
-                selected: selection == value.ref, selectable: projection != nil, drafts: drafts ?? localDrafts,
-                select: select, perform: perform).equatable()
+                selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
+                select: select, perform: perform, origin: value.origin).equatable()
     }
 
     @ViewBuilder
@@ -245,6 +312,58 @@ public struct WorkItemsView: View {
                 LazyVStack(alignment: .leading, spacing: 4) { content() }
             }
         }
+    }
+
+    /// The plan tree on every level: each parent with the open and total counts of everything below it.
+    private func outline(_ items: WorkItemsProjection, handoffs: HandoffChoices) -> some View {
+        disclosure(Self.outlineTitle, count: items.outlineCount) {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                if let failure = items.outlineFailure {
+                    FailureInline(.unexpected(failure, outcome: "Could not read the plan tree",
+                                              action: "Read the plan tree"),
+                                  form: .compact, identifier: "work-outline-failure")
+                }
+                if items.outline.isEmpty && items.hasOutline {
+                    Text("No match in \(Self.outlineTitle)").font(.system(size: 12)).foregroundStyle(KitPalette.faint)
+                }
+                ForEach(items.outline) { row in
+                    OutlineRowView(row: row, showsRef: showsRef, choices: handoffs.forRow(row.node.row),
+                                   pending: pending.contains(row.ref), selected: isSelected(row.ref),
+                                   selectable: projection != nil,
+                                   dragToMove: outlinePreferences.dragToMove && projection != nil,
+                                   dropping: outlineDrag.ref != nil,
+                                   drafts: drafts ?? localDrafts, select: select,
+                                   toggle: { open in toggleExpansion?(row.id, open) },
+                                   beginDrag: { outlineDrag.begin($0) }, perform: perform)
+                        .equatable()
+                }
+                if items.outlineTruncated {
+                    Text("The plan tree is longer than one read of the service. Find narrows it.")
+                        .font(.system(size: 11)).foregroundStyle(KitPalette.faint)
+                }
+            }
+            .modifier(WorkOutlineRestingDropTarget(active: outlinePreferences.dragToMove && projection != nil))
+        }
+        .overlay(alignment: .topTrailing) { outlineOptions }
+    }
+
+    /// The plan tree's settings, beside the tree they change.
+    private var outlineOptions: some View {
+        let preferences = outlinePreferences
+        return MenuButton(items: {
+            [.submenu("Levels open at first", [1, 2, 3, 0].map { levels in
+                MenuButtonItem.action(levels == 0 ? "Every level" : Plural.count(levels, "level"),
+                                      checked: preferences.openLevels == levels,
+                                      identifier: "work-outline-open-\(levels)") { preferences.openLevels = levels }
+            }),
+             .action("Drag a row onto another row to move it", checked: preferences.dragToMove,
+                     identifier: "work-outline-drag") { preferences.dragToMove.toggle() }]
+        }) {
+            Image(systemName: "ellipsis.circle").font(.system(size: 12)).foregroundStyle(KitPalette.dim)
+        }
+        .instantTooltip("Plan tree options")
+        .accessibilityLabel("Plan tree options")
+        .accessibilityIdentifier("work-outline-options")
     }
 
     /// Every section folds, and its header carries the scroll ID a count elsewhere jumps to.
@@ -296,16 +415,20 @@ public struct WorkItemsView: View {
         let handoffs: HandoffChoices
         let pending: Set<String>
         let selection: String?
+        /// The rows of a multi-row selection among this container's.
+        let chosen: Set<String>
         let selectable: Bool
         let drafts: WorkItemInspectorDrafts
         let select: (String) -> Void
         let toggle: (Bool) -> Void
+
+        private func isSelected(_ ref: String) -> Bool { selection == ref || chosen.contains(ref) }
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.container == rhs.container && lhs.filtered == rhs.filtered && lhs.showsRef == rhs.showsRef
                 && lhs.handoffs == rhs.handoffs && lhs.pending == rhs.pending && lhs.selection == rhs.selection
-                && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
+                && lhs.chosen == rhs.chosen && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
         }
 
         var body: some View {
@@ -325,7 +448,7 @@ public struct WorkItemsView: View {
                                                 title: value.title, pairings: value.pairings),
                             detail: nil, summary: summary, accept: false, archive: false, showActions: false,
                             showsRef: showsRef, choices: [], pending: pending.contains(value.ref),
-                            selected: selection == value.ref,
+                            selected: isSelected(value.ref),
                             selectable: selectable, drafts: drafts, select: select, perform: perform).equatable()
                 }
                 if container.isExpanded {
@@ -338,7 +461,7 @@ public struct WorkItemsView: View {
                             ItemRow(value: member, detail: nil, summary: nil, accept: member.state == "spotted",
                                     archive: false, showActions: true, showsRef: showsRef,
                                     choices: handoffs.forRow(member), pending: pending.contains(member.ref),
-                                    selected: selection == member.ref, selectable: selectable,
+                                    selected: isSelected(member.ref), selectable: selectable,
                                     drafts: drafts, select: select, perform: perform).equatable()
                         }
                     }
@@ -347,12 +470,90 @@ public struct WorkItemsView: View {
                 }
             }
             .clipShape(Rectangle().inset(by: -3))
-            .liveRow(selected: selection == value.ref || container.isExpanded)
+            .liveRow(selected: isSelected(value.ref) || container.isExpanded)
+        }
+    }
+
+    /// A plan-tree row: indented by its depth, with its own disclosure and the open count of everything below it. With
+    /// the drag setting on, a row dropped onto another one moves below it.
+    private struct OutlineRowView: View, Equatable {
+        let row: WorkItemsProjection.OutlineRow
+        let showsRef: Bool
+        let choices: [HandoffChoice]
+        let pending: Bool
+        let selected: Bool
+        let selectable: Bool
+        let dragToMove: Bool
+        /// A plan-tree drag runs, so the row is a drop target.
+        let dropping: Bool
+        let drafts: WorkItemInspectorDrafts
+        let select: (String) -> Void
+        let toggle: (Bool) -> Void
+        /// Starts a plan-tree drag; the parent owns the drag state, so the row does not observe it.
+        let beginDrag: (String) -> Void
+        let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
+        @State private var targeted = false
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.row == rhs.row && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices
+                && lhs.pending == rhs.pending && lhs.selected == rhs.selected && lhs.selectable == rhs.selectable
+                && lhs.dragToMove == rhs.dragToMove && lhs.dropping == rhs.dropping && lhs.drafts === rhs.drafts
+        }
+
+        var body: some View {
+            let _ = RenderProbe.hit("work.outline.row.body")
+            let node = row.node
+            let rollup = node.rollup
+            let content = HStack(alignment: .top, spacing: 0) {
+                // Deep rows stop moving right, so a long chain keeps its titles readable.
+                Color.clear.frame(width: CGFloat(min(node.depth, 10)) * 16, height: 1)
+                if row.isExpandable {
+                    // The disclosure and selection are sibling controls, never a button inside a button.
+                    GenDisclosure(isExpanded: Binding(get: { row.isExpanded }, set: toggle),
+                                  identifier: "work-outline-\(node.key)", accessibilityTitle: node.title) {
+                        EmptyView()
+                    } label: { EmptyView() }
+                    .frame(width: 24)
+                } else {
+                    Color.clear.frame(width: 24, height: 1)
+                }
+                // A parent carries its counts, not the actions of a task, like a container row.
+                ItemRow(value: node.row, detail: nil,
+                        summary: rollup.total > 0 ? "\(rollup.open) of \(rollup.total) open" : nil,
+                        accept: node.state == "spotted", archive: false,
+                        showActions: node.children == 0 && !["epic", "handoff"].contains(node.type), showsRef: showsRef,
+                        choices: choices, pending: pending, selected: selected, selectable: selectable,
+                        drafts: drafts, select: select, perform: perform).equatable()
+            }
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.accentColor, lineWidth: targeted ? 2 : 0))
+            .liveRow(selected: selected)
+            if dragToMove {
+                content
+                    .onDrag {
+                        beginDrag(node.ref)
+                        return NSItemProvider(object: node.ref as NSString)
+                    }
+                    // The drop target comes only while a plan-tree drag runs, as an overlay, so the row keeps its
+                    // identity (and its drag) when it comes and goes.
+                    .overlay {
+                        if dropping {
+                            Color.clear.contentShape(Rectangle())
+                                .onDrop(of: [.utf8PlainText, .plainText],
+                                        delegate: WorkOutlineDropDelegate(target: node, targeted: $targeted) { ref in
+                                            _ = perform(.move(ref: ref, parent: .under(node.ref)))
+                                        })
+                        }
+                    }
+            } else {
+                content
+            }
         }
     }
 
     private struct ItemRow: View, Equatable {
         @Environment(\.compactWorkRows) private var compact
+        @Environment(\.workSelectionReveal) private var reveal
         let value: WorkRowValue
         let detail: String?
         let summary: String?
@@ -367,9 +568,11 @@ public struct WorkItemsView: View {
         let drafts: WorkItemInspectorDrafts
         let select: (String) -> Void
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
+        /// A triage row's maker and age, at the row's end.
+        var origin: WorkRowOrigin?
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.value == rhs.value && lhs.detail == rhs.detail && lhs.summary == rhs.summary
+            lhs.value == rhs.value && lhs.detail == rhs.detail && lhs.summary == rhs.summary && lhs.origin == rhs.origin
                 && lhs.accept == rhs.accept && lhs.archive == rhs.archive && lhs.showActions == rhs.showActions
                 && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices && lhs.pending == rhs.pending
                 && lhs.selected == rhs.selected && lhs.selectable == rhs.selectable && lhs.drafts === rhs.drafts
@@ -403,6 +606,8 @@ public struct WorkItemsView: View {
             }
             .padding(.vertical, detail == nil ? 0 : 3)
             .background(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+            // Only the selected row carries the marker, so a key step can ask whether the row is wholly on screen.
+            .background { if selected, let reveal { WorkSelectedRowMarker(ref: value.ref, reveal: reveal) } }
             .accessibilityElement(children: .contain)
             .id(value.ref)
             .liveRow(selected: selected)
@@ -453,6 +658,24 @@ public struct WorkItemsView: View {
             } else if let worker = value.worker {
                 Text(worker).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(1)
             }
+            if let origin {
+                HStack(spacing: 4) {
+                    if let harness = origin.harness { ProviderBadge(provider: harness, size: 13, tooltip: origin.tooltip) }
+                    if value.worker == nil, let by = origin.by {
+                        Text(verbatim: by).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(1)
+                            .truncationMode(.middle).frame(maxWidth: 140, alignment: .trailing)
+                    }
+                    if let created = UsageTime.date(origin.createdTs) {
+                        LiveAgo(date: created, style: .briefCompact).font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(KitPalette.faint)
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .instantTooltip(origin.tooltip)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(origin.tooltip)
+                .accessibilityIdentifier("work-origin-\(value.ref)")
+            }
         }
 
         private func stateGlyph(_ state: String) -> some View {
@@ -478,6 +701,15 @@ public struct WorkItemsView: View {
                 }
                 if ["done", "dropped"].contains(state) {
                     reasonButton(.reopen, ref: ref, title: title)
+                }
+                if state == "fixed" {
+                    KitButton("Confirm", symbol: "checkmark.seal.fill", kind: .ghost, size: .small,
+                              tooltip: "It is done: keep the agent's proof") {
+                        _ = perform(.confirm(refs: [ref]))
+                    }
+                    .accessibilityLabel("Confirm: it becomes done with the agent's proof")
+                    .disabled(pending)
+                    reasonButton(.reject, ref: ref, title: title)
                 }
                 if state != "dropped" && state != "done" {
                     if !choices.isEmpty {
@@ -604,7 +836,7 @@ private struct WorkUnpairButton: View {
 /// store, so a refused write, a dismissed popover and a redrawn row all keep it.
 struct WorkReasonButton: View {
     enum Kind: String {
-        case finish = "Finish", reopen = "Reopen", drop = "Drop"
+        case finish = "Finish", reopen = "Reopen", drop = "Drop", reject = "Reject…"
 
         var label: (symbol: String, accessibility: String, prompt: String) {
             switch self {
@@ -614,17 +846,21 @@ struct WorkReasonButton: View {
                                   "What still needs work? The previous worker receives your reason if available.")
             case .drop: return ("xmark.circle", "Drop, with the reason",
                                 "Why will this work be dropped? This drops the task in every handoff that contains it.")
+            case .reject: return ("hand.thumbsdown", "Reject, with what is still wrong",
+                                  "What is not done yet? The agent that fixed it receives your reason, and the item opens again.")
             }
         }
 
         /// This kind's part of a draft key and of an identifier.
-        var purpose: String { rawValue.lowercased() }
+        var purpose: String { self == .reject ? "reject" : rawValue.lowercased() }
 
         func action(ref: String, text: String) -> WorkScreenAction {
             switch self {
             case .finish: return .finish(ref: ref, proof: text)
             case .reopen: return .reopen(ref: ref, why: text)
             case .drop: return .drop(ref: ref, why: text)
+            // The owner's "no" to a fixed item is a reopen; its reason goes to the agent.
+            case .reject: return .reopen(ref: ref, why: text)
             }
         }
     }
@@ -745,4 +981,122 @@ private struct WorkReasonPrompt: View {
         }
         .frame(width: 320).padding(14)
     }
+}
+
+/// The plan-tree row a drag started on. A drop reads the ref from the pasteboard and compares it with this one, so text
+/// dragged in from another place never moves an item.
+/// The plan-tree drag in progress. The rows take drops only while one runs: a drop target on every row cost about
+/// 6 ms of each scroll frame at rest, and the drag source on every row nothing (HubWorkDragBench, 2026-12-09).
+final class WorkOutlineDrag: ObservableObject {
+    static let shared = WorkOutlineDrag()
+    /// The dragged item; nil while no plan-tree drag runs.
+    @Published private(set) var ref: String?
+    private var watch: Timer?
+
+    /// A row's drag began. A drag holds the mouse button down, so once no button is down it ended, with a drop or
+    /// without one, and the rows lose their drop targets again. `watchesButton` false is for a test with no mouse.
+    func begin(_ ref: String, watchesButton: Bool = true) {
+        self.ref = ref
+        watch?.invalidate()
+        watch = nil
+        guard watchesButton else { return }
+        let timer = Timer(timeInterval: 0.25, repeats: true) { _ in
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            WorkOutlineDrag.shared.end()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watch = timer
+    }
+
+    func end() {
+        watch?.invalidate()
+        watch = nil
+        if ref != nil { ref = nil }
+    }
+}
+
+private struct WorkOutlineRestingDropTarget: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content.onDrop(of: [.utf8PlainText, .plainText], delegate: WorkOutlineRestingDrop())
+        } else {
+            content
+        }
+    }
+}
+
+/// The plan tree's one drop target at rest: it refuses every drop. It keeps the window registered for the text a row
+/// drag carries, so the row targets that come when a drag begins take it at once.
+private struct WorkOutlineRestingDrop: DropDelegate {
+    func validateDrop(info: DropInfo) -> Bool { false }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .forbidden) }
+    func performDrop(info: DropInfo) -> Bool { false }
+}
+
+/// A drop onto a plan-tree row: the dragged item moves below it. A drop onto the item itself or onto an item below it
+/// is refused, and the row does not highlight for it.
+private struct WorkOutlineDropDelegate: DropDelegate {
+    let target: WorkOutlineNodeValue
+    @Binding var targeted: Bool
+    let move: @MainActor (String) -> Void
+
+    private var allowed: Bool {
+        guard let ref = WorkOutlineDrag.shared.ref else { return false }
+        return WorkMoveTarget.allows(ref, under: target)
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { allowed }
+    func dropEntered(info: DropInfo) { targeted = allowed }
+    func dropExited(info: DropInfo) { targeted = false }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: allowed ? .move : .forbidden) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        guard allowed, let expected = WorkOutlineDrag.shared.ref,
+              let provider = info.itemProviders(for: [.utf8PlainText, .plainText]).first else { return false }
+        WorkOutlineDrag.shared.end()
+        let move = move
+        _ = provider.loadObject(ofClass: NSString.self) { item, _ in
+            guard let ref = item as? String, ref == expected else { return }
+            Task { @MainActor in move(ref) }
+        }
+        return true
+    }
+}
+
+/// Gives the Work screen the undo manager of the window it shows in: the one Edit > Undo (`undo:`) reaches.
+private struct WorkWindowUndo: NSViewRepresentable {
+    let model: WorkScreenModel
+
+    func makeNSView(context: Context) -> Reader {
+        let view = Reader()
+        view.model = model
+        return view
+    }
+
+    func updateNSView(_ view: Reader, context: Context) { view.model = model }
+
+    final class Reader: NSView {
+        weak var model: WorkScreenModel? {
+            didSet { handOver() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            handOver()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func handOver() {
+            if let manager = window?.undoManager { model?.undoManager = manager }
+        }
+    }
+}
+
+public extension View {
+    /// A move in this Work screen goes on the Edit > Undo list of the window that shows it.
+    func workUndo(_ model: WorkScreenModel) -> some View { background(WorkWindowUndo(model: model)) }
 }

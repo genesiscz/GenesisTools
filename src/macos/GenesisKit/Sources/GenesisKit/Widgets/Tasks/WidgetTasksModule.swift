@@ -21,6 +21,20 @@ struct WidgetTasksModuleView: View {
     var showTaskTooltips = true
     var openHandoffSettings: (() -> Void)?
     @Environment(\.openURL) private var openURL
+    /// The status tabs' "Waits for me": the work items an agent fixed, in place of the to-dos.
+    @State private var waitsForMe = false
+    @StateObject private var awaiting: WidgetAwaitingConfirm
+
+    /// `awaitingSource` reads and confirms "Waits for me"; nil is the Work service.
+    init(store: WidgetTasksStore, presentation: WidgetModulePresentation, handoffDisplay: WidgetHandoffDisplay = .folded,
+         showTaskTooltips: Bool = true, openHandoffSettings: (() -> Void)? = nil, awaitingSource: WorkSource? = nil) {
+        self.store = store
+        self.presentation = presentation
+        self.handoffDisplay = handoffDisplay
+        self.showTaskTooltips = showTaskTooltips
+        self.openHandoffSettings = openHandoffSettings
+        _awaiting = StateObject(wrappedValue: WidgetAwaitingConfirm(source: awaitingSource))
+    }
 
     var body: some View {
         Group {
@@ -35,7 +49,11 @@ struct WidgetTasksModuleView: View {
                     if presentation == .expanded {
                         WidgetTaskComposer(store: store)
                         filters
-                        inventory
+                        if waitsForMe {
+                            ScrollView { WidgetAwaitingList(model: awaiting, project: store.project.isEmpty ? nil : store.project) }
+                        } else {
+                            inventory
+                        }
                     } else {
                         workLine
                         handoffSection
@@ -158,8 +176,12 @@ struct WidgetTasksModuleView: View {
         VStack(alignment: .leading, spacing: 8) {
             GenSegmentedTabs("Task status", items: [
                 .init("active", "Active"), .init("completed", "Completed"),
-                .init("dismissed", "Dismissed"), .init("all", "All"),
-            ], selection: $store.scope, minSegmentWidth: 64)
+                .init("dismissed", "Dismissed"), .init("all", "All"), .init("fixed", "Waits for me"),
+            ], selection: Binding(get: { waitsForMe ? "fixed" : store.scope }, set: { choice in
+                // "Waits for me" lists work items, not to-dos, so the to-do scope stays as it was.
+                if choice == "fixed" { waitsForMe = true } else { waitsForMe = false; store.scope = choice }
+            }), minSegmentWidth: 64)
+            .frameProbe("tasks.status-tabs")
             HStack(spacing: 10) {
                 MenuButton(items: {
                     [.action("All projects", checked: store.project.isEmpty) { store.project = "" }, .divider]

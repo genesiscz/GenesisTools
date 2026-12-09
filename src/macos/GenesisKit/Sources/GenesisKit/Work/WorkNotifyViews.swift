@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum WorkNotifyWords {
-    static let actions = ["spotted", "accepted", "claimed", "finished", "reopened", "reopen-undelivered",
+    static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
                           "dropped", "commented", "sync-held", "sync-failed"]
     private struct Level {
         let token: String
@@ -26,6 +26,7 @@ enum WorkNotifyWords {
         case "accepted": return "Accepted"
         case "claimed": return "Claimed"
         case "finished": return "Finished"
+        case "fixed": return "Fixed, waits for you"
         case "reopened": return "Reopened"
         case "reopen-undelivered": return "Reopen not delivered"
         case "dropped": return "Dropped"
@@ -442,7 +443,7 @@ struct WorkNotifyFrozenGrid: View {
                 .clipped()
                 .background(WorkNotifyHostReader(host: host).allowsHitTesting(false))
                 .contentShape(Rectangle())
-                .focusable().focused($gridFocused)
+                .focusable(interactions: .edit).focused($gridFocused)
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space, .return, .escape]) { press in
                     guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
                     return key(press.key, reader: reader, viewport: geometry.size)

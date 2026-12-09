@@ -18,7 +18,7 @@ final class HubWorkModel: ObservableObject {
 
     init(source: WorkSource? = nil, defaults: UserDefaults = HubDefaults.store) {
         self.defaults = defaults
-        screen = WorkScreenModel(source: source ?? LiveWorkSource())
+        screen = WorkScreenModel(source: source ?? LiveWorkSource(), outlinePreferences: HubDefaults.workOutline)
         // No reload while nobody can see the hub (Hub/HubVisibility.swift); one when it shows again.
         screen.setVisible(HubVisibility.shared.visible)
         HubVisibility.shared.onChange(self) { model, visible in model.screen.setVisible(visible) }
@@ -173,6 +173,8 @@ struct WorkMain: View {
         let section: String
     }
     @State private var jump: SectionJump?
+    /// Where the selected row is, for a key step that scrolls only when the row is not wholly on screen.
+    @State private var reveal = WorkSelectionReveal()
     @State private var foldedSections: Set<String> = []
     @AppStorage(HubWorkSections.foldLongListsKey, store: HubDefaults.store) private var foldLongLists = true
 
@@ -209,6 +211,11 @@ struct WorkMain: View {
         }
         .noticeStack(screen.noticeStack)
         .hubSurface(.content)
+        .sheet(isPresented: Binding(get: { screen.newItem != nil }, set: { if !$0 { screen.newItem = nil } })) {
+            if let draft = screen.newItem {
+                WorkCreateSheet(model: screen, item: draft) { screen.newItem = nil }
+            }
+        }
         .onChange(of: screen.snapshot?.project, initial: true) { _, project in
             if project != nil { resetSectionFolds() }
         }
@@ -226,7 +233,7 @@ struct WorkMain: View {
     }
 
     private var header: some View {
-        WorkHeader(screen: screen, onJump: { section in
+        WorkHeader(screen: screen, onNew: screen.beginNewItem, onJump: { section in
             if screen.filter.isActive, !Self.hasCountTarget(section, filter: screen.filter, rows: screen.results) {
                 screen.filter = .default
             }
@@ -241,6 +248,7 @@ struct WorkMain: View {
         case WorkItemsView.containersTitle: return !rows.containers.isEmpty
         case WorkItemsView.spottedTitle: return !rows.spotted.isEmpty
         case WorkItemsView.reopenedTitle: return !rows.reopened.isEmpty
+        case WorkItemsView.awaitingTitle: return !rows.awaitingConfirm.isEmpty
         default: return false
         }
     }
@@ -303,7 +311,7 @@ struct WorkMain: View {
                                                maxWidth: min(640, max(320, geometry.size.width - 270)),
                                                collapsedStore: HubDefaults.store) { inspector }
                         }
-                    } else if screen.selection != nil {
+                    } else if screen.selection != nil && !screen.isMultiSelection {
                         VStack(alignment: .leading, spacing: 0) {
                             Button(action: screen.closeItem) { Label("All items", systemImage: "chevron.left") }
                                 .buttonStyle(.genHoverPlain())
@@ -312,27 +320,46 @@ struct WorkMain: View {
                             Divider()
                             inspector
                         }
+                    } else if screen.isMultiSelection {
+                        // The narrow placement keeps the list for a selection of many rows; the verbs sit under it.
+                        VStack(spacing: 0) {
+                            itemList
+                            Divider()
+                            WorkSelectionSummary(model: screen, compact: true)
+                        }
                     } else { itemList }
                 }
-                .focusable()
+                // `.edit`, not the default: a click takes the focus only for an edit interaction. The default asks for
+                // all-controls keyboard navigation, which is off on a new Mac, so a row click left the arrows with no target.
+                .focusable(interactions: .edit)
+                // The selected row shows where the keys go; a ring around the list and the inspector together says nothing.
+                .focusEffectDisabled()
                 .focused($workFocus)
-                .onKeyPress(keys: [.upArrow, .downArrow, .return, .escape]) { press in
-                    guard press.modifiers.isEmpty,
+                .workUndo(screen)
+                .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return, .escape]) { press in
+                    // An arrow key carries the function and numeric-pad flags, so only a held ⌘, ⌃, ⌥ or ⇧ is a chord.
+                    guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]),
                           !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
                     switch press.key {
                     case .upArrow: screen.moveSelection(-1)
                     case .downArrow: screen.moveSelection(1)
+                    case .leftArrow, .rightArrow:
+                        // A plan-tree row opens or closes, or the selection goes to its first child or its parent.
+                        guard screen.foldSelection(open: press.key == .rightArrow) else { return .ignored }
                     case .return:
                         guard let ref = screen.selection,
                               screen.results?.containers.contains(where: { $0.ref == ref }) == true else { return .ignored }
                         screen.toggleContainer(ref)
                     case .escape:
+                        if screen.isMultiSelection { screen.clearMultiSelection(); return .handled }
                         guard screen.selection != nil else { return .ignored }
                         screen.closeItem()
                     default: return .ignored
                     }
                     return .handled
                 }
+                // ⌘A (Edit → Select All) while the list has the focus: every shown row. A text field takes it first.
+                .onCommand(#selector(NSText.selectAll(_:))) { screen.selectAllShown() }
                 .panelFindNative("work.items") {
                     if !beside, screen.selection != nil {
                         focusAfterReturn = true
@@ -358,15 +385,27 @@ struct WorkMain: View {
                 ScrollViewReader { reader in
                     ScrollView {
                         WorkItemsView(snapshot: snapshot, projection: rows, filter: screen.filter,
-                                      selection: screen.selection, pending: screen.pending,
+                                      selection: screen.isMultiSelection ? nil : screen.selection,
+                                      chosen: Set(screen.selectedRefs), pending: screen.pending,
                                       indexLoading: screen.indexLoading, indexFailure: screen.indexFailure,
                                       foldedSections: $foldedSections, drafts: drafts,
-                                      select: { workFocus = true; screen.select($0) }, toggleExpansion: { ref, _ in screen.toggleContainer(ref) },
+                                      outlinePreferences: screen.outlinePreferences,
+                                      foundElsewhere: screen.foundElsewhere, openElsewhere: screen.openItem,
+                                      select: { ref in
+                                          workFocus = true
+                                          // The click's own keys; the keyboard's state now can differ from them.
+                                          let keys = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+                                          screen.click(ref, command: keys.contains(.command), shift: keys.contains(.shift))
+                                      },
+                                      toggleExpansion: { ref, _ in screen.toggleContainer(ref) },
                                       showMore: screen.showMore, clearFilters: {
                                           findClearRequest += 1
                                           screen.filter = .default
                                       },
                                       retryIndex: screen.loadIndexIfNeeded, perform: screen.write)
+                            // The detail arriving, a notice or the header's counts redraw this body; the list skips its own.
+                            .equatable()
+                            .environment(\.workSelectionReveal, reveal)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -375,11 +414,27 @@ struct WorkMain: View {
                     .onChange(of: screen.selection) { _, ref in
                         guard let ref else { return }
                         unfold(ref, in: rows)
-                        if reduceMotion { reader.scrollTo(ref, anchor: nil) }
-                        else { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(ref, anchor: nil) } }
+                        switch screen.selectionOrigin {
+                        case .click:
+                            // A clicked row is on screen. Scrolling to it moved the list by up to 1,760 pt over a lazy
+                            // stack's estimated heights (the "list jump").
+                            return
+                        case .keyboard:
+                            // The row's marker exists once the selection is drawn: scroll only when it is not wholly
+                            // shown or not built, by the least amount and without a glide.
+                            DispatchQueue.main.async {
+                                guard screen.selection == ref, reveal.isFullyVisible(ref) != true else { return }
+                                reader.scrollTo(ref, anchor: nil)
+                            }
+                        case .route:
+                            if reduceMotion { reader.scrollTo(ref, anchor: nil) }
+                            else { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(ref, anchor: nil) } }
+                        }
                     }
                     .onChange(of: screen.selection.map { screen.visibleRefs.contains($0) } ?? false, initial: true) { old, nowVisible in
-                        guard nowVisible, let ref = screen.selection else { return }
+                        // A route's row that a filter or a fold change just revealed. A click or a key step on a row
+                        // already in the list is not one: the first click after no selection moved the list by 86 pt.
+                        guard nowVisible, let ref = screen.selection, screen.selectionOrigin == .route else { return }
                         unfold(ref, in: screen.results ?? rows)
                         // A routed item can already be in the list when the list first appears (an archive row far
                         // below the fold). On that first value the rows are not laid out yet, so the scroll waits one
@@ -434,6 +489,8 @@ struct WorkMain: View {
 /// updates stop; loading and catching up deliberately have no header indicator.
 struct WorkHeader: View {
     @ObservedObject var screen: WorkScreenModel
+    /// Opens the create sheet (Cmd N); nil shows no New button.
+    var onNew: (() -> Void)?
     /// Opens the Items section a count names; nil leaves the counts unclickable.
     var onJump: ((String) -> Void)?
 
@@ -475,6 +532,13 @@ struct WorkHeader: View {
                     .monospacedDigit()
                 }
                 Spacer()
+                if let onNew {
+                    // ⌘N is the keymap's "hub.work.newItem", which wins over New Agent Session while Work is shown.
+                    KitButton("New", symbol: "plus", kind: .ghost, size: .small,
+                              tooltip: HubKeymap.hint("New item", "hub.work.newItem"),
+                              identifier: "work.create.open", action: onNew)
+                        .disabled(screen.projects.isEmpty && screen.project == nil)
+                }
                 GenSegmentedTabs("Work pane", items: WorkScreenModel.Pane.allCases.map { .init($0, $0.title) },
                                  selection: $screen.pane, minSegmentWidth: 96)
                     .frame(width: 220)
@@ -502,7 +566,10 @@ struct WorkHeader: View {
 
     private var summary: [(text: String, section: String, count: Int, symbol: String)]? {
         guard screen.itemRef == nil, let snapshot = screen.snapshot else { return nil }
-        return [(Plural.count(snapshot.containers.count, "container"), WorkItemsView.containersTitle, snapshot.containers.count, "tray.full"),
+        let awaiting = snapshot.awaitingConfirm.count
+        let confirm: [(text: String, section: String, count: Int, symbol: String)] = awaiting == 0 ? []
+            : [("\(Plural.count(awaiting, "item")) to confirm", WorkItemsView.awaitingTitle, awaiting, "checkmark.seal")]
+        return confirm + [(Plural.count(snapshot.containers.count, "container"), WorkItemsView.containersTitle, snapshot.containers.count, "tray.full"),
                 (Plural.count(snapshot.spotted.count, "spotted item"), WorkItemsView.spottedTitle, snapshot.spotted.count, "eye"),
                 (Plural.count(snapshot.reopened.count, "reopened item"), WorkItemsView.reopenedTitle, snapshot.reopened.count, "arrow.uturn.backward")]
     }
@@ -535,4 +602,10 @@ struct HubWorkContent: View {
                 if let main, !Task.isCancelled { resolvedCheckout = (origin, main) }
             }
     }
+}
+
+extension HubDefaults {
+    /// The plan-tree options of the Work screen in this face's store: a scripted face (snapshot, bench) reads the live
+    /// values from its scratch copy and never rewrites them.
+    @MainActor static let workOutline = isolated ? WorkOutlinePreferences(store: store) : WorkOutlinePreferences.shared
 }

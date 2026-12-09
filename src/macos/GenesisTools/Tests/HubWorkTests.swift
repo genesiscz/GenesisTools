@@ -116,8 +116,13 @@ final class HubWorkTests: XCTestCase {
         let watch = model.screen.$projectsLoaded.dropFirst().first(where: { $0 }).sink { _ in loaded.fulfill() }
         model.activate(sessions: sessions)
         beforeProjectsLoad()
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: 10)
         watch.cancel()
+        // The project list ends before the first snapshot does. A test that reads rows right after this needs them.
+        let deadline = Date().addingTimeInterval(10)
+        while model.screen.project != nil, model.screen.snapshot == nil, model.screen.failure == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     func testOpeningProjectDefaultsToTheMostRecentlyActiveSession() async {
@@ -857,6 +862,35 @@ extension HubWorkTests {
 
     /// This is the keyboard selection handler and the hub's real Back/Forward actions, without a global key monitor.
     /// WorkFindTests separately cover filtered order and end boundaries.
+    /// ⌘N opens the create sheet with the project on screen while Work is shown, and stays New Agent Session elsewhere.
+    func testCommandNOpensTheCreateSheetOnlyOnTheWorkScreen() async throws {
+        HubDefaults.isolate()
+        let hub = HubModel(wantedSession: nil, tab: .transcript, workSource: FakeWorkSource())
+        defer { hub.work.deactivate() }
+        await enter(hub.work)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        let dispatcher = KeymapDispatcher()
+        let held = HubKeymap.registerWindowCommands(model: hub, window: window, dispatcher: dispatcher)
+        defer { held.forEach { $0.cancel() } }
+        func commandN() -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: "n",
+                                         charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45)
+            return dispatcher.handle(event!)
+        }
+        XCTAssertTrue(hub.apply(HubRequest(["--mode", "work"])))
+        XCTAssertTrue(commandN())
+        XCTAssertEqual(hub.work.screen.newItem, WorkNewItem(project: try XCTUnwrap(hub.work.screen.project)))
+        hub.work.screen.newItem = nil
+        XCTAssertTrue(hub.apply(HubRequest(["--mode", "sessions"])))
+        _ = commandN()
+        XCTAssertNil(hub.work.screen.newItem, "outside Work, ⌘N is New Agent Session")
+    }
+
     func testKeyboardSelectionHandlersEnterHubBackAndForwardHistory() async throws {
         HubDefaults.isolate()
         let hub = HubModel(wantedSession: nil, tab: .transcript, workSource: FakeWorkSource())

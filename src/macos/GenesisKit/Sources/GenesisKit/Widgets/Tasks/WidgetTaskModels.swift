@@ -187,11 +187,13 @@ public struct WidgetWorkCount: Codable, Equatable, Sendable, Identifiable {
     public var spotted: Int
     public var reopened: Int
     public var held: Int
+    /// Items an agent fixed that wait for the owner's confirm; absent from a snapshot before that state existed.
+    public var fixed: Int?
     public var id: String { project }
 
     /// "7 spotted · 1 reopened", the counts that are not zero; empty when all three are.
     public var summary: String {
-        [(spotted, "spotted"), (reopened, "reopened"), (held, Plural.word(held, "held link"))]
+        [(spotted, "spotted"), (fixed ?? 0, "to confirm"), (reopened, "reopened"), (held, Plural.word(held, "held link"))]
             .filter { $0.0 > 0 }
             .map { "\($0.0) \($0.1)" }
             .joined(separator: " · ")
