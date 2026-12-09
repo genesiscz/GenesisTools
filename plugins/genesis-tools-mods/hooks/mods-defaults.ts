@@ -37,6 +37,7 @@ export const MODS_DEFAULTS: ModsSettings = {
         writes: "full",
         breaks: "shown",
         results: "line",
+        scriptRow: "line",
     },
     cacheBand: { enabled: false, warnMinutes: 10, cautionMinutes: 20, others: true },
     tmpUsage: { enabled: false, minutes: 5 },

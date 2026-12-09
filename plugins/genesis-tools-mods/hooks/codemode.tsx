@@ -40,7 +40,7 @@ export const SCRIPT_CALL = "repl_";
 /** The id prefix of the row a script that threw leaves. */
 export const SCRIPT_ERROR = "repl-error-";
 /** The tool the model writes a script with. */
-const SCRIPT_TOOL = "REPL";
+export const SCRIPT_TOOL = "REPL";
 const MAX_CALLS = 400;
 const MAX_SCRIPTS = 200;
 /** A loop gets the hint after this many one-line Read probes on files that do not exist. */
@@ -1246,6 +1246,54 @@ function codeLines(ui: ElementTable, id: string, code: string | undefined): Rend
             {lines.length > shown.length ? (
                 <Text key={`${id}:code:more`} dimColor>{`… ${lines.length - shown.length} more lines`}</Text>
             ) : null}
+        </Box>
+    );
+}
+
+/** What a `REPL` call's own row names: its description, else the first line of its code. */
+export function scriptCallLabel(input: unknown): string {
+    const held = isRecord(input) ? input : {};
+    const description = typeof held.description === "string" ? held.description : "";
+    const code = typeof held.code === "string" ? held.code : "";
+    const first = code.split("\n").find((line) => line.trim()) ?? "";
+
+    return cut((description.trim() || first).replace(/\s+/g, " ").trim(), 120);
+}
+
+/**
+ * A code-mode `REPL` call as a row of its own, the way Claude Code draws `Bash(<command>)`: `⏺ REPL(<description>)`
+ * and a `code` button that shows the script under it. Claude Code draws nothing for the call in the folded view, so
+ * a short script left no trace but its inner rows (`mods.codemode.scriptRow`, Martin, 2026-12-09).
+ */
+export async function scriptCallRow(
+    $: EngineInterface,
+    ui: ElementTable,
+    props: { tool_use_id: string; input: unknown; isRunning: boolean; isErrored: boolean }
+): Promise<RenderElement> {
+    const { Box, Button, Text } = ui;
+    const id = props.tool_use_id;
+    const held = isRecord(props.input) ? props.input : {};
+    const code = typeof held.code === "string" ? held.code : undefined;
+    const showCode = (await read($, codeOpen)).includes(id);
+    const dot = props.isRunning ? undefined : props.isErrored ? "red" : "green";
+
+    return (
+        <Box key={`${id}:script-call`} flexDirection="column">
+            <Box key={`${id}:script-call:head`} flexDirection="row">
+                <Text color={dot} dimColor={props.isRunning}>
+                    {"⏺ "}
+                </Text>
+                <Text bold>{"REPL"}</Text>
+                <Text>{`(${scriptCallLabel(props.input)}) `}</Text>
+                <Button
+                    key={`${id}:${showCode ? "hide-code" : "code"}`}
+                    dimColor
+                    onPress={() => void setCodeOpen($, id, !showCode)}
+                >
+                    {showCode ? "hide code" : "code"}
+                </Button>
+            </Box>
+            {showCode ? codeLines(ui, id, code) : null}
         </Box>
     );
 }

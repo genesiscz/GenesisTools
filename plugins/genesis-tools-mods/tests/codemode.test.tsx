@@ -678,3 +678,23 @@ test("a folded script hides its missed probes too; the summary names their paths
         )
     ).toBe("");
 });
+
+test("a REPL call draws as REPL(<description>) with a code button; scriptRow none leaves the engine's row", async ($, on) => {
+    engine(on, CODE_ON, []);
+    const input = { description: "Count files", code: "const a = 1;\nreturn a;" };
+    const row = await mountRow($, "toolu_r1", "REPL", input);
+    expect(await textOf(row)).toContain("REPL(Count files)");
+    expect(await row.find({ key: "toolu_r1:code" })).toBeDefined();
+    expect(await textOf(await mountRow($, "toolu_r2", "REPL", { code: "\n  await sleep(1)\n" }))).toContain(
+        "REPL(await sleep(1))"
+    );
+    expect(await textOf(await mountRow($, "toolu_r3", "REPL", input, { isExpanded: true }))).not.toContain(
+        "REPL(Count files)"
+    );
+});
+
+test("scriptRow none leaves a REPL call as the engine draws it", async ($, on) => {
+    engine(on, { codemode: { enabled: true, scriptRow: "none" } }, []);
+    const input = { description: "Count files", code: "return 1;" };
+    expect(await textOf(await mountRow($, "toolu_r4", "REPL", input))).not.toContain("REPL(Count files)");
+});

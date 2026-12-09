@@ -32,6 +32,8 @@ import {
     repeatChip,
     runOutput,
     SCRIPT_ERROR,
+    SCRIPT_TOOL,
+    scriptCallRow,
     scriptStep,
     thrownScriptRow,
 } from "./codemode";
@@ -1547,9 +1549,17 @@ export const register: Register = (on) => {
                     }
                 }
 
-                const drawn = await timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, await next(e)));
+                // `mods.codemode.scriptRow`: a REPL call Claude Code draws as nothing gets a `REPL(<description>)` row.
+                const ownRow =
+                    settings.codemode.enabled &&
+                    settings.codemode.scriptRow === "line" &&
+                    tool === SCRIPT_TOOL &&
+                    !e.props.isExpanded;
+                const drawn = ownRow
+                    ? await scriptCallRow($, ui, e.props)
+                    : await timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, await next(e)));
 
-                if (drawsNoRow(tool, e.props.isExpanded)) {
+                if (!ownRow && drawsNoRow(tool, e.props.isExpanded)) {
                     return drawn;
                 }
 

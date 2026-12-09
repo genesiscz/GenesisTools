@@ -907,11 +907,13 @@ describe("applySetting", () => {
             writes: "full",
             breaks: "shown",
             results: "line",
+            scriptRow: "line",
         });
         expect(set("mods.codemode.enabled", "true").enabled).toBe(true);
         expect(set("mods.codemode.breaks", "writes").breaks).toBe("writes");
         expect(() => set("mods.codemode.breaks", "all")).toThrow("shown, writes or none");
         expect(set("mods.codemode.results", "full").results).toBe("full");
+        expect(set("mods.codemode.scriptRow", "none").scriptRow).toBe("none");
         expect(set("mods.codemode.side", "none").side).toBe("none");
         expect(set("mods.codemode.fold", "never").fold).toBe("never");
         expect(set("mods.codemode.repeatAt", "0").repeatAt).toBe(0);
