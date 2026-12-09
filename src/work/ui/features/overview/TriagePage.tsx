@@ -671,7 +671,9 @@ function TriageGroupBlock({ section, count: shown, children }: TriageGroupBlockP
                 <span className={cn("work-count", toneClass(face.tone))} data-group-count={section.group}>
                     {shown}
                 </span>
-                <span className="truncate text-[0.75rem] text-muted-foreground">{face.hint}</span>
+                <span className="truncate text-[0.75rem] text-muted-foreground" title={face.hint}>
+                    {face.hint}
+                </span>
                 <button
                     type="button"
                     className="work-link ml-auto py-0.5"
