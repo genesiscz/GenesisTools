@@ -466,7 +466,13 @@ function ItemDetail({
                     }}
                 />
             </RecordTitle>
-            <StateControl itemRef={item.id} title={item.title} state={item.state} project={item.project} />
+            <StateControl
+                itemRef={item.id}
+                title={item.title}
+                state={item.state}
+                project={item.project}
+                outside={item.fields.blockers?.length ?? 0}
+            />
             {notice !== null && <NoticeBar notice={notice} onDismiss={dismiss} />}
             <ProofBlock data={data} />
         </div>

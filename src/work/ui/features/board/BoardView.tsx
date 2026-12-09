@@ -12,7 +12,7 @@ import { WorkCallError, type WorkInput } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { type CreatePrefill, openCreate } from "@app/work/ui/lib/create";
 import { type StateVerb, useOutline, useStateVerb, useWorkWrite, type WorkOk, writeWork } from "@app/work/ui/lib/hooks";
-import { moveInOutline, patchOutline } from "@app/work/ui/lib/outline";
+import { blockedSentence, blockersOf, moveInOutline, patchOutline } from "@app/work/ui/lib/outline";
 import type { BoardLane, WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
@@ -327,14 +327,10 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         const write = run[verb](PARAMS[verb](node.ref, text, commits), leavingNote(verb, node));
 
         // A card dragged to Active is claimed at once; a blocked one says so right after (W2-4).
-        if (verb === "claim" && node.blockedBy > 0) {
+        if (verb === "claim" && blockersOf(node) > 0) {
+            const said = blockedSentence(node.blockedBy, node.outsideBlockers ?? 0, "it");
             write.then(
-                () =>
-                    toast.warning(
-                        node.blockedBy === 1
-                            ? `Claimed ${node.ref}, but one open item blocks it.`
-                            : `Claimed ${node.ref}, but ${node.blockedBy} open items block it.`
-                    ),
+                () => toast.warning(`Claimed ${node.ref}, but ${said.charAt(0).toLowerCase()}${said.slice(1)}.`),
                 () => undefined
             );
         }

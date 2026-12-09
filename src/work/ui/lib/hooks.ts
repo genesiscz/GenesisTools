@@ -12,6 +12,7 @@ import {
     type WorkCallOptions,
     type WorkInput,
 } from "@app/work/ui/lib/api";
+import { formatDate } from "@app/work/ui/lib/dates";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
@@ -137,6 +138,7 @@ const FIELD_LABEL: Record<string, string> = {
     type: "Type",
     severity: "Severity",
     for: "For",
+    assignee: "Assignee",
     body: "Text",
     acceptance: "Acceptance",
     tags: "Tags",
@@ -197,7 +199,7 @@ export function editInverse(
             before.tags = [...item.tags];
         } else if (key === "body" || key === "acceptance") {
             before[key] = item[key] ?? null;
-        } else if (key === "start" || key === "due" || key === "estimate") {
+        } else if (key === "start" || key === "due" || key === "estimate" || key === "assignee") {
             before[key] = fields[key] ?? null;
         } else if (key === "parent") {
             before.parent = shown.ancestors.at(-1)?.ref ?? null;
@@ -280,6 +282,23 @@ function addedTriggerId(data: unknown, known: ReadonlySet<string>): string | und
 
     for (const def of defs) {
         const id = recordOf(def).id;
+
+        if (typeof id === "string" && !known.has(id)) {
+            return id;
+        }
+    }
+
+    return undefined;
+}
+
+/** The id of the outside blocker a block added: the one on the replied item that was not there before. */
+function addedBlockerId(data: unknown, known: ReadonlySet<string>): string | undefined {
+    const items = recordOf(data).items;
+    const fields = recordOf(Array.isArray(items) ? recordOf(items[0]).fields : undefined);
+    const blockers = Array.isArray(fields.blockers) ? fields.blockers : [];
+
+    for (const blocker of blockers) {
+        const id = recordOf(blocker).id;
 
         if (typeof id === "string" && !known.has(id)) {
             return id;
@@ -379,6 +398,97 @@ export async function planUndo(
             return id === undefined
                 ? undefined
                 : { label: `Trigger of "${named}" added`, undo: write("untrigger", { ref, id }) };
+        };
+    }
+
+    // A snooze comes back to the day it had, or ends; an unsnooze snoozes to the same day again (w_5ijkz4x5).
+    if ((method === "snooze" || method === "unsnooze") && ref !== undefined) {
+        const shown = unwrapWork("show", await callWork("show", { ref }, call));
+        const wait = shown.item.fields.waitingFor;
+        const named = shown.item.title;
+        const before =
+            wait?.until === undefined
+                ? write("unsnooze", { ref })
+                : write("snooze", { ref, until: wait.until, ...(wait.note !== undefined ? { note: wait.note } : {}) });
+
+        if (method === "unsnooze") {
+            return wait?.until === undefined
+                ? undefined
+                : () => ({ label: `Unsnoozed "${named}"`, undo: before, redo });
+        }
+
+        const until = typeof params.until === "string" ? formatDate(params.until, "day") : "a day";
+        return () => ({ label: `Snoozed "${named}" until ${until}`, undo: before, redo });
+    }
+
+    // An outside blocker comes back with its target, kind and note; its triggers are armed again (w_v164gb6b).
+    if ((method === "block" || method === "unblock") && ref !== undefined) {
+        const shown = unwrapWork("show", await callWork("show", { ref }, call));
+        const held = shown.item.fields.blockers ?? [];
+        const named = shown.item.title;
+
+        if (method === "unblock") {
+            const key = String(params.blocker);
+            const gone = held.find((one) => one.id === key || one.target === key || one.label === key);
+
+            if (gone === undefined) {
+                return undefined;
+            }
+
+            const again = {
+                ref,
+                target: gone.target,
+                ...(gone.kind !== undefined ? { kind: gone.kind } : {}),
+                ...(gone.note !== undefined ? { note: gone.note } : {}),
+            };
+            // The blocker comes back under a new id, so the removal has no redo.
+            return () => ({ label: `Blocker ${gone.label} of "${named}" removed`, undo: write("block", again) });
+        }
+
+        const known = new Set(held.map((one) => one.id));
+        return (reply) => {
+            const id = addedBlockerId(reply.data, known);
+            return id === undefined
+                ? undefined
+                : { label: `Blocker of "${named}" added`, undo: write("unblock", { ref, blocker: id }) };
+        };
+    }
+
+    // A sprint comes back with its name and days; a new one is deleted again (w_jdvvcrif).
+    if (method === "sprintSet" || method === "sprintDelete") {
+        const project = typeof params.project === "string" ? params.project : call.project;
+        const listed = unwrapWork("sprints", await callWork("sprints", project !== undefined ? { project } : {}, call));
+        const key = method === "sprintSet" ? (params.id ?? params.name) : params.sprint;
+        const word = typeof key === "string" ? key.toLowerCase() : undefined;
+        const before = listed.sprints.find(
+            (one) => one.id === key || (word !== undefined && one.name.toLowerCase() === word)
+        );
+        const again = (sprint: { name: string; project: string; start: string; end: string }) => ({
+            name: sprint.name,
+            project: sprint.project,
+            start: sprint.start,
+            end: sprint.end,
+        });
+
+        if (method === "sprintDelete") {
+            return before === undefined
+                ? undefined
+                : () => ({ label: `Deleted the sprint "${before.name}"`, undo: write("sprintSet", again(before)) });
+        }
+
+        if (before !== undefined) {
+            return () => ({
+                label: `Changed the sprint "${before.name}"`,
+                undo: write("sprintSet", { id: before.id, ...again(before) }),
+                redo,
+            });
+        }
+
+        return (reply) => {
+            const id = recordOf(recordOf(reply.data).sprint).id;
+            return typeof id === "string"
+                ? { label: `Added the sprint "${String(params.name)}"`, undo: write("sprintDelete", { sprint: id }) }
+                : undefined;
         };
     }
 

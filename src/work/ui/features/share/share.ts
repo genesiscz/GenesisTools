@@ -3,6 +3,7 @@
  * a markdown list, a standup text, refs, CSV and JSON of the rows on screen. Every function is pure, so the menus and
  * their tests read one set of rules.
  */
+import { blockersOf } from "@app/work/ui/lib/outline";
 import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -18,6 +19,7 @@ export type ShareNode = Pick<
     | "tags"
     | "match"
     | "blockedBy"
+    | "outsideBlockers"
     | "ready"
     | "createdTs"
     | "updatedTs"
@@ -76,8 +78,10 @@ function facts(node: ShareNode): string {
         parts.push(node.severity);
     }
 
-    if (node.blockedBy > 0) {
-        parts.push(node.blockedBy === 1 ? "blocked" : `blocked by ${node.blockedBy}`);
+    const blocked = blockersOf(node);
+
+    if (blocked > 0) {
+        parts.push(blocked === 1 ? "blocked" : `blocked by ${blocked}`);
     }
 
     if (node.due !== undefined) {
@@ -121,7 +125,7 @@ export function standupText(nodes: readonly ShareNode[], now: Date = new Date())
         ],
         ["Active", rows.filter((node) => node.state === "active")],
         ["Waits for the owner", rows.filter((node) => node.state === "fixed")],
-        ["Blocked", rows.filter((node) => open(node) && node.blockedBy > 0)],
+        ["Blocked", rows.filter((node) => open(node) && blockersOf(node) > 0)],
         ["Ready to start", rows.filter((node) => node.ready)],
     ];
     const lines = [`Standup ${localDay(now)}`];
@@ -149,7 +153,7 @@ const CELL: Record<string, { head: string; text: (node: ShareNode) => string }> 
     updated: { head: "Updated", text: (node) => node.updatedTs },
     stateSince: { head: "In state since", text: (node) => node.stateSinceTs },
     project: { head: "Project", text: (node) => node.project },
-    blocked: { head: "Blocked by", text: (node) => String(node.blockedBy) },
+    blocked: { head: "Blocked by", text: (node) => String(blockersOf(node)) },
 };
 
 /** The column ids an export writes by default: what a person reads first. */
@@ -183,6 +187,7 @@ export function rowsAsJson(nodes: readonly ShareNode[]): string {
         due: node.due,
         estimate: node.estimate,
         blockedBy: node.blockedBy,
+        outsideBlockers: node.outsideBlockers ?? 0,
         ready: node.ready,
         createdTs: node.createdTs,
         updatedTs: node.updatedTs,

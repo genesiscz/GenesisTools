@@ -9,7 +9,7 @@ import { MarkedText } from "@app/work/ui/components/MarkedText";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
-import { waitSaid } from "@app/work/ui/features/detail/waits-model";
+import { snoozeDay, waitSaid } from "@app/work/ui/features/detail/waits-model";
 import { type GridFeatures, groupWords, isProjectNode, kitCellOf, TypeGlyph } from "@app/work/ui/features/grid/columns";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/features/grid/rows";
@@ -35,7 +35,7 @@ import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Link } from "@tanstack/react-router";
 import { flexRender, type Row } from "@tanstack/react-table";
 import { type TaskColumn, TaskRow } from "@ui/vitrinka/domain/task-row";
-import { ChevronRight, Ellipsis, FolderKanban, GripVertical, Hourglass, Plus } from "lucide-react";
+import { ChevronRight, Ellipsis, FolderKanban, GripVertical, Hourglass, Moon, Plus } from "lucide-react";
 import {
     type KeyboardEvent,
     type MouseEvent,
@@ -65,7 +65,7 @@ const DROP_CLASS: Record<DropZone, string> = {
 const CARET_CLASS =
     "flex size-4 shrink-0 items-center justify-center rounded-sm text-vk-muted-foreground hover:bg-[var(--work-wash-strong)] hover:text-vk-foreground";
 
-export type RowVerb = "add-child" | "add-below" | "add-more" | "move" | "copy-link" | `type:${ItemType}`;
+export type RowVerb = "add-child" | "add-below" | "add-more" | "move" | "copy-link" | "unsnooze" | `type:${ItemType}`;
 
 export interface ItemRowProps {
     row: Row<GridFeatures, GridItem>;
@@ -229,6 +229,12 @@ function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, v
                     <DropdownMenuItem onSelect={() => openPower({ kind: "handoff", refs: [node.ref], mode: "new" })}>
                         Hand off…
                     </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => openPower({ kind: "snooze", ref: node.ref })}>
+                        {node.waiting?.until === undefined ? "Snooze until a day…" : "Move the snooze…"}
+                    </DropdownMenuItem>
+                    {node.waiting?.until !== undefined && (
+                        <DropdownMenuItem onSelect={() => onVerb(item, "unsnooze")}>Unsnooze now</DropdownMenuItem>
+                    )}
                     <DropdownMenuSeparator />
                     {node.via !== "member" && (
                         <DropdownMenuItem onSelect={() => onVerb(item, "move")}>
@@ -488,8 +494,16 @@ export const ItemRow = memo(function ItemRow({
                             data-changed=""
                         />
                     )}
-                    {!project && <BlockedBadge blockedBy={node.blockedBy} itemRef={node.ref} />}
-                    {!project && waitBadge === true && node.waiting !== undefined && <WaitBadge wait={node.waiting} />}
+                    {!project && (
+                        <BlockedBadge blockedBy={node.blockedBy} outside={node.outsideBlockers} itemRef={node.ref} />
+                    )}
+                    {!project && node.waiting?.until !== undefined ? (
+                        <SnoozeBadge until={node.waiting.until} />
+                    ) : (
+                        !project &&
+                        waitBadge === true &&
+                        node.waiting !== undefined && <WaitBadge wait={node.waiting} />
+                    )}
                     {!project && <ChecksChip checks={node.checks} />}
                     {deeper && (
                         <button
@@ -722,6 +736,21 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
 }
 
 /** Whom a row waits for, beside its title while the Waiting for column is hidden and the rows are filtered by it. */
+/** A snoozed row says until when, whatever the wait badge setting: the day is why it is in the list at all. */
+function SnoozeBadge({ until }: { until: string }) {
+    return (
+        <span
+            className="work-count inline-flex shrink-0 items-center gap-1 rounded-sm border border-[var(--work-hairline)] px-1"
+            title={`Snoozed until ${snoozeDay(until)}. It comes back to the list on that day.`}
+            data-snooze-badge={until}
+        >
+            <Moon className="size-3 shrink-0" aria-hidden="true" />
+            <span className="sr-only">Snoozed until </span>
+            {snoozeDay(until)}
+        </span>
+    );
+}
+
 function WaitBadge({ wait }: { wait: WaitingRow }) {
     return (
         <span

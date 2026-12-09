@@ -72,6 +72,18 @@ export function outlineParams(project: string, search: WorkSearch): WorkInput<"o
         params.waitingFor = search.waiting;
     }
 
+    if (search.assignee !== undefined) {
+        params.assignee = search.assignee;
+    }
+
+    if (search.snoozed !== undefined) {
+        params.snoozed = search.snoozed;
+    }
+
+    if (search.waitingDays !== undefined) {
+        params.waitingDays = search.waitingDays;
+    }
+
     return params;
 }
 
@@ -86,6 +98,44 @@ export function waitsFor(node: Pick<OutlineNode, "waiting">, wanted: readonly st
         const word = value.toLowerCase();
         return word === "any" ? who !== undefined : word === "none" ? who === undefined : who === word;
     });
+}
+
+/** Whether a node's assignee matches the wanted values, by the rule of `waitsFor`; "me" only the store can read. */
+export function assignedTo(node: Pick<OutlineNode, "assignee">, wanted: readonly string[]): boolean {
+    const who = node.assignee?.toLowerCase();
+
+    return wanted.some((value) => {
+        const word = value.toLowerCase();
+        return word === "any" ? who !== undefined : word === "none" ? who === undefined : who === word;
+    });
+}
+
+/** What blocks a node: open items that block it and the MRs, PRs or ADO items recorded on it (block). */
+export function blockersOf(node: Pick<OutlineNode, "blockedBy" | "outsideBlockers">): number {
+    return node.blockedBy + (node.outsideBlockers ?? 0);
+}
+
+/** What blocks an item, in one sentence: "One open item blocks this one", "2 open items and one MR, PR or ADO item block it". */
+export function blockedSentence(blockedBy: number, outside: number, what = "this one"): string {
+    const parts: string[] = [];
+
+    if (blockedBy > 0) {
+        parts.push(blockedBy === 1 ? "one open item" : `${blockedBy} open items`);
+    }
+
+    if (outside > 0) {
+        parts.push(outside === 1 ? "one outside blocker" : `${outside} outside blockers`);
+    }
+
+    const said = parts.join(" and ");
+    return `${said.charAt(0).toUpperCase()}${said.slice(1)} ${blockedBy + outside === 1 ? "blocks" : "block"} ${what}`;
+}
+
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** An assignee as a person reads it: an agent that assigned itself is stored as its session id, shown by its first part. */
+export function assigneeText(who: string): string {
+    return SESSION_ID.test(who) ? `session ${who.slice(0, 8)}` : who;
 }
 
 /** True when the severity filter holds "none", which only the browser can apply. */
@@ -303,7 +353,7 @@ export function moveInOutline(result: OutlineResult, move: OutlineMove): Outline
 }
 
 export type OutlinePatch = Partial<
-    Pick<OutlineNode, "state" | "title" | "type" | "severity" | "worker" | "start" | "due">
+    Pick<OutlineNode, "state" | "title" | "type" | "severity" | "worker" | "assignee" | "start" | "due">
 >;
 
 /** The outline with one patch on the named items. A changed state also moves the counts of every node above. */

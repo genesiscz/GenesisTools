@@ -5,9 +5,10 @@
  */
 import { registerCommands, type WorkCommand } from "@app/work/ui/lib/commands";
 import { openCreate } from "@app/work/ui/lib/create";
-import { useItem } from "@app/work/ui/lib/hooks";
+import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { useSelection } from "@app/work/ui/lib/selection";
 import { useEffect } from "react";
+import { toast } from "sonner";
 import { ConvertDialog } from "./ConvertDialog";
 import { PROMOTE_CHILDREN } from "./convert";
 import { DuplicateDialog } from "./DuplicateDialog";
@@ -15,6 +16,8 @@ import { HandoffDialog } from "./HandoffDialog";
 import { MergeDialog } from "./MergeDialog";
 import { closePower, openPower, type PowerRequest, usePowerRequest } from "./open";
 import { PasteDialog } from "./PasteDialog";
+import { reasonsOf } from "./run";
+import { SnoozeDialog } from "./SnoozeDialog";
 import { SplitDialog } from "./SplitDialog";
 import { SpotDialog } from "./SpotDialog";
 import { templatesFor } from "./templates";
@@ -38,6 +41,9 @@ export function PowerHost({ project, item, itemTitle }: PowerHostProps) {
     const targetTitle = (target === item ? itemTitle : undefined) ?? shown.data?.item.title ?? target;
     const children = shown.data?.children.length ?? 0;
     const type = shown.data?.item.type;
+    const snoozedUntil = shown.data?.item.fields.waitingFor?.until;
+    const itemProject = shown.data?.item.project ?? project;
+    const unsnooze = useWorkWrite("unsnooze");
     const handoffRefs = selected.size > 0 ? [...selected] : item !== undefined ? [item] : [];
     const templates = templatesFor(saved, project ?? "");
     const templateKey = templates.map((template) => `${template.id}:${template.name}`).join("|");
@@ -111,8 +117,27 @@ export function PowerHost({ project, item, itemTitle }: PowerHostProps) {
                     title: `Convert ${named} to another type`,
                     group: GROUP_ITEM,
                     run: () => openPower({ kind: "convert", ref: target }),
+                },
+                {
+                    id: "power-snooze",
+                    title: snoozedUntil === undefined ? `Snooze ${named} until a day` : `Move the snooze of ${named}`,
+                    group: GROUP_ITEM,
+                    run: () => openPower({ kind: "snooze", ref: target }),
                 }
             );
+
+            if (snoozedUntil !== undefined) {
+                commands.push({
+                    id: "power-unsnooze",
+                    title: `Unsnooze ${named} now`,
+                    group: GROUP_ITEM,
+                    run: () =>
+                        unsnooze.mutate(
+                            { params: { ref: target }, call: { project: itemProject } },
+                            { onError: (error) => toast.error(reasonsOf(error)) }
+                        ),
+                });
+            }
 
             if (children >= PROMOTE_CHILDREN && type !== undefined && type !== "epic" && type !== "handoff") {
                 commands.push({
@@ -155,7 +180,7 @@ export function PowerHost({ project, item, itemTitle }: PowerHostProps) {
         }
 
         return registerCommands(commands);
-    }, [project, target, targetTitle, children, type, templateKey, selectionKey]);
+    }, [project, target, targetTitle, children, type, templateKey, selectionKey, snoozedUntil, itemProject]);
 
     return request === null ? null : <PowerDialog request={request} project={project} />;
 }
@@ -190,5 +215,7 @@ function PowerDialog({ request, project }: { request: PowerRequest; project?: st
             return <MergeDialog refs={request.refs} onClose={closePower} />;
         case "spot":
             return <SpotDialog project={request.project ?? project} title={request.title} onClose={closePower} />;
+        case "snooze":
+            return <SnoozeDialog itemRef={request.ref} onClose={closePower} />;
     }
 }

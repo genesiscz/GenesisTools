@@ -1,0 +1,164 @@
+/**
+ * The MRs, PRs and ADO work items that block an item from outside (w_v164gb6b): each with its address, its note and the
+ * events that clear it, and a form that records one more. The store arms a note trigger per event, so a merge or a
+ * close clears the blocker by itself; Remove clears it now, with its triggers. Every write is a block or an unblock.
+ */
+import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import type { ShowResult } from "@genesiscz/utils/work/read";
+import { useQuery } from "@tanstack/react-query";
+import { Button, IconButton } from "@ui/vitrinka/atoms/button";
+import { Ban, X } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { Hint, InlineError } from "./parts";
+import { type TriggerKindView, triggerEventWords } from "./waits-model";
+
+const FIELD_CLASS =
+    "h-8 min-w-0 rounded-md border border-input bg-background px-2 text-sm outline-none focus:ring-1 focus:ring-ring";
+const WEB_ADDRESS = /^https?:\/\//;
+
+export function OutsideBlockers({ data }: { data: ShowResult }) {
+    const item = data.item;
+    const blockers = item.fields.blockers ?? [];
+    const defs = item.fields.triggers ?? [];
+    const read = useQuery(workQuery("triggers", { item: item.id }));
+    const kinds: TriggerKindView[] = read.data?.kinds ?? [];
+    const unblock = useWorkWrite("unblock");
+    const [adding, setAdding] = useState(false);
+
+    return (
+        <div className="flex flex-col gap-2" data-section="outside-blockers">
+            {blockers.length === 0 ? (
+                <Hint>
+                    Nothing outside blocks it. Add an MR, a PR or an ADO work item that has to merge or close first.
+                </Hint>
+            ) : (
+                <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                    {blockers.map((blocker) => {
+                        const clears = blocker.triggers.flatMap((id) => {
+                            const def = defs.find((one) => one.id === id);
+                            return def === undefined ? [] : [triggerEventWords(def, kinds)];
+                        });
+
+                        return (
+                            <li
+                                key={blocker.id}
+                                className="flex items-start gap-2 rounded-md border border-[var(--work-hairline)] p-2 text-[0.8125rem]"
+                                data-blocker={blocker.id}
+                            >
+                                <Ban className="work-tone-danger mt-[3px] size-3.5 shrink-0" aria-hidden="true" />
+                                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                    {WEB_ADDRESS.test(blocker.target) ? (
+                                        <a
+                                            className="min-w-0 font-medium underline-offset-2 hover:underline [overflow-wrap:anywhere]"
+                                            href={blocker.target}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            title={`${blocker.target} (opens in a new tab)`}
+                                        >
+                                            {blocker.label}
+                                        </a>
+                                    ) : (
+                                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
+                                            {blocker.label}
+                                        </span>
+                                    )}
+                                    {blocker.note !== undefined && blocker.note.length > 0 && (
+                                        <span>{blocker.note}</span>
+                                    )}
+                                    <span className="text-xs text-muted-foreground" data-blocker-clears="">
+                                        {clears.length > 0
+                                            ? `Clears by itself when: ${clears.join("; ")}`
+                                            : "Nothing outside clears it; remove it when it no longer blocks."}
+                                    </span>
+                                </div>
+                                <IconButton
+                                    size="sm"
+                                    aria-label={`Remove the blocker ${blocker.label}`}
+                                    icon={<X className="size-3.5" />}
+                                    disabled={unblock.isPending}
+                                    onClick={() =>
+                                        unblock.mutate({
+                                            params: { ref: item.id, blocker: blocker.id },
+                                            call: { project: item.project },
+                                        })
+                                    }
+                                />
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+            <InlineError error={unblock.error} />
+            {adding ? (
+                <BlockerAdd data={data} onDone={() => setAdding(false)} />
+            ) : (
+                <div>
+                    <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+                        Add a blocker
+                    </Button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function BlockerAdd({ data, onDone }: { data: ShowResult; onDone: () => void }) {
+    const item = data.item;
+    const block = useWorkWrite("block");
+    const [target, setTarget] = useState("");
+    const [note, setNote] = useState("");
+    const [problem, setProblem] = useState<string>();
+
+    const submit = (submitted: FormEvent<HTMLFormElement>): void => {
+        submitted.preventDefault();
+        const what = target.trim();
+
+        if (what.length === 0) {
+            setProblem("Write what blocks it: an MR or PR address, owner/repo#42, or an ADO work item.");
+            return;
+        }
+
+        setProblem(undefined);
+        block.mutate(
+            {
+                params: { ref: item.id, target: what, ...(note.trim().length > 0 ? { note: note.trim() } : {}) },
+                call: { project: item.project },
+            },
+            { onSuccess: onDone }
+        );
+    };
+
+    return (
+        <form
+            className="flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
+            aria-label="Add a blocker"
+            onSubmit={submit}
+        >
+            <input
+                // The person pressed "Add a blocker" to type what blocks it.
+                autoFocus
+                aria-label="What blocks it"
+                placeholder="An MR or PR address, owner/repo#42, or an ADO work item"
+                className={FIELD_CLASS}
+                value={target}
+                onChange={(changed) => setTarget(changed.currentTarget.value)}
+            />
+            <input
+                aria-label="Why it blocks this item"
+                placeholder="Why it blocks this item (optional)"
+                className={FIELD_CLASS}
+                value={note}
+                onChange={(changed) => setNote(changed.currentTarget.value)}
+            />
+            <div className="flex gap-2">
+                <Button size="sm" variant="primary" type="submit" disabled={block.isPending}>
+                    Add the blocker
+                </Button>
+                <Button size="sm" variant="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+            </div>
+            <InlineError error={problem ?? block.error} />
+        </form>
+    );
+}

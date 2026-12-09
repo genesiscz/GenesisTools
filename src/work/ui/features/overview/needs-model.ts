@@ -3,6 +3,7 @@
  * reads one outline of every project (`outline {all}`) and narrows it here, so the pages need no read of their own.
  */
 import { waitsForOwner } from "@app/work/ui/features/detail/waits-model";
+import { blockersOf } from "@app/work/ui/lib/outline";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
 const OPEN_STATES: ReadonlySet<string> = new Set(["spotted", "open", "active", "reopened", "fixed"]);
@@ -50,7 +51,7 @@ export function addDaysToKey(day: string, days: number): string {
 
 /** Why one open item needs the owner: late, due within the week, Critical, or blocked by open work. */
 export function attentionKinds(
-    node: Pick<OutlineNode, "due" | "severity" | "blockedBy">,
+    node: Pick<OutlineNode, "due" | "severity" | "blockedBy" | "outsideBlockers">,
     today: string
 ): AttentionKind[] {
     const kinds: AttentionKind[] = [];
@@ -65,7 +66,7 @@ export function attentionKinds(
         kinds.push("critical");
     }
 
-    if (node.blockedBy > 0) {
+    if (blockersOf(node) > 0) {
         kinds.push("blocked");
     }
 
@@ -96,7 +97,7 @@ export function attentionLines(nodes: readonly OutlineNode[], today: string): At
             title: node.title,
             type: node.type,
             state: node.state,
-            blockedBy: node.blockedBy,
+            blockedBy: blockersOf(node),
             kinds,
             ...(node.severity !== undefined ? { severity: node.severity } : {}),
             ...(node.due !== undefined ? { due: node.due } : {}),

@@ -15,7 +15,7 @@ import {
     TITLE_MIN_PX,
 } from "@app/work/ui/features/grid/columns";
 import { GridContext, type GridContextValue } from "@app/work/ui/features/grid/context";
-import { useGridOutline, useProjectNames } from "@app/work/ui/features/grid/data";
+import { useGridOutline, useProjectNames, useSnoozedHidden } from "@app/work/ui/features/grid/data";
 import { GridHead } from "@app/work/ui/features/grid/GridHead";
 import { AddRow, GroupRow, ItemRow, type RowVerb } from "@app/work/ui/features/grid/GridRow";
 import { GridToolbar, type GridToolbarProps } from "@app/work/ui/features/grid/GridToolbar";
@@ -210,8 +210,16 @@ type ToolbarActions = Pick<
     | "onAdd"
 > & { onProjectsChange: (picked: string[]) => void };
 
+/** The snoozed items the read leaves out until their day (w_5ijkz4x5), in words. */
+function snoozedWords(count: number): string {
+    return count === 1
+        ? "One snoozed item is hidden until its day."
+        : `${count} snoozed items are hidden until their day.`;
+}
+
 export function GridView({ project, search, mode, onSearchChange, onOpenItem, allProjects = false }: GridViewProps) {
     const outline = useGridOutline(project, search, allProjects);
+    const snoozedHidden = useSnoozedHidden(project, search, allProjects);
     const words = useMemo(() => queryWords(search.q ?? ""), [search.q]);
     const scope = allProjects ? ALL_PROJECTS_SCOPE : project;
     const [settings, writeSettings] = useWorkSettings(scope);
@@ -250,6 +258,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const move = useMove(project);
     const edit = useWorkWrite("edit");
     const add = useWorkWrite("add");
+    const unsnooze = useWorkWrite("unsnooze");
     const sensors = useDragSensors();
     const scrollRef = useRef<HTMLDivElement>(null);
     // The scroller mounts after the rows when the page comes back from an item (W3-6): its arrival restores the place.
@@ -858,6 +867,15 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             return;
         }
 
+        if (verb === "unsnooze") {
+            setWriteError(undefined);
+            unsnooze.mutate(
+                { params: { ref: node.ref }, call: { project: node.project } },
+                { onError: (error) => setWriteError(error) }
+            );
+            return;
+        }
+
         const type = verb.slice("type:".length);
         setWriteError(undefined);
         edit.mutate(
@@ -1220,11 +1238,11 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                 {entries.length === 0 ? (
                     <EmptyState
                         title={filter === undefined ? `No open items in ${pageName}` : "Nothing matches this filter"}
-                        description={
+                        description={`${
                             filter === undefined
                                 ? `Add the first one here, or with ${toolCommand("work add")} in a terminal. Done and dropped items stay hidden unless you show them.`
                                 : "Change or clear the filter above to see more items."
-                        }
+                        }${snoozedHidden > 0 ? ` ${snoozedWords(snoozedHidden)}` : ""}`}
                         action={
                             filter === undefined && search.closed !== true ? (
                                 <span className="flex flex-col items-center gap-2">
@@ -1415,6 +1433,21 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                 {outline.data.truncated && (
                                     <p className="work-note">
                                         The read stops at its limit. Narrow the filter to see the rest.
+                                    </p>
+                                )}
+                                {snoozedHidden > 0 && (
+                                    <p
+                                        className="m-0 flex items-center gap-1 px-[var(--work-pad-x)] py-3 text-[0.8125rem] text-muted-foreground"
+                                        data-snoozed-hidden={snoozedHidden}
+                                    >
+                                        {snoozedWords(snoozedHidden)}{" "}
+                                        <button
+                                            type="button"
+                                            className="work-link"
+                                            onClick={() => onSearchChange({ snoozed: "show" })}
+                                        >
+                                            Show them
+                                        </button>
                                     </p>
                                 )}
                             </div>

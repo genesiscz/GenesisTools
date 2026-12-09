@@ -1,4 +1,5 @@
 /** The properties of an item: its type, severity, owner, tags, parent, dates and the facts the store keeps. */
+
 import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
 import { WorkerLink } from "@app/work/ui/features/overview/WorkerLink";
@@ -6,6 +7,7 @@ import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { assigneeText } from "@app/work/ui/lib/outline";
 import { severityFace, typeFace } from "@app/work/ui/lib/vocab";
 import { ITEM_TYPES, type ItemType, isDerivedTag, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
@@ -173,6 +175,34 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     )}
                 </PickerField>
                 <InlineError error={pickFailure("for")} />
+            </PropRow>
+            <PropRow label="Assignee" field="fields.assignee">
+                <PickerField
+                    label="Assignee"
+                    shown={
+                        item.fields.assignee !== undefined ? (
+                            <span title={item.fields.assignee}>{assigneeText(item.fields.assignee)}</span>
+                        ) : (
+                            <span className="text-muted-foreground">Nobody assigned</span>
+                        )
+                    }
+                >
+                    {(close) => (
+                        <PersonPicker
+                            project={item.project}
+                            value={item.fields.assignee}
+                            onChange={(next) => {
+                                close();
+
+                                // Nobody clears it; the worker is who claims it, the assignee who should.
+                                if ((next ?? undefined) !== item.fields.assignee) {
+                                    pick("assignee", { assignee: next });
+                                }
+                            }}
+                        />
+                    )}
+                </PickerField>
+                <InlineError error={pickFailure("assignee")} />
             </PropRow>
             <PropRow label="Tags" field="tags">
                 <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
