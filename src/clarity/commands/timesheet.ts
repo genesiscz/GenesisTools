@@ -6,11 +6,7 @@ import Table from "cli-table3";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { getClarityApi } from "../lib/api.js";
-
-function formatSeconds(seconds: number): string {
-    const hours = seconds / 3600;
-    return `${hours.toFixed(2)}h`;
-}
+import { formatSecondsAsHours as formatSeconds, formatTimesheetTotal } from "../lib/timesheet-rows.js";
 
 function statusLabel(statusId: string): string {
     const labels: Record<string, string> = {
@@ -46,7 +42,7 @@ function renderTimesheetTable(ts: TimesheetRecord, entries: TimeEntryRecord[]): 
 
     out.println(`\n${pc.bold(`Timesheet ${ts._internalId}`)} (${start} to ${finish})`);
     out.println(
-        `Status: ${statusColor(ts.status.id)} | Entries: ${entries.length} | Total: ${formatSeconds(ts.actualsTotal)}`
+        `Status: ${statusColor(ts.status.id)} | Entries: ${entries.length} | Total: ${formatTimesheetTotal(ts)}`
     );
 
     if (entries.length === 0) {

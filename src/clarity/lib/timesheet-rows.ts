@@ -175,3 +175,19 @@ export async function removeTaskRows({
 
     return result;
 }
+
+/**
+ * Clarity sends segment values and `totalActuals` in seconds, but the timesheet's `actualsTotal` in hours
+ * (a week of 153000 s arrives as actualsTotal 42.5).
+ */
+export function formatSecondsAsHours(seconds: number): string {
+    return formatHours(seconds / 3600);
+}
+
+export function formatHours(hours: number): string {
+    return `${hours.toFixed(2)}h`;
+}
+
+export function formatTimesheetTotal(ts: { actualsTotal: number }): string {
+    return formatHours(ts.actualsTotal);
+}
