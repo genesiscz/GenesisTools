@@ -428,6 +428,10 @@ export interface ModsConfig {
      * - `results`: a shown row of a script that did not fail is one line (`line`: the result under it, such as
      *   "Read 1 line", draws nothing), or the row and its result as Claude Code draws them (`full`). A Write's or an
      *   Edit's diff and a failed call's error always draw.
+     * - `rows`: a shown call of a script that is not a write draws as the mod's own `Tool(<what>)` line (`label`),
+     *   or as Claude Code draws it (`engine`), which is nothing for some tools (SendMessage, Skill, TaskStop).
+     * - `code`: where the `code` button that shows a script's code sits: `first` on the script's first row and
+     *   under its group line too, `summary` only on a folded script's summary.
      */
     codemode: {
         enabled: boolean;
@@ -443,6 +447,8 @@ export interface ModsConfig {
         writes: "full" | "line";
         breaks: "shown" | "writes" | "none";
         results: "line" | "full";
+        rows: "label" | "engine";
+        code: "first" | "summary";
     };
     /**
      * The prompt cache countdown in the band: yellow under `cautionMinutes`, red under `warnMinutes`; `others` adds

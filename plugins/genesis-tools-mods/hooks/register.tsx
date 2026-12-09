@@ -21,6 +21,7 @@ import { bandTree } from "./band";
 import { cacheBand, cacheRow, markEnded } from "./cache-band";
 import {
     drawScriptRow,
+    groupCodeLines,
     isScriptGroup,
     loopOf,
     noteContext,
@@ -1480,6 +1481,24 @@ export const register: Register = (on) => {
                     withGroupDiffs($, e.props, e.requestId, ui, await next(e)),
                     { calls: e.props.calls.length }
                 );
+                const { Box } = ui;
+                const settings = await settingsOf(hostOf($));
+                const codes =
+                    settings.codemode.enabled && settings.codemode.code === "first" && isScriptGroup(e.props.calls)
+                        ? await groupCodeLines(
+                              $,
+                              ui,
+                              e.props.calls.map((call) => call.tool_use_id)
+                          )
+                        : null;
+                const shown = codes ? (
+                    <Box key={`${e.requestId}:with-code`} flexDirection="column">
+                        {drawn}
+                        {codes}
+                    </Box>
+                ) : (
+                    drawn
+                );
                 const calls = e.props.calls.map((call) => ({ tool: call.tool, input: call.input }));
 
                 // An unfolded group's rows draw their own times.
@@ -1491,7 +1510,7 @@ export const register: Register = (on) => {
                           e.props.calls.map((call) => call.tool_use_id)
                       );
 
-                return askOnRow(hostOf($), ui, drawn, {
+                return askOnRow(hostOf($), ui, shown, {
                     id: e.requestId,
                     isRunning: e.props.isActive || e.props.isExpanded,
                     calls,

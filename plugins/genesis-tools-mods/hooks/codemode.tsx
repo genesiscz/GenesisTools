@@ -263,9 +263,18 @@ function argsOf(e: ToolCallInput): Record<string, unknown> {
 
 /** What a call did, in one short line: `date +%H:%M`, `src/a.ts`. */
 export function callLabel(tool: string, args: Record<string, unknown>): string {
-    const main = [args.command, args.file_path, args.path, args.pattern, args.url, args.query].find(
-        (value): value is string => typeof value === "string" && value.trim() !== ""
-    );
+    const main = [
+        args.command,
+        args.file_path,
+        args.path,
+        args.pattern,
+        args.url,
+        args.query,
+        args.skill,
+        args.to,
+        args.task_id,
+        args.description,
+    ].find((value): value is string => typeof value === "string" && value.trim() !== "");
     const text = (main ?? JSON.stringify(args)).replace(/\s+/g, " ").trim();
     const isPath = main !== undefined && (main === args.file_path || main === args.path);
 
@@ -1107,7 +1116,12 @@ export async function drawScriptRow(
         return side(block(plan.open), true);
     }
 
-    const drawn = await args.engine(shownInput(props.input, props.tool, { cwd, code }));
+    // `rows label`: Claude Code draws some calls of a script (SendMessage, Skill, TaskStop) as nothing, which left a
+    // lone `[ask]` and a time, so every call but a write draws as the mod's own `Tool(<what>)` line (2026-12-09).
+    const drawn =
+        WRITE_TOOLS.has(props.tool) || code.rows === "engine"
+            ? await args.engine(shownInput(props.input, props.tool, { cwd, code }))
+            : ownCallRow(ui, props, showPath);
     const marks = rowMarks(ui, plan, props, code);
     const row =
         marks.length === 0 ? (
@@ -1133,7 +1147,101 @@ export async function drawScriptRow(
         );
     }
 
+    // `code first`: a script that does not fold has no summary, so its first row carries the `code` button.
+    if (plan.first && code.code === "first") {
+        return side(
+            <Box key={`${facts.id}:${plan.segment}:coded`} flexDirection="column">
+                <Box key={`${facts.id}:${plan.segment}:coded-row`} flexDirection="row">
+                    <Box flexShrink={1}>{row}</Box>
+                    <Box flexShrink={0} marginLeft={1}>
+                        {codeButton($, ui, facts.id, showCode)}
+                    </Box>
+                </Box>
+                {showCode ? codeLines(ui, facts.id, script?.code) : null}
+            </Box>,
+            true
+        );
+    }
+
     return side(row, plan.first);
+}
+
+function codeButton($: EngineInterface, ui: ElementTable, id: string, showCode: boolean): RenderElement {
+    const { Button } = ui;
+
+    return (
+        <Button
+            key={`${id}:${showCode ? "hide-code" : "code"}`}
+            dimColor
+            onPress={() => void setCodeOpen($, id, !showCode)}
+        >
+            {showCode ? "hide code" : "code"}
+        </Button>
+    );
+}
+
+/** A script's call as the mod draws it: `⏺ SendMessage(<to>)`, green when done, red when it failed. */
+function ownCallRow(ui: ElementTable, props: RowProps, showPath: (path: string) => string): RenderElement {
+    const { Box, Text } = ui;
+    const held = isRecord(props.input) ? props.input : {};
+    const label = callLabel(props.tool, held);
+    const isPath = label === held.file_path || label === held.path;
+    const dot = props.isRunning ? undefined : props.isErrored ? "red" : "green";
+
+    return (
+        <Box key={`${props.tool_use_id}:own`} flexDirection="row">
+            <Text color={dot} dimColor={props.isRunning}>
+                {"⏺ "}
+            </Text>
+            <Text bold>{props.tool}</Text>
+            <Text>{`(${isPath ? showPath(label) : label})`}</Text>
+        </Box>
+    );
+}
+
+/**
+ * Under a group line of a script's calls ("ran 6 shell commands"): one `script <description> code` line per script
+ * in the group, so a script whose calls all fold into group lines still shows its code (`code first`).
+ */
+export async function groupCodeLines(
+    $: EngineInterface,
+    ui: ElementTable,
+    callIds: ReadonlyArray<string | undefined>
+): Promise<RenderElement | null> {
+    const { Box, Text } = ui;
+    const scripts = [
+        ...new Map(
+            callIds.flatMap((id) => {
+                const facts = id ? scriptOfCall(id) : undefined;
+
+                return facts ? [[facts.id, facts] as const] : [];
+            })
+        ).values(),
+    ];
+
+    if (scripts.length === 0) {
+        return null;
+    }
+
+    const open = await read($, codeOpen);
+
+    return (
+        <Box key={`${scripts[0]?.id}:group-code`} flexDirection="column">
+            {scripts.map((facts) => {
+                const showCode = open.includes(facts.id);
+
+                return (
+                    <Box key={`${facts.id}:group-code`} flexDirection="column">
+                        <Box key={`${facts.id}:group-code-row`} flexDirection="row">
+                            <Text dimColor>{`  ⎿ script ${facts.description ? cut(facts.description, 80) : ""} `}</Text>
+                            {codeButton($, ui, facts.id, showCode)}
+                        </Box>
+                        {showCode ? codeLines(ui, facts.id, sentScript(facts.id)?.code) : null}
+                    </Box>
+                );
+            })}
+        </Box>
+    );
 }
 
 /**

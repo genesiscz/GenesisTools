@@ -1,6 +1,7 @@
 import type { On, ToolCallInput } from "claude-code";
 import { type Engine, expect, mock, test } from "claude-code/testing";
 import {
+    callLabel,
     errorLine,
     forgetScripts,
     HINT_AFTER,
@@ -374,7 +375,7 @@ test("the summary goes on the earliest row Claude Code draws on its own, not on 
         { file_path: "/work/app/src/env.tsx", limit: 1 },
         { isExpanded: true }
     );
-    expect(await textOf(expanded)).toContain('Read({"file_path":"src/env.tsx"}) exists? ✓');
+    expect(await textOf(expanded)).toContain("⏺ Read(src/env.tsx) exists? ✓");
     expect(await textOf(fourth)).toContain("script Read env · 7 calls");
 });
 
@@ -540,9 +541,11 @@ test("fold never draws every row; a script that threw is one red line", async ($
     sendScript(on, "many");
     await runThroughEngine($, on, new Set());
 
-    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe(
-        'Bash({"command":"date +%H:%M"})'
-    );
+    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe("⏺ Bash(date +%H:%M)");
+
+    // The script's first row carries the code button: a script that does not fold has no summary to hold it.
+    const first = await mountRow($, "repl_1", "Read", { file_path: "/work/app/src/env.tsx", limit: 1 });
+    expect(await first.find({ key: "toolu_s1:code" })).toBeDefined();
 
     const thrown = await mountRow(
         $,
@@ -552,6 +555,22 @@ test("fold never draws every row; a script that threw is one red line", async ($
         { isErrored: true, output: "Error: planned failure for a UI test\n    at <anonymous>" }
     );
     expect(await textOf(thrown)).toBe("⏺ script failed: Error: planned failure for a UI test");
+});
+
+test("rows engine draws a script's call as Claude Code does", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never", rows: "engine" } }, []);
+    sendScript(on, "engine rows");
+    await runThroughEngine($, on, new Set());
+
+    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe(
+        'Bash({"command":"date +%H:%M"})'
+    );
+});
+
+test("a call's own line names who or what it is for: the peer of a SendMessage, the skill of a Skill", () => {
+    expect(callLabel("SendMessage", { to: "uds:/tmp/peer.sock", message: "hello" })).toBe("uds:/tmp/peer.sock");
+    expect(callLabel("Skill", { skill: "review" })).toBe("review");
+    expect(callLabel("TaskStop", { task_id: "b12" })).toBe("b12");
 });
 
 test("off, a script's rows draw as the engine does", async ($, on) => {
