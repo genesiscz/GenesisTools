@@ -6,16 +6,21 @@
     display: contents;
 }
 
-/* The chips sit in the free room of the first row, next to the search field (W1-56); they move to a row of their own
-   only when that room is narrower than about two chips. */
-.filters > [role="group"] > div:first-of-type {
-    flex: 1 1 16rem;
-    min-width: 0;
+/* The chips sit in the free room of the first row, next to the search field (W1-56), and take what the buttons leave.
+   The bar is a size container, so the rules below place the chips by the bar's width, not the window's. */
+:global(.work-bar):has(.filters) {
+    container: work-filter-bar / inline-size;
 }
 
-/* No filter: Arc's "No filters applied" note keeps its room empty. */
+.filters > [role="group"] > div:first-of-type {
+    flex: 1 1 0;
+    min-width: min(100%, 11rem);
+}
+
+/* No filter: Arc's "No filters applied" note takes no room, so the buttons keep the first row. The buttons sit at the
+   end of the row, so the first chip does not move them. */
 .filters > [role="group"]:not(:has([data-chip-remove])) > div:first-of-type {
-    visibility: hidden;
+    display: none;
 }
 
 /* The actions (add filter, due, views, clear all) sit at the end of the first row, closer than Arc's default. */
@@ -35,16 +40,22 @@
     text-decoration: underline;
 }
 
+/* A bar of middle width (62 to 75rem of content, measured: the switch, the field and the buttons take about 61rem) holds them on
+   one row, but not a chip as well: the chips take a row of their own under it, so the buttons never move when the
+   first chip comes. A narrower bar wraps the buttons anyway, and the chips keep the free room beside the field. */
+@container work-filter-bar (min-width: 62rem) and (max-width: 74.99rem) {
+    .filters > [role="group"] > div:first-of-type {
+        flex: 1 0 100%;
+        order: 99;
+    }
+}
+
 /* Narrow windows (M2-28): the toolbar keeps one line, so the chips go to a row of their own under it, at their full
    width, instead of being squeezed to nothing between the search field and the buttons. */
 @media (max-width: 999px) {
     .filters > [role="group"] > div:first-of-type {
         flex: 1 0 100%;
         order: 99;
-    }
-
-    .filters > [role="group"]:not(:has([data-chip-remove])) > div:first-of-type {
-        display: none;
     }
 }
 
