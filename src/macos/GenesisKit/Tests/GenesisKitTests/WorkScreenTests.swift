@@ -344,6 +344,74 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertEqual(WorkScreenAction.dropMany(refs: ["a", "b"], why: "x").refs, ["a", "b"])
     }
 
+    /// "Move to" in a window that never becomes key: typing searches every project, Down highlights the other
+    /// project's item and Return picks it.
+    func testMoveToSearchesEveryProjectByKeysInAWindowThatIsNeverKey() async throws {
+        let (snapshot, outline) = planFixture()
+        let source = FakeWorkSource(snapshot)
+        source.outlineValue = outline
+        source.found = [WorkRowValue(ref: "w_ship0001", state: "open", type: "feature", title: "Ship the other app",
+                                     project: "Other")]
+        let suite = "work-move-keys-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = planModel(source, defaults: defaults)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        var picked: String?
+        let picker = WorkMovePicker(targets: model.moveTargets(for: "w_feat0002"), project: "App", current: "w_epic0001",
+                                    search: { try await model.searchMoveTargets(for: "w_feat0002", query: $0) },
+                                    pick: { picked = $0 }, cancel: {})
+        let window = QuietWindow(AnyView(picker.environment(\.colorScheme, .dark)), size: NSSize(width: 360, height: 480))
+        defer { window.close() }
+        window.claimKey()
+        await window.settle(0.4)
+        XCTAssertNotNil(window.editingText, "the find field takes the keys when the chooser opens")
+        window.type("ship")
+        await settle { source.findQueries.contains("ship") }
+        await window.settle(0.3)
+        window.press(.down)
+        await window.settle(0.1)
+        window.press(.returnKey)
+        await window.settle(0.1)
+        XCTAssertEqual(picked, "w_ship0001", "Return picks the other project's item the search found")
+    }
+
+    /// The widget's Tasks tab "Waits for me" in a window that never becomes key: it lists the fixed items of every
+    /// project, and Confirm all confirms them in one call.
+    func testTheWidgetsWaitsForMeTabListsTheFixedItemsAndConfirmsThemInOneCall() async throws {
+        let source = FakeWorkSource(fixture())
+        source.awaiting = [
+            WorkRowValue(ref: "w_fix0001", state: "fixed", type: "bug", title: "The badge lags a write", project: "App"),
+            WorkRowValue(ref: "w_fix0002", state: "fixed", type: "task", title: "Wire the count", project: "Other"),
+        ]
+        let empty = Data(#"{"tasks":[],"total":0,"activeCount":0,"truncated":false,"sourcePath":"/x","sourceStamp":"s","projects":[],"sessions":[]}"#.utf8)
+        let store = WidgetTasksStore(request: { _ in empty })
+        FrameProbe.reset()
+        FrameProbe.enabled = true
+        defer { FrameProbe.enabled = false; FrameProbe.reset() }
+        let size = NSSize(width: 432, height: 640)
+        let window = QuietWindow(AnyView(WidgetTasksModuleView(store: store, presentation: .expanded, awaitingSource: source)
+            .frame(width: size.width, height: size.height).environment(\.colorScheme, .dark)), size: size)
+        defer { window.close() }
+        window.claimKey()
+        await window.settle(0.5)
+        // A hidden window has no accessibility tree, so the clicks go where the frame probes say the controls are.
+        let tabs = try XCTUnwrap(FrameProbe.frames["tasks.status-tabs"], "the status tabs")
+        let height = try XCTUnwrap(window.window.contentView?.bounds.height)
+        XCTAssertTrue(source.awaitingProjects.isEmpty, "nothing reads Work before the tab is chosen")
+        // "Waits for me" is the last segment.
+        await window.click(at: NSPoint(x: tabs.maxX - 14, y: height - tabs.midY))
+        await settle { !source.awaitingProjects.isEmpty }
+        XCTAssertEqual(source.awaitingProjects, [nil], "every project while none is chosen")
+        await window.settle(0.3)
+        let all = try XCTUnwrap(FrameProbe.frames["tasks.awaiting.confirm-all"], "Confirm all 2")
+        await window.click(at: NSPoint(x: all.midX, y: height - all.midY))
+        await settle { source.performed.count == 1 }
+        XCTAssertEqual(source.performed.first, .confirm(refs: ["w_fix0001", "w_fix0002"]))
+    }
+
+
     func testAFailedChangeReloadRetriesWithoutAnotherWrite() async {
         let source = FakeWorkSource(fixture())
         let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)

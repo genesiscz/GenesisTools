@@ -337,7 +337,8 @@ struct WorkMain: View {
                 .focused($workFocus)
                 .workUndo(screen)
                 .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return, .escape]) { press in
-                    guard press.modifiers.isEmpty,
+                    // An arrow key carries the function and numeric-pad flags, so only a held ⌘, ⌃, ⌥ or ⇧ is a chord.
+                    guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]),
                           !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
                     switch press.key {
                     case .upArrow: screen.moveSelection(-1)
@@ -392,7 +393,8 @@ struct WorkMain: View {
                                       foundElsewhere: screen.foundElsewhere, openElsewhere: screen.openItem,
                                       select: { ref in
                                           workFocus = true
-                                          let keys = NSEvent.modifierFlags
+                                          // The click's own keys; the keyboard's state now can differ from them.
+                                          let keys = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
                                           screen.click(ref, command: keys.contains(.command), shift: keys.contains(.shift))
                                       },
                                       toggleExpansion: { ref, _ in screen.toggleContainer(ref) },
