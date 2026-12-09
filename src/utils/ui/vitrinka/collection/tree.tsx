@@ -192,7 +192,7 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
               </button>
             ) : <span aria-hidden="true" className="-ml-1 size-4 shrink-0" />}
             <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">{node.lead}</span>
-            <span className="min-w-0 flex-1 truncate">{node.label}</span>
+            <span className="min-w-0 flex-1 truncate" title={node.label}>{node.label}</span>
             {busy ? <Spinner size={12} aria-hidden="true" /> : node.end}
             {node.said ? <span className="sr-only"> — {node.said}</span> : null}
           </div>
