@@ -43,6 +43,9 @@ function placeOf(pathname: string, rawSearch: Record<string, unknown>): { item?:
     };
 }
 
+/** How long a place stays open before it joins the recent places. */
+const RECORD_AFTER_MS = 1000;
+
 /** Keeps the recent places, offers the pin and go-to commands, and draws the peek. Mount it once in the shell. */
 export function ViewsHost() {
     const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -56,12 +59,17 @@ export function ViewsHost() {
     const itemPinned = item !== undefined && isPinned("item", item);
     const projectPinned = project !== undefined && isPinned("project", project);
 
+    // A place counts as visited once it stayed open a moment: the write then comes after the open's own reads and
+    // draws instead of among them (w_jx04jrby), and stepping through rows with J and K does not fill the list.
     useEffect(() => {
-        if (item !== undefined) {
-            record("item", item);
-        } else if (project !== undefined) {
-            record("project", project);
-        }
+        const timer = setTimeout(() => {
+            if (item !== undefined) {
+                record("item", item);
+            } else if (project !== undefined) {
+                record("project", project);
+            }
+        }, RECORD_AFTER_MS);
+        return () => clearTimeout(timer);
     }, [item, project]);
 
     useEffect(

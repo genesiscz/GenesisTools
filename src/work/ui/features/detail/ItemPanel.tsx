@@ -28,7 +28,7 @@ import { EmptyState } from "@ui/vitrinka/layout/empty-state";
 import { RecordFlow, RecordHost, RecordHostClose, RecordTitle } from "@ui/vitrinka/layout/record-host";
 import { Section } from "@ui/vitrinka/layout/section";
 import { FileQuestion, SquareArrowOutUpRight, X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Activity } from "./Activity";
 import { Children } from "./Children";
 import { revConflictOf } from "./conflict";
@@ -139,6 +139,10 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
     const inBrowser = useInBrowser();
     const close = onClose ?? noop;
     const data = shown.data;
+    // The body draws in a deferred render (null until then): React builds the long detail in slices between frames, so
+    // an open paints the panel at once instead of holding the page in one long task (w_jx04jrby). The bar and the
+    // label follow the item at once.
+    const body = useDeferredValue<ShowResult | null | undefined>(data, null);
     const label = data === undefined ? `Item ${itemRef}` : `${typeFace(data.item.type).label} · ${data.item.title}`;
     usePageKeys(host === "drawer");
 
@@ -158,7 +162,7 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
             bar={<PanelBar itemRef={itemRef} data={data} host={host} closable={onClose !== undefined} />}
             data-e2e="work-item-panel"
         >
-            {shown.isPending ? (
+            {shown.isPending || body === null ? (
                 <LoadingRows />
             ) : shown.isError ? (
                 isMissing(shown.error) ? (
@@ -182,7 +186,7 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
                     <ErrorNote error={shown.error} />
                 )
             ) : (
-                <ItemDetail data={shown.data} host={host} onOpenItem={onOpenItem} />
+                body !== undefined && <ItemDetail data={body} host={host} onOpenItem={onOpenItem} />
             )}
         </RecordHost>
     );
