@@ -39,6 +39,7 @@ import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/d
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { useQuery } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
+import { Download, RotateCcw, Upload } from "lucide-react";
 import { Fragment, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 
 const THEME_LABEL: Record<DashboardThemeName, string> = {
@@ -205,12 +206,21 @@ export function SettingsPage() {
                     A change shows at once.
                 </p>
                 <span className="ml-auto flex flex-wrap items-center gap-1">
-                    <Button variant="quiet" size="sm" onClick={exportDoc}>
+                    <Button variant="quiet" size="sm" onClick={exportDoc} title="Save the settings to a JSON file">
+                        <Download className="size-3.5" aria-hidden="true" />
                         Export
                     </Button>
-                    <Button variant="quiet" size="sm" onClick={() => fileRef.current?.click()}>
+                    <Button
+                        variant="quiet"
+                        size="sm"
+                        onClick={() => fileRef.current?.click()}
+                        title="Read the settings from a JSON file"
+                    >
+                        <Upload className="size-3.5" aria-hidden="true" />
                         Import
                     </Button>
+                    {/* Reset stands apart from the file buttons, so the three do not read as one sentence. */}
+                    <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-border" />
                     <input
                         ref={fileRef}
                         type="file"
@@ -242,6 +252,7 @@ export function SettingsPage() {
                         </span>
                     ) : (
                         <Button variant="quiet" size="sm" onClick={() => setConfirming(true)}>
+                            <RotateCcw className="size-3.5" aria-hidden="true" />
                             Reset to defaults
                         </Button>
                     )}

@@ -419,7 +419,7 @@ function DigestBlock() {
                         {digest !== undefined && digest.own > 0 && ` · ${digest.own} of your own not counted`}
                         {changes.data !== undefined &&
                             changes.data.changes.length >= DIGEST_LIMIT &&
-                            " · the first 500 lines"}
+                            ` · counted from the newest ${DIGEST_LIMIT} changes only`}
                     </span>
                     {changes.data !== undefined && (
                         <Button
