@@ -60,7 +60,7 @@ export function StateControl({
                 <StateGlyph state={state} />
                 {stateFace(state).label}
             </span>
-            <BlockedBadge blockedBy={blockedBy} />
+            <BlockedBadge blockedBy={blockedBy} itemRef={itemRef} />
             {verbs.length === 0 ? (
                 <span className="text-xs text-muted-foreground">No verb leaves this state.</span>
             ) : (

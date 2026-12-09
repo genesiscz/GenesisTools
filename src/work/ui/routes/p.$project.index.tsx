@@ -44,7 +44,11 @@ function Workspace() {
         const step =
             Object.keys(patch).some((key) => STEP_KEYS.has(key)) ||
             (urlSearch.q === undefined && patch.q !== undefined);
-        void navigate({ search: (prev) => patchWorkSearch(prev, patch), replace: !step });
+        // The setting can make every filter change a Back step (M2-29).
+        void navigate({
+            search: (prev) => patchWorkSearch(prev, patch),
+            replace: settings.tab.filterHistory === "push" ? false : !step,
+        });
     };
 
     const onOpenItem = (ref: string): void => {

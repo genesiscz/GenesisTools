@@ -10,6 +10,7 @@ import { Attachments } from "@app/work/ui/features/comments/Attachments";
 import { checklistLabel, checklistOf } from "@app/work/ui/features/comments/checklist";
 import { WatchButton } from "@app/work/ui/features/comments/WatchButton";
 import { ItemCopyMenu } from "@app/work/ui/features/share/CopyMenus";
+import { PinButton } from "@app/work/ui/features/views/PinButton";
 import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
 import type { ItemPanelProps } from "@app/work/ui/lib/contracts";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -218,6 +219,7 @@ function PanelBar({
             {data !== undefined && (
                 <WatchButton itemRef={itemRef} project={data.item.project} watching={data.watching} />
             )}
+            <PinButton kind="item" pinRef={itemRef} label={data?.item.title ?? itemRef} />
             <ItemCopyMenu itemRef={itemRef} title={data?.item.title} project={project} />
             {project !== undefined && (
                 <Link

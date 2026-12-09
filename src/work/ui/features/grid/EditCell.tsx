@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/com
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { isOpenState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
-import { Check } from "lucide-react";
+import { Check, Pencil } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 export type EditField = "severity" | "for" | "tags" | "due" | "estimate";
@@ -99,12 +99,65 @@ function said(field: EditField, node: OutlineNode): string {
     }
 }
 
+/**
+ * A tag chip of a row that filters (M3-18): a click keeps only rows with the tag, Cmd or Ctrl hides them. A second
+ * click takes the filter away again.
+ */
+function FilterChip({ name, onFilter }: { name: string; onFilter: (tag: string, exclude: boolean) => void }) {
+    return (
+        <button
+            type="button"
+            className="shrink-0 rounded focus-visible:outline-2 focus-visible:outline-vk-accent"
+            title={`Show only items tagged ${name}. Cmd-click hides them.`}
+            aria-label={`Filter by the tag ${name}`}
+            data-tag-filter={name}
+            onClick={(event) => {
+                event.stopPropagation();
+                onFilter(name, event.metaKey || event.ctrlKey);
+            }}
+        >
+            <RegistryTagChip name={name} className="pointer-events-none" />
+        </button>
+    );
+}
+
 export function EditCell({ field, node }: { field: EditField; node: OutlineNode }) {
     const [open, setOpen] = useState(false);
+    const { onTagFilter } = useGridContext();
 
     // The project rows of the page across projects are no items.
     if (node.type === "project") {
         return null;
+    }
+
+    // Tags that filter on a click: the chips are their own buttons, and the rest of the cell (a pencil on hover)
+    // opens the editor, as the t key does.
+    if (field === "tags" && onTagFilter !== undefined && node.tags.length > 0) {
+        return (
+            <Popover open={open} onOpenChange={setOpen}>
+                <span className="group/tags -mx-1 flex h-6 min-w-0 flex-1 items-center gap-1 px-1">
+                    <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+                        {node.tags.map((tag) => (
+                            <FilterChip key={tag} name={tag} onFilter={onTagFilter} />
+                        ))}
+                    </span>
+                    <PopoverTrigger asChild>
+                        <button
+                            type="button"
+                            className="flex h-6 min-w-5 flex-1 items-center justify-end rounded-sm text-vk-muted-foreground opacity-0 hover:bg-[var(--work-wash)] focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-vk-accent group-hover/tags:opacity-100"
+                            aria-label={`${said(field, node)}. Change the tags of ${node.title}`}
+                            title="Change the tags"
+                            data-edit={field}
+                        >
+                            <Pencil aria-hidden="true" className="size-3" />
+                        </button>
+                    </PopoverTrigger>
+                </span>
+                <PopoverContent align="start" side="bottom" sideOffset={4} className="w-72 p-2">
+                    {open && <Editor field={field} node={node} onDone={() => setOpen(false)} />}
+                </PopoverContent>
+            </Popover>
+        );
     }
 
     return (

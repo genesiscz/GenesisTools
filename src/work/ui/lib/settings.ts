@@ -135,6 +135,35 @@ const settingsShape = {
         .catch({ hover: true, delayMs: 600 }),
     /** What raises a note in the dashboard. */
     notify: z.object({ watched: z.boolean(), mentions: z.boolean() }).catch({ watched: true, mentions: true }),
+    /**
+     * Your last look (M2-10): where "Mark all as seen" left the journal, kept on the server so every browser shares it,
+     * and whether rows changed since then carry a dot.
+     */
+    changes: z
+        .object({
+            seen: z.object({ seq: z.number().int().nonnegative(), ts: z.string() }).nullable().catch(null),
+            mark: z.boolean().catch(true),
+        })
+        .catch({ seen: null, mark: true }),
+    /** What a click on a tag chip in a row or on a card does: filter by the tag (Cmd excludes it) or edit the tags. */
+    tagClick: z.enum(["filter", "edit"]).catch("filter"),
+    /** Tags of every project that a project hides from its pickers (M3-20); set per project. */
+    hiddenTags: z.array(z.string()).catch([]),
+    /** The projects in the sidebar: their order (the rest follow by name), the hidden ones, and count badges. */
+    sidebar: z
+        .object({
+            order: z.array(z.string()).catch([]),
+            hidden: z.array(z.string()).catch([]),
+            counts: z.boolean().catch(true),
+        })
+        .catch({ order: [], hidden: [], counts: true }),
+    /** The browser tab (M2-29): which count its title starts with, and whether a filter change adds a history entry. */
+    tab: z
+        .object({
+            count: z.enum(["none", "waits", "open"]).catch("waits"),
+            filterHistory: z.enum(["replace", "push"]).catch("replace"),
+        })
+        .catch({ count: "waits", filterHistory: "replace" }),
 };
 
 const settingsSchema = z.object(settingsShape);
@@ -172,6 +201,12 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     board: "The board: epics and features in the lanes (hidden at first), empty columns, a limit per column.",
     notify: "Notes for changes to items you watch, and for mentions of you.",
     peek: "A small card of an item: Space on a row opens it, and a pointer resting on a title opens it after the delay when hover is on.",
+    changes: "Your last look, shared by every browser, and a dot on rows changed since then.",
+    tagClick:
+        "A click on a tag chip in a row or on a card filters by the tag (Cmd-click hides it), or opens the tag editor.",
+    hiddenTags: "Tags of every project that this project hides from its tag pickers.",
+    sidebar: "The order of the projects in the sidebar, the hidden ones, and their open counts.",
+    tab: "The count at the start of the tab title, and whether a filter change adds a Back step.",
 };
 
 export function parseSettings(raw: unknown): WebSettings {
