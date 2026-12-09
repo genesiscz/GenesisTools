@@ -293,6 +293,8 @@ tools work add|edit <ref> --assignee <who|me>      tools work edit <ref> --no-as
 tools work list|outline --assignee <me|any|none|who,…>
 tools work snooze <ref> --until <YYYY-MM-DD[THH:mm]> [--note "<why>"]      tools work unsnooze <ref>
 tools work list|outline [--snoozed hide|show|only]
+tools work block <ref> <MR or PR URL | #ADO id | text> [--on <event> [--arg <value>]] [--note "<why>"]
+tools work unblock <ref> <blocker id | target | label>
 ```
 
 - **Assignee** (`fields.assignee`): who should do the item, as typed (a person, a role, a team). The worker is who
@@ -308,6 +310,12 @@ tools work list|outline [--snoozed hide|show|only]
   (`triggers-install`). An item that waits for somebody refuses it (`WAIT_EXISTS`), a day that has passed is refused
   (`SNOOZE_PAST`), a second snooze moves the day, and `unsnooze` ends it now. A new who or what of the wait ends the
   snooze as well; a new note keeps it.
+- **Outside blockers**: `block` records an MR, a PR or an ADO work item that blocks an item (`fields.blockers`).
+  READY leaves the item out, `--blocked` counts it, list rows and outline nodes carry `outsideBlockers`, and `show`
+  prints `Blocked by:` lines. The trigger kind that reads the target arms one trigger (effect `note`) per event that
+  clears it: `merged` and `closed` for an MR or a PR. An ADO item has neither, so name the event:
+  `--on state-is --arg Closed`. When one of them fires, the blocker and its other triggers go, and the change says so.
+  A text that no kind reads (`"legal sign-off"`) stays until `unblock`. A day is refused: `snooze` is for that.
 
 ## One method table, four doors
 

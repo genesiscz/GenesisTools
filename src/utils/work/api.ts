@@ -147,7 +147,10 @@ const readFilters = {
             "the last worker: me (for an owner: every item an owner worked last), none, or a session id; several: any"
         ),
     ready: z.boolean().optional().describe("open or reopened, unclaimed, not blocked, no open item below it"),
-    blocked: z.boolean().optional().describe("an open item blocks it (a blocks link from it)"),
+    blocked: z
+        .boolean()
+        .optional()
+        .describe("an open item blocks it (a blocks link from it), or an MR, PR or ADO item does (block)"),
     createdAfter: z.string().optional().describe("created at or after this day or time (ISO)"),
     createdBefore: z.string().optional().describe("created before this day or time (ISO)"),
     createdBy: oneOrMany
@@ -265,7 +268,7 @@ export const workMethods = {
             limit: z.number().int().positive().max(20000).optional(),
         }),
         result: outlineResultSchema,
-        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, assignee?, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, ready, hours? }[], truncated }`,
+        resultName: `${reply}, data: { project?, nodes: { ref, state, type, title, project, assignee?, key, above, via, depth, children, rollup: { total, open, states }, match, rank?, tags, for?, start?, due?, estimate?, updatedTs, createdTs, stateSinceTs, blockedBy, blocks, outsideBlockers?, ready, hours? }[], truncated }`,
         effect: "read",
         doc: "The whole tree of a project, of every project (one node of type project above each), or of one item: every level in order, each node with its depth, the counts below it, blockers and readiness.",
     }),
@@ -903,6 +906,52 @@ export const workMethods = {
         effect: "reversible",
         doc: "End a snooze now: its wait and its date trigger go. A real wait stays (NOT_SNOOZED).",
     }),
+    // Outside blockers (w_v164gb6b): an MR, a PR or an ADO item that blocks an item until it merges or closes.
+    block: defineMethod({
+        name: "block",
+        params: z.object({
+            ref,
+            target: z
+                .string()
+                .min(1)
+                .describe(
+                    "what blocks it: an MR or PR URL (or group/project!17, owner/repo#42), an ADO work item (URL or id), or any text that only unblock clears"
+                ),
+            kind: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "the trigger kind (gitlab-mr, github-pr, ado-item); default: the kind that accepts the target"
+                ),
+            on: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "the one event that clears it; default merged and closed (ADO needs --on state-is --arg Closed)"
+                ),
+            arg: z.string().min(1).optional().describe("the event's argument: the state of state-is"),
+            note: z.string().optional().describe("why it blocks the item"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Record an MR, a PR or an ADO work item that blocks an item (fields.blockers). READY and --blocked count it, and outline nodes carry outsideBlockers. A trigger (effect note) per event clears it when the MR or PR merges or closes; a target no kind reads stays until unblock.",
+    }),
+    unblock: defineMethod({
+        name: "unblock",
+        params: z.object({
+            ref,
+            blocker: z.string().min(1).describe("the outside blocker: its id (b12), its target or its label"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Remove an outside blocker now, with the triggers it armed.",
+    }),
     batch: defineMethod({
         name: "batch",
         params: z.object({
@@ -976,4 +1025,7 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     // Snooze (w_5ijkz4x5).
     snooze: ["ref"],
     unsnooze: ["ref"],
+    // Outside blockers (w_v164gb6b).
+    block: ["ref", "target"],
+    unblock: ["ref", "blocker"],
 };

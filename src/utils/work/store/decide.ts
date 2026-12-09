@@ -3,7 +3,17 @@ import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
-import type { Actor, CloseCheck, Item, ItemFields, ItemFieldsPatch, ItemId, Pointer, WaitingFor } from "../model/item";
+import type {
+    Actor,
+    CloseCheck,
+    Item,
+    ItemFields,
+    ItemFieldsPatch,
+    ItemId,
+    OutsideBlocker,
+    Pointer,
+    WaitingFor,
+} from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
 import type { CreatedPayload, ItemPatch, MovedPayload, ReleasedPayload, TriggeredPayload } from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
@@ -139,7 +149,17 @@ export type WorkCommand =
           note?: string;
           ifRev?: number;
       }
-    | { verb: "unsnooze"; ref: string; ifRev?: number };
+    | { verb: "unsnooze"; ref: string; ifRev?: number }
+    // Outside blockers (w_v164gb6b): the handler's kind read the target and chose the events that clear it.
+    | {
+          verb: "block";
+          ref: string;
+          blocker: Pick<OutsideBlocker, "kind" | "target" | "label" | "note">;
+          clears: Pick<TriggerDef, "on" | "arg">[];
+          ifRev?: number;
+      }
+    /** `blocker` is the blocker's id, its target or its label. */
+    | { verb: "unblock"; ref: string; blocker: string; ifRev?: number };
 
 export type WorkVerb = WorkCommand["verb"];
 
@@ -2297,6 +2317,9 @@ function guardRoles(input: {
         // Snooze (w_5ijkz4x5): a wait and a trigger, so the edit rule judges it.
         case "snooze":
         case "unsnooze":
+        // Outside blockers (w_v164gb6b): a field and its triggers, so the edit rule judges it.
+        case "block":
+        case "unblock":
             return check(command.ref, "edit");
         case "edit": {
             const stored = view.resolve(command.ref)?.item;
@@ -2587,6 +2610,10 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideSnooze(command, view, env);
         case "unsnooze":
             return decideUnsnooze(command, view, env);
+        case "block":
+            return decideBlock(command, view, env);
+        case "unblock":
+            return decideUnblock(command, view, env);
     }
 }
 
@@ -2666,13 +2693,25 @@ function decideUntrigger(cmd: Extract<WorkCommand, { verb: "untrigger" }>, view:
         );
     }
 
+    // Outside blockers (w_v164gb6b): a blocker forgets a trigger removed by hand; then only unblock clears it.
+    const blockers = item.fields.blockers ?? [];
+    const forgets = blockers.some((blocker) => blocker.triggers.includes(cmd.id));
+    const kept = blockers.map((blocker) => ({
+        ...blocker,
+        triggers: blocker.triggers.filter((id) => id !== cmd.id),
+    }));
+
     return {
         ok: true,
         changes: [
             {
                 ...base(env, item.id),
                 kind: "edited",
-                payload: { set: { fields: { triggers: rest.length > 0 ? rest : null } } },
+                payload: {
+                    set: {
+                        fields: { triggers: rest.length > 0 ? rest : null, ...(forgets ? { blockers: kept } : {}) },
+                    },
+                },
             },
         ],
         legacy: [],
@@ -2700,19 +2739,29 @@ function decideTriggerFired(
 
     const wait = item.fields.waitingFor;
     const clears = def.effect === "ready" && wait !== undefined;
+    // Outside blockers (w_v164gb6b): a firing of a blocker's trigger clears that blocker and its other triggers.
+    const blockers = item.fields.blockers ?? [];
+    const cleared = blockers.filter((blocker) => blocker.triggers.includes(def.id));
+    const clearedTriggers = new Set(cleared.flatMap((blocker) => blocker.triggers));
     const rest = (item.fields.triggers ?? []).filter(
-        (held) => held.id !== def.id && !(clears && held.fromWait === true)
+        (held) => held.id !== def.id && !(clears && held.fromWait === true) && !clearedTriggers.has(held.id)
     );
+    const left = blockers.filter((blocker) => !cleared.includes(blocker));
     const fields: ItemFieldsPatch = {
         triggers: rest.length > 0 ? rest : null,
         ...(clears ? { waitingFor: null } : {}),
+        ...(cleared.length > 0 ? { blockers: left.length > 0 ? left : null } : {}),
     };
+    const said = clears
+        ? `${cmd.text}; ${wait.until !== undefined ? "the snooze ends" : `the wait for ${wait.who} (${wait.what}) is cleared`}`
+        : cmd.text;
     const payload: TriggeredPayload = {
         trigger: def,
         event: cmd.event,
-        text: clears
-            ? `${cmd.text}; ${wait.until !== undefined ? "the snooze ends" : `the wait for ${wait.who} (${wait.what}) is cleared`}`
-            : cmd.text,
+        text:
+            cleared.length > 0
+                ? `${said}; the outside blocker ${cleared.map((blocker) => blocker.label).join(", ")} is cleared`
+                : said,
         ...(cmd.url !== undefined ? { url: cmd.url } : {}),
         set: { fields },
     };
@@ -2823,6 +2872,112 @@ function decideUnsnooze(cmd: Extract<WorkCommand, { verb: "unsnooze" }>, view: S
                 payload: { set: { fields: { waitingFor: null, triggers: rest.length > 0 ? rest : null } } },
             },
         ],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+// Outside blockers (w_v164gb6b).
+/**
+ * An outside blocker and one trigger (effect note) per event that clears it. A target no kind read gets no trigger,
+ * so only unblock clears it. The same target twice answers a noop.
+ */
+function decideBlock(cmd: Extract<WorkCommand, { verb: "block" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+
+    if (!isOpenState(item.state)) {
+        return fail("ITEM_CLOSED", `${item.id} is ${item.state}; a closed item needs no blocker.`, "ref");
+    }
+
+    const held = item.fields.blockers ?? [];
+    const same = held.find((blocker) => blocker.target === cmd.blocker.target);
+
+    if (same !== undefined) {
+        return noopDecision(
+            [item.id],
+            "BLOCKER_EXISTS",
+            `${item.id} is blocked by ${same.label} already, as ${same.id}.`
+        );
+    }
+
+    // Every id names the revision the item has once it holds them, as `trigger` makes its ids.
+    const rev = item.rev + 1;
+    const kind = cmd.blocker.kind;
+    const defs: TriggerDef[] =
+        kind === undefined
+            ? []
+            : cmd.clears.map((clear, index) => ({
+                  id: index === 0 ? `r${rev}` : `r${rev}.${index + 1}`,
+                  kind,
+                  target: cmd.blocker.target,
+                  on: clear.on,
+                  ...(clear.arg !== undefined ? { arg: clear.arg } : {}),
+                  effect: "note",
+                  addedTs: env.now,
+              }));
+    const note = cmd.blocker.note?.trim();
+    const blocker: OutsideBlocker = {
+        id: `b${rev}`,
+        ...(kind !== undefined ? { kind } : {}),
+        target: cmd.blocker.target,
+        label: cmd.blocker.label,
+        ...(note !== undefined && note.length > 0 ? { note } : {}),
+        triggers: defs.map((def) => def.id),
+        addedTs: env.now,
+    };
+    const fields: ItemFieldsPatch = {
+        blockers: [...held, blocker],
+        ...(defs.length > 0 ? { triggers: [...(item.fields.triggers ?? []), ...defs] } : {}),
+    };
+    return {
+        ok: true,
+        changes: [{ ...base(env, item.id), kind: "edited", payload: { set: { fields } } }],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+/** Removes an outside blocker now, with the triggers it armed. */
+function decideUnblock(cmd: Extract<WorkCommand, { verb: "unblock" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const held = item.fields.blockers ?? [];
+    const named = cmd.blocker.trim();
+    const gone = held.find((blocker) => blocker.id === named || blocker.target === named || blocker.label === named);
+
+    if (gone === undefined) {
+        return fail(
+            "NO_BLOCKER",
+            `${item.id} has no outside blocker ${named}; its blockers: ${held.map((blocker) => `${blocker.id} ${blocker.label}`).join(", ") || "none"}.`,
+            "blocker"
+        );
+    }
+
+    const left = held.filter((blocker) => blocker !== gone);
+    const triggers = item.fields.triggers ?? [];
+    const rest = triggers.filter((def) => !gone.triggers.includes(def.id));
+    const fields: ItemFieldsPatch = {
+        blockers: left.length > 0 ? left : null,
+        ...(rest.length !== triggers.length ? { triggers: rest.length > 0 ? rest : null } : {}),
+    };
+    return {
+        ok: true,
+        changes: [{ ...base(env, item.id), kind: "edited", payload: { set: { fields } } }],
         legacy: [],
         items: [item.id],
         diagnostics: [],

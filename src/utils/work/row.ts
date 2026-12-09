@@ -17,6 +17,8 @@ export interface ItemRow {
     parent?: string;
     /** How many items hang directly under it: its children, and the members of a handoff. */
     children?: number;
+    /** How many MRs, PRs or ADO items block it (fields.blockers, w_v164gb6b). */
+    outsideBlockers?: number;
 }
 
 export function workerLabel(worker: WorkerStamp | undefined): string | undefined {
@@ -41,6 +43,9 @@ export function toRow(item: Item, slot?: string): ItemRow {
         ...(item.severity !== undefined ? { severity: item.severity } : {}),
         ...(item.worker !== undefined ? { worker: workerLabel(item.worker) } : {}),
         ...(item.fields.assignee !== undefined ? { assignee: item.fields.assignee } : {}),
+        ...(item.fields.blockers !== undefined && item.fields.blockers.length > 0
+            ? { outsideBlockers: item.fields.blockers.length }
+            : {}),
         title: item.title,
         project: item.project,
         ...(slot !== undefined ? { slot } : {}),
