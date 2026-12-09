@@ -128,3 +128,4 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0056 | [Copy the vitrinka kit into the shared UI package and give it its look through tokens](0056-vitrinka-kit-snapshot.md) | Accepted | 2026-12-07 | D2, D4, P7 |
 | 0057 | [Keep a tag a word on the item and add a registry of facts about the word](0057-tag-registry.md) | Accepted | 2026-12-08 | UX round P1 |
 | 0058 | [Keep the dashboard's UI state in work.db, one revisioned row per namespaced key](0058-ui-state-in-work-db.md) | Accepted | 2026-12-08 | UX round P4 |
+| 0059 | [Attachments are pointers, and a pasted file is a copy in the work store's folder](0059-work-attachments-as-pointers.md) | Accepted | 2026-12-09 | UX round F2 |

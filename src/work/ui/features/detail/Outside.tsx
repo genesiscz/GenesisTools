@@ -2,6 +2,8 @@
  * What points outside the store: commits, pull requests and files as links, and the pairings with outside trackers
  * with their state. A pairing that differs here and outside offers the store's resolve: keep this side or take theirs.
  */
+
+import { ATTACHMENT_KINDS } from "@app/work/ui/features/comments/attachment-model";
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { Markdown } from "@ui/components/markdown";
@@ -110,13 +112,16 @@ export function ProofBlock({ data }: { data: ShowResult }) {
 }
 
 export function Pointers({ data }: { data: ShowResult }) {
-    if (data.pointers.length === 0) {
+    // Links and files are attachments: the Attachments section lists them with a remove button.
+    const pointers = data.pointers.filter((pointer) => !ATTACHMENT_KINDS.includes(pointer.kind));
+
+    if (pointers.length === 0) {
         return <Hint>No pointers. A finish with commits, or a worker's pointer, adds one.</Hint>;
     }
 
     return (
         <ul className="flex flex-col" data-section="pointers">
-            {data.pointers.map((pointer, index) => {
+            {pointers.map((pointer, index) => {
                 const view = pointerView(pointer);
                 return (
                     <li

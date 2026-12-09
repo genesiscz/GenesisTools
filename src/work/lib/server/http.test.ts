@@ -126,3 +126,60 @@ describe("the web door", () => {
         expect(change?.items).toContain(made.items[0].id);
     });
 });
+
+describe("attachments through the web door (ADR 0059)", () => {
+    async function attach(
+        id: string,
+        bytes: Uint8Array<ArrayBuffer>,
+        ask: { surface?: boolean } = {}
+    ): Promise<Response> {
+        const response = await handler(
+            new Request(`${ORIGIN}/api/work/attach/${id}?name=${encodeURIComponent("shot one.png")}`, {
+                method: "POST",
+                headers: {
+                    "content-type": "image/png",
+                    origin: ORIGIN,
+                    ...(ask.surface === false ? {} : { "x-work-surface": "web" }),
+                },
+                body: new Blob([bytes]),
+            })
+        );
+
+        if (response === null) {
+            throw new Error("the handler did not take the path");
+        }
+
+        return response;
+    }
+
+    test("a pasted file is copied into the store's folder, the item points at the copy, and the door serves it", async () => {
+        const made = await data<{ items: Item[] }>(await post("add", { title: "with a screenshot", type: "bug" }));
+        const id = made.items[0].id;
+        const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+
+        expect((await attach(id, bytes, { surface: false })).status).toBe(403);
+        await data<{ items: Item[] }>(await attach(id, bytes));
+
+        const shown = await data<{ pointers: { kind: string; target: string; meta?: Record<string, string> }[] }>(
+            await post("show", { ref: id }, { origin: null, surface: false })
+        );
+        const file = shown.pointers.find((pointer) => pointer.kind === "file");
+        expect(file?.target).toContain(`/work/attachments/${id}/`);
+        expect(file?.target.endsWith("-shot-one.png")).toBe(true);
+        expect(file?.meta).toEqual({ label: "shot one.png", mime: "image/png" });
+
+        const name = file?.target.split("/").at(-1) ?? "";
+        const served = await handler(new Request(`${ORIGIN}/api/work/attachment/${id}/${name}`));
+        expect(served?.status).toBe(200);
+        expect(new Uint8Array((await served?.arrayBuffer()) ?? new ArrayBuffer(0))).toEqual(bytes);
+
+        const escaped = await handler(new Request(`${ORIGIN}/api/work/attachment/${id}/..%2F..%2Fwork.db`));
+        expect(escaped?.status).toBe(404);
+
+        await data(await post("unpoint", { ref: id, kind: "file", target: file?.target ?? "" }));
+        const after = await data<{ pointers: unknown[] }>(
+            await post("show", { ref: id }, { origin: null, surface: false })
+        );
+        expect(after.pointers).toEqual([]);
+    });
+});

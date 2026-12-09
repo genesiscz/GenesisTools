@@ -48,7 +48,7 @@ export const CHANGE_BUCKET_FACE: Record<ChangeBucket, ChangeBucketFace> = {
     claimed: { label: "claimed", kinds: ["claimed"] },
     released: { label: "released", kinds: ["released"] },
     edited: { label: "edited", kinds: ["edited", "ranked"] },
-    linked: { label: "links", one: "link", kinds: ["linked", "unlinked", "pointed"] },
+    linked: { label: "links", one: "link", kinds: ["linked", "unlinked", "pointed", "unpointed"] },
     other: { label: "other changes", kinds: [] },
 };
 
@@ -89,6 +89,7 @@ export function changeBucket(change: Pick<ChangeRow, "kind" | "data">): ChangeBu
         case "linked":
         case "unlinked":
         case "pointed":
+        case "unpointed":
             return "linked";
         default:
             return "other";
