@@ -11,6 +11,7 @@ import type {
     PointedPayload,
     RankedPayload,
     UnpairedPayload,
+    UnpointedPayload,
 } from "../model/payloads";
 import { rankBetween } from "../model/rank";
 import { tagsForState } from "../model/vocab";
@@ -228,6 +229,15 @@ export function applyChange(db: Database, change: NewChange): Change {
         case "pointed":
             applyPointed(db, change);
             break;
+        case "unpointed": {
+            const { pointer } = change.payload as UnpointedPayload;
+            db.run("DELETE FROM pointers WHERE item = ? AND kind = ? AND target = ?", [
+                change.item,
+                pointer.kind,
+                pointer.target,
+            ]);
+            break;
+        }
         case "paired":
             applyPaired(db, change);
             break;

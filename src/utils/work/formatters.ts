@@ -435,6 +435,8 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         comment: writeFormatter,
         commentEdit: writeFormatter,
         commentDelete: writeFormatter,
+        point: writeFormatter,
+        unpoint: writeFormatter,
         watch: defineFormatter<WorkResults["watch"]>({
             text: (d) => [`${d.item}  ${d.watching ? "watching" : "not watching"}`],
         }),

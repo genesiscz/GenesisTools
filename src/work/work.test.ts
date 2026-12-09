@@ -663,6 +663,27 @@ describe("comments and watches (UX round P5)", () => {
         expect(notifyActionOf(quiet)).toBeNull();
     });
 
+    test("point adds a link with its label, the same pointer again updates it, and unpoint takes it off", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "with links" })).items[0];
+        await call("point", { ref: made.id, kind: "url", target: "https://example.com/spec", label: "the spec" });
+        await call("point", { ref: made.id, kind: "url", target: "https://example.com/spec", label: "the new spec" });
+        const shown = await call<ShowResult>("show", { ref: made.id });
+        expect(shown.pointers).toEqual([
+            { kind: "url", target: "https://example.com/spec", meta: { label: "the new spec" } },
+        ]);
+        const added = shown.log.find((change) => change.kind === "pointed");
+        expect(added === undefined ? "" : changeSummary(added)).toBe("  url https://example.com/spec");
+
+        await call("unpoint", { ref: made.id, kind: "url", target: "https://example.com/spec" });
+        expect((await call<ShowResult>("show", { ref: made.id })).pointers).toEqual([]);
+        expect(
+            await callWork("unpoint", { ref: made.id, kind: "url", target: "https://example.com/spec" }, session())
+        ).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "NOT_FOUND" }],
+        });
+    });
+
     test("watch, watching and show agree per watcher; off stops it", async () => {
         const made = (await call<{ items: Item[] }>("add", { type: "epic", title: "watched" })).items[0];
         expect(await call<unknown>("watch", { ref: made.id })).toEqual({ item: made.id, watching: true });

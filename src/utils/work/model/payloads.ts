@@ -79,6 +79,10 @@ export interface PointedPayload {
     pointer: Pointer;
 }
 
+export interface UnpointedPayload {
+    pointer: Pick<Pointer, "kind" | "target">;
+}
+
 export interface LoggedPayload {
     result: LogResult;
     note?: string;

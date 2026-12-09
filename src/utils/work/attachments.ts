@@ -1,0 +1,77 @@
+/**
+ * Files the owner attaches to an item (a pasted screenshot, a dropped log). Each one is copied into the work store's
+ * folder, `attachments/<item id>/<hash>-<name>`, and the item gets a pointer of kind "file" whose target is that
+ * absolute path, so an agent opens it with any file tool. The web door is the only writer of the folder; a link or a
+ * typed path is a plain pointer with no copy (ADR 0059).
+ */
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { genesisToolsDir } from "@genesiscz/utils/storage/root";
+
+/** About 20 MB: a screenshot or a log, not a video. */
+export const ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+
+const ITEM_ID = /^[wh]_[a-z0-9]+$/;
+const STORED_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
+
+/** `~/.genesis-tools/work/attachments`, beside work.db. */
+export function attachmentsDir(): string {
+    return genesisToolsDir("work", "attachments");
+}
+
+/** A file name the folder can hold: letters, digits, dots, dashes and underscores; any other run becomes one dash. */
+export function safeFileName(name: string): string {
+    const base = basename(name.replaceAll("\\", "/"))
+        .replace(/[^A-Za-z0-9._-]+/g, "-")
+        .replace(/^[-.]+/, "")
+        .slice(-120);
+    return base.length > 0 ? base : "attachment";
+}
+
+export interface StoredAttachment {
+    /** The absolute path, the target of the item's pointer. */
+    path: string;
+    /** The name inside the item's folder. */
+    file: string;
+    bytes: number;
+    /** False when the same bytes under the same name were already there. */
+    created: boolean;
+}
+
+/** Copies the bytes into the item's folder; the same bytes under the same name land on the same file. */
+export function storeAttachment(input: { item: string; name: string; bytes: Uint8Array }): StoredAttachment {
+    if (!ITEM_ID.test(input.item)) {
+        throw new Error(`An attachment belongs to an item id (w_…), not "${input.item}".`);
+    }
+
+    const hash = createHash("sha256").update(input.bytes).digest("hex").slice(0, 12);
+    const file = `${hash}-${safeFileName(input.name)}`;
+    const dir = join(attachmentsDir(), input.item);
+    const path = join(dir, file);
+    const created = !existsSync(path);
+
+    if (created) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(path, input.bytes);
+    }
+
+    return { path, file, bytes: input.bytes.byteLength, created };
+}
+
+/** Takes back a copy whose pointer the store refused, so no file stays that no item points at. */
+export function forgetAttachment(stored: StoredAttachment): void {
+    if (stored.created && existsSync(stored.path)) {
+        unlinkSync(stored.path);
+    }
+}
+
+/** The stored file of an item, or null for a name the folder cannot hold (a path, "..") or a file that is not there. */
+export function attachmentPath(item: string, file: string): string | null {
+    if (!ITEM_ID.test(item) || !STORED_FILE.test(file) || file.includes("..")) {
+        return null;
+    }
+
+    const path = join(attachmentsDir(), item, file);
+    return existsSync(path) ? path : null;
+}

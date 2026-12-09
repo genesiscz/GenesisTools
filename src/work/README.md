@@ -59,6 +59,8 @@ tools work log <ref> --result <fixed|partly|failed|limit> [--note "<text>"] [--m
 tools work reopen <ref> --why "<text>" [--deliver never]
 tools work comment <ref> "<text>"      tools work comment-edit <ref> <id> "<text>"      tools work comment-delete <ref> <id>
 tools work watch <ref> [--off]      tools work watching [--who me|owner|<session>]
+tools work point <ref> <url|file|pr|commit|…> <target> [--label "<text>"] [--mime <type>]
+tools work unpoint <ref> <kind> <target>      (a stored file stays under ~/.genesis-tools/work/attachments/)
 tools work tags [--all] [--q <part>] [--project <p>]      tools work tag-set <name> [--saved] [--color <c>]
 tools work tag-rename <from> <to> [--project <p>]      tools work tag-delete <name> [--project <p>]
 tools work ui-get <key,…>      tools work ui-set <key> '<json>' [--if-rev <n>]
@@ -179,7 +181,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`, `point`, `unpoint`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run

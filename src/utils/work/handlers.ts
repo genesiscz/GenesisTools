@@ -186,6 +186,8 @@ export interface WorkResults {
     comment: WriteData;
     commentEdit: WriteData;
     commentDelete: WriteData;
+    point: WriteData;
+    unpoint: WriteData;
     watch: { item: string; watching: boolean };
     watching: { items: string[] };
     log: WriteData;
@@ -1035,6 +1037,19 @@ export const workHandlers: WorkHandlers = {
 
     async commentDelete(p, session) {
         return run(session, { verb: "comment-delete", ref: p.ref, comment: p.comment });
+    },
+
+    async point(p, session) {
+        const meta: Record<string, string> = {
+            ...(p.label !== undefined ? { label: p.label } : {}),
+            ...(p.mime !== undefined ? { mime: p.mime } : {}),
+        };
+        const pointer = { kind: p.kind, target: p.target, ...(Object.keys(meta).length > 0 ? { meta } : {}) };
+        return run(session, { verb: "point", ref: p.ref, pointer });
+    },
+
+    async unpoint(p, session) {
+        return run(session, { verb: "unpoint", ref: p.ref, kind: p.kind, target: p.target });
     },
 
     async watch(p, session) {
