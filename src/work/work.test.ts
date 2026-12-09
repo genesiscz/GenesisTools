@@ -253,6 +253,8 @@ describe("doors", () => {
             "work_reopen",
             "work_show",
             "work_spot",
+            // Sprints (w_jdvvcrif): a read method is its own tool.
+            "work_sprints",
             "work_tags",
             "work_tree",
             "work_triage",
@@ -1477,5 +1479,18 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
         expect(block.args).toEqual(["ref", "target"]);
         expect(block.flags).toEqual(expect.arrayContaining(["--kind", "--on", "--arg", "--note", "--if-rev"]));
         expect((await commandOf("unblock")).args).toEqual(["ref", "blocker"]);
+    });
+
+    test("sprints: sprint-set takes the name as an argument and --start, --end, --project, --id; sprint-delete the sprint", async () => {
+        const set = await commandOf("sprintSet");
+        expect(set.aliases).toContain("sprint-set");
+        expect(set.args).toEqual(["name"]);
+        expect(set.flags).toEqual(expect.arrayContaining(["--start", "--end", "--project", "--id", "--dry-run"]));
+        const remove = await commandOf("sprintDelete");
+        expect(remove.aliases).toContain("sprint-delete");
+        expect(remove.args).toEqual(["sprint"]);
+        expect((await commandOf("sprints")).flags).toEqual(
+            expect.arrayContaining(["--project", "--projects", "--current"])
+        );
     });
 });

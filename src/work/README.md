@@ -181,7 +181,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -295,6 +295,8 @@ tools work snooze <ref> --until <YYYY-MM-DD[THH:mm]> [--note "<why>"]      tools
 tools work list|outline [--snoozed hide|show|only]
 tools work block <ref> <MR or PR URL | #ADO id | text> [--on <event> [--arg <value>]] [--note "<why>"]
 tools work unblock <ref> <blocker id | target | label>
+tools work sprints [--project <p>] [--current]      tools work sprint-set <name> --start <day> --end <day> [--project <p>]
+tools work sprint-set [<new name>] --id <s_…> [--start <day>] [--end <day>]      tools work sprint-delete <id | name>
 ```
 
 - **Assignee** (`fields.assignee`): who should do the item, as typed (a person, a role, a team). The worker is who
@@ -316,6 +318,12 @@ tools work unblock <ref> <blocker id | target | label>
   clears it: `merged` and `closed` for an MR or a PR. An ADO item has neither, so name the event:
   `--on state-is --arg Closed`. When one of them fires, the blocker and its other triggers go, and the change says so.
   A text that no kind reads (`"legal sign-off"`) stays until `unblock`. A day is refused: `snooze` is for that.
+- **Sprints**: a sprint is a named span of local days in one project (`sprints` table, not journaled, ADR 0060).
+  `sprintSet` (`sprint-set`) creates one from a name, `--start` and `--end` in this folder's project (or
+  `--project`), and changes one found by its name or `--id`. Two sprints of one project never share a day
+  (`SPRINT_OVERLAP`), so `sprints --current` gives at most one sprint per project: the band the UI draws. A name is
+  unique within its project (`SPRINT_NAME_TAKEN`). `sprintDelete` (`sprint-delete`) removes one. Items are not
+  changed; a sprint only names days.
 
 ## One method table, four doors
 

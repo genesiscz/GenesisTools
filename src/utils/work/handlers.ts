@@ -81,7 +81,16 @@ import {
 import type { Resolved } from "./rules/resolve";
 import type { RoleAsk } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
-import { isSnoozeUntil, localMinute } from "./snooze";
+import { isCalendarDay, isSnoozeUntil, localMinute } from "./snooze";
+import {
+    findSprint,
+    listSprints,
+    overlappingSprint,
+    deleteSprint as removeSprint,
+    type SprintRow,
+    saveSprint,
+    sprintNamed,
+} from "./sprints";
 import type { CloseCheckPatch, ReviewTarget, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
@@ -251,6 +260,10 @@ export interface WorkResults {
     // Outside blockers (w_v164gb6b).
     block: WriteData;
     unblock: WriteData;
+    // Sprints (w_jdvvcrif).
+    sprints: { today: string; sprints: SprintRow[] };
+    sprintSet: { sprint: SprintRow };
+    sprintDelete: { sprint: SprintRow };
     triggers: TriggersResult;
     triggersRun: TriggerRunReport;
     batch: Reply<unknown>[];
@@ -481,6 +494,11 @@ function snoozedHidden(db: WorkContext["db"], query: ListQuery): Diagnostic[] {
 /** The events that clear an outside blocker when none is given: it merged, or it was closed without a merge. */
 const BLOCKER_EVENTS: readonly string[] = ["merged", "closed"];
 
+/** Today as a local day YYYY-MM-DD, by the session's clock. */
+function localDay(session: WorkSession): string {
+    return localMinute(new Date(nowOf(session))).slice(0, 10);
+}
+
 function strip<T extends Record<string, unknown>>(value: T): T {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
@@ -608,7 +626,8 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
 }
 
 function isDay(value: string): boolean {
-    return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+    // Strict since the followups round (2026-12-09): Date.parse took 2027-02-30 as a day.
+    return isCalendarDay(value);
 }
 
 /** A planning date must be a real day. The check is here and not in the schema, so the reply names the flag. */
@@ -2272,6 +2291,117 @@ export const workHandlers: WorkHandlers = {
 
     async unblock(p, session) {
         return run(session, strip({ verb: "unblock" as const, ref: p.ref, blocker: p.blocker, ifRev: p.ifRev }));
+    },
+
+    // Sprints (w_jdvvcrif): a named span of local days per project; the current one is the band the UI draws.
+    async sprints(p, session) {
+        const today = localDay(session);
+        const projects = listOf(p.projects) ?? (p.project !== undefined ? [p.project] : undefined);
+        return okReply("sprints", {
+            today,
+            sprints: listSprints(session.ctx.db, strip({ projects, today, current: p.current })),
+        });
+    },
+
+    async sprintSet(p, session) {
+        const db = session.ctx.db;
+        const today = localDay(session);
+        const byId = p.id !== undefined ? findSprint(db, p.id, today) : null;
+
+        if (p.id !== undefined && byId === null) {
+            return failReply("sprintSet", [errorDiagnostic("NOT_FOUND", `No sprint ${p.id}.`, "id")]);
+        }
+
+        const project = p.project?.trim() || byId?.project || session.ctx.project;
+        const held = byId ?? (p.name !== undefined ? sprintNamed(db, project, p.name, today) : null);
+        // Found by its name, the sprint keeps its spelling; --id renames it.
+        const name = byId !== null ? p.name?.trim() || byId.name : (held?.name ?? p.name?.trim());
+        const start = p.start?.trim() || held?.start;
+        const end = p.end?.trim() || held?.end;
+
+        if (name === undefined) {
+            return failReply("sprintSet", [errorDiagnostic("NAME_REQUIRED", "A new sprint needs a name.", "name")]);
+        }
+
+        if (start === undefined || end === undefined) {
+            return failReply("sprintSet", [
+                errorDiagnostic(
+                    "DATES_REQUIRED",
+                    `The new sprint ${name} needs --start and --end, each a day YYYY-MM-DD.`,
+                    start === undefined ? "start" : "end"
+                ),
+            ]);
+        }
+
+        for (const [field, day] of [
+            ["start", start],
+            ["end", end],
+        ] as const) {
+            if (!isDay(day)) {
+                return failReply("sprintSet", [
+                    errorDiagnostic("INVALID_DATE", `--${field} takes a day YYYY-MM-DD, not "${day}".`, field),
+                ]);
+            }
+        }
+
+        if (end < start) {
+            return failReply("sprintSet", [
+                errorDiagnostic("SPRINT_DATES", `${name} would end on ${end}, before it starts on ${start}.`, "end"),
+            ]);
+        }
+
+        const id = held?.id ?? `s_${(session.ctx.random ?? randomItemSuffix)()}`;
+        const dryRun = session.call.dryRun === true;
+        // The checks run under the write lock, so two writers cannot both take the same days.
+        const outcome = inTransaction(db, dryRun, (): Reply<{ sprint: SprintRow }> => {
+            const named = sprintNamed(db, project, name, today);
+
+            if (named !== null && named.id !== id) {
+                return failReply("sprintSet", [
+                    errorDiagnostic(
+                        "SPRINT_NAME_TAKEN",
+                        `${project} has a sprint ${named.name} already (${named.id}); give another name, or change that one.`,
+                        "name"
+                    ),
+                ]);
+            }
+
+            const other = overlappingSprint(db, { id, project, start, end }, today);
+
+            if (other !== null) {
+                return failReply("sprintSet", [
+                    errorDiagnostic(
+                        "SPRINT_OVERLAP",
+                        `${name} (${start} to ${end}) shares days with ${other.name} (${other.start} to ${other.end}, ${other.id}) in ${project}; a project has one sprint a day.`,
+                        "start"
+                    ),
+                ]);
+            }
+
+            saveSprint(db, { id, project, name, start, end }, nowOf(session));
+            const sprint = findSprint(db, id, today);
+            return sprint === null
+                ? failReply("sprintSet", [errorDiagnostic("NOT_FOUND", `No sprint ${id}.`, "id")])
+                : okReply("sprintSet", { sprint }, dryRun ? { dryRun } : {});
+        });
+        return outcome;
+    },
+
+    async sprintDelete(p, session) {
+        const db = session.ctx.db;
+        const today = localDay(session);
+        const project = p.project?.trim() || session.ctx.project;
+        const sprint = findSprint(db, p.sprint.trim(), today) ?? sprintNamed(db, project, p.sprint, today);
+
+        if (sprint === null) {
+            return failReply("sprintDelete", [
+                errorDiagnostic("NOT_FOUND", `No sprint ${p.sprint} in ${project}.`, "sprint"),
+            ]);
+        }
+
+        const dryRun = session.call.dryRun === true;
+        inTransaction(db, dryRun, () => removeSprint(db, sprint.id));
+        return okReply("sprintDelete", { sprint }, dryRun ? { dryRun } : {});
     },
 
     async batch(p, session) {
