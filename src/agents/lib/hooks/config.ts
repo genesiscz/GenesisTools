@@ -402,6 +402,12 @@ export interface ModsConfig {
      * whole minutes or hours since (`(5m ago)`), which changes once a minute for every row together.
      */
     toolTime: { enabled: boolean; ago: boolean };
+    /**
+     * Live times on the band (a cache countdown, an agent's run time). `seconds`: `last-minute` counts in seconds only
+     * under a minute (`4m`, then `42s`), `always` counts every second (`4m 05s`). Each change of a drawn time redraws
+     * every row of the transcript, so `always` costs one full redraw a second while a time shows.
+     */
+    live: { seconds: "always" | "last-minute" };
     /** The running tool, its time and the working subagents on the spinner line. */
     spinner: { enabled: boolean };
     /**

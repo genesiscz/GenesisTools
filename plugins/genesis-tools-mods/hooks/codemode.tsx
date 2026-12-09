@@ -29,6 +29,7 @@ import type { OpenScripts, ScriptCall, ScriptFacts, ScriptPart } from "../types"
 import { askOnRow } from "./ask-row";
 import { grouped, shownPath } from "./line-fold";
 import { CODEMODE_DEFINITION, METRICS_SPOOL_VERSION, type SpoolEvent, spoolEvents } from "./metrics";
+import { noteRedraw } from "./render-profile";
 import type { ModsSettings } from "./settings";
 import { appendJsonl, type Host, isRecord, logMod } from "./shared";
 import { callTimeText, toolTimeClock } from "./tool-time";
@@ -765,7 +766,7 @@ function persist(ctx: NoteContext, facts: ScriptFacts, change: { call?: string; 
             } while (entry.dirty);
 
             if (facts.loop === "main" && facts.topRepeat) {
-                ctx.host.redraw();
+                ctx.host.redraw("codemode");
             }
         } catch (error) {
             await logMod(ctx.host, "codemode", { event: "state-failed", error: String(error) }).catch(() => undefined);
@@ -911,6 +912,7 @@ async function leadRow(
     // A row that held the lead must draw again, hidden. A write from inside a draw does not redraw the rows that
     // read it (seen in the plugin test kit, 2026-12-07), so ask once; a lead moves at most once per row drawn.
     if (current !== undefined) {
+        noteRedraw("codemode.leadRow");
         $.ui.invalidate("ui.render");
     }
 
@@ -1232,6 +1234,7 @@ export function claimHeader(
         }
 
         if (held && held.holder !== holder) {
+            noteRedraw("codemode.claimHeader");
             $.ui.invalidate("ui.render");
         }
     }

@@ -47,7 +47,7 @@ async function beat(host: Host): Promise<void> {
     agents = list.filter((agent) => BUSY.has(agent.status)).length;
 
     if (running.size > 0 || agents > 0) {
-        host.redraw();
+        host.redraw("spinner");
     }
 }
 

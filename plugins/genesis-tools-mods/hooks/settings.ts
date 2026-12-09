@@ -49,6 +49,8 @@ export interface ModsSettings {
     askRow: { enabled: boolean };
     /** The local start time of each tool call under `[ask]` (or in its place); `ago` adds `(5m ago)`. */
     toolTime: { enabled: boolean; ago: boolean };
+    /** `seconds`: a live time counts in seconds always, or only under a minute (`live.ts`). */
+    live: { seconds: "always" | "last-minute" };
     spinner: { enabled: boolean };
     /**
      * Code-mode (REPL) scripts (`codemode.tsx`): `side` where `[ask]` and the time go, `probes` how a one-line Read
@@ -258,6 +260,7 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             enabled: enabled("toolTime", d.toolTime.enabled),
             ago: bool(part("toolTime").ago, d.toolTime.ago),
         },
+        live: { seconds: pick(part("live").seconds, ["always", "last-minute"], d.live.seconds) },
         spinner: { enabled: enabled("spinner", d.spinner.enabled) },
         codemode: {
             enabled: bool(code.enabled, d.codemode.enabled),

@@ -22,6 +22,7 @@ export const MODS_DEFAULTS: ModsSettings = {
     },
     askRow: { enabled: false },
     toolTime: { enabled: false, ago: true },
+    live: { seconds: "last-minute" },
     spinner: { enabled: false },
     codemode: {
         enabled: false,

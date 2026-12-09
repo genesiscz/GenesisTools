@@ -993,6 +993,8 @@ test("a group of many calls draws at once while its notes are read, and draws th
     expect(await ui.findAll({ type: "Code" })).toHaveLength(0);
 
     release();
+    // Reads that end within 250 ms share one redraw.
+    await clock.advance(250);
     let codes = 0;
 
     for (let tries = 0; tries < 200 && codes === 0; tries += 1) {

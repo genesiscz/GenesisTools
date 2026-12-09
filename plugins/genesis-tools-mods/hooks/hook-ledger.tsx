@@ -309,7 +309,7 @@ export async function ledgerClassic(host: Host, input: unknown, answer: unknown)
                 dropped,
             },
         ].slice(-RECENT);
-        host.redraw();
+        host.redraw("hook-ledger");
 
         return dropped.length ? kept : undefined;
     }
@@ -324,7 +324,7 @@ export const hookLedger: Feature = {
         if (key !== storeKey) {
             storeKey = key;
             ledger = ledgerOf(await host.storeGet(key).catch(() => undefined)) ?? EMPTY;
-            host.redraw();
+            host.redraw("hook-ledger");
         }
     },
     compacted(_host, agentId) {
@@ -405,7 +405,7 @@ async function hooksPane(host: Host, kit: Kit): Promise<RenderElement> {
         ledger = EMPTY;
         save(host);
         recent = [];
-        host.redraw();
+        host.redraw("hook-ledger");
     };
 
     return sidebarFrame(
@@ -424,7 +424,7 @@ async function hooksPane(host: Host, kit: Kit): Promise<RenderElement> {
                         onPress: () => {
                             dedupeHere = !dedupe;
                             void logMod(host, "hooks", { event: "dedupe-switch", on: dedupeHere });
-                            host.redraw();
+                            host.redraw("hook-ledger");
                         },
                     },
                     {
@@ -469,7 +469,7 @@ async function hooksPane(host: Host, kit: Kit): Promise<RenderElement> {
                                 isDim: entry.at !== opened,
                                 onPress: () => {
                                     opened = entry.at === opened ? undefined : entry.at;
-                                    host.redraw();
+                                    host.redraw("hook-ledger");
                                 },
                             },
                             <Text

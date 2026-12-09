@@ -75,7 +75,12 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   while `[ask]` is off. The time is session state per `tool_use_id`, noted as the call starts, so it survives a reload
   of the mod; rows from before the mod ran (a resumed session) show none. `ago` counts wall-clock minutes, so every
   row changes at the same minute and the one live clock redraws once a minute.
+- `live` (`seconds` `last-minute`): live times on the band count in seconds only under a minute (`4m`, then
+  `42s`); `always` counts every second. Each change of a drawn time redraws every row of the transcript.
 - `spinner`: the spinner line names the running tool, its time and the working subagents.
+- Render timing: every row and band render adds its time per phase to `mods.render` in the metrics spool, summed per
+  10 s window (`kind` `window`), with each render over 50 ms its own event (`kind` `slow`) and each redraw counted
+  under `component` `redraw` by the feature that asked for it (`render-profile.ts`).
 - `cacheBand`: the prompt cache countdown of this session and of the others close to expiry.
 - `tmpUsage`: what the session keeps on disk and the free disk (`/mod-tmp`).
 - `agentsBand`: one band row per working subagent with model, age, idle time and tool calls (`/mod-agents`).

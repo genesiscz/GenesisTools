@@ -9,6 +9,13 @@ const HOUR = 3_600_000;
 /** When the earliest live time drawn since the last tick changes its text. */
 let due: number | undefined;
 let started = false;
+/** `mods.live.seconds`: below this many ms a live time counts in seconds, above it in whole minutes. */
+let secondsUnder = 60_000;
+
+/** Sets `mods.live.seconds`: `always` counts in seconds at any length, `last-minute` only under a minute. */
+export function setLiveSeconds(mode: "always" | "last-minute"): void {
+    secondsUnder = mode === "always" ? Number.POSITIVE_INFINITY : 60_000;
+}
 
 function changesAt(at: number): void {
     due = due === undefined ? at : Math.min(due, at);
@@ -22,6 +29,13 @@ function untilNextUp(ms: number): number {
 /** How long since `at`: `12s`, `4m 05s`, `1h 02m`; for a run time or an idle time, which take no "ago". */
 export function liveSince(at: number, now = Date.now()): string {
     const ms = Math.max(0, now - at);
+
+    // A time over a minute moves once a minute (`mods.live.seconds`): each change redraws every row of the transcript.
+    if (ms >= secondsUnder && ms < HOUR) {
+        changesAt(now + 60_000 - (ms % 60_000));
+        return `${Math.floor(ms / 60_000)}m`;
+    }
+
     changesAt(now + untilNextUp(ms));
 
     return shortDuration(ms);
@@ -66,6 +80,12 @@ export function liveLeft(until: number, options: { unit?: "second" | "minute"; n
         return `${Math.ceil(ms / 60_000)}m`;
     }
 
+    if (ms > secondsUnder) {
+        // Whole minutes rounded up until the last minute, which counts in seconds.
+        changesAt(now + Math.min(ms - secondsUnder, ms % 60_000 || 60_000));
+        return `${Math.ceil(ms / 60_000)}m`;
+    }
+
     changesAt(now + (ms % 1_000 || 1_000));
 
     return shortDuration(ms);
@@ -81,7 +101,7 @@ export function startLiveClock(host: Host): void {
     host.every(1_000, () => {
         if (due !== undefined && Date.now() >= due) {
             due = undefined;
-            host.redraw();
+            host.redraw("live");
         }
     });
 }
@@ -94,4 +114,5 @@ export function liveDue(): number | undefined {
 /** Forgets the due time: a test starts over. */
 export function forgetLive(): void {
     due = undefined;
+    secondsUnder = 60_000;
 }

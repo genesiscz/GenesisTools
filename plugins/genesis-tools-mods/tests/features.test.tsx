@@ -103,7 +103,7 @@ import {
     takeLinkedPullRequestNote,
     targetFor,
 } from "../hooks/links";
-import { forgetLive, liveAgo, liveDue, liveLeft, liveSince, liveWallAgo } from "../hooks/live";
+import { forgetLive, liveAgo, liveDue, liveLeft, liveSince, liveWallAgo, setLiveSeconds } from "../hooks/live";
 import { bareDescription } from "../hooks/model-label";
 import { takesSeveral } from "../hooks/option-labels";
 import {
@@ -1682,12 +1682,28 @@ test("live times: the text, and when it next changes", async () => {
     const now = 1_000_000;
 
     forgetLive();
+    setLiveSeconds("always");
     expect(liveAgo(now - 14_250, { now })).toBe("14s ago");
     // "14s" reads "15s" in 750 ms.
     expect(liveDue()).toBe(now + 750);
     expect(liveSince(now - 125_000, now)).toBe("2m 05s");
     expect(liveLeft(now + 4 * 60_000 + 500, { now })).toBe("4m 00s");
     expect(liveDue()).toBe(now + 500);
+
+    // `mods.live.seconds` `last-minute` (the default): over a minute a time moves once a minute, since each change
+    // redraws every row of the transcript; under a minute it counts in seconds.
+    forgetLive();
+    expect(liveSince(now - 125_000, now)).toBe("2m");
+    expect(liveDue()).toBe(now + 55_000);
+    expect(liveSince(now - 14_250, now)).toBe("14s");
+    forgetLive();
+    expect(liveLeft(now + 4 * 60_000 + 500, { now })).toBe("5m");
+    expect(liveDue()).toBe(now + 500);
+    forgetLive();
+    // 1m 20s left reads "2m" until 1m 00s is left, then counts in seconds.
+    expect(liveLeft(now + 80_000, { now })).toBe("2m");
+    expect(liveDue()).toBe(now + 20_000);
+    expect(liveLeft(now + 42_000, { now })).toBe("42s");
 
     // Minutes only change once a minute, so a dim chip does not redraw every second.
     forgetLive();
@@ -5845,11 +5861,12 @@ test("the band above the prompt draws while every engine call of its rows is hel
     expect(held).toBeGreaterThan(0);
     const ui = await mounting;
 
-    // The held reads end and change what the rows show: the band is drawn again, by itself.
+    // The held reads end and change what the rows show: the band is drawn again, by itself, once the reads that end
+    // within 250 ms have joined one redraw.
     const drawn = draws;
     isHeld = false;
     release();
-    await clock.advance(100);
+    await clock.advance(300);
     expect(draws).toBeGreaterThan(drawn);
 
     // With every row read once, a draw waits for none of the engine calls of its new reads: no clock time passes.

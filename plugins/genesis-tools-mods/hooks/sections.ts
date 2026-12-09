@@ -302,11 +302,20 @@ export function heldByKey<T>({
     same,
     now = Date.now,
     kept = 500,
+    blank,
+    changed,
 }: {
     freshMs: number;
     same: (held: T, read: T) => boolean;
     now?: () => number;
     kept?: number;
+    /**
+     * A first read that draws the same as nothing held: no change, so no redraw. Most rows have no diffs, and each
+     * such first read asked for a redraw of every row (2026-12-09: 196 redraws in 35 s over 15 sessions).
+     */
+    blank?: (value: T) => boolean;
+    /** Hears each read that changed what is held: `first` when nothing was held (never read, or dropped past `kept`). */
+    changed?: (key: string, first: boolean) => void;
 }): HeldTable<T> {
     const values = new Map<string, { at: number; value: T }>();
     const running = new Map<string, Promise<boolean>>();
@@ -330,7 +339,13 @@ export function heldByKey<T>({
                         values.delete(values.keys().next().value ?? key);
                     }
 
-                    return before === undefined || !same(before.value, value);
+                    const differs = before === undefined ? !blank?.(value) : !same(before.value, value);
+
+                    if (differs) {
+                        changed?.(key, before === undefined);
+                    }
+
+                    return differs;
                 },
                 () => false
             )

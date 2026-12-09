@@ -119,7 +119,7 @@ export function refreshAgentDetails(host: Host): Promise<void> {
 
         if (chosen) {
             await loadTail(host, chosen.id).catch(() => undefined);
-            host.redraw();
+            host.redraw("agents-band");
         }
     })()
         .catch((error: unknown) => logMod(host, "agents", { event: "details-failed", error: String(error) }))
@@ -293,7 +293,7 @@ async function loadWorkers(host: Host): Promise<void> {
 
     if (JSON.stringify(next) !== JSON.stringify(workers)) {
         workers = next;
-        host.redraw();
+        host.redraw("agents-band");
     }
 }
 
@@ -307,7 +307,7 @@ export function recordSpawn(host: Host, e: AgentSpawnInput, result: AgentSpawnRe
 
     const model = result.model || e.model || e.parentModel;
     spawned = { ...spawned, [agentId]: { model, description: bareDescription(e.description), at: Date.now() } };
-    host.redraw();
+    host.redraw("agents-band");
 }
 
 /** Remembers where the session's transcripts are, from any classic hook input. */
@@ -462,7 +462,7 @@ async function loadTail(host: Host, agentId: string): Promise<void> {
     tails.set(agentId, { at: Date.now(), said, mark });
 
     if (said !== held?.said) {
-        host.redraw();
+        host.redraw("agents-band");
     }
 }
 
@@ -581,7 +581,7 @@ export async function agentsRow(host: Host, ui: ElementTable, columns: number): 
     const late = all.filter((facts) => facts.late).length;
     const toggle = () => {
         expanded = !isOpen;
-        host.redraw();
+        host.redraw("agents-band");
     };
     const row = (facts: AgentFacts) => {
         const tail = tailOf(facts, now);
@@ -703,7 +703,7 @@ async function agentsPane(host: Host, kit: Kit): Promise<RenderElement> {
                 isDim: !isChosen,
                 onPress: () => {
                     selected = facts.agent.id;
-                    host.redraw();
+                    host.redraw("agents-band");
                 },
             },
             <Text dimColor={!facts.late} color={facts.late ? "red" : undefined}>

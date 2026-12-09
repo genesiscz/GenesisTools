@@ -38,6 +38,7 @@ const DEFAULT_MODS: ModsConfig = {
     },
     askRow: { enabled: false },
     toolTime: { enabled: false, ago: true },
+    live: { seconds: "last-minute" },
     spinner: { enabled: false },
     codemode: {
         enabled: false,
@@ -157,6 +158,7 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             enabled: enabled("toolTime", base.toolTime.enabled),
             ago: boolOr(partOf(held.toolTime).ago, base.toolTime.ago),
         },
+        live: { seconds: oneOf(partOf(held.live).seconds, ["always", "last-minute"], base.live.seconds) },
         spinner: { enabled: enabled("spinner", base.spinner.enabled) },
         codemode: {
             enabled: boolOr(code.enabled, base.codemode.enabled),
@@ -362,6 +364,7 @@ const MOD_CHOICES: Record<string, readonly string[]> = {
     "codemode.rows": ["label", "engine"],
     "codemode.code": ["open", "button", "summary"],
     "codemode.codeWrap": ["cut", "wrap"],
+    "live.seconds": ["always", "last-minute"],
     "codemode.mark": ["dot", "none"],
     "agentModel.format": ["label", "short", "version"],
     "agentRow.format": ["label", "short", "version"],
@@ -436,6 +439,7 @@ export const MODS_HOOK_SECTION: HookConfigSection<ModsConfig> = {
         "mods.agentModel.<enabled|format>",
         "mods.agentRow.<enabled|format|effort>",
         "mods.toolTime.<enabled|ago>",
+        "mods.live.seconds",
         "mods.codemode.<enabled|side|probes|paths|fold|foldAt|repeatAt|spinner|hint|errors|writes|breaks|results|rows|code|codeLines|codeWrap|mark>",
         "mods.<decisions|inbox|links|git|askRow|spinner>.enabled",
         "mods.decisions.<chip|expand|history|enter>",

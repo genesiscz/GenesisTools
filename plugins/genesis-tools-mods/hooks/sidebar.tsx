@@ -98,7 +98,7 @@ export async function pressed(host: Host, key: string, text: string, tone: Tone 
         host.toast(`${kind === "ok" ? "✓" : "✗"} ${text}`);
     }
 
-    host.redraw();
+    host.redraw("sidebar");
 }
 
 /** The status bar's text: the last press's result, else the focused Button's hint, else how to reach the hints. */
