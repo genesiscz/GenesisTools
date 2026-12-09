@@ -2,6 +2,8 @@
  * One comment in the activity (M1-23, M3-21, W3-24): its text with mentions as links, an "edited" mark, Reply, and
  * Edit and Delete on your own comments. The store keeps every earlier text in its journal; an edit can be undone.
  */
+
+import { CopyLineLink } from "@app/work/ui/features/detail/LineLink";
 import { InlineError, MARKDOWN_CLASS } from "@app/work/ui/features/detail/parts";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { writeWork } from "@app/work/ui/lib/hooks";
@@ -33,6 +35,7 @@ export function CommentBody({
     onDoneEditing,
     onReply,
     onOpenItem,
+    link,
 }: {
     comment: ShownCommentLine;
     itemRef: string;
@@ -43,6 +46,8 @@ export function CommentBody({
     onDoneEditing: () => void;
     onReply: () => void;
     onOpenItem?: (ref: string) => void;
+    /** The address of this comment's line (`/item/<ref>#log-<seq>`); Copy link copies it (M3-15). */
+    link?: string;
 }) {
     const client = useQueryClient();
     const [asking, setAsking] = useState(false);
@@ -137,6 +142,7 @@ export function CommentBody({
                         <Button size="sm" variant="ghost" onClick={onReply} aria-label={`Reply to ${comment.writer}`}>
                             Reply
                         </Button>
+                        {link !== undefined && <CopyLineLink link={link} />}
                         {comment.own && (
                             <>
                                 <Button size="sm" variant="ghost" onClick={onEdit} aria-label="Edit your comment">

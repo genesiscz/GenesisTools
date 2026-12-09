@@ -282,6 +282,13 @@
     color: color-mix(in oklch, var(--primary) 55%, var(--muted-foreground));
 }
 
+/* The activity line an address names (#log-<seq>, M2-24). */
+li[data-anchored] {
+    border-radius: 0.375rem;
+    background: var(--work-wash);
+    box-shadow: inset 2px 0 0 var(--primary);
+}
+
 /* The kit's own tokens per look: Cyberpunk turns the lines, the raised surfaces and the accent to its cyan, Gold
    bento raises its surfaces warm and rounds the rows. Native keeps the theme's values. With the kit palette
    (data-look="vitrinka" on the same root) the kit's tokens win, so these stay out (W3-44); the sidebar's tokens are
