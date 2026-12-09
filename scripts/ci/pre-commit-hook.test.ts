@@ -650,3 +650,14 @@ test("committing a staged type error leaves project typechecking to pre-push", (
     expect(commit.code, commit.out).toBe(0);
     expect(existsSync(join(repo, ".git/genesis-typecheck"))).toBe(false);
 });
+
+test("the pre-push lint-rules stage lints the pushed commit (--tip), not the files on disk", () => {
+    const hook = readFileSync(join(ROOT, ".githooks/pre-push"), "utf8");
+    const stages = hook.split("\n").filter((line) => line.includes("stage lint-rules "));
+
+    expect(stages).toHaveLength(2);
+
+    for (const line of stages) {
+        expect(line).toContain('--tip "$local_sha"');
+    }
+});

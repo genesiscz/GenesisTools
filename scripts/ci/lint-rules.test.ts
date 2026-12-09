@@ -1765,6 +1765,104 @@ describe("the agent and model ratchet rules (❓ DECISION 22 b)", () => {
         }
     }, 30_000);
 
+    // The pre-push hook passes --tip: a pushed commit that breaks a rule must fail while a fix sits uncommitted on disk,
+    // which let a push of two Swift rule errors pass on 2026-12-09 (w_r7j3kodn).
+    test("--tip lints the pushed commit, not the disk, and refuses rule files that differ from it", () => {
+        const dir = mkdtempSync(join(tmpdir(), "lint-tip-"));
+        const run = (args: string[]) => {
+            const result = spawnSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+                cwd: dir,
+                encoding: "utf8",
+                env: { ...process.env },
+            });
+            expect(result.status, result.stderr).toBe(0);
+            return result.stdout.trim();
+        };
+        const lint = (...args: string[]) =>
+            spawnSync(process.execPath, [join(import.meta.dir, "lint-rules.ts"), "--no-rosters", ...args], {
+                cwd: dir,
+                env: process.env,
+                encoding: "utf8",
+            });
+        const broken = {
+            "src/offender.ts": 'export const id = "claude-opus-5";\n',
+            "src/agent.ts": 'if (agent === "grok") {\n}\n',
+            "Native.swift": "let ready = sem.wait()\n",
+        };
+        const fixed = {
+            "src/offender.ts": 'export const id = "fixed";\n',
+            "src/agent.ts": "export const agent = 1;\n",
+            "Native.swift": "let ready = sem.wait(timeout: .now() + 1)\n",
+        };
+        const put = (files: Record<string, string>) => {
+            for (const [file, text] of Object.entries(files)) {
+                writeFileSync(join(dir, file), text);
+            }
+        };
+
+        try {
+            mkdirSync(join(dir, "src"));
+            writeFileSync(join(dir, "biome.json"), "{}");
+            writeFileSync(join(dir, "src/clean.ts"), "export const a = 1;\n");
+            run(["init", "-q"]);
+            run(["config", "user.name", "Fixture User"]);
+            run(["config", "user.email", "fixture@example.com"]);
+            run(["add", "--", "biome.json", "src/clean.ts"]);
+            run(["commit", "-qm", "base"]);
+            const base = run(["rev-parse", "HEAD"]);
+            put(broken);
+            run(["add", "--", ...Object.keys(broken)]);
+            run(["commit", "-qm", "break two rules"]);
+            const tip = run(["rev-parse", "HEAD"]);
+
+            // A pushed branch that is not checked out: the disk holds neither file, the commit does.
+            run(["checkout", "-q", "--detach", base]);
+            const elsewhere = lint("--changed", base, "--tip", tip);
+            expect(elsewhere.status, elsewhere.stdout).toBe(1);
+            expect(elsewhere.stdout).toContain("src/offender.ts:1:");
+            expect(elsewhere.stdout).toContain("Native.swift:1:");
+
+            run(["checkout", "-q", tip]);
+            put(fixed);
+            // The hole: the disk holds the fix, so a scan of the disk finds nothing in the two files. (This tiny repository
+            // lacks the files the real count ratchets list, so every run here reports those; the findings are the verdict.)
+            const disk = lint("--changed", base);
+            expect(disk.stdout).not.toContain("src/offender.ts:1:");
+            expect(disk.stdout).not.toContain("Native.swift:1:");
+            expect(disk.stdout).not.toContain("harness-guard: src/agent.ts");
+            const pushed = lint("--changed", base, "--tip", tip);
+            expect(pushed.status, pushed.stdout).toBe(1);
+            expect(pushed.stdout).toContain("src/offender.ts:1:");
+            expect(pushed.stdout).toContain("no-model-id-literal-outside-catalog");
+            expect(pushed.stdout).toContain("Native.swift:1:");
+            expect(pushed.stdout).toContain("swift-wait-without-timeout");
+            // The harness guard scans the whole tree; it reads the pushed commit too.
+            expect(pushed.stdout).toContain("harness-guard: src/agent.ts");
+
+            // The other way round: a clean pushed commit passes while the disk holds a broken edit.
+            run(["add", "--", ...Object.keys(fixed)]);
+            run(["commit", "-qm", "fix"]);
+            const clean = run(["rev-parse", "HEAD"]);
+            put(broken);
+            const passed = lint("--changed", base, "--tip", clean);
+            expect(passed.stdout).toContain(
+                `3 file(s) differ on disk from the pushed commit ${clean}, so they are read from it`
+            );
+            expect(passed.stdout).not.toContain("harness-guard: src/agent.ts");
+            expect(passed.stdout).not.toContain("src/offender.ts:1:");
+            expect(passed.stdout).not.toContain("Native.swift:1:");
+
+            // The rules load from disk: an unpushed edit of one would judge the push by rules it does not carry.
+            writeFileSync(join(dir, "biome.json"), '{ "files": { "includes": ["!src"] } }');
+            const rules = lint("--changed", base, "--tip", clean);
+            expect(rules.status, rules.stdout).toBe(1);
+            expect(rules.stdout).toContain("1 rule file(s) differ from the pushed commit");
+            expect(rules.stdout).toContain("    biome.json");
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }, 60_000);
+
     test("bun run lint:rules checks the changed files by default and every file with --all or under CI", () => {
         const changed = ["--no-rosters", "--changed", "origin/master", "--working-tree"];
         expect(lintRulesPlan({ ci: false }).args).toEqual(changed);
