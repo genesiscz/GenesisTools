@@ -224,11 +224,12 @@ function PanelBar({
             </span>
             <span className="work-ref flex-none">{itemRef}</span>
             {data !== undefined && (
-                <WatchButton itemRef={itemRef} project={data.item.project} watching={data.watching} />
+                <WatchButton itemRef={itemRef} project={data.item.project} watching={data.watching} compact />
             )}
             <PinButton kind="item" pinRef={itemRef} label={data?.item.title ?? itemRef} />
             <ItemCopyMenu itemRef={itemRef} title={data?.item.title} project={project} />
-            {project !== undefined && (
+            {/* The project's own workspace names it in the header already; the bar keeps the room for the title. */}
+            {project !== undefined && (elsewhere || routeProject === undefined) && (
                 <Link
                     to="/p/$project"
                     params={{ project }}
