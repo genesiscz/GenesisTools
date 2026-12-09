@@ -440,12 +440,12 @@ describe("waiting filter (spec WorkWaitsTriggers P6)", () => {
         expect(patchWorkSearch({ waiting: ["UX"], q: "x" }, clearChips())).toEqual({ q: "x" });
     });
 
-    test("the view Waiting on others comes after Blocked, replaces the filter, and its tab counts the waits", () => {
+    test("the view Waiting for someone comes after Blocked, replaces the filter, and its tab counts the waits", () => {
         const ids = BUILTIN_VIEWS.map((view) => view.id);
         const waiting = BUILTIN_VIEWS.find((view) => view.id === "waiting");
 
         expect(ids.indexOf("waiting")).toBe(ids.indexOf("blocked") + 1);
-        expect(waiting?.name).toBe("Waiting on others");
+        expect(waiting?.name).toBe("Waiting for someone");
 
         if (waiting === undefined) {
             return;

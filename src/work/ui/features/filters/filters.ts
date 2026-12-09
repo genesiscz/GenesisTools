@@ -272,7 +272,8 @@ export interface BuiltinView {
 
 export const BUILTIN_VIEWS: readonly BuiltinView[] = [
     { id: "my-active", name: "My active", search: () => ({ state: ["active"], worker: ["me"] }) },
-    { id: "waits-for-me", name: "Waits for me", search: () => ({ state: ["fixed"] }) },
+    // The id stays for saved tab lists; the words say what it lists, so "waits for me" stays free for the waits.
+    { id: "waits-for-me", name: "To confirm", search: () => ({ state: ["fixed"] }) },
     { id: "spotted", name: "Spotted", search: () => ({ state: ["spotted"] }) },
     {
         id: "open-epics",
@@ -290,8 +291,9 @@ export const BUILTIN_VIEWS: readonly BuiltinView[] = [
     // What can be handed out now (M3-5, M2-11): open, unclaimed, no open blocker, no open item below it.
     { id: "ready", name: "Ready", search: () => ({ ready: true }) },
     { id: "blocked", name: "Blocked", search: () => ({ blocked: true }) },
-    // Every item that waits for somebody: a person, a role or a team (spec WorkWaitsTriggers P6).
-    { id: "waiting", name: "Waiting on others", search: () => ({ waiting: ["any"] }) },
+    // Every item that waits for somebody: a person, a role or a team (spec WorkWaitsTriggers P6), the owner too, so
+    // the name says "someone"; My work lists what waits for the owner.
+    { id: "waiting", name: "Waiting for someone", search: () => ({ waiting: ["any"] }) },
     {
         id: "recently-changed",
         name: "Recently changed",

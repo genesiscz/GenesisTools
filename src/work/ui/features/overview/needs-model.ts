@@ -2,6 +2,7 @@
  * The pure part of the overview's attention list, its projects index, the workers page and the my-work page: each
  * reads one outline of every project (`outline {all}`) and narrows it here, so the pages need no read of their own.
  */
+import { waitsForOwner } from "@app/work/ui/features/detail/waits-model";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
 const OPEN_STATES: ReadonlySet<string> = new Set(["spotted", "open", "active", "reopened", "fixed"]);
@@ -332,12 +333,13 @@ export function isOwnerWorker(worker: string | undefined): boolean {
     return worker === "Owner" || (worker?.startsWith("Owner · ") ?? false);
 }
 
-export const MY_WORK_TABS = ["active", "waits", "created", "spotted"] as const;
+export const MY_WORK_TABS = ["active", "asked", "waits", "created", "spotted"] as const;
 export type MyWorkTab = (typeof MY_WORK_TABS)[number];
 
 export const MY_WORK_TAB_LABEL: Record<MyWorkTab, string> = {
     active: "Active",
-    waits: "Waits for me",
+    asked: "Waits for me",
+    waits: "To confirm",
     created: "Created by me",
     spotted: "Spotted by me",
 };
@@ -347,15 +349,15 @@ export function parseMyWorkTab(value: unknown): MyWorkTab | undefined {
 }
 
 /**
- * The open items of each my-work tab. Active: the owner holds them. Waits for me: an agent fixed them and only the
- * owner confirms. Created and spotted by me: the refs the owner's own "created" journal lines name (spotted ones
+ * The open items of each my-work tab. Active: the owner holds them. Waits for me: their wait names the owner. To
+ * confirm: an agent fixed them and only the owner confirms. Created and spotted by me: the refs the owner's own "created" journal lines name (spotted ones
  * started in the state spotted), still open.
  */
 export function myWork(
     nodes: readonly OutlineNode[],
     mine: { created: ReadonlySet<string>; spotted: ReadonlySet<string> }
 ): Record<MyWorkTab, OutlineNode[]> {
-    const tabs: Record<MyWorkTab, OutlineNode[]> = { active: [], waits: [], created: [], spotted: [] };
+    const tabs: Record<MyWorkTab, OutlineNode[]> = { active: [], asked: [], waits: [], created: [], spotted: [] };
 
     for (const node of nodes) {
         if (!isOpenItem(node)) {
@@ -364,6 +366,10 @@ export function myWork(
 
         if (node.state === "active" && isOwnerWorker(node.worker)) {
             tabs.active.push(node);
+        }
+
+        if (node.waiting !== undefined && waitsForOwner(node.waiting.who)) {
+            tabs.asked.push(node);
         }
 
         if (node.state === "fixed") {

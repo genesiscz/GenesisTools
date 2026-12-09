@@ -951,7 +951,7 @@ function SettingsGroups() {
 
 const TAB_COUNTS = ["waits", "open", "none"] as const;
 const TAB_COUNT_LABEL: Record<(typeof TAB_COUNTS)[number], string> = {
-    waits: "Waits for you",
+    waits: "To confirm",
     open: "Open items",
     none: "None",
 };

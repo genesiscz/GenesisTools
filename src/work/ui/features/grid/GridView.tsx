@@ -513,6 +513,10 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                 : { tag: toggleIn(now.tag, tag), notTag: without(now.notTag, tag) }
         );
     }, []);
+    // A wait filter (the Waiting for someone view among them) names whom each row waits for, in the column or, while the
+    // column is hidden, beside the title.
+    const waitFiltered = search.waiting?.some((value) => value.toLowerCase() !== "none") === true;
+    const waitBadge = waitFiltered && !states.some((column) => column.id === "waiting" && column.visible);
     const context = useMemo<GridContextValue>(
         () => ({
             project,
@@ -523,8 +527,19 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             words,
             ...(settings.changes.mark && settings.changes.seen !== null ? { seenTs: settings.changes.seen.ts } : {}),
             ...(settings.tagClick === "filter" ? { onTagFilter: filterByTag } : {}),
+            ...(waitBadge ? { waitBadge } : {}),
         }),
-        [project, allProjects, titles, settings.staleDays, words, settings.changes, settings.tagClick, filterByTag]
+        [
+            project,
+            allProjects,
+            titles,
+            settings.staleDays,
+            words,
+            settings.changes,
+            settings.tagClick,
+            filterByTag,
+            waitBadge,
+        ]
     );
 
     const columnsKey = columns.join(" ");
