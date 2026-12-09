@@ -305,7 +305,14 @@ export const workMethods = {
         name: "add",
         params: z.object({
             title: z.string().min(1),
-            type,
+            type: type.optional().describe("the item's type; a template names one when this is left out"),
+            template: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "a template of work.templates by id or name (built-in: bug-report, feature-acceptance, test-case); it fills the fields the call leaves out"
+                ),
             parent: z.string().optional(),
             under: z.string().optional().describe("add it as a member of this handoff"),
             for: z.string().optional(),
@@ -322,7 +329,7 @@ export const workMethods = {
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Add a work item; under a handoff it becomes a new task of it.",
+        doc: "Add a work item; under a handoff it becomes a new task of it. --template starts it from a template of the dashboard (`tools work ui-get work.templates` lists the saved ones).",
     }),
     edit: defineMethod({
         name: "edit",
