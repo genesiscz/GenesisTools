@@ -257,8 +257,10 @@ tools work finish <ref> --run-check [--proof "<text>"]
   nobody. `--ready` leaves out a waiting item.
 - The target picks the kind: a GitLab MR (URL or `group/project!17`), a GitHub PR (URL or `owner/repo#42`), an ADO
   work item (URL or id) or a day `YYYY-MM-DD[THH:mm]`. The events: `merged` (the default of an MR or a PR),
-  `approved` (`--arg <user>` names the approver), `new-commit` and `closed`; `state-changed` and
-  `state-is` (`--arg <state>`) for an ADO item; `reached` for a day.
+  `approved` (`--arg <user>` names the approver), `new-commit`, `closed`, `pipeline-passed` and `pipeline-failed`
+  (the head commit's GitLab pipeline or GitHub checks rolled into one result; a cancelled check counts as failed, and a
+  result that already holds fires on the first check, as `merged` does); `state-changed` and `state-is`
+  (`--arg <state>`) for an ADO item; `reached` for a day.
 - A review wait with a link (`--waiting-what review --waiting-link <MR or PR URL>`) arms an `approved` trigger by
   itself. A link that no kind reads keeps the wait and warns `NO_TRIGGER_KIND`.
 - A firing writes one `triggered` change and one inbox line. Its notify action is `triggered` (default level

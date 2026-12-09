@@ -1,6 +1,7 @@
-/** The github-pr trigger kind: a pull request merges, is approved, gets a new commit or is closed. */
+/** The github-pr trigger kind: a pull request merges, is approved, gets a new commit, is closed, or its checks end. */
 import { homedir } from "node:os";
 import { readPrFields } from "@app/github/lib/pr-fields";
+import { type CiStatus, ghCheckStatus, rollupCi } from "@genesiscz/utils/git/origins/prs";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { observePr, PR_EVENTS, readOnce, untilAborted } from "../read";
 
@@ -20,6 +21,8 @@ export interface GitHubPrView {
     reviewDecision: string;
     /** The newest review of each reviewer. */
     latestReviews: { login: string; state: string }[];
+    /** The head commit's checks (statusCheckRollup) rolled into one status; null without checks. */
+    ci: CiStatus | null;
 }
 
 /** The reads this kind makes; a test passes a fake. */
@@ -29,7 +32,7 @@ export interface GitHubPrReaders {
 
 const URL_SHAPE = /^https?:\/\/([^/]+)\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
 const SHORT_SHAPE = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
-const PR_FIELDS = ["state", "mergedAt", "reviewDecision", "headRefOid", "latestReviews"] as const;
+const PR_FIELDS = ["state", "mergedAt", "reviewDecision", "headRefOid", "latestReviews", "statusCheckRollup"] as const;
 
 export function parsePrTarget(url: string): PrTarget | null {
     const match = URL_SHAPE.exec(url.trim());
@@ -63,6 +66,21 @@ function reviewsOf(value: unknown): GitHubPrView["latestReviews"] {
     });
 }
 
+/** gh's statusCheckRollup (check runs and status contexts) as one status: a failed check wins over a running one. */
+function ciOf(value: unknown): CiStatus | null {
+    if (!Array.isArray(value)) {
+        return null;
+    }
+
+    return rollupCi(
+        value.flatMap((entry: unknown) =>
+            typeof entry === "object" && entry !== null
+                ? [ghCheckStatus(Object.fromEntries(Object.entries(entry)))]
+                : []
+        )
+    );
+}
+
 export const GITHUB_READERS: GitHubPrReaders = {
     async pr(target) {
         const repo =
@@ -86,6 +104,7 @@ export const GITHUB_READERS: GitHubPrReaders = {
             headRefOid: text(value.pr.headRefOid),
             reviewDecision: text(value.pr.reviewDecision),
             latestReviews: reviewsOf(value.pr.latestReviews),
+            ci: ciOf(value.pr.statusCheckRollup),
         };
     },
 };
@@ -133,6 +152,7 @@ export function githubPrKind(readers: GitHubPrReaders = GITHUB_READERS): Trigger
                     by: pr.latestReviews.filter((review) => review.state === "APPROVED").map((review) => review.login),
                     decided: pr.reviewDecision === "APPROVED",
                 }),
+                ci: async () => pr.ci,
             });
         },
     };

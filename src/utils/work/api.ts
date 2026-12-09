@@ -827,7 +827,7 @@ export const workMethods = {
                 .min(1)
                 .optional()
                 .describe(
-                    "the event: merged, approved, new-commit, closed, state-changed, state-is, reached; default the kind's first"
+                    "the event: merged, approved, new-commit, closed, pipeline-passed, pipeline-failed, state-changed, state-is, reached; default the kind's first"
                 ),
             arg: z
                 .string()
