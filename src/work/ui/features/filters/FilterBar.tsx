@@ -152,7 +152,8 @@ function QueryField({ inputRef, value, onCommit }: QueryFieldProps) {
             <SearchField
                 ref={inputRef}
                 label="Search items"
-                placeholder="Search, or severity:high tag:ui"
+                placeholder="Search, or tag:ui"
+                title="Search titles and text. Narrow with words like severity:high, tag:ui or state:open."
                 value={text}
                 onValueChange={setText}
                 data-e2e="work-filter-query"
