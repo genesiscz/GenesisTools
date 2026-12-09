@@ -1,4 +1,4 @@
-/** The ado-item trigger kind: an Azure DevOps work item changes its state, or reaches a named state. */
+/** The ado-item trigger kind: an Azure DevOps work item is closed, changes its state, or reaches a named state. */
 import { azCliGetJson } from "@genesiscz/utils/azure-devops/az-cli";
 import { azureConfigInput, readAzureConfigFile } from "@genesiscz/utils/azure-devops/config-file";
 import { type AdoGetJson, readWorkItemState } from "@genesiscz/utils/azure-devops/work-item";
@@ -23,6 +23,18 @@ export interface AdoItemReaders {
     /** The org URL and project of the caller's folder, for a bare id; null without an ADO config there. */
     config(): { org: string; project: string } | null;
     facts(target: AdoTarget): Promise<AdoItemFacts>;
+}
+
+/** The categories of a done item: closed, done or removed, whatever the process names the state. */
+const CLOSED_CATEGORIES = new Set(["Completed", "Removed"]);
+
+/** Done when the category says so; the usual state names only when the type's states named no category. */
+const CLOSED_NAMES = new Set(["closed", "done", "removed"]);
+
+function isClosed(facts: AdoItemFacts): boolean {
+    return facts.category !== null
+        ? CLOSED_CATEGORIES.has(facts.category)
+        : CLOSED_NAMES.has(facts.state.toLowerCase());
 }
 
 const DEV_SHAPE = /^https:\/\/dev\.azure\.com\/([^/]+)\/([^/]+)\/_workitems\/edit\/(\d+)(?:[/?#].*)?$/i;
@@ -66,6 +78,8 @@ export function adoItemKind(readers: AdoItemReaders = ADO_READERS): TriggerKind 
         id: "ado-item",
         label: "ADO work item",
         events: [
+            // First, so `block` and `trigger` without --on wait for the item to be done (w_4jahsc0v).
+            { id: "closed", label: "is closed or removed" },
             { id: "state-changed", label: "changes state" },
             { id: "state-is", label: "reaches the state", arg: "state" },
         ],
@@ -109,6 +123,10 @@ export function adoItemKind(readers: AdoItemReaders = ADO_READERS): TriggerKind 
             // The snapshot stays the state name, the shape a trigger armed before this reader stored.
             const state = facts.state;
             const fire = (text: string) => ({ ok: true as const, snapshot: state, fired: { event: def.on, text } });
+
+            if (def.on === "closed") {
+                return isClosed(facts) ? fire(`#${target.id} is ${state}`) : { ok: true, snapshot: state, fired: null };
+            }
 
             if (def.on === "state-changed") {
                 return previous !== null && previous !== state

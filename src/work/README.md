@@ -259,8 +259,9 @@ tools work finish <ref> --run-check [--proof "<text>"]
   work item (URL or id) or a day `YYYY-MM-DD[THH:mm]`. The events: `merged` (the default of an MR or a PR),
   `approved` (`--arg <user>` names the approver), `new-commit`, `closed`, `pipeline-passed` and `pipeline-failed`
   (the head commit's GitLab pipeline or GitHub checks rolled into one result; a cancelled check counts as failed, and a
-  result that already holds fires on the first check, as `merged` does); `state-changed` and `state-is`
-  (`--arg <state>`) for an ADO item; `reached` for a day.
+  result that already holds fires on the first check, as `merged` does); `closed` (the default of an ADO item:
+  its state's category is Completed or Removed, or the state is named Closed, Done or Removed when the type names no
+  category), `state-changed` and `state-is` (`--arg <state>`) for an ADO item; `reached` for a day.
 - A review wait with a link (`--waiting-what review --waiting-link <MR or PR URL>`) arms an `approved` trigger by
   itself. A link that no kind reads keeps the wait and warns `NO_TRIGGER_KIND`.
 - A firing writes one `triggered` change and one inbox line. Its notify action is `triggered` (default level
