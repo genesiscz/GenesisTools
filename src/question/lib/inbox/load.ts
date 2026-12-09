@@ -6,7 +6,7 @@ import { loadDecisionsHookConfig } from "@app/question/lib/decisions/hook-config
 import { readCachedSessionCwd } from "@genesiscz/utils/agent-sessions/cached-title";
 import { loadQuestionsHookConfig } from "@genesiscz/utils/agents/dialogs/hook-config";
 import { type OpenQuestion, openQuestionKey } from "@genesiscz/utils/agents/dialogs/types";
-import { transcriptEnvelope } from "@genesiscz/utils/ai/transcripts/load";
+import { transcriptEnvelope, transcriptTailEnvelope } from "@genesiscz/utils/ai/transcripts/load";
 import { type ResolvedTranscript, resolveTranscript } from "@genesiscz/utils/ai/transcripts/resolve";
 import type { TranscriptTurn } from "@genesiscz/utils/ai/transcripts/types";
 import { concurrentMap } from "@genesiscz/utils/async";
@@ -115,7 +115,7 @@ export const realInboxDeps: InboxDeps = {
             sessionId: row.sessionId,
             filePath: row.filePath,
         };
-        return (await transcriptEnvelope(resolved, { limit: TAIL_TURNS })).turns;
+        return newestTurns(resolved);
     },
     stat: (path) => {
         try {
@@ -237,6 +237,19 @@ async function harvestListed({
     return stored;
 }
 
+/**
+ * The session's newest TAIL_TURNS turns, read from a window at the end of a large transcript by its provider's reader.
+ * The inbox needs no session-wide turn position, so it never builds or trusts the turn index: on a 2.2 GB transcript a
+ * missing or stale index costs more than 60 s of CPU and 11 GB of memory to rebuild (measured 2026-12-09), and the mods
+ * kill the call at 20 s before it saves, so every later call started over. A small file, or a window too short for the
+ * page, reads the usual way.
+ */
+async function newestTurns(resolved: ResolvedTranscript): Promise<TranscriptTurn[]> {
+    const tail = await transcriptTailEnvelope(resolved, TAIL_TURNS);
+
+    return (tail ?? (await transcriptEnvelope(resolved, { limit: TAIL_TURNS }))).turns;
+}
+
 /** Where a session's transcript is when the caller knows it, and what a cursor records of the read. */
 export interface ScanOptions {
     /** The transcript file; skips the lookup by id, a walk of every project folder (about 30 ms). */
@@ -270,7 +283,7 @@ async function scanSession(session: string, { transcript, trace }: ScanOptions =
         traceTranscript(trace, resolved);
     }
 
-    return scanTurns((await transcriptEnvelope(resolved, { limit: TAIL_TURNS })).turns);
+    return scanTurns(await newestTurns(resolved));
 }
 
 /**
@@ -495,14 +508,19 @@ export interface InboxResult {
  */
 export async function loadInbox({
     hours = 72,
+    itemsInWindow = false,
     deps = realInboxDeps,
 }: {
     hours?: number;
+    /** Also drop the items asked before the window (the CLI's `--hours`); the widget lists everything still waiting. */
+    itemsInWindow?: boolean;
     deps?: InboxDeps;
 } = {}): Promise<InboxResult> {
     const started = performance.now();
     const parts = await gatherInbox(hours, deps);
-    const inbox = buildInbox({ ...parts, kinds: await deps.kinds?.(), unread: deps.unread?.() }).map((session) => ({
+    const itemsSince = itemsInWindow ? Date.now() - hours * 3_600_000 : undefined;
+    const built = buildInbox({ ...parts, kinds: await deps.kinds?.(), unread: deps.unread?.(), itemsSince });
+    const inbox = built.map((session) => ({
         ...session,
         items: session.items.map((item) =>
             item.kind === "decision" ? { ...item, refs: fillExcerpts(item.refs, session.cwd ?? undefined) } : item
