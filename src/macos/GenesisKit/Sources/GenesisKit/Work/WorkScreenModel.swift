@@ -137,6 +137,11 @@ public final class WorkScreenModel: ObservableObject {
     @Published public private(set) var itemPreview: WorkItemDetail.Item?
     /// How the newest selection came; the list reads it to decide whether to scroll.
     public private(set) var selectionOrigin: WorkSelectionOrigin = .route
+    /// The rows of a multi-row selection (⌘-click, ⇧-click, ⌘A) in list order; empty while one row or none is selected.
+    /// The open item (`itemRef`) stays as it was, and the inspector shows a summary of these instead.
+    @Published public private(set) var selectedRefs: [String] = []
+    /// Where a ⇧-click extends from: the newest row clicked.
+    private var selectionAnchor: String?
     @Published public private(set) var itemDetail: WorkItemDetail? {
         didSet { if let itemDetail { receivedDetail(itemDetail) } }
     }
@@ -372,6 +377,8 @@ public final class WorkScreenModel: ObservableObject {
     @Published public var filter = WorkFilter.default {
         didSet {
             guard oldValue != filter else { return }
+            // A selection the reader cannot see any more is not one to act on.
+            if !selectedRefs.isEmpty { clearMultiSelection() }
             collapsedMatches.removeAll()
             for project in outlineFolds.keys { outlineFolds[project]?.closedWhileFinding.removeAll() }
             archiveLimit = 200
@@ -681,8 +688,58 @@ public final class WorkScreenModel: ObservableObject {
         return WorkMoveTarget.candidates(for: ref, outline: [], rows: rows, excluding: Set(below))
     }
 
+    public var isMultiSelection: Bool { selectedRefs.count > 1 }
+
+    /// The selected rows as the list read them (title, type, state); a row it cannot find is left out.
+    public var selectedItems: [WorkItemDetail.Item] { selectedRefs.compactMap(previewItem(for:)) }
+
+    /// A click on a row: ⌘ adds or removes it, ⇧ selects the rows from the anchor to it, a plain click selects it alone.
+    public func click(_ ref: String, command: Bool = false, shift: Bool = false) {
+        if command { toggleSelection(ref) } else if shift { extendSelection(to: ref) } else { select(ref, origin: .click) }
+    }
+
+    /// ⌘-click: the row joins the selection, or leaves it. The open row is the first member.
+    public func toggleSelection(_ ref: String) {
+        var refs = selectedRefs.isEmpty ? (itemRef.map { [$0] } ?? []) : selectedRefs
+        if let index = refs.firstIndex(of: ref) { refs.remove(at: index) } else { refs.append(ref) }
+        applySelection(refs, anchor: ref)
+    }
+
+    /// ⇧-click: every shown row from the anchor (the newest clicked row, else the open one) to `ref`.
+    public func extendSelection(to ref: String) {
+        let shown = visibleRefs
+        guard let anchor = selectionAnchor ?? itemRef, let from = shown.firstIndex(of: anchor),
+              let to = shown.firstIndex(of: ref) else { select(ref, origin: .click); return }
+        applySelection(Array(shown[min(from, to)...max(from, to)]), anchor: anchor)
+    }
+
+    /// ⌘A: every row the list shows.
+    public func selectAllShown() { applySelection(visibleRefs, anchor: itemRef ?? visibleRefs.first) }
+
+    /// Back to the one open row (Esc), or none.
+    public func clearMultiSelection() {
+        selectedRefs = []
+        selectionAnchor = nil
+    }
+
+    private func applySelection(_ refs: [String], anchor: String?) {
+        let chosen = Set(refs)
+        let shown = visibleRefs
+        let ordered = shown.filter(chosen.contains) + refs.filter { !shown.contains($0) }
+        guard ordered.count > 1 else {
+            clearMultiSelection()
+            if let one = ordered.first { select(one, origin: .click) }
+            selectionAnchor = ordered.first
+            return
+        }
+        selectedRefs = ordered
+        selectionAnchor = anchor
+    }
+
     public func select(_ ref: String?, origin: WorkSelectionOrigin = .route) {
+        if !selectedRefs.isEmpty { clearMultiSelection() }
         guard let ref else { closeItem(); return }
+        selectionAnchor = ref
         guard ref != itemRef else { return }
         selectionOrigin = origin
         routeToReveal = nil
@@ -797,6 +854,7 @@ public final class WorkScreenModel: ObservableObject {
     }
 
     public func closeItem() {
+        if !selectedRefs.isEmpty { clearMultiSelection() }
         guard itemRef != nil else { return }
         routeToReveal = nil
         parentRef = nil
@@ -1004,6 +1062,8 @@ public final class WorkScreenModel: ObservableObject {
         case .finish: pendingItemStates[action.ref] = "done"
         case .drop: pendingItemStates[action.ref] = "dropped"
         case .accept: pendingItemStates[action.ref] = "open"
+        case let .acceptMany(refs): for ref in refs { pendingItemStates[ref] = "open" }
+        case let .dropMany(refs, _): for ref in refs { pendingItemStates[ref] = "dropped" }
         case .reopen: pendingItemStates[action.ref] = "reopened"
         case let .confirm(refs): for ref in refs { pendingItemStates[ref] = "done" }
         default: break
@@ -1041,6 +1101,8 @@ public final class WorkScreenModel: ObservableObject {
                 shown.message = "Added “\(childTitle)” below “\(itemTitle)”"
             case .setTags:
                 shown.message = "Tags saved: \(itemTitle)"
+            case .acceptMany, .dropMany:
+                shown.message = action.refs.count > 1 ? "\(action.done) \(itemTitle)" : "\(action.done): \(itemTitle)"
             case let .create(newItem):
                 let below = newItem.parent.map { " below “\(title(for: $0) ?? $0)”" } ?? ""
                 shown.message = "Added “\(itemTitle)”\(below)"
@@ -1085,6 +1147,13 @@ public final class WorkScreenModel: ObservableObject {
             self.confirmedSnapshot = confirmedSnapshot.previewing(acknowledged)
         }
         if !result.ok { showPendingItemStates() }
+        // A verb on the whole selection ends it: the notice says what happened to the rows.
+        if result.ok, !selectedRefs.isEmpty {
+            switch action {
+            case .confirm, .acceptMany, .dropMany: clearMultiSelection()
+            default: break
+            }
+        }
         invalidateFindReads()
         // A new item opens: the select reads it and the project with it.
         if result.ok, case let .create(newItem) = action, let created = result.created {

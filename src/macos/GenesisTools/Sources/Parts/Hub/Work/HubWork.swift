@@ -311,7 +311,7 @@ struct WorkMain: View {
                                                maxWidth: min(640, max(320, geometry.size.width - 270)),
                                                collapsedStore: HubDefaults.store) { inspector }
                         }
-                    } else if screen.selection != nil {
+                    } else if screen.selection != nil && !screen.isMultiSelection {
                         VStack(alignment: .leading, spacing: 0) {
                             Button(action: screen.closeItem) { Label("All items", systemImage: "chevron.left") }
                                 .buttonStyle(.genHoverPlain())
@@ -319,6 +319,13 @@ struct WorkMain: View {
                                 .padding(.leading, 14).padding(.vertical, 6)
                             Divider()
                             inspector
+                        }
+                    } else if screen.isMultiSelection {
+                        // The narrow placement keeps the list for a selection of many rows; the verbs sit under it.
+                        VStack(spacing: 0) {
+                            itemList
+                            Divider()
+                            WorkSelectionSummary(model: screen, compact: true)
                         }
                     } else { itemList }
                 }
@@ -343,12 +350,15 @@ struct WorkMain: View {
                               screen.results?.containers.contains(where: { $0.ref == ref }) == true else { return .ignored }
                         screen.toggleContainer(ref)
                     case .escape:
+                        if screen.isMultiSelection { screen.clearMultiSelection(); return .handled }
                         guard screen.selection != nil else { return .ignored }
                         screen.closeItem()
                     default: return .ignored
                     }
                     return .handled
                 }
+                // ⌘A (Edit → Select All) while the list has the focus: every shown row. A text field takes it first.
+                .onCommand(#selector(NSText.selectAll(_:))) { screen.selectAllShown() }
                 .panelFindNative("work.items") {
                     if !beside, screen.selection != nil {
                         focusAfterReturn = true
@@ -374,12 +384,17 @@ struct WorkMain: View {
                 ScrollViewReader { reader in
                     ScrollView {
                         WorkItemsView(snapshot: snapshot, projection: rows, filter: screen.filter,
-                                      selection: screen.selection, pending: screen.pending,
+                                      selection: screen.isMultiSelection ? nil : screen.selection,
+                                      chosen: Set(screen.selectedRefs), pending: screen.pending,
                                       indexLoading: screen.indexLoading, indexFailure: screen.indexFailure,
                                       foldedSections: $foldedSections, drafts: drafts,
                                       outlinePreferences: screen.outlinePreferences,
                                       foundElsewhere: screen.foundElsewhere, openElsewhere: screen.openItem,
-                                      select: { workFocus = true; screen.select($0, origin: .click) },
+                                      select: { ref in
+                                          workFocus = true
+                                          let keys = NSEvent.modifierFlags
+                                          screen.click(ref, command: keys.contains(.command), shift: keys.contains(.shift))
+                                      },
                                       toggleExpansion: { ref, _ in screen.toggleContainer(ref) },
                                       showMore: screen.showMore, clearFilters: {
                                           findClearRequest += 1
