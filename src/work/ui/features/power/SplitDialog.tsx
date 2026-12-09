@@ -16,21 +16,29 @@ import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
 import { useState } from "react";
 import { openPower } from "./open";
 import { madeNote, reasonsOf, runBatch, useOpenItem } from "./run";
-import { type SplitPlan, splitCalls, splitLines } from "./split";
+import { linesInSelection, type SplitPlan, type SplitSource, splitCalls, splitLines } from "./split";
 
-export function SplitDialog({ itemRef, onClose }: { itemRef: string; onClose: () => void }) {
+interface SplitStart {
+    /** Text picked with a right click: its lines start picked. */
+    selection?: string;
+    source?: SplitSource;
+}
+
+export function SplitDialog({ itemRef, onClose, ...start }: { itemRef: string; onClose: () => void } & SplitStart) {
     const item = useItem(itemRef);
-    return item.data === undefined ? null : <SplitForm data={item.data} onClose={onClose} />;
+    return item.data === undefined ? null : <SplitForm data={item.data} onClose={onClose} {...start} />;
 }
 
 const SOURCE_LABEL = { acceptance: "Acceptance", body: "Text" } as const;
 
-function SplitForm({ data, onClose }: { data: ShowResult; onClose: () => void }) {
+function SplitForm({ data, onClose, selection, source: from }: { data: ShowResult; onClose: () => void } & SplitStart) {
     const client = useQueryClient();
     const openItem = useOpenItem();
     const source = data.item;
     const lines = splitLines(source);
-    const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+    const [picked, setPicked] = useState<ReadonlySet<string>>(() =>
+        selection === undefined ? new Set() : linesInSelection(lines, selection, from)
+    );
     const [mode, setMode] = useState<SplitPlan["mode"]>("children");
     const [childType, setChildType] = useState("task");
     const [title, setTitle] = useState(`${source.title} (part 2)`);
