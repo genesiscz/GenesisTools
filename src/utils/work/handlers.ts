@@ -3,12 +3,13 @@
  * area. A handler returns a `Reply`; it never prints.
  */
 
-import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import { workTemplatesCommand, workTriggersInstallCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import {
     type Diagnostic,
     errorDiagnostic,
     failReply,
     infoDiagnostic,
+    type NextAction,
     okReply,
     type Reply,
     type ReplyReceipt,
@@ -104,7 +105,14 @@ import {
     TRIGGER_ACTOR,
     triggerStates,
 } from "./triggers/run";
-import type { TriggerDef, TriggerKind, TriggerRunReport, TriggerSettings, TriggersResult } from "./triggers/types";
+import type {
+    TriggerDef,
+    TriggerKind,
+    TriggerPort,
+    TriggerRunReport,
+    TriggerSettings,
+    TriggersResult,
+} from "./triggers/types";
 import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
 import { setWatch, watchedItems, watcherOf } from "./watch";
 
@@ -353,6 +361,13 @@ async function reviewTargetOf(
     }
 
     return { kind: kind.id, target: normalized.target };
+}
+
+/** A trigger that no daemon task runs never fires by itself: while the task is missing, the reply names its install. */
+async function scheduleHint(port: TriggerPort): Promise<NextAction[]> {
+    return (await port.scheduled()) === false
+        ? [{ do: `no daemon task runs the triggers yet; install it with ${workTriggersInstallCommand()}` }]
+        : [];
 }
 
 /** The waiting-for filter of list and outline: `any` and `none` are reserved words, as `me` and `none` are for the worker. */
@@ -1819,7 +1834,7 @@ export const workHandlers: WorkHandlers = {
             return failReply("trigger", [errorDiagnostic("BAD_ARG", `${event.id} takes no --arg.`, "arg")]);
         }
 
-        return run(
+        const reply = await run(
             session,
             strip({
                 verb: "trigger" as const,
@@ -1834,6 +1849,7 @@ export const workHandlers: WorkHandlers = {
                 ifRev: p.ifRev,
             })
         );
+        return reply.ok ? { ...reply, next: [...reply.next, ...(await scheduleHint(port))] } : reply;
     },
 
     async untrigger(p, session) {
@@ -1875,12 +1891,17 @@ export const workHandlers: WorkHandlers = {
                 }))
             )
             .filter((row) => p.failing !== true || row.state.failures > 0);
-        return okReply("triggers", {
-            rows,
-            kinds: kinds.map((kind) => ({ id: kind.id, label: kind.label, events: [...kind.events] })),
-            scheduled: await port.scheduled(),
-            settings: triggerSettingsOf(session),
-        });
+        const scheduled = await port.scheduled();
+        return okReply(
+            "triggers",
+            {
+                rows,
+                kinds: kinds.map((kind) => ({ id: kind.id, label: kind.label, events: [...kind.events] })),
+                scheduled,
+                settings: triggerSettingsOf(session),
+            },
+            { next: rows.length > 0 ? await scheduleHint(port) : [] }
+        );
     },
 
     async triggersRun(p, session) {
