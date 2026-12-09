@@ -69,6 +69,8 @@ export const workSearchSchema = z.object({
     notTag: listOf(z.string().check(z.minLength(1))),
     /** The last worker: "me", "none" or a session id; several mean any of them. */
     worker: listOf(z.string().check(z.minLength(1))),
+    /** Who made the item: "me", "owner", "agent" or a session id; several mean any of them (M2-4). */
+    createdBy: listOf(z.string().check(z.minLength(1))),
     for: text,
     /** Only what hangs under this item. */
     under: text,
