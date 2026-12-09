@@ -9,6 +9,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import { MENTION_KEY_PREFIX } from "./mentions";
 import type { Change } from "./model/change";
 import type { DeliveredPayload, MovedPayload, PairedPayload } from "./model/payloads";
 import { type ItemType, SEVERITIES, type Severity } from "./model/vocab";
@@ -130,10 +131,13 @@ export function notifyActionOf(change: Change): NotifyAction | null {
                         ? "claimed"
                         : null;
         }
-        case "delivered":
-            return (change.payload as DeliveredPayload).receipt.outcome === "nobody-alive"
+        case "delivered": {
+            // A mention that found nobody alive stays on the comment; only a reopen nobody took is news.
+            const delivered = change.payload as DeliveredPayload;
+            return delivered.receipt.outcome === "nobody-alive" && !delivered.key.startsWith(MENTION_KEY_PREFIX)
                 ? "reopen-undelivered"
                 : null;
+        }
         case "commented":
             return "commented";
         case "paired": {

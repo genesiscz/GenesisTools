@@ -1,5 +1,6 @@
 import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
+import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
 import type { Actor, Item, ItemFields, ItemFieldsPatch, ItemId } from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
@@ -77,7 +78,7 @@ export type WorkCommand =
     | { verb: "finish"; ref: string; proof: string; commits?: string[]; ifRev?: number }
     | { verb: "confirm"; refs: string[]; ifRev?: number }
     | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string; hours?: number }
-    | { verb: "comment"; ref: string; text: string }
+    | { verb: "comment"; ref: string; text: string; mentions?: string[] }
     /** `comment` is the comment's id (the seq of its change). */
     | { verb: "comment-edit"; ref: string; comment: string; text: string }
     | { verb: "comment-delete"; ref: string; comment: string }
@@ -1439,9 +1440,15 @@ function decideCommentEdit(
             : {
                   ...base(env, id),
                   kind: "comment-edited",
-                  payload: { comment: seq, text: cmd.text, previous: current },
+                  payload: { comment: seq, text: cmd.text, previous: current, ...mentionsField(cmd.text) },
               };
     return { ok: true, changes: [change], legacy: [], items: [id], diagnostics: [], next: [] };
+}
+
+/** The people an edited text names, as the payload field; nothing when it names nobody. */
+function mentionsField(text: string): { mentions?: string[] } {
+    const mentions = mentionsOf(text);
+    return mentions.length > 0 ? { mentions } : {};
 }
 
 function commentText(payload: unknown): string {
@@ -1488,7 +1495,16 @@ function decideComment(cmd: Extract<WorkCommand, { verb: "comment" }>, view: Sto
 
     return {
         ok: true,
-        changes: [{ ...base(env, resolved.item.id), kind: "commented", payload: { text: cmd.text } }],
+        changes: [
+            {
+                ...base(env, resolved.item.id),
+                kind: "commented",
+                payload: {
+                    text: cmd.text,
+                    ...(cmd.mentions !== undefined && cmd.mentions.length > 0 ? { mentions: cmd.mentions } : {}),
+                },
+            },
+        ],
         legacy: [],
         items: [resolved.item.id],
         diagnostics: [],
