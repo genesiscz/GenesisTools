@@ -1,8 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { workMethods } from "./api";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
@@ -24,8 +25,15 @@ import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
+import { resolveReminderSettings } from "./triggers/reminders";
 import { nextCheckAt, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
-import { DEFAULT_TRIGGER_SETTINGS, type PowerSource, type TriggerKind, type TriggerPort } from "./triggers/types";
+import {
+    DEFAULT_REMINDER_SETTINGS,
+    DEFAULT_TRIGGER_SETTINGS,
+    type PowerSource,
+    type TriggerKind,
+    type TriggerPort,
+} from "./triggers/types";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
     return {
@@ -1500,5 +1508,136 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
                 )
             ).toEqual([`${first.id}  Proj  Kickoff  2026-12-01 → 2026-12-13  current`]);
         });
+    });
+});
+
+describe("reminders (w_q6oyrv10)", () => {
+    let folder = "";
+    let clock = "";
+
+    beforeEach(() => {
+        folder = mkdtempSync(join(tmpdir(), "work-reminders-"));
+    });
+
+    afterEach(() => {
+        rmSync(folder, { recursive: true, force: true });
+    });
+
+    /** A local time of December 2026, so the test reads the same in any time zone. */
+    const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).toISOString();
+
+    function session(dryRun = false, scheduled = true): WorkSession {
+        const base = ctx("s-a");
+        const port: TriggerPort = { kinds: () => [], power: async () => "ac", scheduled: async () => scheduled };
+        return {
+            ctx: { ...base, now: () => clock, ports: { ...base.ports, triggers: port } },
+            call: dryRun ? { dryRun: true } : {},
+            configPath: join(folder, "config.json"),
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        };
+    }
+
+    function data(reply: Reply<unknown>): unknown {
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n"));
+        }
+
+        return reply.data;
+    }
+
+    const run = async (s: WorkSession) =>
+        workMethods.triggersRun.result.parse(data(await callWork("triggersRun", {}, s)));
+    const add = async (s: WorkSession, title: string, due: string) =>
+        (data(await callWork("add", { title, type: "task", due }, s)) as WriteData).items[0].id;
+    const machine = (reminders: unknown) =>
+        writeFileSync(join(folder, "config.json"), SafeJSON.stringify({ version: 2, machine: { reminders } }));
+
+    test("a due day is told on the day and the day after, once each from the set hour; a closed item or an older day is not", async () => {
+        clock = at(14, 12);
+        const s = session();
+        const ref = await add(s, "Banner text", "2026-12-15");
+        await add(s, "Old task", "2026-12-01");
+        const dropped = await add(s, "Dropped task", "2026-12-15");
+        data(await callWork("drop", { refs: [dropped], why: "not needed" }, s));
+        const rev = selectItem(db, ref)?.rev;
+        const lines: NotifyLine[] = [];
+        const deps = {
+            db,
+            loadRules: (location: ProjectLocation) =>
+                loadWorkRules({ ...location, configPath: join(folder, "config.json") }),
+            inbox: async (line: NotifyLine) => void lines.push(line),
+        };
+        await runNotifyOnce(deps);
+
+        clock = at(15, 8);
+        expect((await run(s)).reminded).toEqual([]);
+        clock = at(15, 10);
+        expect((await run(s)).reminded).toEqual([{ item: ref, reminder: "due", text: "due today, 2026-12-15" }]);
+        clock = at(15, 18);
+        expect((await run(s)).reminded).toEqual([]);
+        clock = at(16, 9);
+        expect((await run(s)).reminded).toEqual([
+            { item: ref, reminder: "due", text: "was due yesterday, 2026-12-15, and is still open" },
+        ]);
+        clock = at(17, 10);
+        expect((await run(s)).reminded).toEqual([]);
+
+        const told = selectChangesAfter(db, 0, 10_000).filter((change) => change.kind === "reminded");
+        expect(told.map((change) => [change.item, change.payload])).toEqual([
+            [ref, { reminder: "due", key: "2026-12-15", text: "due today, 2026-12-15" }],
+            [ref, { reminder: "due", key: "2026-12-15+1", text: "was due yesterday, 2026-12-15, and is still open" }],
+        ]);
+        expect(told[0].actor).toMatchObject({ kind: "connector", harness: "work-triggers" });
+        expect(notifyActionOf(told[0])).toBe("due");
+        expect(defaultNotify({ type: "task", action: "due" })).toBe("inbox");
+        expect(selectItem(db, ref)?.rev).toBe(rev);
+
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.title, line.text])).toEqual([
+            ["due", `task ${ref} is due`, "Banner text: due today, 2026-12-15"],
+            ["due", `task ${ref} is due`, "Banner text: was due yesterday, 2026-12-15, and is still open"],
+        ]);
+    });
+
+    test("a dry run writes nothing, two runs at once tell once, and machine.reminders turns it off or moves the hour", async () => {
+        clock = at(14, 12);
+        const s = session();
+        const ref = await add(s, "Banner text", "2026-12-15");
+        const changes = () => selectChangesAfter(db, 0, 10_000).length;
+        const before = changes();
+
+        clock = at(15, 10);
+        const dry = await run(session(true));
+        expect(dry).toMatchObject({ dryRun: true, reminded: [{ item: ref, reminder: "due" }] });
+        expect(workFormatters().triggersRun.text(dry, { tty: false, width: 120 }).join("\n")).toContain(
+            `would remind ${ref} (due): due today, 2026-12-15`
+        );
+        expect(changes()).toBe(before);
+
+        const [a, b] = await Promise.all([run(s), run(s)]);
+        expect(a.reminded.length + b.reminded.length).toBe(1);
+        expect(changes()).toBe(before + 1);
+
+        machine({ due: { enabled: false } });
+        clock = at(16, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        machine({ due: { hour: 13 } });
+        expect((await run(s)).reminded).toEqual([]);
+        clock = at(16, 13);
+        expect((await run(s)).reminded).toHaveLength(1);
+        expect(resolveReminderSettings({ due: { hour: 30 } })).toEqual({ due: { enabled: true, hour: 23 } });
+    });
+
+    test("triggers shows the reminder settings and names the daemon task once an open item has a due day", async () => {
+        clock = at(14, 12);
+        const s = session(false, false);
+        expect((await callWork("triggers", {}, s)).next).toEqual([]);
+        await add(s, "Banner text", "2026-12-15");
+        const reply = await callWork("triggers", {}, s);
+        expect(workMethods.triggers.result.parse(data(reply)).reminders).toEqual(DEFAULT_REMINDER_SETTINGS);
+        expect(reply.next.map((next) => next.do).join("\n")).toContain("no daemon task runs the triggers yet");
     });
 });

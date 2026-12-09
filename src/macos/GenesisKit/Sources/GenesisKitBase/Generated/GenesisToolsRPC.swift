@@ -12463,6 +12463,7 @@ public enum WorkConfigResultOption0ValueDataRowsItemNotifyItemAction: String, Co
     case value9 = "sync-held"
     case value10 = "sync-failed"
     case value11 = "triggered"
+    case value12 = "due"
 }
 
 public enum WorkConfigResultOption0ValueDataRowsItemNotifyItemResolvedLevel: String, Codable, Sendable {
@@ -13131,7 +13132,8 @@ public enum WorkConfigSetParamsNotifyAction: String, Codable, Sendable {
     case value9 = "sync-held"
     case value10 = "sync-failed"
     case value11 = "triggered"
-    case value12 = "*"
+    case value12 = "due"
+    case value13 = "*"
 }
 
 public enum WorkConfigSetParamsNotifyLevel: String, Codable, Sendable {
@@ -13194,6 +13196,7 @@ public enum WorkConfigSetParamsRestoreItemAction: String, Codable, Sendable {
     case value9 = "sync-held"
     case value10 = "sync-failed"
     case value11 = "triggered"
+    case value12 = "due"
 }
 
 public enum WorkConfigSetParamsRestoreItemFromOption0: String, Codable, Sendable {
@@ -13441,6 +13444,7 @@ public enum WorkConfigSetResultOption0ValueDataChangedItemAction: String, Codabl
     case value9 = "sync-held"
     case value10 = "sync-failed"
     case value11 = "triggered"
+    case value12 = "due"
 }
 
 public enum WorkConfigSetResultOption0ValueDataChangedItemFromOption0: String, Codable, Sendable {
@@ -29055,24 +29059,63 @@ public struct WorkTriggersResultOption0ValueDataSettings: Codable, Sendable {
     }
 }
 
+public struct WorkTriggersResultOption0ValueDataRemindersDue: Codable, Sendable {
+    public var `enabled`: Bool
+    public var `hour`: Int
+    public init(`enabled`: Bool, `hour`: Int) {
+        self.`enabled` = `enabled`
+        self.`hour` = `hour`
+    }
+    private enum CodingKeys: String, CodingKey { case `enabled`; case `hour` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`enabled` = try box.decode(Bool.self, forKey: .`enabled`)
+        self.`hour` = try box.decode(Int.self, forKey: .`hour`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`enabled`, forKey: .`enabled`)
+        try box.encode(`hour`, forKey: .`hour`)
+    }
+}
+
+public struct WorkTriggersResultOption0ValueDataReminders: Codable, Sendable {
+    public var `due`: WorkTriggersResultOption0ValueDataRemindersDue
+    public init(`due`: WorkTriggersResultOption0ValueDataRemindersDue) {
+        self.`due` = `due`
+    }
+    private enum CodingKeys: String, CodingKey { case `due` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`due` = try box.decode(WorkTriggersResultOption0ValueDataRemindersDue.self, forKey: .`due`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`due`, forKey: .`due`)
+    }
+}
+
 public struct WorkTriggersResultOption0ValueData: Codable, Sendable {
     public var `rows`: [WorkTriggersResultOption0ValueDataRowsItem]
     public var `kinds`: [WorkTriggersResultOption0ValueDataKindsItem]
     public var `scheduled`: Bool?
     public var `settings`: WorkTriggersResultOption0ValueDataSettings
-    public init(`rows`: [WorkTriggersResultOption0ValueDataRowsItem], `kinds`: [WorkTriggersResultOption0ValueDataKindsItem], `scheduled`: Bool? = nil, `settings`: WorkTriggersResultOption0ValueDataSettings) {
+    public var `reminders`: WorkTriggersResultOption0ValueDataReminders
+    public init(`rows`: [WorkTriggersResultOption0ValueDataRowsItem], `kinds`: [WorkTriggersResultOption0ValueDataKindsItem], `scheduled`: Bool? = nil, `settings`: WorkTriggersResultOption0ValueDataSettings, `reminders`: WorkTriggersResultOption0ValueDataReminders) {
         self.`rows` = `rows`
         self.`kinds` = `kinds`
         self.`scheduled` = `scheduled`
         self.`settings` = `settings`
+        self.`reminders` = `reminders`
     }
-    private enum CodingKeys: String, CodingKey { case `rows`; case `kinds`; case `scheduled`; case `settings` }
+    private enum CodingKeys: String, CodingKey { case `rows`; case `kinds`; case `scheduled`; case `settings`; case `reminders` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`rows` = try box.decode([WorkTriggersResultOption0ValueDataRowsItem].self, forKey: .`rows`)
         self.`kinds` = try box.decode([WorkTriggersResultOption0ValueDataKindsItem].self, forKey: .`kinds`)
         self.`scheduled` = try box.decode(Bool?.self, forKey: .`scheduled`)
         self.`settings` = try box.decode(WorkTriggersResultOption0ValueDataSettings.self, forKey: .`settings`)
+        self.`reminders` = try box.decode(WorkTriggersResultOption0ValueDataReminders.self, forKey: .`reminders`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -29080,6 +29123,7 @@ public struct WorkTriggersResultOption0ValueData: Codable, Sendable {
         try box.encode(`kinds`, forKey: .`kinds`)
         try box.encode(`scheduled`, forKey: .`scheduled`)
         try box.encode(`settings`, forKey: .`settings`)
+        try box.encode(`reminders`, forKey: .`reminders`)
     }
 }
 
@@ -29554,6 +29598,34 @@ public struct WorkTriggersRunResultOption0ValueDataSkippedItem: Codable, Sendabl
     }
 }
 
+public enum WorkTriggersRunResultOption0ValueDataRemindedItemReminder: String, Codable, Sendable {
+    case value0 = "due"
+}
+
+public struct WorkTriggersRunResultOption0ValueDataRemindedItem: Codable, Sendable {
+    public var `item`: String
+    public var `reminder`: WorkTriggersRunResultOption0ValueDataRemindedItemReminder
+    public var `text`: String
+    public init(`item`: String, `reminder`: WorkTriggersRunResultOption0ValueDataRemindedItemReminder, `text`: String) {
+        self.`item` = `item`
+        self.`reminder` = `reminder`
+        self.`text` = `text`
+    }
+    private enum CodingKeys: String, CodingKey { case `item`; case `reminder`; case `text` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`item` = try box.decode(String.self, forKey: .`item`)
+        self.`reminder` = try box.decode(WorkTriggersRunResultOption0ValueDataRemindedItemReminder.self, forKey: .`reminder`)
+        self.`text` = try box.decode(String.self, forKey: .`text`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`item`, forKey: .`item`)
+        try box.encode(`reminder`, forKey: .`reminder`)
+        try box.encode(`text`, forKey: .`text`)
+    }
+}
+
 public struct WorkTriggersRunResultOption0ValueData: Codable, Sendable {
     public var `at`: String
     public var `power`: WorkTriggersRunResultOption0ValueDataPower
@@ -29562,7 +29634,8 @@ public struct WorkTriggersRunResultOption0ValueData: Codable, Sendable {
     public var `fired`: [WorkTriggersRunResultOption0ValueDataFiredItem]
     public var `failed`: [WorkTriggersRunResultOption0ValueDataFailedItem]
     public var `skipped`: [WorkTriggersRunResultOption0ValueDataSkippedItem]
-    public init(`at`: String, `power`: WorkTriggersRunResultOption0ValueDataPower, `dryRun`: Bool, `checked`: Int, `fired`: [WorkTriggersRunResultOption0ValueDataFiredItem], `failed`: [WorkTriggersRunResultOption0ValueDataFailedItem], `skipped`: [WorkTriggersRunResultOption0ValueDataSkippedItem]) {
+    public var `reminded`: [WorkTriggersRunResultOption0ValueDataRemindedItem]
+    public init(`at`: String, `power`: WorkTriggersRunResultOption0ValueDataPower, `dryRun`: Bool, `checked`: Int, `fired`: [WorkTriggersRunResultOption0ValueDataFiredItem], `failed`: [WorkTriggersRunResultOption0ValueDataFailedItem], `skipped`: [WorkTriggersRunResultOption0ValueDataSkippedItem], `reminded`: [WorkTriggersRunResultOption0ValueDataRemindedItem]) {
         self.`at` = `at`
         self.`power` = `power`
         self.`dryRun` = `dryRun`
@@ -29570,8 +29643,9 @@ public struct WorkTriggersRunResultOption0ValueData: Codable, Sendable {
         self.`fired` = `fired`
         self.`failed` = `failed`
         self.`skipped` = `skipped`
+        self.`reminded` = `reminded`
     }
-    private enum CodingKeys: String, CodingKey { case `at`; case `power`; case `dryRun`; case `checked`; case `fired`; case `failed`; case `skipped` }
+    private enum CodingKeys: String, CodingKey { case `at`; case `power`; case `dryRun`; case `checked`; case `fired`; case `failed`; case `skipped`; case `reminded` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`at` = try box.decode(String.self, forKey: .`at`)
@@ -29581,6 +29655,7 @@ public struct WorkTriggersRunResultOption0ValueData: Codable, Sendable {
         self.`fired` = try box.decode([WorkTriggersRunResultOption0ValueDataFiredItem].self, forKey: .`fired`)
         self.`failed` = try box.decode([WorkTriggersRunResultOption0ValueDataFailedItem].self, forKey: .`failed`)
         self.`skipped` = try box.decode([WorkTriggersRunResultOption0ValueDataSkippedItem].self, forKey: .`skipped`)
+        self.`reminded` = try box.decode([WorkTriggersRunResultOption0ValueDataRemindedItem].self, forKey: .`reminded`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -29591,6 +29666,7 @@ public struct WorkTriggersRunResultOption0ValueData: Codable, Sendable {
         try box.encode(`fired`, forKey: .`fired`)
         try box.encode(`failed`, forKey: .`failed`)
         try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`reminded`, forKey: .`reminded`)
     }
 }
 

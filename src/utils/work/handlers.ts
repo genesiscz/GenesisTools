@@ -115,6 +115,7 @@ import {
 } from "./tags";
 import { findTemplate, parseTemplates, templatedAdd, WORK_TEMPLATES_KEY } from "./templates";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
+import { reminderSubjectCount, resolveReminderSettings, runRemindersOnce } from "./triggers/reminders";
 import {
     armedItems,
     checkStateOf,
@@ -124,6 +125,7 @@ import {
     triggerStates,
 } from "./triggers/run";
 import type {
+    ReminderSettings,
     TriggerDef,
     TriggerKind,
     TriggerPort,
@@ -339,6 +341,11 @@ function triggersMissing(verb: string): Reply<never> {
 
 function triggerSettingsOf(session: WorkSession): TriggerSettings {
     return resolveTriggerSettings(readWorkConfig(session.configPath).value.machine?.triggers);
+}
+
+/** The machine's reminder settings (w_q6oyrv10). */
+function reminderSettingsOf(session: WorkSession): ReminderSettings {
+    return resolveReminderSettings(readWorkConfig(session.configPath).value.machine?.reminders);
 }
 
 /** "GitLab merge request · approved alice", or "Date 2026-12-15 · reached" for a target that is no link. */
@@ -2042,6 +2049,9 @@ export const workHandlers: WorkHandlers = {
             )
             .filter((row) => p.failing !== true || row.state.failures > 0);
         const scheduled = await port.scheduled();
+        // Reminders (w_q6oyrv10) run in the same daemon task, so an open item with a due day needs it too.
+        const reminders = reminderSettingsOf(session);
+        const needsTask = rows.length > 0 || reminderSubjectCount(db, reminders) > 0;
         return okReply(
             "triggers",
             {
@@ -2049,8 +2059,9 @@ export const workHandlers: WorkHandlers = {
                 kinds: kinds.map((kind) => ({ id: kind.id, label: kind.label, events: [...kind.events] })),
                 scheduled,
                 settings: triggerSettingsOf(session),
+                reminders,
             },
-            { next: rows.length > 0 ? await scheduleHint(port) : [] }
+            { next: needsTask ? await scheduleHint(port) : [] }
         );
     },
 
@@ -2095,7 +2106,25 @@ export const workHandlers: WorkHandlers = {
                 return reply.ok && reply.data.noop !== true ? "fired" : "gone";
             },
         });
-        return okReply("triggersRun", report, { dryRun });
+        // Reminders (w_q6oyrv10): the same pass tells the due days, each once, as the trigger actor.
+        const reminded = await runRemindersOnce({
+            db,
+            now: new Date(nowOf(session)),
+            settings: reminderSettingsOf(session),
+            dryRun,
+            ...(item !== undefined ? { item } : {}),
+            remind: async (owed) => {
+                const reply = await write(firing, {
+                    verb: "remind" as const,
+                    ref: owed.item,
+                    reminder: owed.reminder,
+                    key: owed.key,
+                    text: owed.text,
+                });
+                return reply.ok && reply.data.noop !== true ? "sent" : "gone";
+            },
+        });
+        return okReply("triggersRun", { ...report, reminded }, { dryRun });
     },
 
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger of the kind that reads the day.
