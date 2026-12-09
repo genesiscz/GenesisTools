@@ -22,10 +22,16 @@ export const RENDER_DEFINITION: MetricDefinition = {
     },
 };
 
-const WINDOW_MS = 10_000;
+/**
+ * Each window is one append through a shell (the engine has no in-process append), so a window of 10 s cost about
+ * 1,500 shell starts in 22 minutes over 17 sessions (2026-12-09). A minute keeps it to one per session a minute.
+ */
+const WINDOW_MS = 60_000;
 const SLOW_MS = 50;
 /** The most samples a window keeps per component and phase for its percentiles. */
 const SAMPLES = 2_000;
+/** The most slow renders a window spools one by one, the slowest kept; the window's max still counts every one. */
+const SLOW_KEPT = 20;
 
 type Bucket = { count: number; total: number; max: number; samples: number[] };
 
@@ -84,7 +90,7 @@ export function takeWindow(now = Date.now()): SpoolEvent[] {
         });
     }
 
-    events.push(...pendingSlow);
+    events.push(...[...pendingSlow].sort((a, b) => b.value - a.value).slice(0, SLOW_KEPT));
     window = new Map();
     pendingSlow = [];
     windowStart = now;

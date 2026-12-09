@@ -79,7 +79,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   `42s`); `always` counts every second. Each change of a drawn time redraws every row of the transcript.
 - `spinner`: the spinner line names the running tool, its time and the working subagents.
 - Render timing: every row and band render adds its time per phase to `mods.render` in the metrics spool, summed per
-  10 s window (`kind` `window`), with each render over 50 ms its own event (`kind` `slow`) and each redraw counted
+  1 minute window (`kind` `window`, one append a minute), with the 20 slowest renders over 50 ms as their own events (`kind` `slow`) and each redraw counted
   under `component` `redraw` by the feature that asked for it (`render-profile.ts`).
 - `cacheBand`: the prompt cache countdown of this session and of the others close to expiry.
 - `tmpUsage`: what the session keeps on disk and the free disk (`/mod-tmp`).
