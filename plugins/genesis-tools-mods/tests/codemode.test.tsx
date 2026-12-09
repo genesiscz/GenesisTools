@@ -6,6 +6,7 @@ import {
     forgetScripts,
     HINT_AFTER,
     hintText,
+    keptCode,
     type NoteContext,
     noteScriptCall,
     noteScriptCallEnd,
@@ -337,14 +338,13 @@ test("a folded script draws one summary row; show lists its calls under the same
     expect(await first.find({ key: "toolu_s1:show" })).toBeDefined();
     expect(await textOf(sixth)).toBe("");
 
-    // The code button next to "script" shows the script's code under the summary, and hides it again.
-    expect(JSON.stringify(await first.drawn())).not.toContain("await Read(...)");
-    await first.press({ key: "toolu_s1:code" });
+    // `code open` (the default) shows the script's code under the summary; its button hides it and shows it again.
     expect(await first.find({ type: "Code" })).toBeDefined();
     expect(JSON.stringify(await first.drawn())).toContain("await Read(...)");
-    expect(await first.find({ key: "toolu_s1:hide-code" })).toBeDefined();
     await first.press({ key: "toolu_s1:hide-code" });
     expect(JSON.stringify(await first.drawn())).not.toContain("await Read(...)");
+    await first.press({ key: "toolu_s1:code" });
+    expect(JSON.stringify(await first.drawn())).toContain("await Read(...)");
     expect(await (await mountResult("repl_6", "Bash")).find({ text: "engine result" })).toBeUndefined();
 });
 
@@ -375,7 +375,7 @@ test("the summary goes on the earliest row Claude Code draws on its own, not on 
         { file_path: "/work/app/src/env.tsx", limit: 1 },
         { isExpanded: true }
     );
-    expect(await textOf(expanded)).toContain("⏺ Read(src/env.tsx) exists? ✓");
+    expect(await textOf(expanded)).toContain("Read(src/env.tsx) exists? ✓");
     expect(await textOf(fourth)).toContain("script Read env · 7 calls");
 });
 
@@ -541,11 +541,15 @@ test("fold never draws every row; a script that threw is one red line", async ($
     sendScript(on, "many");
     await runThroughEngine($, on, new Set());
 
-    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe("⏺ Bash(date +%H:%M)");
+    // A call of a script draws with the hollow dot: its output stays in the script.
+    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toContain(
+        "◦ Bash(date +%H:%M)"
+    );
 
-    // The script's first row carries the code button: a script that does not fold has no summary to hold it.
+    // The script's first row carries the header and its code button: a script that does not fold has no summary.
     const first = await mountRow($, "repl_1", "Read", { file_path: "/work/app/src/env.tsx", limit: 1 });
-    expect(await first.find({ key: "toolu_s1:code" })).toBeDefined();
+    expect(await first.find({ key: "toolu_s1:hide-code" })).toBeDefined();
+    expect(await textOf(first)).toContain("⏺ script many");
 
     const thrown = await mountRow(
         $,
@@ -562,9 +566,80 @@ test("rows engine draws a script's call as Claude Code does", async ($, on) => {
     sendScript(on, "engine rows");
     await runThroughEngine($, on, new Set());
 
-    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toBe(
+    expect(await textOf(await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" }))).toContain(
         'Bash({"command":"date +%H:%M"})'
     );
+});
+
+test("a script's code shows after the mods reload: its facts keep it, not only the memory", async ($, on) => {
+    engine(on, CODE_ON, []);
+    // After a reload the mod's memory is empty and only the session state holds the script: one the mod never saw.
+    const facts = {
+        id: "toolu_old",
+        loop: "main",
+        at: 0,
+        description: "before the reload",
+        total: 1,
+        failed: 0,
+        probes: 0,
+        missing: 0,
+        missingNames: [],
+        byTool: { Bash: 1 },
+        calls: [{ id: "repl_old", tool: "Bash", label: "date", segment: 0, done: true, failed: false }],
+        segments: [{ total: 1, failed: 0, probes: 0, missing: 0, missingNames: [], byTool: { Bash: 1 } }],
+        code: "await $`date`",
+    };
+    const kept: Record<string, unknown> = { "codeScript:toolu_old": facts, "codeCall:repl_old": "toolu_old#0" };
+    on("state.get", { plugin: "genesis-tools-mods" }, async (_$, e, next) => {
+        const address = e as { key: string; id?: string };
+        const value = kept[`${address.key}:${address.id ?? ""}`];
+
+        return value === undefined ? next(e) : { value: { value, version: 1 } };
+    });
+
+    const row = await mountRow($, "repl_old", "Bash", { command: "date" });
+    const drawn = JSON.stringify(await row.drawn());
+    expect(drawn).toContain("await $`date`");
+    expect(drawn).not.toContain("the code of this script is not kept");
+});
+
+test("a script of Agent calls draws no summary above each Agent row", async ($, on) => {
+    engine(on, CODE_ON, []);
+    sendScript(on, "agents");
+    on("tool.call", async () => ({ result: "Backgrounded agent" }));
+
+    for await (const _chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-test-model", messageCount: 1 })) {
+        // The stage notes the REPL call as the stream passes.
+    }
+
+    const ids = [1, 2, 3, 4, 5].map((n) => `repl_a${n}`);
+
+    for (const id of ids) {
+        const e = { tool: "Agent", tool_use_id: id, description: id, prompt: "x" };
+        await $.tool.call(e as unknown as Parameters<Engine["tool"]["call"]>[0]);
+    }
+
+    await settledScripts();
+    const rows: string[] = [];
+
+    for (const id of ids) {
+        rows.push(await textOf(await mountRow($, id, "Agent", { description: id, prompt: "x" })));
+    }
+
+    expect(rows[0]).toContain("⏺ script agents");
+
+    for (const text of rows.slice(1)) {
+        expect(text).not.toContain("calls:");
+        expect(text).not.toContain("⏺ script");
+    }
+});
+
+test("a script's kept code is its start, with the whole line count when it was cut", () => {
+    expect(keptCode("a\nb")).toEqual({ code: "a\nb" });
+    const long = Array.from({ length: 600 }, (_, n) => `line ${n}`).join("\n");
+    const kept = keptCode(long);
+    expect(kept.code.split("\n")).toHaveLength(500);
+    expect(kept.codeLineCount).toBe(600);
 });
 
 test("a call's own line names who or what it is for: the peer of a SendMessage, the skill of a Skill", () => {

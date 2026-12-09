@@ -21,7 +21,7 @@ import { bandTree } from "./band";
 import { cacheBand, cacheRow, markEnded } from "./cache-band";
 import {
     drawScriptRow,
-    groupCodeLines,
+    groupHeaders,
     isScriptGroup,
     loopOf,
     noteContext,
@@ -1483,18 +1483,19 @@ export const register: Register = (on) => {
                 );
                 const { Box } = ui;
                 const settings = await settingsOf(hostOf($));
-                const codes =
-                    settings.codemode.enabled && settings.codemode.code === "first" && isScriptGroup(e.props.calls)
-                        ? await groupCodeLines(
-                              $,
-                              ui,
-                              e.props.calls.map((call) => call.tool_use_id)
-                          )
+                // A script's header (its description and code) above the group line that holds its earliest call.
+                const heads =
+                    settings.codemode.enabled && isScriptGroup(e.props.calls)
+                        ? await groupHeaders($, ui, {
+                              groupId: e.requestId,
+                              callIds: e.props.calls.map((call) => call.tool_use_id),
+                              code: settings.codemode,
+                          })
                         : null;
-                const shown = codes ? (
-                    <Box key={`${e.requestId}:with-code`} flexDirection="column">
+                const shown = heads ? (
+                    <Box key={`${e.requestId}:with-head`} flexDirection="column">
+                        {heads}
                         {drawn}
-                        {codes}
                     </Box>
                 ) : (
                     drawn

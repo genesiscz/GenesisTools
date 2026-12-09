@@ -107,6 +107,9 @@ export function forgetScripts(): void {
     leads.clear();
     callPart.clear();
     runOutputs.clear();
+    headerHolders.clear();
+    codes.clear();
+    callIndex.clear();
 }
 
 /**
@@ -395,6 +398,11 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
     const args = argsOf(e);
     const facts = scripts.get(script.id) ?? newFacts(script.id, loop, script.description);
     facts.description ||= script.description;
+
+    if (facts.code === undefined && script.code) {
+        Object.assign(facts, keptCode(script.code));
+    }
+
     const path = typeof args.file_path === "string" ? args.file_path : undefined;
     const probe = isProbe(e.tool, args);
     const previous = facts.calls.at(-1);
@@ -945,7 +953,10 @@ export async function planRow(
     }
 
     const segment = call?.segment ?? callPart.get(props.tool_use_id) ?? (linkedPart ? Number(linkedPart) : 0);
-    const part: ScriptPart = facts.segments?.[segment] ?? facts;
+    // A call that breaks the fold (an Agent, a Write) counts in no part. Its part is the calls before it, and a part
+    // that has none draws no summary: a script of five Agent calls drew "5 calls: Agent 5 · show" above each of them,
+    // whose `show` listed nothing (2026-12-09). Only a script noted before parts existed is one part.
+    const part: ScriptPart = facts.segments?.[segment] ?? (call?.breaks ? newPart() : facts);
     const lead = await leadRow($, facts, segment, props, options.claim === true);
     const first = lead === props.tool_use_id;
     const open = (await read($, openScripts)).includes(scriptId);
@@ -1062,8 +1073,7 @@ export async function drawScriptRow(
     }
 
     const facts = plan.facts;
-    const script = sentScript(facts.id);
-    const quote = [{ tool: "REPL", input: { description: facts.description, code: script?.code ?? "" } }];
+    const quote = [{ tool: "REPL", input: { description: facts.description, code: scriptCode(facts)?.code ?? "" } }];
     const time = settings.toolTime.enabled
         ? callTimeText(facts.at, { ago: settings.toolTime.ago, now: toolTimeClock.now() })
         : undefined;
@@ -1075,21 +1085,18 @@ export async function drawScriptRow(
     const cwd = code.paths === "relative" ? await $.session.cwd().catch(() => undefined) : undefined;
     const showPath = (path: string) => (code.paths === "relative" ? shownPath(path, cwd) : path);
     const name = facts.description ? `${cut(facts.description, 80)} · ` : "";
-    // One look for the summary, folded or open: only the button changes (Martin, 2026-12-07).
-    const showCode = (await read($, codeOpen)).includes(facts.id);
+    // One look for the summary, folded or open: only the button changes (Martin, 2026-12-07). The code and its button
+    // go on the one element that holds the script's header (`claimHeader`): its earliest drawn row or group line.
+    const holds =
+        code.code === "summary"
+            ? plan.kind === "summary" || (plan.first && plan.folded)
+            : claimHeader($, facts, props.tool_use_id, [props.tool_use_id]);
+    const showCode = holds && (await codeShown($, facts.id, code));
     const head = (open: boolean) => (
         <Box key={`${facts.id}:${plan.segment}:head`} flexDirection="row">
             <Text color={plan.part.failed > 0 ? "red" : "green"}>{"⏺ "}</Text>
             <Text bold>{"script"}</Text>
-            <Box marginLeft={1}>
-                <Button
-                    key={`${facts.id}:${showCode ? "hide-code" : "code"}`}
-                    dimColor
-                    onPress={() => void setCodeOpen($, facts.id, !showCode)}
-                >
-                    {showCode ? "hide code" : "code"}
-                </Button>
-            </Box>
+            {holds ? <Box marginLeft={1}>{codeButton($, ui, facts.id, showCode)}</Box> : null}
             <Text> </Text>
             <Text>{`${name + summaryText(plan.part, code.repeatAt, showPath)} `}</Text>
             <Button
@@ -1105,7 +1112,7 @@ export async function drawScriptRow(
         open || showCode ? (
             <Box key={`${facts.id}:${plan.segment}:${open ? "open" : "code"}`} flexDirection="column">
                 {head(open)}
-                {showCode ? codeLines(ui, facts.id, script?.code) : null}
+                {showCode ? codeLines(ui, facts.id, scriptCode(facts), code.codeLines) : null}
                 {open ? callLines(ui, plan.facts, plan.segment, plan.part, showPath) : null}
             </Box>
         ) : (
@@ -1121,7 +1128,7 @@ export async function drawScriptRow(
     const drawn =
         WRITE_TOOLS.has(props.tool) || code.rows === "engine"
             ? await args.engine(shownInput(props.input, props.tool, { cwd, code }))
-            : ownCallRow(ui, props, showPath);
+            : ownCallRow(ui, props, { showPath, mark: code.mark });
     const marks = rowMarks(ui, plan, props, code);
     const row =
         marks.length === 0 ? (
@@ -1147,41 +1154,28 @@ export async function drawScriptRow(
         );
     }
 
-    // `code first`: a script that does not fold has no summary, so its first row carries the `code` button.
-    if (plan.first && code.code === "first") {
-        return side(
-            <Box key={`${facts.id}:${plan.segment}:coded`} flexDirection="column">
-                <Box key={`${facts.id}:${plan.segment}:coded-row`} flexDirection="row">
-                    <Box flexShrink={1}>{row}</Box>
-                    <Box flexShrink={0} marginLeft={1}>
-                        {codeButton($, ui, facts.id, showCode)}
-                    </Box>
-                </Box>
-                {showCode ? codeLines(ui, facts.id, script?.code) : null}
-            </Box>,
-            true
+    // A script that does not fold has no summary: the row that holds its header draws the header above itself.
+    if (holds && code.code !== "summary") {
+        const sided = await side(row, plan.first);
+
+        return (
+            <Box key={`${facts.id}:${plan.segment}:headed`} flexDirection="column">
+                {scriptHeader($, ui, { facts, shown: showCode, code, key: props.tool_use_id })}
+                {sided}
+            </Box>
         );
     }
 
     return side(row, plan.first);
 }
 
-function codeButton($: EngineInterface, ui: ElementTable, id: string, showCode: boolean): RenderElement {
-    const { Button } = ui;
-
-    return (
-        <Button
-            key={`${id}:${showCode ? "hide-code" : "code"}`}
-            dimColor
-            onPress={() => void setCodeOpen($, id, !showCode)}
-        >
-            {showCode ? "hide code" : "code"}
-        </Button>
-    );
-}
-
 /** A script's call as the mod draws it: `⏺ SendMessage(<to>)`, green when done, red when it failed. */
-function ownCallRow(ui: ElementTable, props: RowProps, showPath: (path: string) => string): RenderElement {
+function ownCallRow(
+    ui: ElementTable,
+    props: RowProps,
+    options: { showPath: (path: string) => string; mark: CodeSettings["mark"] }
+): RenderElement {
+    const { showPath, mark } = options;
     const { Box, Text } = ui;
     const held = isRecord(props.input) ? props.input : {};
     const label = callLabel(props.tool, held);
@@ -1191,7 +1185,7 @@ function ownCallRow(ui: ElementTable, props: RowProps, showPath: (path: string) 
     return (
         <Box key={`${props.tool_use_id}:own`} flexDirection="row">
             <Text color={dot} dimColor={props.isRunning}>
-                {"⏺ "}
+                {mark === "dot" ? "◦ " : "⏺ "}
             </Text>
             <Text bold>{props.tool}</Text>
             <Text>{`(${isPath ? showPath(label) : label})`}</Text>
@@ -1199,16 +1193,107 @@ function ownCallRow(ui: ElementTable, props: RowProps, showPath: (path: string) 
     );
 }
 
+/** Which drawn element carries a script's header, by script id: the row or group line with its earliest call. */
+const headerHolders = new Map<string, { holder: string; order: number }>();
+
 /**
- * Under a group line of a script's calls ("ran 6 shell commands"): one `script <description> code` line per script
- * in the group, so a script whose calls all fold into group lines still shows its code (`code first`).
+ * Whether `holder` (a row's id or a group line's id) carries the script's header: the drawn element that holds the
+ * script's earliest call. A later claim by an earlier element moves the header and redraws, as `leadRow` does.
  */
-export async function groupCodeLines(
+export function claimHeader(
+    $: EngineInterface,
+    facts: ScriptFacts,
+    holder: string,
+    callIds: ReadonlyArray<string | undefined>
+): boolean {
+    const orders = callIds.map((id) => facts.calls.findIndex((item) => item.id === id)).filter((at) => at >= 0);
+    const order = orders.length > 0 ? Math.min(...orders) : Number.MAX_SAFE_INTEGER;
+    const held = headerHolders.get(facts.id);
+
+    if (held && held.holder !== holder && held.order <= order) {
+        return false;
+    }
+
+    if (held?.holder !== holder || held.order !== order) {
+        headerHolders.delete(facts.id);
+        headerHolders.set(facts.id, { holder, order });
+
+        while (headerHolders.size > 400) {
+            headerHolders.delete(headerHolders.keys().next().value as string);
+        }
+
+        if (held && held.holder !== holder) {
+            $.ui.invalidate("ui.render");
+        }
+    }
+
+    return true;
+}
+
+/** Whether a script's code shows: `code open` shows it until `hide code`, `button` hides it until `code`. */
+async function codeShown($: EngineInterface, id: string, code: CodeSettings): Promise<boolean> {
+    const toggled = (await read($, codeOpen)).includes(id);
+
+    return code.code === "open" ? !toggled : toggled;
+}
+
+/** Flips a script's `code` / `hide code` from what the setting shows. */
+async function toggleCode($: EngineInterface, id: string): Promise<void> {
+    await update($, codeOpen, (list) =>
+        (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]).slice(-200)
+    );
+}
+
+function codeButton($: EngineInterface, ui: ElementTable, id: string, shown: boolean): RenderElement {
+    const { Button } = ui;
+
+    return (
+        <Button key={`${id}:${shown ? "hide-code" : "code"}`} dimColor onPress={() => void toggleCode($, id)}>
+            {shown ? "hide code" : "code"}
+        </Button>
+    );
+}
+
+/**
+ * A script's header above its first drawn row or group line: `⏺ script <description>`, the `code` button, and the
+ * code under it (Martin, 2026-12-09: "i want to be able to see the script straight"). With `mark dot` it says what
+ * the hollow dot of its calls means: their output stays in the script unless the script returns it.
+ */
+function scriptHeader(
     $: EngineInterface,
     ui: ElementTable,
-    callIds: ReadonlyArray<string | undefined>
-): Promise<RenderElement | null> {
+    args: { facts: ScriptFacts; shown: boolean; code: CodeSettings; key: string }
+): RenderElement {
     const { Box, Text } = ui;
+    const { facts, shown, code, key } = args;
+
+    return (
+        <Box key={`${key}:script-head`} flexDirection="column">
+            <Box key={`${key}:script-head-row`} flexDirection="row">
+                <Text color={facts.calls.some((item) => item.failed) ? "red" : "cyan"}>{"⏺ "}</Text>
+                <Text bold>{"script"}</Text>
+                <Text>{facts.description ? ` ${cut(facts.description, 100)} ` : " "}</Text>
+                {codeButton($, ui, facts.id, shown)}
+                {code.mark === "dot" ? <Text dimColor>{"  ◦ ran in the script, not in context"}</Text> : null}
+            </Box>
+            {shown ? codeLines(ui, facts.id, scriptCode(facts), code.codeLines) : null}
+        </Box>
+    );
+}
+
+/** The headers a group line of a script's calls carries: one per script whose earliest drawn call it holds. */
+export async function groupHeaders(
+    $: EngineInterface,
+    ui: ElementTable,
+    args: { groupId: string; callIds: ReadonlyArray<string | undefined>; code: CodeSettings }
+): Promise<RenderElement | null> {
+    const { Box } = ui;
+    const { groupId, callIds, code } = args;
+
+    if (code.code === "summary") {
+        return null;
+    }
+
     const scripts = [
         ...new Map(
             callIds.flatMap((id) => {
@@ -1217,29 +1302,26 @@ export async function groupCodeLines(
                 return facts ? [[facts.id, facts] as const] : [];
             })
         ).values(),
-    ];
+    ].filter((facts) => claimHeader($, facts, groupId, callIds));
 
     if (scripts.length === 0) {
         return null;
     }
 
-    const open = await read($, codeOpen);
+    const heads = await Promise.all(
+        scripts.map(async (facts) =>
+            scriptHeader($, ui, {
+                facts,
+                shown: await codeShown($, facts.id, code),
+                code,
+                key: `${groupId}:${facts.id}`,
+            })
+        )
+    );
 
     return (
-        <Box key={`${scripts[0]?.id}:group-code`} flexDirection="column">
-            {scripts.map((facts) => {
-                const showCode = open.includes(facts.id);
-
-                return (
-                    <Box key={`${facts.id}:group-code`} flexDirection="column">
-                        <Box key={`${facts.id}:group-code-row`} flexDirection="row">
-                            <Text dimColor>{`  ⎿ script ${facts.description ? cut(facts.description, 80) : ""} `}</Text>
-                            {codeButton($, ui, facts.id, showCode)}
-                        </Box>
-                        {showCode ? codeLines(ui, facts.id, sentScript(facts.id)?.code) : null}
-                    </Box>
-                );
-            })}
+        <Box key={`${groupId}:script-heads`} flexDirection="column">
+            {heads}
         </Box>
     );
 }
@@ -1324,8 +1406,34 @@ function sameLine(a: ScriptCall, b: ScriptCall): boolean {
     return a.tool === b.tool && a.label === b.label && a.failed === b.failed && a.probe === b.probe;
 }
 
-function sentScript(id: string): { description: string; code: string } | undefined {
-    return codes.get(id);
+/** The most lines and bytes of a script's code that its facts keep (`codeLines` draws at most 500). */
+const KEPT_LINES = 500;
+const KEPT_BYTES = 64 * 1024;
+
+/** The start of a script's code that its facts keep, with the whole code's line count when it is cut. */
+export function keptCode(code: string): { code: string; codeLineCount?: number } {
+    const lines = code.split("\n");
+    let kept = lines.slice(0, KEPT_LINES).join("\n");
+
+    if (kept.length > KEPT_BYTES) {
+        kept = kept.slice(0, KEPT_BYTES);
+        kept = kept.slice(0, Math.max(0, kept.lastIndexOf("\n")));
+    }
+
+    return kept.length === code.length ? { code } : { code: kept, codeLineCount: lines.length };
+}
+
+/** A script's code: from memory while it lasts, else what its facts kept, which survives a reload of the mods. */
+function scriptCode(facts: ScriptFacts): { code: string; total: number } | undefined {
+    const code = codes.get(facts.id)?.code || facts.code;
+
+    if (!code) {
+        return undefined;
+    }
+
+    const lines = code.split("\n").length;
+
+    return { code, total: codes.get(facts.id)?.code ? lines : (facts.codeLineCount ?? lines) };
 }
 
 /** Shows or hides a script's code (`code` / `hide code`). */
@@ -1333,11 +1441,16 @@ export async function setCodeOpen($: EngineInterface, id: string, isOpen: boolea
     await update($, codeOpen, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200));
 }
 
-/** A script's code as dim lines, cut at CODE_LINES; a note when the mods reloaded since it was sent. */
-function codeLines(ui: ElementTable, id: string, code: string | undefined): RenderElement {
+/** A script's code as dim lines, cut at `max` lines; a note when the mods reloaded since it was sent. */
+function codeLines(
+    ui: ElementTable,
+    id: string,
+    script: { code: string; total: number } | undefined,
+    max = CODE_LINES
+): RenderElement {
     const { Box, Code, Text } = ui;
 
-    if (!code) {
+    if (!script) {
         return (
             <Text key={`${id}:code:gone`} dimColor>
                 {"  the code of this script is not kept: the mods reloaded after it was sent"}
@@ -1345,15 +1458,14 @@ function codeLines(ui: ElementTable, id: string, code: string | undefined): Rend
         );
     }
 
-    const lines = code.split("\n");
-    const shown = lines.slice(0, CODE_LINES);
+    const lines = script.code.split("\n");
+    const shown = lines.slice(0, max);
+    const hidden = script.total - shown.length;
 
     return (
         <Box key={`${id}:code`} flexDirection="column" paddingLeft={2}>
             <Code key={`${id}:code:source`} source={shown.join("\n")} language="javascript" startLine={1} />
-            {lines.length > shown.length ? (
-                <Text key={`${id}:code:more`} dimColor>{`… ${lines.length - shown.length} more lines`}</Text>
-            ) : null}
+            {hidden > 0 ? <Text key={`${id}:code:more`} dimColor>{`… ${hidden} more lines`}</Text> : null}
         </Box>
     );
 }

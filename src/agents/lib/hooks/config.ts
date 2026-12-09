@@ -430,8 +430,12 @@ export interface ModsConfig {
      *   Edit's diff and a failed call's error always draw.
      * - `rows`: a shown call of a script that is not a write draws as the mod's own `Tool(<what>)` line (`label`),
      *   or as Claude Code draws it (`engine`), which is nothing for some tools (SendMessage, Skill, TaskStop).
-     * - `code`: where the `code` button that shows a script's code sits: `first` on the script's first row and
-     *   under its group line too, `summary` only on a folded script's summary.
+     * - `code`: a script's header (`⏺ script <description>` and its code) above its earliest drawn row or group
+     *   line: `open` shows the code until `hide code`, `button` hides it until `code`, `summary` has no header
+     *   and puts the `code` button only on a folded script's summary.
+     * - `codeLines`: how many lines of the code the header shows (1 to 500).
+     * - `mark`: `dot` draws a script's calls with a hollow dot (`◦ Read(...)`), because their output stays in the
+     *   script unless it returns it, while a call of the model (`⏺ Read(...)`) enters the context; `none` does not.
      */
     codemode: {
         enabled: boolean;
@@ -448,7 +452,9 @@ export interface ModsConfig {
         breaks: "shown" | "writes" | "none";
         results: "line" | "full";
         rows: "label" | "engine";
-        code: "first" | "summary";
+        code: "open" | "button" | "summary";
+        codeLines: number;
+        mark: "dot" | "none";
     };
     /**
      * The prompt cache countdown in the band: yellow under `cautionMinutes`, red under `warnMinutes`; `others` adds

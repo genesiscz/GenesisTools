@@ -74,7 +74,9 @@ export interface ModsSettings {
         breaks: "shown" | "writes" | "none";
         results: "line" | "full";
         rows: "label" | "engine";
-        code: "first" | "summary";
+        code: "open" | "button" | "summary";
+        codeLines: number;
+        mark: "dot" | "none";
     };
     cacheBand: { enabled: boolean; warnMinutes: number; cautionMinutes: number; others: boolean };
     tmpUsage: { enabled: boolean; minutes: number };
@@ -272,7 +274,9 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             breaks: pick(code.breaks, ["shown", "writes", "none"], d.codemode.breaks),
             results: pick(code.results, ["line", "full"], d.codemode.results),
             rows: pick(code.rows, ["label", "engine"], d.codemode.rows),
-            code: pick(code.code, ["first", "summary"], d.codemode.code),
+            code: pick(code.code, ["open", "button", "summary"], d.codemode.code),
+            codeLines: whole(code.codeLines, 1, 500, d.codemode.codeLines),
+            mark: pick(code.mark, ["dot", "none"], d.codemode.mark),
         },
         cacheBand: {
             enabled: bool(cache.enabled, d.cacheBand.enabled),

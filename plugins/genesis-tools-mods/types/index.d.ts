@@ -222,6 +222,13 @@ export interface ScriptFacts {
     breaks?: number;
     /** The counts of each part, in order. Missing before 2026-12-07: the whole script is one part. */
     segments?: ScriptPart[];
+    /**
+     * The script's code, its first 500 lines and 64 KB, kept with the facts so the header shows it after a reload of
+     * the mods. Missing before 2026-12-09: the code lived only in memory, and every reload lost it.
+     */
+    code?: string;
+    /** The line count of the whole code, when `code` holds only its start. */
+    codeLineCount?: number;
 }
 
 /** The script ids whose folded rows the person opened with `show`; the newest 200. */
