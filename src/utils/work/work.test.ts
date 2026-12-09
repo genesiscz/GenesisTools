@@ -25,7 +25,7 @@ import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
-import { resolveReminderSettings } from "./triggers/reminders";
+import { reminderRuleOf, resolveReminderSettings } from "./triggers/reminders";
 import { nextCheckAt, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
 import {
     DEFAULT_REMINDER_SETTINGS,
@@ -1683,6 +1683,14 @@ describe("reminders (w_q6oyrv10)", () => {
         clock = at(30, 12);
         expect((await run(s)).reminded).toEqual([]);
         expect(resolveReminderSettings({ wait: { afterDays: 0 } }).wait).toEqual({ enabled: true, afterDays: 1 });
+
+        // A snooze (a wait with `until`) is never nudged; the same wait without one is.
+        const plain = { who: "me", what: "other" as const, since: at(1, 12) };
+        const snoozed = { ...plain, until: "2026-12-31" };
+        const settings = resolveReminderSettings(undefined);
+        const rule = reminderRuleOf("wait");
+        expect(rule?.owed({ waitingFor: snoozed }, new Date(at(30, 12)), settings)).toBeNull();
+        expect(rule?.owed({ waitingFor: plain }, new Date(at(30, 12)), settings)).toMatchObject({ key: at(1, 12) });
     });
 
     test("list --waiting-days lists only the waits open at least that many days", async () => {
