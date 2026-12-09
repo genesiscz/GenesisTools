@@ -8,6 +8,7 @@ import { allTranscriptTurns, transcriptEnvelope } from "./load";
 import type { ResolvedTranscript } from "./resolve";
 import { searchTranscript } from "./search";
 import { indexedClaudeEnvelope, indexedTurnPages, indexedTurnsWithin, turnIndexFor } from "./turn-index";
+import { totalsOf } from "./types";
 
 let serial = 0;
 const USER_LINE = '{"type":"user","uuid":"u';
@@ -302,6 +303,53 @@ describe("a build in pages", () => {
         expect(indexedTurnsWithin(resolved, { sinceMs, untilMs }, options)).toEqual(expected);
         expect(indexedTurnsWithin(resolved, { sinceMs: 0, untilMs: 1 }, options)).toEqual([]);
         expect(turnIndexFor(file, options)?.turnAts?.length).toBe(full.length);
+    });
+
+    test("a page that starts or ends inside a response counts its usage as the full parse does, for any page size", async () => {
+        // One response is written as one row per content block, all sharing message.id. The full parse puts its usage
+        // on its first visible row, with the last row's figures; a page cut through it must do the same.
+        const row = (id: string, content: unknown[], output: number) => {
+            serial += 1;
+            return line({
+                type: "assistant",
+                uuid: `a${serial}`,
+                timestamp: at(),
+                message: {
+                    id,
+                    role: "assistant",
+                    content,
+                    usage: { input_tokens: 100, cache_read_input_tokens: 50, output_tokens: output },
+                },
+            });
+        };
+        let text = "";
+        for (let i = 0; i < 6; i++) {
+            const id = `msg_${i}`;
+            text += user(`prompt ${i}`);
+            // Round 3's response runs past the result reach, so its last figures sit far after its first row.
+            const rows = i === 3 ? 20 : 3;
+            for (let k = 0; k < rows; k++) {
+                text += row(id, [{ type: "text", text: `part ${k} of ${i}` }], k + 1);
+            }
+            text += row(id, [{ type: "tool_use", id: `t${i}`, name: "Bash", input: { command: "echo" } }], 100 + i);
+            text += toolResult(`t${i}`, `out ${i}`);
+        }
+        const { resolved, dir } = setup(text);
+        const options = { minBytes: 0, dir, budget: UNLIMITED };
+        const full = await allTranscriptTurns(resolved);
+
+        for (const size of [1, 2, 3, 5, 7, 11]) {
+            expect(totalsOf([...(indexedTurnPages(resolved, size, options) ?? [])].flat())).toEqual(totalsOf(full));
+            expect([...(indexedTurnPages(resolved, size, options) ?? [])].flat()).toEqual(full);
+        }
+
+        const positions = full.map((_, index) => index);
+        const sparse = indexedClaudeEnvelope(resolved, { turns: positions }, { ...options });
+        expect(sparse?.turns).toEqual((await transcriptEnvelope(resolved, { turns: positions })).turns);
+        const times = full.map((turn) => Date.parse(turn.at ?? ""));
+        expect(indexedTurnsWithin(resolved, { sinceMs: times[6] ?? 0, untilMs: times[40] ?? 0 }, options)).toEqual(
+            full.map((turn, index) => ({ turn, index })).filter(({ index }) => index >= 6 && index <= 40)
+        );
     });
 
     test("an index written before turn times existed is built again with them", () => {

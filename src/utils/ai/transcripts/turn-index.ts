@@ -498,23 +498,75 @@ export function indexedTurnAt(path: string, index: TurnIndex, position: number):
         return null;
     }
 
-    let end = position + 1;
+    const { first, stop } = responseBounds({ path, index, from: position, to: position + 1, reach: 0 });
+    let end = stop;
     for (;;) {
-        const turns = turnsInRange(path, offsets[position], end < total ? offsets[end] : index.indexedBytes);
-        if (turns.length !== end - position) {
-            logger.debug({ path, position, expected: end - position, got: turns.length }, "turn index mismatch");
+        const turns = turnsInRange(path, offsets[first], end < total ? offsets[end] : index.indexedBytes);
+        if (turns.length !== end - first) {
+            logger.debug({ path, position, expected: end - first, got: turns.length }, "turn index mismatch");
             return null;
         }
 
-        const first = turns[0];
-        const waiting = first.tools.some((tool) => tool.result === null);
-        const waitEnded = turns.length > 1 && turns[turns.length - 1].role === "assistant";
+        const turn = turns[position - first];
+        const waiting = turn.tools.some((tool) => tool.result === null);
+        const waitEnded = end - position > 1 && turns[turns.length - 1].role === "assistant";
         if (!waiting || waitEnded || end >= total || end - position > MAX_RESULT_REACH) {
-            return first;
+            return turn;
         }
 
         end += 1;
     }
+}
+
+/** How much of a turn's first line `responseIdAt` reads at first; a longer line doubles it until it holds the line. */
+const RESPONSE_PROBE_BYTES = 64 * 1024;
+
+/** The message id of the assistant row that starts turn `position`, or null when another kind of row starts it. */
+function responseIdAt(path: string, index: TurnIndex, position: number): string | null {
+    const offsets = index.turnOffsets;
+    const start = offsets[position];
+    const end = position + 1 < offsets.length ? offsets[position + 1] : index.indexedBytes;
+    let length = Math.min(end - start, RESPONSE_PROBE_BYTES);
+    for (;;) {
+        const buffer = readRange(path, start, start + length);
+        const newline = buffer.indexOf(NEWLINE);
+        if (newline !== -1 || start + length >= end) {
+            const message = messageOfLine(buffer.toString("utf8", 0, newline === -1 ? buffer.length : newline));
+            return message ? (assistantMessageId(message) ?? null) : null;
+        }
+
+        length = Math.min(end - start, length * 2);
+    }
+}
+
+/**
+ * The turns `[first, stop)` to parse so that turns `[from, to)` come out exactly as the full parse builds them. One API
+ * response is written as one row per content block, all with its message.id, and `claudeMessagesToTurns` puts the
+ * response's usage on its first visible row, with its last row's figures. A range cut inside a response put the usage
+ * on its first row in the range as well (1000-turn pages counted 658 model calls in a day where 100-turn pages counted
+ * 663) and took the figures of its last row in the range. So the range starts at the first row of the response turn
+ * `from` belongs to, and ends after the last row of the response turn `to - 1` belongs to, plus `reach` turns for the
+ * tool results of its calls. A response's rows are consecutive, so only its neighbours are read.
+ */
+function responseBounds(input: { path: string; index: TurnIndex; from: number; to: number; reach: number }): {
+    first: number;
+    stop: number;
+} {
+    const { path, index, from, to, reach } = input;
+    const total = index.turnOffsets.length;
+    let first = from;
+    const head = responseIdAt(path, index, from);
+    while (head !== null && first > 0 && responseIdAt(path, index, first - 1) === head) {
+        first -= 1;
+    }
+
+    let end = to;
+    const tail = to - 1 === from ? head : responseIdAt(path, index, to - 1);
+    while (tail !== null && end < total && responseIdAt(path, index, end) === tail) {
+        end += 1;
+    }
+
+    return { first, stop: Math.min(total, end + reach) };
 }
 
 /** Whether a provider's native session file is read by turn through this index: its driver's transcript facts. */
@@ -572,8 +624,9 @@ function indexedPageTurns(input: {
 }): TranscriptTurn[] | null {
     const { path, index, offset, limit } = input;
     const total = index.turnOffsets.length;
-    const start = index.turnOffsets[offset];
-    const stopAt = Math.min(total, offset + limit + MAX_RESULT_REACH);
+    const to = Math.min(total, offset + limit);
+    const { first, stop: stopAt } = responseBounds({ path, index, from: offset, to, reach: MAX_RESULT_REACH });
+    const start = index.turnOffsets[first];
     const stop = stopAt < total ? index.turnOffsets[stopAt] : index.indexedBytes;
     const messages: ConversationMessage[] = [];
     for (const { line } of linesOf(readRange(path, start, stop), start)) {
@@ -583,12 +636,12 @@ function indexedPageTurns(input: {
         }
     }
     const tail = claudeMessagesToTurns(messages);
-    if (tail.length !== stopAt - offset) {
-        logger.debug({ path, expected: stopAt - offset, got: tail.length }, "turn index mismatch");
+    if (tail.length !== stopAt - first) {
+        logger.debug({ path, expected: stopAt - first, got: tail.length }, "turn index mismatch");
         return null;
     }
 
-    return tail.slice(0, limit);
+    return tail.slice(offset - first, to - first);
 }
 
 /** A build with no cap: an explicit read of a whole session (insights, a period of it), still one page in memory. */
@@ -663,7 +716,12 @@ export function indexedTurnsWithin(
     return found;
 }
 
-const WITHIN_PAGE_TURNS = 1000;
+/**
+ * Turns per page of a period read. Measured 2026-12-09 on one day of a 2.2 GB session (5 interleaved runs, medians):
+ * 1000 turns took 246 ms at 648 MB RSS, 200 took 259 ms at 423 MB, and 100 took 286 ms at 402 MB. The answer is the
+ * same for every size since a page reads whole responses (`responseBounds`).
+ */
+const WITHIN_PAGE_TURNS = 200;
 
 export function indexedClaudeEnvelope(
     resolved: ResolvedTranscript,
