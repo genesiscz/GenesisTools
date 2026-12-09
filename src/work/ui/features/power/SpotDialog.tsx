@@ -8,6 +8,7 @@ import { callWork } from "@app/work/ui/lib/api";
 import { useItem, workKeys, workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
@@ -145,7 +146,7 @@ export function SpotDialog({
                 }
             }}
             title="Spot a thing you saw"
-            description="It lands as spotted and waits in triage, like tools work spot."
+            description={`It lands as spotted and waits in triage, like ${toolCommand("work", "spot")}.`}
             data-e2e="work-power-spot"
         >
             <form
