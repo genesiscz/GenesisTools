@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { actorLabel, changeSummary } from "./changes";
 import { MENTION_KEY_PREFIX, mentionsOf, OWNER_NAMES } from "./mentions";
 import type { Change } from "./model/change";
-import type { DeliveredPayload, MovedPayload, PairedPayload } from "./model/payloads";
+import type { DeliveredPayload, MovedPayload, PairedPayload, TriggeredPayload } from "./model/payloads";
 import { type ItemType, SEVERITIES, type Severity } from "./model/vocab";
 import { NOTICES_KEY, type NoticeSwitches, type OwnerNotice, parseNotices } from "./notices";
 import type { NotifyAction, NotifyLevel, NotifyRule, NotifySurface, ProjectRules } from "./rules/config";
@@ -314,7 +314,11 @@ export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
                         action,
                         level: resolved.level,
                         title: `${item.type} ${item.id} ${ACTION_WORDS[action]}`,
-                        text: `${item.title}\n\n${item.project} · decided by ${resolved.from}`,
+                        // A firing says what happened: "Banner text: MR !17 was approved; the wait … is cleared".
+                        text:
+                            action === "triggered"
+                                ? `${item.title}: ${(change.payload as TriggeredPayload).text}`
+                                : `${item.title}\n\n${item.project} · decided by ${resolved.from}`,
                         sessionId: change.actor.sessionId,
                     });
                     sent++;

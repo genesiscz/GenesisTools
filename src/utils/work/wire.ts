@@ -7,6 +7,7 @@ import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
+import { TRIGGER_BATTERY_MODES, TRIGGER_EFFECTS, TRIGGER_SKIP_REASONS } from "./triggers/types";
 
 const state = z.enum(ITEM_STATES);
 const type = z.enum(ITEM_TYPES);
@@ -108,6 +109,8 @@ export const outlineNodeSchema = itemRowSchema.extend({
     hours: z.object({ estimate: z.number(), spent: z.number().optional(), left: z.number().optional() }).optional(),
     checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
     waiting: waitingRowSchema.optional(),
+    /** How many triggers it holds. */
+    triggers: z.number().int().optional(),
 });
 
 export const outlineResultSchema = z.object({
@@ -194,6 +197,59 @@ export const tagsResultSchema = z.object({ tags: z.array(tagRowSchema) });
 export const tagSetResultSchema = z.object({ tag: tagRowSchema });
 export const tagRenameResultSchema = z.object({ items: z.number().int(), merged: z.boolean() });
 export const tagDeleteResultSchema = z.object({ items: z.number().int() });
+
+export const triggerDefSchema = z.object({
+    id: z.string(),
+    kind: z.string(),
+    target: z.string(),
+    on: z.string(),
+    arg: z.string().optional(),
+    effect: z.enum(TRIGGER_EFFECTS),
+    fromWait: z.literal(true).optional(),
+    addedTs: z.string(),
+});
+
+const triggerEventSchema = z.object({
+    id: z.string(),
+    label: z.string(),
+    arg: z.enum(["user", "state"]).optional(),
+});
+
+export const triggersResultSchema = z.object({
+    rows: z.array(
+        z.object({
+            item: z.string(),
+            project: z.string(),
+            title: z.string(),
+            def: triggerDefSchema,
+            label: z.string(),
+            url: z.string().optional(),
+            state: z.object({
+                lastCheckTs: z.string().nullable(),
+                nextCheckTs: z.string().nullable(),
+                failures: z.number().int(),
+                lastError: z.string().nullable(),
+            }),
+        })
+    ),
+    kinds: z.array(z.object({ id: z.string(), label: z.string(), events: z.array(triggerEventSchema) })),
+    scheduled: z.boolean().nullable(),
+    settings: z.object({
+        everyMinutes: z.number().int(),
+        onBattery: z.enum(TRIGGER_BATTERY_MODES),
+        batteryEveryMinutes: z.number().int(),
+    }),
+});
+
+export const triggerRunReportSchema = z.object({
+    at: z.string(),
+    power: z.enum(["ac", "battery", "unknown"]),
+    dryRun: z.boolean(),
+    checked: z.number().int(),
+    fired: z.array(z.object({ item: z.string(), trigger: z.string(), text: z.string() })),
+    failed: z.array(z.object({ item: z.string(), trigger: z.string(), error: z.string() })),
+    skipped: z.array(z.object({ reason: z.enum(TRIGGER_SKIP_REASONS), count: z.number().int() })),
+});
 
 /** The reply envelope every door returns (`Reply<T>` in `src/utils/output/reply.ts`). */
 export function replySchemaOf(data: z.ZodType) {

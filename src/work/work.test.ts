@@ -250,6 +250,7 @@ describe("doors", () => {
             "work_tags",
             "work_tree",
             "work_triage",
+            "work_triggers",
             "work_uiGet",
             "work_watching",
             "work_write",

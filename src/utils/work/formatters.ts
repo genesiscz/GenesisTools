@@ -22,6 +22,7 @@ import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
 import type { WriteData } from "./service";
 import type { Facets, OutlineResult } from "./tree";
+import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
 
 const ROW_COLUMNS: TableShape["columns"] = [
     { key: "slot", title: "Slot" },
@@ -63,6 +64,41 @@ function waitLines(wait: WaitingFor | undefined, check: CloseCheck | undefined):
     }
 
     return lines;
+}
+
+/** "r3  github-pr https://…  on approved → ready". */
+function triggerDefLine(def: TriggerDef): string {
+    const arg = def.arg !== undefined ? ` ${def.arg}` : "";
+    const fromWait = def.fromWait === true ? "  (from the review wait)" : "";
+    return `${def.id}  ${def.kind} ${def.target}  on ${def.on}${arg} → ${def.effect}${fromWait}`;
+}
+
+function triggersText(data: TriggersResult): string[] {
+    const rows = data.rows.map((row) => {
+        const state = row.state;
+        const last = state.lastCheckTs === null ? "never checked" : `checked ${state.lastCheckTs.slice(0, 16)}`;
+        const error =
+            state.lastError !== null ? `  failed ${state.failures}x: ${clipOneLine(state.lastError, 120)}` : "";
+        return `${row.item}  ${row.def.id}  ${row.label} → ${row.def.effect}  ${last}${error}  ${row.title}`;
+    });
+    const scheduled =
+        data.scheduled === true
+            ? []
+            : [
+                  data.scheduled === null
+                      ? "(the daemon config could not be read: nothing may run these triggers)"
+                      : "(no daemon task runs these triggers; install it with triggers-install)",
+              ];
+    return [...(rows.length > 0 ? rows : ["(no triggers)"]), ...scheduled];
+}
+
+function triggerRunText(d: TriggerRunReport): string[] {
+    const skipped = d.skipped.map((s) => `${s.count} ${s.reason}`).join(", ");
+    return [
+        `${d.dryRun ? "dry run: " : ""}checked ${d.checked}, fired ${d.fired.length}, failed ${d.failed.length}${skipped ? `, skipped ${skipped}` : ""} (power ${d.power})`,
+        ...d.fired.map((f) => `  ${d.dryRun ? "would fire" : "fired"} ${f.item} ${f.trigger}: ${f.text}`),
+        ...d.failed.map((f) => `  failed ${f.item} ${f.trigger}: ${clipOneLine(f.error, 160)}`),
+    ];
 }
 
 /** Fields show prints in blocks of their own, not as raw values. */
@@ -158,7 +194,12 @@ function showText(data: ShowResult, section: string | undefined): string[] {
     const fieldLines = Object.entries(item.fields)
         .filter(([k]) => !BLOCK_FIELDS.has(k))
         .map(([k, v]) => `  ${k}: ${typeof v === "string" ? v : SafeJSON.stringify(v)}`);
-    const waits = waitLines(item.fields.waitingFor, item.fields.closeCheck);
+    const waits = [
+        ...waitLines(item.fields.waitingFor, item.fields.closeCheck),
+        ...(item.fields.triggers !== undefined && item.fields.triggers.length > 0
+            ? ["Triggers:", ...item.fields.triggers.map((def) => `  ${triggerDefLine(def)}`)]
+            : []),
+    ];
     const refs = [
         ...data.refs.out.map((r) => `  → ${r.kind}${r.slot ? ` ${r.slot}` : ""} ${r.to}`),
         ...data.refs.in.map((r) => `  ← ${r.kind}${r.slot ? ` ${r.slot}` : ""} ${r.from}`),
@@ -570,5 +611,31 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         batch: defineFormatter<Reply<unknown>[]>({
             text: (replies) => replies.map((r, i) => `${i + 1}. ${r.verb}: ${r.ok ? "ok" : "failed"}`),
         }),
+        trigger: writeFormatter,
+        untrigger: writeFormatter,
+        triggers: defineFormatter<TriggersResult>({
+            text: triggersText,
+            table: (d) => ({
+                columns: [
+                    { key: "item", title: "Item" },
+                    { key: "trigger", title: "Trigger" },
+                    { key: "label", title: "Watches", max: 60 },
+                    { key: "effect", title: "Then" },
+                    { key: "last", title: "Last check" },
+                    { key: "error", title: "Last error", max: 60 },
+                    { key: "title", title: "Title", max: 60 },
+                ],
+                rows: d.rows.map((row) => ({
+                    item: row.item,
+                    trigger: row.def.id,
+                    label: row.label,
+                    effect: row.def.effect,
+                    last: row.state.lastCheckTs?.slice(0, 16) ?? "never",
+                    error: row.state.lastError ?? "",
+                    title: row.title,
+                })),
+            }),
+        }),
+        triggersRun: defineFormatter<TriggerRunReport>({ text: triggerRunText }),
     };
 }

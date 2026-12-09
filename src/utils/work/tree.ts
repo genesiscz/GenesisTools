@@ -62,6 +62,8 @@ export interface OutlineNode extends Omit<ItemRow, "type"> {
     ready: boolean;
     /** Whom it waits for (fields.waitingFor), without the note. */
     waiting?: WaitingRow;
+    /** How many triggers it holds. */
+    triggers?: number;
     hours?: OutlineHours;
     /** The ticked and all task lines of its acceptance text; absent when it has none. */
     checks?: ChecklistCount;
@@ -643,6 +645,9 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
             ...(hours !== undefined ? { hours } : {}),
             ...(checks !== undefined ? { checks } : {}),
             ...(item.fields.waitingFor !== undefined ? { waiting: waitingRowOf(item.fields.waitingFor) } : {}),
+            ...(item.fields.triggers !== undefined && item.fields.triggers.length > 0
+                ? { triggers: item.fields.triggers.length }
+                : {}),
         });
     }
 

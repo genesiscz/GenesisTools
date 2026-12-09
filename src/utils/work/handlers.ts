@@ -73,12 +73,13 @@ import {
     type LoadProjectRules,
     loadWorkRules,
     type NotifyConfigChange,
+    readWorkConfig,
     setWorkNotifyConfig,
 } from "./rules/load";
 import type { Resolved } from "./rules/resolve";
 import type { RoleAsk } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
-import type { CloseCheckPatch, WaitPatch, WorkCommand } from "./store/decide";
+import type { CloseCheckPatch, ReviewTarget, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
 import { type CreatorMatch, type ListFilter, selectItems, sqlView, type WaitMatch } from "./store/view";
@@ -95,6 +96,15 @@ import {
 } from "./tags";
 import { findTemplate, parseTemplates, templatedAdd, WORK_TEMPLATES_KEY } from "./templates";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
+import {
+    armedItems,
+    checkStateOf,
+    resolveTriggerSettings,
+    runTriggersOnce,
+    TRIGGER_ACTOR,
+    triggerStates,
+} from "./triggers/run";
+import type { TriggerDef, TriggerKind, TriggerRunReport, TriggerSettings, TriggersResult } from "./triggers/types";
 import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
 import { setWatch, watchedItems, watcherOf } from "./watch";
 
@@ -216,6 +226,10 @@ export interface WorkResults {
     tagDelete: { items: number };
     uiGet: { values: Record<string, UiStateEntry | null> };
     uiSet: { rev: number };
+    trigger: WriteData;
+    untrigger: WriteData;
+    triggers: TriggersResult;
+    triggersRun: TriggerRunReport;
     batch: Reply<unknown>[];
 }
 
@@ -273,6 +287,72 @@ function closeCheckPatchOf(p: {
 
     const patch = strip({ text: p.closeCheck, command: p.closeCheckCommand });
     return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+/** The longest a triggersRun call checks before it stops starting observes, under the daemon task's 120 s. */
+const TRIGGERS_RUN_DEADLINE_MS = 90_000;
+
+function triggersMissing(verb: string): Reply<never> {
+    return failReply(verb, [
+        errorDiagnostic(
+            "TRIGGERS_MISSING",
+            "This door has no trigger kinds; the work CLI and the work_write MCP tool have them."
+        ),
+    ]);
+}
+
+function triggerSettingsOf(session: WorkSession): TriggerSettings {
+    return resolveTriggerSettings(readWorkConfig(session.configPath).value.machine?.triggers);
+}
+
+/** "GitLab merge request · approved alice", or "Date 2026-12-15 · reached" for a target that is no link. */
+function triggerLabel(kind: TriggerKind | undefined, def: TriggerDef): string {
+    const event = kind?.events.find((spec) => spec.id === def.on)?.label ?? def.on;
+    const target = /^https?:\/\//.test(def.target) ? "" : ` ${def.target}`;
+    return `${kind?.label ?? def.kind}${target} · ${event}${def.arg !== undefined ? ` ${def.arg}` : ""}`;
+}
+
+/**
+ * The forge item a review wait's link names, read by the kind that accepts it (P3 decision 8). A link no kind reads
+ * keeps the wait and warns NO_TRIGGER_KIND: nothing will clear that wait by itself.
+ */
+async function reviewTargetOf(
+    session: WorkSession,
+    wait: { what?: string; link?: string },
+    warnings: Diagnostic[]
+): Promise<ReviewTarget | undefined> {
+    const link = wait.link?.trim();
+
+    if (wait.what !== "review" || link === undefined || link.length === 0) {
+        return undefined;
+    }
+
+    const port = session.ctx.ports.triggers;
+
+    if (port === undefined) {
+        warnings.push(
+            infoDiagnostic("TRIGGERS_MISSING", "This door has no trigger kinds; no trigger watches the review link.")
+        );
+        return undefined;
+    }
+
+    const kinds = port.kinds();
+    const kind = kinds.find((candidate) => candidate.accepts(link));
+    const normalized = kind === undefined ? undefined : await kind.normalize(link);
+
+    if (kind === undefined || normalized === undefined || !normalized.ok) {
+        const why = normalized !== undefined && !normalized.ok ? ` (${normalized.error})` : "";
+        warnings.push(
+            warningDiagnostic(
+                "NO_TRIGGER_KIND",
+                `No trigger kind reads ${link}${why}; the wait stays and nothing clears it by itself. Kinds: ${kinds.map((k) => k.id).join(", ")}.`,
+                "waitingLink"
+            )
+        );
+        return undefined;
+    }
+
+    return { kind: kind.id, target: normalized.target };
 }
 
 /** The waiting-for filter of list and outline: `any` and `none` are reserved words, as `me` and `none` are for the worker. */
@@ -1071,6 +1151,7 @@ export const workHandlers: WorkHandlers = {
 
         const plan = { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) };
         const warnings = planWarnings(p);
+        const reviewTarget = await reviewTargetOf(session, { what: p.waitingWhat, link: p.waitingLink }, warnings);
         const reply = await run(
             inParentProject(session, p.parent),
             strip({
@@ -1087,6 +1168,7 @@ export const workHandlers: WorkHandlers = {
                 fields: Object.keys(plan).length > 0 ? plan : undefined,
                 wait: waitPatchOf(p) ?? undefined,
                 closeCheck: closeCheckPatchOf(p) ?? undefined,
+                reviewTarget,
             })
         );
         return withWarnings(reply, warnings);
@@ -1099,7 +1181,22 @@ export const workHandlers: WorkHandlers = {
             return refused;
         }
 
-        const warnings = planWarnings(p, sqlView(session.ctx.db).resolve(p.ref)?.item);
+        const current = sqlView(session.ctx.db).resolve(p.ref)?.item;
+        const warnings = planWarnings(p, current);
+        const held = current?.fields.waitingFor;
+        const touchesWait =
+            p.waitingFor !== null &&
+            (p.waitingFor !== undefined || p.waitingWhat !== undefined || p.waitingLink !== undefined);
+        const reviewTarget = touchesWait
+            ? await reviewTargetOf(
+                  session,
+                  {
+                      what: p.waitingWhat === null ? "answer" : (p.waitingWhat ?? held?.what),
+                      link: p.waitingLink === null ? undefined : (p.waitingLink ?? held?.link),
+                  },
+                  warnings
+              )
+            : undefined;
         const reply = await run(
             session,
             strip({
@@ -1117,6 +1214,7 @@ export const workHandlers: WorkHandlers = {
                 fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
                 wait: waitPatchOf(p),
                 closeCheck: closeCheckPatchOf(p),
+                reviewTarget,
                 ifRev: p.ifRev,
             })
         );
@@ -1668,6 +1766,165 @@ export const workHandlers: WorkHandlers = {
                 },
             },
         ]);
+    },
+
+    async trigger(p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("trigger");
+        }
+
+        const kinds = port.kinds();
+        const names = kinds.map((kind) => kind.id).join(", ");
+        const kind =
+            p.kind !== undefined
+                ? kinds.find((candidate) => candidate.id === p.kind)
+                : kinds.find((candidate) => candidate.accepts(p.target));
+
+        if (kind === undefined) {
+            return failReply("trigger", [
+                p.kind !== undefined
+                    ? errorDiagnostic("NO_TRIGGER_KIND", `No trigger kind ${p.kind}. Kinds: ${names}.`, "kind")
+                    : errorDiagnostic(
+                          "NO_TRIGGER_KIND",
+                          `No trigger kind reads ${p.target}: give a GitLab MR or GitHub PR URL, an ADO work item, or a day YYYY-MM-DD. Kinds: ${names}.`,
+                          "target"
+                      ),
+            ]);
+        }
+
+        const normalized = await kind.normalize(p.target);
+
+        if (!normalized.ok) {
+            return failReply("trigger", [errorDiagnostic("BAD_TARGET", normalized.error, "target")]);
+        }
+
+        const event = kind.events.find((spec) => spec.id === (p.on ?? kind.events[0]?.id));
+        const events = kind.events.map((spec) => spec.id).join(", ");
+
+        if (event === undefined) {
+            return failReply("trigger", [
+                errorDiagnostic("BAD_EVENT", `${kind.id} has no event ${p.on}; its events: ${events}.`, "on"),
+            ]);
+        }
+
+        if (event.arg === "state" && p.arg === undefined) {
+            return failReply("trigger", [
+                errorDiagnostic("ARG_REQUIRED", `${event.id} needs --arg <state>, the state it waits for.`, "arg"),
+            ]);
+        }
+
+        if (event.arg === undefined && p.arg !== undefined) {
+            return failReply("trigger", [errorDiagnostic("BAD_ARG", `${event.id} takes no --arg.`, "arg")]);
+        }
+
+        return run(
+            session,
+            strip({
+                verb: "trigger" as const,
+                ref: p.ref,
+                def: strip({
+                    kind: kind.id,
+                    target: normalized.target,
+                    on: event.id,
+                    arg: p.arg,
+                    effect: p.effect ?? "ready",
+                }),
+                ifRev: p.ifRev,
+            })
+        );
+    },
+
+    async untrigger(p, session) {
+        if (session.ctx.ports.triggers === undefined) {
+            return triggersMissing("untrigger");
+        }
+
+        return run(session, strip({ verb: "untrigger" as const, ref: p.ref, id: p.id, ifRev: p.ifRev }));
+    },
+
+    async triggers(p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("triggers");
+        }
+
+        const db = session.ctx.db;
+        const item = p.item === undefined ? undefined : sqlView(db).resolve(p.item)?.item.id;
+
+        if (p.item !== undefined && item === undefined) {
+            return failReply("triggers", [errorDiagnostic("NOT_FOUND", `No item ${p.item}.`, "item")]);
+        }
+
+        const kinds = port.kinds();
+        const byId = new Map(kinds.map((kind) => [kind.id, kind]));
+        const states = triggerStates(db);
+        const rows = armedItems(db, item)
+            .filter((armed) => p.project === undefined || armed.project === p.project)
+            .flatMap((armed) =>
+                armed.defs.map((def) => ({
+                    item: armed.id,
+                    project: armed.project,
+                    title: armed.title,
+                    def,
+                    label: triggerLabel(byId.get(def.kind), def),
+                    ...(/^https?:\/\//.test(def.target) ? { url: def.target } : {}),
+                    state: checkStateOf(states.get(`${armed.id} ${def.id}`)),
+                }))
+            )
+            .filter((row) => p.failing !== true || row.state.failures > 0);
+        return okReply("triggers", {
+            rows,
+            kinds: kinds.map((kind) => ({ id: kind.id, label: kind.label, events: [...kind.events] })),
+            scheduled: await port.scheduled(),
+            settings: triggerSettingsOf(session),
+        });
+    },
+
+    async triggersRun(p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("triggersRun");
+        }
+
+        const db = session.ctx.db;
+        const item = p.item === undefined ? undefined : sqlView(db).resolve(p.item)?.item.id;
+
+        if (p.item !== undefined && item === undefined) {
+            return failReply("triggersRun", [errorDiagnostic("NOT_FOUND", `No item ${p.item}.`, "item")]);
+        }
+
+        const dryRun = session.call.dryRun === true;
+        // A firing is the trigger's write, not the caller's: the journal names "Connector work-triggers".
+        const firing: WorkContext = { ...callContext(session), actor: TRIGGER_ACTOR };
+        const report = await runTriggersOnce({
+            db,
+            port,
+            settings: triggerSettingsOf(session),
+            now: new Date(nowOf(session)),
+            dryRun,
+            force: p.force === true,
+            ...(item !== undefined ? { item } : {}),
+            deadlineMs: TRIGGERS_RUN_DEADLINE_MS,
+            fire: async (f) => {
+                const reply = await write(
+                    firing,
+                    strip({
+                        verb: "trigger-fired" as const,
+                        ref: f.item,
+                        trigger: f.trigger,
+                        event: f.event,
+                        text: f.text,
+                        url: f.url,
+                    })
+                );
+                return reply.ok && reply.data.noop !== true ? "fired" : "gone";
+            },
+        });
+        return okReply("triggersRun", report, { dryRun });
     },
 
     async batch(p, session) {

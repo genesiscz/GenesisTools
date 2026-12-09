@@ -5,7 +5,7 @@ import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
 import type { Actor, CloseCheck, Item, ItemFields, ItemFieldsPatch, ItemId, Pointer, WaitingFor } from "../model/item";
 import { asItemId, mergeFields } from "../model/item";
-import type { CreatedPayload, ItemPatch, MovedPayload, ReleasedPayload } from "../model/payloads";
+import type { CreatedPayload, ItemPatch, MovedPayload, ReleasedPayload, TriggeredPayload } from "../model/payloads";
 import { RANK_CROWDED, RANK_ROOMY, rankBetween, ranksBetween } from "../model/rank";
 import type { ItemState, ItemType, LinkKind, LogResult, Role, Severity, WaitKind } from "../model/vocab";
 import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
@@ -14,6 +14,7 @@ import { RULE_FIELDS, type RuleField, type WriteVerb } from "../rules/config";
 import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
 import { rolesOf } from "../rules/roles";
 import { retagged } from "../tags";
+import type { TriggerDef } from "../triggers/types";
 import type { Membership, Resolved, StoreView } from "./view";
 
 /** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
@@ -29,6 +30,12 @@ export interface WaitPatch {
 export interface CloseCheckPatch {
     text?: string;
     command?: string | null;
+}
+
+/** The forge item a review wait's link names, as a kind accepted and normalized it (P3 decision 8). */
+export interface ReviewTarget {
+    kind: string;
+    target: string;
 }
 
 export type WorkCommand =
@@ -55,6 +62,8 @@ export type WorkCommand =
           fields?: ItemFields;
           wait?: WaitPatch;
           closeCheck?: CloseCheckPatch;
+          /** The handler's reading of a review wait's link; the store arms its approved trigger. */
+          reviewTarget?: ReviewTarget;
           project?: string;
       }
     | {
@@ -78,6 +87,8 @@ export type WorkCommand =
           wait?: WaitPatch | null;
           /** `null` clears the close check. */
           closeCheck?: CloseCheckPatch | null;
+          /** The handler's reading of a review wait's link; the store arms its approved trigger. */
+          reviewTarget?: ReviewTarget;
           /** Pair a spotted item with the task or handoff it was seen in (replaces an earlier pairing). */
           during?: string;
           ifRev?: number;
@@ -112,7 +123,12 @@ export type WorkCommand =
     | { verb: "delivered"; ref: string; key: string; receipt: DeliveryReceipt }
     | { verb: "handoff"; title: string; from: string[]; target?: string; body?: string }
     /** A rename (`to`) or a delete (`null`) of one tag on these items, in any spelling: one edit per item. */
-    | { verb: "retag"; refs: string[]; from: string; to: string | null };
+    | { verb: "retag"; refs: string[]; from: string; to: string | null }
+    /** Arm a one-shot trigger; the kind's code normalized the target and checked the event before this. */
+    | { verb: "trigger"; ref: string; def: Omit<TriggerDef, "id" | "addedTs">; ifRev?: number }
+    | { verb: "untrigger"; ref: string; id: string; ifRev?: number }
+    /** A trigger fired: one guarded write; a def that is gone writes nothing. */
+    | { verb: "trigger-fired"; ref: string; trigger: string; event: string; text: string; url?: string };
 
 export type WorkVerb = WorkCommand["verb"];
 
@@ -411,6 +427,29 @@ function nextWait(
     return { value: same ? undefined : value };
 }
 
+function sameDefs(a: readonly TriggerDef[], b: readonly TriggerDef[]): boolean {
+    return a.length === b.length && a.every((def, index) => def.id === b[index].id);
+}
+
+/** The approved trigger a review wait arms (P3 decision 8); `rev` is the item's revision once it holds the def. */
+function reviewTrigger(wait: WaitingFor, target: ReviewTarget | undefined, rev: number, now: string): TriggerDef[] {
+    if (wait.what !== "review" || wait.link === undefined || target === undefined) {
+        return [];
+    }
+
+    return [
+        {
+            id: `r${rev}`,
+            kind: target.kind,
+            target: target.target,
+            on: "approved",
+            effect: "ready",
+            fromWait: true,
+            addedTs: now,
+        },
+    ];
+}
+
 /** The close check an add or an edit leaves: `undefined` keeps the item's own, `null` clears it. */
 function nextCloseCheck(
     current: CloseCheck | undefined,
@@ -616,6 +655,9 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
             ...cmd.fields,
             ...(wait.value ? { waitingFor: wait.value } : {}),
             ...(closeCheck.value ? { closeCheck: closeCheck.value } : {}),
+            ...(wait.value && reviewTrigger(wait.value, cmd.reviewTarget, 1, env.now).length > 0
+                ? { triggers: reviewTrigger(wait.value, cmd.reviewTarget, 1, env.now) }
+                : {}),
         }),
         ...(cmd.severity !== undefined ? { severity: cmd.severity } : {}),
         ...(cmd.body !== undefined ? { body: cmd.body } : {}),
@@ -748,10 +790,27 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
         return closeCheck.refused;
     }
 
+    // Clearing or replacing a wait takes the triggers it made; a review wait with a known link arms a new one.
+    const before = item.fields.waitingFor;
+    const replaced =
+        wait.value === null ||
+        (wait.value !== undefined &&
+            (before === undefined ||
+                wait.value.who !== before.who ||
+                wait.value.what !== before.what ||
+                wait.value.link !== before.link));
+    const held = item.fields.triggers ?? [];
+    const triggers = replaced
+        ? [
+              ...held.filter((def) => def.fromWait !== true),
+              ...(wait.value ? reviewTrigger(wait.value, cmd.reviewTarget, item.rev + 1, env.now) : []),
+          ]
+        : held;
     const fields = cleanFields({
         ...cmd.fields,
         ...(wait.value !== undefined ? { waitingFor: wait.value } : {}),
         ...(closeCheck.value !== undefined ? { closeCheck: closeCheck.value } : {}),
+        ...(sameDefs(triggers, held) ? {} : { triggers: triggers.length > 0 ? triggers : null }),
     });
 
     if (Object.keys(fields).length > 0) {
@@ -2217,7 +2276,12 @@ function guardRoles(input: {
         }
         case "add":
         case "delivered":
+        // A firing is the trigger's own write, as a delivery receipt is: the edit that armed it passed the rule.
+        case "trigger-fired":
             return null;
+        case "trigger":
+        case "untrigger":
+            return check(command.ref, "edit");
         case "edit": {
             const stored = view.resolve(command.ref)?.item;
             const titleChanges = command.title !== undefined && command.title.trim() !== stored?.title;
@@ -2231,6 +2295,8 @@ function guardRoles(input: {
                 command.acceptance === undefined &&
                 command.tags === undefined &&
                 command.during === undefined &&
+                command.wait === undefined &&
+                command.closeCheck === undefined &&
                 Object.keys(command.fields ?? {}).length === 0;
 
             // A move under another parent changes nothing in the item, so it is judged as a reference.
@@ -2248,6 +2314,8 @@ function guardRoles(input: {
                 command.acceptance === undefined &&
                 command.tags === undefined &&
                 command.during === undefined &&
+                command.wait === undefined &&
+                command.closeCheck === undefined &&
                 Object.keys(command.fields ?? {}).every((key) => key === "why" || key === "userSees" || key === "cost");
             return check(command.ref, "edit", { workerMay: onlyDeferral });
         }
@@ -2493,7 +2561,147 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decidePoint(command, view, env);
         case "unpoint":
             return decideUnpoint(command, view, env);
+        case "trigger":
+            return decideTrigger(command, view, env);
+        case "untrigger":
+            return decideUntrigger(command, view, env);
+        case "trigger-fired":
+            return decideTriggerFired(command, view, env);
     }
+}
+
+function noopDecision(items: ItemId[], code: string, message: string): Decision {
+    return {
+        ok: true,
+        changes: [],
+        legacy: [],
+        items,
+        diagnostics: [infoDiagnostic(code, message)],
+        next: [],
+        noop: true,
+    };
+}
+
+function decideTrigger(cmd: Extract<WorkCommand, { verb: "trigger" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const held = item.fields.triggers ?? [];
+    const same = held.find(
+        (def) =>
+            def.kind === cmd.def.kind &&
+            def.target === cmd.def.target &&
+            def.on === cmd.def.on &&
+            def.arg === cmd.def.arg &&
+            def.effect === cmd.def.effect
+    );
+
+    if (same !== undefined) {
+        return noopDecision([item.id], "TRIGGER_EXISTS", `${item.id} holds this trigger already as ${same.id}.`);
+    }
+
+    // The id is the revision the item has once it holds the def, so an id is never reused.
+    const def: TriggerDef = {
+        id: `r${item.rev + 1}`,
+        kind: cmd.def.kind,
+        target: cmd.def.target,
+        on: cmd.def.on,
+        ...(cmd.def.arg !== undefined ? { arg: cmd.def.arg } : {}),
+        effect: cmd.def.effect,
+        ...(cmd.def.fromWait === true ? { fromWait: true as const } : {}),
+        addedTs: env.now,
+    };
+    return {
+        ok: true,
+        changes: [
+            { ...base(env, item.id), kind: "edited", payload: { set: { fields: { triggers: [...held, def] } } } },
+        ],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+function decideUntrigger(cmd: Extract<WorkCommand, { verb: "untrigger" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const held = item.fields.triggers ?? [];
+    const rest = held.filter((def) => def.id !== cmd.id);
+
+    if (rest.length === held.length) {
+        return fail(
+            "NO_TRIGGER",
+            `${item.id} has no trigger ${cmd.id}; its triggers: ${held.map((def) => def.id).join(", ") || "none"}.`,
+            "id"
+        );
+    }
+
+    return {
+        ok: true,
+        changes: [
+            {
+                ...base(env, item.id),
+                kind: "edited",
+                payload: { set: { fields: { triggers: rest.length > 0 ? rest : null } } },
+            },
+        ],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+/**
+ * A firing reads the item inside the write's transaction: a def that is gone (fired by another run, removed) writes
+ * nothing, so two runs at once fire once. Effect `ready` clears the wait and the triggers that wait made.
+ */
+function decideTriggerFired(
+    cmd: Extract<WorkCommand, { verb: "trigger-fired" }>,
+    view: StoreView,
+    env: WriteEnv
+): Decision {
+    const item = view.resolve(cmd.ref)?.item;
+    const def = item?.fields.triggers?.find((held) => held.id === cmd.trigger);
+
+    if (item === undefined || def === undefined) {
+        return noopDecision([], "TRIGGER_GONE", `${cmd.ref} holds no trigger ${cmd.trigger} any more.`);
+    }
+
+    const wait = item.fields.waitingFor;
+    const clears = def.effect === "ready" && wait !== undefined;
+    const rest = (item.fields.triggers ?? []).filter(
+        (held) => held.id !== def.id && !(clears && held.fromWait === true)
+    );
+    const fields: ItemFieldsPatch = {
+        triggers: rest.length > 0 ? rest : null,
+        ...(clears ? { waitingFor: null } : {}),
+    };
+    const payload: TriggeredPayload = {
+        trigger: def,
+        event: cmd.event,
+        text: clears ? `${cmd.text}; the wait for ${wait.who} (${wait.what}) is cleared` : cmd.text,
+        ...(cmd.url !== undefined ? { url: cmd.url } : {}),
+        set: { fields },
+    };
+    return {
+        ok: true,
+        changes: [{ ...base(env, item.id), kind: "triggered", payload }],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
 }
 
 export function newItemId(random: () => string): ItemId {

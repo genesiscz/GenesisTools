@@ -8,6 +8,7 @@ import { z } from "zod";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
+import { TRIGGER_EFFECTS } from "./triggers/types";
 import {
     changesResultSchema,
     configResultSchema,
@@ -21,6 +22,8 @@ import {
     tagsResultSchema,
     treeResultSchema,
     triageRowSchema,
+    triggerRunReportSchema,
+    triggersResultSchema,
     uiGetResultSchema,
     uiSetResultSchema,
     watchingResultSchema,
@@ -774,6 +777,85 @@ export const workMethods = {
         effect: "reversible",
         doc: "Write one key of durable UI state. It makes no journal entry and starts no sync.",
     }),
+    trigger: defineMethod({
+        name: "trigger",
+        params: z.object({
+            ref,
+            target: z
+                .string()
+                .min(1)
+                .describe(
+                    "what to watch: an MR or PR URL (or group/project!17, owner/repo#42), an ADO work item (URL or id), or a day YYYY-MM-DD[THH:mm]"
+                ),
+            kind: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "the trigger kind (gitlab-mr, github-pr, ado-item, date); default: the kind that accepts the target"
+                ),
+            on: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "the event: merged, approved, new-commit, closed, state-changed, state-is, reached; default the kind's first"
+                ),
+            arg: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the event's argument: the user of approved, the state of state-is"),
+            effect: z
+                .enum(TRIGGER_EFFECTS)
+                .optional()
+                .describe("ready (default): the firing clears the wait; note: it only tells the inbox"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Arm a one-shot trigger on an item: when the MR, PR, ADO item or day says so, it fires once, clears the item's wait (effect ready) and tells the inbox. The daemon task of triggers-install runs the checks.",
+    }),
+    untrigger: defineMethod({
+        name: "untrigger",
+        params: z.object({
+            ref,
+            id: z.string().min(1).describe("the trigger's id (r<n>), as show and triggers list it"),
+            ifRev,
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[] }`,
+        effect: "reversible",
+        doc: "Remove a trigger from an item before it fires; the journal keeps it.",
+    }),
+    triggers: defineMethod({
+        name: "triggers",
+        params: z.object({
+            project: z.string().optional().describe("only the items of this project"),
+            item: z.string().optional().describe("only this item's triggers"),
+            failing: z.boolean().optional().describe("only triggers whose last check failed"),
+        }),
+        result: triggersResultSchema,
+        resultName: `${reply}, data: { rows: { item, project, title, def, label, url?, state: { lastCheckTs, nextCheckTs, failures, lastError } }[], kinds, scheduled, settings }`,
+        effect: "read",
+        doc: "The armed triggers with their last check, next check and last error, the trigger kinds with their events, whether the daemon task runs them, and the machine's cadence.",
+    }),
+    triggersRun: defineMethod({
+        name: "triggersRun",
+        params: z.object({
+            item: z.string().optional().describe("only this item's triggers"),
+            force: z
+                .boolean()
+                .optional()
+                .describe("check now, also a trigger that is not due (never one that battery skips)"),
+        }),
+        result: triggerRunReportSchema,
+        resultName: `${reply}, data: { at, power, dryRun, checked, fired: { item, trigger, text }[], failed: { item, trigger, error }[], skipped: { reason, count }[] }`,
+        effect: "reversible",
+        reaches: ["user"],
+        doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. --dry-run reads the forge and the clock and writes nothing, not even the run state.",
+    }),
     batch: defineMethod({
         name: "batch",
         params: z.object({
@@ -842,4 +924,6 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     watch: ["ref"],
     tagRename: ["from", "to"],
     tagDelete: ["name"],
+    trigger: ["ref", "target"],
+    untrigger: ["ref", "id"],
 };

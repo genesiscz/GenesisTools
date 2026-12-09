@@ -3,23 +3,29 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Reply } from "@genesiscz/utils/output/reply";
+import { workMethods } from "./api";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
 import { workFormatters } from "./formatters";
+import { callWork, type WorkSession } from "./handlers";
 import type { ChangeKind } from "./model/change";
 import type { Actor, ItemFields } from "./model/item";
 import { asItemId, mergeFields } from "./model/item";
 import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
-import { defaultNotify, notifyActionOf } from "./notify";
+import { defaultNotify, type NotifyLine, notifyActionOf, runNotifyOnce } from "./notify";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
 import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
-import { type WorkContext, write } from "./service";
+import { loadWorkRules, type ProjectLocation } from "./rules/load";
+import { type WorkContext, type WriteData, write } from "./service";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
 import { selectChangesAfter, selectItem } from "./store/rows";
 import { WORK_MIGRATIONS } from "./store/schema";
 import { SIBLING_ORDER } from "./store/view";
+import { nextCheckAt, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
+import { DEFAULT_TRIGGER_SETTINGS, type PowerSource, type TriggerKind, type TriggerPort } from "./triggers/types";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
     return {
@@ -779,5 +785,240 @@ describe("the wait and the close check in the store (P2)", () => {
         expect(selectItem(db, ref)?.fields.closeCheck).toEqual({ text: "the banner shows the copy" });
         await write(agent, { verb: "edit", ref, wait: null, closeCheck: null });
         expect(selectItem(db, ref)?.fields).toEqual({});
+    });
+});
+
+describe("triggers (P3)", () => {
+    const PR = "https://forge.example.com/owner/repo/pull/17";
+
+    interface FakeTarget {
+        approved: boolean;
+        error?: string;
+        reads: number;
+    }
+
+    /** A test double of a forge kind: the second member of TRIGGER_KINDS beside the real ones (P4). */
+    function fakePort(targets: Map<string, FakeTarget>, power: PowerSource = "ac"): TriggerPort {
+        const kind: TriggerKind = {
+            id: "fake-pr",
+            label: "Fake PR",
+            network: true,
+            events: [
+                { id: "approved", label: "approved", arg: "user" },
+                { id: "merged", label: "merged" },
+            ],
+            accepts: (input) => input.startsWith("https://forge.example.com/"),
+            normalize: async (input) => ({ ok: true, target: input.trim(), label: "owner/repo#17" }),
+            async observe(def) {
+                const target = targets.get(def.target);
+
+                if (target === undefined) {
+                    return { ok: false, error: "no such PR", retryable: false };
+                }
+
+                target.reads++;
+
+                if (target.error !== undefined) {
+                    return { ok: false, error: target.error, retryable: true };
+                }
+
+                return {
+                    ok: true,
+                    snapshot: target.approved ? "approved" : "open",
+                    fired: target.approved ? { event: "approved", text: "PR 17 was approved" } : null,
+                };
+            },
+        };
+        return { kinds: () => [kind], power: async () => power, scheduled: async () => true };
+    }
+
+    let folder = "";
+
+    beforeEach(() => {
+        folder = mkdtempSync(join(tmpdir(), "work-triggers-"));
+    });
+
+    afterEach(() => {
+        rmSync(folder, { recursive: true, force: true });
+    });
+
+    function session(port: TriggerPort | undefined, dryRun = false): WorkSession {
+        const base = ctx("s-a");
+        return {
+            ctx: { ...base, ports: { ...base.ports, ...(port !== undefined ? { triggers: port } : {}) } },
+            call: dryRun ? { dryRun: true } : {},
+            configPath: join(folder, "config.json"),
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        };
+    }
+
+    function ok<T>(reply: Reply<unknown>, parse: (value: unknown) => T): T {
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n"));
+        }
+
+        return parse(reply.data);
+    }
+
+    const report = (reply: Reply<unknown>) => ok(reply, (value) => workMethods.triggersRun.result.parse(value));
+    const triggered = (ref: string) =>
+        selectChangesAfter(db, 0, 10_000).filter((change) => change.item === ref && change.kind === "triggered");
+    const addReview = async (s: WorkSession, link = PR) => {
+        const reply = await callWork(
+            "add",
+            { title: "Banner text", type: "task", waitingFor: "alice", waitingWhat: "review", waitingLink: link },
+            s
+        );
+        return { reply, ref: ok(reply, (value) => (value as WriteData).items[0].id) };
+    };
+
+    test("a fake kind fires once: the wait clears, the journal has one triggered change, the inbox one line", async () => {
+        const targets = new Map([[PR, { approved: false, reads: 0 }]]);
+        const s = session(fakePort(targets));
+        const { ref } = await addReview(s);
+        expect(selectItem(db, ref)?.fields.triggers).toEqual([
+            {
+                id: "r1",
+                kind: "fake-pr",
+                target: PR,
+                on: "approved",
+                effect: "ready",
+                fromWait: true,
+                addedTs: expect.any(String),
+            },
+        ]);
+        const lines: NotifyLine[] = [];
+        const deps = {
+            db,
+            loadRules: (location: ProjectLocation) =>
+                loadWorkRules({ ...location, configPath: join(folder, "config.json") }),
+            inbox: async (line: NotifyLine) => void lines.push(line),
+        };
+        await runNotifyOnce(deps);
+
+        expect(report(await callWork("triggersRun", {}, s)).fired).toEqual([]);
+        expect(targets.get(PR)?.reads).toBe(1);
+
+        const target = targets.get(PR);
+
+        if (target !== undefined) {
+            target.approved = true;
+        }
+
+        expect(report(await callWork("triggersRun", { force: true }, s)).fired).toEqual([
+            { item: ref, trigger: "r1", text: "PR 17 was approved" },
+        ]);
+        expect(selectItem(db, ref)?.fields).toEqual({});
+        expect(triggered(ref)).toHaveLength(1);
+        expect(triggered(ref)[0].actor).toMatchObject({ kind: "connector", harness: "work-triggers" });
+        expect(db.query("SELECT * FROM trigger_state").all()).toEqual([]);
+
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.text])).toEqual([
+            ["triggered", "Banner text: PR 17 was approved; the wait for alice (review) is cleared"],
+        ]);
+        expect(report(await callWork("triggersRun", { force: true }, s)).checked).toBe(0);
+        expect(triggered(ref)).toHaveLength(1);
+    });
+
+    test("two runs at once fire once; a dry run writes neither a change nor run state", async () => {
+        const targets = new Map([[PR, { approved: true, reads: 0 }]]);
+        const s = session(fakePort(targets));
+        const { ref } = await addReview(s);
+        const changes = () => selectChangesAfter(db, 0, 10_000).length;
+        const before = changes();
+
+        const dry = report(await callWork("triggersRun", { force: true }, session(fakePort(targets), true)));
+        expect(dry).toMatchObject({ dryRun: true, checked: 1, fired: [{ item: ref, trigger: "r1" }] });
+        expect(changes()).toBe(before);
+        expect(db.query("SELECT * FROM trigger_state").all()).toEqual([]);
+
+        const [a, b] = await Promise.all([
+            callWork("triggersRun", { force: true }, s),
+            callWork("triggersRun", { force: true }, s),
+        ]);
+        expect(report(a).fired.length + report(b).fired.length).toBe(1);
+        expect(triggered(ref)).toHaveLength(1);
+    });
+
+    test("battery with skip skips a network kind; a failing kind backs off and triggers shows its last error", async () => {
+        const targets = new Map([[PR, { approved: false, reads: 0, error: "HTTP 502" }]]);
+        const port = fakePort(targets);
+        const s = session(port);
+        const { ref } = await addReview(s);
+        const skipped = await runTriggersOnce({
+            db,
+            port: fakePort(targets, "battery"),
+            settings: { ...DEFAULT_TRIGGER_SETTINGS, onBattery: "skip" },
+            now: new Date("2026-12-09T20:00:00.000Z"),
+            dryRun: false,
+            force: true,
+            deadlineMs: 90_000,
+            fire: async () => "fired",
+        });
+        expect(skipped).toMatchObject({ checked: 0, skipped: [{ reason: "battery", count: 1 }] });
+        expect(targets.get(PR)?.reads).toBe(0);
+
+        expect(report(await callWork("triggersRun", { force: true }, s)).failed).toEqual([
+            { item: ref, trigger: "r1", error: "HTTP 502" },
+        ]);
+        const listed = ok(await callWork("triggers", { failing: true }, s), (value) =>
+            workMethods.triggers.result.parse(value)
+        );
+        expect(listed.rows).toHaveLength(1);
+        expect(listed.rows[0]).toMatchObject({
+            item: ref,
+            url: PR,
+            label: "Fake PR · approved",
+            state: { failures: 1, lastError: "HTTP 502" },
+        });
+        expect(listed.settings).toEqual(DEFAULT_TRIGGER_SETTINGS);
+        expect(report(await callWork("triggersRun", {}, s)).skipped).toEqual([{ reason: "not-due", count: 1 }]);
+
+        const now = new Date("2026-12-09T20:00:00.000Z");
+        const at = (failures: number, power: PowerSource = "ac") =>
+            nextCheckAt({ now, settings: DEFAULT_TRIGGER_SETTINGS, power, network: true, failures });
+        expect(at(0)?.toISOString()).toBe("2026-12-09T20:10:00.000Z");
+        expect(at(1)?.toISOString()).toBe("2026-12-09T20:20:00.000Z");
+        expect(at(3)?.toISOString()).toBe("2026-12-09T21:00:00.000Z");
+        expect(at(0, "battery")?.toISOString()).toBe("2026-12-09T20:30:00.000Z");
+        expect(
+            nextCheckAt({ now, settings: DEFAULT_TRIGGER_SETTINGS, power: "ac", network: false, failures: 2 })
+        ).toEqual(now);
+        expect(resolveTriggerSettings({ everyMinutes: 1, batteryEveryMinutes: 99_999 })).toEqual({
+            everyMinutes: 5,
+            onBattery: "slow",
+            batteryEveryMinutes: 1440,
+        });
+    });
+
+    test("a review wait arms one approved trigger, --no-waiting-for takes it, and an unknown link only warns", async () => {
+        const s = session(fakePort(new Map()));
+        const { ref } = await addReview(s);
+        ok(
+            await callWork("trigger", { ref, target: "https://forge.example.com/owner/repo/pull/18", on: "merged" }, s),
+            (v) => v
+        );
+        expect(selectItem(db, ref)?.fields.triggers?.map((def) => [def.id, def.on, def.fromWait])).toEqual([
+            ["r1", "approved", true],
+            ["r2", "merged", undefined],
+        ]);
+
+        ok(await callWork("edit", { ref, waitingFor: null }, s), (v) => v);
+        expect(selectItem(db, ref)?.fields.triggers?.map((def) => def.id)).toEqual(["r2"]);
+        ok(await callWork("untrigger", { ref, id: "r2" }, s), (v) => v);
+        expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+
+        const unknown = await addReview(s, "https://git.example.org/x/y/-/merge_requests/3");
+        expect(unknown.reply.diagnostics.map((d) => d.code)).toContain("NO_TRIGGER_KIND");
+        expect(selectItem(db, unknown.ref)?.fields.waitingFor?.what).toBe("review");
+        expect(selectItem(db, unknown.ref)?.fields.triggers).toBeUndefined();
+
+        const missing = await callWork("triggers", {}, session(undefined));
+        expect(missing.ok).toBe(false);
+        expect(missing.diagnostics[0].code).toBe("TRIGGERS_MISSING");
     });
 });
