@@ -207,6 +207,28 @@ final class WorkScreenTests: XCTestCase {
         model.deactivate()
     }
 
+    /// A select shows the row's own fields at once (the inspector's first frame) and says how it came, so the list
+    /// knows whether to scroll.
+    func testASelectShowsTheRowsOwnFieldsAtOnceAndKnowsHowItCame() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        let row = try XCTUnwrap(model.snapshot?.spotted.first)
+        model.select(row.ref, origin: .click)
+        XCTAssertEqual(model.itemPreview?.id, row.ref)
+        XCTAssertEqual(model.itemPreview?.title, row.title)
+        XCTAssertEqual(model.itemPreview?.fields?["where"], row.where)
+        XCTAssertEqual(model.selectionOrigin, .click)
+        model.moveSelection(1)
+        XCTAssertEqual(model.selectionOrigin, .keyboard)
+        XCTAssertEqual(model.itemPreview?.id, model.itemRef)
+        model.openItem(row.ref)
+        XCTAssertEqual(model.selectionOrigin, .route)
+        model.closeItem()
+        XCTAssertNil(model.itemPreview)
+    }
+
     func testAFailedChangeReloadRetriesWithoutAnotherWrite() async {
         let source = FakeWorkSource(fixture())
         let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)

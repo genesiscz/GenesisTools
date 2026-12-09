@@ -173,6 +173,8 @@ struct WorkMain: View {
         let section: String
     }
     @State private var jump: SectionJump?
+    /// Where the selected row is, for a key step that scrolls only when the row is not wholly on screen.
+    @State private var reveal = WorkSelectionReveal()
     @State private var foldedSections: Set<String> = []
     @AppStorage(HubWorkSections.foldLongListsKey, store: HubDefaults.store) private var foldLongLists = true
 
@@ -372,12 +374,16 @@ struct WorkMain: View {
                                       foldedSections: $foldedSections, drafts: drafts,
                                       outlinePreferences: screen.outlinePreferences,
                                       foundElsewhere: screen.foundElsewhere, openElsewhere: screen.openItem,
-                                      select: { workFocus = true; screen.select($0) }, toggleExpansion: { ref, _ in screen.toggleContainer(ref) },
+                                      select: { workFocus = true; screen.select($0, origin: .click) },
+                                      toggleExpansion: { ref, _ in screen.toggleContainer(ref) },
                                       showMore: screen.showMore, clearFilters: {
                                           findClearRequest += 1
                                           screen.filter = .default
                                       },
                                       retryIndex: screen.loadIndexIfNeeded, perform: screen.write)
+                            // The detail arriving, a notice or the header's counts redraw this body; the list skips its own.
+                            .equatable()
+                            .environment(\.workSelectionReveal, reveal)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -386,11 +392,27 @@ struct WorkMain: View {
                     .onChange(of: screen.selection) { _, ref in
                         guard let ref else { return }
                         unfold(ref, in: rows)
-                        if reduceMotion { reader.scrollTo(ref, anchor: nil) }
-                        else { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(ref, anchor: nil) } }
+                        switch screen.selectionOrigin {
+                        case .click:
+                            // A clicked row is on screen. Scrolling to it moved the list by up to 1,760 pt over a lazy
+                            // stack's estimated heights (the "list jump").
+                            return
+                        case .keyboard:
+                            // The row's marker exists once the selection is drawn: scroll only when it is not wholly
+                            // shown or not built, by the least amount and without a glide.
+                            DispatchQueue.main.async {
+                                guard screen.selection == ref, reveal.isFullyVisible(ref) != true else { return }
+                                reader.scrollTo(ref, anchor: nil)
+                            }
+                        case .route:
+                            if reduceMotion { reader.scrollTo(ref, anchor: nil) }
+                            else { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(ref, anchor: nil) } }
+                        }
                     }
                     .onChange(of: screen.selection.map { screen.visibleRefs.contains($0) } ?? false, initial: true) { old, nowVisible in
-                        guard nowVisible, let ref = screen.selection else { return }
+                        // A route's row that a filter or a fold change just revealed. A click or a key step on a row
+                        // already in the list is not one: the first click after no selection moved the list by 86 pt.
+                        guard nowVisible, let ref = screen.selection, screen.selectionOrigin == .route else { return }
                         unfold(ref, in: screen.results ?? rows)
                         // A routed item can already be in the list when the list first appears (an archive row far
                         // below the fold). On that first value the rows are not laid out yet, so the scroll waits one
