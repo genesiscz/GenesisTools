@@ -5,6 +5,7 @@
  */
 import { isOwnRequest } from "@app/work/ui/lib/api";
 import { workKeys } from "@app/work/ui/lib/hooks";
+import { type FeedStatus, openWorkFeed } from "@app/work/ui/lib/live-feed";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkChange } from "@genesiscz/utils/work/store/feed";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
@@ -46,13 +47,9 @@ export function applyWorkChange(client: QueryClient, change: WorkChange): "echo"
     return "stale";
 }
 
-function parseEvent<T>(event: Event): T | null {
-    if (!(event instanceof MessageEvent) || typeof event.data !== "string") {
-        return null;
-    }
-
+function parseData<T>(data: string): T | null {
     try {
-        return SafeJSON.parse(event.data, { strict: true });
+        return SafeJSON.parse(data, { strict: true });
     } catch (error) {
         console.debug("[work] an event that is not JSON", error);
         return null;
@@ -91,8 +88,8 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
     }, [options.onRemoteChange]);
 
     useEffect(() => {
-        const source = new EventSource("/api/work/events");
         let seq: number | null = null;
+        let stream: FeedStatus = "connecting";
         let waiting = new Set<string>();
         let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -103,37 +100,37 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             invalidateWork(client, items);
         };
 
+        const show = () => {
+            if (!navigator.onLine) {
+                setStatus("offline");
+                return;
+            }
+
+            setStatus(stream === "open" ? "live" : stream === "closed" ? "offline" : "connecting");
+        };
+
         // The browser says when the network goes and comes back; the stream itself can stay open for a while (W3-11).
-        const onOffline = () => setStatus("offline");
-        const onOnline = () => setStatus(source.readyState === EventSource.OPEN ? "live" : "connecting");
-        window.addEventListener("offline", onOffline);
-        window.addEventListener("online", onOnline);
+        window.addEventListener("offline", show);
+        window.addEventListener("online", show);
+        show();
 
-        if (!navigator.onLine) {
-            setStatus("offline");
-        }
-
-        source.onopen = () => setStatus(navigator.onLine ? "live" : "offline");
-        // The browser connects again by itself, unless the stream is closed for good.
-        source.onerror = () => setStatus(source.readyState === EventSource.CLOSED ? "offline" : "connecting");
-
-        source.addEventListener("hello", (event) => {
-            const hello = parseEvent<{ seq: number }>(event);
+        const onHello = (data: string) => {
+            const hello = parseData<{ seq: number }>(data);
 
             if (hello === null) {
                 return;
             }
 
-            // A hello after a gap: changes were missed while the stream was down.
+            // A hello after a gap (or from a new tab that took the stream over): changes were missed meanwhile.
             if (seq !== null && hello.seq !== seq) {
                 void client.invalidateQueries({ queryKey: workKeys.all });
             }
 
             seq = hello.seq;
-        });
+        };
 
-        source.addEventListener("changed", (event) => {
-            const change = parseEvent<WorkChange>(event);
+        const onChanged = (data: string) => {
+            const change = parseData<WorkChange>(data);
 
             if (change === null) {
                 return;
@@ -151,13 +148,24 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
 
             timer ??= setTimeout(flush, LIVE_SETTLE_MS);
             onRemoteChange.current?.(change);
+        };
+
+        const close = openWorkFeed((message) => {
+            if (message.kind === "status") {
+                stream = message.status;
+                show();
+            } else if (message.kind === "hello") {
+                onHello(message.data);
+            } else if (message.kind === "changed") {
+                onChanged(message.data);
+            }
         });
 
         return () => {
-            source.close();
+            close();
             clearTimeout(timer);
-            window.removeEventListener("offline", onOffline);
-            window.removeEventListener("online", onOnline);
+            window.removeEventListener("offline", show);
+            window.removeEventListener("online", show);
         };
     }, [client]);
 
