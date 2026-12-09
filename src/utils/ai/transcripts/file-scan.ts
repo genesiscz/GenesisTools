@@ -12,6 +12,7 @@
  */
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
+import { detachedCopy } from "@genesiscz/utils/string";
 
 const CHUNK_BYTES = 4 * 1024 * 1024;
 
@@ -109,8 +110,8 @@ interface ScanEntry<S> {
     state: S;
 }
 
-const MARK_CACHE_LIMIT = 4000;
-/** Per file and offset: the verified prefix hash, for a file whose generation did not move. */
+const MARK_CACHE_LIMIT = 40_000;
+/** Per file and offset: the verified prefix hash, for a file whose generation did not move. Twice SCAN_CACHE_LIMIT. */
 const marks = new Map<string, { generation: string } & SavedPrefix>();
 
 function prefixIdentity(fd: number): { key: string; generation: string } {
@@ -295,8 +296,12 @@ export function markBefore(fd: number, offset: number): string {
     return readPrefixMark(fd, offset).finish().digest;
 }
 
-/** Most entries kept: one per sub-agent file and parent transcript a hub list reads. */
-const SCAN_CACHE_LIMIT = 4000;
+/**
+ * Most entries kept: one per sub-agent file and parent transcript a hub list reads. Above the number of files one
+ * roster read visits (about 9,000 on 2026-12-09), or the read evicts each entry before it comes round again and
+ * rescans every file whole (READ_AGENT_CACHE_LIMIT in subagents.ts).
+ */
+const SCAN_CACHE_LIMIT = 20_000;
 const scanCache = new Map<string, ScanEntry<unknown>>();
 
 /**
@@ -406,7 +411,8 @@ export function scanClaudeToolCalls(path: string): ToolCallScan | null {
             scan.toolCalls++;
             const agent = CLAUDE_AGENT_CALL.exec(slice.toString("latin1"));
             if (agent) {
-                scan.agentCalls.push(agent[1]);
+                // Kept in the scan cache: a capture points into its window string (see detachedCopy).
+                scan.agentCalls.push(detachedCopy(agent[1]));
             }
         },
     });
@@ -486,8 +492,14 @@ export function readTaskNotifications(path: string): Map<string, TaskNotificatio
                     return;
                 }
 
-                const toolUseId = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(body)?.[1] ?? null;
-                notifications.set(taskId, { taskId, toolUseId, status });
+                const toolUseId = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(body)?.[1];
+                // Kept in the scan cache for every parent transcript. A regex capture points into its 1,500-byte
+                // window, so 24,882 kept notifications held 44 MB of windows alive (heap snapshot, 2026-12-09).
+                notifications.set(taskId, {
+                    taskId: detachedCopy(taskId),
+                    toolUseId: toolUseId === undefined ? null : detachedCopy(toolUseId),
+                    status: detachedCopy(status),
+                });
             },
         }) ?? new Map()
     );
