@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { convertNotes, defaultConvertTarget } from "../power/convert";
 import { duplicateCalls, duplicateTitle } from "../power/duplicate";
+import { handoffsNavGroup, SIDEBAR_HANDOFFS } from "../power/handoffs-nav";
 import { mergeCalls } from "../power/MergeDialog";
 import { csvCells, isManyLines, parsePaste, pasteCalls, rowsToMake } from "../power/paste";
 import { madeIds } from "../power/replies";
@@ -9,6 +10,23 @@ import { splitCalls, splitLines } from "../power/split";
 import { applyTemplate, newTemplateId, parseTemplates, templatesFor } from "../power/templates";
 import { addParams, initialDraft, mergeQuick, parseLastUsed, rememberCreate, shapeOf, softWarnings } from "./draft";
 import { parseEstimate, parseQuickAdd, withoutToken } from "./quick-add";
+
+describe("handoffsNavGroup", () => {
+    it("lists the open handoffs as links to their page, at most SIDEBAR_HANDOFFS, and none when there is none", () => {
+        expect(handoffsNavGroup([])).toBeNull();
+        expect(handoffsNavGroup(undefined)).toBeNull();
+        const rows = Array.from({ length: SIDEBAR_HANDOFFS + 2 }, (_, index) => ({
+            ref: `h_abc${index}`,
+            title: `Hand off ${index}`,
+            state: index === 0 ? "active" : "open",
+        }));
+        const group = handoffsNavGroup(rows);
+        expect(group?.label).toBe("Handoffs");
+        expect(group?.items).toHaveLength(SIDEBAR_HANDOFFS);
+        expect(group?.items[0]).toMatchObject({ title: "Hand off 0", url: "/item/h_abc0", accessoryLabel: "active" });
+        expect(group?.items[1].accessoryLabel).toBeUndefined();
+    });
+});
 
 // A Tuesday, so "fri" is three days later.
 const TODAY = new Date(2026, 11, 8);
