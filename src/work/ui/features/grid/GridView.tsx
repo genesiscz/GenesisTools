@@ -18,7 +18,7 @@ import { GridContext, type GridContextValue } from "@app/work/ui/features/grid/c
 import { useGridOutline, useProjectNames } from "@app/work/ui/features/grid/data";
 import { GridHead } from "@app/work/ui/features/grid/GridHead";
 import { AddRow, GroupRow, ItemRow, type RowVerb } from "@app/work/ui/features/grid/GridRow";
-import { GridToolbar } from "@app/work/ui/features/grid/GridToolbar";
+import { GridToolbar, type GridToolbarProps } from "@app/work/ui/features/grid/GridToolbar";
 import styles from "@app/work/ui/features/grid/grid.module.css";
 import { MoveDialog } from "@app/work/ui/features/grid/MoveDialog";
 import { useOpenRows } from "@app/work/ui/features/grid/open-rows";
@@ -192,6 +192,18 @@ function without(list: readonly string[] | undefined, value: string): string[] |
     const kept = (list ?? []).filter((one) => one.toLowerCase() !== value.toLowerCase());
     return kept.length > 0 ? kept : undefined;
 }
+
+/** The toolbar's actions as stable wrappers: the grid swaps what they do on each draw (W1-63). */
+type ToolbarActions = Pick<
+    GridToolbarProps,
+    | "onExpandAll"
+    | "onCollapseAll"
+    | "onGroupChange"
+    | "onClearSort"
+    | "onHideContainersChange"
+    | "onColumnsChange"
+    | "onAdd"
+> & { onProjectsChange: (picked: string[]) => void };
 
 export function GridView({ project, search, mode, onSearchChange, onOpenItem, allProjects = false }: GridViewProps) {
     const outline = useGridOutline(project, search, allProjects);
@@ -462,6 +474,20 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     // Read through a ref, so a new search does not hand every row a new context.
     const tagFilter = useRef({ search, onSearchChange });
     tagFilter.current = { search, onSearchChange };
+    const toolbarLatest = useRef<ToolbarActions | null>(null);
+    const toolbar = useMemo<ToolbarActions>(
+        () => ({
+            onExpandAll: () => toolbarLatest.current?.onExpandAll(),
+            onCollapseAll: () => toolbarLatest.current?.onCollapseAll(),
+            onGroupChange: (first, second) => toolbarLatest.current?.onGroupChange(first, second),
+            onClearSort: () => toolbarLatest.current?.onClearSort(),
+            onHideContainersChange: (hide) => toolbarLatest.current?.onHideContainersChange(hide),
+            onColumnsChange: (states) => toolbarLatest.current?.onColumnsChange(states),
+            onAdd: () => toolbarLatest.current?.onAdd(),
+            onProjectsChange: (picked) => toolbarLatest.current?.onProjectsChange(picked),
+        }),
+        []
+    );
     const filterByTag = useCallback((tag: string, exclude: boolean) => {
         const { search: now, onSearchChange: change } = tagFilter.current;
         change(
@@ -1071,6 +1097,31 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const dragging = drag === undefined ? undefined : rowByKey.get(drag.key)?.original.node;
     const pageName = allProjects ? "every project" : project;
 
+    // The toolbar's actions read the newest grid through this ref, so the toolbar can skip a draw (W1-63).
+    toolbarLatest.current = {
+        onExpandAll: () => table.toggleAllRowsExpanded(true),
+        onCollapseAll: () => table.toggleAllRowsExpanded(false),
+        onGroupChange: (first, second) => {
+            onSearchChange({ group: first, thenBy: second });
+            writeSettings(
+                { groupBy: [first, second].filter((name): name is WorkGroup => name !== undefined) },
+                allProjects ? "project" : "global"
+            );
+        },
+        onClearSort: () => onSearchChange({ sort: settings.sort.length > 0 ? "manual" : undefined }),
+        onHideContainersChange: (hide) => writeSettings({ hideContainers: hide }, allProjects ? "project" : "global"),
+        onColumnsChange: saveColumns,
+        onAdd: () => {
+            if (allProjects) {
+                openCreate({});
+                return;
+            }
+
+            setAdding({ depth: 0, label: "Add an item at the top level" });
+        },
+        onProjectsChange: (picked) => onSearchChange({ projects: picked }),
+    };
+
     return (
         <GridContext.Provider value={context}>
             <div
@@ -1101,32 +1152,11 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                             ? {
                                   all: projectNames.data ?? [],
                                   picked: search.projects ?? [],
-                                  onChange: (picked) => onSearchChange({ projects: picked }),
+                                  onChange: toolbar.onProjectsChange,
                               }
                             : undefined
                     }
-                    onExpandAll={() => table.toggleAllRowsExpanded(true)}
-                    onCollapseAll={() => table.toggleAllRowsExpanded(false)}
-                    onGroupChange={(first, second) => {
-                        onSearchChange({ group: first, thenBy: second });
-                        writeSettings(
-                            { groupBy: [first, second].filter((name): name is WorkGroup => name !== undefined) },
-                            allProjects ? "project" : "global"
-                        );
-                    }}
-                    onClearSort={() => onSearchChange({ sort: settings.sort.length > 0 ? "manual" : undefined })}
-                    onHideContainersChange={(hide) =>
-                        writeSettings({ hideContainers: hide }, allProjects ? "project" : "global")
-                    }
-                    onColumnsChange={saveColumns}
-                    onAdd={() => {
-                        if (allProjects) {
-                            openCreate({});
-                            return;
-                        }
-
-                        setAdding({ depth: 0, label: "Add an item at the top level" });
-                    }}
+                    {...toolbar}
                 />
                 {writeError !== undefined && (
                     <div
