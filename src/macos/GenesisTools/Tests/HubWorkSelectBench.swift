@@ -7,7 +7,7 @@ import XCTest
 /// A store shaped like a busy project (about 500 open rows, as GenesisTools has), whose detail read takes as long as a
 /// read through the service does.
 @MainActor
-private final class SelectBenchSource: WorkSource {
+final class SelectBenchSource: WorkSource {
     let value: WorkSnapshotValue
     let delay: Duration
     init(_ value: WorkSnapshotValue, delay: Duration) { self.value = value; self.delay = delay }
