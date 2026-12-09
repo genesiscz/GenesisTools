@@ -118,6 +118,8 @@ export interface KanbanBand<T> {
   value: string;
   title: ReactNode;
   match: (item: T) => boolean;
+  /** Under the band's cards in one lane (that lane's + for this band). */
+  foot?: (lane: string) => ReactNode;
 }
 
 /** A drop: `item` from lane `from` into lane `to` at `index` (the slot in
@@ -692,7 +694,7 @@ function LaneBody<T>({ lane, column, bands: swimlanes, itemId, renderCard, onFol
   const { setNodeRef, isOver } = useDroppable({ id: `lane:${key}`, data: { type: "lane", lane: key } satisfies LaneDrop });
   // Swimlanes: the lane's cards band by band, each band one row of the
   // grid (swimGrid); the sortable order follows the painted one.
-  const bands = useMemo(() => swimlanes?.map((sw) => ({ value: sw.value, title: sw.title, items: lane.items.filter(sw.match) })) ?? null, [lane.items, swimlanes]);
+  const bands = useMemo(() => swimlanes?.map((sw) => ({ value: sw.value, title: sw.title, foot: sw.foot, items: lane.items.filter(sw.match) })) ?? null, [lane.items, swimlanes]);
   const ids = useMemo(() => (bands ? bands.flatMap((b) => b.items) : lane.items).map(itemId), [bands, lane.items, itemId]);
   const listRef = useRef<HTMLDivElement>(null);
   // A drag held over a rail opens that lane, so the drop lands where the
@@ -828,6 +830,7 @@ function LaneBody<T>({ lane, column, bands: swimlanes, itemId, renderCard, onFol
                 <SwimCards stillCards={stillCards} landed={landed !== null && band.items.some((it) => itemId(it) === landed) ? landed : null}>
                   {band.items.map((it) => <Fragment key={itemId(it)}>{renderCard(it, key)}</Fragment>)}
                 </SwimCards>
+                {band.foot ? <div className="kit-swim-foot mt-1 flex justify-start opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100">{band.foot(key)}</div> : null}
               </div>
             ))}
           </SortableContext>
