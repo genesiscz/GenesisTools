@@ -10,6 +10,7 @@ import { EditCell } from "@app/work/ui/features/grid/EditCell";
 import {
     daysSince,
     dueBucket,
+    estimateBucket,
     type GridColumn,
     type GridItem,
     isStale,
@@ -463,7 +464,7 @@ export const gridColumns = column.columns([
         header: COLUMN_LABEL.estimate,
         sortFn: "basic",
         sortUndefined: "last",
-        enableGrouping: false,
+        getGroupingValue: (item) => estimateBucket(item.node.estimate),
         cell: ({ row }) => <EditCell field="estimate" node={row.original.node} />,
     }),
     column.accessor(
@@ -522,6 +523,8 @@ export function groupWords(columnId: string, value: unknown, titles: ReadonlyMap
             return DUE_GROUP[text] ?? "No due day";
         case "updated":
             return UPDATED_GROUP[text] ?? text;
+        case "estimate":
+            return ESTIMATE_GROUP[text] ?? "Not estimated";
         case "project":
             return text === "" ? "No project" : text;
         default: {
@@ -537,6 +540,14 @@ const DUE_GROUP: Record<string, string> = {
     today: "Due today",
     week: "Due this week",
     later: "Due later",
+};
+
+const ESTIMATE_GROUP: Record<string, string> = {
+    hour: "Up to 1 hour",
+    half: "Up to half a day (4 h)",
+    day: "Up to a day (8 h)",
+    days: "Up to three days (24 h)",
+    more: "More than three days",
 };
 
 const UPDATED_GROUP: Record<string, string> = {

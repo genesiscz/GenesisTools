@@ -42,6 +42,7 @@ export const GROUP_LABEL: Record<WorkGroup, string> = {
     tag: "First tag",
     due: "Due day",
     updated: "Last change",
+    estimate: "Estimate",
 };
 
 /** The select's value for "no group": a Radix select item cannot have an empty value. */
