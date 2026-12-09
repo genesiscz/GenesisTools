@@ -114,6 +114,7 @@ function reader(records: HistorySourceRecord[]): NativeSessionReader<string> {
             pendingCall: () => null,
         },
         windowTurns: () => [],
+        windowRow: () => null,
         readBackward: noBackwardRead,
         continuedIn: noContinuedIn,
         currentModel: noCurrentModel,
