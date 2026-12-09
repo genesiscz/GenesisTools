@@ -1,6 +1,7 @@
 /** The ado-item trigger kind: an Azure DevOps work item changes its state, or reaches a named state. */
-import { Api, AZURE_DEVOPS_RESOURCE_ID } from "@app/azure-devops/api";
-import { loadConfig } from "@app/azure-devops/config";
+import { azCliGetJson } from "@genesiscz/utils/azure-devops/az-cli";
+import { azureConfigInput, readAzureConfigFile } from "@genesiscz/utils/azure-devops/config-file";
+import { type AdoGetJson, readWorkItemState } from "@genesiscz/utils/azure-devops/work-item";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { readOnce, untilAborted } from "../read";
 
@@ -11,11 +12,17 @@ export interface AdoTarget {
     id: number;
 }
 
+/** A work item's state and the category its type files the state under (Completed, Removed, …); null: not named. */
+export interface AdoItemFacts {
+    state: string;
+    category: string | null;
+}
+
 /** The reads this kind makes; a test passes fakes. */
 export interface AdoItemReaders {
     /** The org URL and project of the caller's folder, for a bare id; null without an ADO config there. */
     config(): { org: string; project: string } | null;
-    state(target: AdoTarget): Promise<string>;
+    facts(target: AdoTarget): Promise<AdoItemFacts>;
 }
 
 const DEV_SHAPE = /^https:\/\/dev\.azure\.com\/([^/]+)\/([^/]+)\/_workitems\/edit\/(\d+)(?:[/?#].*)?$/i;
@@ -33,31 +40,27 @@ function itemUrl(target: AdoTarget): string {
     return `${target.org}/${encodeURIComponent(target.project)}/_workitems/edit/${target.id}`;
 }
 
+let azGetJson: AdoGetJson | null = null;
+
 export const ADO_READERS: AdoItemReaders = {
     config() {
-        const config = loadConfig();
-        return config === null ? null : { org: config.org.replace(/\/+$/, ""), project: config.project };
-    },
-    async state(target) {
-        const api = new Api({
-            org: target.org,
-            project: target.project,
-            projectId: "",
-            apiResource: AZURE_DEVOPS_RESOURCE_ID,
-        });
-        const item = await api.getWorkItemLive(target.id);
-        const state = item.fields["System.State"];
+        const config = readAzureConfigFile<{ org?: unknown; project?: unknown }>(azureConfigInput());
 
-        if (typeof state !== "string") {
-            throw new Error(`work item #${target.id} has no System.State`);
+        if (config === null || typeof config.org !== "string" || typeof config.project !== "string") {
+            return null;
         }
 
-        return state;
+        return { org: config.org.replace(/\/+$/, ""), project: config.project };
+    },
+    async facts(target) {
+        azGetJson ??= azCliGetJson();
+        const read = await readWorkItemState(target, azGetJson);
+        return { state: read.state, category: read.category };
     },
 };
 
 export function adoItemKind(readers: AdoItemReaders = ADO_READERS): TriggerKind {
-    const once = readOnce<string>();
+    const once = readOnce<AdoItemFacts>();
 
     return {
         id: "ado-item",
@@ -99,10 +102,12 @@ export function adoItemKind(readers: AdoItemReaders = ADO_READERS): TriggerKind 
                 return { ok: false, error: `${def.target} is not an ADO work item URL`, retryable: false };
             }
 
-            const state = await untilAborted(
+            const facts = await untilAborted(
                 signal,
-                once(def.target, () => readers.state(target))
+                once(def.target, () => readers.facts(target))
             );
+            // The snapshot stays the state name, the shape a trigger armed before this reader stored.
+            const state = facts.state;
             const fire = (text: string) => ({ ok: true as const, snapshot: state, fired: { event: def.on, text } });
 
             if (def.on === "state-changed") {

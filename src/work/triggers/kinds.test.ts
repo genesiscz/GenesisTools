@@ -52,7 +52,7 @@ describe("the trigger kinds", () => {
         });
         const ado = adoItemKind({
             config: () => ({ org: "https://dev.azure.com/org", project: "My Project" }),
-            state: async () => "New",
+            facts: async () => ({ state: "New", category: "Proposed" }),
         });
 
         expect(await target(gitlab, "https://gitlab.example.com/group/sub/proj/-/merge_requests/17/diffs")).toBe(
@@ -75,7 +75,10 @@ describe("the trigger kinds", () => {
         expect(await target(dateKind, "2026-12-15")).toBe("2026-12-15");
         expect(await target(dateKind, "2026-12-15T09:00")).toBe("2026-12-15T09:00");
 
-        const noConfig = adoItemKind({ config: () => null, state: async () => "New" });
+        const noConfig = adoItemKind({
+            config: () => null,
+            facts: async () => ({ state: "New", category: "Proposed" }),
+        });
         const missing = await noConfig.normalize("305949");
         expect(missing.ok ? "" : missing.error).toStartWith("ADO_CONFIG_MISSING");
         expect((await dateKind.normalize("2026-02-30")).ok).toBe(false);
@@ -141,7 +144,10 @@ describe("the trigger kinds", () => {
             fired: { text: "group/proj!17 was merged" },
         });
 
-        const ado = adoItemKind({ config: () => null, state: async () => "Resolved" });
+        const ado = adoItemKind({
+            config: () => null,
+            facts: async () => ({ state: "Resolved", category: "Resolved" }),
+        });
         const item = "https://dev.azure.com/org/Project/_workitems/edit/305949";
         expect(await ado.observe(def(ado, item, "state-changed"), null, ctx())).toMatchObject({
             snapshot: "Resolved",
