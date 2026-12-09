@@ -1,7 +1,7 @@
 /** The github-pr trigger kind: a pull request merges, is approved, gets a new commit, is closed, or its checks end. */
 import { homedir } from "node:os";
-import { readPrFields } from "@app/github/lib/pr-fields";
 import { type CiStatus, ghCheckStatus, rollupCi } from "@genesiscz/utils/git/origins/prs";
+import { readPrFields } from "@genesiscz/utils/github/pr-fields";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { observePr, PR_EVENTS, readOnce, untilAborted } from "../read";
 
