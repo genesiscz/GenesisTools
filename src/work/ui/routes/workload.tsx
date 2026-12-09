@@ -1,4 +1,5 @@
-import { WORKLOAD_WEEKS, WorkloadPage, type WorkloadSearch } from "@app/work/ui/features/views/WorkloadPage";
+import { WorkloadPage, type WorkloadSearch } from "@app/work/ui/features/views/WorkloadPage";
+import { WORKLOAD_WEEKS } from "@app/work/ui/features/views/workload-model";
 import { createFileRoute } from "@tanstack/react-router";
 
 function text(value: unknown): string | undefined {

@@ -7,6 +7,9 @@
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { addDays, dayRange, isDay, isWeekend, weekOf } from "./days";
 
+/** The week counts the workload page offers. It lives here so the route reads it without loading the page (W3-49). */
+export const WORKLOAD_WEEKS = [4, 8, 12] as const;
+
 export const LOAD_BY = ["worker", "for"] as const;
 export type LoadBy = (typeof LOAD_BY)[number];
 
