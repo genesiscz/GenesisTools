@@ -256,6 +256,8 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                     ...(detail !== undefined ? { detail } : {}),
                     ...(line.meta !== undefined && line.text === undefined ? { meta: line.meta } : {}),
                     ...(line.tone !== undefined ? { tone: line.tone } : {}),
+                    // Your own change is not read out as news (W3-23); a change by an agent or a connector is.
+                    quiet: line.own,
                 };
             }),
         [shown, itemRef, project, commentById, people, editing, onOpenItem]
