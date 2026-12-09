@@ -125,7 +125,7 @@ describe("pushed-tip", () => {
 
     test("one push holds the clone at a time, and a claim whose process is gone is taken over", async () => {
         const tip = join(realpathSync(mkdtempSync(join(tmpdir(), "pushed-tip-claim-"))), "tip");
-        const other = Bun.spawn(["sleep", "30"]);
+        const other = Bun.spawn(["sleep", "30"], { env });
 
         try {
             await claimTip(tip, process.pid);
