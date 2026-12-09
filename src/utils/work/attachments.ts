@@ -5,8 +5,8 @@
  * typed path is a plain pointer with no copy (ADR 0059).
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 
 /** About 20 MB: a screenshot or a log, not a video. */
@@ -64,6 +64,39 @@ export function forgetAttachment(stored: StoredAttachment): void {
     if (stored.created && existsSync(stored.path)) {
         unlinkSync(stored.path);
     }
+}
+
+/** True for a copy in the store's folder (`attachments/<item id>/<file>`); a typed path elsewhere is never one. */
+export function isStoredAttachment(path: string): boolean {
+    const inside = relative(attachmentsDir(), path);
+    const [item, file, ...rest] = inside.split(sep);
+    return (
+        rest.length === 0 &&
+        item !== undefined &&
+        file !== undefined &&
+        ITEM_ID.test(item) &&
+        STORED_FILE.test(file) &&
+        !file.includes("..")
+    );
+}
+
+/**
+ * Removes a stored copy once no pointer names it (w_tgovp3em), and the item's folder when it is left empty. The
+ * journal keeps the old path as text. A path outside the store's folder is never touched. True when a file went.
+ */
+export function dropAttachment(path: string): boolean {
+    if (!isStoredAttachment(path) || !existsSync(path)) {
+        return false;
+    }
+
+    unlinkSync(path);
+    const dir = dirname(path);
+
+    if (readdirSync(dir).length === 0) {
+        rmdirSync(dir);
+    }
+
+    return true;
 }
 
 /** The stored file of an item, or null for a name the folder cannot hold (a path, "..") or a file that is not there. */

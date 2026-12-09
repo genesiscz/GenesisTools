@@ -13,6 +13,7 @@ import {
     warningDiagnostic,
 } from "@genesiscz/utils/output/reply";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
+import { dropAttachment, isStoredAttachment } from "./attachments";
 import { type ChangesResult, changesFeed } from "./changes";
 import { commentAndTell } from "./comment";
 import {
@@ -1090,7 +1091,18 @@ export const workHandlers: WorkHandlers = {
     },
 
     async unpoint(p, session) {
-        return run(session, { verb: "unpoint", ref: p.ref, kind: p.kind, target: p.target });
+        const reply = await run(session, { verb: "unpoint", ref: p.ref, kind: p.kind, target: p.target });
+
+        // A stored copy goes with its last pointer, so the folder does not grow with removed screenshots (w_tgovp3em).
+        if (reply.ok && session.call.dryRun !== true && isStoredAttachment(p.target)) {
+            const named = session.ctx.db.query("SELECT 1 FROM pointers WHERE target = ? LIMIT 1").get(p.target);
+
+            if (named === null) {
+                dropAttachment(p.target);
+            }
+        }
+
+        return reply;
     },
 
     async watch(p, session) {
