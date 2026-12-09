@@ -4,6 +4,7 @@
  * excluded, and several tags can be asked for all at once (M2-9, M3-19).
  */
 import {
+    assigneeLabel,
     creatorLabel,
     facetBase,
     facetCounts,
@@ -12,6 +13,8 @@ import {
     titleOptions,
     toggleIn,
     vocabOptions,
+    WAIT_DAY_OPTIONS,
+    waitDaysLabel,
     waitingLabel,
     workerLabel,
 } from "@app/work/ui/features/filters/filters";
@@ -49,6 +52,8 @@ export interface FilterFieldSpec {
 
 const TAG_LIMIT = 40;
 const WORKER_LIMIT = 20;
+/** The assignee values the filter always offers; the store's own spellings of them are not listed twice. */
+const FIXED_ASSIGNEES: ReadonlySet<string> = new Set(["me", "any", "none"]);
 
 function faceIcon(face: VocabFace | undefined) {
     if (face === undefined) {
@@ -126,6 +131,21 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
     }
 
     const waitingAny = waits === undefined ? undefined : Object.values(waits).reduce((sum, n) => sum + n, 0);
+    // Who should do it, counted by the store without case; me, anyone and nobody lead the list.
+    const assignees = facets.data?.assignees;
+    const assigneeValues = Object.entries(assignees ?? {})
+        .filter(([value]) => !FIXED_ASSIGNEES.has(value.toLowerCase()))
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, WORKER_LIMIT)
+        .map(([value, count]) => ({ value, count: count as number | undefined }));
+
+    for (const who of search.assignee ?? []) {
+        if (!FIXED_ASSIGNEES.has(who.toLowerCase()) && !assigneeValues.some((entry) => sameTag(entry.value, who))) {
+            assigneeValues.push({ value: who, count: 0 });
+        }
+    }
+
+    const assignedAny = assignees === undefined ? undefined : Object.values(assignees).reduce((sum, n) => sum + n, 0);
 
     const specs: FilterFieldSpec[] = [
         {
@@ -207,6 +227,23 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
             toggle: (value) => ({ worker: toggleIn(search.worker, value) }),
         },
         {
+            id: "assignee",
+            label: "Assigned to",
+            multi: true,
+            options: [
+                { value: "me", count: undefined as number | undefined },
+                { value: "any", count: assignedAny },
+                { value: "none", count: undefined },
+                ...assigneeValues,
+            ].map((entry) => ({
+                value: entry.value,
+                label: assigneeLabel(entry.value),
+                count: entry.count,
+                on: search.assignee?.some((value) => sameTag(value, entry.value)) === true,
+            })),
+            toggle: (value) => ({ assignee: toggleTag(search.assignee, value) }),
+        },
+        {
             id: "createdBy",
             label: "Created by",
             multi: true,
@@ -234,6 +271,20 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
             toggle: (value) => ({ waiting: toggleTag(search.waiting, value) }),
         },
         {
+            id: "waitingDays",
+            label: "Waiting at least",
+            multi: false,
+            options: WAIT_DAY_OPTIONS.map((days) => ({
+                value: String(days),
+                label: waitDaysLabel(days),
+                on: search.waitingDays === days,
+            })),
+            toggle: (value) => {
+                const days = Number(value);
+                return { waitingDays: search.waitingDays === days ? undefined : days };
+            },
+        },
+        {
             id: "under",
             label: "Parent",
             multi: false,
@@ -251,11 +302,22 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
             toggle: (value) => ({ closed: value === "shown" ? true : undefined }),
         },
         {
+            id: "snoozed",
+            label: "Snoozed items",
+            multi: false,
+            options: [
+                { value: "hidden", label: "Hidden until their day", on: search.snoozed === undefined },
+                { value: "show", label: "Shown with the rest", on: search.snoozed === "show" },
+                { value: "only", label: "Only the snoozed ones", on: search.snoozed === "only" },
+            ],
+            toggle: (value) => ({ snoozed: value === "show" || value === "only" ? value : undefined }),
+        },
+        {
             id: "blocked",
             label: "Blocked",
             multi: false,
             options: [
-                { value: "yes", label: "Blocked by an open item", on: search.blocked === true },
+                { value: "yes", label: "Blocked by an item, an MR, a PR or an ADO item", on: search.blocked === true },
                 { value: "no", label: "Not blocked", on: search.blocked === false },
             ],
             toggle: (value) => {

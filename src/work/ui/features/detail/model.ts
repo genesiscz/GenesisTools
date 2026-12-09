@@ -493,8 +493,17 @@ const FIELD_LABEL: Record<string, string> = {
     remind: "Reminders",
 };
 
-/** The fields the panel shows in sections of their own: the wait, the close check and the triggers (Waits.tsx). */
-const OWN_SECTION_FIELDS: ReadonlySet<string> = new Set(["waitingFor", "closeCheck", "triggers"]);
+/**
+ * The fields the panel shows in places of their own: the wait, the close check and the triggers (Waits.tsx), the
+ * assignee (Properties) and the outside blockers (Blockers).
+ */
+const OWN_SECTION_FIELDS: ReadonlySet<string> = new Set([
+    "waitingFor",
+    "closeCheck",
+    "triggers",
+    "assignee",
+    "blockers",
+]);
 
 /** The planning dates and the estimate have their own controls; these are the other fields, as words. */
 export function fieldRows(fields: ItemFields): { key: string; label: string; value: string }[] {
