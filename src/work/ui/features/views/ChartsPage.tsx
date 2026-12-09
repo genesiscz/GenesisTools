@@ -5,6 +5,7 @@
  */
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { callWork, unwrapWork } from "@app/work/ui/lib/api";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@genesiscz/utils/ui/components/card";
 import { useQuery } from "@tanstack/react-query";
 import {
     Bar,
@@ -165,33 +166,39 @@ export function ChartsPage({
                                     </BarChart>
                                 </ResponsiveContainer>
                             </ChartContainer>
-                            <ChartContainer
-                                title="Days to finish, median per week"
-                                description={`Cycle time runs from the first claim, lead time from the creation. Only items whose claim or creation is in these weeks count (${result.summary.cycleCounted} of ${result.summary.finished} finished had a claim).`}
-                                height={260}
-                            >
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <LineChart data={data}>
-                                        <CartesianGrid {...chartGridProps} />
-                                        <XAxis dataKey="label" {...chartAxisProps} />
-                                        <YAxis {...chartAxisProps} width={32} />
-                                        <Tooltip contentStyle={chartTooltipStyle} />
-                                        <Legend wrapperStyle={{ fontSize: 12 }} />
-                                        <Line
-                                            dataKey="cycle"
-                                            name="Cycle time (days)"
-                                            stroke={chartColors.violet}
-                                            connectNulls
-                                        />
-                                        <Line
-                                            dataKey="lead"
-                                            name="Lead time (days)"
-                                            stroke={chartColors.cyan}
-                                            connectNulls
-                                        />
-                                    </LineChart>
-                                </ResponsiveContainer>
-                            </ChartContainer>
+                            {data.some((week) => typeof week.cycle === "number" || typeof week.lead === "number") ? (
+                                <ChartContainer
+                                    title={DAYS_TITLE}
+                                    description={`Cycle time runs from the first claim, lead time from the creation. Only items whose claim or creation is in these weeks count (${result.summary.cycleCounted} of ${result.summary.finished} finished had a claim).`}
+                                    height={DAYS_HEIGHT}
+                                >
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <LineChart data={data}>
+                                            <CartesianGrid {...chartGridProps} />
+                                            <XAxis dataKey="label" {...chartAxisProps} />
+                                            <YAxis {...chartAxisProps} width={32} />
+                                            <Tooltip contentStyle={chartTooltipStyle} />
+                                            <Legend wrapperStyle={{ fontSize: 12 }} />
+                                            <Line
+                                                dataKey="cycle"
+                                                name="Cycle time (days)"
+                                                stroke={chartColors.violet}
+                                                connectNulls
+                                            />
+                                            <Line
+                                                dataKey="lead"
+                                                name="Lead time (days)"
+                                                stroke={chartColors.cyan}
+                                                connectNulls
+                                            />
+                                        </LineChart>
+                                    </ResponsiveContainer>
+                                </ChartContainer>
+                            ) : (
+                                <NoDays
+                                    description={`Cycle time runs from the first claim, lead time from the creation. Only items whose claim or creation is in these weeks count (${result.summary.cycleCounted} of ${result.summary.finished} finished had a claim).`}
+                                />
+                            )}
                         </div>
                         <table className="w-full border-collapse text-[0.8125rem]" data-flow-table="">
                             <caption className="pb-1 text-left text-xs text-muted-foreground">
@@ -234,6 +241,32 @@ export function ChartsPage({
                 )}
             </div>
         </div>
+    );
+}
+
+const DAYS_TITLE = "Days to finish, median per week";
+const DAYS_HEIGHT = 260;
+
+/**
+ * The days chart with no finished item to measure: the same card and height as the chart, with a note in place of the
+ * empty axes. A plain child of the chart box gets no size (the box sizes only charts), so this is a card of its own.
+ */
+function NoDays({ description }: { description: string }) {
+    return (
+        <Card className="min-w-0 overflow-hidden">
+            <CardHeader className="gap-1">
+                <CardTitle>{DAYS_TITLE}</CardTitle>
+                <CardDescription>{description}</CardDescription>
+            </CardHeader>
+            <CardContent className="min-w-0 pt-0">
+                <div style={{ height: DAYS_HEIGHT }} className="flex items-center justify-center px-6">
+                    <p className="max-w-sm text-center text-[0.8125rem] leading-5 text-muted-foreground">
+                        No item finished in these weeks after a claim or a creation in them, so there are no days to
+                        show. Pick more weeks, or finish a claimed item.
+                    </p>
+                </div>
+            </CardContent>
+        </Card>
     );
 }
 
