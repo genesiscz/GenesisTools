@@ -176,8 +176,6 @@ struct WorkMain: View {
     /// Where the selected row is, for a key step that scrolls only when the row is not wholly on screen.
     @State private var reveal = WorkSelectionReveal()
     @State private var foldedSections: Set<String> = []
-    /// The new item of the create sheet while it is open.
-    @State private var creating: WorkNewItem?
     @AppStorage(HubWorkSections.foldLongListsKey, store: HubDefaults.store) private var foldLongLists = true
 
     @ObservedObject var preferences: HubPreferences
@@ -213,9 +211,9 @@ struct WorkMain: View {
         }
         .noticeStack(screen.noticeStack)
         .hubSurface(.content)
-        .sheet(isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } })) {
-            if let creating {
-                WorkCreateSheet(model: screen, item: creating) { self.creating = nil }
+        .sheet(isPresented: Binding(get: { screen.newItem != nil }, set: { if !$0 { screen.newItem = nil } })) {
+            if let draft = screen.newItem {
+                WorkCreateSheet(model: screen, item: draft) { screen.newItem = nil }
             }
         }
         .onChange(of: screen.snapshot?.project, initial: true) { _, project in
@@ -235,7 +233,7 @@ struct WorkMain: View {
     }
 
     private var header: some View {
-        WorkHeader(screen: screen, onNew: { creating = WorkCreateSheet.draft(for: screen) }, onJump: { section in
+        WorkHeader(screen: screen, onNew: screen.beginNewItem, onJump: { section in
             if screen.filter.isActive, !Self.hasCountTarget(section, filter: screen.filter, rows: screen.results) {
                 screen.filter = .default
             }
@@ -518,9 +516,10 @@ struct WorkHeader: View {
                 }
                 Spacer()
                 if let onNew {
-                    KitButton("New", symbol: "plus", kind: .ghost, size: .small, tooltip: "New item (⌘N)",
+                    // ⌘N is the keymap's "hub.work.newItem", which wins over New Agent Session while Work is shown.
+                    KitButton("New", symbol: "plus", kind: .ghost, size: .small,
+                              tooltip: HubKeymap.hint("New item", "hub.work.newItem"),
                               identifier: "work.create.open", action: onNew)
-                        .keyboardShortcut("n", modifiers: .command)
                         .disabled(screen.projects.isEmpty && screen.project == nil)
                 }
                 GenSegmentedTabs("Work pane", items: WorkScreenModel.Pane.allCases.map { .init($0, $0.title) },
