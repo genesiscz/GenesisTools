@@ -103,11 +103,21 @@ async function postWork(method: string, params: unknown, call: WorkCallOptions):
         rememberRequest(call.request);
     }
 
-    const response = await fetch(`/api/work/call/${method}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-work-surface": "web" },
-        body: SafeJSON.stringify({ params, call }, { strict: true }),
-    });
+    let response: Response;
+
+    try {
+        response = await fetch(`/api/work/call/${method}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-work-surface": "web" },
+            body: SafeJSON.stringify({ params, call }, { strict: true }),
+        });
+    } catch (error) {
+        // The request never reached the dashboard server (no network, the server stopped): say so in words (W3-11).
+        throw new Error("Not saved: the dashboard server cannot be reached. Check the connection and try again.", {
+            cause: error,
+        });
+    }
+
     const text = await response.text();
 
     if (!response.ok) {

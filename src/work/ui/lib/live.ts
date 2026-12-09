@@ -103,7 +103,17 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             invalidateWork(client, items);
         };
 
-        source.onopen = () => setStatus("live");
+        // The browser says when the network goes and comes back; the stream itself can stay open for a while (W3-11).
+        const onOffline = () => setStatus("offline");
+        const onOnline = () => setStatus(source.readyState === EventSource.OPEN ? "live" : "connecting");
+        window.addEventListener("offline", onOffline);
+        window.addEventListener("online", onOnline);
+
+        if (!navigator.onLine) {
+            setStatus("offline");
+        }
+
+        source.onopen = () => setStatus(navigator.onLine ? "live" : "offline");
         // The browser connects again by itself, unless the stream is closed for good.
         source.onerror = () => setStatus(source.readyState === EventSource.CLOSED ? "offline" : "connecting");
 
@@ -146,6 +156,8 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         return () => {
             source.close();
             clearTimeout(timer);
+            window.removeEventListener("offline", onOffline);
+            window.removeEventListener("online", onOnline);
         };
     }, [client]);
 
