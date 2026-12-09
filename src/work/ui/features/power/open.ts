@@ -5,12 +5,15 @@
  */
 import { useSyncExternalStore } from "react";
 
+import type { SplitSource } from "./split";
+
 export type DuplicateMode = "duplicate" | "follow-up" | "recheck";
 
 export type PowerRequest =
     | { kind: "paste"; project?: string; parent?: string; text?: string }
     | { kind: "duplicate"; ref: string; mode: DuplicateMode }
-    | { kind: "split"; ref: string }
+    /** `selection`: the text picked with a right click, whose lines start picked. */
+    | { kind: "split"; ref: string; selection?: string; source?: SplitSource }
     | { kind: "convert"; ref: string; to?: string }
     | { kind: "handoff"; refs: string[]; mode: "new" | "add" }
     | { kind: "merge"; refs: string[] }

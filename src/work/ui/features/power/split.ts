@@ -20,6 +20,37 @@ export interface SplitLine {
 
 const BULLET = /^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(?:\[[ xX]\]\s+)?/;
 
+/** Words only: no markdown marks, one space, lower case, so a rendered selection compares with the markdown line. */
+function plainWords(text: string): string {
+    return text
+        .replace(/[*_`~#>[\]()|]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+}
+
+/**
+ * The lines a text selection covers (M1-18, the right click form): a line whose words the selection holds, or the one
+ * line that holds a part of it, of at least three characters. `source` keeps the pick to the block it was made in.
+ */
+export function linesInSelection(lines: readonly SplitLine[], selection: string, source?: SplitSource): Set<string> {
+    const parts = selection
+        .split("\n")
+        .map((part) => plainWords(part.replace(BULLET, "")))
+        .filter((part) => part.length >= 3);
+    const whole = plainWords(selection);
+
+    return new Set(
+        lines
+            .filter((line) => source === undefined || line.source === source)
+            .filter((line) => {
+                const words = plainWords(line.title);
+                return words.length > 0 && (whole.includes(words) || parts.some((part) => words.includes(part)));
+            })
+            .map((line) => line.id)
+    );
+}
+
 /** Every line with words of the acceptance, then of the text. */
 export function splitLines(item: { body?: string; acceptance?: string }): SplitLine[] {
     const sources: [SplitSource, string | undefined][] = [

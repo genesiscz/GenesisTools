@@ -174,7 +174,14 @@ function PowerDialog({ request, project }: { request: PowerRequest; project?: st
         case "duplicate":
             return <DuplicateDialog itemRef={request.ref} mode={request.mode} onClose={closePower} />;
         case "split":
-            return <SplitDialog itemRef={request.ref} onClose={closePower} />;
+            return (
+                <SplitDialog
+                    itemRef={request.ref}
+                    selection={request.selection}
+                    source={request.source}
+                    onClose={closePower}
+                />
+            );
         case "convert":
             return <ConvertDialog itemRef={request.ref} to={request.to} onClose={closePower} />;
         case "handoff":

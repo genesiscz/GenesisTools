@@ -6,10 +6,26 @@ import { mergeCalls } from "../power/MergeDialog";
 import { csvCells, isManyLines, parsePaste, pasteCalls, rowsToMake } from "../power/paste";
 import { madeIds } from "../power/replies";
 import { rankSimilar, titleWords } from "../power/similar";
-import { splitCalls, splitLines } from "../power/split";
+import { linesInSelection, splitCalls, splitLines } from "../power/split";
 import { applyTemplate, newTemplateId, parseTemplates, templatesFor } from "../power/templates";
 import { addParams, initialDraft, mergeQuick, parseLastUsed, rememberCreate, shapeOf, softWarnings } from "./draft";
 import { parseEstimate, parseQuickAdd, withoutToken } from "./quick-add";
+
+describe("linesInSelection", () => {
+    it("picks the lines a rendered selection covers, in the block it was made in, and the one line a part names", () => {
+        const lines = splitLines({
+            acceptance: "- [ ] keyboard works\n- [x] **docs** updated\n- [ ] empty state",
+            body: "keyboard works in the text too",
+        });
+        const ids = (selection: string, source?: "acceptance" | "body") => [
+            ...linesInSelection(lines, selection, source),
+        ];
+        expect(ids("keyboard works\ndocs updated", "acceptance")).toEqual(["acceptance:0", "acceptance:1"]);
+        expect(ids("state", "acceptance")).toEqual(["acceptance:2"]);
+        expect(ids("in the text", "body")).toEqual(["body:0"]);
+        expect(ids("ab", "acceptance")).toEqual([]);
+    });
+});
 
 describe("handoffsNavGroup", () => {
     it("lists the open handoffs as links to their page, at most SIDEBAR_HANDOFFS, and none when there is none", () => {

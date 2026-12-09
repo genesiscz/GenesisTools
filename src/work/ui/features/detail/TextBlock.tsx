@@ -9,10 +9,11 @@
  */
 
 import { ChecklistText } from "@app/work/ui/features/comments/ChecklistText";
+import { openPower } from "@app/work/ui/features/power/open";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { htmlToMarkdown, markdownToHtml, RichTextEditor } from "@ui/arc/rich-text-editor/rich-text-editor";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ConflictNote, type RevConflict, revConflictOf } from "./conflict";
 import { clearDraft, type Draft, readDraft, writeDraft } from "./drafts";
 import { Hint, InlineError, MARKDOWN_CLASS } from "./parts";
@@ -63,7 +64,32 @@ export function TextBlock({
     const [conflict, setConflict] = useState<RevConflict | null>(null);
     const [draft, setDraft] = useState<Draft | undefined>(() => readDraft(itemRef, field));
     const [unfolded, setUnfolded] = useState(false);
+    // A right click on selected words offers children from them (M1-18): where the menu sits and the words.
+    const [menu, setMenu] = useState<{ x: number; y: number; selection: string } | null>(null);
+    const shown = useRef<HTMLDivElement>(null);
+    const action = useRef<HTMLButtonElement>(null);
     const rich = useRef(value ?? "");
+
+    useEffect(() => {
+        if (menu === null) {
+            return;
+        }
+
+        // The menu appears because the person asked for it, so its one action takes the focus; without a scroll,
+        // which would close it.
+        action.current?.focus({ preventScroll: true });
+        const shut = (event: Event): void => {
+            if (!(event instanceof KeyboardEvent) || event.key === "Escape") {
+                setMenu(null);
+            }
+        };
+        window.addEventListener("keydown", shut);
+        window.addEventListener("scroll", shut, true);
+        return () => {
+            window.removeEventListener("keydown", shut);
+            window.removeEventListener("scroll", shut, true);
+        };
+    }, [menu]);
     const base = useRef(rev);
     const text = value ?? "";
 
@@ -135,7 +161,23 @@ export function TextBlock({
                     </div>
                 )}
                 {text.length > 0 ? (
-                    <div className={folded ? "relative max-h-[28rem] overflow-hidden" : undefined}>
+                    <div
+                        ref={shown}
+                        className={folded ? "relative max-h-[28rem] overflow-hidden" : undefined}
+                        onContextMenu={(event) => {
+                            const picked = window.getSelection();
+                            const words = picked?.toString().trim() ?? "";
+                            const inside =
+                                picked !== null &&
+                                picked.anchorNode !== null &&
+                                shown.current?.contains(picked.anchorNode) === true;
+
+                            if (words.length > 0 && inside) {
+                                event.preventDefault();
+                                setMenu({ x: event.clientX, y: event.clientY, selection: words });
+                            }
+                        }}
+                    >
                         <ChecklistText md={text} className={MARKDOWN_CLASS} onSave={(next) => onSave(next, rev)} />
                         {folded && (
                             <div
@@ -146,6 +188,36 @@ export function TextBlock({
                     </div>
                 ) : (
                     <Hint>{empty}</Hint>
+                )}
+                {menu !== null && (
+                    <>
+                        <div aria-hidden="true" className="fixed inset-0 z-40" onPointerDown={() => setMenu(null)} />
+                        <div
+                            role="menu"
+                            aria-label="The selected words"
+                            className="fixed z-50 flex min-w-56 flex-col rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md"
+                            style={{ left: menu.x, top: menu.y }}
+                            data-e2e="work-text-selection-menu"
+                        >
+                            <button
+                                type="button"
+                                role="menuitem"
+                                ref={action}
+                                className="rounded-sm px-2 py-1.5 text-left hover:bg-accent focus:bg-accent focus:outline-none"
+                                onClick={() => {
+                                    openPower({
+                                        kind: "split",
+                                        ref: itemRef,
+                                        selection: menu.selection,
+                                        source: field,
+                                    });
+                                    setMenu(null);
+                                }}
+                            >
+                                Make children from the selection…
+                            </button>
+                        </div>
+                    </>
                 )}
                 <div className="flex items-center gap-1">
                     <Button
