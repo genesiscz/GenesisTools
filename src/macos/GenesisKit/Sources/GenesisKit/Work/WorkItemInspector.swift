@@ -74,6 +74,15 @@ public struct WorkItemInspector: View {
                 } else if let failure = model.failure {
                     FailureInline(.unexpected(failure, outcome: "Could not read \(ref)", action: "Read the item"),
                                   form: .pane, identifier: "work.detail.failure") { model.reload() }
+                } else if let preview = model.itemPreview, preview.id == ref {
+                    ScrollView {
+                        previewContents(preview, ref: ref)
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .scrollOverflowContent()
+                    }
+                    .scrollOverflowHints()
+                    .id(ref)
                 } else {
                     VStack(spacing: 10) {
                         ProgressView().controlSize(.small)
@@ -159,6 +168,33 @@ public struct WorkItemInspector: View {
         .font(.system(size: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.detail.\(detail.item.id)")
+    }
+
+    /// The row's own fields while the item's read runs: the heading and the fields the row carries at once, the actions,
+    /// description and history as a skeleton where they will be.
+    private func previewContents(_ item: WorkItemDetail.Item, ref: String) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            itemHeading(item, ref: ref)
+            HStack(spacing: 10) {
+                SkeletonBar(width: 70, height: 14, radius: 4)
+                SkeletonBar(width: 90, height: 14, radius: 4)
+                SkeletonBar(width: 60, height: 14, radius: 4)
+            }
+            .skeletonShimmer()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Reading the item")
+            .accessibilityIdentifier("work.detail.loading")
+            fields(item)
+            VStack(alignment: .leading, spacing: 10) {
+                SkeletonBar(width: 110, height: 11)
+                SkeletonLines(count: 4, seed: 2)
+            }
+            .skeletonShimmer()
+            .accessibilityHidden(true)
+        }
+        .font(.system(size: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.detail.preview.\(ref)")
     }
 
     private func itemHeading(_ item: WorkItemDetail.Item, ref: String) -> some View {

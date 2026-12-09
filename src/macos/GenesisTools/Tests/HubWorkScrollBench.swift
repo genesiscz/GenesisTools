@@ -206,7 +206,7 @@ final class HubWorkScrollBench: XCTestCase {
 
 /// The tests' invisible window, its run loop and its events (the pattern of GenesisKit's SessionTranscriptScrollTests).
 @MainActor
-private final class ScrollRig {
+final class ScrollRig {
     let window: NSWindow
 
     init(_ view: AnyView, size: NSSize) {
@@ -302,7 +302,7 @@ private final class ScrollRig {
         return NSEvent(cgEvent: cg)
     }
 
-    private func cpu() -> Double {
+    func cpu() -> Double {
         var time = timespec()
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
         return Double(time.tv_sec) * 1000 + Double(time.tv_nsec) / 1_000_000
