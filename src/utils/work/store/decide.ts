@@ -13,6 +13,7 @@ import type { DeliveryReceipt, LegacyAction } from "../ports";
 import { RULE_FIELDS, type RuleField, type WriteVerb } from "../rules/config";
 import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
 import { rolesOf } from "../rules/roles";
+import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
 import type { TriggerDef } from "../triggers/types";
 import type { Membership, Resolved, StoreView } from "./view";
@@ -128,7 +129,17 @@ export type WorkCommand =
     | { verb: "trigger"; ref: string; def: Omit<TriggerDef, "id" | "addedTs">; ifRev?: number }
     | { verb: "untrigger"; ref: string; id: string; ifRev?: number }
     /** A trigger fired: one guarded write; a def that is gone writes nothing. */
-    | { verb: "trigger-fired"; ref: string; trigger: string; event: string; text: string; url?: string };
+    | { verb: "trigger-fired"; ref: string; trigger: string; event: string; text: string; url?: string }
+    // Snooze (w_5ijkz4x5): a wait on "me" until a day, and the date trigger (read by the handler's kind) that ends it.
+    | {
+          verb: "snooze";
+          ref: string;
+          until: string;
+          def: Pick<TriggerDef, "kind" | "target" | "on">;
+          note?: string;
+          ifRev?: number;
+      }
+    | { verb: "unsnooze"; ref: string; ifRev?: number };
 
 export type WorkVerb = WorkCommand["verb"];
 
@@ -422,6 +433,8 @@ function nextWait(
         ...(note !== undefined ? { note } : {}),
         ...(link !== undefined ? { link } : {}),
         since: moved ? now : current.since,
+        // Snooze (w_5ijkz4x5): a new note keeps the snooze; a new who or what ends it.
+        ...(!moved && current.until !== undefined ? { until: current.until } : {}),
     };
     const same = current !== undefined && !moved && value.note === current.note && value.link === current.link;
     return { value: same ? undefined : value };
@@ -2281,6 +2294,9 @@ function guardRoles(input: {
             return null;
         case "trigger":
         case "untrigger":
+        // Snooze (w_5ijkz4x5): a wait and a trigger, so the edit rule judges it.
+        case "snooze":
+        case "unsnooze":
             return check(command.ref, "edit");
         case "edit": {
             const stored = view.resolve(command.ref)?.item;
@@ -2567,6 +2583,10 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideUntrigger(command, view, env);
         case "trigger-fired":
             return decideTriggerFired(command, view, env);
+        case "snooze":
+            return decideSnooze(command, view, env);
+        case "unsnooze":
+            return decideUnsnooze(command, view, env);
     }
 }
 
@@ -2690,13 +2710,119 @@ function decideTriggerFired(
     const payload: TriggeredPayload = {
         trigger: def,
         event: cmd.event,
-        text: clears ? `${cmd.text}; the wait for ${wait.who} (${wait.what}) is cleared` : cmd.text,
+        text: clears
+            ? `${cmd.text}; ${wait.until !== undefined ? "the snooze ends" : `the wait for ${wait.who} (${wait.what}) is cleared`}`
+            : cmd.text,
         ...(cmd.url !== undefined ? { url: cmd.url } : {}),
         set: { fields },
     };
     return {
         ok: true,
         changes: [{ ...base(env, item.id), kind: "triggered", payload }],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [],
+        next: [],
+    };
+}
+
+// Snooze (w_5ijkz4x5).
+/**
+ * A snooze is a wait on "me" with an `until`, and a date trigger (fromWait, effect ready) that clears it on the day. It
+ * never replaces a real wait: an item that waits for somebody refuses it. A second snooze moves the day.
+ */
+function decideSnooze(cmd: Extract<WorkCommand, { verb: "snooze" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+
+    if (!isOpenState(item.state)) {
+        return fail("ITEM_CLOSED", `${item.id} is ${item.state}; only an open item can be snoozed.`, "ref");
+    }
+
+    const current = item.fields.waitingFor;
+
+    if (current !== undefined && current.until === undefined) {
+        return fail(
+            "WAIT_EXISTS",
+            `${item.id} waits for ${current.who} (${current.what}); a snooze would replace that wait. Clear it with edit --no-waiting-for first.`,
+            "ref"
+        );
+    }
+
+    const note = cmd.note?.trim() || current?.note;
+    const held = item.fields.triggers ?? [];
+
+    if (
+        current?.until === cmd.until &&
+        note === current.note &&
+        held.some((def) => def.fromWait === true && def.target === cmd.def.target)
+    ) {
+        return noopDecision([item.id], "SNOOZED_ALREADY", `${item.id} is snoozed until ${cmd.until} already.`);
+    }
+
+    const wait: WaitingFor = {
+        who: SNOOZE_WHO,
+        what: "other",
+        ...(note !== undefined ? { note } : {}),
+        since: current?.since ?? env.now,
+        until: cmd.until,
+    };
+    // The id is the revision the item has once it holds the def, as `trigger` makes it.
+    const def: TriggerDef = { id: `r${item.rev + 1}`, ...cmd.def, effect: "ready", fromWait: true, addedTs: env.now };
+    const triggers = [...held.filter((armed) => armed.fromWait !== true), def];
+    return {
+        ok: true,
+        changes: [
+            { ...base(env, item.id), kind: "edited", payload: { set: { fields: { waitingFor: wait, triggers } } } },
+        ],
+        legacy: [],
+        items: [item.id],
+        diagnostics: [
+            infoDiagnostic(
+                "SNOOZED",
+                `${item.id} is left out of list and outline until ${cmd.until.replace("T", " ")}; unsnooze brings it back now.`
+            ),
+        ],
+        next: [],
+    };
+}
+
+/** Ends a snooze now: the wait and the trigger it made go. A real wait stays; it is no snooze. */
+function decideUnsnooze(cmd: Extract<WorkCommand, { verb: "unsnooze" }>, view: StoreView, env: WriteEnv): Decision {
+    const resolved = view.resolve(cmd.ref);
+
+    if (resolved === null) {
+        return notFound(cmd.ref);
+    }
+
+    const item = resolved.item;
+    const wait = item.fields.waitingFor;
+
+    if (wait?.until === undefined) {
+        return noopDecision(
+            [item.id],
+            "NOT_SNOOZED",
+            wait === undefined
+                ? `${item.id} is not snoozed.`
+                : `${item.id} is not snoozed; it waits for ${wait.who} (${wait.what}), which edit --no-waiting-for clears.`
+        );
+    }
+
+    const rest = (item.fields.triggers ?? []).filter((def) => def.fromWait !== true);
+    return {
+        ok: true,
+        changes: [
+            {
+                ...base(env, item.id),
+                kind: "edited",
+                payload: { set: { fields: { waitingFor: null, triggers: rest.length > 0 ? rest : null } } },
+            },
+        ],
         legacy: [],
         items: [item.id],
         diagnostics: [],
