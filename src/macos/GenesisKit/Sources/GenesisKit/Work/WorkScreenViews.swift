@@ -68,6 +68,8 @@ public struct WorkItemsView: View, Equatable {
     @State private var localDrafts: WorkItemInspectorDrafts
     private let drafts: WorkItemInspectorDrafts?
     @ObservedObject private var outlinePreferences: WorkOutlinePreferences
+    /// A plan-tree drag in progress gives the rows their drop targets.
+    @ObservedObject private var outlineDrag = WorkOutlineDrag.shared
     private let foundElsewhere: WorkItemDetail?
     private let openElsewhere: (String) -> Void
 
@@ -329,6 +331,7 @@ public struct WorkItemsView: View, Equatable {
                                    pending: pending.contains(row.ref), selected: isSelected(row.ref),
                                    selectable: projection != nil,
                                    dragToMove: outlinePreferences.dragToMove && projection != nil,
+                                   dropping: outlineDrag.ref != nil,
                                    drafts: drafts ?? localDrafts, select: select,
                                    toggle: { open in toggleExpansion?(row.id, open) }, perform: perform)
                         .equatable()
@@ -338,6 +341,7 @@ public struct WorkItemsView: View, Equatable {
                         .font(.system(size: 11)).foregroundStyle(KitPalette.faint)
                 }
             }
+            .modifier(WorkOutlineRestingDropTarget(active: outlinePreferences.dragToMove && projection != nil))
         }
         .overlay(alignment: .topTrailing) { outlineOptions }
     }
@@ -479,6 +483,8 @@ public struct WorkItemsView: View, Equatable {
         let selected: Bool
         let selectable: Bool
         let dragToMove: Bool
+        /// A plan-tree drag runs, so the row is a drop target.
+        let dropping: Bool
         let drafts: WorkItemInspectorDrafts
         let select: (String) -> Void
         let toggle: (Bool) -> Void
@@ -488,7 +494,7 @@ public struct WorkItemsView: View, Equatable {
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.row == rhs.row && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices
                 && lhs.pending == rhs.pending && lhs.selected == rhs.selected && lhs.selectable == rhs.selectable
-                && lhs.dragToMove == rhs.dragToMove && lhs.drafts === rhs.drafts
+                && lhs.dragToMove == rhs.dragToMove && lhs.dropping == rhs.dropping && lhs.drafts === rhs.drafts
         }
 
         var body: some View {
@@ -522,13 +528,20 @@ public struct WorkItemsView: View, Equatable {
             if dragToMove {
                 content
                     .onDrag {
-                        WorkOutlineDrag.ref = node.ref
+                        WorkOutlineDrag.shared.begin(node.ref)
                         return NSItemProvider(object: node.ref as NSString)
                     }
-                    .onDrop(of: [.utf8PlainText, .plainText],
-                            delegate: WorkOutlineDropDelegate(target: node, targeted: $targeted) { ref in
-                                _ = perform(.move(ref: ref, parent: .under(node.ref)))
-                            })
+                    // The drop target comes only while a plan-tree drag runs, as an overlay, so the row keeps its
+                    // identity (and its drag) when it comes and goes.
+                    .overlay {
+                        if dropping {
+                            Color.clear.contentShape(Rectangle())
+                                .onDrop(of: [.utf8PlainText, .plainText],
+                                        delegate: WorkOutlineDropDelegate(target: node, targeted: $targeted) { ref in
+                                            _ = perform(.move(ref: ref, parent: .under(node.ref)))
+                                        })
+                        }
+                    }
             } else {
                 content
             }
@@ -969,8 +982,54 @@ private struct WorkReasonPrompt: View {
 
 /// The plan-tree row a drag started on. A drop reads the ref from the pasteboard and compares it with this one, so text
 /// dragged in from another place never moves an item.
-private enum WorkOutlineDrag {
-    static var ref: String?
+/// The plan-tree drag in progress. The rows take drops only while one runs: a drop target on every row cost about
+/// 6 ms of each scroll frame at rest, and the drag source on every row nothing (HubWorkDragBench, 2026-12-09).
+final class WorkOutlineDrag: ObservableObject {
+    static let shared = WorkOutlineDrag()
+    /// The dragged item; nil while no plan-tree drag runs.
+    @Published private(set) var ref: String?
+    private var watch: Timer?
+
+    /// A row's drag began. A drag holds the mouse button down, so once no button is down it ended, with a drop or
+    /// without one, and the rows lose their drop targets again. `watchesButton` false is for a test with no mouse.
+    func begin(_ ref: String, watchesButton: Bool = true) {
+        self.ref = ref
+        watch?.invalidate()
+        watch = nil
+        guard watchesButton else { return }
+        let timer = Timer(timeInterval: 0.25, repeats: true) { _ in
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            WorkOutlineDrag.shared.end()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watch = timer
+    }
+
+    func end() {
+        watch?.invalidate()
+        watch = nil
+        if ref != nil { ref = nil }
+    }
+}
+
+private struct WorkOutlineRestingDropTarget: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content.onDrop(of: [.utf8PlainText, .plainText], delegate: WorkOutlineRestingDrop())
+        } else {
+            content
+        }
+    }
+}
+
+/// The plan tree's one drop target at rest: it refuses every drop. It keeps the window registered for the text a row
+/// drag carries, so the row targets that come when a drag begins take it at once.
+private struct WorkOutlineRestingDrop: DropDelegate {
+    func validateDrop(info: DropInfo) -> Bool { false }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .forbidden) }
+    func performDrop(info: DropInfo) -> Bool { false }
 }
 
 /// A drop onto a plan-tree row: the dragged item moves below it. A drop onto the item itself or onto an item below it
@@ -981,7 +1040,7 @@ private struct WorkOutlineDropDelegate: DropDelegate {
     let move: @MainActor (String) -> Void
 
     private var allowed: Bool {
-        guard let ref = WorkOutlineDrag.ref else { return false }
+        guard let ref = WorkOutlineDrag.shared.ref else { return false }
         return WorkMoveTarget.allows(ref, under: target)
     }
 
@@ -992,9 +1051,9 @@ private struct WorkOutlineDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         targeted = false
-        guard allowed, let expected = WorkOutlineDrag.ref,
+        guard allowed, let expected = WorkOutlineDrag.shared.ref,
               let provider = info.itemProviders(for: [.utf8PlainText, .plainText]).first else { return false }
-        WorkOutlineDrag.ref = nil
+        WorkOutlineDrag.shared.end()
         let move = move
         _ = provider.loadObject(ofClass: NSString.self) { item, _ in
             guard let ref = item as? String, ref == expected else { return }
