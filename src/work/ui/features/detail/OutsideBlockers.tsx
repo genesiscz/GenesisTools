@@ -9,7 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Ban, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { InlineError } from "./parts";
+import { DETAIL_LIST, DETAIL_ROW, InlineError } from "./parts";
 import { type TriggerKindView, triggerEventWords } from "./waits-model";
 
 const FIELD_CLASS =
@@ -28,7 +28,7 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
     return (
         <div className="flex flex-col gap-2" data-section="outside-blockers">
             {blockers.length === 0 ? null : (
-                <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                <ul className={DETAIL_LIST}>
                     {blockers.map((blocker) => {
                         const clears = blocker.triggers.flatMap((id) => {
                             const def = defs.find((one) => one.id === id);
@@ -36,11 +36,7 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
                         });
 
                         return (
-                            <li
-                                key={blocker.id}
-                                className="flex items-start gap-2 rounded-md border border-[var(--work-hairline)] p-2 text-[0.8125rem]"
-                                data-blocker={blocker.id}
-                            >
+                            <li key={blocker.id} className={DETAIL_ROW} data-blocker={blocker.id}>
                                 <Ban className="work-tone-danger mt-[3px] size-3.5 shrink-0" aria-hidden="true" />
                                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                     {WEB_ADDRESS.test(blocker.target) ? (

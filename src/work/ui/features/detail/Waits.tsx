@@ -19,7 +19,17 @@ import { Moon, SquareArrowOutUpRight, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { CopyButton } from "./Outside";
 import { OutsideBlockers } from "./OutsideBlockers";
-import { Hint, InlineError, InlineText, MARKDOWN_CLASS, PickerField, PropRow, When } from "./parts";
+import {
+    DETAIL_LIST,
+    DETAIL_ROW,
+    Hint,
+    InlineError,
+    InlineText,
+    MARKDOWN_CLASS,
+    PickerField,
+    PropRow,
+    When,
+} from "./parts";
 import {
     EFFECT_LABEL,
     kindOfTarget,
@@ -259,7 +269,7 @@ function TriggersBlock({ data }: { data: ShowResult }) {
     return (
         <div className="flex flex-col gap-2" data-section="triggers">
             {defs.length === 0 ? null : (
-                <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                <ul className={DETAIL_LIST}>
                     {defs.map((def) => {
                         const row = rows.get(def.id);
                         const check = triggerCheckWords(row?.state);
@@ -269,11 +279,7 @@ function TriggersBlock({ data }: { data: ShowResult }) {
                         const blocker = blockers.find((one) => one.triggers.includes(def.id));
 
                         return (
-                            <li
-                                key={def.id}
-                                className="flex items-start gap-2 rounded-md border border-[var(--work-hairline)] p-2 text-[0.8125rem]"
-                                data-trigger={def.id}
-                            >
+                            <li key={def.id} className={DETAIL_ROW} data-trigger={def.id}>
                                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                     <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
                                     {row?.url !== undefined && (

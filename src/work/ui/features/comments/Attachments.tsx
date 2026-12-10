@@ -6,8 +6,9 @@
 
 import { actorLabel } from "@app/work/ui/features/detail/model";
 import { CopyButton } from "@app/work/ui/features/detail/Outside";
-import { Hint, InlineError, MiddleText } from "@app/work/ui/features/detail/parts";
+import { DETAIL_LIST, DETAIL_ROW, Hint, InlineError, MiddleText } from "@app/work/ui/features/detail/parts";
 import { useWorkWrite, workKeys } from "@app/work/ui/lib/hooks";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { Pointer } from "@genesiscz/utils/work/model/item";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueryClient } from "@tanstack/react-query";
@@ -47,7 +48,7 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
 
     return (
         <li
-            className="flex min-w-0 items-center gap-2"
+            className={cn(DETAIL_ROW, "items-center")}
             data-attachment={pointer.kind}
             data-stored={stored !== undefined}
         >
@@ -94,7 +95,7 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
 
 function NamedRow({ attachment }: { attachment: Attachment }) {
     return (
-        <li className="flex min-w-0 items-center gap-2" data-attachment={attachment.kind} data-named="">
+        <li className={cn(DETAIL_ROW, "items-center")} data-attachment={attachment.kind} data-named="">
             <span className="w-10 flex-none text-xs text-muted-foreground">
                 {attachment.kind === "link" ? "Link" : "Path"}
             </span>
@@ -192,7 +193,7 @@ export function Attachments({ data }: { data: ShowResult }) {
             onDrop={(event) => take(event, event.dataTransfer)}
         >
             {attached.length > 0 && (
-                <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[0.8125rem]" data-attached="">
+                <ul className={DETAIL_LIST} data-attached="">
                     {attached.map((pointer) => (
                         <AttachedRow
                             key={`${pointer.kind}:${pointer.target}`}
@@ -211,7 +212,7 @@ export function Attachments({ data }: { data: ShowResult }) {
             {mentioned.length > 0 && (
                 <>
                     <p className="m-0 text-xs text-muted-foreground">Named in the text and comments</p>
-                    <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[0.8125rem]">
+                    <ul className={DETAIL_LIST}>
                         {mentioned.map((attachment) => (
                             <NamedRow key={attachment.target} attachment={attachment} />
                         ))}

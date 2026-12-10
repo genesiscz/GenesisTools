@@ -6,6 +6,7 @@
 import { ATTACHMENT_KINDS } from "@app/work/ui/features/comments/attachment-model";
 import { Term } from "@app/work/ui/lib/glossary";
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { Markdown } from "@ui/components/markdown";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
@@ -13,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popo
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
-import { Hint, InlineError, MARKDOWN_CLASS, When } from "./parts";
+import { DETAIL_LIST, DETAIL_ROW, Hint, InlineError, MARKDOWN_CLASS, When } from "./parts";
 
 /** A copy button that says it copied: the icon turns into a tick for a moment. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
@@ -145,7 +146,7 @@ export function Pointers({ data }: { data: ShowResult }) {
     }
 
     return (
-        <ul className="flex flex-col" data-section="pointers">
+        <ul className={DETAIL_LIST} data-section="pointers">
             {pointers.map((pointer, index) => {
                 const shown = pointerView(pointer);
                 const href = shown.href ?? (pointer.kind === "commit" ? commitHref(data, pointer.target) : undefined);
@@ -153,7 +154,7 @@ export function Pointers({ data }: { data: ShowResult }) {
                 return (
                     <li
                         key={`${pointer.kind}:${pointer.target}:${index}`}
-                        className="work-row gap-2 px-0"
+                        className={cn(DETAIL_ROW, "items-center")}
                         data-pointer={pointer.kind}
                     >
                         <span className="w-24 flex-none text-xs text-muted-foreground">{view.kind}</span>
@@ -205,9 +206,13 @@ export function Pairings({ data }: { data: ShowResult }) {
     }
 
     return (
-        <ul className="flex flex-col gap-1" data-section="pairings">
+        <ul className={DETAIL_LIST} data-section="pairings">
             {pairings.map((pairing) => (
-                <li key={pairing.connector} className="flex flex-col gap-1 py-1" data-pairing={pairing.connector}>
+                <li
+                    key={pairing.connector}
+                    className={cn(DETAIL_ROW, "flex-col gap-1")}
+                    data-pairing={pairing.connector}
+                >
                     <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
                         <span>{pairing.displayName ?? pairing.connector}</span>
                         <span className="work-ref">{pairing.remoteKey}</span>

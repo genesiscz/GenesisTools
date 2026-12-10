@@ -51,6 +51,14 @@ export const MARKDOWN_CLASS = [
     "[&_a]:underline [&_a]:break-all [&_img]:max-w-full [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto",
 ].join(" ");
 
+/**
+ * The row grammar of every list in the detail (a trigger, an outside blocker, an attachment, a pointer, a pairing): a
+ * hairline between rows, the text at the body size, the actions at the end of the row.
+ */
+export const DETAIL_LIST = "m-0 flex list-none flex-col p-0";
+export const DETAIL_ROW =
+    "flex min-w-0 items-start gap-2 border-t border-[var(--work-hairline)] py-1.5 text-[0.8125rem] first:border-t-0";
+
 /** A long path or address on one line, cut in the middle; the whole text is its title and its accessible name. */
 export function MiddleText({ text, className }: { text: string; className?: string }) {
     const [head, tail] = middleSplit(text);
