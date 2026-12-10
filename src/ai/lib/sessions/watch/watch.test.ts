@@ -93,6 +93,7 @@ function view(sessionId: string, over: Partial<WatchSessionView> = {}): WatchSes
         host: null,
         live: true,
         lastAt: NOW,
+        turnStartedAt: null,
         state: "working",
         lastText: "",
         question: null,
@@ -293,5 +294,21 @@ describe("decisions that stop waiting, and turns that start", () => {
         expect(eventLine(next.events[0] as WatchEvent, NOW)).toBe(
             "[S1 s1 work-web · project @ main] decision-closed: S1-D7 Keep the cache?: answered, option b, via inbox. Last: drop it"
         );
+    });
+});
+
+describe("prompts", () => {
+    test("a new turn start is a prompt event; a state file from before records it first and tells nothing", () => {
+        const agentText = (a: WatchAgentView) => `result of ${a.id}`;
+        const waiting = view("s1", { state: "waiting-for-you", turnStartedAt: NOW - 60_000 });
+        const first = diffTick({ state: emptyWatchState(), views: [waiting], now: NOW, fresh: true, agentText });
+        const prompted = view("s1", { state: "working", turnStartedAt: NOW });
+        const next = diffTick({ state: first.state, views: [prompted], now: NOW + 1, fresh: false, agentText });
+
+        expect(next.events.map((event) => event.kind)).toEqual(["prompt"]);
+
+        const old = { ...first.state, sessions: { s1: { ...first.state.sessions.s1, turnStartedAt: undefined } } };
+        const quiet = diffTick({ state: old, views: [prompted], now: NOW + 1, fresh: false, agentText });
+        expect(quiet.events.map((event) => event.kind)).toEqual(["turn-start"]);
     });
 });

@@ -1,3 +1,4 @@
+import { ownPromptText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 import { logger } from "@genesiscz/utils/logger";
 import { resolveHistoryProvider } from "./provider";
 import type { BackwardRead, ForwardRead, ReadBackwardOptions, ReadForwardOptions, TurnBoundary } from "./types";
@@ -176,4 +177,37 @@ export async function readSessionForward({
     }
 
     return reader.readForward(source, options);
+}
+
+/** How far back the newest prompt is looked for: a long turn of tool output can sit between it and the end. */
+export const NEWEST_PROMPT_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * The newest prompt in the user's own words, read from the end through the provider's reader: a harness delivery (a
+ * task result, a peer's message) and a compaction summary are skipped. Null when the tail window holds none.
+ */
+export async function newestOwnPrompt({
+    kind,
+    transcriptPath,
+    maxBytes = NEWEST_PROMPT_MAX_BYTES,
+}: {
+    kind: string;
+    transcriptPath: string;
+    maxBytes?: number;
+}): Promise<{ text: string; at: string | null } | null> {
+    const read = await readSessionBackward({
+        kind,
+        transcriptPath,
+        until: (row) => row.role === "user" && ownPromptText(row.text) !== null,
+        maxBytes,
+    });
+
+    if (!read.found) {
+        logger.debug({ path: transcriptPath, maxBytes }, "no prompt in the transcript's tail window");
+        return null;
+    }
+
+    const prompt = read.entries.find((row) => row.role === "user" && ownPromptText(row.text) !== null);
+    const text = prompt ? ownPromptText(prompt.text) : null;
+    return text ? { text, at: prompt?.timestamp ?? null } : null;
 }

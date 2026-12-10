@@ -69,6 +69,8 @@ export interface WatchSessionView {
     live: boolean;
     /** The time of the newest record of any kind (the file's mtime when no record carries a time), in ms. */
     lastAt: number;
+    /** When the newest turn opened (a prompt, in ms); a new value means a new prompt reached the session. */
+    turnStartedAt: number | null;
     state: WatchSessionState;
     lastText: string;
     question: string | null;
@@ -88,6 +90,7 @@ export type WatchEventKind =
     | "idle"
     | "ended"
     | "turn-start"
+    | "prompt"
     | "decision-closed"
     | "agent-start"
     | "agent-end"
@@ -117,6 +120,8 @@ export interface WatchSessionMemory {
     live: boolean;
     agents: Record<string, AgentStatus>;
     decisions: string[];
+    /** Absent in a state file written before prompts were followed: the first tick only records it. */
+    turnStartedAt?: number | null;
 }
 
 export interface WatchState {

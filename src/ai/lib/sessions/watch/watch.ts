@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newestOwnPrompt } from "@genesiscz/utils/agent-sessions/session-backward";
 import type { ScreenDialog } from "@genesiscz/utils/agents/dialogs/screen";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -37,6 +38,7 @@ function memoryOf(view: WatchSessionView, tag: string): WatchSessionMemory {
         live: view.live,
         agents: Object.fromEntries(view.agents.map((agent) => [agent.id, agent.status])),
         decisions: view.decisions.map((decision) => decision.id),
+        turnStartedAt: view.turnStartedAt,
     };
 }
 
@@ -135,7 +137,16 @@ export function diffTick({
             }
         }
 
-        if (view.state === "working" && known.state !== "working" && known.state !== "stalled") {
+        // A new turn opened: the prompt that opened it is read after the diff (`withPrompts`). Without one (a state file
+        // from before, or a turn the transcript does not date) the session only says it works again.
+        const prompted =
+            known.turnStartedAt !== undefined &&
+            view.turnStartedAt !== null &&
+            view.turnStartedAt !== known.turnStartedAt;
+
+        if (prompted) {
+            event({ kind: "prompt" });
+        } else if (view.state === "working" && known.state !== "working" && known.state !== "stalled") {
             event({ kind: "turn-start" });
         }
 
@@ -230,7 +241,7 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         });
         state = diff.state;
         fresh = false;
-        await withScreenDialogs(diff.events, dialogs);
+        await Promise.all([withScreenDialogs(diff.events, dialogs), withPrompts(diff.events)]);
         const snapshot = diff.events.filter((event) => event.kind === "snapshot");
         queue.push(...diff.events.filter((event) => event.kind !== "snapshot"));
 
@@ -285,6 +296,26 @@ async function withScreenDialogs(events: WatchEvent[], cache: Map<string, Screen
             event.dialog = dialog;
         }
     }
+}
+
+/** A `prompt` event gets the prompt in the user's own words (a harness delivery or a summary is skipped). */
+async function withPrompts(events: WatchEvent[]): Promise<void> {
+    await Promise.all(
+        events
+            .filter((event) => event.kind === "prompt")
+            .map(async (event) => {
+                try {
+                    const prompt = await newestOwnPrompt({
+                        kind: event.session.provider,
+                        transcriptPath: event.session.filePath,
+                    });
+                    event.text =
+                        prompt?.text ?? "(no prompt in the user's own words: a delivered message or a summary)";
+                } catch (err) {
+                    log.debug({ err, session: event.session.sessionId }, "the new prompt could not be read");
+                }
+            })
+    );
 }
 
 /** One line of the watch's jsonl form: an event, or the source it reads when that changes. */

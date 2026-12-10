@@ -173,6 +173,7 @@ export function sessionView(
         live,
         // A file can be touched without a new record (its mtime moved two hours after its last record on 2026-12-10).
         lastAt: snapshot?.lastEventAt ?? row.mtime,
+        turnStartedAt: snapshot?.turnStartedAt ?? null,
         state,
         lastText: snapshot?.lastText ?? "",
         question: waitsOn ? null : asking ? (snapshot?.question ?? null) : null,

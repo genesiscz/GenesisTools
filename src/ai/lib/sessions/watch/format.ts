@@ -41,6 +41,7 @@ const KIND_WORDS: Record<WatchEventKind, string> = {
     idle: "turn cut off",
     ended: "process ended",
     "turn-start": "working again",
+    prompt: "new prompt",
     "decision-closed": "decision settled",
     "agent-start": "sub-agent started",
     "agent-end": "sub-agent ended",
@@ -64,6 +65,8 @@ function kindColor(kind: WatchEventKind, c: Colors): (text: string) => string {
         case "agent-start":
         case "agent-end":
             return c.magenta;
+        case "prompt":
+            return (text) => c.bold(c.cyan(text));
         default:
             return (text) => c.bold(c.blue(text));
     }
@@ -153,6 +156,8 @@ function body(event: WatchEvent): { lead: string; text: string } {
             };
         case "turn-start":
             return { lead: "a new turn runs (a prompt, an answer or a dialog choice reached it)", text: "" };
+        case "prompt":
+            return { lead: "", text: event.text ?? "" };
         case "decision-closed": {
             const decision = event.decision;
             const outcome = event.outcome;
