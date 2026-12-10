@@ -1,3 +1,4 @@
+import { renderMarkdown } from "@genesiscz/utils/claude/terminal-markdown";
 import { clipOneLine } from "@genesiscz/utils/string";
 import pc from "picocolors";
 import type { WatchDecisionView, WatchEvent, WatchEventKind, WatchSessionView } from "./types";
@@ -311,7 +312,8 @@ function colorBlock(event: WatchEvent, now: number, reply: WatchReplyMode): stri
     }
 
     if (text) {
-        const shown = reply === "full" ? text : clipOneLine(text, 300);
+        // A reply is markdown: on a terminal it renders (bold, code, lists, tables), not as raw asterisks.
+        const shown = reply === "full" ? renderMarkdown(text) : clipOneLine(text, 300);
         lines.push(...indent(shown, `  ${c.dim("│")} `));
     }
 
