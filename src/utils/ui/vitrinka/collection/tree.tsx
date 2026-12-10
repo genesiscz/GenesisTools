@@ -36,7 +36,7 @@ export interface TreeNode {
   children?: readonly TreeNode[];
   /** It may hold children even before they are read. */
   branch?: boolean;
-  /** Words a reader hears after the label (" — restricted"). */
+  /** Words a reader hears after the label, after a comma (", restricted"). */
   said?: string;
   /** A quiet mark after the label (a restricted folder's lock). */
   end?: ReactNode;
@@ -194,7 +194,7 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
             <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">{node.lead}</span>
             <span className="min-w-0 flex-1 truncate" title={node.label}>{node.label}</span>
             {busy ? <Spinner size={12} aria-hidden="true" /> : node.end}
-            {node.said ? <span className="sr-only"> — {node.said}</span> : null}
+            {node.said ? <span className="sr-only">, {node.said}</span> : null}
           </div>
           {branch ? (
             <FoldBody open={expanded}>
