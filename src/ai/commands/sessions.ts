@@ -14,6 +14,7 @@ import type { Command } from "commander";
 import { pickSessionProvider, sessionProviderOption } from "./session-provider";
 import { registerSessionAnalysis } from "./sessions-analysis";
 import { registerSessionsReportCommand } from "./sessions-report";
+import { registerSessionsWatchCommands } from "./sessions-watch";
 import { registerSessionsWorkflowsCommand } from "./sessions-workflows";
 
 export function resumeAdvice(agent: Pick<SessionSubagent, "lastAt" | "state" | "contextTokens">, now: number) {
@@ -319,4 +320,5 @@ export function registerSessionsCommands(program: Command): void {
     registerSessionsReportCommand(sessions);
     registerSessionAnalysis(sessions);
     registerSessionsWorkflowsCommand(sessions);
+    registerSessionsWatchCommands(sessions);
 }

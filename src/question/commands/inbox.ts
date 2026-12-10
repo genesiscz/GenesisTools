@@ -1,4 +1,5 @@
 import { ACCOUNT_PROVIDER_ALIASES, isAccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
+import { parseDuration } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
@@ -34,9 +35,20 @@ interface AnswerFlags {
     dryRun?: boolean;
 }
 
-function positiveInt(value: string | undefined, fallback: number): number {
-    const parsed = Number.parseInt(value ?? "", 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+/**
+ * `--hours`: a number of hours ("72", "0.5") or a duration ("20m", "2h", "3d"). "20m" used to read as 20 hours, because
+ * `parseInt` stops at the unit.
+ */
+export function windowHours(value: string | undefined, fallback: number): number {
+    const text = value?.trim() ?? "";
+
+    if (/^\d+(\.\d+)?$/.test(text)) {
+        const hours = Number(text);
+        return hours > 0 ? hours : fallback;
+    }
+
+    const ms = text ? parseDuration(text) : 0;
+    return ms > 0 ? ms / 3_600_000 : fallback;
 }
 
 /** `--expected-revision <n>`: a revision is 1 or more; anything else is refused, never read as "no check". */
@@ -271,7 +283,7 @@ export function registerInboxCommand(program: Command, deps: InboxCommandDeps = 
     const inbox = program
         .command("inbox")
         .description("Sessions waiting for you: decisions in their last reply, open decisions, pending forms")
-        .option("--hours <n>", "Sessions active in the last N hours", "72")
+        .option("--hours <n>", "Sessions active in the last N hours, or a duration: 20m, 2h, 3d", "72")
         .option("--session <id>", "Every decision of this one session, in every state: { sessionId, decisions }")
         .option("--json", "Print { sessions, scanned, elapsedMs }")
         .option(
@@ -307,7 +319,7 @@ export function registerInboxCommand(program: Command, deps: InboxCommandDeps = 
             }
 
             const { loadInbox } = await import("../lib/inbox/load");
-            const result = await loadInbox({ hours: positiveInt(options.hours, 72) });
+            const result = await loadInbox({ hours: windowHours(options.hours, 72) });
 
             if (options.json) {
                 out.result(result);

@@ -13,6 +13,7 @@ import {
 import { navConfigureDoor, navListDoor, navRecordDoor } from "./nav";
 import { prShowDoor } from "./prs";
 import { sessionHostDescribeDoor, sessionHostFocusDoor } from "./session-host";
+import { sessionsActiveDoor } from "./sessions";
 import { transcriptFetchDoor, transcriptLiveDoor } from "./transcript";
 import type { Door } from "./types";
 import { widgetCallDoor, widgetContextDoor, widgetTasksListDoor } from "./widget";
@@ -45,6 +46,7 @@ export const HUB_SERVER_DOORS: readonly Door[] = [
     usageSessionsDoor,
     sessionHostDescribeDoor,
     sessionHostFocusDoor,
+    offEventLoop(sessionsActiveDoor, () => laneRunner("agents")),
     navListDoor,
     navRecordDoor,
     navConfigureDoor,
