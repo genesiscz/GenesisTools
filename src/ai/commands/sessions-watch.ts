@@ -169,7 +169,19 @@ function registerWatch(sessions: Command): void {
 
                     return renderEvent(item, { reply, color });
                 };
-                const print = (lines: string[]) => {
+                // A reconnect to a restarted server repeats the source line; print it only when it changes.
+                let lastSource: string | undefined;
+                const print = (all: string[]) => {
+                    const lines = all.filter((line) => {
+                        if (!line.startsWith("[watch] source:")) {
+                            return true;
+                        }
+
+                        const repeated = line === lastSource;
+                        lastSource = line;
+                        return !repeated;
+                    });
+
                     if (lines.length > 0) {
                         out.print(`${lines.join("\n")}\n`);
                     }
