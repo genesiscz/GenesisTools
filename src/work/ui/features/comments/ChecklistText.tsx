@@ -3,7 +3,7 @@
  * and saves it with the revision the text was read at, so a change made elsewhere since is refused, not lost.
  */
 import { revConflictOf } from "@app/work/ui/features/detail/conflict";
-import { InlineError } from "@app/work/ui/features/detail/parts";
+import { InlineError, MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
 import { Markdown } from "@ui/components/markdown";
 import { type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { checklistOf, setTask } from "./checklist";
@@ -82,7 +82,7 @@ export function ChecklistText({
             onKeyDown={undefined}
             data-checklist={list.total > 0 ? `${list.done}/${list.total}` : undefined}
         >
-            <Markdown md={shown} className={className} />
+            <Markdown md={shown} className={className} headingOffset={MARKDOWN_HEADING_OFFSET} />
             <InlineError error={error} />
         </div>
     );
