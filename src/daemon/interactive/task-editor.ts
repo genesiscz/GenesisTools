@@ -1,10 +1,86 @@
+import { BUILTIN_PRESETS, checkGateKey, createPowerStore, gateInfo, type PolicyOp } from "@genesiscz/utils/power";
 import * as p from "@genesiscz/utils/prompts/p";
-import { getTask } from "../lib/config";
+import { daemonGateId, getTask, upsertTask } from "../lib/config";
 import { parseInterval } from "../lib/interval";
 import { DEFAULT_RETENTION } from "../lib/register";
 import type { DaemonTask } from "../lib/types";
 
-export async function runTaskEditor(initial?: Partial<DaemonTask>): Promise<DaemonTask | null> {
+export interface EditedTask {
+    task: DaemonTask;
+    /** The change to the rule of the task's gate `daemon.<name>`; null leaves the power rules alone. */
+    powerOp: PolicyOp | null;
+}
+
+/**
+ * The power rule of the task's gate: a preset, `inherit` (the domain default decides) or `keep` (its rule now).
+ * Null: no change. A gate that is never held (`daemon.power-sample`) asks nothing.
+ */
+async function askPowerRule(name: string): Promise<PolicyOp | null | symbol> {
+    const gate = daemonGateId(name);
+    const check = checkGateKey(gate);
+    const info = gateInfo(gate);
+    if (!check.ok || info === null) {
+        return null;
+    }
+
+    const { policy } = createPowerStore().read();
+    const gates = policy[info.domain].gates;
+    const own = Object.hasOwn(gates, check.key) ? gates[check.key] : undefined;
+    const fallback = policy[info.domain].preset;
+    const presets = { ...BUILTIN_PRESETS, ...policy.presets };
+    const answer = await p.select({
+        message: `Power rule (gate ${gate})`,
+        initialValue: own === undefined ? "inherit" : "keep",
+        options: [
+            ...(own === undefined
+                ? []
+                : [
+                      {
+                          value: "keep",
+                          label: "keep",
+                          hint: "preset" in own ? `now: ${own.preset}` : "now: its own conditions",
+                      },
+                  ]),
+            {
+                value: "inherit",
+                label: "inherit",
+                hint: fallback
+                    ? `the ${info.domain} default: ${fallback}`
+                    : `no ${info.domain} default: runs on any power`,
+            },
+            ...Object.entries(presets).map(([preset, def]) => ({
+                value: preset,
+                label: preset,
+                hint: def.description,
+            })),
+        ],
+        cancel: "back",
+    });
+
+    if (p.isCancel(answer)) {
+        return answer;
+    }
+
+    if (answer === "keep") {
+        return null;
+    }
+
+    if (answer === "inherit") {
+        return own === undefined ? null : { op: "clear-gate", key: check.key };
+    }
+
+    return { op: "set-gate", key: check.key, rule: { preset: answer } };
+}
+
+/** Saves the task, then the rule of its gate. */
+export async function saveEditedTask(edit: EditedTask, by: string): Promise<void> {
+    await upsertTask(edit.task);
+    if (edit.powerOp !== null) {
+        await createPowerStore().apply([edit.powerOp], by);
+    }
+}
+
+export async function runTaskEditor(initial?: Partial<DaemonTask>): Promise<EditedTask | null> {
     const name = await p.text({
         message: "Task name",
         placeholder: "my-task",
@@ -99,6 +175,12 @@ export async function runTaskEditor(initial?: Partial<DaemonTask>): Promise<Daem
         return null;
     }
 
+    const powerOp = await askPowerRule(name);
+
+    if (typeof powerOp === "symbol") {
+        return null;
+    }
+
     const initialRetention = initial?.retention ?? DEFAULT_RETENTION;
     const usesDefaultRetention =
         initialRetention.maxAgeDays === DEFAULT_RETENTION.maxAgeDays &&
@@ -167,12 +249,15 @@ export async function runTaskEditor(initial?: Partial<DaemonTask>): Promise<Daem
     }
 
     return {
-        name,
-        command,
-        every,
-        retries: parseInt(retries, 10),
-        enabled: initial?.enabled ?? true,
-        description: description || undefined,
-        retention,
+        task: {
+            name,
+            command,
+            every,
+            retries: parseInt(retries, 10),
+            enabled: initial?.enabled ?? true,
+            description: description || undefined,
+            retention,
+        },
+        powerOp,
     };
 }
