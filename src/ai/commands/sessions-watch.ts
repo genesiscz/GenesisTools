@@ -198,7 +198,8 @@ function registerWatch(sessions: Command): void {
                             const end = await hubServerStreamFirst({
                                 argv: watchStreamArgv(watchFlags),
                                 signal,
-                                afterDrain: afterRestart === 1,
+                                // Every retry may start the successor: the five-minute limit holds back crashes only.
+                                afterDrain: afterRestart > 0,
                                 onLine: (line) => {
                                     if (flags.format === "jsonl") {
                                         print([line]);
