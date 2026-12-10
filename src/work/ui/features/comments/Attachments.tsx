@@ -6,7 +6,7 @@
 
 import { actorLabel } from "@app/work/ui/features/detail/model";
 import { CopyButton } from "@app/work/ui/features/detail/Outside";
-import { Hint, InlineError } from "@app/work/ui/features/detail/parts";
+import { Hint, InlineError, MiddleText } from "@app/work/ui/features/detail/parts";
 import { useWorkWrite, workKeys } from "@app/work/ui/lib/hooks";
 import type { Pointer } from "@genesiscz/utils/work/model/item";
 import type { ShowResult } from "@genesiscz/utils/work/read";
@@ -82,9 +82,7 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
                     {name}
                 </a>
             ) : (
-                <span className="min-w-0 truncate font-mono text-xs" title={pointer.target}>
-                    {pointer.target}
-                </span>
+                <MiddleText text={pointer.target} className="font-mono text-xs" />
             )}
             {!link && <CopyButton text={pointer.target} label="Copy the path" />}
             <Button size="sm" variant="ghost" className="ml-auto flex-none" onClick={onRemove}>
@@ -111,9 +109,7 @@ function NamedRow({ attachment }: { attachment: Attachment }) {
                     {attachment.target.replace(/^https?:\/\//, "")}
                 </a>
             ) : (
-                <span className="min-w-0 truncate font-mono text-xs" title={attachment.target}>
-                    {attachment.target}
-                </span>
+                <MiddleText text={attachment.target} className="font-mono text-xs" />
             )}
             {attachment.kind === "path" && <CopyButton text={attachment.target} label="Copy the path" />}
             <span className="ml-auto flex-none truncate text-[0.6875rem] text-muted-foreground">{attachment.from}</span>
@@ -195,11 +191,6 @@ export function Attachments({ data }: { data: ShowResult }) {
             }}
             onDrop={(event) => take(event, event.dataTransfer)}
         >
-            {attached.length === 0 && mentioned.length === 0 ? (
-                <Hint>
-                    No attachments yet. Add a link or a path below, or paste or drop a screenshot or a file here.
-                </Hint>
-            ) : null}
             {attached.length > 0 && (
                 <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[0.8125rem]" data-attached="">
                     {attached.map((pointer) => (
@@ -234,10 +225,13 @@ export function Attachments({ data }: { data: ShowResult }) {
                     add();
                 }}
             >
+                {attached.length === 0 && mentioned.length === 0 && (
+                    <span className="text-[0.8125rem] text-muted-foreground">Nothing attached yet.</span>
+                )}
                 <input
                     value={typed}
                     aria-label="A link or a file path, or paste a screenshot"
-                    placeholder="https://…, /path/to/file.ts:12, or paste a screenshot"
+                    placeholder="A link, a path like /src/app.ts:12, or paste or drop a file"
                     className="h-7 min-w-0 flex-[2_1_12rem] rounded-md border border-input bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
                     onChange={(event) => {
                         setTyped(event.target.value);

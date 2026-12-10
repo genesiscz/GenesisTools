@@ -98,253 +98,262 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
     };
 
     return (
-        <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3" data-section="properties">
-            <PropRow label="Type" field="type">
-                {item.type === "handoff" ? (
-                    <span title="A handoff stays a handoff; make a new item instead.">{typeFace(item.type).label}</span>
-                ) : (
-                    <Combobox
-                        label="Type"
-                        trigger="quiet"
-                        value={item.type}
-                        options={TYPE_OPTIONS}
-                        onChange={chooseType}
-                    />
-                )}
-                {pendingType !== null && (
-                    <div
-                        className="mt-1 flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
-                        role="alertdialog"
-                        aria-label="Change the type"
-                    >
-                        <p className="m-0 text-[0.8125rem]">
-                            Change this {typeFace(item.type).label.toLowerCase()} to a{" "}
-                            {typeFace(pendingType).label.toLowerCase()}? It has {data.children.length}{" "}
-                            {data.children.length === 1 ? "child" : "children"} and {below}{" "}
-                            {below === 1 ? "item" : "items"} below it. They stay under it.
-                        </p>
-                        <div className="flex gap-2">
-                            <Button
-                                size="sm"
-                                variant="primary"
-                                onClick={() => {
-                                    pick("type", { type: pendingType });
-                                    setPendingType(null);
-                                }}
-                            >
-                                Change the type
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => setPendingType(null)}>
-                                Cancel
-                            </Button>
+        // Two pairs a row once the section itself is 40rem wide (a container query): a wide side panel or one column of a
+        // page; one pair a row in a side panel or beside the document.
+        <div className="@container min-w-0">
+            <dl
+                className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 @min-[40rem]:grid-cols-[7.5rem_minmax(0,1fr)_7.5rem_minmax(0,1fr)] @min-[40rem]:gap-x-5"
+                data-section="properties"
+            >
+                <PropRow label="Type" field="type">
+                    {item.type === "handoff" ? (
+                        <span title="A handoff stays a handoff; make a new item instead.">
+                            {typeFace(item.type).label}
+                        </span>
+                    ) : (
+                        <Combobox
+                            label="Type"
+                            trigger="quiet"
+                            value={item.type}
+                            options={TYPE_OPTIONS}
+                            onChange={chooseType}
+                        />
+                    )}
+                    {pendingType !== null && (
+                        <div
+                            className="mt-1 flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
+                            role="alertdialog"
+                            aria-label="Change the type"
+                        >
+                            <p className="m-0 text-[0.8125rem]">
+                                Change this {typeFace(item.type).label.toLowerCase()} to a{" "}
+                                {typeFace(pendingType).label.toLowerCase()}? It has {data.children.length}{" "}
+                                {data.children.length === 1 ? "child" : "children"} and {below}{" "}
+                                {below === 1 ? "item" : "items"} below it. They stay under it.
+                            </p>
+                            <div className="flex gap-2">
+                                <Button
+                                    size="sm"
+                                    variant="primary"
+                                    onClick={() => {
+                                        pick("type", { type: pendingType });
+                                        setPendingType(null);
+                                    }}
+                                >
+                                    Change the type
+                                </Button>
+                                <Button size="sm" variant="ghost" onClick={() => setPendingType(null)}>
+                                    Cancel
+                                </Button>
+                            </div>
                         </div>
-                    </div>
-                )}
-                <InlineError error={pickFailure("type")} />
-            </PropRow>
-            <PropRow label="Severity" field="severity">
-                <Combobox
-                    label="Severity"
-                    trigger="quiet"
-                    placeholder="Not judged"
-                    value={item.severity ?? ""}
-                    options={SEVERITY_OPTIONS}
-                    onChange={(next) =>
-                        pick("severity", { severity: SEVERITIES.find((severity) => severity === next) })
-                    }
-                />
-                <InlineError error={pickFailure("severity")} />
-            </PropRow>
-            <PropRow label="For" field="for">
-                <PickerField
-                    label="For"
-                    shown={item.for ?? <span className="text-muted-foreground">Nobody named</span>}
-                >
-                    {(close) => (
-                        <PersonPicker
-                            project={item.project}
-                            value={item.for}
-                            onChange={(next) => {
-                                close();
-
-                                if ((next ?? undefined) !== item.for) {
-                                    pick("for", { for: next ?? "" });
-                                }
-                            }}
-                        />
                     )}
-                </PickerField>
-                <InlineError error={pickFailure("for")} />
-            </PropRow>
-            <PropRow label="Assignee" field="fields.assignee">
-                <PickerField
-                    label="Assignee"
-                    shown={
-                        item.fields.assignee !== undefined ? (
-                            <span title={item.fields.assignee}>{assigneeText(item.fields.assignee)}</span>
-                        ) : (
-                            <span className="text-muted-foreground">Nobody assigned</span>
-                        )
-                    }
-                >
-                    {(close) => (
-                        <PersonPicker
-                            project={item.project}
-                            value={item.fields.assignee}
-                            onChange={(next) => {
-                                close();
-
-                                // Nobody clears it; the worker is who claims it, the assignee who should.
-                                if ((next ?? undefined) !== item.fields.assignee) {
-                                    pick("assignee", { assignee: next });
-                                }
-                            }}
-                        />
-                    )}
-                </PickerField>
-                <InlineError error={pickFailure("assignee")} />
-            </PropRow>
-            <PropRow label="Tags" field="tags">
-                <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
-                <InlineError error={pickFailure("tags")} />
-            </PropRow>
-            <PropRow label="Parent" field="parent">
-                <ParentField data={data} save={save} onOpenItem={onOpenItem} />
-            </PropRow>
-            {(["start", "due"] as const).map((key) => (
-                <PropRow key={key} label={key === "start" ? "Start" : "Due"} field={key}>
-                    <PickerField
-                        label={key === "start" ? "Start" : "Due"}
-                        shown={
-                            item.fields[key] !== undefined ? (
-                                <time dateTime={item.fields[key]}>{formatDate(item.fields[key], "day")}</time>
-                            ) : (
-                                <span className="text-muted-foreground">
-                                    {key === "start" ? "No start day" : "No due day"}
-                                </span>
-                            )
+                    <InlineError error={pickFailure("type")} />
+                </PropRow>
+                <PropRow label="Severity" field="severity">
+                    <Combobox
+                        label="Severity"
+                        trigger="quiet"
+                        placeholder="Not judged"
+                        value={item.severity ?? ""}
+                        options={SEVERITY_OPTIONS}
+                        onChange={(next) =>
+                            pick("severity", { severity: SEVERITIES.find((severity) => severity === next) })
                         }
+                    />
+                    <InlineError error={pickFailure("severity")} />
+                </PropRow>
+                <PropRow label="For" field="for">
+                    <PickerField
+                        label="For"
+                        shown={item.for ?? <span className="text-muted-foreground">Nobody named</span>}
                     >
                         {(close) => (
-                            <DateField
-                                value={item.fields[key]}
+                            <PersonPicker
+                                project={item.project}
+                                value={item.for}
                                 onChange={(next) => {
                                     close();
-                                    pick(key, key === "start" ? { start: next } : { due: next });
+
+                                    if ((next ?? undefined) !== item.for) {
+                                        pick("for", { for: next ?? "" });
+                                    }
                                 }}
                             />
                         )}
                     </PickerField>
-                    <InlineError error={pickFailure(key)} />
+                    <InlineError error={pickFailure("for")} />
                 </PropRow>
-            ))}
-            <PropRow label="Estimate" field="estimate">
-                <InlineText
-                    label="Estimate, in hours or minutes"
-                    value={item.fields.estimate === undefined ? "" : formatHours(item.fields.estimate)}
-                    placeholder="Not estimated"
-                    note={<p className="mt-1 text-xs text-muted-foreground">For example 1.5h, 90m or 1h 30m</p>}
-                    onSave={async (next) => {
-                        const hours = parseHours(next);
-
-                        if (hours === undefined) {
-                            throw new Error("Write hours or minutes, for example 1.5h or 90m.");
+                <PropRow label="Assignee" field="fields.assignee">
+                    <PickerField
+                        label="Assignee"
+                        shown={
+                            item.fields.assignee !== undefined ? (
+                                <span title={item.fields.assignee}>{assigneeText(item.fields.assignee)}</span>
+                            ) : (
+                                <span className="text-muted-foreground">Nobody assigned</span>
+                            )
                         }
-
-                        return save({ estimate: hours });
-                    }}
-                />
-            </PropRow>
-            {spent > 0 && (
-                <PropRow label="Hours spent" field="spent">
-                    <span
-                        className="tabular-nums"
-                        title="The hours its log lines name; log an attempt with hours to add to it."
-                        data-hours-spent
                     >
-                        {formatHours(spent)}
-                        {item.fields.estimate !== undefined && (
-                            <span className="text-muted-foreground">
-                                {" "}
-                                · {formatHours(Math.max(item.fields.estimate - spent, 0))} left
-                            </span>
+                        {(close) => (
+                            <PersonPicker
+                                project={item.project}
+                                value={item.fields.assignee}
+                                onChange={(next) => {
+                                    close();
+
+                                    // Nobody clears it; the worker is who claims it, the assignee who should.
+                                    if ((next ?? undefined) !== item.fields.assignee) {
+                                        pick("assignee", { assignee: next });
+                                    }
+                                }}
+                            />
                         )}
-                    </span>
+                    </PickerField>
+                    <InlineError error={pickFailure("assignee")} />
                 </PropRow>
-            )}
-            <PropRow label="Worker" field="worker">
-                {item.worker === undefined ? (
-                    <span className="text-muted-foreground">Nobody claimed it</span>
-                ) : (
-                    <span title={actorTitle(item.worker)}>
-                        <WorkerLink worker={workerLabel(item.worker) ?? actorLabel(item.worker)}>
-                            {actorLabel(item.worker)}
-                        </WorkerLink>
-                        {item.worker.model !== null && (
-                            <span className="text-muted-foreground"> · {item.worker.model}</span>
-                        )}
-                    </span>
-                )}
-            </PropRow>
-            <PropRow label="Project" field="project">
-                <ProjectField data={data} />
-            </PropRow>
-            <PropRow label="Created" field="createdTs">
-                <When ts={item.createdTs} />
-                <span className="text-muted-foreground" title={actorTitle(item.createdBy)}>
-                    {" "}
-                    by {actorLabel(item.createdBy)}
-                </span>
-                {item.createdBy.branch !== null && (
-                    <span className="work-ref">
-                        {" "}
-                        · {item.createdBy.branch}
-                        {item.createdBy.commitSha !== null ? ` @ ${shortSha(item.createdBy.commitSha)}` : ""}
-                    </span>
-                )}
-            </PropRow>
-            <PropRow label="Updated" field="updatedTs">
-                <When ts={item.updatedTs} />
-            </PropRow>
-            {item.closedTs !== undefined && (
-                <PropRow label="Closed" field="closedTs">
-                    <When ts={item.closedTs} />
+                <PropRow label="Tags" field="tags">
+                    <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
+                    <InlineError error={pickFailure("tags")} />
                 </PropRow>
-            )}
-            {SPOTTED.filter((field) => fields[field.key] !== undefined || (recommended && field.recommended)).map(
-                (field) => (
-                    <PropRow key={field.key} label={field.label} field={`fields.${field.key}`}>
-                        <InlineText
-                            label={field.label}
-                            multiline={field.multiline}
-                            value={typeof fields[field.key] === "string" ? String(fields[field.key]) : ""}
-                            placeholder={field.empty}
-                            onSave={(next) => save({ [field.key]: next.length > 0 ? next : null })}
-                        />
-                    </PropRow>
-                )
-            )}
-            {(fields.production !== undefined || recommended) && (
-                <PropRow label="In production" field="fields.production">
-                    <Combobox
-                        label="In production"
-                        trigger="quiet"
-                        placeholder="Not known"
-                        value={fields.production === true ? "yes" : fields.production === false ? "no" : ""}
-                        options={PRODUCTION_OPTIONS}
-                        onChange={(next) => pick("production", { production: next === "yes" })}
-                    />
-                    <InlineError error={pickFailure("production")} />
+                <PropRow label="Parent" field="parent">
+                    <ParentField data={data} save={save} onOpenItem={onOpenItem} />
                 </PropRow>
-            )}
-            {fieldRows(item.fields)
-                .filter((row) => !SPOTTED_KEYS.has(row.key))
-                .map((row) => (
-                    <PropRow key={row.key} label={row.label} field={`fields.${row.key}`}>
-                        <span className="whitespace-pre-wrap">{row.value}</span>
+                {(["start", "due"] as const).map((key) => (
+                    <PropRow key={key} label={key === "start" ? "Start" : "Due"} field={key}>
+                        <PickerField
+                            label={key === "start" ? "Start" : "Due"}
+                            shown={
+                                item.fields[key] !== undefined ? (
+                                    <time dateTime={item.fields[key]}>{formatDate(item.fields[key], "day")}</time>
+                                ) : (
+                                    <span className="text-muted-foreground">
+                                        {key === "start" ? "No start day" : "No due day"}
+                                    </span>
+                                )
+                            }
+                        >
+                            {(close) => (
+                                <DateField
+                                    value={item.fields[key]}
+                                    onChange={(next) => {
+                                        close();
+                                        pick(key, key === "start" ? { start: next } : { due: next });
+                                    }}
+                                />
+                            )}
+                        </PickerField>
+                        <InlineError error={pickFailure(key)} />
                     </PropRow>
                 ))}
-        </dl>
+                <PropRow label="Estimate" field="estimate">
+                    <InlineText
+                        label="Estimate, in hours or minutes"
+                        value={item.fields.estimate === undefined ? "" : formatHours(item.fields.estimate)}
+                        placeholder="Not estimated"
+                        note={<p className="mt-1 text-xs text-muted-foreground">For example 1.5h, 90m or 1h 30m</p>}
+                        onSave={async (next) => {
+                            const hours = parseHours(next);
+
+                            if (hours === undefined) {
+                                throw new Error("Write hours or minutes, for example 1.5h or 90m.");
+                            }
+
+                            return save({ estimate: hours });
+                        }}
+                    />
+                </PropRow>
+                {spent > 0 && (
+                    <PropRow label="Hours spent" field="spent">
+                        <span
+                            className="tabular-nums"
+                            title="The hours its log lines name; log an attempt with hours to add to it."
+                            data-hours-spent
+                        >
+                            {formatHours(spent)}
+                            {item.fields.estimate !== undefined && (
+                                <span className="text-muted-foreground">
+                                    {" "}
+                                    · {formatHours(Math.max(item.fields.estimate - spent, 0))} left
+                                </span>
+                            )}
+                        </span>
+                    </PropRow>
+                )}
+                <PropRow label="Worker" field="worker">
+                    {item.worker === undefined ? (
+                        <span className="text-muted-foreground">Nobody claimed it</span>
+                    ) : (
+                        <span title={actorTitle(item.worker)}>
+                            <WorkerLink worker={workerLabel(item.worker) ?? actorLabel(item.worker)}>
+                                {actorLabel(item.worker)}
+                            </WorkerLink>
+                            {item.worker.model !== null && (
+                                <span className="text-muted-foreground"> · {item.worker.model}</span>
+                            )}
+                        </span>
+                    )}
+                </PropRow>
+                <PropRow label="Project" field="project">
+                    <ProjectField data={data} />
+                </PropRow>
+                <PropRow label="Created" field="createdTs">
+                    <When ts={item.createdTs} />
+                    <span className="text-muted-foreground" title={actorTitle(item.createdBy)}>
+                        {" "}
+                        by {actorLabel(item.createdBy)}
+                    </span>
+                    {item.createdBy.branch !== null && (
+                        <span className="work-ref">
+                            {" "}
+                            · {item.createdBy.branch}
+                            {item.createdBy.commitSha !== null ? ` @ ${shortSha(item.createdBy.commitSha)}` : ""}
+                        </span>
+                    )}
+                </PropRow>
+                <PropRow label="Updated" field="updatedTs">
+                    <When ts={item.updatedTs} />
+                </PropRow>
+                {item.closedTs !== undefined && (
+                    <PropRow label="Closed" field="closedTs">
+                        <When ts={item.closedTs} />
+                    </PropRow>
+                )}
+                {SPOTTED.filter((field) => fields[field.key] !== undefined || (recommended && field.recommended)).map(
+                    (field) => (
+                        <PropRow key={field.key} label={field.label} field={`fields.${field.key}`}>
+                            <InlineText
+                                label={field.label}
+                                multiline={field.multiline}
+                                value={typeof fields[field.key] === "string" ? String(fields[field.key]) : ""}
+                                placeholder={field.empty}
+                                onSave={(next) => save({ [field.key]: next.length > 0 ? next : null })}
+                            />
+                        </PropRow>
+                    )
+                )}
+                {(fields.production !== undefined || recommended) && (
+                    <PropRow label="In production" field="fields.production">
+                        <Combobox
+                            label="In production"
+                            trigger="quiet"
+                            placeholder="Not known"
+                            value={fields.production === true ? "yes" : fields.production === false ? "no" : ""}
+                            options={PRODUCTION_OPTIONS}
+                            onChange={(next) => pick("production", { production: next === "yes" })}
+                        />
+                        <InlineError error={pickFailure("production")} />
+                    </PropRow>
+                )}
+                {fieldRows(item.fields)
+                    .filter((row) => !SPOTTED_KEYS.has(row.key))
+                    .map((row) => (
+                        <PropRow key={row.key} label={row.label} field={`fields.${row.key}`}>
+                            <span className="whitespace-pre-wrap">{row.value}</span>
+                        </PropRow>
+                    ))}
+            </dl>
+        </div>
     );
 }
 

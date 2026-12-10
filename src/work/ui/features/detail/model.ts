@@ -900,39 +900,16 @@ export function childTypes(parentType: string): ItemType[] {
     return [...first, ...rest, ...containers.filter((type) => !first.includes(type))];
 }
 
-/** The blocker count of one item as the newest of the held outlines says it; undefined when none can say. */
-export function newestBlockedBy(
-    held: { data?: { nodes: OutlineNode[] }; updatedAt: number; stale: boolean }[],
-    ref: string
-): number | undefined {
-    let best: { at: number; count: number } | undefined;
-
-    for (const { data, updatedAt, stale } of held) {
-        const node = stale ? undefined : data?.nodes.find((entry) => entry.ref === ref && entry.via !== "member");
-
-        if (node !== undefined && (best === undefined || updatedAt > best.at)) {
-            best = { at: updatedAt, count: node.blockedBy };
-        }
+/**
+ * Where a long path or address is cut in the middle: the head, which the row truncates, and the tail it always keeps
+ * whole (the file name with its line, or the last characters), so the part a person looks for stays visible.
+ */
+export function middleSplit(text: string, tailChars = 28): [string, string] {
+    if (text.length <= tailChars * 2) {
+        return [text, ""];
     }
 
-    return best?.count;
-}
-
-/**
- * The first `max` differing lines of a two-sided preview. Each side keeps its half of the room, and a short side
- * leaves the rest to the other, so a long stored text never hides the draft.
- */
-export function previewSides(
-    removed: string[],
-    added: string[],
-    max: number
-): { removed: string[]; added: string[]; more: number } {
-    const theirs = Math.min(removed.length, Math.max(Math.ceil(max / 2), max - added.length));
-    const mine = Math.min(added.length, max - theirs);
-
-    return {
-        removed: removed.slice(0, theirs),
-        added: added.slice(0, mine),
-        more: removed.length - theirs + added.length - mine,
-    };
+    const slash = text.lastIndexOf("/");
+    const tail = slash > 0 && text.length - slash <= tailChars + 12 ? text.slice(slash) : text.slice(-tailChars);
+    return [text.slice(0, text.length - tail.length), tail];
 }
