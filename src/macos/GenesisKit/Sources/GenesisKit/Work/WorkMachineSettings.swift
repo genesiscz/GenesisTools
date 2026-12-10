@@ -150,6 +150,20 @@ struct WorkMachineReply: Decodable {
     var to: Value
 }
 
+/// The triggersInstall reply's data: the daemon task that runs the trigger checks and how often it runs.
+public struct WorkTriggersInstalled: Equatable, Sendable, Decodable {
+    public var task: String
+    public var every: String
+    public init(task: String, every: String) { self.task = task; self.every = every }
+}
+
+/// The Install button of the machine section: nothing running, the install on its way, or the failure shown in place.
+public enum WorkTriggersInstallState: Equatable, Sendable {
+    case idle
+    case running
+    case failed(FailureReport)
+}
+
 /// The words of the machine settings, the web settings page's words (src/work/ui/features/settings/SettingsPage.tsx).
 enum WorkMachineWords {
     static let batteryModes: [(id: String, label: String)] = [("normal", "As on power"), ("slow", "Slower"),
@@ -182,9 +196,14 @@ enum WorkMachineWords {
     static func scheduled(_ scheduled: Bool?) -> String? {
         switch scheduled {
         case true?: return nil
-        case false?: return "No daemon task runs the checks yet, so a trigger fires only on a manual run. Install the task in a terminal."
+        case false?: return "No daemon task runs the checks yet, so a trigger fires only on a manual run."
         case nil: return "The daemon config cannot be read, so it is not known whether a task runs the checks."
         }
+    }
+
+    /// The notice after an install: "The daemon task runs the trigger checks every 5 minutes".
+    static func installed(_ task: WorkTriggersInstalled) -> String {
+        "The daemon task runs the trigger checks \(task.every)"
     }
 
     /// The collapsed section's one line: what each reminder and the checks do now.
@@ -223,12 +242,15 @@ struct WorkMachineSection: View {
     let machine: WorkMachineSettings
     let enabled: Bool
     let set: (WorkMachineSetting, WorkMachineValue) -> Void
+    /// The Install button of a Mac with no daemon task, and what a press of it calls.
+    var install: WorkTriggersInstallState = .idle
+    var onInstall: () -> Void = {}
     @State private var open = false
 
     var body: some View {
         GenDisclosure(isExpanded: $open, identifier: "work-notify-machine",
                       accessibilityTitle: "Reminders and trigger checks on this Mac") {
-            WorkMachineSettingsView(machine: machine, enabled: enabled, set: set)
+            WorkMachineSettingsView(machine: machine, enabled: enabled, set: set, install: install, onInstall: onInstall)
         } label: {
             HStack(spacing: 8) {
                 Text("Reminders and trigger checks on this Mac").font(.system(size: 12, weight: .medium))
@@ -248,6 +270,11 @@ struct WorkMachineSettingsView: View {
     let machine: WorkMachineSettings
     let enabled: Bool
     let set: (WorkMachineSetting, WorkMachineValue) -> Void
+    /// The Install button of a Mac with no daemon task, and what a press of it calls.
+    var install: WorkTriggersInstallState = .idle
+    var onInstall: () -> Void = {}
+    /// Where a failed install's Details and Report a bug go; a test passes one that reads no environment.
+    var failureReporter: FailureReporter = .shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -279,14 +306,23 @@ struct WorkMachineSettingsView: View {
                 }
             }
             if let words = WorkMachineWords.scheduled(machine.scheduled) {
-                HStack(alignment: .top, spacing: 10) {
-                    Text(verbatim: words).font(.system(size: 11)).foregroundStyle(KitPalette.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    if machine.scheduled == false {
-                        CopyChip(label: "tools work triggers-install", value: "tools work triggers-install",
-                                 tooltip: "Copy the command that installs the daemon task", what: "command")
-                            .accessibilityIdentifier("work-machine-install")
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(verbatim: words).font(.system(size: 11)).foregroundStyle(KitPalette.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if machine.scheduled == false {
+                            installButton
+                            // The quiet second way: the same install from a terminal.
+                            CopyChip(label: "tools work triggers-install", value: "tools work triggers-install",
+                                     tooltip: "Copy the command, to install the daemon task from a terminal", what: "command")
+                                .accessibilityIdentifier("work-machine-install")
+                        }
+                    }
+                    // No Try again here: the Install button right above is the retry.
+                    if case let .failed(report) = install {
+                        FailureInline(report, form: .compact, identifier: "work-machine-install.failure",
+                                      reporter: failureReporter)
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -295,6 +331,31 @@ struct WorkMachineSettingsView: View {
         }
         .disabled(!enabled)
         .padding(.bottom, 4)
+    }
+
+    /// The install of the daemon task, through the work service. While it runs the spinner stands where the glyph was,
+    /// so the button keeps its width, and a second press cannot start it twice.
+    private var installButton: some View {
+        let running = install == .running
+        return Button(action: onInstall) {
+            HStack(spacing: 5) {
+                ZStack {
+                    if running {
+                        ProgressView().controlSize(.mini).accessibilityHidden(true)
+                    } else {
+                        KitButtonGlyph("arrow.down.circle")
+                    }
+                }
+                .frame(width: 12, height: 12)
+                Text(verbatim: "Install")
+            }
+        }
+        .buttonStyle(.kit(.tinted, hue: .play, size: .small))
+        .disabled(running)
+        .instantTooltip(running ? "Installing the daemon task" : "Install the daemon task that runs the checks every 5 minutes")
+        .accessibilityLabel(Text(verbatim: "Install the trigger checks"))
+        .accessibilityValue(Text(verbatim: running ? "Installing" : ""))
+        .accessibilityIdentifier("work-machine-install-button")
     }
 
     private func row<Controls: View>(_ title: String, detail: String, identifier: String,
