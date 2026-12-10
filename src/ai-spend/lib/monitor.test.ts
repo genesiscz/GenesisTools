@@ -172,6 +172,28 @@ describe("monitor report", () => {
         expect(third.today.tokens).toBe(3_850_000);
     });
 
+    test("a file longer than one read window is read window by window and counted the same", () => {
+        const reads: Array<{ path: string; bytes: number }> = [];
+        const report = buildMonitorReport({
+            home,
+            pricing: DEFAULT_PRICING,
+            storage: new Storage("ai-spend"),
+            sweepTtlMs: 0,
+            readWindowBytes: 100,
+            readTailFn: (path, offset, end) => {
+                reads.push({ path, bytes: end - offset });
+
+                return readTail(path, offset, end);
+            },
+        });
+
+        expect(report.today.cost).toBeCloseTo(3.48, 5);
+        expect(report.today.tokens).toBe(2_850_000);
+        // Every fixture line is 100 to 400 bytes long, so a window doubles until it holds one line, never further.
+        expect(reads.filter((read) => read.path === mainFile).length).toBeGreaterThan(3);
+        expect(Math.max(...reads.map((read) => read.bytes))).toBeLessThanOrEqual(400);
+    });
+
     test("yesterday and the last 7 days come from the same day sums, and day 8 is out", () => {
         const dir = join(home, ".claude", "projects", "p3");
         mkdirSync(dir, { recursive: true });
