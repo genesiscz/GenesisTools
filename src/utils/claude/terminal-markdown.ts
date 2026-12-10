@@ -60,8 +60,16 @@ function createTerminalRenderer(): Renderer {
 
         for (const [index, item] of token.items.entries()) {
             const bullet = token.ordered ? `${start + index}. ` : "- ";
-            const content = renderer.parser.parseInline(item.tokens);
-            result += `${bullet}${content}\n`;
+            // An item holds block tokens (its text, a nested list): parseInline threw on the nested list, and the
+            // whole reply then fell back to raw markdown. A nested list's lines are indented under the bullet.
+            // A tight item's text renders with no newline, so each block is rendered alone and joined by one.
+            const blocks = item.tokens.map((block) => renderer.parser.parse([block]).trimEnd()).filter(Boolean);
+            const [first = "", ...rest] = blocks.join("\n").split("\n");
+            result += `${bullet}${first}\n`;
+
+            for (const line of rest) {
+                result += line.trim() ? `${" ".repeat(bullet.length)}${line}\n` : "\n";
+            }
         }
 
         return result;
