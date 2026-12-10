@@ -776,12 +776,13 @@ extension HubWorkTests {
                 XCTAssertTrue(selectedText.contains("Tasks"), selectedText)
                 XCTAssertTrue(selectedText.contains("Verify the release"), selectedText)
             } else if name == "done" {
-                XCTAssertTrue(selectedText.contains("History"), selectedText)
+                // The recognizer reads the 13 pt section title as "History" or "Historv".
+                XCTAssertTrue(selectedText.contains("Histor"), selectedText)
                 XCTAssertTrue(selectedText.contains("finished it"), selectedText)
                 XCTAssertTrue(selectedText.contains("Reopened fixture store contains the receipt"), selectedText)
             } else {
                 XCTAssertTrue(selectedText.contains("Where"), selectedText)
-                XCTAssertTrue(selectedText.contains("History"), selectedText)
+                XCTAssertTrue(selectedText.contains("Histor"), selectedText)
             }
             if name == "narrow" {
                 XCTAssertTrue(selectedText.contains("All items"), selectedText)
