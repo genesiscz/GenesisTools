@@ -37,6 +37,7 @@ import {
     InlineError,
     InlineText,
     MARKDOWN_CLASS,
+    MARKDOWN_HEADING_OFFSET,
     PickerField,
     PropRow,
     When,
@@ -500,7 +501,11 @@ function CloseCheckBlock({ data }: { data: ShowResult }) {
                 multiline
                 value={check?.text ?? ""}
                 placeholder="Add how to verify it can be closed"
-                display={check === undefined ? undefined : <Markdown md={check.text} className={MARKDOWN_CLASS} />}
+                display={
+                    check === undefined ? undefined : (
+                        <Markdown md={check.text} className={MARKDOWN_CLASS} headingOffset={MARKDOWN_HEADING_OFFSET} />
+                    )
+                }
                 onSave={(text) => save({ closeCheck: text.length > 0 ? text : null })}
             />
             {check !== undefined &&

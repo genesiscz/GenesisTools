@@ -3,6 +3,7 @@
  * a person goes to My work (the owner) or the workers page.
  */
 
+import { MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
 import { useNavigate } from "@tanstack/react-router";
 import { Markdown } from "@ui/components/markdown";
 import { useLayoutEffect, useMemo, useRef } from "react";
@@ -49,6 +50,7 @@ export function MentionMarkdown({
             <Markdown
                 md={linked}
                 className={className}
+                headingOffset={MARKDOWN_HEADING_OFFSET}
                 onClick={(event) => {
                     const target = event.target instanceof Element ? event.target.closest("a") : null;
                     const href = target?.getAttribute("href") ?? "";
