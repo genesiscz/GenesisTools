@@ -12,7 +12,8 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { Pointer } from "@genesiscz/utils/work/model/item";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button } from "@ui/vitrinka/atoms/button";
+import { Button, IconButton } from "@ui/vitrinka/atoms/button";
+import { X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, useMemo, useState } from "react";
 import {
     ATTACHMENT_KINDS,
@@ -86,9 +87,13 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
                 <MiddleText text={pointer.target} className="font-mono text-xs" />
             )}
             {!link && <CopyButton text={pointer.target} label="Copy the path" />}
-            <Button size="sm" variant="ghost" className="ml-auto flex-none" onClick={onRemove}>
-                Remove
-            </Button>
+            <IconButton
+                size="sm"
+                className="ml-auto flex-none"
+                aria-label={`Remove the attachment ${name}`}
+                icon={<X className="size-3.5" />}
+                onClick={onRemove}
+            />
         </li>
     );
 }

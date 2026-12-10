@@ -10,6 +10,7 @@ import { writeWork } from "@app/work/ui/lib/hooks";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
+import { Pencil, Reply, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { CommentComposer } from "./CommentComposer";
 import { MentionMarkdown } from "./MentionMarkdown";
@@ -140,12 +141,14 @@ export function CommentBody({
                 ) : (
                     <span className="flex items-center gap-1">
                         <Button size="sm" variant="ghost" onClick={onReply} aria-label={`Reply to ${comment.writer}`}>
+                            <Reply className="size-3.5" aria-hidden="true" />
                             Reply
                         </Button>
                         {link !== undefined && <CopyLineLink link={link} />}
                         {comment.own && (
                             <>
                                 <Button size="sm" variant="ghost" onClick={onEdit} aria-label="Edit your comment">
+                                    <Pencil className="size-3.5" aria-hidden="true" />
                                     Edit
                                 </Button>
                                 <Button
@@ -154,6 +157,7 @@ export function CommentBody({
                                     onClick={() => setAsking(true)}
                                     aria-label="Delete your comment"
                                 >
+                                    <Trash2 className="size-3.5" aria-hidden="true" />
                                     Delete
                                 </Button>
                             </>
