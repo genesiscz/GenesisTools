@@ -696,7 +696,10 @@ private struct WorkTriggersBlock: View {
             } else {
                 ForEach(item.triggers) { def in
                     WorkTriggerRowView(def: def, row: loaded?.rows.first { $0.def.id == def.id },
-                                       kinds: loaded?.kinds ?? [], pending: pending, externalLink: externalLink) {
+                                       kinds: loaded?.kinds ?? [], pending: pending,
+                                       armedBy: item.wait?.isSnooze == true ? "the snooze"
+                                           : item.wait?.what == "review" ? "the review wait" : "the wait",
+                                       externalLink: externalLink) {
                         // Its Undo adds the same trigger again, which checks its target from the start.
                         let again = WorkTriggerRequest(ref: item.id, target: def.target, kind: def.kind, on: def.on,
                                                        arg: def.arg, effect: def.effect)
@@ -735,12 +738,16 @@ private struct WorkTriggerRowView: View {
     let row: WorkTriggers.Row?
     let kinds: [WorkTriggers.Kind]
     let pending: Bool
+    /// The wait that armed a `fromWait` trigger, in words: "the snooze", "the review wait".
+    let armedBy: String
     let externalLink: (String, URL) -> AnyView
     let remove: () -> Void
 
     var body: some View {
-        // The store's label names the kind, a target that is no address, and the event.
-        let label = row?.label ?? "\(def.target) · \(WorkWaitWords.event(def, kinds: kinds))"
+        // The store's label names the kind, a target that is no address, and the event; a day reads as "Dec 17".
+        let stored = row?.label ?? "\(def.target) · \(WorkWaitWords.event(def, kinds: kinds))"
+        let label = def.target.count == 10 && WorkWaitWords.date(def.target) != nil
+            ? stored.replacingOccurrences(of: def.target, with: WorkWaitWords.day(def.target)) : stored
         let check = WorkWaitWords.check(row?.state)
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
@@ -748,7 +755,7 @@ private struct WorkTriggerRowView: View {
                 if let url = WorkWaitWords.webAddress(row?.url) {
                     externalLink(url.absoluteString, url).font(.system(size: 11))
                 }
-                Text(WorkWaitWords.effect(def.effect) + (def.fromWait ? "; armed by the review wait" : ""))
+                Text(WorkWaitWords.effect(def.effect) + (def.fromWait ? "; armed by \(armedBy)" : ""))
                     .foregroundStyle(.secondary)
                 Text(verbatim: check.text).font(.system(size: 11))
                     .foregroundStyle(check.failing ? KitPalette.removed : Color.secondary)
@@ -760,8 +767,7 @@ private struct WorkTriggerRowView: View {
                 .disabled(pending)
                 .accessibilityIdentifier("work.detail.trigger.\(def.id).remove")
         }
-        .padding(8)
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(KitPalette.hairline))
+        .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.detail.trigger.\(def.id)")
         // At rest the remove control draws without its responder, as every row's controls do.

@@ -225,7 +225,7 @@ extension WorkWaitsTests {
         try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
         let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
         for expected in ["Waiting for", "Design", "A review", "Asked on the thread", "Triggers", "is reached",
-                         "approved by alice", "Only tells the inbox", "armed by the review wait", "Failed 2 times",
+                         "approved by alice", "Only tells the inbox", "armed by the review wait", "Failed 2 times", "Dec 20",
                          "Add a trigger", "Close check", "The icon matches the design", "echo checked", "Stop waiting"] {
             XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
         }

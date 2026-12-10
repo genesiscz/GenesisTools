@@ -68,6 +68,7 @@ struct WorkBlockersBlock: View {
                                                            note: blocker.note)
                         Task { await write(.unblock(ref: item.id, blocker: blocker.id), again) }
                     }
+                    .workRowDivider(blocker.id != item.blockers.first?.id)
                 }
             }
             if adding {
@@ -105,8 +106,7 @@ private struct WorkBlockerRow: View {
                 .disabled(pending)
                 .accessibilityIdentifier("work.detail.blocker.\(blocker.id).remove")
         }
-        .padding(8)
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(KitPalette.hairline))
+        .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.detail.blocker.\(blocker.id)")
         // At rest the remove control draws without its responder, as every row's controls do.
