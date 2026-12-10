@@ -481,6 +481,16 @@ export async function setWorkNotifyConfig(options: NotifyConfigWrite): Promise<N
             }
             const segments = [...base, type, action];
             setPath(migrated.raw, segments, desired ?? undefined);
+            // A removal that empties the type object removes it too, so an Undo leaves the file as it was.
+            const typeRules = valueAt(migrated.raw, [...base, type]);
+            if (
+                desired === null &&
+                typeof typeRules === "object" &&
+                typeRules !== null &&
+                Object.keys(typeRules).length === 0
+            ) {
+                setPath(migrated.raw, [...base, type], undefined);
+            }
             changed.push({ path: segments.join("."), type, action, from: before, to: desired });
         }
         const result: NotifyConfigSetResult = { ok: true, changed, file: configPath };
