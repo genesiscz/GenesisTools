@@ -170,7 +170,9 @@ public final class WorkScreenModel: ObservableObject {
     /// The machine settings whose write is on its way.
     @Published public private(set) var machinePending: Set<WorkMachineSetting> = []
     /// The install of the daemon task that runs the trigger checks: idle, on its way, or failed with its report.
-    @Published public private(set) var triggersInstall: WorkTriggersInstallState = .idle
+    @Published public private(set) var triggersInstall: WorkTriggersTaskState = .idle
+    /// The uninstall of that daemon task: idle, on its way, or failed with its report.
+    @Published public private(set) var triggersUninstall: WorkTriggersTaskState = .idle
     @Published public private(set) var isLoading = false
     @Published public private(set) var isFirstLoad = true
     @Published public private(set) var live: WorkLiveState = .live
@@ -1525,10 +1527,36 @@ public final class WorkScreenModel: ObservableObject {
                 machine = shown
             }
             triggersInstall = .idle
+            triggersUninstall = .idle
             noticeStack.push(.init(text: WorkMachineWords.installed(task)))
         } catch {
             triggersInstall = .failed(.unexpected(error.localizedDescription, outcome: "The trigger checks could not be installed",
                                                   action: "Install the trigger checks"))
+        }
+    }
+
+    /// Removes the daemon task that runs the trigger checks, after the pane's confirm. The button shows progress while the
+    /// service works and a second press starts nothing; a failure stays in place under it, and a success reads the
+    /// settings again, so the section shows the Install button.
+    public func uninstallTriggers() async {
+        if case .stopped = live { return }
+        guard triggersUninstall != .running else { return }
+        triggersUninstall = .running
+        do {
+            let result = try await source.uninstallTriggers()
+            if let read = await fetchMachine() {
+                machine = read
+            } else if var shown = machine {
+                shown.scheduled = false
+                machine = shown
+            }
+            triggersUninstall = .idle
+            triggersInstall = .idle
+            noticeStack.push(.init(text: WorkMachineWords.uninstalled(result)))
+        } catch {
+            triggersUninstall = .failed(.unexpected(error.localizedDescription,
+                                                    outcome: "The trigger checks could not be uninstalled",
+                                                    action: "Uninstall the trigger checks"))
         }
     }
 

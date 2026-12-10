@@ -39,6 +39,18 @@ private final class NotifyFixtureSource: WorkSource {
         machineValue.scheduled = true
         return WorkTriggersInstalled(task: "work-triggers", every: "every 5 minutes")
     }
+    var uninstalls = 0
+    var refuseUninstall = false
+    var holdUninstall = false
+    var heldUninstall: CheckedContinuation<Void, Never>?
+    func uninstallTriggers() async throws -> WorkTriggersUninstalled {
+        uninstalls += 1
+        if holdUninstall { await withCheckedContinuation { heldUninstall = $0 }; heldUninstall = nil }
+        if refuseUninstall { throw WorkSourceError("The daemon config could not be written: EACCES") }
+        let removed = machineValue.scheduled == true
+        machineValue.scheduled = false
+        return WorkTriggersUninstalled(task: "work-triggers", installed: false, removed: removed)
+    }
     func projects() async throws -> [String] { ["Orchard"] }
     func changes() -> AsyncStream<WorkSourceEvent> { AsyncStream { _ in } }
     func snapshot(project: String) async throws -> WorkSnapshotValue { .init(project: project, containers: [], triage: []) }
@@ -472,8 +484,43 @@ final class WorkMachineSettingsTests: XCTestCase {
         await install.value
         XCTAssertEqual(screen.triggersInstall, .idle)
         XCTAssertEqual(screen.machine?.scheduled, true)
-        XCTAssertNil(WorkMachineWords.scheduled(screen.machine?.scheduled))
+        XCTAssertEqual(WorkMachineWords.scheduled(screen.machine?.scheduled),
+                       "The daemon task work-triggers checks the due triggers every 5 minutes.")
         XCTAssertEqual(screen.noticeStack.notices.last?.text, "The daemon task runs the trigger checks every 5 minutes")
+    }
+
+    func testUninstallShowsProgressThenTheInstallButtonAndAFailureStaysInPlace() async throws {
+        let source = NotifyFixtureSource()
+        source.machineValue.scheduled = true
+        let screen = WorkScreenModel(source: source)
+        screen.pane = .notify
+        screen.activate()
+        defer { screen.deactivate() }
+        try await wait { screen.notifyLoaded && screen.machine != nil }
+        XCTAssertEqual(screen.machine?.scheduled, true)
+
+        // A refused uninstall keeps the task shown as installed and says why, in place under the button.
+        source.refuseUninstall = true
+        await screen.uninstallTriggers()
+        guard case let .failed(report) = screen.triggersUninstall else { return XCTFail("the failure is not shown") }
+        XCTAssertTrue(report.headline.hasPrefix("The trigger checks could not be uninstalled"), report.headline)
+        XCTAssertEqual(screen.machine?.scheduled, true)
+
+        // Try again: the button runs while the service works, a second press starts nothing, then the Install button shows.
+        source.refuseUninstall = false
+        source.holdUninstall = true
+        let uninstall = Task { await screen.uninstallTriggers() }
+        try await wait { source.heldUninstall != nil }
+        XCTAssertEqual(screen.triggersUninstall, .running)
+        await screen.uninstallTriggers()
+        XCTAssertEqual(source.uninstalls, 2)
+        source.heldUninstall?.resume()
+        await uninstall.value
+        XCTAssertEqual(screen.triggersUninstall, .idle)
+        XCTAssertEqual(screen.machine?.scheduled, false)
+        XCTAssertEqual(WorkMachineWords.scheduled(screen.machine?.scheduled),
+                       "No daemon task runs the checks yet, so a trigger fires only on a manual run.")
+        XCTAssertEqual(screen.noticeStack.notices.last?.text, "The trigger checks and reminders stopped on this Mac")
     }
 
     func testTheWordsAreTheWebSettingsWords() {
@@ -492,7 +539,11 @@ final class WorkMachineSettingsTests: XCTestCase {
                        "The days before a wait nudge: 1 day")
         XCTAssertEqual(WorkMachineWords.saved(.init(setting: .dueHour, from: .number(9), to: .reset)),
                        "The hour of the due-day reminder: the built-in value")
-        XCTAssertNil(WorkMachineWords.scheduled(true))
+        XCTAssertEqual(WorkMachineWords.scheduled(true), "The daemon task work-triggers checks the due triggers every 5 minutes.")
+        XCTAssertEqual(WorkMachineWords.uninstallConsequence,
+                       "Trigger checks and reminders stop on this Mac until you install them again.")
+        XCTAssertEqual(WorkMachineWords.uninstalled(.init(task: "work-triggers", installed: false, removed: false)),
+                       "No daemon task ran the trigger checks on this Mac")
     }
 
     /// The folded section and the open one drawn off screen and read back.
@@ -525,6 +576,69 @@ final class WorkMachineSettingsTests: XCTestCase {
                          "Wait for power", "No daemon task runs the checks yet", "Install", "triggers-install"] {
             XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
         }
+    }
+
+    /// An installed task: the sentence says the checks run, and a quiet Uninstall sits in that row instead of Install.
+    func testTheInstalledSectionSaysTheChecksRunAndOffersAQuietUninstall() throws {
+        var machine = WorkNotifyPictureFixture.machine
+        machine.scheduled = true
+        let view = WorkMachineSettingsView(machine: machine, enabled: true, set: { _, _ in })
+            .padding(16)
+            .frame(width: 960, alignment: .topLeading)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let drawn = try Self.drawnWords(of: view, shot: "work-notify-machine-installed.png")
+        for expected in ["The daemon task work-triggers checks the due triggers every 5 minutes", "Uninstall"] {
+            XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
+        }
+        XCTAssertFalse(drawn.contains("triggers-install"), "the install chip on an installed Mac:\n\(drawn)")
+        XCTAssertFalse(drawn.contains("No daemon task"), "the not-installed sentence on an installed Mac:\n\(drawn)")
+    }
+
+    /// Draws a view in a hidden window at 960 x 480, writes it to WORK_SHOTS when set, and reads its words back.
+    private static func drawnWords<V: View>(of view: V, shot: String) throws -> String {
+        let (window, host) = HostedShot.host(view, size: CGSize(width: 960, height: 480))
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(HostedShot.bitmap(host))
+        if let folder = ProcessInfo.processInfo.environment["WORK_SHOTS"] {
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(shot))
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+
+    /// A refused uninstall shows its reason in place, under the sentence and the Uninstall button that retries it; an older
+    /// install failure does not show beside it, because its button is not on screen.
+    func testAFailedUninstallShowsItsReasonInPlaceUnderTheUninstallButton() throws {
+        var machine = WorkNotifyPictureFixture.machine
+        machine.scheduled = true
+        let app = FailureAppFacts(name: "GenesisKitTests")
+        let refused = FailureReport.unexpected("The daemon config could not be written: EACCES",
+                                               outcome: "The trigger checks could not be uninstalled",
+                                               action: "Uninstall the trigger checks", app: app)
+        let older = FailureReport.unexpected("The daemon config could not be written: EACCES",
+                                             outcome: "The trigger checks could not be installed",
+                                             action: "Install the trigger checks", app: app)
+        let reporter = FailureReporter()
+        reporter.environment = { nil }
+        let view = WorkMachineSettingsView(machine: machine, enabled: true, set: { _, _ in }, install: .failed(older),
+                                           uninstall: .failed(refused), failureReporter: reporter)
+            .padding(16)
+            .frame(width: 960, alignment: .topLeading)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let drawn = try Self.drawnWords(of: view, shot: "work-notify-machine-uninstall-failed.png")
+        for expected in ["The daemon task work-triggers", "Uninstall", "could not be uninstalled", "Details"] {
+            XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
+        }
+        XCTAssertFalse(drawn.contains("could not be installed"), "the hidden Install button's failure:\n\(drawn)")
+        XCTAssertFalse(drawn.contains("Try again"), "a second retry beside Uninstall:\n\(drawn)")
     }
 
     /// A refused install shows its reason in place, under the sentence and the Install button that retries it.

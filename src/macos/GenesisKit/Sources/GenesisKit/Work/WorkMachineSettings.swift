@@ -157,8 +157,17 @@ public struct WorkTriggersInstalled: Equatable, Sendable, Decodable {
     public init(task: String, every: String) { self.task = task; self.every = every }
 }
 
-/// The Install button of the machine section: nothing running, the install on its way, or the failure shown in place.
-public enum WorkTriggersInstallState: Equatable, Sendable {
+/// The triggersUninstall reply's data: the daemon task, whether it is still registered, and whether this call removed it.
+public struct WorkTriggersUninstalled: Equatable, Sendable, Decodable {
+    public var task: String
+    public var installed: Bool
+    public var removed: Bool
+    public init(task: String, installed: Bool, removed: Bool) { self.task = task; self.installed = installed; self.removed = removed }
+}
+
+/// The Install or the Uninstall button of the machine section: nothing running, the write on its way, or the failure
+/// shown in place.
+public enum WorkTriggersTaskState: Equatable, Sendable {
     case idle
     case running
     case failed(FailureReport)
@@ -195,7 +204,7 @@ enum WorkMachineWords {
 
     static func scheduled(_ scheduled: Bool?) -> String? {
         switch scheduled {
-        case true?: return nil
+        case true?: return "The daemon task work-triggers checks the due triggers every 5 minutes."
         case false?: return "No daemon task runs the checks yet, so a trigger fires only on a manual run."
         case nil: return "The daemon config cannot be read, so it is not known whether a task runs the checks."
         }
@@ -204,6 +213,15 @@ enum WorkMachineWords {
     /// The notice after an install: "The daemon task runs the trigger checks every 5 minutes".
     static func installed(_ task: WorkTriggersInstalled) -> String {
         "The daemon task runs the trigger checks \(task.every)"
+    }
+
+    /// The question before an uninstall, and what it stops.
+    static let uninstallQuestion = "Uninstall the trigger checks?"
+    static let uninstallConsequence = "Trigger checks and reminders stop on this Mac until you install them again."
+
+    /// The notice after an uninstall: what stopped, or that no task was there to remove.
+    static func uninstalled(_ result: WorkTriggersUninstalled) -> String {
+        result.removed ? "The trigger checks and reminders stopped on this Mac" : "No daemon task ran the trigger checks on this Mac"
     }
 
     /// The collapsed section's one line: what each reminder and the checks do now.
@@ -243,14 +261,18 @@ struct WorkMachineSection: View {
     let enabled: Bool
     let set: (WorkMachineSetting, WorkMachineValue) -> Void
     /// The Install button of a Mac with no daemon task, and what a press of it calls.
-    var install: WorkTriggersInstallState = .idle
+    var install: WorkTriggersTaskState = .idle
     var onInstall: () -> Void = {}
+    /// The Uninstall button of a Mac with the daemon task, and what its confirmed press calls.
+    var uninstall: WorkTriggersTaskState = .idle
+    var onUninstall: () -> Void = {}
     @State private var open = false
 
     var body: some View {
         GenDisclosure(isExpanded: $open, identifier: "work-notify-machine",
                       accessibilityTitle: "Reminders and trigger checks on this Mac") {
-            WorkMachineSettingsView(machine: machine, enabled: enabled, set: set, install: install, onInstall: onInstall)
+            WorkMachineSettingsView(machine: machine, enabled: enabled, set: set, install: install, onInstall: onInstall,
+                                    uninstall: uninstall, onUninstall: onUninstall)
         } label: {
             HStack(spacing: 8) {
                 Text("Reminders and trigger checks on this Mac").font(.system(size: 12, weight: .medium))
@@ -271,10 +293,14 @@ struct WorkMachineSettingsView: View {
     let enabled: Bool
     let set: (WorkMachineSetting, WorkMachineValue) -> Void
     /// The Install button of a Mac with no daemon task, and what a press of it calls.
-    var install: WorkTriggersInstallState = .idle
+    var install: WorkTriggersTaskState = .idle
     var onInstall: () -> Void = {}
-    /// Where a failed install's Details and Report a bug go; a test passes one that reads no environment.
+    /// The Uninstall button of a Mac with the daemon task, and what its confirmed press calls.
+    var uninstall: WorkTriggersTaskState = .idle
+    var onUninstall: () -> Void = {}
+    /// Where a failed install's or uninstall's Details and Report a bug go; a test passes one that reads no environment.
     var failureReporter: FailureReporter = .shared
+    @State private var confirmingUninstall = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -317,11 +343,16 @@ struct WorkMachineSettingsView: View {
                             CopyChip(label: "tools work triggers-install", value: "tools work triggers-install",
                                      tooltip: "Copy the command, to install the daemon task from a terminal", what: "command")
                                 .accessibilityIdentifier("work-machine-install")
+                        } else if machine.scheduled == true {
+                            uninstallButton
                         }
                     }
-                    // No Try again here: the Install button right above is the retry.
-                    if case let .failed(report) = install {
+                    // No Try again here: the button right above is the retry. Only the shown button's failure shows.
+                    if machine.scheduled == false, case let .failed(report) = install {
                         FailureInline(report, form: .compact, identifier: "work-machine-install.failure",
+                                      reporter: failureReporter)
+                    } else if machine.scheduled == true, case let .failed(report) = uninstall {
+                        FailureInline(report, form: .compact, identifier: "work-machine-uninstall.failure",
                                       reporter: failureReporter)
                     }
                 }
@@ -356,6 +387,39 @@ struct WorkMachineSettingsView: View {
         .accessibilityLabel(Text(verbatim: "Install the trigger checks"))
         .accessibilityValue(Text(verbatim: running ? "Installing" : ""))
         .accessibilityIdentifier("work-machine-install-button")
+    }
+
+    /// The uninstall of the daemon task: quiet, because the trigger checks and the reminders stop on this Mac, and it asks
+    /// first in a confirm that says so. While the service works the spinner stands where the glyph was, so the button
+    /// keeps its width, and a second press cannot start it twice.
+    private var uninstallButton: some View {
+        let running = uninstall == .running
+        return Button { confirmingUninstall = true } label: {
+            HStack(spacing: 5) {
+                ZStack {
+                    if running {
+                        ProgressView().controlSize(.mini).accessibilityHidden(true)
+                    } else {
+                        KitButtonGlyph("minus.circle")
+                    }
+                }
+                .frame(width: 12, height: 12)
+                Text(verbatim: "Uninstall")
+            }
+        }
+        .buttonStyle(.kit(.plain, size: .small))
+        .disabled(running)
+        .instantTooltip(running ? "Uninstalling the daemon task" : "Remove the daemon task that runs the checks and the reminders")
+        .accessibilityLabel(Text(verbatim: "Uninstall the trigger checks"))
+        .accessibilityValue(Text(verbatim: running ? "Uninstalling" : ""))
+        .accessibilityIdentifier("work-machine-uninstall-button")
+        .confirmationDialog(WorkMachineWords.uninstallQuestion, isPresented: $confirmingUninstall, titleVisibility: .visible) {
+            Button("Uninstall", role: .destructive, action: onUninstall)
+                .accessibilityIdentifier("work-machine-uninstall.confirm")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(verbatim: WorkMachineWords.uninstallConsequence)
+        }
     }
 
     private func row<Controls: View>(_ title: String, detail: String, identifier: String,
