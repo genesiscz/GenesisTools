@@ -102,7 +102,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
         // page; one pair a row in a side panel or beside the document.
         <div className="@container min-w-0">
             <dl
-                className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 @min-[40rem]:grid-cols-[7.5rem_minmax(0,1fr)_7.5rem_minmax(0,1fr)] @min-[40rem]:gap-x-5"
+                className="grid grid-cols-[8.5rem_minmax(0,1fr)] items-baseline gap-x-3 @min-[40rem]:grid-cols-[7.5rem_minmax(0,1fr)_7.5rem_minmax(0,1fr)] @min-[40rem]:gap-x-5"
                 data-section="properties"
             >
                 <PropRow label="Type" field="type">
