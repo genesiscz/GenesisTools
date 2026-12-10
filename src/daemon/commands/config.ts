@@ -12,7 +12,7 @@ import {
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
 import pc from "picocolors";
-import { runTaskEditor } from "../interactive/task-editor";
+import { runTaskEditor, saveEditedTask } from "../interactive/task-editor";
 import {
     daemonGateId,
     getConfigPath,
@@ -22,7 +22,6 @@ import {
     setTaskEnabled,
     type TaskPatch,
     updateTask,
-    upsertTask,
 } from "../lib/config";
 import { formatInterval } from "../lib/interval";
 import { missedRunOf, priorityOf } from "../lib/missed-run";
@@ -288,14 +287,14 @@ export function registerConfigCommand(program: Command): void {
                 return;
             }
 
-            const task = await runTaskEditor();
+            const edited = await runTaskEditor();
 
-            if (!task) {
+            if (!edited) {
                 return;
             }
 
-            await upsertTask(task);
-            p.log.success(`Task "${task.name}" created`);
+            await saveEditedTask(edited, "tools daemon config add");
+            p.log.success(`Task "${edited.task.name}" created`);
         });
 
     config
