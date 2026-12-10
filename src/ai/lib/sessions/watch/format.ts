@@ -26,6 +26,7 @@ const STATE_WORDS: Record<WatchSessionView["state"], string> = {
     question: "asks a question",
     permission: "waits for a permission",
     stalled: "stalled",
+    idle: "idle at the prompt, its turn was cut off",
     closed: "closed during a turn",
     unknown: "state unknown",
 };
@@ -37,6 +38,7 @@ const KIND_WORDS: Record<WatchEventKind, string> = {
     question: "question",
     permission: "permission",
     stalled: "stalled",
+    idle: "turn cut off",
     ended: "process ended",
     "agent-start": "sub-agent started",
     "agent-end": "sub-agent ended",
@@ -52,6 +54,7 @@ function kindColor(kind: WatchEventKind, c: Colors): (text: string) => string {
         case "decision":
             return (text) => c.bold(c.yellow(text));
         case "stalled":
+        case "idle":
             return (text) => c.bold(c.red(text));
         case "ended":
             return c.dim;
@@ -72,6 +75,7 @@ function stateColor(state: WatchSessionView["state"], c: Colors): (text: string)
             return c.yellow;
         case "stalled":
             return c.red;
+        case "idle":
         case "closed":
         case "unknown":
             return c.dim;
@@ -138,6 +142,11 @@ function body(event: WatchEvent): { lead: string; text: string } {
             return { lead: "no new record for 10 min while a turn runs", text: "" };
         case "ended":
             return { lead: "the process exited", text: "" };
+        case "idle":
+            return {
+                lead: "the session sits at its prompt; its last turn never ended (Esc, an error or a limit)",
+                text: "",
+            };
         case "agent-start":
             return { lead: agentName(event), text: "" };
         case "agent-end":
@@ -155,6 +164,27 @@ function body(event: WatchEvent): { lead: string; text: string } {
             };
         }
     }
+}
+
+/** The command that answers a screen dialog: it re-reads the screen and presses only while the fingerprint matches. */
+export function answerCommand(sessionId: string, dialog: { fingerprint: string }, option = "<n>"): string {
+    return `tools ai sessions answer ${sessionId} ${option} --expected ${dialog.fingerprint}`;
+}
+
+/** The screen dialog as lines: title, what it is about, the question, numbered options, and the answer command. */
+function dialogLines(event: WatchEvent): string[] {
+    const dialog = event.dialog;
+    if (!dialog) {
+        return [];
+    }
+
+    return [
+        ...(dialog.title ? [dialog.title] : []),
+        ...(dialog.body ? dialog.body.split("\n") : []),
+        dialog.question,
+        ...dialog.options.map((option, index) => `${index === dialog.selected ? "❯" : " "} ${index + 1}. ${option}`),
+        `answer: ${answerCommand(event.session.sessionId, dialog)}`,
+    ];
 }
 
 function decisionOptions(event: WatchEvent): string[] {
@@ -176,7 +206,10 @@ function plainLine(event: WatchEvent, now: number): string {
     const joined = isSessionRow
         ? `${tail}${reply ? `. Last: ${reply}` : ""}`
         : [tail, reply].filter(Boolean).join(". Last: ");
-    return `${plainHead(event)} ${event.kind}${joined ? `: ${joined}` : ""}`;
+    const dialog = event.dialog
+        ? ` Dialog: ${event.dialog.question} ${event.dialog.options.map((option, index) => `${index + 1}) ${clipOneLine(option, 80)}`).join("; ")}. Answer: ${answerCommand(event.session.sessionId, event.dialog)}`
+        : "";
+    return `${plainHead(event)} ${event.kind}${joined ? `: ${joined}` : ""}${dialog}`;
 }
 
 function indent(text: string, gutter: string): string[] {
@@ -197,8 +230,13 @@ function plainBlock(event: WatchEvent, now: number): string {
         lines.push(...decisionOptions(event).map((option) => `    ${option}`));
     }
 
+    const dialog = dialogLines(event);
+    if (dialog.length > 0) {
+        lines.push("  dialog on screen:", ...dialog.map((line) => `    ${line}`));
+    }
+
     if (text) {
-        lines.push(...indent(text, "    "));
+        lines.push(...(dialog.length > 0 ? ["  last reply:"] : []), ...indent(text, "    "));
     }
 
     return lines.join("\n");
@@ -232,6 +270,13 @@ function colorBlock(event: WatchEvent, now: number, reply: WatchReplyMode): stri
 
     if (event.kind === "decision") {
         lines.push(...decisionOptions(event).map((option) => `  ${c.yellow(option.slice(0, 2))}${option.slice(2)}`));
+    }
+
+    const dialog = dialogLines(event);
+    if (dialog.length > 0) {
+        const answer = dialog.pop() ?? "";
+        lines.push(...dialog.map((line) => `  ${c.yellow("┃")} ${/^[❯ ] \d\./.test(line) ? c.bold(line) : line}`));
+        lines.push(`  ${c.dim(answer)}`);
     }
 
     if (text) {

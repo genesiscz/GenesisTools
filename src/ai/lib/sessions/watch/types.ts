@@ -1,4 +1,5 @@
 import type { AgentStatus } from "@app/hub/lib/agents/types";
+import type { ScreenDialog } from "@genesiscz/utils/agents/dialogs/screen";
 import type { AccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
 
 export const DEFAULT_WATCH_WINDOW = "20m";
@@ -9,13 +10,17 @@ export type WatchSourcePreference = (typeof WATCH_SOURCES)[number];
 export type WatchOrigin = Exclude<WatchSourcePreference, "auto">;
 
 /** What a session does now, from the turn state of its transcript. */
-/** "closed": the process ended while a turn ran, so the turn can neither go on nor stall. */
+/**
+ * "closed": the process ended while a turn ran, so the turn can neither go on nor stall. "idle": the process sits at
+ * its prompt (Claude Code's registry) while the transcript shows a turn that never ended: it was cut off.
+ */
 export type WatchSessionState =
     | "working"
     | "waiting-for-you"
     | "question"
     | "permission"
     | "stalled"
+    | "idle"
     | "closed"
     | "unknown";
 
@@ -71,6 +76,7 @@ export type WatchEventKind =
     | "question"
     | "permission"
     | "stalled"
+    | "idle"
     | "ended"
     | "agent-start"
     | "agent-end"
@@ -85,6 +91,8 @@ export interface WatchEvent {
     text?: string;
     agent?: WatchAgentView;
     decision?: WatchDecisionView;
+    /** The dialog on the session's screen (a permission prompt, a question), with every option; read on a change. */
+    dialog?: ScreenDialog;
 }
 
 /** What the watch remembers of one session between ticks (and between runs, with a state id). */

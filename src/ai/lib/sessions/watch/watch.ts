@@ -1,11 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ScreenDialog } from "@genesiscz/utils/agents/dialogs/screen";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { activeSessions, agentLastText, type SelectOptions } from "./active";
+import { screenDialog } from "./dialog";
 import { readWatchSource, type WatchSource } from "./source";
 import {
     emptyWatchState,
@@ -88,6 +90,10 @@ export function diffTick({
 
         if (view.state === "stalled" && known.state !== "stalled") {
             event({ kind: "stalled" });
+        }
+
+        if (view.state === "idle" && known.state !== "idle") {
+            event({ kind: "idle" });
         }
 
         if (known.live && !view.live) {
@@ -179,6 +185,7 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
     const startedAt = Date.now();
     let scanned: { at: number; source: WatchSource } | undefined;
     let lastOrigin: WatchOrigin | undefined;
+    const dialogs = new Map<string, ScreenDialog | null>();
 
     log.debug({ path, fresh, sessions: Object.keys(state.sessions).length }, "sessions watch started");
 
@@ -199,6 +206,7 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         const diff = diffTick({ state, views, now, fresh, agentText: (agent) => agentLastText(agent, now) });
         state = diff.state;
         fresh = false;
+        await withScreenDialogs(diff.events, dialogs);
         const snapshot = diff.events.filter((event) => event.kind === "snapshot");
         queue.push(...diff.events.filter((event) => event.kind !== "snapshot"));
 
@@ -219,6 +227,34 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         }
 
         await Bun.sleep(queue.length > 0 ? Math.min(1_000, options.tickMs) : options.tickMs);
+    }
+}
+
+/**
+ * A session the registry shows at a dialog gets the dialog off its screen (title, question, every option), read once
+ * per dialog (`questionKey`), so the reader can answer it without opening the terminal.
+ */
+async function withScreenDialogs(events: WatchEvent[], cache: Map<string, ScreenDialog | null>): Promise<void> {
+    for (const event of events) {
+        const key = event.session.questionKey;
+        const atDialog =
+            event.kind === "permission" ||
+            event.kind === "question" ||
+            event.kind === "snapshot" ||
+            event.kind === "joined";
+
+        if (!atDialog || !key?.startsWith("registry:")) {
+            continue;
+        }
+
+        if (!cache.has(key)) {
+            cache.set(key, await screenDialog(event.session.sessionId));
+        }
+
+        const dialog = cache.get(key);
+        if (dialog) {
+            event.dialog = dialog;
+        }
     }
 }
 

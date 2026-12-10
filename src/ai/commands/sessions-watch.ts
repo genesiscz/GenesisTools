@@ -320,9 +320,84 @@ function registerCatchUp(sessions: Command): void {
         );
 }
 
-/** `ai sessions active | watch | catch-up`: follow agent sessions from another agent (a T3 thread, a Monitor). */
+function registerDialog(sessions: Command): void {
+    sessions
+        .command("dialog <session>")
+        .description(
+            "The dialog a Claude session's screen shows now (a permission prompt, a question): its options and the answer command"
+        )
+        .option("--json", "Print { sessionId, dialog } (dialog null when the screen shows none)")
+        .action(async (sessionId: string, flags: { json?: boolean }) => {
+            try {
+                const { screenDialog } = await import("@app/ai/lib/sessions/watch/dialog");
+                const { answerCommand } = await import("@app/ai/lib/sessions/watch/format");
+                const dialog = await screenDialog(sessionId);
+
+                if (flags.json) {
+                    out.print(asResult({ sessionId, dialog }));
+                    return;
+                }
+
+                if (!dialog) {
+                    process.exitCode = 1;
+                    out.printlnErr(`The screen of ${sessionId} shows no dialog, or the session has no cmux pane.`);
+                    return;
+                }
+
+                const lines = [
+                    ...(dialog.title ? [pc.bold(dialog.title)] : []),
+                    ...(dialog.body ? [pc.dim(dialog.body)] : []),
+                    dialog.question,
+                    ...dialog.options.map(
+                        (option, index) => `${index === dialog.selected ? pc.cyan("❯") : " "} ${index + 1}. ${option}`
+                    ),
+                    pc.dim(`answer: ${answerCommand(sessionId, dialog)}`),
+                ];
+                out.println(lines.join("\n"));
+            } catch (error) {
+                failWith(error);
+            }
+        });
+}
+
+function registerAnswer(sessions: Command): void {
+    sessions
+        .command("answer <session> <option>")
+        .description(
+            "Press an option (1-9 or a-i) of the dialog on a Claude session's screen; only while the dialog still has the fingerprint you saw"
+        )
+        .requiredOption("--expected <fingerprint>", "The dialog's fingerprint from `ai sessions dialog` or the watch")
+        .option("--json", "Print the outcome as JSON")
+        .action(async (sessionId: string, option: string, flags: { expected: string; json?: boolean }) => {
+            try {
+                const { answerScreenDialog } = await import("@app/ai/lib/sessions/watch/dialog");
+                const outcome = await answerScreenDialog({ sessionId, option, expected: flags.expected });
+
+                if (flags.json) {
+                    out.print(asResult(outcome));
+                } else if (outcome.kind === "pressed") {
+                    const after = outcome.after
+                        ? `The screen still shows a dialog: ${outcome.after.question}`
+                        : "The dialog is gone from the screen.";
+                    out.println(`Pressed ${outcome.option}. ${outcome.label}\n${after}`);
+                } else {
+                    out.printlnErr(`Nothing was pressed: ${outcome.reason}.`);
+                }
+
+                if (outcome.kind === "refused") {
+                    process.exitCode = 1;
+                }
+            } catch (error) {
+                failWith(error);
+            }
+        });
+}
+
+/** `ai sessions active | watch | catch-up | dialog | answer`: follow agent sessions from another agent (a T3 thread, a Monitor). */
 export function registerSessionsWatchCommands(sessions: Command): void {
     registerActive(sessions);
     registerWatch(sessions);
     registerCatchUp(sessions);
+    registerDialog(sessions);
+    registerAnswer(sessions);
 }

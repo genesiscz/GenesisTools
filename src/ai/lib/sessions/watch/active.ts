@@ -8,6 +8,7 @@ import type { AccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-l
 import { LIVE_STALL_MS, readTurnState, type TurnSnapshot } from "@genesiscz/utils/ai/transcripts/turn-state";
 import { logger } from "@genesiscz/utils/logger";
 import type { AgentSessionRow } from "../agent-session-rows";
+import { registryDialog, registryIdle } from "./dialog";
 import type { WatchSource } from "./source";
 import type { WatchAgentView, WatchDecisionView, WatchSessionState, WatchSessionView } from "./types";
 
@@ -131,8 +132,27 @@ export function sessionView(
 ): WatchSessionView {
     const snapshot = turnStateOf(row.provider, row.filePath, now);
     const live = parent?.open ?? false;
-    const state = withProcess(stateOf(snapshot), live);
+    const fromTranscript = withProcess(stateOf(snapshot), live);
+    // A permission prompt shows in the transcript only as a tool call with no result ("working", then "stalled");
+    // Claude Code's registry names it at once.
+    const waitsOn =
+        live && (fromTranscript === "working" || fromTranscript === "stalled")
+            ? registryDialog(row.provider, row.sessionId, now)
+            : null;
+    const cutOff =
+        !waitsOn &&
+        live &&
+        (fromTranscript === "working" || fromTranscript === "stalled") &&
+        registryIdle(row.provider, row.sessionId, now) === true;
+    const state: WatchSessionState = waitsOn
+        ? waitsOn.kind === "permission"
+            ? "permission"
+            : "question"
+        : cutOff
+          ? "idle"
+          : fromTranscript;
     const asking = state === "question" || state === "permission";
+    const registryKey = waitsOn ? `registry:${waitsOn.kind}:${snapshot?.lastEventAt ?? row.mtime}` : null;
 
     return {
         sessionId: row.sessionId,
@@ -149,8 +169,8 @@ export function sessionView(
         lastAt: snapshot?.lastEventAt ?? row.mtime,
         state,
         lastText: snapshot?.lastText ?? "",
-        question: asking ? (snapshot?.question ?? null) : null,
-        questionKey: asking ? (snapshot?.questionCall?.callId ?? snapshot?.question ?? state) : null,
+        question: waitsOn ? null : asking ? (snapshot?.question ?? null) : null,
+        questionKey: registryKey ?? (asking ? (snapshot?.questionCall?.callId ?? snapshot?.question ?? state) : null),
         decisions: decisions.get(row.sessionId) ?? [],
         agents: agentViews(parent?.children ?? []),
     };

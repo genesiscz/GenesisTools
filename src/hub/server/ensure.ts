@@ -61,7 +61,8 @@ export async function ensureHubServer({
 
             await Bun.write(stampPath, `${now}\n`);
             const pid = start();
-            logger.info({ pid }, `[hub-server] nothing answered on the socket; started ${toolCommand("hub serve")}`);
+            // Debug: a CLI asks this in the background, and its own output (a Monitor's lines) must stay clean.
+            logger.debug({ pid }, `[hub-server] nothing answered on the socket; started ${toolCommand("hub serve")}`);
             return "started";
         });
     } catch (err) {
