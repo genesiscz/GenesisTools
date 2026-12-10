@@ -2,6 +2,7 @@ import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { BoardDisplay } from "@app/work/ui/features/board/BoardBar";
 import { useWidgetNotices } from "@app/work/ui/features/comments/widget-notices";
 import { CopyButton } from "@app/work/ui/features/detail/Outside";
+import { InlineError } from "@app/work/ui/features/detail/parts";
 import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
 import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
@@ -11,7 +12,7 @@ import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@ap
 import { moveProject, orderProjects } from "@app/work/ui/features/overview/sidebar-projects";
 import { TemplatesSettings } from "@app/work/ui/features/power";
 import { GLOSSARY } from "@app/work/ui/lib/glossary";
-import { workQuery } from "@app/work/ui/lib/hooks";
+import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
 import {
     BOARD_CARD_FIELDS,
@@ -37,10 +38,18 @@ import { Switch } from "@genesiscz/utils/ui/components/switch";
 import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
 import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
+import {
+    type MachineSettingPath,
+    type MachineSettingValue,
+    REMINDER_LIMITS,
+    TRIGGER_BATTERY_MODES,
+    TRIGGER_MINUTES,
+    type TriggerBatteryMode,
+} from "@genesiscz/utils/work/triggers/types";
 import { useQuery } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
 import { Download, RotateCcw, Upload } from "lucide-react";
-import { Fragment, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 const THEME_LABEL: Record<DashboardThemeName, string> = {
     native: "Native",
@@ -1089,9 +1098,178 @@ function hourWords(hour: number): string {
 }
 
 /**
+ * One machine setting in a control (machineSet). The control keeps the value it was given until the triggers read
+ * catches up, so a switch or a number never jumps back while the write is on its way; a refused write puts the stored
+ * value back and says why. Every write can be undone.
+ */
+function useMachineSetting<T extends MachineSettingValue>(path: MachineSettingPath, stored: T) {
+    const write = useWorkWrite("machineSet");
+    const [wanted, setWanted] = useState<T>();
+
+    useEffect(() => {
+        if (wanted !== undefined && wanted === stored) {
+            setWanted(undefined);
+        }
+    }, [wanted, stored]);
+
+    const set = (next: T): void => {
+        if (next === (wanted ?? stored)) {
+            return;
+        }
+
+        setWanted(next);
+        write.mutate({ params: { path, value: next } }, { onError: () => setWanted(undefined) });
+    };
+
+    return { shown: wanted ?? stored, set, error: write.error };
+}
+
+const CONTROL_CLASS =
+    "h-8 rounded-md border border-input bg-background px-2 text-sm tabular-nums outline-none hover:bg-[var(--work-wash)] focus:ring-1 focus:ring-ring";
+
+function MachineSwitch({ path, stored, label }: { path: MachineSettingPath; stored: boolean; label: string }) {
+    const setting = useMachineSetting(path, stored);
+
+    return (
+        <span className="flex flex-col items-end gap-1">
+            <Switch aria-label={label} checked={setting.shown} onCheckedChange={setting.set} data-machine={path} />
+            <InlineError error={setting.error} />
+        </span>
+    );
+}
+
+/** A whole number in its bounds; it is written on Enter or when the field loses focus, and Escape puts it back. */
+function MachineNumber({
+    path,
+    stored,
+    limits,
+    unit,
+    label,
+}: {
+    path: MachineSettingPath;
+    stored: number;
+    limits: { min: number; max: number };
+    unit: string;
+    label: string;
+}) {
+    const setting = useMachineSetting(path, stored);
+    const [draft, setDraft] = useState<string>();
+    const typed = draft === undefined ? undefined : Number(draft);
+    const fits = typed !== undefined && Number.isInteger(typed) && typed >= limits.min && typed <= limits.max;
+    const commit = (): void => {
+        if (typed !== undefined && fits) {
+            setting.set(typed);
+        }
+
+        // A number out of bounds is not written; the field shows the stored one again.
+        setDraft(undefined);
+    };
+
+    return (
+        <span className="flex flex-col items-end gap-1">
+            <label className="flex items-center gap-1.5 text-sm">
+                <input
+                    type="number"
+                    min={limits.min}
+                    max={limits.max}
+                    step={1}
+                    inputMode="numeric"
+                    aria-label={label}
+                    title={`${limits.min} to ${limits.max} ${unit}; Enter saves, Escape puts it back`}
+                    className={`${CONTROL_CLASS} w-20`}
+                    value={draft ?? String(setting.shown)}
+                    data-machine={path}
+                    onChange={(changed) => setDraft(changed.currentTarget.value)}
+                    onBlur={commit}
+                    onKeyDown={(pressed) => {
+                        if (pressed.key === "Enter") {
+                            pressed.preventDefault();
+                            commit();
+                        } else if (pressed.key === "Escape") {
+                            setDraft(undefined);
+                        }
+                    }}
+                />
+                <span className="text-muted-foreground">{unit}</span>
+            </label>
+            {draft !== undefined && !fits && (
+                <span className="work-tone-warn text-xs" role="status">
+                    {limits.min} to {limits.max} {unit}
+                </span>
+            )}
+            <InlineError error={setting.error} />
+        </span>
+    );
+}
+
+const HOURS = Array.from(
+    { length: REMINDER_LIMITS.hour.max - REMINDER_LIMITS.hour.min + 1 },
+    (_, at) => REMINDER_LIMITS.hour.min + at
+);
+
+function HourSelect({ stored }: { stored: number }) {
+    const setting = useMachineSetting("reminders.due.hour", stored);
+
+    return (
+        <span className="flex flex-col items-end gap-1">
+            <label className="flex items-center gap-1.5 text-sm">
+                <span className="text-muted-foreground">from</span>
+                <select
+                    aria-label="The first hour of the due-day reminder"
+                    className={CONTROL_CLASS}
+                    value={setting.shown}
+                    data-machine="reminders.due.hour"
+                    onChange={(changed) => setting.set(Number(changed.currentTarget.value))}
+                >
+                    {HOURS.map((hour) => (
+                        <option key={hour} value={hour}>
+                            {hourWords(hour)}
+                        </option>
+                    ))}
+                </select>
+            </label>
+            <InlineError error={setting.error} />
+        </span>
+    );
+}
+
+const BATTERY_LABEL: Record<TriggerBatteryMode, string> = {
+    normal: "As on power",
+    slow: "Slower",
+    skip: "Wait for power",
+};
+
+function BatteryChoice({ stored }: { stored: TriggerBatteryMode }) {
+    const setting = useMachineSetting<string>("triggers.onBattery", stored);
+
+    return (
+        <span className="flex flex-col items-start gap-1" data-machine="triggers.onBattery">
+            <SegmentedControl
+                label="On battery"
+                value={setting.shown}
+                onValueChange={setting.set}
+                options={TRIGGER_BATTERY_MODES.map((mode) => ({ value: mode, label: BATTERY_LABEL[mode] }))}
+            />
+            <InlineError error={setting.error} />
+        </span>
+    );
+}
+
+function notifyCommand(action: string, level: string): string {
+    return toolCommand(
+        "work",
+        "config-set",
+        "--scope",
+        "global",
+        "--notify",
+        `{"type":"*","action":"${action}","level":"${level}"}`
+    );
+}
+
+/**
  * The reminders of this Mac (machine.reminders): the due day and an old wait, each told once to the inbox by the
- * triggers run. The web writes only project and global settings, so these rows show the value and the command that
- * changes it, as the trigger rows do.
+ * triggers run. Each value is a control that writes the machine file through machineSet; the notice level stays a
+ * command, because it is a global notify rule.
  */
 function ReminderSettings() {
     const read = useQuery(workQuery("triggers", {}));
@@ -1112,17 +1290,6 @@ function ReminderSettings() {
     const { due, wait } = read.data.reminders;
     const dueNotice = noticeLevels(config.data?.rows, "due");
     const waitNotice = noticeLevels(config.data?.rows, "wait-nudge");
-    const machine = (key: string, value: string): string =>
-        toolCommand("work", "config", "set", `machine.reminders.${key}`, value);
-    const notify = (action: string, level: string): string =>
-        toolCommand(
-            "work",
-            "config-set",
-            "--scope",
-            "global",
-            "--notify",
-            `{"type":"*","action":"${action}","level":"${level}"}`
-        );
 
     return (
         <>
@@ -1131,34 +1298,43 @@ function ReminderSettings() {
                 label="Due day"
                 detail={
                     due.enabled
-                        ? `On. From ${hourWords(due.hour)} on the day an open item is due, and once more the day after while it stays open, the inbox gets one notice. ${dueNotice.words}`
+                        ? `On the day an open item is due, and once more the day after while it stays open, the inbox gets one notice from ${hourWords(due.hour)}. ${dueNotice.words}`
                         : `Off. No notice on the day an item is due. ${dueNotice.words}`
                 }
-                wide
             >
-                <span className="text-[0.8125rem]" data-reminder="due">
-                    {due.enabled ? `On, from ${hourWords(due.hour)}` : "Off"}
-                </span>
-                <CommandLine command={machine("due.enabled", String(!due.enabled))} />
-                <CommandLine command={machine("due.hour", String(due.hour))} />
-                <CommandLine command={notify("due", dueNotice.level)} />
+                <div className="flex items-start gap-4">
+                    <HourSelect stored={due.hour} />
+                    <MachineSwitch path="reminders.due.enabled" stored={due.enabled} label="Due-day reminder" />
+                </div>
             </Setting>
             <Setting
                 name="reminders"
                 label="Old wait"
                 detail={
                     wait.enabled
-                        ? `On. A wait open for ${wait.afterDays} days gets one notice; a snooze never does. ${waitNotice.words}`
+                        ? `A wait open for ${wait.afterDays} days gets one notice; a snooze never does. ${waitNotice.words}`
                         : `Off. No notice for a wait, however old. ${waitNotice.words}`
                 }
+            >
+                <div className="flex items-start gap-4">
+                    <MachineNumber
+                        path="reminders.wait.afterDays"
+                        stored={wait.afterDays}
+                        limits={REMINDER_LIMITS.afterDays}
+                        unit="days"
+                        label="Days before a wait gets its nudge"
+                    />
+                    <MachineSwitch path="reminders.wait.enabled" stored={wait.enabled} label="Old-wait nudge" />
+                </div>
+            </Setting>
+            <Setting
+                name="reminders"
+                label="Where the reminders go"
+                detail="The notice level is a global notify rule of the actions due and wait-nudge; a terminal changes it."
                 wide
             >
-                <span className="text-[0.8125rem]" data-reminder="wait">
-                    {wait.enabled ? `On, after ${wait.afterDays} days` : "Off"}
-                </span>
-                <CommandLine command={machine("wait.enabled", String(!wait.enabled))} />
-                <CommandLine command={machine("wait.afterDays", String(wait.afterDays))} />
-                <CommandLine command={notify("wait-nudge", waitNotice.level)} />
+                <CommandLine command={notifyCommand("due", dueNotice.level)} />
+                <CommandLine command={notifyCommand("wait-nudge", waitNotice.level)} />
             </Setting>
         </>
     );
@@ -1176,9 +1352,9 @@ function batteryWords(settings: { onBattery: "normal" | "slow" | "skip"; battery
 }
 
 /**
- * The trigger checks of this Mac, read-only (spec WorkWaitsTriggers P6): whether the daemon task runs them, how often
- * on power and on battery, and the notice a firing sends. The cadence is a setting of the machine file, because each
- * Mac checks for itself, so each row names the command that changes it.
+ * The trigger checks of this Mac (spec WorkWaitsTriggers P6): whether the daemon task runs them, how often on power and
+ * on battery, and the notice a firing sends. The cadence is a setting of the machine file, because each Mac checks for
+ * itself; its controls write it through machineSet. Installing the task and the notice level stay commands.
  */
 function TriggerSettings() {
     const read = useQuery(workQuery("triggers", {}));
@@ -1224,38 +1400,29 @@ function TriggerSettings() {
             <Setting
                 name="triggers"
                 label="How often on power"
-                detail={`Every ${settings.everyMinutes} minutes. Each Mac checks for itself, so the machine file keeps it.`}
-                wide
+                detail="A forge check runs at most this often; a date is checked on every run. Each Mac checks for itself, so its machine file keeps it."
             >
-                <CommandLine
-                    command={toolCommand(
-                        "work",
-                        "config",
-                        "set",
-                        "machine.triggers.everyMinutes",
-                        String(settings.everyMinutes)
-                    )}
+                <MachineNumber
+                    path="triggers.everyMinutes"
+                    stored={settings.everyMinutes}
+                    limits={TRIGGER_MINUTES}
+                    unit="minutes"
+                    label="Minutes between forge checks on power"
                 />
             </Setting>
             <Setting name="triggers" label="On battery" detail={batteryWords(settings)} wide>
-                <CommandLine
-                    command={toolCommand(
-                        "work",
-                        "config",
-                        "set",
-                        "machine.triggers.onBattery",
-                        `"${settings.onBattery}"`
+                <div className="flex flex-wrap items-start gap-4">
+                    <BatteryChoice stored={settings.onBattery} />
+                    {settings.onBattery === "slow" && (
+                        <MachineNumber
+                            path="triggers.batteryEveryMinutes"
+                            stored={settings.batteryEveryMinutes}
+                            limits={TRIGGER_MINUTES}
+                            unit="minutes"
+                            label="Minutes between forge checks on battery"
+                        />
                     )}
-                />
-                <CommandLine
-                    command={toolCommand(
-                        "work",
-                        "config",
-                        "set",
-                        "machine.triggers.batteryEveryMinutes",
-                        String(settings.batteryEveryMinutes)
-                    )}
-                />
+                </div>
             </Setting>
             <Setting
                 name="triggers"
@@ -1263,16 +1430,7 @@ function TriggerSettings() {
                 detail={`It clears the item's wait, or only notes it. ${levelWords}`}
                 wide
             >
-                <CommandLine
-                    command={toolCommand(
-                        "work",
-                        "config-set",
-                        "--scope",
-                        "global",
-                        "--notify",
-                        `{"type":"*","action":"triggered","level":"${level}"}`
-                    )}
-                />
+                <CommandLine command={notifyCommand("triggered", level)} />
             </Setting>
         </>
     );
@@ -1288,7 +1446,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 interface SettingProps {
-    /** "triggers" and "reminders": a read-only row of the machine file, which a command changes. */
+    /** "triggers" and "reminders": a row of the machine file, which machineSet or a command changes. */
     name: keyof WorkUiSettings | "theme" | "triggers" | "reminders";
     label: string;
     detail: string;
