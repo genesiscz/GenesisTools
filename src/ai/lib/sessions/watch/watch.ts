@@ -298,6 +298,9 @@ async function withScreenDialogs(events: WatchEvent[], cache: Map<string, Screen
     }
 }
 
+/** How much earlier than the turn's first record its prompt may be stamped (clocks of two writers). */
+const PROMPT_SLACK_MS = 5_000;
+
 /** A `prompt` event gets the prompt in the user's own words (a harness delivery or a summary is skipped). */
 async function withPrompts(events: WatchEvent[]): Promise<void> {
     await Promise.all(
@@ -309,8 +312,16 @@ async function withPrompts(events: WatchEvent[]): Promise<void> {
                         kind: event.session.provider,
                         transcriptPath: event.session.filePath,
                     });
-                    event.text =
-                        prompt?.text ?? "(no prompt in the user's own words: a delivered message or a summary)";
+                    // The newest own prompt may be older than this turn: a task result or an agent's message opened
+                    // it. Then it is no prompt, and an older prompt must not read as a new one.
+                    const opened = event.session.turnStartedAt;
+                    const at = prompt?.at ? Date.parse(prompt.at) : Number.NaN;
+                    if (prompt && (opened === null || !Number.isFinite(at) || at >= opened - PROMPT_SLACK_MS)) {
+                        event.text = prompt.text;
+                        return;
+                    }
+
+                    event.kind = "turn-start";
                 } catch (err) {
                     log.debug({ err, session: event.session.sessionId }, "the new prompt could not be read");
                 }
