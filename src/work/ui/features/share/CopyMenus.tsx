@@ -18,6 +18,7 @@ import {
     viewLink,
 } from "@app/work/ui/features/share/share";
 import { useSelection } from "@app/work/ui/lib/selection";
+import { Button } from "@ui/arc/button/button";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -25,8 +26,7 @@ import {
     DropdownMenuLabel,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
-} from "@genesiscz/utils/ui/components/dropdown-menu";
-import { Button } from "@ui/arc/button/button";
+} from "@ui/vitrinka/atoms/dropdown-menu";
 import { Check, Copy, Share2 } from "lucide-react";
 import { copyText, downloadText, useCopied } from "./clipboard";
 
