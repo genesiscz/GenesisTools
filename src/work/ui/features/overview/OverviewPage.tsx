@@ -597,7 +597,11 @@ function NumberCell({ value, tone, to }: { value: number; tone?: "danger"; to?: 
     return (
         <td className="py-1 ps-3 text-end">
             {to !== undefined && value > 0 ? (
-                <Link to="/p/$project/triage" params={{ project: to.project }} className="hover:underline">
+                <Link
+                    to="/p/$project/triage"
+                    params={{ project: to.project }}
+                    className="relative hover:underline after:absolute after:-inset-x-2 after:-inset-y-1 after:content-['']"
+                >
                     {text}
                 </Link>
             ) : (
