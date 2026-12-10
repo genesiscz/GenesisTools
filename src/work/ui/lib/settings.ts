@@ -77,6 +77,8 @@ const settingsShape = {
     defaultView: z.catch(z.enum(WORK_VIEWS), "tree"),
     /** Where an item's detail opens. */
     detailPlacement: z.catch(z.enum(DETAIL_PLACEMENTS), "drawer"),
+    /** The detail's width per host as its grip left it (px). A host with none takes its own default. */
+    detailWidth: z.catch(z.object({ drawer: z.optional(z.int().check(z.minimum(240), z.maximum(4000))) }), {}),
     /** Show done and dropped items when the URL does not say. */
     showClosed: z.catch(z.boolean(), false),
     /** How many levels of the tree are open at first. */
@@ -203,6 +205,8 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     density: "Row height in the lists: compact (32 px) or comfortable (40 px).",
     defaultView: "The view a project opens in when its address names none.",
     detailPlacement: "Where an item opens: beside the list, on its own page, or over the list.",
+    detailWidth:
+        "The width of the side panel, as its grip on the left edge left it; before the first drag it takes 30rem or 42% of the window.",
     showClosed: "Show done and dropped items when the address does not say.",
     treeOpenLevels: "How many levels of the tree are open when a project opens.",
     toastOnRemoteChange: "A short note when another session or the CLI changes an item on screen.",
