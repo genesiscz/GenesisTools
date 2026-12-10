@@ -8,6 +8,7 @@ public final class WorkOutlinePreferences: ObservableObject {
     public static let shared = WorkOutlinePreferences()
     static let openLevelsKey = "genesiskit.work.outline.openLevels"
     static let dragKey = "genesiskit.work.outline.dragToMove"
+    static let rowActionsKey = "genesiskit.work.rowActions"
     /// The plan-tree rows a reader opened or closed against the open-levels setting, per project (`WorkFoldStore`).
     static let foldKey = "genesiskit.work.outline.fold"
     private let store: UserDefaults
@@ -20,11 +21,17 @@ public final class WorkOutlinePreferences: ObservableObject {
     @Published public var dragToMove: Bool {
         didSet { store.set(dragToMove, forKey: Self.dragKey) }
     }
+    /// Every row of a list with an inspector draws its Finish and Drop under its title. Off: the selected item's
+    /// inspector holds them, and a row is one line.
+    @Published public var actionsOnRows: Bool {
+        didSet { store.set(actionsOnRows, forKey: Self.rowActionsKey) }
+    }
 
     public init(store: UserDefaults = .standard) {
         self.store = store
         openLevels = store.object(forKey: Self.openLevelsKey) as? Int ?? WorkOutlineFolds.defaultOpenLevels
         dragToMove = store.object(forKey: Self.dragKey) as? Bool ?? true
+        actionsOnRows = store.object(forKey: Self.rowActionsKey) as? Bool ?? false
     }
 
     /// The depth above which rows start open.

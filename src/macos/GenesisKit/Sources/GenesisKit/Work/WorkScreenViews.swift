@@ -6,10 +6,20 @@ private struct CompactWorkRowsKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// A row draws its Finish, Drop and other verbs on a line of their own under its title.
+private struct WorkRowActionsKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 private extension EnvironmentValues {
     var compactWorkRows: Bool {
         get { self[CompactWorkRowsKey.self] }
         set { self[CompactWorkRowsKey.self] = newValue }
+    }
+
+    var workRowActions: Bool {
+        get { self[WorkRowActionsKey.self] }
+        set { self[WorkRowActionsKey.self] = newValue }
     }
 }
 
@@ -174,8 +184,11 @@ public struct WorkItemsView: View, Equatable {
                 }
             } else { sections(items) }
         }
+        .overlay(alignment: .topTrailing) { listOptions(hasOutline: items.hasOutline) }
         .accessibilityIdentifier("work-items")
         .environment(\.compactWorkRows, compact)
+        // A list with an inspector beside it keeps the verbs there; a list without one (a preview) keeps them on rows.
+        .environment(\.workRowActions, projection == nil || outlinePreferences.actionsOnRows)
         .onGeometryChange(for: Bool.self) { $0.size.width < 510 } action: { compact = $0 }
     }
 
@@ -353,26 +366,36 @@ public struct WorkItemsView: View, Equatable {
             }
             .modifier(WorkOutlineRestingDropTarget(active: outlinePreferences.dragToMove && projection != nil))
         }
-        .overlay(alignment: .topTrailing) { outlineOptions }
     }
 
-    /// The plan tree's settings, beside the tree they change.
-    private var outlineOptions: some View {
+    /// The list's settings, at the top of the list they change: the verbs on every row, and the plan tree's when the
+    /// project has one.
+    private func listOptions(hasOutline: Bool) -> some View {
         let preferences = outlinePreferences
         return MenuButton(items: {
-            [.submenu("Levels open at first", [1, 2, 3, 0].map { levels in
-                MenuButtonItem.action(levels == 0 ? "Every level" : Plural.count(levels, "level"),
-                                      checked: preferences.openLevels == levels,
-                                      identifier: "work-outline-open-\(levels)") { preferences.openLevels = levels }
-            }),
-             .action("Drag a row onto another row to move it", checked: preferences.dragToMove,
-                     identifier: "work-outline-drag") { preferences.dragToMove.toggle() }]
+            var items: [MenuButtonItem] = []
+            if projection != nil {
+                items.append(.action("Show Finish and Drop under every row", checked: preferences.actionsOnRows,
+                                     identifier: "work-row-actions") { preferences.actionsOnRows.toggle() })
+            }
+            if hasOutline {
+                items.append(.submenu("Plan tree levels open at first", [1, 2, 3, 0].map { levels in
+                    MenuButtonItem.action(levels == 0 ? "Every level" : Plural.count(levels, "level"),
+                                          checked: preferences.openLevels == levels,
+                                          identifier: "work-outline-open-\(levels)") { preferences.openLevels = levels }
+                }))
+                items.append(.action("Drag a plan-tree row onto another row to move it", checked: preferences.dragToMove,
+                                     identifier: "work-outline-drag") { preferences.dragToMove.toggle() })
+            }
+            return items
         }) {
             Image(systemName: "ellipsis.circle").font(.system(size: 12)).foregroundStyle(KitPalette.dim)
         }
-        .instantTooltip("Plan tree options")
-        .accessibilityLabel("Plan tree options")
+        .instantTooltip("List options")
+        .accessibilityLabel("List options")
         .accessibilityIdentifier("work-outline-options")
+        .opacity(projection != nil || hasOutline ? 1 : 0)
+        .disabled(projection == nil && !hasOutline)
     }
 
     /// Every section folds, and its header carries the scroll ID a count elsewhere jumps to.
@@ -568,6 +591,7 @@ public struct WorkItemsView: View, Equatable {
 
     private struct ItemRow: View, Equatable {
         @Environment(\.compactWorkRows) private var compact
+        @Environment(\.workRowActions) private var rowActions
         @Environment(\.workSelectionReveal) private var reveal
         let value: WorkRowValue
         let detail: String?
@@ -628,8 +652,9 @@ public struct WorkItemsView: View, Equatable {
                     Text(detail).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(2)
                         .padding(.leading, 24)
                 }
-                // The actions have their own line under the row: labelled buttons need the room, and they wrap.
-                if showActions {
+                // The actions have their own line under the row: labelled buttons need the room, and they wrap. Beside
+                // an inspector they stay there by default, so a row is one line and the list shows twice the items.
+                if showActions, rowActions {
                     actions(ref: value.ref, title: value.title, state: value.state, accept: accept)
                         .padding(.leading, 24)
                 }
