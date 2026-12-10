@@ -67,6 +67,17 @@ struct WorkPropertyRow<Value: View>: View {
     }
 }
 
+extension View {
+    /// A hairline in the gap above a row of an inspector list (its blockers, its triggers), instead of a box around it.
+    func workRowDivider(_ shown: Bool, gap: CGFloat = 8) -> some View {
+        overlay(alignment: .top) {
+            if shown {
+                Rectangle().fill(KitPalette.hairline).frame(height: 1).offset(y: -gap / 2).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 /// The words of the property values the store keeps as plain text.
 enum WorkPropertyWords {
     /// An estimate in hours: "2 h", "1.5 h", "45 min". Text that is no number stays as it is.
@@ -197,6 +208,8 @@ struct WorkItemProperties<Assignee: View>: View {
                 Label(WorkWords.state(item.state), systemImage: WorkStateLook.symbol(item.state))
                     .foregroundStyle(WorkStateLook.color(item.state))
             }
+            // A bug or an incident is judged; another type shows a severity only when it has one.
+            if item.severity != nil || ["bug", "incident"].contains(item.type) {
             WorkPropertyRow("Severity") {
                 if let severity = item.severity {
                     Badge(WorkWords.severity(severity),
@@ -204,6 +217,7 @@ struct WorkItemProperties<Assignee: View>: View {
                 } else {
                     Text("Not judged").foregroundStyle(.secondary)
                 }
+            }
             }
             ForEach(otherFields, id: \.self) { key in
                 WorkPropertyRow(WorkWords.field(key)) { text(field(key) ?? "") }
