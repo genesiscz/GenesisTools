@@ -662,7 +662,9 @@ extension HubWorkTests {
             WorkProjectsList(screen: screen, filter: "", openProject: { screen.project = $0 }).frame(width: 200)
             WorkMain(screen: screen, preferences: preferences)
         }
-        .frame(width: width, height: 1000)
+        // 1200 pt: the inspector also holds the assignee, the snooze and the outside blockers, and History stays in
+        // the picture below them.
+        .frame(width: width, height: 1200)
         .background(Color.black)
         .environment(\.colorScheme, .dark)
         return try HubInboxUXTests.render(view: AnyView(view), name: name, folderKey: "HUB_WORK_SHOTS")
