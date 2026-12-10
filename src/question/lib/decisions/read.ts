@@ -382,7 +382,7 @@ const TABLE_ROW = /^\s*\|/;
 
 /**
  * A label, not a sentence to the user: a heading, a bold-only line, a table row. A reply that repeats the user's
- * question as a bold label and answers it below asks nothing (col-fe, 2026-12-09). A `❓` line is always an ask.
+ * question as a bold label and answers it below asks nothing (2026-12-09). A `❓` line is always an ask.
  */
 function isLabelLine(line: string): boolean {
     return !line.includes("❓") && (isHeadingLine(line) || BOLD_ONLY.test(line) || TABLE_ROW.test(line));
