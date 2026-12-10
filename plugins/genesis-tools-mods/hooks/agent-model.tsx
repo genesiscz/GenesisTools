@@ -10,12 +10,34 @@
 // - The agents panel row and the `Agent "…" finished` line draw the description `agent.spawn` passes on, which
 //   also covers a fork (its model is the parent's, known only at the spawn) and a call a plugin made.
 //
+// Never in auto mode: its server classifier reviews the Agent call as the model streamed it, and a call whose
+// recorded input differs is refused with "a hook changed this call's input after auto mode reviewed it" (live,
+// 2026-12-10, w_zpzwg4ls: every background Agent call failed twice). The engine gives `turn.step` no permission mode,
+// so the last classic hook payload names it (`noteMode`; `UserPromptSubmit` fires before each turn, `PostToolUse`
+// after each call), and while it is unknown the stream stays as streamed. The `agent.spawn` rewrite is safe there:
+// it comes after the review, so in auto mode the panel row and the finished line still carry the model.
+//
 // Named only when the model is known before the spawn: the call's `model` parameter, or the parent's model for a
 // fork. Without either, the agent's own definition or the default subagent model decides later, so the
 // description stays as it was rather than guess.
 import type { AgentSpawnInput, HookStream, TurnStepChunk, TurnStepResult } from "claude-code";
 import { type Format, modelLabel, modelPrefix } from "./model-label";
 import { isRecord } from "./shared";
+
+/** The session's permission mode, as the last classic hook payload named it; unknown after a load or a reload. */
+let permissionMode: string | undefined;
+
+/** Remembers the permission mode a classic hook payload carries (`permission_mode`); other payloads change nothing. */
+export function noteMode(e: unknown): void {
+    if (isRecord(e) && typeof e.permission_mode === "string") {
+        permissionMode = e.permission_mode;
+    }
+}
+
+/** True when the stream may carry the model: the mode is known and is not auto mode, whose classifier sees the call. */
+export function streamTakesModel(): boolean {
+    return permissionMode !== undefined && permissionMode !== "auto";
+}
 
 /** `sonnet · Pair one`, or `(S) Pair one` in the short form; a description that already has it stays. */
 function withModel(description: string, label: string, format: Format): string {
