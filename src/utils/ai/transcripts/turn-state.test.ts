@@ -58,6 +58,21 @@ function claudeAssistant(
 }
 
 describe("claudeTurnState", () => {
+    it("reads a request the API refused (a usage limit) as an ended turn with its error, not as a stall", () => {
+        const refused = {
+            ...claudeAssistant(5, [{ type: "text", text: "You've hit your 5-hour limit" }], "stop_sequence"),
+            isApiErrorMessage: true,
+            error: "rate_limit",
+        };
+        const snap = claudeTurnState(input([claudeUser(0), refused], 3600));
+
+        expect(snap.state).toBe("AWAITING-INPUT");
+        expect(snap.turnEnded).toBe(true);
+        expect(snap.turnError).toBe("rate_limit: You've hit your 5-hour limit");
+        // The control: a reply that finished carries no error.
+        expect(claudeTurnState(input([claudeUser(0), claudeAssistant(5, [], "end_turn")], 3600)).turnError).toBeNull();
+    });
+
     it("is RUNNING while the last record is a tool call", () => {
         const snap = claudeTurnState(
             input([claudeUser(0), claudeAssistant(5, [{ type: "tool_use", name: "Bash", input: {} }], "tool_use")], 10)
@@ -83,6 +98,27 @@ describe("claudeTurnState", () => {
         expect(snap.lastText).toBe("first part\nsecond part");
         expect(snap.asksQuestion).toBe(false);
         expect(snap.lastEventAt).toBe(T0 + 6000);
+    });
+
+    it("an idle compaction opens no turn: the turn that ended before it stays ended", () => {
+        const snap = claudeTurnState(
+            input(
+                [
+                    claudeUser(0),
+                    claudeAssistant(5, [{ type: "text", text: "done" }], "end_turn", "msg_a"),
+                    { type: "system", timestamp: iso(60), subtype: "compact_boundary" },
+                    {
+                        ...claudeUser(60, "This session is being continued from a previous conversation"),
+                        isCompactSummary: true,
+                    },
+                ],
+                90
+            )
+        );
+
+        expect(snap.turnStartedAt).toBe(T0);
+        expect(snap.state).not.toBe("RUNNING");
+        expect(snap.state).not.toBe("STALLED");
     });
 
     it("keeps an earlier message out of the last message text", () => {
@@ -359,6 +395,22 @@ describe("readTurnState", () => {
         expect(snap?.earliestTailEventAt).toBe(T0);
         expect(readTurnState("claude", empty, { stallTimeoutMs: 900_000 })).toBeNull();
         expect(readTurnState("claude", join(dir, "missing.jsonl"), { stallTimeoutMs: 900_000 })).toBeNull();
+    });
+
+    it("a finished turn under more bookkeeping than one tail holds still reads as finished", () => {
+        const dir = mkdtempSync(join(tmpdir(), "turn-state-"));
+        const file = join(dir, "idle.jsonl");
+        const turn = [claudeUser(0), claudeAssistant(5, [{ type: "text", text: "done" }], "end_turn")];
+        // What a session idle for days collects after its last reply: a notice per plugin reload.
+        const notice = { type: "system", subtype: "informational", timestamp: iso(60), content: "x".repeat(1000) };
+        const notices = Array.from({ length: 320 }, () => notice);
+        writeFileSync(file, `${[...turn, ...notices].map((line) => SafeJSON.stringify(line)).join("\n")}\n`);
+
+        const snap = readTurnState("claude", file, { stallTimeoutMs: 900_000 });
+
+        expect(snap?.state).toBe("AWAITING-INPUT");
+        expect(snap?.turnEnded).toBe(true);
+        expect(snap?.lastText).toBe("done");
     });
 
     it("gives a Grok turn the byte offset its opening record starts at, so a repeated prompt in one second is told apart", () => {
