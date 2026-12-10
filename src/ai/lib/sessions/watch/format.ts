@@ -40,6 +40,8 @@ const KIND_WORDS: Record<WatchEventKind, string> = {
     stalled: "stalled",
     idle: "turn cut off",
     ended: "process ended",
+    "turn-start": "working again",
+    "decision-closed": "decision settled",
     "agent-start": "sub-agent started",
     "agent-end": "sub-agent ended",
     decision: "decision",
@@ -48,6 +50,7 @@ const KIND_WORDS: Record<WatchEventKind, string> = {
 function kindColor(kind: WatchEventKind, c: Colors): (text: string) => string {
     switch (kind) {
         case "turn-end":
+        case "decision-closed":
             return (text) => c.bold(c.green(text));
         case "question":
         case "permission":
@@ -147,6 +150,25 @@ function body(event: WatchEvent): { lead: string; text: string } {
                 lead: "the session sits at its prompt; its last turn never ended (Esc, an error or a limit)",
                 text: "",
             };
+        case "turn-start":
+            return { lead: "a new turn runs (a prompt, an answer or a dialog choice reached it)", text: "" };
+        case "decision-closed": {
+            const decision = event.decision;
+            const outcome = event.outcome;
+            if (!decision || !outcome) {
+                return { lead: "", text: "" };
+            }
+
+            const how = [
+                outcome.state,
+                outcome.option ? `option ${outcome.option}` : "",
+                outcome.via ? `via ${outcome.via}` : "",
+            ].filter(Boolean);
+            return {
+                lead: `${decisionRef(event.tag, decision)} ${decision.title ?? "untitled"}: ${how.join(", ")}`,
+                text: outcome.answer ?? "",
+            };
+        }
         case "agent-start":
             return { lead: agentName(event), text: "" };
         case "agent-end":

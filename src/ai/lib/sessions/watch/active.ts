@@ -10,7 +10,13 @@ import { logger } from "@genesiscz/utils/logger";
 import type { AgentSessionRow } from "../agent-session-rows";
 import { registryDialog, registryIdle } from "./dialog";
 import type { WatchSource } from "./source";
-import type { WatchAgentView, WatchDecisionView, WatchSessionState, WatchSessionView } from "./types";
+import type {
+    WatchAgentView,
+    WatchDecisionOutcome,
+    WatchDecisionView,
+    WatchSessionState,
+    WatchSessionView,
+} from "./types";
 
 const log = logger.child({ component: "ai:sessions-watch" });
 
@@ -185,7 +191,15 @@ export function agentLastText(agent: WatchAgentView, now: number): string {
     return turnStateOf(agent.provider, agent.filePath, now)?.lastText ?? "";
 }
 
-let decisionCache: { mtime: number; size: number; bySession: Map<string, WatchDecisionView[]> } | undefined;
+interface DecisionCache {
+    mtime: number;
+    size: number;
+    bySession: Map<string, WatchDecisionView[]>;
+    /** Every decision of the log by id, so one that stopped waiting can say how. */
+    byId: Map<string, { decision: WatchDecisionView; outcome: WatchDecisionOutcome }>;
+}
+
+let decisionCache: DecisionCache | undefined;
 
 function decisionView(row: DecisionRecord): WatchDecisionView {
     const shown = shownDecisionText({ prompt: row.prompt, options: row.options, type: kindOf(row) });
@@ -198,33 +212,62 @@ function decisionView(row: DecisionRecord): WatchDecisionView {
     };
 }
 
-/** The decisions that wait for the human, by session; read again only when the decision log changed. */
-export function openDecisionsBySession(file = decisionFiles().file): Map<string, WatchDecisionView[]> {
+/** The decision log, read again only when it changed. */
+function readDecisionCache(file: string): DecisionCache | undefined {
     let stat: { mtimeMs: number; size: number };
     try {
         stat = statSync(file);
     } catch (err) {
         log.debug({ err, file }, "no decision log");
-        return new Map();
+        return undefined;
     }
 
     if (decisionCache && decisionCache.mtime === stat.mtimeMs && decisionCache.size === stat.size) {
-        return decisionCache.bySession;
+        return decisionCache;
     }
 
     const bySession = new Map<string, WatchDecisionView[]>();
+    const byId: DecisionCache["byId"] = new Map();
     for (const row of readDecisions(file)) {
-        if (kindOf(row) !== "decision" || !waitsOnHuman(row)) {
+        if (kindOf(row) !== "decision") {
+            continue;
+        }
+
+        const decision = decisionView(row);
+        byId.set(row.id, {
+            decision,
+            outcome: {
+                state: row.state,
+                option: row.option ?? null,
+                answer: row.answer ?? null,
+                via: row.answeredVia ?? null,
+            },
+        });
+
+        if (!waitsOnHuman(row)) {
             continue;
         }
 
         const list = bySession.get(row.sessionId) ?? [];
-        list.push(decisionView(row));
+        list.push(decision);
         bySession.set(row.sessionId, list);
     }
 
-    decisionCache = { mtime: stat.mtimeMs, size: stat.size, bySession };
-    return bySession;
+    decisionCache = { mtime: stat.mtimeMs, size: stat.size, bySession, byId };
+    return decisionCache;
+}
+
+/** A decision of the log by id, with how it stands now; undefined for an id the log does not hold. */
+export function decisionOutcome(
+    id: string,
+    file = decisionFiles().file
+): { decision: WatchDecisionView; outcome: WatchDecisionOutcome } | undefined {
+    return readDecisionCache(file)?.byId.get(id);
+}
+
+/** The decisions that wait for the human, by session; read again only when the decision log changed. */
+export function openDecisionsBySession(file = decisionFiles().file): Map<string, WatchDecisionView[]> {
+    return readDecisionCache(file)?.bySession ?? new Map();
 }
 
 export interface ActiveSessionsOptions extends Omit<SelectOptions, "now"> {

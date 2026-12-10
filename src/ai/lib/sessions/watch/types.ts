@@ -45,6 +45,15 @@ export interface WatchDecisionView {
     options: string[];
 }
 
+/** How a decision stopped waiting: its state in the decision log, the picked letters and the answer text. */
+export interface WatchDecisionOutcome {
+    state: string;
+    option: string | null;
+    answer: string | null;
+    /** Where the answer came from (`inbox`, `agent`, `automatic_heuristic`), when the log says. */
+    via: string | null;
+}
+
 export interface WatchSessionView {
     sessionId: string;
     provider: AccountProviderAlias;
@@ -78,6 +87,8 @@ export type WatchEventKind =
     | "stalled"
     | "idle"
     | "ended"
+    | "turn-start"
+    | "decision-closed"
     | "agent-start"
     | "agent-end"
     | "decision";
@@ -91,6 +102,8 @@ export interface WatchEvent {
     text?: string;
     agent?: WatchAgentView;
     decision?: WatchDecisionView;
+    /** With `decision-closed`: how the decision stopped waiting. */
+    outcome?: WatchDecisionOutcome;
     /** The dialog on the session's screen (a permission prompt, a question), with every option; read on a change. */
     dialog?: ScreenDialog;
 }

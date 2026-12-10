@@ -4,7 +4,7 @@ import type { AgentSessionRow } from "../agent-session-rows";
 import { selectSessions, withProcess } from "./active";
 import { eventLine, renderEvent } from "./format";
 import type { WatchSource } from "./source";
-import { emptyWatchState, type WatchAgentView, type WatchSessionView } from "./types";
+import { emptyWatchState, type WatchAgentView, type WatchEvent, type WatchSessionView } from "./types";
 import { diffTick } from "./watch";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
@@ -271,5 +271,27 @@ describe("renderEvent", () => {
         expect(block.includes("\u001b[")).toBe(false);
         expect(renderEvent(event, { now: NOW, reply: "line", color: false })).toBe(eventLine(event, NOW));
         expect(renderEvent(event, { now: NOW, reply: "full", color: true })).toContain("\u001b[");
+    });
+});
+
+describe("decisions that stop waiting, and turns that start", () => {
+    test("an answered decision is told with its option and answer; a session that works again says so", () => {
+        const agentText = (a: WatchAgentView) => `result of ${a.id}`;
+        const asked = view("s1", { state: "waiting-for-you", decisions: [decision] });
+        const first = diffTick({ state: emptyWatchState(), views: [asked], now: NOW, fresh: true, agentText });
+        const outcome = { state: "answered", option: "b", answer: "drop it", via: "inbox" };
+        const next = diffTick({
+            state: first.state,
+            views: [view("s1", { state: "working", decisions: [] })],
+            now: NOW + 1,
+            fresh: false,
+            agentText,
+            decisionOutcome: (id) => (id === decision.id ? { decision, outcome } : undefined),
+        });
+
+        expect(next.events.map((event) => event.kind)).toEqual(["decision-closed", "turn-start"]);
+        expect(eventLine(next.events[0] as WatchEvent, NOW)).toBe(
+            "[S1 s1 work-web · project @ main] decision-closed: S1-D7 Keep the cache?: answered, option b, via inbox. Last: drop it"
+        );
     });
 });

@@ -6,12 +6,14 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
-import { activeSessions, agentLastText, type SelectOptions } from "./active";
+import { activeSessions, agentLastText, decisionOutcome, type SelectOptions } from "./active";
 import { screenDialog } from "./dialog";
 import { readWatchSource, type WatchSource } from "./source";
 import {
     emptyWatchState,
     type WatchAgentView,
+    type WatchDecisionOutcome,
+    type WatchDecisionView,
     type WatchEvent,
     type WatchOrigin,
     type WatchSessionMemory,
@@ -50,6 +52,7 @@ export function diffTick({
     now,
     fresh,
     agentText,
+    decisionOutcome,
 }: {
     state: WatchState;
     views: readonly WatchSessionView[];
@@ -57,6 +60,8 @@ export function diffTick({
     /** True on the first tick of a watch with no remembered state: new sessions are its snapshot. */
     fresh: boolean;
     agentText: (agent: WatchAgentView) => string;
+    /** A decision of the log by id with how it stands now; a decision that stopped waiting is told with it. */
+    decisionOutcome?: (id: string) => { decision: WatchDecisionView; outcome: WatchDecisionOutcome } | undefined;
 }): { events: WatchEvent[]; state: WatchState } {
     const next: WatchState = { ...state, sessions: { ...state.sessions } };
     const events: WatchEvent[] = [];
@@ -120,6 +125,18 @@ export function diffTick({
             if (!known.decisions.includes(decision.id)) {
                 event({ kind: "decision", decision });
             }
+        }
+
+        const open = new Set(view.decisions.map((decision) => decision.id));
+        for (const id of known.decisions) {
+            const closed = open.has(id) ? undefined : decisionOutcome?.(id);
+            if (closed) {
+                event({ kind: "decision-closed", decision: closed.decision, outcome: closed.outcome });
+            }
+        }
+
+        if (view.state === "working" && known.state !== "working" && known.state !== "stalled") {
+            event({ kind: "turn-start" });
         }
 
         next.sessions[view.sessionId] = memoryOf(view, known.tag);
@@ -203,7 +220,14 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         }
 
         const views = activeSessions({ ...options, source, now });
-        const diff = diffTick({ state, views, now, fresh, agentText: (agent) => agentLastText(agent, now) });
+        const diff = diffTick({
+            state,
+            views,
+            now,
+            fresh,
+            agentText: (agent) => agentLastText(agent, now),
+            decisionOutcome: (id) => decisionOutcome(id),
+        });
         state = diff.state;
         fresh = false;
         await withScreenDialogs(diff.events, dialogs);
@@ -227,6 +251,11 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         }
 
         await Bun.sleep(queue.length > 0 ? Math.min(1_000, options.tickMs) : options.tickMs);
+    }
+
+    // The state file already counts these events as told: a watch that stops (a server drain, --until) prints them now.
+    if (queue.length > 0 && lastOrigin) {
+        options.write(queue.splice(0), { origin: lastOrigin, originChanged: false });
     }
 }
 
