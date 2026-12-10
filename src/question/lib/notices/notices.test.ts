@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import type { ChannelName, NotificationEvent } from "@genesiscz/utils/notifications";
 import { memoryActTokenStore } from "../act/tokens";
-import { postDecisionNotices } from "../decisions/notify";
+import { postDecisionNotices, telegramDecisionBody } from "../decisions/notify";
 import type { DecisionRecord } from "../decisions/store";
+import { fitDecisionText } from "../decisions/telegram-text";
 import { hubItemClickCommand } from "../hub-link";
 import { closeNoticeItems, NOTICE_IDS, type NoticeDeps, noticeItem, postNotice, recordNotice } from "./notices";
 import { memoryNoticeStore } from "./store";
@@ -160,9 +161,15 @@ describe("decision notices", () => {
         const { deps, posted, store } = fakeDeps();
         const tokens = memoryActTokenStore();
         const row = decision();
-        expect(await postDecisionNotices([row], { notices: deps, tokens, bundle: tmpdir(), phoneEnabled: true })).toBe(
-            true
-        );
+        expect(
+            await postDecisionNotices([row], {
+                notices: deps,
+                tokens,
+                bundle: tmpdir(),
+                phoneEnabled: true,
+                telegramEnabled: false,
+            })
+        ).toBe(true);
         expect(posted.map((event) => event.id)).toEqual([NOTICE_IDS.decision(row.id)]);
         const push = posted[0]!;
         expect(push.only).toEqual(["phone"]);
@@ -182,7 +189,13 @@ describe("decision notices", () => {
             const row = decision();
 
             expect(
-                await postDecisionNotices([row], { notices: deps, tokens, bundle: tmpdir(), phoneEnabled: true })
+                await postDecisionNotices([row], {
+                    notices: deps,
+                    tokens,
+                    bundle: tmpdir(),
+                    phoneEnabled: true,
+                    telegramEnabled: false,
+                })
             ).toBe(true);
 
             const [banner, push] = posted;
@@ -227,6 +240,7 @@ describe("decision notices", () => {
                 tokens: memoryActTokenStore(),
                 bundle: tmpdir(),
                 phoneEnabled: true,
+                telegramEnabled: false,
             });
 
             expect(posted.map((event) => event.id)).toEqual([
@@ -245,7 +259,13 @@ describe("decision notices", () => {
             const tokens = memoryActTokenStore();
             const row = decision({ options: ["memory", "disk", "network"], recommended: "abc" });
 
-            await postDecisionNotices([row], { notices: deps, tokens, bundle: tmpdir(), phoneEnabled: true });
+            await postDecisionNotices([row], {
+                notices: deps,
+                tokens,
+                bundle: tmpdir(),
+                phoneEnabled: true,
+                telegramEnabled: false,
+            });
 
             // The banner and the push go out side by side; the push, with no token to issue, may go first.
             const banner = posted.find((event) => event.id === NOTICE_IDS.post(row.id));
@@ -275,6 +295,7 @@ describe("decision notices", () => {
                 tokens,
                 bundle: tmpdir(),
                 phoneEnabled: false,
+                telegramEnabled: false,
             });
 
             expect(posted[0].actions?.map((action) => action.id)).toEqual(["open-hub"]);
@@ -286,9 +307,113 @@ describe("decision notices", () => {
         const { deps, posted } = fakeDeps();
         const tokens = memoryActTokenStore();
 
-        await postDecisionNotices([decision()], { notices: deps, tokens, bundle: tmpdir(), phoneEnabled: false });
+        await postDecisionNotices([decision()], {
+            notices: deps,
+            tokens,
+            bundle: tmpdir(),
+            phoneEnabled: false,
+            telegramEnabled: false,
+        });
 
         expect(posted.map((event) => event.id)).toEqual([NOTICE_IDS.post("d_1_s-one")]);
         expect(Object.values(tokens.tokens).some((token) => token.surface === "phone")).toBe(false);
+    });
+});
+
+describe("decision messages on the Telegram channel", () => {
+    const long = (n: number, word: string) => Array.from({ length: n }, () => word).join(" ");
+
+    test("each decision goes alone with its whole prompt and every option; the banner skips Telegram", async () => {
+        const { deps, posted } = fakeDeps();
+        const prompt = long(300, "context");
+        const rows = [decision({ prompt }), decision({ id: "d_2_s-one", number: 2, title: "Second" })];
+
+        await postDecisionNotices(rows, {
+            notices: deps,
+            tokens: memoryActTokenStore(),
+            bundle: tmpdir(),
+            phoneEnabled: false,
+            telegramEnabled: true,
+            botTextProjects: [],
+        });
+
+        const telegram = posted.filter((event) => event.only?.includes("telegram"));
+        expect(telegram.map((event) => event.id)).toEqual([
+            NOTICE_IDS.telegram("d_1_s-one"),
+            NOTICE_IDS.telegram("d_2_s-one"),
+        ]);
+        expect(telegram.every((event) => event.only?.length === 1)).toBe(true);
+        expect(telegram[0].message).toContain(prompt);
+        expect(telegram[0].message).toContain("a) memory\nb) disk");
+        expect(telegram[0].message).toContain("Recommended: b");
+        expect(telegram[1].title).toBe("❓ DECISION 2: Second");
+    });
+
+    test("a project the bot already posts with its text gets no second message", async () => {
+        const { deps, posted } = fakeDeps();
+
+        await postDecisionNotices([decision()], {
+            notices: deps,
+            tokens: memoryActTokenStore(),
+            bundle: tmpdir(),
+            phoneEnabled: false,
+            telegramEnabled: true,
+            botTextProjects: ["work"],
+        });
+
+        expect(posted.filter((event) => event.only?.includes("telegram"))).toEqual([]);
+    });
+
+    test("a post of more than 20 sends the newest 20 and one message that names the rest", async () => {
+        const { deps, posted } = fakeDeps();
+        const rows = Array.from({ length: 23 }, (_, index) =>
+            decision({ id: `d_${index + 1}_s-one`, number: index + 1 })
+        );
+
+        await postDecisionNotices(rows, {
+            notices: deps,
+            tokens: memoryActTokenStore(),
+            bundle: tmpdir(),
+            phoneEnabled: false,
+            telegramEnabled: true,
+            botTextProjects: [],
+        });
+
+        const telegram = posted.filter((event) => event.only?.includes("telegram"));
+        expect(telegram).toHaveLength(21);
+        expect(telegram[0].id).toBe(NOTICE_IDS.telegram("d_4_s-one"));
+        expect(telegram[20].title).toBe("3 more decisions wait for you");
+        expect(telegram[20].message).toBe("❓ DECISION 1\n❓ DECISION 2\n❓ DECISION 3");
+    });
+
+    test("the text fits Telegram and keeps every option when the prompt is too long", () => {
+        const options = [`first option ${long(40, "x")}`, "second option", "third option"];
+        const body = telegramDecisionBody(decision({ prompt: long(2000, "prompt"), options }), 3000);
+
+        expect(body.length).toBeLessThanOrEqual(3000);
+        expect(body).toContain(`a) ${options[0]}`);
+        expect(body).toContain("c) third option");
+        expect(body).toContain("… (the rest is in the hub)");
+        expect(body.endsWith("Recommended: b")).toBe(true);
+    });
+
+    test("an option that already starts with its letter gets it once", () => {
+        const body = fitDecisionText(
+            { head: [], prompt: "Which?", options: ["a) separate MR", "b) leave them"], foot: [] },
+            4000
+        );
+
+        expect(body).toBe("Which?\n\na) separate MR\nb) leave them");
+    });
+
+    test("many long options share the room and all stay", () => {
+        const options = Array.from({ length: 8 }, (_, index) => `${index} ${long(200, "option")}`);
+        const body = fitDecisionText({ head: ["work"], prompt: "Pick one.", options, foot: [] }, 4000);
+
+        expect(body.length).toBeLessThanOrEqual(4000);
+        expect(body).toContain("Pick one.");
+        for (const letter of "abcdefgh") {
+            expect(body).toContain(`\n${letter}) `);
+        }
     });
 });

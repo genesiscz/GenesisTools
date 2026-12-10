@@ -21,13 +21,10 @@ import { NOTICE_IDS, type NoticeDeps, noticeItem, postNotice } from "../notices/
 import { needsHuman } from "./notify";
 import { recommendedLetters, shownDecisionText } from "./option-labels";
 import { awaitsAnswer, type DecisionRecord, decisionAskedIn, kindOf } from "./store";
+import { fitDecisionText } from "./telegram-text";
 
 const log = logger.child({ component: "question:decision-telegram" });
 
-/** Telegram's message limit is 4096 characters; the prompt gets this much and the rest of the text fits around it. */
-const PROMPT_MAX = 3000;
-/** One option line's text at most, so a few long options cannot push the message over the limit. */
-const OPTION_MAX = 300;
 /** The whole message at most: leaves room for the outcome or retraction line an edit appends later. */
 const TEXT_MAX = 3800;
 /** Buttons per keyboard row: letters stay large enough to hit on a phone. */
@@ -58,17 +55,14 @@ export function decisionTelegramText(row: DecisionRecord, project: TelegramDecis
     }
 
     const shown = shownDecisionText({ prompt: row.prompt, options: row.options, type: kindOf(row) });
-    const prompt = clip(shown.prompt, PROMPT_MAX);
-    const options = shown.options.map(
-        (option, index) => `${String.fromCharCode(97 + index)}) ${clip(option, OPTION_MAX)}`
-    );
 
-    const how = several ? ["", "Tick any set of letters, then press Send."] : [];
-
-    return clip(
-        [head, where, "", prompt, "", ...options, ...how, ...(recommended ? ["", recommended] : [])]
-            .filter((line, index) => line !== undefined && (line !== "" || index > 1))
-            .join("\n"),
+    return fitDecisionText(
+        {
+            head: [head, where],
+            prompt: shown.prompt,
+            options: shown.options,
+            foot: [several ? "Tick any set of letters, then press Send." : "", recommended ?? ""],
+        },
         TEXT_MAX
     );
 }
