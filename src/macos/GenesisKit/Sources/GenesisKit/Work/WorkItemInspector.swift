@@ -45,6 +45,8 @@ public struct WorkItemInspector: View {
     @FocusState private var commentFocused: Bool
     @State private var choosingParent = false
     @State private var childType = "task"
+    /// Under `WorkInspectorMetrics.twoUpWidth` the properties stand in one column.
+    @State private var narrow = true
     private let externalLink: (String, URL) -> AnyView
 
     public init(model: WorkScreenModel, drafts: WorkItemInspectorDrafts, projectRoot: String?,
@@ -101,11 +103,12 @@ public struct WorkItemInspector: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .measuredWidth("work.inspector", narrowerThan: WorkInspectorMetrics.twoUpWidth, $narrow)
         .accessibilityIdentifier("work.item-inspector")
     }
 
     private func contents(_ detail: WorkItemDetail, ref: String) -> some View {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 14) {
             if let parent = model.parentRef {
                 Button(action: model.returnToContainer) {
                     Label(model.title(for: parent) ?? "Back to container", systemImage: "chevron.left")
@@ -142,13 +145,20 @@ public struct WorkItemInspector: View {
                     }
                 }
             }
-            if WorkRowValue.openStates.contains(detail.item.state) || detail.item.assignee != nil {
-                section("Assignee") {
-                    WorkAssigneeBlock(item: detail.item, pending: model.pending.contains(ref),
-                                      write: { await model.write($0, undo: $1) })
+            let assigns = WorkRowValue.openStates.contains(detail.item.state) || detail.item.assignee != nil
+            WorkItemProperties(item: detail.item, twoUp: !narrow, projectRoot: projectRoot,
+                               assignee: assigns ? WorkAssigneeBlock(item: detail.item, pending: model.pending.contains(ref),
+                                                                     write: { await model.write($0, undo: $1) }) : nil)
+            if let body = nonempty(detail.item.body), body != detail.item.title {
+                section("Description", identifier: "work.detail.description") {
+                    WorkInspectorDocument { WorkInspectorMarkdown(text: body, identifier: "work.detail.description.more") }
                 }
             }
-            fields(detail.item)
+            if let acceptance = nonempty(detail.item.acceptance) {
+                section("Acceptance", identifier: "work.detail.acceptance") {
+                    WorkInspectorDocument { WorkInspectorMarkdown(text: acceptance, identifier: "work.detail.acceptance.more") }
+                }
+            }
             if !detail.item.reminders.isEmpty {
                 section("Reminders") {
                     VStack(alignment: .leading, spacing: 3) {
@@ -165,12 +175,8 @@ public struct WorkItemInspector: View {
                           write: { await model.write($0, undo: $1) },
                           readTriggers: { try await model.triggers(for: ref) },
                           externalLink: externalLink)
-            if let body = detail.item.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               body != detail.item.title {
-                section("Description") { WorkInspectorMarkdown(text: body) }
-            }
             if let members = detail.members, !members.isEmpty {
-                section("Tasks") {
+                section("Tasks", count: members.count) {
                     ForEach(members) { member in
                         WorkInspectorMember(row: member) { model.selectMember(member.ref) }.equatable()
                     }
@@ -178,15 +184,15 @@ public struct WorkItemInspector: View {
             }
             children(detail, ref: ref)
             if !detail.refs.isEmpty {
-                section("References") { references(detail.refs) }
+                section("References", count: detail.refs.count) { references(detail.refs) }
             }
             if !detail.pointers.isEmpty {
-                section("Commits and files") {
+                section("Commits and files", count: detail.pointers.count) {
                     ForEach(detail.pointers) { pointer in pointerRow(pointer) }
                 }
             }
             if !detail.log.isEmpty {
-                section("History") { WorkInspectorHistory(events: detail.log) }
+                section("History", count: detail.log.count) { WorkInspectorHistory(events: detail.log) }
             }
             comment(ref: ref)
         }
@@ -209,7 +215,7 @@ public struct WorkItemInspector: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Reading the item")
             .accessibilityIdentifier("work.detail.loading")
-            fields(item)
+            WorkItemProperties<EmptyView>(item: item, twoUp: !narrow, projectRoot: projectRoot, assignee: nil)
             VStack(alignment: .leading, spacing: 10) {
                 SkeletonBar(width: 110, height: 11)
                 SkeletonLines(count: 4, seed: 2)
@@ -234,15 +240,8 @@ public struct WorkItemInspector: View {
                     .instantTooltip(item.title)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // The type, state, severity and people are properties below; the line under the title names the item.
             WrapLayout(spacing: 8, lineSpacing: 6) {
-                Text(WorkWords.type(item.type)).foregroundStyle(.secondary)
-                Label(WorkWords.state(item.state), systemImage: WorkStateLook.symbol(item.state))
-                    .foregroundStyle(WorkStateLook.color(item.state))
-                if let severity = item.severity {
-                    Badge(WorkWords.severity(severity),
-                          color: ["critical", "high"].contains(severity) ? KitPalette.removed : KitPalette.dim,
-                          look: .tone)
-                }
                 CopyChip(label: ref, value: ref, tooltip: "Copy item reference", what: "item reference")
                     .accessibilityIdentifier("work.detail.copyRef")
                 if let project = item.project { Text(verbatim: project).foregroundStyle(.secondary) }
@@ -251,9 +250,6 @@ public struct WorkItemInspector: View {
                 }
             }
             .font(.system(size: 11))
-            if let worker = item.worker, !worker.isEmpty {
-                Label(worker, systemImage: "person.crop.circle").foregroundStyle(.secondary)
-            }
             if editsTags, let detail = model.itemDetail, detail.item.id == ref {
                 let tags = detail.item.tags ?? []
                 WorkTagField(tags: tags, derived: tags.filter(WorkTagField.stateTags.contains),
@@ -397,12 +393,7 @@ public struct WorkItemInspector: View {
         let text = drafts.binding(key)
         let pending = model.pending.contains(ref) || drafts.sending.contains(key)
         let open = !["done", "dropped"].contains(detail.item.state)
-        return section("Children") {
-            if let rollup = detail.rollup {
-                Text("Open on every level below: \(rollup.open) of \(rollup.total)")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("work.detail.rollup")
-            }
+        return WorkInspectorSection("Children", count: detail.children.count) {
             ForEach(detail.children) { child in
                 WorkInspectorMember(row: child) { model.selectMember(child.ref) }.equatable()
             }
@@ -437,6 +428,14 @@ public struct WorkItemInspector: View {
                         .accessibilityIdentifier("work.detail.child.add")
                 }
             }
+        } accessory: {
+            if let rollup = detail.rollup, rollup.total > 0 {
+                Text("\(rollup.open) of \(rollup.total) open below")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                    .instantTooltip("Open on every level below this item: \(rollup.open) of \(rollup.total)")
+                    .accessibilityLabel("Open on every level below: \(rollup.open) of \(rollup.total)")
+                    .accessibilityIdentifier("work.detail.rollup")
+            }
         }
     }
 
@@ -463,19 +462,6 @@ public struct WorkItemInspector: View {
                     choosingParent = false
                 }
             }
-    }
-
-    @ViewBuilder private func fields(_ item: WorkItemDetail.Item) -> some View {
-        let values = item.fields ?? [:]
-        if let value = nonempty(values["where"]) {
-            section("Where") { WorkInspectorPath(value: value, root: projectRoot) }
-        }
-        if let value = nonempty(values["why"]) { textSection("Why", value) }
-        if let value = nonempty(values["userSees"]) { textSection("What a user sees", value) }
-        if let value = nonempty(item.acceptance) { textSection("Acceptance", value) }
-        ForEach(values.keys.filter { !["where", "why", "userSees"].contains($0) }.sorted(), id: \.self) { key in
-            if let value = nonempty(values[key]) { textSection(WorkWords.field(key), value) }
-        }
     }
 
     private func references(_ refs: [WorkItemDetail.Ref]) -> some View {
@@ -570,12 +556,9 @@ public struct WorkItemInspector: View {
         drafts.submit(key) { text in await model.write(.comment(ref: key.ref, text: text)) }
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        WorkInspectorSection(title, content: content)
-    }
-
-    private func textSection(_ title: String, _ text: String) -> some View {
-        section(title) { Text(verbatim: text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+    private func section<Content: View>(_ title: String, count: Int = 0, identifier: String? = nil,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        WorkInspectorSection(title, count: count, identifier: identifier, content: content)
     }
 
     private func nonempty(_ value: String?) -> String? {
@@ -821,8 +804,12 @@ private struct WorkInspectorEvent: View, Equatable {
     }
 }
 
+/// An item's own markdown at the inspector's document size (`TranscriptMarkdownStyle.workDocument`): twenty-odd lines,
+/// then "Show all".
 private struct WorkInspectorMarkdown: View {
     let text: String
+    /// The identifier of its "Show all".
+    let identifier: String
     @State private var expanded = false
     @State private var height: CGFloat = 0
     private let previewHeight: CGFloat = 340 // Twenty 14 pt lines with 3 pt leading.
@@ -837,8 +824,8 @@ private struct WorkInspectorMarkdown: View {
                     .frame(maxHeight: previewHeight, alignment: .top).clipped()
             }
             if height > previewHeight || expanded {
-                GenDisclosure(isExpanded: $expanded, identifier: "work.detail.description.more",
-                              accessibilityTitle: "Full description") {
+                GenDisclosure(isExpanded: $expanded, identifier: identifier,
+                              accessibilityTitle: "All of the text") {
                     markdown
                 } label: { Text(expanded ? "Show less" : "Show all").font(.callout) }
             }
@@ -847,10 +834,11 @@ private struct WorkInspectorMarkdown: View {
     }
 
     @ViewBuilder private var markdown: some View {
-        if let rendered = GenesisKit.host?.transcriptMarkdown(text, style: .sessionTranscript) {
+        if let rendered = GenesisKit.host?.transcriptMarkdown(text, style: .workDocument) {
             rendered
         } else {
-            Text(.init(text)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            // A host with no renderer: the kit's blocks, so a heading never shows its "##".
+            KitMarkdownBlocksView(blocks: KitMarkdown.blocks(text), headingSizes: [12.5, 12, 12])
         }
     }
 }
@@ -861,7 +849,7 @@ private struct WorkInspectorMarkdownHeight: PreferenceKey {
 }
 
 /// File existence and symlink resolution happen in a task, never during a view-body read.
-private struct WorkInspectorPath: View {
+struct WorkInspectorPath: View {
     let value: String
     let root: String?
     @State private var resolved: WorkInspectorResolvedPath?

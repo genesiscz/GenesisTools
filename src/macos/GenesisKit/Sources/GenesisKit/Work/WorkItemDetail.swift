@@ -28,6 +28,11 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var assignee: String?
         /// The MRs, PRs and ADO work items recorded as blocking it (`fields.blockers`).
         public var blockers: [WorkBlocker] = []
+        /// When it was made, last changed and closed (ISO moments), and who made it.
+        public var createdTs: String?
+        public var updatedTs: String?
+        public var closedTs: String?
+        public var createdByLabel: String?
 
         public init(id: String, title: String, type: String, state: String, project: String? = nil,
                     body: String? = nil, acceptance: String? = nil, severity: String? = nil,
@@ -80,6 +85,7 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
 
         private enum CodingKeys: String, CodingKey {
             case id, title, type, state, project, body, acceptance, severity, worker, tags, rev, fields, createdBy
+            case createdTs, updatedTs, closedTs
         }
 
         public init(from decoder: Decoder) throws {
@@ -95,6 +101,10 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                origin.repoRoot?.hasPrefix("/") == true {
                 checkoutPath = origin.repoRoot
             }
+            createdByLabel = (try? box.decodeIfPresent(WorkDetailActor.self, forKey: .createdBy))?.label
+            createdTs = try? box.decodeIfPresent(String.self, forKey: .createdTs)
+            updatedTs = try? box.decodeIfPresent(String.self, forKey: .updatedTs)
+            closedTs = try? box.decodeIfPresent(String.self, forKey: .closedTs)
             body = try box.decodeIfPresent(String.self, forKey: .body)
             acceptance = try box.decodeIfPresent(String.self, forKey: .acceptance)
             severity = try box.decodeIfPresent(String.self, forKey: .severity)
