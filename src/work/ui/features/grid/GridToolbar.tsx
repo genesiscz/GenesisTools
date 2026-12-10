@@ -113,7 +113,7 @@ export function ColumnList({
                                 <>
                                     <button
                                         type="button"
-                                        className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                                        className="relative rounded-sm p-0.5 text-muted-foreground after:absolute after:-inset-0.5 after:content-[''] hover:text-foreground disabled:opacity-30"
                                         aria-label={`Move ${COLUMN_LABEL[name]} earlier`}
                                         disabled={at <= 0}
                                         onClick={() => onChange(withStep(states, name, -1))}
@@ -122,7 +122,7 @@ export function ColumnList({
                                     </button>
                                     <button
                                         type="button"
-                                        className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                                        className="relative rounded-sm p-0.5 text-muted-foreground after:absolute after:-inset-0.5 after:content-[''] hover:text-foreground disabled:opacity-30"
                                         aria-label={`Move ${COLUMN_LABEL[name]} later`}
                                         disabled={at === trailingShown.length - 1}
                                         onClick={() => onChange(withStep(states, name, 1))}
