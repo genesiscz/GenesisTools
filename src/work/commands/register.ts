@@ -25,6 +25,7 @@ import { ingestLegacyHandoff } from "@genesiscz/utils/work/legacy/shadow";
 import type { CloseCheck } from "@genesiscz/utils/work/model/item";
 import { type ShowResult, showItem } from "@genesiscz/utils/work/read";
 import { setWorkConfigValue, workConfigPath } from "@genesiscz/utils/work/rules/load";
+import { machineSettingPath, machineSettingValue, setMachineSetting } from "@genesiscz/utils/work/rules/machine";
 import { openWorkDb, withWorkDb } from "@genesiscz/utils/work/store/db";
 import type { Command } from "commander";
 import { openLegacySource } from "../adapters/legacy-source";
@@ -401,6 +402,39 @@ function registerTriggerTaskCommands(program: Command): void {
         });
 }
 
+const configSetFormatter = defineFormatter<{ path: string; file: string }>({
+    text: (d) => [`set ${d.path} in ${d.file}`],
+});
+
+/**
+ * `tools work config set <path> <json>`. A machine setting (machine.triggers.*, machine.reminders.*) goes through
+ * setMachineSetting, the writer of the machineSet method, so the CLI and every door share one writer and one set of
+ * bounds; any other path goes through setWorkConfigValue as before. The reply is the same either way.
+ */
+export async function configSetReply(
+    path: string,
+    raw: string,
+    configPath = workConfigPath()
+): Promise<Reply<{ path: string; file: string }>> {
+    let value: unknown;
+
+    try {
+        value = SafeJSON.parse(raw, { strict: true });
+    } catch (error) {
+        return failReply("config set", [errorDiagnostic("BAD_JSON", `The value is not JSON: ${String(error)}`)]);
+    }
+
+    const machine = machineSettingPath(path);
+    const result =
+        machine !== undefined && (value === null || machineSettingValue(value) !== null)
+            ? await setMachineSetting({ path: machine, value: machineSettingValue(value), configPath })
+            : await setWorkConfigValue({ path, value: value === null ? undefined : value, configPath });
+
+    return result.ok
+        ? okReply("config set", { path, file: configPath })
+        : failReply("config set", [errorDiagnostic("CONFIG_REFUSED", result.problem)]);
+}
+
 function registerConfigSet(config: Command | undefined): void {
     config
         ?.command("set")
@@ -411,30 +445,7 @@ function registerConfigSet(config: Command | undefined): void {
         .argument("<json>", 'the value as JSON, e.g. \'{"level":"required"}\'; null removes the key')
         .option("--json", "print the reply object as JSON")
         .action(async (path: string, raw: string, opts: { json?: boolean }) => {
-            const formatter = defineFormatter<{ path: string; file: string }>({
-                text: (d) => [`set ${d.path} in ${d.file}`],
-            });
-            let value: unknown;
-
-            try {
-                value = SafeJSON.parse(raw, { strict: true });
-            } catch (error) {
-                emitAs(
-                    failReply("config set", [errorDiagnostic("BAD_JSON", `The value is not JSON: ${String(error)}`)]),
-                    formatter,
-                    opts
-                );
-                return;
-            }
-
-            const result = await setWorkConfigValue({ path, value: value === null ? undefined : value });
-            emitAs(
-                result.ok
-                    ? okReply("config set", { path, file: workConfigPath() })
-                    : failReply("config set", [errorDiagnostic("CONFIG_REFUSED", result.problem)]),
-                formatter,
-                opts
-            );
+            emitAs(await configSetReply(path, raw), configSetFormatter, opts);
         });
 }
 
@@ -458,6 +469,7 @@ export function registerWorkCommands(program: Command): void {
     commands.get("uiGet")?.alias("ui-get");
     commands.get("uiSet")?.alias("ui-set");
     commands.get("commentEdit")?.alias("comment-edit");
+    commands.get("machineSet")?.alias("machine-set");
     commands.get("commentDelete")?.alias("comment-delete");
     commands.get("triggersRun")?.alias("triggers-run");
     // Sprints (w_jdvvcrif).

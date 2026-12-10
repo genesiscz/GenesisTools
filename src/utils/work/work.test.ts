@@ -871,6 +871,72 @@ describe("triggers (P3)", () => {
         return parse(reply.data);
     }
 
+    test("machineSet writes one machine setting with the CLI's writer: out of bounds refused, read back, undone with from", async () => {
+        // The triggers read needs a door with trigger kinds; machineSet needs none.
+        const s = session(fakePort(new Map()));
+        const file = join(folder, "config.json");
+        const set = (params: Record<string, unknown>, at: WorkSession = s) => callWork("machineSet", params, at);
+        const read = async () =>
+            ok(await callWork("triggers", {}, s), (value) => workMethods.triggers.result.parse(value));
+        const refused: [string, unknown][] = [
+            ["reminders.due.hour", 24],
+            ["reminders.due.hour", -1],
+            ["reminders.due.hour", 8.5],
+            ["reminders.wait.afterDays", 0],
+            ["reminders.wait.afterDays", 366],
+            ["triggers.everyMinutes", 4],
+            ["triggers.batteryEveryMinutes", 1441],
+            ["triggers.onBattery", "never"],
+            ["reminders.due.enabled", "yes"],
+            ["reminders.wait.enabled", 1],
+        ];
+
+        for (const [path, value] of refused) {
+            expect((await set({ path, value })).diagnostics.map((d) => `${d.code}:${d.field}`)).toEqual([
+                "CONFIG_REFUSED:value",
+            ]);
+        }
+
+        expect((await set({ path: "machine.prefix", value: "X" })).ok).toBe(false);
+        expect((await read()).reminders).toEqual({
+            due: { enabled: true, hour: 9 },
+            wait: { enabled: true, afterDays: 7 },
+        });
+
+        expect(await set({ path: "reminders.due.hour", value: 8 })).toMatchObject({
+            ok: true,
+            data: { path: "reminders.due.hour", from: null, to: 8, file },
+        });
+        await set({ path: "reminders.wait.afterDays", value: 14 });
+        await set({ path: "reminders.due.enabled", value: false });
+        await set({ path: "triggers.onBattery", value: "skip" });
+        await set({ path: "triggers.everyMinutes", value: 15 });
+        const written = await read();
+        expect(written.reminders).toEqual({ due: { enabled: false, hour: 8 }, wait: { enabled: true, afterDays: 14 } });
+        expect(written.settings).toMatchObject({ everyMinutes: 15, onBattery: "skip" });
+
+        // The reply's from undoes a write; null (a key that was absent) brings the default back.
+        const again = await set({ path: "reminders.due.hour", value: 10 });
+        expect(again).toMatchObject({ ok: true, data: { from: 8, to: 10 } });
+        await set({ path: "reminders.due.hour", value: 8 });
+        await set({ path: "reminders.due.hour", value: null });
+        expect((await read()).reminders.due.hour).toBe(9);
+
+        // A dry run checks the value and writes nothing; a word typed on a command line reads as JSON.
+        expect(await set({ path: "reminders.wait.afterDays", value: 30 }, session(undefined, true))).toMatchObject({
+            ok: true,
+            data: { from: 14, to: 30 },
+        });
+        expect((await read()).reminders.wait.afterDays).toBe(14);
+        expect(await set({ path: "reminders.due.hour", value: "11" })).toMatchObject({ ok: true, data: { to: 11 } });
+        expect(
+            workFormatters().machineSet.text(
+                { path: "reminders.due.hour", from: 8, to: 11, file },
+                { tty: false, width: 120 }
+            )
+        ).toEqual([`set machine.reminders.due.hour to 11 (was 8) in ${file}`]);
+    });
+
     const report = (reply: Reply<unknown>) => ok(reply, (value) => workMethods.triggersRun.result.parse(value));
     const triggered = (ref: string) =>
         selectChangesAfter(db, 0, 10_000).filter((change) => change.item === ref && change.kind === "triggered");
