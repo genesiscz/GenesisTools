@@ -71,6 +71,8 @@ program
     .name("macos")
     .description("Interact with macOS native frameworks (Mail, Calendar, Contacts, ...)")
     .version("1.0.0")
+    // Root options only before a subcommand, so a subcommand's own flag (`battery rules --json`) reaches it.
+    .enablePositionalOptions()
     .showHelpAfterError(true);
 
 /**

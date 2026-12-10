@@ -66,14 +66,6 @@ async function applyOp(parsed: Parsed<PolicyOpInput>): Promise<void> {
     }
 }
 
-/**
- * `--json` of the subcommand or of `battery` itself: the parent defines it too, and commander gives a parent's option
- * to the parent wherever it stands (`battery rules --json`) unless the root program turns on positional options.
- */
-function wantsJson(command: Command): boolean {
-    return command.optsWithGlobals().json === true;
-}
-
 function collect(value: string, previous: string[]): string[] {
     return [...previous, value];
 }
@@ -82,9 +74,9 @@ function createRulesCommand(): Command {
     const rules = new Command("rules")
         .description("Show or edit the power rules: a TTY editor, else the rules and the commands that change them")
         .option("--json", "the whole view (presets, gates, verdicts, schema) as JSON")
-        .action(async (_opts: unknown, command: Command) => {
+        .action(async (opts: { json?: boolean }) => {
             const cli = await openPower();
-            if (wantsJson(command)) {
+            if (opts.json) {
                 out.result(await cli.methods.view({}));
                 return;
             }
@@ -134,6 +126,8 @@ function createRulesCommand(): Command {
 
 export function registerBatteryCommand(program: Command): void {
     const battery = new Command("battery")
+        // `battery --json` is the status; a subcommand's own `--json` (`battery rules --json`) stays with it.
+        .enablePositionalOptions()
         .description("Battery, power signals and the power rules that hold expensive work on battery")
         .option("--json", "the status view as JSON")
         .action(async (opts: { json?: boolean }) => {
@@ -154,7 +148,7 @@ export function registerBatteryCommand(program: Command): void {
         .option("--for <duration>", "stop after this long")
         .option("--record", "write samples and events into tools metrics")
         .option("--json", "one JSON line per tick and per event")
-        .action(async (opts: { every: string; for?: string; record?: boolean }, command: Command) => {
+        .action(async (opts: { every: string; for?: string; record?: boolean; json?: boolean }) => {
             const everyMs = unwrap(parseDurationFlag({ flag: "--every", text: opts.every, minMs: 1_000 }));
             if (everyMs === null) {
                 return;
@@ -169,7 +163,7 @@ export function registerBatteryCommand(program: Command): void {
             }
 
             const { store } = await openPower();
-            await runMonitor({ store, everyMs, forMs, record: opts.record ?? false, json: wantsJson(command) });
+            await runMonitor({ store, everyMs, forMs, record: opts.record ?? false, json: opts.json === true });
         });
 
     battery
@@ -240,7 +234,7 @@ export function registerBatteryCommand(program: Command): void {
             "battery,40 · ac · lid-closed · low-power · hot · keep-awake=<app|app> · adapter=<W>"
         )
         .option("--json", "the view and the matching gates as JSON")
-        .action(async (gate: string | undefined, opts: { assume?: string }, command: Command) => {
+        .action(async (gate: string | undefined, opts: { assume?: string; json?: boolean }) => {
             let assume: PowerAssume | undefined;
             if (opts.assume !== undefined) {
                 const parsed = parseAssume(opts.assume);
@@ -260,7 +254,7 @@ export function registerBatteryCommand(program: Command): void {
                 return;
             }
 
-            if (wantsJson(command)) {
+            if (opts.json) {
                 out.result({ ...view, gates });
                 return;
             }
@@ -277,8 +271,8 @@ export function registerBatteryCommand(program: Command): void {
         .requiredOption("--command <text>", "the command the gate guards (named in the hold sentence)")
         .option("--where <text>", "where it runs (named in the hold sentence)", "a shell")
         .option("--json", "the verdict as JSON")
-        .action(async (gate: string, opts: { command: string; where: string }, command: Command) => {
-            const json = wantsJson(command);
+        .action(async (gate: string, opts: { command: string; where: string; json?: boolean }) => {
+            const json = opts.json === true;
             const info = gateInfo(gate);
             if (info === null || info.family === "daemon") {
                 out.log.error(
