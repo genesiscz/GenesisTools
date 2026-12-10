@@ -231,3 +231,204 @@ extension WorkWaitsTests {
         }
     }
 }
+
+
+/// The assignee, the snooze, the outside blockers and the reminders of an item (Work follow-ups, phase 2), with the
+/// web's words (src/work/ui/features/grid/EditCell.tsx, GridView.tsx).
+enum WorkPhase2Fixture {
+    static let detailJSON = #"""
+    {
+      "item": {
+        "id": "w_block0001", "title": "Card icon", "type": "task", "state": "open", "project": "Orchard",
+        "fields": {
+          "assignee": "owner",
+          "waitingFor": {"who": "me", "what": "other", "since": "2026-12-09T23:57:42.962Z", "until": "2026-12-15"},
+          "blockers": [
+            {"id": "b6", "kind": "gitlab-mr", "target": "https://gitlab.example.com/acme/shop/-/merge_requests/7",
+             "label": "acme/shop!7", "note": "The API change lands first", "triggers": ["r6", "r6.2"],
+             "addedTs": "2026-12-09T23:57:41.619Z"},
+            {"id": "b7", "target": "Design sign-off", "label": "Design sign-off"}
+          ]
+        }
+      },
+      "refs": {"out": [], "in": []},
+      "pointers": [],
+      "log": [
+        {"seq": 5, "v": 1, "ts": "2026-12-10T08:00:00.000Z", "item": "w_block0001",
+         "actor": {"kind": "agent", "harness": "cli", "sessionTitle": "work-triggers"}, "kind": "reminded",
+         "payload": {"reminder": "wait", "key": "2026-12-01T09:00:00.000Z", "text": "has waited 9 days for Design (review)"},
+         "origin": {"via": "local"}},
+        {"seq": 4, "v": 1, "ts": "2026-12-09T23:58:08.300Z", "item": "w_block0001",
+         "actor": {"kind": "agent", "harness": "cli", "sessionTitle": "work-triggers"}, "kind": "reminded",
+         "payload": {"reminder": "due", "key": "2026-12-10", "text": "due today, 2026-12-10"}, "origin": {"via": "local"}}
+      ]
+    }
+    """#
+
+    static func detail() throws -> WorkItemDetail {
+        try JSONDecoder().decode(WorkItemDetail.self, from: Data(detailJSON.utf8))
+    }
+
+    /// A local moment of a day in December 2026.
+    static func december(_ day: Int, hour: Int = 12) -> Date {
+        Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour)) ?? Date()
+    }
+}
+
+extension WorkWaitsTests {
+    func testTheDetailDecodesTheAssigneeTheSnoozeTheOutsideBlockersAndTheReminders() throws {
+        let detail = try WorkPhase2Fixture.detail()
+        let item = detail.item
+        XCTAssertEqual(item.assignee, "owner")
+        XCTAssertEqual(item.wait?.until, "2026-12-15")
+        XCTAssertEqual(item.wait?.isSnooze, true)
+        XCTAssertEqual(item.blockers.map(\.id), ["b6", "b7"])
+        XCTAssertEqual(item.blockers[0].kindWords, "GitLab MR")
+        XCTAssertEqual(item.blockers[0].triggers, ["r6", "r6.2"])
+        XCTAssertNil(item.blockers[1].kindWords, "a target no kind reads has no kind words")
+        XCTAssertEqual(item.blockers[1].triggers, [])
+        XCTAssertNil(item.fields?["assignee"], "the assignee has its own section, not a text line")
+        XCTAssertNil(item.fields?["blockers"], "the blockers are rows, not a JSON text line")
+        // The activity of a reminder: the verb, and the text the triggers run wrote (payload.text).
+        XCTAssertEqual(detail.log.map(\.action), ["nudged about the wait", "sent a due reminder"])
+        XCTAssertEqual(detail.log.map(\.summary), ["has waited 9 days for Design (review)", "due today, 2026-12-10"])
+    }
+
+    @MainActor
+    func testTheAssigneeEditSendsTheNameOrNullAndItsUndoPutsTheOldOneBack() throws {
+        let item = try WorkPhase2Fixture.detail().item
+        let set = try LiveWorkSource.editParams(ref: "w_1", edit: WorkItemEdit(assignee: .of(" me ")), project: "Orchard")
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(set)) as? [String: Any])
+        XCTAssertEqual(sent["assignee"] as? String, "me")
+        XCTAssertNil(sent["waitingFor"])
+        let clear = try LiveWorkSource.editParams(ref: "w_1", edit: WorkItemEdit(assignee: .clear), project: "Orchard")
+        let cleared = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(clear)) as? [String: Any])
+        XCTAssertTrue(cleared["assignee"] is NSNull)
+        XCTAssertEqual(WorkItemEdit(assignee: .set("alice")).done, "Assignee saved")
+        XCTAssertEqual(WorkItemEdit(assignee: .clear).done, "Assignee removed")
+        XCTAssertEqual(WorkItemEdit(assignee: .clear).verb, "change the assignee of")
+        XCTAssertEqual(WorkItemEdit(assignee: .set("alice")).undoing(item), WorkItemEdit(assignee: .set("owner")))
+        var nobody = item
+        nobody.assignee = nil
+        XCTAssertEqual(WorkItemEdit(assignee: .set("alice")).undoing(nobody), WorkItemEdit(assignee: .clear))
+    }
+
+    @MainActor
+    func testTheSnoozeAndBlockerWritesHaveTheirWordsAndTheListReadsTheSnoozedItems() throws {
+        XCTAssertEqual(WorkScreenAction.snooze(ref: "w_1", until: "2026-12-15").done, "Snoozed until Dec 15")
+        XCTAssertEqual(WorkScreenAction.unsnooze(ref: "w_1").done, "Unsnoozed")
+        XCTAssertEqual(WorkScreenAction.block(ref: "w_1", target: "x").done, "Blocker added")
+        XCTAssertEqual(WorkScreenAction.unblock(ref: "w_1", blocker: "b1").done, "Blocker removed")
+        XCTAssertEqual(WorkScreenAction.block(ref: "w_1", target: "x").verb, "add a blocker to")
+        XCTAssertEqual(WorkScreenAction.unblock(ref: "w_2", blocker: "b1").ref, "w_2")
+        func json(_ value: some Encodable) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
+        }
+        let snoozed = try json(LiveWorkSource.snoozedParams(project: "Orchard"))
+        XCTAssertEqual(snoozed["snoozed"] as? String, "only")
+        XCTAssertEqual(snoozed["fields"] as? [String], ["ref", "waiting"])
+        XCTAssertEqual(snoozed["project"] as? String, "Orchard")
+        // The plan tree reads the snoozed items too, so showing them needs no second read.
+        let outline = try json(LiveWorkSource.outlineParams(project: "Orchard", root: nil))
+        XCTAssertEqual(outline["snoozed"] as? String, "show")
+        XCTAssertEqual(outline["depth"] as? Int, 32)
+        XCTAssertEqual(WorkWaitWords.day("2026-12-15T09:30", time: true, now: WorkPhase2Fixture.december(10)), "Dec 15, 09:30")
+    }
+
+    func testTheSnoozeChoicesAreTomorrowTheNextMondayAndAWeekEachDayOnce() {
+        let wednesday = WorkSnooze.choices(now: WorkPhase2Fixture.december(9))
+        XCTAssertEqual(wednesday.map(\.day), ["2026-12-10", "2026-12-14", "2026-12-16"])
+        XCTAssertEqual(wednesday.map(\.label), ["Tomorrow, Dec 10", "Next Monday, Dec 14", "In a week, Dec 16"])
+        // On a Sunday the next Monday is tomorrow; on a Monday it is a week from today.
+        XCTAssertEqual(WorkSnooze.choices(now: WorkPhase2Fixture.december(13)).map(\.id), ["tomorrow", "week"])
+        XCTAssertEqual(WorkSnooze.choices(now: WorkPhase2Fixture.december(14)).map(\.id), ["tomorrow", "week"])
+        XCTAssertEqual(WorkSnooze.day(WorkPhase2Fixture.december(31, hour: 23)), "2026-12-31")
+    }
+
+    func testTheNotifyGridHasTheDueAndOldWaitColumnsAfterTheTriggerColumn() {
+        let actions = WorkNotifyWords.actions
+        XCTAssertEqual(Array(actions.suffix(3)), ["triggered", "due", "wait-nudge"])
+        XCTAssertEqual(WorkNotifyWords.action("due"), "Due")
+        XCTAssertEqual(WorkNotifyWords.action("wait-nudge"), "Old wait")
+    }
+}
+
+@MainActor
+extension WorkWaitsTests {
+    /// The snoozed wait, the outside blockers and the assignee drawn off screen and read back.
+    func testTheInspectorDrawsTheSnoozeTheOutsideBlockersAndTheAssignee() async throws {
+        let item = try WorkPhase2Fixture.detail().item
+        var other = item
+        other.assignee = "alice"
+        let view = VStack(alignment: .leading, spacing: 20) {
+            WorkAssigneeBlock(item: item, pending: false, write: { _, _ in true })
+            WorkAssigneeBlock(item: other, pending: false, write: { _, _ in true })
+            WorkItemWaits(item: item, pending: false, write: { _, _ in true },
+                          readTriggers: { WorkTriggers() }, externalLink: { title, _ in AnyView(Text(title)) })
+        }
+            .font(.system(size: 12))
+            .padding(16)
+            .frame(width: 460, alignment: .topLeading)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let (window, host) = HostedShot.host(view, size: CGSize(width: 460, height: 760))
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(HostedShot.bitmap(host))
+        if let folder = ProcessInfo.processInfo.environment["WORK_SHOTS"] {
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("work-phase2-inspector.png"))
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
+        let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        for expected in ["me", "Clear", "alice", "Assign to me", "Snoozed", "Snoozed until Dec 15", "Move the snooze",
+                         "Unsnooze now", "Outside blockers", "GitLab MR", "acme/shop", "The API change lands first",
+                         "Design sign-off", "Add blocker"] {
+            XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
+        }
+        XCTAssertFalse(drawn.contains("Waiting for"), "a snooze reads as Snoozed, not as a wait on me")
+    }
+
+    /// The add form of a blocker in a window that never becomes key: Return adds it with the Undo that removes it by its
+    /// address, and Escape closes the form.
+    func testTheBlockerFormAddsOnReturnWithAnUndoAndClosesOnEscape() async throws {
+        var written: [(WorkScreenAction, WorkScreenAction?)] = []
+        var closed = 0
+        let form = WorkBlockerAddForm(ref: "w_block0001", pending: false,
+                                      write: { action, undo in written.append((action, undo)); return true },
+                                      done: { closed += 1 })
+        let window = QuietWindow(AnyView(form.frame(width: 360).environment(\.colorScheme, .dark)),
+                                 size: NSSize(width: 360, height: 200))
+        defer { window.close() }
+        window.claimKey()
+        await window.settle(0.3)
+        XCTAssertNotNil(window.editingText, "the address field takes the keys when the form opens")
+        window.press(.returnKey)
+        await window.settle(0.1)
+        XCTAssertTrue(written.isEmpty, "an empty address writes nothing")
+        await window.settle(0.1)
+        let content = try XCTUnwrap(window.window.contentView)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: try XCTUnwrap(HostedShot.bitmap(content)?.cgImage), with: request)
+        let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        XCTAssertTrue(drawn.contains("Write what blocks it"), "the form says what is missing: \(drawn)")
+        window.type("https://gitlab.example.com/acme/shop/-/merge_requests/8")
+        window.press(.escape)
+        await window.settle(0.1)
+        XCTAssertEqual(closed, 1, "Escape closes the form")
+        XCTAssertTrue(written.isEmpty, "Escape writes nothing")
+        window.press(.returnKey)
+        let end = Date().addingTimeInterval(2)
+        while closed == 1, Date() < end { await window.settle(0.05) }
+        let target = "https://gitlab.example.com/acme/shop/-/merge_requests/8"
+        XCTAssertEqual(written.map(\.0), [.block(ref: "w_block0001", target: target)])
+        XCTAssertEqual(written.map(\.1), [.unblock(ref: "w_block0001", blocker: target)])
+        XCTAssertEqual(closed, 2, "a saved blocker closes the form")
+    }
+}

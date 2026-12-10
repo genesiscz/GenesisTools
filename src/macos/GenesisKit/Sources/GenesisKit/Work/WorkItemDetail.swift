@@ -24,6 +24,10 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var triggers: [WorkTriggerDef] = []
         /// `fields.remind`: when the item reminds its owner, and the words of each reminder.
         public var reminders: [WorkReminder] = []
+        /// Who should do it (`fields.assignee`); the worker is who claimed it.
+        public var assignee: String?
+        /// The MRs, PRs and ADO work items recorded as blocking it (`fields.blockers`).
+        public var blockers: [WorkBlocker] = []
 
         public init(id: String, title: String, type: String, state: String, project: String? = nil,
                     body: String? = nil, acceptance: String? = nil, severity: String? = nil,
@@ -43,10 +47,14 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             var closeCheck: WorkCloseCheck?
             var triggers: [WorkTriggerDef]?
             var remind: [WorkReminder]?
+            var assignee: String?
+            var blockers: [WorkBlocker]?
             /// The keys read here, null ones included; a key whose value did not decode is not among them.
             var read: Set<String> = []
 
-            private enum CodingKeys: String, CodingKey, CaseIterable { case waitingFor, closeCheck, triggers, remind }
+            private enum CodingKeys: String, CodingKey, CaseIterable {
+                case waitingFor, closeCheck, triggers, remind, assignee, blockers
+            }
 
             init(from decoder: Decoder) throws {
                 let box = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,6 +72,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                 closeCheck = value(.closeCheck)
                 triggers = value(.triggers)
                 remind = value(.remind)
+                assignee = value(.assignee)
+                blockers = value(.blockers)
                 self.read = read
             }
         }
@@ -96,6 +106,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             closeCheck = typed?.closeCheck
             triggers = typed?.triggers ?? []
             reminders = typed?.remind ?? []
+            assignee = typed?.assignee
+            blockers = typed?.blockers ?? []
             let read = typed?.read ?? []
             fields = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .fields)?
                 .filter { !read.contains($0.key) }
@@ -219,6 +231,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                 return "delivery: " + (receipt?["outcome"]?.workDetailString.map(WorkWords.word) ?? "Unknown").lowercased()
             case "paired": return "paired it"
             case "triggered": return "fired a trigger"
+            // A reminder of the triggers run: its text (the summary) says what it told.
+            case "reminded": return payload["reminder"]?.workDetailString == "wait" ? "nudged about the wait" : "sent a due reminder"
             case "unpaired": return "unpaired it"
             default: return WorkWords.word(kind)
             }
