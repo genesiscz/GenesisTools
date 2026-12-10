@@ -52,5 +52,5 @@ export const MODS_DEFAULTS: ModsSettings = {
     sidebar: { hints: true, feedback: "line", focus: "command" },
     stall: { enabled: false, action: "button", minutes: 5 },
     resumeGuard: { enabled: false, idleSeconds: 295, minTokens: 150000, teammates: true },
-    view: { enabled: true, groups: "fold", messages: "head" },
+    view: { enabled: true, groups: "fold", messages: "head", injected: true, thinking: "head", sendRow: "label" },
 };
