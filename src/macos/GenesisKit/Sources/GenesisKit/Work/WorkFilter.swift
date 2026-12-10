@@ -15,18 +15,30 @@ public struct WorkFilter: Equatable, Sendable {
     public var states: Set<StateGroup>
     public var severities: Set<String>
     public var mine: Bool
+    /// Only the items whose assignee is the owner (`fields.assignee`), whoever claimed them.
+    public var assignedToMe: Bool
+    /// The snoozed items show too. It is a view choice, not a find: the list keeps its folds and counts.
+    public var showsSnoozed: Bool
 
     public init(text: String = "", types: Set<String> = [],
                 states: Set<StateGroup> = [.open, .fixed, .spotted, .reopened],
-                severities: Set<String> = [], mine: Bool = false) {
+                severities: Set<String> = [], mine: Bool = false, assignedToMe: Bool = false,
+                showsSnoozed: Bool = false) {
         self.text = text; self.types = types; self.states = states
-        self.severities = severities; self.mine = mine
+        self.severities = severities; self.mine = mine; self.assignedToMe = assignedToMe
+        self.showsSnoozed = showsSnoozed
     }
 
     public static let `default` = WorkFilter()
-    public var isActive: Bool { self != .default }
+    /// How the store spells the owner as an assignee.
+    public static let ownerAssignee = "owner"
+    public var isActive: Bool {
+        var find = self
+        find.showsSnoozed = false
+        return find != .default
+    }
     public var requiresIndex: Bool {
-        mine || !severities.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || states.isEmpty
+        mine || assignedToMe || !severities.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || states.isEmpty
             || states.contains(.done) || states.contains(.dropped)
     }
 
@@ -53,16 +65,18 @@ public struct WorkFilter: Equatable, Sendable {
         public var severity: String?
         public var worker: String?
         public var text: [String]
+        public var assignee: String?
 
         public init(ref: String, title: String, type: String, state: String,
-                    severity: String? = nil, worker: String? = nil, text: [String] = []) {
+                    severity: String? = nil, worker: String? = nil, text: [String] = [], assignee: String? = nil) {
             self.ref = ref; self.title = title; self.type = type; self.state = state
-            self.severity = severity; self.worker = worker; self.text = text
+            self.severity = severity; self.worker = worker; self.text = text; self.assignee = assignee
         }
 
         public init(_ row: WorkRowValue) {
             self.init(ref: row.ref, title: row.title, type: row.type, state: row.state,
-                      severity: row.severity, worker: row.worker, text: [row.slot].compactMap { $0 })
+                      severity: row.severity, worker: row.worker, text: [row.slot].compactMap { $0 },
+                      assignee: row.assignee)
         }
 
         public init(_ row: WorkTriageValue) {
@@ -77,7 +91,7 @@ public struct WorkFilter: Equatable, Sendable {
 
         public init(_ node: WorkOutlineNodeValue) {
             self.init(ref: node.ref, title: node.title, type: node.type, state: node.state, severity: node.severity,
-                      worker: node.worker, text: [node.slot].compactMap { $0 } + node.tags)
+                      worker: node.worker, text: [node.slot].compactMap { $0 } + node.tags, assignee: node.assignee)
         }
     }
 
@@ -100,6 +114,7 @@ public struct WorkFilter: Equatable, Sendable {
               severities.isEmpty || row.severity.map({ severities.contains($0) }) == true else { return false }
         if mine, let worker = row.worker,
            !["hub ?", "unknown ?", "human ?"].contains(worker) { return false }
+        if assignedToMe, row.assignee?.caseInsensitiveCompare(Self.ownerAssignee) != .orderedSame { return false }
         guard !query.isEmpty else { return true }
         if !exactRef.isEmpty && Self.fold(row.ref) == exactRef { return true }
         let tokens = Self.words(([row.title, row.ref, row.type, row.worker ?? ""] + row.text).joined(separator: " "))
@@ -174,8 +189,20 @@ public struct WorkItemsProjection: Equatable, Sendable {
         let planNodes = Self.planNodes(outline?.nodes ?? [])
         let words = WorkFilter.words(filter.text)
         let exactRef = WorkFilter.fold(filter.text.trimmingCharacters(in: .whitespacesAndNewlines))
-        let containerFacts = filter.mine || !filter.severities.isEmpty
+        let containerFacts = filter.mine || filter.assignedToMe || !filter.severities.isEmpty
             ? Dictionary(index.map { ($0.ref, $0) }, uniquingKeysWith: { first, _ in first }) : [:]
+        // Snoozed items leave the list until their day, unless the reader shows them or asks for one by its full ref.
+        let hidden: Set<String> = filter.showsSnoozed || filter.fullRef != nil ? [] : Set(snapshot.snoozed.keys)
+        // A triage row has no assignee of its own; the index row of the same item has it.
+        let assignees: [String: String] = filter.assignedToMe
+            ? Dictionary(index.compactMap { row in row.assignee.map { (row.ref, $0) } }, uniquingKeysWith: { first, _ in first })
+            : [:]
+        func facts(_ row: WorkFilter.Row) -> WorkFilter.Row {
+            guard row.assignee == nil, let assignee = assignees[row.ref] else { return row }
+            var row = row
+            row.assignee = assignee
+            return row
+        }
         // Keep the section order when a title mentions the full ref of an item in a later section.
         // A known exact hit is the result; the container around a matching member supplies context.
         let hasExact: Bool = filter.fullRef != nil && (
@@ -188,7 +215,8 @@ public struct WorkItemsProjection: Equatable, Sendable {
             }
             || planNodes.contains { WorkFilter.fold($0.ref) == exactRef && filter.matches(.init($0)) })
         func matches(_ row: WorkFilter.Row) -> Bool {
-            (!hasExact || WorkFilter.fold(row.ref) == exactRef) && filter.matches(row, words: words, exactRef: exactRef)
+            !hidden.contains(row.ref) && (!hasExact || WorkFilter.fold(row.ref) == exactRef)
+                && filter.matches(facts(row), words: words, exactRef: exactRef)
         }
         var matched = Set<String>()
         var all = Set<String>()
@@ -222,7 +250,8 @@ public struct WorkItemsProjection: Equatable, Sendable {
                 if node.depth > depth { continue }
                 foldedDepth = nil
             }
-            let expandable = filter.isActive ? matchBelow[position]
+            // A row whose rows below are all snoozed has nothing to open.
+            let expandable = filter.isActive || !hidden.isEmpty ? matchBelow[position]
                 : position + 1 < planNodes.count && planNodes[position + 1].depth > node.depth
             // A find opens the rows above its matches, the way it opens a container with matching tasks.
             let open = filter.isActive
@@ -246,7 +275,8 @@ public struct WorkItemsProjection: Equatable, Sendable {
             for member in container.members { all.insert(member.ref); represented.insert(member.ref) }
             if container.type != "handoff" && planned.contains(container.ref) { continue }
             let members = container.members.filter {
-                !filter.isActive || (!["done", "dropped"].contains($0.state) && matches(.init($0)))
+                !hidden.contains($0.ref)
+                    && (!filter.isActive || (!["done", "dropped"].contains($0.state) && matches(.init($0))))
             }
             let facts = containerFacts[container.ref]
             let ownMatch = (!filter.mine || facts != nil) && matches(facts.map(WorkFilter.Row.init) ?? .init(container))
@@ -307,7 +337,54 @@ public struct WorkItemsProjection: Equatable, Sendable {
         visible.append(contentsOf: archive.map(\.ref))
         var seen = Set<String>()
         visibleRefs = visible.filter { seen.insert($0).inserted }
+        snoozed = snapshot.snoozed
+        var blocks: [String: WorkRowBlocks] = [:]
+        for member in snapshot.containers.flatMap(\.members) where (member.outsideBlockers ?? 0) > 0 {
+            blocks[member.ref] = WorkRowBlocks(inside: 0, outside: member.outsideBlockers ?? 0)
+        }
+        // A plan-tree node also counts the open items of the store that block it.
+        for node in planNodes where (node.blockedBy ?? 0) + (node.outsideBlockers ?? 0) > 0 {
+            blocks[node.ref] = WorkRowBlocks(inside: node.blockedBy ?? 0, outside: node.outsideBlockers ?? 0)
+        }
+        blocked = blocks
     }
+
+    /// The snoozed items of the project with their day, shown or not.
+    public var snoozed: [String: String] = [:]
+    /// The rows that something blocks, by ref.
+    public var blocked: [String: WorkRowBlocks] = [:]
+
+    /// What a row says beside its title: what blocks it and until when it is snoozed.
+    func marks(for ref: String) -> WorkRowMarks {
+        WorkRowMarks(blocks: blocked[ref], snoozedUntil: snoozed[ref])
+    }
+
+    /// The marks of the rows that have one, among `refs`: a container compares only its own rows' marks.
+    func marks(for refs: Set<String>) -> [String: WorkRowMarks] {
+        var marks: [String: WorkRowMarks] = [:]
+        for ref in refs where blocked[ref] != nil || snoozed[ref] != nil { marks[ref] = self.marks(for: ref) }
+        return marks
+    }
+}
+
+/// What blocks one row: open items of the store, and MRs, PRs or ADO work items recorded on it.
+public struct WorkRowBlocks: Equatable, Sendable {
+    public var inside: Int
+    public var outside: Int
+    public var total: Int { inside + outside }
+
+    /// "Blocked by 1 item and 1 outside blocker".
+    public var words: String {
+        let parts = [inside > 0 ? Plural.count(inside, "item") : nil,
+                     outside > 0 ? Plural.count(outside, "outside blocker") : nil].compactMap { $0 }
+        return "Blocked by " + parts.joined(separator: " and ")
+    }
+}
+
+/// The facts a row shows beside its title that its own value does not carry.
+struct WorkRowMarks: Equatable, Sendable {
+    var blocks: WorkRowBlocks?
+    var snoozedUntil: String?
 }
 
 extension WorkItemsProjection {

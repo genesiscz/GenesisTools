@@ -1035,7 +1035,19 @@ public final class WorkScreenModel: ObservableObject {
     /// The one write of the screen. It acts on the item's own project and previews the new state at once. It answers
     /// true only when the service acknowledged this specific write, so a reason editor keeps its draft until then.
     @discardableResult
-    public func write(_ action: WorkScreenAction) async -> Bool { await write(action, history: nil) }
+    public func write(_ action: WorkScreenAction) async -> Bool {
+        await write(action, history: nil, inverse: snoozeInverse(action))
+    }
+
+    /// A snooze from a row's menu is taken back like one from the inspector: to the day it had before, or to no snooze.
+    private func snoozeInverse(_ action: WorkScreenAction) -> WorkScreenAction? {
+        let before = snapshot?.snoozed[action.ref]
+        switch action {
+        case let .snooze(ref, _): return before.map { .snooze(ref: ref, until: $0) } ?? .unsnooze(ref: ref)
+        case let .unsnooze(ref): return before.map { .snooze(ref: ref, until: $0) }
+        default: return nil
+        }
+    }
 
     /// A write whose notice offers Undo, which runs `inverse` as a write of its own.
     @discardableResult
@@ -1105,7 +1117,7 @@ public final class WorkScreenModel: ObservableObject {
                 shown.message = action.refs.count > 1 ? "Confirmed \(itemTitle)" : "Confirmed: \(itemTitle)"
             case let .addChild(_, childTitle, _):
                 shown.message = "Added “\(childTitle)” below “\(itemTitle)”"
-            case .setTags, .edit, .trigger, .untrigger:
+            case .setTags, .edit, .trigger, .untrigger, .snooze, .unsnooze, .block, .unblock:
                 shown.message = "\(action.done): \(itemTitle)"
             case .acceptMany, .dropMany:
                 shown.message = action.refs.count > 1 ? "\(action.done) \(itemTitle)" : "\(action.done): \(itemTitle)"

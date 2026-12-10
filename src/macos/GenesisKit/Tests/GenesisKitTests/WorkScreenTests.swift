@@ -1210,3 +1210,39 @@ final class WorkScreenTests: XCTestCase {
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 }
+
+
+extension WorkScreenTests {
+    /// A snooze from a row's menu offers the same Undo as the inspector's: back to no snooze, or to the day it had.
+    func testARowMenuSnoozeOffersAnUndoToNoSnoozeOrToTheDayBefore() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        func undoLast() throws {
+            let notice = try XCTUnwrap(model.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
+            notice.actions.first { $0.label == "Undo" }?.perform(notice.id)
+        }
+        let snooze = WorkScreenAction.snooze(ref: "w_spot0001", until: "2026-12-15")
+        let snoozed = await model.write(snooze)
+        XCTAssertTrue(snoozed)
+        try undoLast()
+        await settle { source.performed.count == 2 }
+        XCTAssertEqual(source.performed, [snooze, .unsnooze(ref: "w_spot0001")])
+
+        source.snapshotValue.snoozed = ["w_spot0001": "2026-12-15"]
+        model.reload()
+        await settle { model.snapshot?.snoozed["w_spot0001"] != nil }
+        let later = WorkScreenAction.snooze(ref: "w_spot0001", until: "2026-12-20")
+        let moved = await model.write(later)
+        XCTAssertTrue(moved)
+        try undoLast()
+        await settle { source.performed.count == 4 }
+        XCTAssertEqual(source.performed.last, snooze, "Undo moves the snooze back to its day")
+        let unsnoozed = await model.write(.unsnooze(ref: "w_spot0001"))
+        XCTAssertTrue(unsnoozed)
+        try undoLast()
+        await settle { source.performed.count == 6 }
+        XCTAssertEqual(source.performed.last, snooze, "Undo of an unsnooze snoozes it to the same day again")
+    }
+}

@@ -821,3 +821,168 @@ extension WorkFindTests {
         XCTAssertEqual(plan.map(\.ref), ["w_looseopn", "w_anepic01"])
     }
 }
+
+
+/// Phase 2 of the Work follow-ups in the list: snoozed items leave it until shown, the "Assigned to me" filter, and the
+/// rows that something blocks.
+extension WorkFindTests {
+    private var snoozedSnapshot: WorkSnapshotValue {
+        var snapshot = WorkFindFixture.snapshot
+        snapshot.snoozed = ["w_spotted1": "2026-12-15", "h_orchard2:t1": "2026-12-20T09:00"]
+        return snapshot
+    }
+
+    func testSnoozedItemsLeaveTheListUntilShownAndAFullRefStillFindsOne() {
+        let snapshot = snoozedSnapshot
+        let hidden = WorkItemsProjection(snapshot: snapshot, expanded: Set(snapshot.containers.map(\.ref)))
+        XCTAssertFalse(hidden.visibleRefs.contains("w_spotted1"))
+        XCTAssertFalse(hidden.visibleRefs.contains("h_orchard2:t1"))
+        XCTAssertTrue(hidden.visibleRefs.contains("w_spotted2"))
+        XCTAssertTrue(hidden.visibleRefs.contains("h_orchard2"), "the handoff stays; only its snoozed task leaves")
+
+        let showing = WorkFilter(showsSnoozed: true)
+        XCTAssertFalse(showing.isActive, "showing the snoozed items is a view choice, not a find")
+        XCTAssertFalse(showing.requiresIndex)
+        let shown = WorkItemsProjection(snapshot: snapshot, filter: showing, expanded: Set(snapshot.containers.map(\.ref)))
+        XCTAssertTrue(shown.visibleRefs.contains("w_spotted1"))
+        XCTAssertTrue(shown.visibleRefs.contains("h_orchard2:t1"))
+        XCTAssertEqual(shown.marks(for: "w_spotted1").snoozedUntil, "2026-12-15")
+        XCTAssertNil(shown.marks(for: "w_spotted2").snoozedUntil)
+
+        let byRef = WorkItemsProjection(snapshot: snapshot, filter: WorkFilter(text: "w_spotted1"))
+        XCTAssertEqual(byRef.spotted.map(\.ref), ["w_spotted1"], "a pasted full ref finds a snoozed item")
+        XCTAssertEqual(WorkFindBar.snoozedWords(1, shown: false), "One snoozed item is hidden until its day.")
+        XCTAssertEqual(WorkFindBar.snoozedWords(2, shown: false), "2 snoozed items are hidden until their day.")
+        XCTAssertEqual(WorkFindBar.snoozedWords(2, shown: true), "2 snoozed items are shown.")
+    }
+
+    func testAParentWhoseRowsBelowAreAllSnoozedHasNothingToOpen() {
+        let outline = WorkOutlineValue(project: "Orchard", nodes: [
+            WorkOutlineNodeValue(ref: "w_parent01", type: "epic", title: "Plan the harvest", project: "Orchard", children: 1),
+            WorkOutlineNodeValue(ref: "w_child001", title: "Book the pickers", project: "Orchard", parent: "w_parent01",
+                                 key: "w_parent01>w_child001", above: "w_parent01", via: "parent", depth: 1),
+        ])
+        var snapshot = WorkSnapshotValue(project: "Orchard", containers: [], triage: [])
+        snapshot.snoozed = ["w_child001": "2026-12-15"]
+        let hidden = WorkItemsProjection(snapshot: snapshot, outline: outline)
+        XCTAssertEqual(hidden.outline.map(\.ref), ["w_parent01"])
+        XCTAssertEqual(hidden.outline.first?.isExpandable, false)
+        let shown = WorkItemsProjection(snapshot: snapshot, filter: WorkFilter(showsSnoozed: true), outline: outline)
+        XCTAssertEqual(shown.outline.map(\.ref), ["w_parent01", "w_child001"])
+        XCTAssertEqual(shown.outline.first?.isExpandable, true)
+    }
+
+    func testAssignedToMeKeepsTheOwnersItemsAndReadsATriageRowsAssigneeFromTheIndex() {
+        let filter = WorkFilter(assignedToMe: true)
+        XCTAssertTrue(filter.isActive)
+        XCTAssertTrue(filter.requiresIndex, "a triage row carries no assignee; the index does")
+        var row = WorkFilter.Row(ref: "w_assign01", title: "Wire the count", type: "task", state: "open", assignee: "owner")
+        XCTAssertTrue(filter.matches(row))
+        XCTAssertTrue(WorkFilter(mine: true, assignedToMe: true).matches(row))
+        row.assignee = "alice"
+        XCTAssertFalse(filter.matches(row))
+        row.assignee = nil
+        XCTAssertFalse(filter.matches(row))
+        XCTAssertTrue(WorkFilter.default.matches(row))
+
+        let snapshot = WorkFindFixture.snapshot
+        let index = [WorkRowValue(ref: "w_spotted3", state: "spotted", type: "bug", title: "Review orchard item 3",
+                                  assignee: "Owner"),
+                     WorkRowValue(ref: "w_spotted4", state: "spotted", type: "idea", title: "Review orchard item 4",
+                                  assignee: "alice")]
+        let result = WorkItemsProjection(snapshot: snapshot, filter: filter, index: index)
+        XCTAssertEqual(result.spotted.map(\.ref), ["w_spotted3"])
+        XCTAssertTrue(result.containers.isEmpty)
+    }
+
+    func testABlockedRowCountsTheStoreAndTheOutsideBlockers() {
+        let outline = WorkOutlineValue(project: "Orchard", nodes: [
+            WorkOutlineNodeValue(ref: "w_blocked1", title: "Ship the label", project: "Orchard", blockedBy: 1, outsideBlockers: 1),
+            WorkOutlineNodeValue(ref: "w_free0001", title: "Print the label", project: "Orchard", blockedBy: 0),
+        ])
+        var snapshot = WorkFindFixture.snapshot
+        snapshot.containers[1].members[0].outsideBlockers = 2
+        let result = WorkItemsProjection(snapshot: snapshot, outline: outline)
+        XCTAssertEqual(result.marks(for: "w_blocked1").blocks, WorkRowBlocks(inside: 1, outside: 1))
+        XCTAssertEqual(result.marks(for: "w_blocked1").blocks?.words, "Blocked by 1 item and 1 outside blocker")
+        XCTAssertNil(result.marks(for: "w_free0001").blocks)
+        XCTAssertEqual(result.marks(for: "h_orchard2:t1").blocks?.words, "Blocked by 2 outside blockers")
+        XCTAssertEqual(result.marks(for: ["h_orchard2:t1", "w_free0001"]).keys.sorted(), ["h_orchard2:t1"])
+    }
+
+    func testTheSprintLineSaysItsDaysAndWhenItEnds() {
+        let sprint = WorkSprintValue(id: "s_fixture1", name: "Sprint 50", start: "2026-12-08", end: "2026-12-19")
+        let day = { (date: Int) in Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: date, hour: 15)) ?? Date() }
+        XCTAssertEqual(WorkSprintLine.words(sprint, now: day(10)), "Dec 8 to Dec 19 · ends in 9 days")
+        XCTAssertEqual(WorkSprintLine.words(sprint, now: day(18)), "Dec 8 to Dec 19 · ends tomorrow")
+        XCTAssertEqual(WorkSprintLine.words(sprint, now: day(19)), "Dec 8 to Dec 19 · last day today")
+    }
+}
+
+@MainActor
+extension WorkFindTests {
+    /// The find bar drawn off screen at a wide and a narrow width: the "Assigned to me" check, the sprint line and the
+    /// quiet count of snoozed items with its control.
+    func testTheFindBarDrawsAssignedToMeTheSprintAndTheSnoozedCount() throws {
+        let sprint = WorkSprintValue(id: "s_fixture1", name: "Sprint 50", start: "2026-12-08", end: "2026-12-19")
+        for width in [740.0, 320.0] {
+            var filter = WorkFilter.default
+            let bar = WorkFindBar(filter: Binding(get: { filter }, set: { filter = $0 }), matchedCount: 3, totalCount: 9,
+                                  snoozedCount: 2, sprint: sprint, onClear: {}, onSubmit: {})
+                .frame(width: width, alignment: .topLeading)
+                .background(Color.black)
+                .environment(\.colorScheme, .dark)
+            let (window, host) = HostedShot.host(bar, size: CGSize(width: width, height: 220))
+            defer { window.close() }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(HostedShot.bitmap(host))
+            if let folder = ProcessInfo.processInfo.environment["WORK_SHOTS"] {
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("work-findbar-\(Int(width)).png"))
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
+            let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+            for expected in ["Mine", "Assigned to me", "Sprint 50", "2 snoozed items are hidden", "Show them"] {
+                XCTAssertTrue(drawn.contains(expected), "missing \(expected) at \(width) pt in:\n\(drawn)")
+            }
+        }
+    }
+
+    /// The rows drawn off screen: a blocked task says Blocked, and a shown snoozed task says until when.
+    func testTheRowsSayBlockedAndSnoozedUntilADay() throws {
+        var snapshot = WorkFindFixture.snapshot
+        snapshot.triage = []
+        snapshot.containers[1].members[0].outsideBlockers = 1
+        snapshot.snoozed = ["h_orchard1:t1": "2026-12-15"]
+        let filter = WorkFilter(showsSnoozed: true)
+        let projection = WorkItemsProjection(snapshot: snapshot, filter: filter, expanded: Set(snapshot.containers.map(\.ref)))
+        let list = WorkItemsView(snapshot: snapshot, projection: projection, filter: filter, selection: nil, pending: [],
+                                 select: { _ in }, toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {},
+                                 retryIndex: {}, perform: { _ in true })
+            .padding(12)
+            .frame(width: 720, height: 600, alignment: .topLeading)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let (window, host) = HostedShot.host(list, size: CGSize(width: 720, height: 600))
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(HostedShot.bitmap(host))
+        if let folder = ProcessInfo.processInfo.environment["WORK_SHOTS"] {
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("work-rows-marks.png"))
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
+        let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        for expected in ["Blocked", "Snoozed until Dec 15"] {
+            XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
+        }
+    }
+}

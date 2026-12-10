@@ -142,6 +142,12 @@ public struct WorkItemInspector: View {
                     }
                 }
             }
+            if WorkRowValue.openStates.contains(detail.item.state) || detail.item.assignee != nil {
+                section("Assignee") {
+                    WorkAssigneeBlock(item: detail.item, pending: model.pending.contains(ref),
+                                      write: { await model.write($0, undo: $1) })
+                }
+            }
             fields(detail.item)
             if !detail.item.reminders.isEmpty {
                 section("Reminders") {
