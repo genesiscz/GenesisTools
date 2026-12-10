@@ -133,6 +133,7 @@ function facts(event: WatchEvent, now: number): string[] {
 
 /** The reply (or question) an event carries, with what it is about. */
 function body(event: WatchEvent): { lead: string; text: string } {
+    const kind: string = event.kind;
     switch (event.kind) {
         case "snapshot":
         case "joined":
@@ -185,6 +186,9 @@ function body(event: WatchEvent): { lead: string; text: string } {
                 text: "",
             };
         }
+        default:
+            // A newer hub server can stream a kind this client does not know yet: show it, never drop or throw.
+            return { lead: kind, text: "" };
     }
 }
 
@@ -279,7 +283,7 @@ function colorBlock(event: WatchEvent, now: number, reply: WatchReplyMode): stri
         .join("  ");
     const isSessionRow = event.kind === "snapshot" || event.kind === "joined";
     const { lead, text } = body(event);
-    const badge = kindColor(event.kind, c)(`● ${KIND_WORDS[event.kind]}`);
+    const badge = kindColor(event.kind, c)(`● ${KIND_WORDS[event.kind] ?? event.kind}`);
     const detail = isSessionRow
         ? [
               stateColor(session.state, c)(STATE_WORDS[session.state]),

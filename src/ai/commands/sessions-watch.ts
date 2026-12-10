@@ -190,8 +190,16 @@ function registerWatch(sessions: Command): void {
                                     }
 
                                     const item = watchLib.parseWatchStreamLine(line);
-                                    if (item) {
+                                    if (!item) {
+                                        return;
+                                    }
+
+                                    try {
                                         print([show(item, true)]);
+                                    } catch (err) {
+                                        // A line this client cannot render still reaches the reader, raw.
+                                        log.debug({ err }, "watch line could not be rendered; printing it raw");
+                                        print([line]);
                                     }
                                 },
                             });
