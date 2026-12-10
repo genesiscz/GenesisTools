@@ -13,12 +13,23 @@ import { ITEM_TYPES, type ItemType, isDerivedTag, SEVERITIES } from "@genesiscz/
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { workerLabel } from "@genesiscz/utils/work/row";
 import { useQuery } from "@tanstack/react-query";
-import { Button } from "@ui/vitrinka/atoms/button";
+import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
-import { useMemo, useState } from "react";
+import { ChevronDown, Pencil, X } from "lucide-react";
+import { type ReactElement, useMemo, useState } from "react";
 import { ItemPicker } from "./ItemPicker";
 import { actorLabel, actorTitle, fieldRows, formatHours, parseHours, shortSha } from "./model";
-import { InlineError, InlineText, PickerField, PropRow, When } from "./parts";
+import {
+    AFFORDANCE,
+    COMBO_CELL,
+    InlineError,
+    InlineText,
+    PickerField,
+    PropGroup,
+    PropRow,
+    VALUE_CELL,
+    When,
+} from "./parts";
 
 type EditPatch = Omit<WorkInput<"edit">, "ref">;
 
@@ -40,6 +51,8 @@ const SPOTTED = [
     { key: "measured", label: "Measured", empty: "Nothing measured", multiline: false, recommended: false },
 ] as const;
 const SPOTTED_KEYS = new Set<string>([...SPOTTED.map((field) => field.key), "production"]);
+/** The title of the group of spotted facts: it names the type that asks for them, else plain "Facts". */
+const FACTS_TITLE: Partial<Record<string, string>> = { bug: "Bug facts", incident: "Incident facts" };
 const PRODUCTION_OPTIONS = [
     { value: "yes", label: "Yes, a live user can hit it" },
     { value: "no", label: "No" },
@@ -97,14 +110,24 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
         pick("type", { type });
     };
 
+    const facts = SPOTTED.filter((field) => fields[field.key] !== undefined || (recommended && field.recommended));
+    const production = fields.production !== undefined || recommended;
+    const others = fieldRows(item.fields).filter((row) => !SPOTTED_KEYS.has(row.key));
+    const createdBy = [
+        `by ${actorLabel(item.createdBy)}`,
+        item.createdBy.branch !== null
+            ? `${item.createdBy.branch}${item.createdBy.commitSha !== null ? ` @ ${shortSha(item.createdBy.commitSha)}` : ""}`
+            : undefined,
+    ]
+        .filter((part) => part !== undefined)
+        .join(" · ");
+
     return (
-        // Two pairs a row once the section itself is 40rem wide (a container query): a wide side panel or one column of a
-        // page; one pair a row in a side panel or beside the document.
-        <div className="@container min-w-0">
-            <dl
-                className="grid grid-cols-[8.5rem_minmax(0,1fr)] items-baseline gap-x-3 @min-[40rem]:grid-cols-[7.5rem_minmax(0,1fr)_7.5rem_minmax(0,1fr)] @min-[40rem]:gap-x-5"
-                data-section="properties"
-            >
+        // Small groups that read as one (the item, its people, its plan, the facts of a bug, its dates), each a grid of
+        // label and value pairs. Two pairs a row once the section itself is 40rem wide (a container query): a wide side
+        // panel or one column of a page; one pair a row in a side panel or beside the document. Pairs never cross a group.
+        <div className="@container flex min-w-0 flex-col gap-5" data-section="properties">
+            <PropGroup title="Item" group="item">
                 <PropRow label="Type" field="type">
                     {item.type === "handoff" ? (
                         <span title="A handoff stays a handoff; make a new item instead.">
@@ -114,6 +137,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                         <Combobox
                             label="Type"
                             trigger="quiet"
+                            className={COMBO_CELL}
                             value={item.type}
                             options={TYPE_OPTIONS}
                             onChange={chooseType}
@@ -154,6 +178,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     <Combobox
                         label="Severity"
                         trigger="quiet"
+                        className={COMBO_CELL}
                         placeholder="Not judged"
                         value={item.severity ?? ""}
                         options={SEVERITY_OPTIONS}
@@ -163,6 +188,18 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     />
                     <InlineError error={pickFailure("severity")} />
                 </PropRow>
+                <PropRow label="Project" field="project">
+                    <ProjectField data={data} />
+                </PropRow>
+                <PropRow label="Parent" field="parent">
+                    <ParentField data={data} save={save} onOpenItem={onOpenItem} />
+                </PropRow>
+                <PropRow label="Tags" field="tags">
+                    <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
+                    <InlineError error={pickFailure("tags")} />
+                </PropRow>
+            </PropGroup>
+            <PropGroup title="People" group="people">
                 <PropRow label="For" field="for">
                     <PickerField
                         label="For"
@@ -212,13 +249,22 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     </PickerField>
                     <InlineError error={pickFailure("assignee")} />
                 </PropRow>
-                <PropRow label="Tags" field="tags">
-                    <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
-                    <InlineError error={pickFailure("tags")} />
+                <PropRow label="Worker" field="worker">
+                    {item.worker === undefined ? (
+                        <span className="text-muted-foreground">Nobody claimed it</span>
+                    ) : (
+                        <span title={actorTitle(item.worker)}>
+                            <WorkerLink worker={workerLabel(item.worker) ?? actorLabel(item.worker)}>
+                                {actorLabel(item.worker)}
+                            </WorkerLink>
+                            {item.worker.model !== null && (
+                                <span className="text-muted-foreground"> · {item.worker.model}</span>
+                            )}
+                        </span>
+                    )}
                 </PropRow>
-                <PropRow label="Parent" field="parent">
-                    <ParentField data={data} save={save} onOpenItem={onOpenItem} />
-                </PropRow>
+            </PropGroup>
+            <PropGroup title="Plan" group="plan">
                 {(["start", "due"] as const).map((key) => (
                     <PropRow key={key} label={key === "start" ? "Start" : "Due"} field={key}>
                         <PickerField
@@ -248,6 +294,7 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                 ))}
                 <PropRow label="Estimate" field="estimate">
                     <InlineText
+                        cell
                         label="Estimate, in hours or minutes"
                         value={item.fields.estimate === undefined ? "" : formatHours(item.fields.estimate)}
                         placeholder="Not estimated"
@@ -280,49 +327,13 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                         </span>
                     </PropRow>
                 )}
-                <PropRow label="Worker" field="worker">
-                    {item.worker === undefined ? (
-                        <span className="text-muted-foreground">Nobody claimed it</span>
-                    ) : (
-                        <span title={actorTitle(item.worker)}>
-                            <WorkerLink worker={workerLabel(item.worker) ?? actorLabel(item.worker)}>
-                                {actorLabel(item.worker)}
-                            </WorkerLink>
-                            {item.worker.model !== null && (
-                                <span className="text-muted-foreground"> · {item.worker.model}</span>
-                            )}
-                        </span>
-                    )}
-                </PropRow>
-                <PropRow label="Project" field="project">
-                    <ProjectField data={data} />
-                </PropRow>
-                <PropRow label="Created" field="createdTs">
-                    <When ts={item.createdTs} />
-                    <span className="text-muted-foreground" title={actorTitle(item.createdBy)}>
-                        {" "}
-                        by {actorLabel(item.createdBy)}
-                    </span>
-                    {item.createdBy.branch !== null && (
-                        <span className="work-ref">
-                            {" "}
-                            · {item.createdBy.branch}
-                            {item.createdBy.commitSha !== null ? ` @ ${shortSha(item.createdBy.commitSha)}` : ""}
-                        </span>
-                    )}
-                </PropRow>
-                <PropRow label="Updated" field="updatedTs">
-                    <When ts={item.updatedTs} />
-                </PropRow>
-                {item.closedTs !== undefined && (
-                    <PropRow label="Closed" field="closedTs">
-                        <When ts={item.closedTs} />
-                    </PropRow>
-                )}
-                {SPOTTED.filter((field) => fields[field.key] !== undefined || (recommended && field.recommended)).map(
-                    (field) => (
+            </PropGroup>
+            {(facts.length > 0 || production) && (
+                <PropGroup title={FACTS_TITLE[item.type] ?? "Facts"} group="facts">
+                    {facts.map((field) => (
                         <PropRow key={field.key} label={field.label} field={`fields.${field.key}`}>
                             <InlineText
+                                cell
                                 label={field.label}
                                 multiline={field.multiline}
                                 value={typeof fields[field.key] === "string" ? String(fields[field.key]) : ""}
@@ -330,29 +341,58 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                                 onSave={(next) => save({ [field.key]: next.length > 0 ? next : null })}
                             />
                         </PropRow>
-                    )
-                )}
-                {(fields.production !== undefined || recommended) && (
-                    <PropRow label="In production" field="fields.production">
-                        <Combobox
-                            label="In production"
-                            trigger="quiet"
-                            placeholder="Not known"
-                            value={fields.production === true ? "yes" : fields.production === false ? "no" : ""}
-                            options={PRODUCTION_OPTIONS}
-                            onChange={(next) => pick("production", { production: next === "yes" })}
-                        />
-                        <InlineError error={pickFailure("production")} />
-                    </PropRow>
-                )}
-                {fieldRows(item.fields)
-                    .filter((row) => !SPOTTED_KEYS.has(row.key))
-                    .map((row) => (
+                    ))}
+                    {production && (
+                        <PropRow label="In production" field="fields.production">
+                            <Combobox
+                                label="In production"
+                                trigger="quiet"
+                                className={COMBO_CELL}
+                                placeholder="Not known"
+                                value={fields.production === true ? "yes" : fields.production === false ? "no" : ""}
+                                options={PRODUCTION_OPTIONS}
+                                onChange={(next) => pick("production", { production: next === "yes" })}
+                            />
+                            <InlineError error={pickFailure("production")} />
+                        </PropRow>
+                    )}
+                </PropGroup>
+            )}
+            {others.length > 0 && (
+                <PropGroup title="Other fields" group="other">
+                    {others.map((row) => (
                         <PropRow key={row.key} label={row.label} field={`fields.${row.key}`}>
                             <span className="whitespace-pre-wrap">{row.value}</span>
                         </PropRow>
                     ))}
-            </dl>
+                </PropGroup>
+            )}
+            <PropGroup title="Dates" group="dates" quiet>
+                <PropRow label="Created" field="createdTs">
+                    <span className="block whitespace-nowrap">
+                        <When ts={item.createdTs} />
+                    </span>
+                    {/* Who made it on its own quiet line, cut with the whole text as its title: the date stays one line. */}
+                    <span
+                        className="block truncate text-xs"
+                        title={[actorTitle(item.createdBy), createdBy].filter(Boolean).join(", ")}
+                    >
+                        {createdBy}
+                    </span>
+                </PropRow>
+                <PropRow label="Updated" field="updatedTs">
+                    <span className="whitespace-nowrap">
+                        <When ts={item.updatedTs} />
+                    </span>
+                </PropRow>
+                {item.closedTs !== undefined && (
+                    <PropRow label="Closed" field="closedTs">
+                        <span className="whitespace-nowrap">
+                            <When ts={item.closedTs} />
+                        </span>
+                    </PropRow>
+                )}
+            </PropGroup>
         </div>
     );
 }
@@ -399,32 +439,41 @@ function TagField({ data, onSave }: { data: ShowResult; onSave: (tags: string[])
     );
 }
 
-/** The project, and a move of the item with everything below it into another project. */
+/**
+ * The project as a picker: a pick of another project asks to move the item with everything below it there, so the move
+ * sits with the value it changes instead of on a row of its own.
+ */
 function ProjectField({ data }: { data: ShowResult }) {
     const item = data.item;
     const projects = useQuery(workQuery("projects", {}));
     const move = useWorkWrite("move");
     const [target, setTarget] = useState<string | null>(null);
     const below = data.rollup?.total ?? 0;
-    const options = (projects.data ?? [])
-        .filter((name) => name !== item.project)
-        .map((name) => ({ value: name, label: name }));
+    const names = projects.data ?? [];
+    const options = (names.includes(item.project) ? names : [item.project, ...names]).map((name) => ({
+        value: name,
+        label: name,
+    }));
 
     return (
-        <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-                <span>{item.project}</span>
-                {options.length > 0 && (
-                    <Combobox
-                        label="Move to another project"
-                        trigger="quiet"
-                        placeholder="Move to…"
-                        value={target ?? ""}
-                        options={options}
-                        onChange={(next) => setTarget(next)}
-                    />
-                )}
-            </div>
+        <div className="flex min-w-0 flex-col gap-1">
+            <Combobox
+                label="Project; pick another to move it there"
+                trigger="quiet"
+                className={COMBO_CELL}
+                value={item.project}
+                options={options}
+                note={
+                    below > 0
+                        ? `Another project moves it there with the ${below} ${below === 1 ? "item" : "items"} below it.`
+                        : "Another project moves it there."
+                }
+                onChange={(next) => {
+                    if (next !== "" && next !== item.project) {
+                        setTarget(next);
+                    }
+                }}
+            />
             {target !== null && (
                 <div
                     className="flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
@@ -461,6 +510,10 @@ function ProjectField({ data }: { data: ShowResult }) {
     );
 }
 
+/**
+ * The parent: a link that opens it, with Change and Remove at the end of the cell on hover and keyboard focus; with no
+ * parent, the cell itself opens the picker. Every state keeps the row as tall as the others.
+ */
 function ParentField({
     data,
     save,
@@ -484,13 +537,30 @@ function ParentField({
         () => new Set([item.id, ...(below.data?.nodes ?? []).map((node) => node.ref)]),
         [item.id, below.data]
     );
+    const picker = (trigger: ReactElement) => (
+        <ItemPicker
+            label="Choose the parent"
+            project={item.project}
+            trigger={trigger}
+            blocked={blocked}
+            blockedNote="This item or below it"
+            ready={below.isSuccess}
+            onOpenChange={setPicking}
+            onPick={(ref) => save({ parent: ref })}
+        />
+    );
 
     return (
-        <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-                {parent === undefined ? (
-                    <span className="text-muted-foreground">No parent</span>
-                ) : (
+        <div className="flex min-w-0 flex-col gap-1">
+            {parent === undefined ? (
+                picker(
+                    <button type="button" className={VALUE_CELL} aria-label="Parent: none. Choose the parent">
+                        <span className="min-w-0 flex-1 text-muted-foreground">No parent</span>
+                        <ChevronDown className={AFFORDANCE} aria-hidden="true" />
+                    </button>
+                )
+            ) : (
+                <div className="group flex min-w-0 items-center gap-1">
                     <ItemLink
                         itemRef={parent}
                         onOpen={onOpenItem}
@@ -501,34 +571,27 @@ function ParentField({
                         <span className="sr-only">, </span>
                         {parentRow?.title}
                     </ItemLink>
-                )}
-                <ItemPicker
-                    label="Choose the parent"
-                    project={item.project}
-                    trigger={
-                        <Button size="sm" variant="ghost">
-                            {parent === undefined ? "Set" : "Change"}
-                        </Button>
-                    }
-                    blocked={blocked}
-                    blockedNote="This item or below it"
-                    ready={below.isSuccess}
-                    onOpenChange={setPicking}
-                    onPick={(ref) => save({ parent: ref })}
-                />
-                {parent !== undefined && (
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                            setError(null);
-                            save({ parent: null }).catch((failure: unknown) => setError(failure));
-                        }}
-                    >
-                        Remove
-                    </Button>
-                )}
-            </div>
+                    {/* The row stays one line tall: the two buttons overlap the cell's padding and show on hover. */}
+                    <span className="-my-1 ms-auto flex flex-none items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100">
+                        {picker(
+                            <IconButton
+                                size="sm"
+                                aria-label="Change the parent"
+                                icon={<Pencil className="size-3.5" />}
+                            />
+                        )}
+                        <IconButton
+                            size="sm"
+                            aria-label="Remove the parent"
+                            icon={<X className="size-3.5" />}
+                            onClick={() => {
+                                setError(null);
+                                save({ parent: null }).catch((failure: unknown) => setError(failure));
+                            }}
+                        />
+                    </span>
+                </div>
+            )}
             <InlineError error={error ?? (below.isError ? below.error : null)} />
         </div>
     );

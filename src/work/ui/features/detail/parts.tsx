@@ -5,9 +5,11 @@ import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useItem } from "@app/work/ui/lib/hooks";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { Button } from "@ui/vitrinka/atoms/button";
 import { Input } from "@ui/vitrinka/atoms/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
-import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import { ChevronDown, Pencil } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { middleSplit } from "./model";
 
 /** The store's own words for a refused write, small enough to sit under a field. */
@@ -23,13 +25,57 @@ export function InlineError({ error }: { error: unknown }) {
     );
 }
 
-/** One row of the properties: the label, then the value or its control. */
+/** One row of the properties: the label, then the value or its control, on one 20px line so every row is as tall. */
 export function PropRow({ label, field, children }: { label: string; field: string; children: ReactNode }) {
     return (
         <div className="contents" data-field={field}>
-            <dt className="py-1 text-[0.8125rem] text-muted-foreground">{label}</dt>
-            <dd className="min-w-0 py-1 text-[0.8125rem] break-words">{children}</dd>
+            <dt className="py-1 text-[0.8125rem] leading-5 text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 py-1 text-[0.8125rem] leading-5 break-words">{children}</dd>
         </div>
+    );
+}
+
+/**
+ * The grid of label and value pairs: one pair a row, two pairs a row once the surrounding `@container` is 40rem wide (a
+ * wide side panel or one column of a page). Pairs never cross a group, so the pairing is always by meaning.
+ */
+export const PROP_GRID =
+    "m-0 grid grid-cols-[8.5rem_minmax(0,1fr)] items-baseline gap-x-3 @min-[40rem]:grid-cols-[7.5rem_minmax(0,1fr)_7.5rem_minmax(0,1fr)] @min-[40rem]:gap-x-5";
+
+/**
+ * A value that a press changes, in a cell: the cell's whole width, the hover wash, and its affordance (a chevron for a
+ * picker, a pencil for a field) at the end, shown on hover, keyboard focus and an open picker, and always on a finger.
+ */
+export const VALUE_CELL =
+    "group -mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-2 rounded px-1 text-start leading-5 hover:bg-[var(--work-wash)] focus-visible:outline-2";
+export const AFFORDANCE =
+    "size-3 flex-none text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 group-aria-expanded:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100";
+/** The kit's quiet picker in a cell: the cell's text size and line, so it is as tall as every other value. */
+export const COMBO_CELL =
+    "-mx-1 h-auto w-[calc(100%+0.5rem)] rounded px-1 leading-5 [font:inherit] hover:bg-[var(--work-wash)]";
+
+/** A small labelled group of properties that belong together (the item, its people, its plan, its dates). */
+export function PropGroup({
+    title,
+    group,
+    quiet = false,
+    children,
+}: {
+    title: string;
+    group: string;
+    /** Facts a person reads last (when it was made and changed): the values in the quiet ink. */
+    quiet?: boolean;
+    children: ReactNode;
+}) {
+    const id = useId();
+
+    return (
+        <section className="min-w-0" aria-labelledby={id} data-group={group}>
+            <h3 id={id} className="m-0 mb-0.5 text-xs font-medium text-foreground">
+                {title}
+            </h3>
+            <dl className={cn(PROP_GRID, quiet && "[&_dd]:text-muted-foreground")}>{children}</dl>
+        </section>
     );
 }
 
@@ -76,31 +122,44 @@ export function Hint({ children }: { children: ReactNode }) {
     return <p className="text-[0.8125rem] text-muted-foreground">{children}</p>;
 }
 
-/** A value that opens a picker in a popover: the value reads like text, the picker sits under it. */
+/**
+ * A value that opens a picker in a popover: the value reads like text in its cell, the picker sits under it. With
+ * `icon`, the trigger is a section's action instead: a quiet button with that icon and `shown` as its words.
+ */
 export function PickerField({
     label,
     shown,
     children,
     width = "w-72",
+    icon,
 }: {
     label: string;
     shown: ReactNode;
     children: (close: () => void) => ReactNode;
     width?: string;
+    icon?: ReactNode;
 }) {
     const [open, setOpen] = useState(false);
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-                <button
-                    type="button"
-                    className="-mx-1 max-w-full rounded px-1 text-start hover:bg-[var(--work-wash)] focus-visible:outline-2"
-                    aria-label={`${label}, change it`}
-                    aria-expanded={open}
-                >
-                    {shown}
-                </button>
+                {icon !== undefined ? (
+                    <Button size="sm" variant="ghost" aria-expanded={open}>
+                        {icon}
+                        {shown}
+                    </Button>
+                ) : (
+                    <button
+                        type="button"
+                        className={VALUE_CELL}
+                        aria-label={`${label}, change it`}
+                        aria-expanded={open}
+                    >
+                        <span className="min-w-0 flex-1">{shown}</span>
+                        <ChevronDown className={AFFORDANCE} aria-hidden="true" />
+                    </button>
+                )}
             </PopoverTrigger>
             <PopoverContent className={`flex ${width} flex-col gap-2 p-2`} aria-label={label}>
                 {open && children(() => setOpen(false))}
@@ -134,6 +193,8 @@ interface InlineTextProps {
     onStart?: () => void;
     /** Shown under the open field, beside the store's words: a conflict, a hint. */
     note?: ReactNode;
+    /** A value in a property cell: the cell's whole width, with a pencil on hover and keyboard focus. */
+    cell?: boolean;
 }
 
 /**
@@ -151,6 +212,7 @@ export function InlineText({
     multiline = false,
     onStart,
     note,
+    cell = false,
 }: InlineTextProps) {
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(value);
@@ -196,14 +258,27 @@ export function InlineText({
                 <button
                     type="button"
                     className={cn(
-                        "-mx-1 max-w-full rounded px-1 text-start hover:bg-[var(--work-wash)] focus-visible:outline-2",
+                        cell
+                            ? VALUE_CELL
+                            : "-mx-1 max-w-full rounded px-1 text-start hover:bg-[var(--work-wash)] focus-visible:outline-2",
                         multiline && "whitespace-pre-wrap",
                         className
                     )}
                     aria-label={`${label}: ${value || placeholder}. Press to edit`}
                     onClick={start}
                 >
-                    {value.length > 0 ? (
+                    {cell ? (
+                        <>
+                            <span className="min-w-0 flex-1">
+                                {value.length > 0 ? (
+                                    (display ?? value)
+                                ) : (
+                                    <span className="text-muted-foreground">{placeholder}</span>
+                                )}
+                            </span>
+                            <Pencil className={AFFORDANCE} aria-hidden="true" />
+                        </>
+                    ) : value.length > 0 ? (
                         (display ?? value)
                     ) : (
                         <span className="text-muted-foreground">{placeholder}</span>
