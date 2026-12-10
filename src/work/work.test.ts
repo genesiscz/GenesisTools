@@ -1535,6 +1535,13 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
         expect(install.args).toEqual([]);
         expect(install.flags).toEqual(expect.arrayContaining(["--json", "--dry-run"]));
     });
+
+    test("triggers-uninstall is the triggersUninstall method, so it takes --dry-run and --json like every write", async () => {
+        const uninstall = await commandOf("triggersUninstall");
+        expect(uninstall.aliases).toContain("triggers-uninstall");
+        expect(uninstall.args).toEqual([]);
+        expect(uninstall.flags).toEqual(expect.arrayContaining(["--json", "--dry-run"]));
+    });
 });
 
 describe("the trigger port's daemon task (w_zm8kipdk)", () => {
@@ -1556,6 +1563,30 @@ describe("the trigger port's daemon task (w_zm8kipdk)", () => {
                 command: named.command,
                 notify: false,
             });
+        } finally {
+            await unregisterTask(TRIGGER_TASK_NAME);
+        }
+    });
+
+    test("uninstall removes work-triggers from the sandbox's daemon config, its dry run writes nothing, and a Mac without the task keeps its config", async () => {
+        expect(genesisToolsDir()).not.toBe(join(homedir(), ".genesis-tools"));
+        const port = triggerPort([]);
+        const config = () => Bun.file(getConfigPath()).text();
+
+        try {
+            await port.install({ dryRun: false });
+            const installed = await config();
+            expect(await port.uninstall({ dryRun: true })).toEqual({ task: TRIGGER_TASK_NAME, removed: false });
+            expect(await config()).toBe(installed);
+            expect(await port.scheduled()).toBe(true);
+
+            expect(await port.uninstall({ dryRun: false })).toEqual({ task: TRIGGER_TASK_NAME, removed: true });
+            expect(await port.scheduled()).toBe(false);
+            expect(await getTask(TRIGGER_TASK_NAME)).toBeUndefined();
+
+            const removed = await config();
+            expect(await port.uninstall({ dryRun: false })).toEqual({ task: TRIGGER_TASK_NAME, removed: false });
+            expect(await config()).toBe(removed);
         } finally {
             await unregisterTask(TRIGGER_TASK_NAME);
         }

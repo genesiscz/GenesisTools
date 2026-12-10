@@ -181,7 +181,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -249,7 +249,7 @@ tools work trigger <ref> <target> [--kind <kind>] [--on <event>] [--arg <arg>] [
 tools work untrigger <ref> <id>                              (the id is r<n>, as show and triggers print it)
 tools work triggers [--project <p>] [--item <ref>] [--failing]
 tools work triggers-run [--item <ref>] [--force] [--dry-run]
-tools work triggers-install [--dry-run] | triggers-uninstall
+tools work triggers-install [--dry-run] | triggers-uninstall [--dry-run]
 tools work finish <ref> --run-check [--proof "<text>"]
 ```
 
@@ -275,7 +275,8 @@ tools work finish <ref> --run-check [--proof "<text>"]
 **Install the checks once per Mac.** `tools work triggers-install` adds the daemon task `work-triggers`, which
 runs `triggers-run` every 5 minutes; until then a trigger fires only on a manual `triggers-run`. The install is the
 method `triggersInstall`, so the Install button of the Work screen's notify pane and every door write the same task
-(`--dry-run` names it and writes nothing). The cadence is a
+(`--dry-run` names it and writes nothing). `tools work triggers-uninstall` is the method `triggersUninstall`, the
+Uninstall button beside it: the checks and the reminders stop on this Mac, and the saved triggers stay. The cadence is a
 machine setting in `~/.genesis-tools/work/config.json`, because each Mac checks for itself:
 
 ```bash

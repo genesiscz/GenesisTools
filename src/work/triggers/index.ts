@@ -6,10 +6,16 @@
 import { join } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { batteryPower } from "@genesiscz/utils/compress/transparent-run";
-import { isTaskRegistered, registerTask } from "@genesiscz/utils/daemon/register";
+import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
-import type { PowerSource, TriggerKind, TriggerPort, TriggerTask } from "@genesiscz/utils/work/triggers/types";
+import type {
+    PowerSource,
+    TriggerKind,
+    TriggerPort,
+    TriggerTask,
+    TriggerTaskRemoval,
+} from "@genesiscz/utils/work/triggers/types";
 import { adoItemKind } from "./ado-item";
 import { dateKind } from "./date";
 import { githubPrKind } from "./github-pr";
@@ -53,6 +59,19 @@ async function installTriggerTask({ dryRun }: { dryRun: boolean }): Promise<Trig
     return task;
 }
 
+/**
+ * The triggersUninstall method (`tools work triggers-uninstall`, the Work screen's Uninstall button): one daemon config
+ * write. The checks and the reminders stop on this Mac; the saved triggers stay and fire again after an install.
+ */
+async function uninstallTriggerTask({ dryRun }: { dryRun: boolean }): Promise<TriggerTaskRemoval> {
+    // A Mac without the task keeps its daemon config as it is: no write at all.
+    if (dryRun || !(await isTaskRegistered(TRIGGER_TASK_NAME))) {
+        return { task: TRIGGER_TASK_NAME, removed: false };
+    }
+
+    return { task: TRIGGER_TASK_NAME, removed: await unregisterTask(TRIGGER_TASK_NAME) };
+}
+
 /** The order is the order `trigger` tries `accepts` in when no --kind is given. */
 export const TRIGGER_KINDS = {
     "gitlab-mr": gitlabMrKind(),
@@ -84,5 +103,6 @@ export function triggerPort(kinds: readonly TriggerKind[] = Object.values(TRIGGE
             }
         },
         install: installTriggerTask,
+        uninstall: uninstallTriggerTask,
     };
 }

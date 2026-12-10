@@ -5,7 +5,6 @@ import { decisionFiles } from "@app/question/lib/decisions/paths";
 import { kindOf, readDecisions } from "@app/question/lib/decisions/store";
 import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { isTaskRegistered, unregisterTask } from "@genesiscz/utils/daemon/register";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -17,7 +16,7 @@ import * as p from "@genesiscz/utils/prompts/p";
 import { WORK_CLI_POSITIONAL, type WorkMethodName, workApi, workMethods } from "@genesiscz/utils/work/api";
 import { actorLabel } from "@genesiscz/utils/work/changes";
 import { callOptionsOf } from "@genesiscz/utils/work/door";
-import { triggersTaskFormatter, workFormatters } from "@genesiscz/utils/work/formatters";
+import { workFormatters } from "@genesiscz/utils/work/formatters";
 import { type MirrorReport, mirrorSessionTodos } from "@genesiscz/utils/work/legacy/session-todos";
 import { ingestLegacyHandoff } from "@genesiscz/utils/work/legacy/shadow";
 import type { CloseCheck } from "@genesiscz/utils/work/model/item";
@@ -29,7 +28,6 @@ import type { Command } from "commander";
 import { openLegacySource } from "../adapters/legacy-source";
 import { callWorkHere } from "../doors/service";
 import { checkWork, type DoctorReport } from "../lib/doctor";
-import { TRIGGER_TASK_NAME } from "../triggers";
 import { batchHelp } from "./batch-help";
 import { cliDoor } from "./emit";
 
@@ -334,28 +332,6 @@ function cliFinishIo(): FinishIo {
     };
 }
 
-/**
- * Explicit, as `tools hub notify install`: a store write never changes launchd (spec 2026-12-09, P4 decision 6). The
- * install is the triggersInstall method (`triggers-install`), so the Work screen's Install button and every door share it.
- */
-function registerTriggerTaskCommands(program: Command): void {
-    program
-        .command("triggers-uninstall")
-        .description(`Remove the daemon task ${TRIGGER_TASK_NAME}; saved triggers stay and fire again after an install`)
-        .option("--json", "print the reply object as JSON")
-        .action(async (opts: { json?: boolean }) => {
-            if (await isTaskRegistered(TRIGGER_TASK_NAME)) {
-                await unregisterTask(TRIGGER_TASK_NAME);
-            }
-
-            emitAs(
-                okReply("triggers-uninstall", { task: TRIGGER_TASK_NAME, installed: false }),
-                triggersTaskFormatter,
-                opts
-            );
-        });
-}
-
 const configSetFormatter = defineFormatter<{ path: string; file: string }>({
     text: (d) => [`set ${d.path} in ${d.file}`],
 });
@@ -426,11 +402,13 @@ export function registerWorkCommands(program: Command): void {
     commands.get("machineSet")?.alias("machine-set");
     commands.get("commentDelete")?.alias("comment-delete");
     commands.get("triggersRun")?.alias("triggers-run");
+    // Explicit, as `tools hub notify install`: a store write never changes launchd (spec 2026-12-09, P4 decision 6). Both are
+    // methods, so the Work screen's Install and Uninstall buttons and every door share one writer each.
     commands.get("triggersInstall")?.alias("triggers-install");
+    commands.get("triggersUninstall")?.alias("triggers-uninstall");
     // Sprints (w_jdvvcrif).
     commands.get("sprintSet")?.alias("sprint-set");
     commands.get("sprintDelete")?.alias("sprint-delete");
-    registerTriggerTaskCommands(program);
     commands
         .get("configSet")
         ?.alias("config-set")

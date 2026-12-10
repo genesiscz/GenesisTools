@@ -61,6 +61,13 @@ export interface TriggerTask {
     command: string;
 }
 
+/** What an uninstall of the daemon task did: its name, and whether this call removed a registered task. */
+export interface TriggerTaskRemoval {
+    task: string;
+    /** A task of that name was registered and this call removed it; a dry run and a Mac without the task say false. */
+    removed: boolean;
+}
+
 export interface TriggerPort {
     kinds(): readonly TriggerKind[];
     power(): Promise<PowerSource>;
@@ -71,6 +78,11 @@ export interface TriggerPort {
      * only names the task and writes nothing.
      */
     install(options: { dryRun: boolean }): Promise<TriggerTask>;
+    /**
+     * Removes the daemon task "work-triggers" from the daemon config, so the trigger checks and the reminders stop on
+     * this Mac; the saved triggers stay. A dry run only names the task and writes nothing.
+     */
+    uninstall(options: { dryRun: boolean }): Promise<TriggerTaskRemoval>;
 }
 
 export const TRIGGER_BATTERY_MODES = ["normal", "slow", "skip"] as const;

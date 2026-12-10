@@ -137,6 +137,7 @@ import type {
     TriggerSettings,
     TriggersResult,
     TriggerTask,
+    TriggerTaskRemoval,
 } from "./triggers/types";
 import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
 import { setWatch, watchedItems, watcherOf } from "./watch";
@@ -274,6 +275,7 @@ export interface WorkResults {
     triggers: TriggersResult;
     triggersRun: TriggerRunReport;
     triggersInstall: TriggerTask & { installed: boolean };
+    triggersUninstall: TriggerTaskRemoval & { installed: boolean };
     machineSet: {
         path: MachineSettingPath;
         from: MachineSettingValue | null;
@@ -2119,6 +2121,27 @@ export const workHandlers: WorkHandlers = {
             const reason = err instanceof Error ? err.message : String(err);
             return failReply("triggersInstall", [
                 errorDiagnostic("TRIGGERS_INSTALL_FAILED", `The daemon config could not be written: ${reason}`),
+            ]);
+        }
+    },
+
+    async triggersUninstall(_p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("triggersUninstall");
+        }
+
+        const dryRun = session.call.dryRun === true;
+
+        try {
+            const removal = await port.uninstall({ dryRun });
+            const installed = dryRun ? (await port.scheduled()) === true : false;
+            return okReply("triggersUninstall", { ...removal, installed }, dryRun ? { dryRun } : {});
+        } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            return failReply("triggersUninstall", [
+                errorDiagnostic("TRIGGERS_UNINSTALL_FAILED", `The daemon config could not be written: ${reason}`),
             ]);
         }
     },
