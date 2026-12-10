@@ -19,12 +19,14 @@ import { progress, type TargetOptions, withProject } from "@app/gitlab/commands/
 import { defaultAgentName } from "@app/gitlab/lib/agent-name";
 import { resolveProjectApi } from "@app/gitlab/lib/client";
 import { loadConfig } from "@app/gitlab/lib/config";
-import { parseJudgementsFile, reportPathFor } from "@app/gitlab/lib/judgements";
+import { expandJudgementsFixLinks, loadFixLinkContext } from "@app/gitlab/lib/fix-links";
+import { type Judgements, parseJudgementsFile, reportPathFor } from "@app/gitlab/lib/judgements";
 import { checkJudgements, checkLines, skeletonJson, skeletonText } from "@app/gitlab/lib/judgements-check";
 import {
     alreadyPosted,
     blockingErrors,
     describeStep,
+    landedNote,
     ledgerPath,
     loadLedger,
     type PostStep,
@@ -153,6 +155,10 @@ async function target(iid: string, opts: JudgementOptions) {
     return { api, mode, file };
 }
 
+function withFixLinks(api: Awaited<ReturnType<typeof resolveProjectApi>>, iid: string, judgements: Judgements) {
+    return expandJudgementsFixLinks(judgements, () => loadFixLinkContext(api, Number(iid)));
+}
+
 async function runSkeleton(iid: string, opts: JudgementOptions): Promise<void> {
     const format = opts.format ?? (opts.file?.toLowerCase().endsWith(".json") ? "json" : "md");
 
@@ -190,18 +196,21 @@ async function runCheck(iid: string, opts: JudgementOptions): Promise<void> {
         );
     }
 
-    const [items, files, config] = await Promise.all([
+    const [items, files, config, fix] = await Promise.all([
         reviewItems(api, Number(iid), { mode, persist: false }),
         mode === "give" ? fetchMrDiffs(api, Number(iid)) : Promise.resolve(null),
         loadConfig(),
+        withFixLinks(api, iid, parseJudgementsFile(readFileSync(file, "utf-8"), file)),
     ]);
     const result = checkJudgements({
-        judgements: parseJudgementsFile(readFileSync(file, "utf-8"), file),
+        judgements: fix.judgements,
         known: items.known,
         files,
         rules: config.review.draftRules,
         iid: Number(iid),
     });
+
+    result.errors.push(...fix.problems);
 
     for (const line of checkLines(result)) {
         out.println(line);
@@ -331,8 +340,12 @@ async function runRender(iid: string, opts: RenderOptions): Promise<void> {
         );
     }
 
-    const judgements = parseJudgementsFile(readFileSync(file, "utf-8"), file);
-    const [ctx, config] = await Promise.all([renderContext(iid, mode, opts, api), loadConfig()]);
+    const [ctx, config, fix] = await Promise.all([
+        renderContext(iid, mode, opts, api),
+        loadConfig(),
+        withFixLinks(api, iid, parseJudgementsFile(readFileSync(file, "utf-8"), file)),
+    ]);
+    const judgements = fix.judgements;
     // The same check as `review check`: a broken file never becomes a half-filled report or proposal.
     const check = checkJudgements({
         judgements,
@@ -341,6 +354,8 @@ async function runRender(iid: string, opts: RenderOptions): Promise<void> {
         rules: config.review.draftRules,
         iid: Number(iid),
     });
+
+    check.errors.push(...fix.problems);
 
     for (const line of checkLines(check)) {
         progress(line);
@@ -501,12 +516,14 @@ async function runPost(iid: string, opts: PostOptions): Promise<void> {
         );
     }
 
-    const judgements = parseJudgementsFile(readFileSync(file, "utf-8"), file);
-    const [items, files, config] = await Promise.all([
+    const written = parseJudgementsFile(readFileSync(file, "utf-8"), file);
+    const [items, files, config, fix] = await Promise.all([
         reviewItems(api, Number(iid), { mode, persist: Boolean(opts.apply) }),
         fetchMrDiffs(api, Number(iid)),
         loadConfig(),
+        withFixLinks(api, iid, written),
     ]);
+    const judgements = fix.judgements;
     const selected = new Set([...ids, ...answers].map((id) => id.trim().toUpperCase()).filter(Boolean));
     const check = checkJudgements({
         judgements,
@@ -515,12 +532,17 @@ async function runPost(iid: string, opts: PostOptions): Promise<void> {
         rules: config.review.draftRules,
         iid: Number(iid),
     });
+
+    check.errors.push(...fix.problems);
+
     const blocking = blockingErrors({
         errors: check.errors,
         selected,
         itemIds: new Set(judgements.items.map((item) => item.id)),
     });
     const plan = planPost({ judgements, known: items.known, ids, answers, agent: opts.agent });
+    const asWritten = planPost({ judgements: written, known: items.known, ids, answers, agent: opts.agent });
+    const writtenSteps = new Map(asWritten.steps.map((step) => [step.id, step]));
 
     // Errors outside the selected items do not block this post, so only the warnings are shown here.
     for (const line of checkLines({ warnings: check.warnings, errors: [] })) {
@@ -544,17 +566,12 @@ async function runPost(iid: string, opts: PostOptions): Promise<void> {
 
     const ledgerFile = ledgerPath({ host: api.host, project: api.project, iid: Number(iid) });
     const ledger = loadLedger(ledgerFile);
-    const todo = plan.steps.filter((step) => !alreadyPosted(ledger, step));
+    const todo = plan.steps.filter((step) => !alreadyPosted(ledger, step, writtenSteps.get(step.id)));
     const recheck = unverifiedSteps(ledger, plan.steps);
 
     for (const step of plan.steps) {
-        const landed = alreadyPosted(ledger, step);
-        const note = !landed
-            ? ""
-            : landed.verified === false
-              ? `  (posted ${landed.at}, not read back yet: read back again, not posted again)`
-              : `  (already posted ${landed.at}, skipped)`;
-        out.println(`${describeStep(step)}${note}`);
+        const landed = alreadyPosted(ledger, step, writtenSteps.get(step.id));
+        out.println(`${describeStep(step)}${landedNote(landed, step)}`);
     }
 
     for (const skip of plan.skipped) {
@@ -599,6 +616,7 @@ async function runPost(iid: string, opts: PostOptions): Promise<void> {
         ledger[step.id] = {
             kind: step.kind,
             bodyHash: stepHash(step),
+            sourceHash: stepHash(writtenSteps.get(step.id) ?? step),
             at: new Date().toISOString(),
             draftId: result.draftId,
             verified: false,
