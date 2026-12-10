@@ -24,11 +24,17 @@ export async function ensureHubServer({
     start = () => spawnToolDetached(["hub", "serve"]),
     stampPath = toolDataDir("hub", "server-started-at"),
     now = Date.now(),
+    afterDrain = false,
 }: {
     probe?: () => Promise<HubServerProbe>;
     start?: () => number;
     stampPath?: string;
     now?: number;
+    /**
+     * The caller saw the last server drain on purpose (new code, `--drain`): its successor may start inside the five
+     * minutes, which only hold back a server that keeps dying.
+     */
+    afterDrain?: boolean;
 } = {}): Promise<EnsureHubServerResult> {
     try {
         const { state } = await probe();
@@ -49,13 +55,14 @@ export async function ensureHubServer({
                 }
             );
 
-            if (now - lastStart < START_EVERY_MS) {
+            if (!afterDrain && now - lastStart < START_EVERY_MS) {
                 return "started recently";
             }
 
             await Bun.write(stampPath, `${now}\n`);
             const pid = start();
-            logger.info({ pid }, `[hub-server] nothing answered on the socket; started ${toolCommand("hub serve")}`);
+            // Debug: a CLI asks this in the background, and its own output (a Monitor's lines) must stay clean.
+            logger.debug({ pid }, `[hub-server] nothing answered on the socket; started ${toolCommand("hub serve")}`);
             return "started";
         });
     } catch (err) {
