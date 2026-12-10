@@ -181,7 +181,7 @@ a scratch HOME folder before `./tools work dashboard dev`; the store is then
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -281,6 +281,13 @@ tools work config set machine.triggers.everyMinutes 10           # a forge check
 tools work config set machine.triggers.onBattery '"slow"'        # normal, slow (default) or skip
 tools work config set machine.triggers.batteryEveryMinutes 30    # the slow cadence on battery (default 30)
 ```
+
+The dashboard's settings and every door write these machine settings with the method `machineSet {path, value}`
+(`tools work machine-set reminders.due.hour 8`): `path` is one of `triggers.everyMinutes`, `triggers.onBattery`,
+`triggers.batteryEveryMinutes`, `reminders.due.enabled`, `reminders.due.hour`, `reminders.wait.enabled`,
+`reminders.wait.afterDays`, and `null` removes the key so the default applies. `config set machine.<path>` goes
+through the same writer, so the bounds are the same (`CONFIG_REFUSED` and nothing written). The reply's `from` is the
+value before (`null`: the default applied), and `machineSet` with it undoes the write.
 
 **Reminders.** The same pass tells the inbox about due days: on an open item's due day and again on the day after,
 each once, from 09:00 local time. A day the Mac slept through is not told late, and an item due long ago sends

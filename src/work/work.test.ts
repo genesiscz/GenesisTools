@@ -15,7 +15,7 @@ import { notifyActionOf } from "@genesiscz/utils/work/notify";
 import type { SessionDelivery } from "@genesiscz/utils/work/ports";
 import { listItems, type ShowResult, showItem } from "@genesiscz/utils/work/read";
 import { reopen } from "@genesiscz/utils/work/reopen";
-import { projectRuleLoader, setWorkConfigValue } from "@genesiscz/utils/work/rules/load";
+import { projectRuleLoader, readWorkConfig, setWorkConfigValue } from "@genesiscz/utils/work/rules/load";
 import { type WorkContext, write } from "@genesiscz/utils/work/service";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { journalHead } from "@genesiscz/utils/work/store/rows";
@@ -28,6 +28,7 @@ import { BATCH_CALLS, BATCH_EXAMPLE, batchVerbs } from "./commands/batch-help";
 import {
     closeCheckFacts,
     closeCheckRunPolicy,
+    configSetReply,
     type FinishIo,
     prepareFinish,
     registerWorkCommands,
@@ -1463,6 +1464,35 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
         expect((await commandOf("edit")).flags).toEqual(expect.arrayContaining(["--assignee", "--no-assignee"]));
         expect((await commandOf("list")).flags).toContain("--assignee");
         expect((await commandOf("outline")).flags).toContain("--assignee");
+    });
+
+    test("config set: a machine setting goes through the machineSet writer, any other path as before, with the same reply", async () => {
+        const configPath = join(makeTempDir("work-config-set-"), "config.json");
+        const codes = async (path: string, raw: string) =>
+            (await configSetReply(path, raw, configPath)).diagnostics.map((d) => d.code);
+
+        expect(await configSetReply("machine.reminders.due.hour", "8", configPath)).toMatchObject({
+            ok: true,
+            data: { path: "machine.reminders.due.hour", file: configPath },
+        });
+        expect((await configSetReply("machine.triggers.onBattery", '"skip"', configPath)).ok).toBe(true);
+        expect((await configSetReply("machine.reminders.wait.afterDays", "14", configPath)).ok).toBe(true);
+        expect((await configSetReply("machine.reminders.wait.afterDays", "null", configPath)).ok).toBe(true);
+        expect(await codes("machine.reminders.due.hour", "24")).toEqual(["CONFIG_REFUSED"]);
+        expect(await codes("machine.triggers.everyMinutes", "4")).toEqual(["CONFIG_REFUSED"]);
+        expect(await codes("machine.reminders.due.hour", "eight")).toEqual(["BAD_JSON"]);
+        expect(await codes("machine.reminders.due", '{"hour":30}')).toEqual(["CONFIG_REFUSED"]);
+        expect((await configSetReply("projects.App.rules.connectors.reminders.enabled", "true", configPath)).ok).toBe(
+            true
+        );
+
+        const machine = readWorkConfig(configPath).value.machine;
+        expect(machine?.reminders?.due?.hour).toBe(8);
+        expect(machine?.reminders?.wait?.afterDays).toBeUndefined();
+        expect(machine?.triggers?.onBattery).toBe("skip");
+        const machineSet = await commandOf("machineSet");
+        expect(machineSet.args).toEqual(["path", "value"]);
+        expect(machineSet.aliases).toContain("machine-set");
     });
 
     test("snooze: snooze and unsnooze take the ref as an argument, snooze takes --until and --note, list takes --snoozed", async () => {

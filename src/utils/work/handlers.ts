@@ -79,6 +79,7 @@ import {
     readWorkConfig,
     setWorkNotifyConfig,
 } from "./rules/load";
+import { setMachineSetting } from "./rules/machine";
 import type { Resolved } from "./rules/resolve";
 import type { RoleAsk } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
@@ -126,6 +127,8 @@ import {
     triggerStates,
 } from "./triggers/run";
 import type {
+    MachineSettingPath,
+    MachineSettingValue,
     ReminderSettings,
     TriggerDef,
     TriggerKind,
@@ -269,6 +272,12 @@ export interface WorkResults {
     sprintDelete: { sprint: SprintRow };
     triggers: TriggersResult;
     triggersRun: TriggerRunReport;
+    machineSet: {
+        path: MachineSettingPath;
+        from: MachineSettingValue | null;
+        to: MachineSettingValue | null;
+        file: string;
+    };
     batch: Reply<unknown>[];
 }
 
@@ -2071,6 +2080,24 @@ export const workHandlers: WorkHandlers = {
             },
             { next: needsTask ? await scheduleHint(port) : [] }
         );
+    },
+
+    async machineSet(p, session) {
+        const dryRun = session.call.dryRun === true;
+        const result = await setMachineSetting({
+            path: p.path,
+            value: p.value,
+            dryRun,
+            ...(session.configPath !== undefined ? { configPath: session.configPath } : {}),
+        });
+
+        return result.ok
+            ? okReply(
+                  "machineSet",
+                  { path: result.path, from: result.from, to: result.to, file: result.file },
+                  dryRun ? { dryRun } : {}
+              )
+            : failReply("machineSet", [errorDiagnostic("CONFIG_REFUSED", result.problem, "value")]);
     },
 
     async triggersRun(p, session) {

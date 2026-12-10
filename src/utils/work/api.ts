@@ -8,13 +8,15 @@ import { z } from "zod";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
-import { TRIGGER_EFFECTS } from "./triggers/types";
+import { MACHINE_SETTING_PATHS, TRIGGER_EFFECTS } from "./triggers/types";
 import {
     changesResultSchema,
     configResultSchema,
     configSetResultSchema,
     facetsSchema,
     listRowSchema,
+    machineSetResultSchema,
+    machineSettingValueSchema,
     outlineResultSchema,
     sprintDeleteResultSchema,
     sprintSetResultSchema,
@@ -891,6 +893,19 @@ export const workMethods = {
         reaches: ["user"],
         doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. The same pass tells the reminders of due days and old waits, each once (machine.reminders). --dry-run reads the forge and the clock and writes nothing, not even the run state.",
     }),
+    machineSet: defineMethod({
+        name: "machineSet",
+        params: z.object({
+            path: z.enum(MACHINE_SETTING_PATHS).describe("the setting, under machine. in the machine file"),
+            value: machineSettingValueSchema
+                .nullable()
+                .describe("the new value; null removes the key, so the built-in default applies"),
+        }),
+        result: machineSetResultSchema,
+        resultName: `${reply}, data: { path, from, to, file }`,
+        effect: "reversible",
+        doc: "Set one setting of this Mac in the machine file (~/.genesis-tools/work/config.json): triggers.everyMinutes and triggers.batteryEveryMinutes (5 to 1440 minutes), triggers.onBattery (normal, slow or skip), reminders.due.enabled, reminders.due.hour (0 to 23), reminders.wait.enabled, reminders.wait.afterDays (1 to 365). The same writer and bounds as tools work config set machine.<path>; a value out of bounds is refused with CONFIG_REFUSED and nothing is written. machineSet with the reply's from undoes it.",
+    }),
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger that clears it then.
     snooze: defineMethod({
         name: "snooze",
@@ -1091,4 +1106,5 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     // Sprints (w_jdvvcrif).
     sprintSet: ["name"],
     sprintDelete: ["sprint"],
+    machineSet: ["path", "value"],
 };
