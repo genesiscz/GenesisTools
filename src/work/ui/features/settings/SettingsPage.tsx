@@ -1,3 +1,4 @@
+import { ConfirmPopover } from "@app/work/ui/arc-pro/confirm-popover/confirm-popover";
 import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
 import { BoardDisplay } from "@app/work/ui/features/board/BoardBar";
 import { useWidgetNotices } from "@app/work/ui/features/comments/widget-notices";
@@ -21,7 +22,7 @@ import {
     overrideWords,
 } from "@app/work/ui/features/settings/notice";
 import { GLOSSARY } from "@app/work/ui/lib/glossary";
-import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { useWorkWrite, workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
 import {
     BOARD_CARD_FIELDS,
@@ -57,7 +58,7 @@ import {
     TRIGGER_MINUTES,
     type TriggerBatteryMode,
 } from "@genesiscz/utils/work/triggers/types";
-import { useQuery } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
 import { Download, RotateCcw, Upload } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
@@ -1444,12 +1445,14 @@ function batteryWords(settings: { onBattery: "normal" | "slow" | "skip"; battery
 /**
  * The trigger checks of this Mac (spec WorkWaitsTriggers P6): whether the daemon task runs them, how often on power and
  * on battery, and the notice a firing sends. The cadence is a setting of the machine file, because each Mac checks for
- * itself; its controls write it through machineSet, and the notice level of a firing through configSet. Installing the
- * task stays a command.
+ * itself; its controls write it through machineSet, and the notice level of a firing through configSet. The daemon task
+ * has an Install and an Uninstall button (triggersInstall, triggersUninstall); the command stays as a second way.
  */
 function TriggerSettings() {
     const read = useQuery(workQuery("triggers", {}));
     const config = useQuery(workQuery("config", {}));
+    // After an install or an uninstall the row changes, and the keyboard goes to the button that takes its place.
+    const [handOff, setHandOff] = useState(false);
 
     if (read.isPending) {
         return <LoadingRows />;
@@ -1474,15 +1477,15 @@ function TriggerSettings() {
                     scheduled === true
                         ? "The daemon task work-triggers checks the due triggers every 5 minutes."
                         : scheduled === false
-                          ? "No daemon task runs them yet, so a trigger fires only on a manual run. Install the task in a terminal."
+                          ? "No daemon task runs them yet, so a trigger fires only on a manual run."
                           : "The daemon config cannot be read, so it is not known whether a task runs them."
                 }
                 wide={scheduled !== true}
             >
                 {scheduled === true ? (
-                    <span className="text-[0.8125rem]" data-triggers-scheduled="">
-                        Scheduled
-                    </span>
+                    <TriggerUninstall focus={handOff} onDone={() => setHandOff(true)} />
+                ) : scheduled === false ? (
+                    <TriggerInstall focus={handOff} onDone={() => setHandOff(true)} />
                 ) : (
                     <CommandLine command={toolCommand("work", "triggers-install")} />
                 )}
@@ -1527,6 +1530,98 @@ function TriggerSettings() {
                 )}
             </Setting>
         </>
+    );
+}
+
+interface TriggerTaskProps {
+    /** The keyboard comes here when this button takes the place of the other one. */
+    focus: boolean;
+    /** The write went through; the row changes once the triggers read says so. */
+    onDone: () => void;
+}
+
+/**
+ * A write of the daemon task (triggersInstall or triggersUninstall). It ends when the triggers read says the new state,
+ * so a button keeps its progress until the row changes, and a refused write leaves the row as it was.
+ */
+async function writeTriggerTask(
+    client: QueryClient,
+    method: "triggersInstall" | "triggersUninstall",
+    onDone: () => void
+): Promise<void> {
+    await writeWork(client, method, { params: {} });
+    onDone();
+    await client.refetchQueries({ queryKey: workQuery("triggers", {}).queryKey });
+}
+
+/** A Mac without the daemon task: Install, with the command kept beside it for a terminal, and a failure in place. */
+function TriggerInstall({ focus, onDone }: TriggerTaskProps) {
+    const client = useQueryClient();
+    const install = useMutation({ mutationFn: () => writeTriggerTask(client, "triggersInstall", onDone) });
+    const button = useRef<HTMLButtonElement>(null);
+
+    useEffect(() => {
+        if (focus) {
+            button.current?.focus();
+        }
+    }, [focus]);
+
+    return (
+        <div className="flex flex-col gap-1" data-triggers-task="missing">
+            <div className="flex flex-wrap items-center gap-3">
+                <Button
+                    ref={button}
+                    size="sm"
+                    onClick={() => {
+                        // A second press while the install runs starts nothing; the button keeps the keyboard focus.
+                        if (!install.isPending) {
+                            install.mutate();
+                        }
+                    }}
+                    aria-disabled={install.isPending}
+                    aria-busy={install.isPending}
+                    data-triggers-install=""
+                >
+                    {install.isPending ? "Installing…" : "Install"}
+                </Button>
+                <CommandLine command={toolCommand("work", "triggers-install")} />
+            </div>
+            <InlineError error={install.error} />
+        </div>
+    );
+}
+
+/**
+ * A Mac with the daemon task: a quiet Uninstall that asks in place first (the kit's ConfirmPopover), because the trigger
+ * checks and the reminders stop on this Mac. Escape or a press outside cancels; the progress runs on its Uninstall, and
+ * a failure stays in the question with its reason and Try again.
+ */
+function TriggerUninstall({ focus, onDone }: TriggerTaskProps) {
+    const client = useQueryClient();
+    const holder = useRef<HTMLSpanElement>(null);
+
+    useEffect(() => {
+        if (focus) {
+            holder.current?.querySelector("button")?.focus();
+        }
+    }, [focus]);
+
+    return (
+        <span ref={holder} className="flex justify-end" data-triggers-task="installed">
+            <ConfirmPopover
+                tone="neutral"
+                align="end"
+                title="Uninstall the trigger checks?"
+                description="Trigger checks and reminders stop on this Mac until you install them again."
+                confirmLabel="Uninstall"
+                pendingLabel="Uninstalling"
+                successLabel="Uninstalled"
+                errorTitle="The trigger checks could not be uninstalled"
+                onConfirm={() => writeTriggerTask(client, "triggersUninstall", onDone)}
+            >
+                Uninstall
+            </ConfirmPopover>
+        </span>
     );
 }
 
