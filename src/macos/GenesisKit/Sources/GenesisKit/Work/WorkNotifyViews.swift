@@ -184,6 +184,8 @@ public struct WorkNotifyPane: View {
                             Task { await screen.setMachine(setting, to: value) }
                         }, install: screen.triggersInstall, onInstall: {
                             Task { await screen.installTriggers() }
+                        }, uninstall: screen.triggersUninstall, onUninstall: {
+                            Task { await screen.uninstallTriggers() }
                         })
                         // The grid's footer (its legend and "Command line") starts 16 pt in; this section lines up with it.
                         .padding(.horizontal, 16).padding(.bottom, 12)

@@ -568,6 +568,8 @@ public protocol WorkSource: AnyObject {
     func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange
     /// Installs the daemon task that runs the trigger checks on this Mac: the write of `tools work triggers-install`.
     func installTriggers() async throws -> WorkTriggersInstalled
+    /// Removes the daemon task that runs the trigger checks on this Mac: the write of `tools work triggers-uninstall`.
+    func uninstallTriggers() async throws -> WorkTriggersUninstalled
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
     /// Store changes from any writer and the service's connection state.
     func changes() -> AsyncStream<WorkSourceEvent>
@@ -647,6 +649,9 @@ public extension WorkSource {
     }
     func installTriggers() async throws -> WorkTriggersInstalled {
         throw WorkSourceError("This source cannot install the trigger checks.")
+    }
+    func uninstallTriggers() async throws -> WorkTriggersUninstalled {
+        throw WorkSourceError("This source cannot uninstall the trigger checks.")
     }
 }
 
@@ -1046,6 +1051,10 @@ public final class LiveWorkSource: WorkSource {
 
     public func installTriggers() async throws -> WorkTriggersInstalled {
         try reply(await rpc.work.triggersInstall(WorkTriggersInstallParams(call: .init())))
+    }
+
+    public func uninstallTriggers() async throws -> WorkTriggersUninstalled {
+        try reply(await rpc.work.triggersUninstall(WorkTriggersUninstallParams(call: .init())))
     }
 
     static func machineParams(_ setting: WorkMachineSetting, to value: WorkMachineValue) throws -> WorkMachineSetParams {
