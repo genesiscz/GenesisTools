@@ -15,6 +15,12 @@
         outline: var(--arc-focus-outline-width) solid var(--arc-focus-outline);
         outline-offset: var(--arc-focus-outline-offset);
     }
+
+    /* The shared theme gives a paragraph the 28 px line of 16 px article text. The dashboard writes its hints at 12 and
+       13 px, where that line reads double spaced once a hint wraps, so a paragraph here takes 1.5 times its own size. */
+    p {
+        line-height: 1.5;
+    }
 }
 
 /* The work dashboard's own look: quiet and dense. Hairlines between rows, one accent, a 4% wash for hover, mono
@@ -209,9 +215,11 @@
 }
 
 /* The same face as the label of a sidebar group ("Projects"), so the two heads read as one list of sections. */
+/* One line height for every label of the sidebar, an h2 or a p: the base rules of the two differ. */
 .work-side-label {
     padding: 0.5rem 0.5rem 0.25rem;
     font-size: 10px;
+    line-height: 1.75rem;
     font-weight: 600;
     color: color-mix(in oklch, var(--sidebar-primary) 70%, transparent);
 }
