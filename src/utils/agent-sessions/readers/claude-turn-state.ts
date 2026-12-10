@@ -50,6 +50,15 @@ function asksUser(record: JsonRecord): boolean {
 }
 
 /**
+ * A record of the conversation itself. The compaction summary Claude Code writes as a user record is not one: an idle
+ * compaction must not read as a turn that started and never ended (observed 2026-12-10, an idle compaction of the
+ * mods plugin read as a cut-off turn in the session watch).
+ */
+function isConversation(record: JsonRecord): boolean {
+    return typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type) && record.isCompactSummary !== true;
+}
+
+/**
  * Claude transcript records, oldest first, as events.
  *
  * Only the LAST conversation record (`assistant`, `user` or `result`) can mark a finish or a question.
@@ -68,9 +77,7 @@ export function claudeRecordsToEvents(records: ReadonlyArray<JsonRecord>): Activ
 
         return ts === undefined ? [] : [{ record, ts }];
     });
-    const lastConversation = stamped.findLastIndex(
-        ({ record }) => typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type)
-    );
+    const lastConversation = stamped.findLastIndex(({ record }) => isConversation(record));
     const upTo = lastConversation === -1 ? stamped.length : lastConversation + 1;
 
     return stamped.slice(0, upTo).map(({ record, ts }, index): ActivityEvent => {
@@ -138,9 +145,7 @@ function claudeFinalMessage(records: ReadonlyArray<JsonRecord>): {
     question: string | null;
     questionCall: TurnQuestionCall | null;
 } {
-    const lastConversation = records.findLastIndex(
-        (record) => typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type)
-    );
+    const lastConversation = records.findLastIndex(isConversation);
     const last = records[lastConversation];
 
     if (!last) {
@@ -220,7 +225,8 @@ function claudeTurnStartedAt(records: ReadonlyArray<JsonRecord>): number | null 
     for (let index = records.length - 1; index >= 0; index--) {
         const record = records[index];
 
-        if (record.type !== "user" || record.isMeta === true) {
+        // A compaction summary is a user record too, but no prompt: an idle compaction opens no turn.
+        if (record.type !== "user" || record.isMeta === true || record.isCompactSummary === true) {
             continue;
         }
 
@@ -238,7 +244,7 @@ function claudeTurnStartedAt(records: ReadonlyArray<JsonRecord>): number | null 
 
 /** A user record the person typed: no tool result in it, not a meta record. */
 function claudeIsPrompt(record: JsonRecord): boolean {
-    if (record.type !== "user" || record.isMeta === true) {
+    if (record.type !== "user" || record.isMeta === true || record.isCompactSummary === true) {
         return false;
     }
 

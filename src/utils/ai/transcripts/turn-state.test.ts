@@ -85,6 +85,27 @@ describe("claudeTurnState", () => {
         expect(snap.lastEventAt).toBe(T0 + 6000);
     });
 
+    it("an idle compaction opens no turn: the turn that ended before it stays ended", () => {
+        const snap = claudeTurnState(
+            input(
+                [
+                    claudeUser(0),
+                    claudeAssistant(5, [{ type: "text", text: "done" }], "end_turn", "msg_a"),
+                    { type: "system", timestamp: iso(60), subtype: "compact_boundary" },
+                    {
+                        ...claudeUser(60, "This session is being continued from a previous conversation"),
+                        isCompactSummary: true,
+                    },
+                ],
+                90
+            )
+        );
+
+        expect(snap.turnStartedAt).toBe(T0);
+        expect(snap.state).not.toBe("RUNNING");
+        expect(snap.state).not.toBe("STALLED");
+    });
+
     it("keeps an earlier message out of the last message text", () => {
         const snap = claudeTurnState(
             input(
