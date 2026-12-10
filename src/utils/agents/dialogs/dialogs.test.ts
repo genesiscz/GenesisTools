@@ -7,6 +7,7 @@ import type { TurnSnapshot } from "@genesiscz/utils/ai/transcripts/turn-state";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { dialogFromRecords, dialogFromSnapshot, dialogRefusal, openDialogFor } from "./guard";
 import { dialogKeysOf, optionIndexOf, planDialogKeys } from "./keys";
+import { parseScreenDialog } from "./screen";
 import {
     closeQuestion,
     closeQuestions,
@@ -659,5 +660,50 @@ describe("dialog option keys", () => {
             false,
             false,
         ]);
+    });
+});
+
+describe("parseScreenDialog", () => {
+    // Claude Code 2.1.337's permission prompt for a read outside the working directories (2026-12-10), trimmed.
+    const screen = [
+        '● Running jq -r \'.tasks[] | select(.name|test("updaters")) …',
+        "",
+        "───────────────────────────────────────────────────────────────",
+        " Read outside the working directories",
+        "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+        " Read(/tmp/cc/work/worktrees/power2/src/daemon/interactive/task-editor.ts)",
+        "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+        " Auto mode and the sandbox read outside the working directories without asking.",
+        "",
+        " Allow this read outside the working directories?",
+        " ❯ 1. Yes, and keep allowing any reads outside the working directories",
+        "   2. No, and block reads outside the working directories from now on",
+        "   3. No, and ask again next time",
+        "   4. Yes, but ask again next time",
+        "",
+        " Esc to cancel · Tab to amend · ctrl+x r to report unwanted prompt",
+    ].join("\n");
+
+    test("the title, the question, every option and the cursor; a changed option changes the fingerprint", () => {
+        const dialog = parseScreenDialog(screen);
+
+        expect(dialog?.title).toBe("Read outside the working directories");
+        expect(dialog?.question).toBe("Allow this read outside the working directories?");
+        expect(dialog?.options).toEqual([
+            "Yes, and keep allowing any reads outside the working directories",
+            "No, and block reads outside the working directories from now on",
+            "No, and ask again next time",
+            "Yes, but ask again next time",
+        ]);
+        expect(dialog?.selected).toBe(0);
+        expect(dialog?.body).toContain("Read(/tmp/cc/work/worktrees/power2/src/daemon/interactive/task-editor.ts)");
+        expect(parseScreenDialog(screen.replace("3. No,", "3. Never,"))?.fingerprint).not.toBe(dialog?.fingerprint);
+    });
+
+    test("a screen with no numbered options, or a single one, is no dialog", () => {
+        expect(parseScreenDialog("● Done.\n\n> ")).toBeNull();
+        expect(parseScreenDialog("Steps:\n 1. build it\n\n> ")).toBeNull();
+        // A numbered list in a reply, followed by the prompt, is no dialog either.
+        expect(parseScreenDialog("Order:\n1. read\n2. fix\n\n────────────\n> \n  ⏵⏵ bypass permissions on")).toBeNull();
     });
 });
