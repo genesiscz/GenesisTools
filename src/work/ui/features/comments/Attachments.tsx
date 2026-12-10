@@ -237,7 +237,8 @@ export function Attachments({ data }: { data: ShowResult }) {
                 <input
                     value={typed}
                     aria-label="A link or a file path, or paste a screenshot"
-                    placeholder="A link, a path like /src/app.ts:12, or paste or drop a file"
+                    placeholder="A link, a path, or drop a file"
+                    title="A link, a path like /src/app.ts:12, or paste or drop a file"
                     className="h-7 min-w-0 flex-[2_1_12rem] rounded-md border border-input bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
                     onChange={(event) => {
                         setTyped(event.target.value);
