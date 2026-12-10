@@ -11,6 +11,15 @@ import { ALL_PROJECTS_SCOPE } from "@app/work/ui/features/grid/GridView";
 import { columnStates, shownColumns, sortingOf, sortParam, sortWords } from "@app/work/ui/features/grid/rows";
 import { moveProject, orderProjects } from "@app/work/ui/features/overview/sidebar-projects";
 import { TemplatesSettings } from "@app/work/ui/features/power";
+import {
+    globalNotices,
+    LEVEL_WORDS,
+    levelOf,
+    NOTICE_LEVELS,
+    type NoticeConfig,
+    noticeSummary,
+    overrideWords,
+} from "@app/work/ui/features/settings/notice";
 import { GLOSSARY } from "@app/work/ui/lib/glossary";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
@@ -29,7 +38,7 @@ import {
     workSettingsStore,
 } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
-import { stateFace } from "@app/work/ui/lib/vocab";
+import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
@@ -38,6 +47,8 @@ import { Switch } from "@genesiscz/utils/ui/components/switch";
 import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
 import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
+import type { ItemType } from "@genesiscz/utils/work/model/vocab";
+import type { NotifyAction, NotifyLevel } from "@genesiscz/utils/work/rules/config";
 import {
     type MachineSettingPath,
     type MachineSettingValue,
@@ -49,7 +60,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
 import { Download, RotateCcw, Upload } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 const THEME_LABEL: Record<DashboardThemeName, string> = {
     native: "Native",
@@ -1066,33 +1077,6 @@ function CommandLine({ command }: { command: string }) {
     );
 }
 
-interface NoticeRow {
-    type: string;
-    notify: readonly { action: string; resolved: { level: string } }[];
-}
-
-/** Where the notice of one action goes, per item type, in words, and the level the command to change it starts from. */
-function noticeLevels(rows: readonly NoticeRow[] | undefined, action: string): { words: string; level: string } {
-    const byLevel = new Map<string, string[]>();
-
-    for (const row of rows ?? []) {
-        const level = row.notify.find((entry) => entry.action === action)?.resolved.level;
-
-        if (level !== undefined) {
-            byLevel.set(level, [...(byLevel.get(level) ?? []), row.type]);
-        }
-    }
-
-    const levels = [...byLevel.entries()];
-    const words =
-        levels.length === 0
-            ? "The store has not said yet where the notice goes."
-            : levels.length === 1
-              ? `Every type sends its notice at the level ${levels[0][0]}.`
-              : `The notice level is ${levels.map(([level, types]) => `${level} for ${types.join(", ")}`).join("; ")}.`;
-    return { words, level: levels.length === 1 ? levels[0][0] : "inbox" };
-}
-
 function hourWords(hour: number): string {
     return `${String(hour).padStart(2, "0")}:00`;
 }
@@ -1255,21 +1239,123 @@ function BatteryChoice({ stored }: { stored: TriggerBatteryMode }) {
     );
 }
 
-function notifyCommand(action: string, level: string): string {
-    return toolCommand(
-        "work",
-        "config-set",
-        "--scope",
-        "global",
-        "--notify",
-        `{"type":"*","action":"${action}","level":"${level}"}`
+/**
+ * The notice level of one action, for every item type at once or per type ("By type"), written as a global notify
+ * rule (configSet with scope global) with undo. A level that differs between types shows as Mixed with its parts, and
+ * a project rule that wins over the global one is named.
+ */
+function NoticePicker({
+    action,
+    label,
+    config,
+}: {
+    action: NotifyAction;
+    label: string;
+    config: NoticeConfig | undefined;
+}) {
+    const write = useWorkWrite("configSet");
+    const [open, setOpen] = useState(false);
+    // The level just chosen, shown until the config read it was chosen on is replaced by a new one.
+    const [wanted, setWanted] = useState<{ key: ItemType | "*"; level: NotifyLevel; on: NoticeConfig | undefined }>();
+    const panel = useId();
+    const chosen = wanted !== undefined && wanted.on === config ? wanted : undefined;
+    const notices = globalNotices(config, action).map((notice) =>
+        chosen !== undefined && (chosen.key === "*" || chosen.key === notice.type)
+            ? { ...notice, level: chosen.level }
+            : notice
+    );
+    const summary = noticeSummary(notices);
+    const overrides = config === undefined ? "" : overrideWords(config.project, notices);
+    const set = (key: ItemType | "*", value: string): void => {
+        const level = levelOf(value);
+
+        if (level === undefined) {
+            return;
+        }
+
+        setWanted({ key, level, on: config });
+        write.mutate(
+            { params: { scope: "global", notify: { type: key, action, level } } },
+            { onError: () => setWanted(undefined) }
+        );
+    };
+
+    if (notices.length === 0) {
+        return <LoadingRows />;
+    }
+
+    return (
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1" data-notice={action}>
+            <span className="pt-1.5 text-sm">{label}</span>
+            <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                    <select
+                        aria-label={`${label}: the notice level for every type`}
+                        className={CONTROL_CLASS}
+                        value={summary.level ?? "mixed"}
+                        data-notice-select="*"
+                        onChange={(changed) => set("*", changed.currentTarget.value)}
+                    >
+                        {summary.level === undefined && (
+                            <option value="mixed" disabled>
+                                Mixed
+                            </option>
+                        )}
+                        {NOTICE_LEVELS.map((level) => (
+                            <option key={level} value={level}>
+                                {LEVEL_WORDS[level]}
+                            </option>
+                        ))}
+                    </select>
+                    <button
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={panel}
+                        className="h-8 rounded-md px-2 text-sm text-muted-foreground hover:bg-[var(--work-wash)] hover:text-foreground"
+                        onClick={() => setOpen((was) => !was)}
+                    >
+                        {open ? "Hide the types" : "By type"}
+                    </button>
+                </div>
+                <p className="text-xs text-muted-foreground" data-notice-words="">
+                    {summary.words}
+                    {overrides === "" ? null : <span className="work-tone-warn"> {overrides}</span>}
+                </p>
+                {open && (
+                    <div
+                        id={panel}
+                        className="grid max-w-3xl grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-1.5"
+                    >
+                        {notices.map((notice) => (
+                            <label key={notice.type} className="flex items-center justify-between gap-2 text-sm">
+                                <span className="text-muted-foreground">{typeFace(notice.type).label}</span>
+                                <select
+                                    aria-label={`${label}: the notice level for ${typeFace(notice.type).label}`}
+                                    className={CONTROL_CLASS}
+                                    value={notice.level}
+                                    data-notice-select={notice.type}
+                                    onChange={(changed) => set(notice.type, changed.currentTarget.value)}
+                                >
+                                    {NOTICE_LEVELS.map((level) => (
+                                        <option key={level} value={level}>
+                                            {LEVEL_WORDS[level]}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                        ))}
+                    </div>
+                )}
+                <InlineError error={write.error} />
+            </div>
+        </div>
     );
 }
 
 /**
  * The reminders of this Mac (machine.reminders): the due day and an old wait, each told once to the inbox by the
- * triggers run. Each value is a control that writes the machine file through machineSet; the notice level stays a
- * command, because it is a global notify rule.
+ * triggers run. Each value is a control that writes the machine file through machineSet; where their notice goes is a
+ * global notify rule, which its level pickers write through configSet.
  */
 function ReminderSettings() {
     const read = useQuery(workQuery("triggers", {}));
@@ -1288,8 +1374,6 @@ function ReminderSettings() {
     }
 
     const { due, wait } = read.data.reminders;
-    const dueNotice = noticeLevels(config.data?.rows, "due");
-    const waitNotice = noticeLevels(config.data?.rows, "wait-nudge");
 
     return (
         <>
@@ -1298,8 +1382,8 @@ function ReminderSettings() {
                 label="Due day"
                 detail={
                     due.enabled
-                        ? `On the day an open item is due, and once more the day after while it stays open, the inbox gets one notice from ${hourWords(due.hour)}. ${dueNotice.words}`
-                        : `Off. No notice on the day an item is due. ${dueNotice.words}`
+                        ? `On the day an open item is due, and once more the day after while it stays open, the inbox gets one notice from ${hourWords(due.hour)}.`
+                        : "Off. No notice on the day an item is due."
                 }
             >
                 <div className="flex items-start gap-4">
@@ -1312,8 +1396,8 @@ function ReminderSettings() {
                 label="Old wait"
                 detail={
                     wait.enabled
-                        ? `A wait open for ${wait.afterDays} days gets one notice; a snooze never does. ${waitNotice.words}`
-                        : `Off. No notice for a wait, however old. ${waitNotice.words}`
+                        ? `A wait open for ${wait.afterDays} days gets one notice; a snooze never does.`
+                        : "Off. No notice for a wait, however old."
                 }
             >
                 <div className="flex items-start gap-4">
@@ -1330,11 +1414,17 @@ function ReminderSettings() {
             <Setting
                 name="reminders"
                 label="Where the reminders go"
-                detail="The notice level is a global notify rule of the actions due and wait-nudge; a terminal changes it."
+                detail="Where each reminder's notice goes, for every item type or per type. It is a global rule; a project's own rule still wins in that project."
                 wide
             >
-                <CommandLine command={notifyCommand("due", dueNotice.level)} />
-                <CommandLine command={notifyCommand("wait-nudge", waitNotice.level)} />
+                {config.isError ? (
+                    <ErrorNote error={config.error} />
+                ) : (
+                    <div className="flex flex-col gap-3">
+                        <NoticePicker action="due" label="Due day" config={config.data} />
+                        <NoticePicker action="wait-nudge" label="Old wait" config={config.data} />
+                    </div>
+                )}
             </Setting>
         </>
     );
@@ -1354,7 +1444,8 @@ function batteryWords(settings: { onBattery: "normal" | "slow" | "skip"; battery
 /**
  * The trigger checks of this Mac (spec WorkWaitsTriggers P6): whether the daemon task runs them, how often on power and
  * on battery, and the notice a firing sends. The cadence is a setting of the machine file, because each Mac checks for
- * itself; its controls write it through machineSet. Installing the task and the notice level stay commands.
+ * itself; its controls write it through machineSet, and the notice level of a firing through configSet. Installing the
+ * task stays a command.
  */
 function TriggerSettings() {
     const read = useQuery(workQuery("triggers", {}));
@@ -1373,7 +1464,6 @@ function TriggerSettings() {
     }
 
     const { scheduled, settings } = read.data;
-    const { words: levelWords, level } = noticeLevels(config.data?.rows, "triggered");
 
     return (
         <>
@@ -1427,10 +1517,14 @@ function TriggerSettings() {
             <Setting
                 name="triggers"
                 label="When a trigger fires"
-                detail={`It clears the item's wait, or only notes it. ${levelWords}`}
+                detail="It clears the item's wait, or only notes it, and sends a notice at this level. It is a global rule; a project's own rule still wins in that project."
                 wide
             >
-                <CommandLine command={notifyCommand("triggered", level)} />
+                {config.isError ? (
+                    <ErrorNote error={config.error} />
+                ) : (
+                    <NoticePicker action="triggered" label="Notice" config={config.data} />
+                )}
             </Setting>
         </>
     );

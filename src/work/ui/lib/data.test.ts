@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
 import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
-import { workKeys, writeWork } from "@app/work/ui/lib/hooks";
+import { notifyRestoreParams, workKeys, writeWork } from "@app/work/ui/lib/hooks";
 import { applyWorkChange } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { retag, typedTags } from "@app/work/ui/lib/tags";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { makeTempDir } from "@genesiscz/utils/paths";
+import { workMethods } from "@genesiscz/utils/work/api";
 import type { ItemState } from "@genesiscz/utils/work/model/vocab";
+import { setWorkNotifyConfig } from "@genesiscz/utils/work/rules/load";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { QueryClient } from "@tanstack/react-query";
 
@@ -247,5 +253,115 @@ describe("bulk tags", () => {
         expect(retag(["ui", "release"], ["ui"], "add")).toBeUndefined();
         expect(retag(["ui", "release"], ["ui", "docs"], "remove")).toEqual(["release"]);
         expect(retag(["release"], ["ui"], "remove")).toBeUndefined();
+    });
+});
+
+/** A JSON value without its empty objects, which hold no rule. */
+function withoutEmpty(value: unknown): unknown {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return value;
+    }
+
+    const kept = Object.entries(value).flatMap(([key, inner]) => {
+        const next = withoutEmpty(inner);
+        return typeof next === "object" && next !== null && Object.keys(next).length === 0
+            ? []
+            : [[key, next] as const];
+    });
+    return Object.fromEntries(kept);
+}
+
+describe("notice levels on the settings page (w_5lsrxr8m)", () => {
+    const config: NoticeConfig = {
+        project: "demo",
+        rows: [
+            {
+                type: "bug",
+                notify: [
+                    {
+                        action: "due",
+                        resolved: { level: "banner", from: "config.project" },
+                        editor: {
+                            builtInLevel: "inbox",
+                            layers: [
+                                { layer: "default", value: "inbox" },
+                                { layer: "config.global", value: "inbox" },
+                                { layer: "config.project", value: "banner" },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                type: "task",
+                notify: [
+                    {
+                        action: "due",
+                        resolved: { level: "off", from: "config.global" },
+                        editor: {
+                            builtInLevel: "inbox",
+                            layers: [
+                                { layer: "default", value: "inbox" },
+                                { layer: "config.global", value: "off" },
+                            ],
+                        },
+                    },
+                ],
+            },
+            {
+                type: "idea",
+                notify: [
+                    {
+                        action: "due",
+                        resolved: { level: "inbox", from: "default" },
+                        editor: {
+                            builtInLevel: "inbox",
+                            layers: [{ layer: "default", value: "inbox" }, { layer: "config.global" }],
+                        },
+                    },
+                ],
+            },
+        ],
+    };
+
+    test("a level that differs by type shows as mixed, and a project rule that wins is named", () => {
+        const notices = globalNotices(config, "due");
+        expect(notices.map((notice) => [notice.type, notice.level])).toEqual([
+            ["bug", "inbox"],
+            ["task", "off"],
+            ["idea", "inbox"],
+        ]);
+        expect(noticeSummary(notices)).toEqual({
+            level: undefined,
+            words: "Mixed: off for task; inbox for every other type.",
+        });
+        expect(overrideWords(config.project, notices)).toBe("In demo, bug gets banner from its own rules.");
+        expect(noticeSummary(notices.filter((notice) => notice.type !== "task")).level).toBe("inbox");
+        expect(globalNotices(config, "triggered")).toEqual([]);
+    });
+
+    test("undo of a global notice write sends a restore the method table takes, and the file is as before", async () => {
+        const configPath = join(makeTempDir("work-notice-undo-"), "config.json");
+        writeFileSync(
+            configPath,
+            SafeJSON.stringify({ version: 2, global: { rules: { notify: { bug: { due: "off" } } } } })
+        );
+        const stored = () => SafeJSON.parse(readFileSync(configPath, "utf8"), { strict: true });
+        const before = stored();
+        const params = { scope: "global", notify: { type: "*", action: "due", level: "banner" } } as const;
+        const written = await setWorkNotifyConfig({ configPath, ...params });
+
+        if (!written.ok) {
+            throw new Error(written.problem);
+        }
+
+        expect(written.changed.length).toBeGreaterThan(1);
+        const back = workMethods.configSet.params.parse(notifyRestoreParams(params, written));
+        expect(back.restore?.every((cell) => cell.action === "due")).toBe(true);
+        expect(await setWorkNotifyConfig({ configPath, ...back })).toMatchObject({ ok: true });
+        // The restore removes each cell the write added; the store keeps the emptied type objects ({}), which hold no rule.
+        expect(withoutEmpty(stored())).toEqual(before);
+        // A write that changed nothing has no undo.
+        expect(notifyRestoreParams(params, { changed: [], file: configPath })).toBeUndefined();
     });
 });

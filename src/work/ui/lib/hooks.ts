@@ -274,6 +274,9 @@ function placeInCache(
 
 const UNDO_WHY = "Undone in the dashboard.";
 
+/** The notify actions of the settings page in the words of an undo line. */
+const NOTICE_ACTION_WORDS: Record<string, string> = { due: "due-day", "wait-nudge": "old-wait", triggered: "trigger" };
+
 /** The machine settings in the words of an undo line. */
 const MACHINE_SETTING_WORDS: Record<string, string> = {
     "triggers.everyMinutes": "how often the triggers run",
@@ -335,6 +338,31 @@ function countLabel(verb: string, refs: string[], title: string | undefined): st
  * What takes a write back, read before the write: the old values of an edit, the old place of a move, the inverse
  * verb of a state change. Undefined for a write the store has no inverse for (a comment, an accept, a reopen).
  */
+/**
+ * The call that undoes a notify write (configSet): the same scope, project and surface, with the reply's changes as
+ * restore, which puts each cell back only while it still holds what this write left. Undefined when nothing changed.
+ */
+export function notifyRestoreParams(
+    params: Record<string, unknown>,
+    data: unknown
+): Record<string, unknown> | undefined {
+    const changed = recordOf(data).changed;
+
+    if (!Array.isArray(changed) || changed.length === 0) {
+        return undefined;
+    }
+
+    return {
+        scope: params.scope,
+        ...(params.project !== undefined ? { project: params.project } : {}),
+        ...(params.surface !== undefined ? { surface: params.surface } : {}),
+        restore: changed.map((change) => {
+            const { type, action, from, to } = recordOf(change);
+            return { type, action, from, to };
+        }),
+    };
+}
+
 export async function planUndo(
     client: QueryClient,
     method: string,
@@ -500,6 +528,18 @@ export async function planUndo(
             return typeof id === "string"
                 ? { label: `Added the sprint "${String(params.name)}"`, undo: write("sprintDelete", { sprint: id }) }
                 : undefined;
+        };
+    }
+
+    // A notify rule goes back cell by cell; restore refuses a cell another writer changed since (RULE_CHANGED).
+    if (method === "configSet" && params.notify !== undefined) {
+        const action = String(recordOf(params.notify).action);
+        const words = NOTICE_ACTION_WORDS[action] ?? action;
+        return (reply) => {
+            const back = notifyRestoreParams(params, reply.data);
+            return back === undefined
+                ? undefined
+                : { label: `Changed where the ${words} notice goes`, undo: write("configSet", back), redo };
         };
     }
 
