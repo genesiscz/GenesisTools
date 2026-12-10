@@ -274,6 +274,17 @@ function placeInCache(
 
 const UNDO_WHY = "Undone in the dashboard.";
 
+/** The machine settings in the words of an undo line. */
+const MACHINE_SETTING_WORDS: Record<string, string> = {
+    "triggers.everyMinutes": "how often the triggers run",
+    "triggers.onBattery": "the triggers on battery",
+    "triggers.batteryEveryMinutes": "how often the triggers run on battery",
+    "reminders.due.enabled": "the due-day reminder",
+    "reminders.due.hour": "the hour of the due-day reminder",
+    "reminders.wait.enabled": "the old-wait nudge",
+    "reminders.wait.afterDays": "the days before a wait nudge",
+};
+
 /** The id of the trigger a write added: the one on the replied item that was not there before. */
 function addedTriggerId(data: unknown, known: ReadonlySet<string>): string | undefined {
     const items = recordOf(data).items;
@@ -489,6 +500,20 @@ export async function planUndo(
             return typeof id === "string"
                 ? { label: `Added the sprint "${String(params.name)}"`, undo: write("sprintDelete", { sprint: id }) }
                 : undefined;
+        };
+    }
+
+    // A machine setting goes back to the value the reply says it had; null removes the key, so the default applies.
+    if (method === "machineSet") {
+        const path = String(params.path);
+        const words = MACHINE_SETTING_WORDS[path] ?? path;
+        return (reply) => {
+            const from = recordOf(reply.data).from;
+            return {
+                label: `Changed ${words}`,
+                undo: write("machineSet", { path, value: from === undefined ? null : from }),
+                redo,
+            };
         };
     }
 
