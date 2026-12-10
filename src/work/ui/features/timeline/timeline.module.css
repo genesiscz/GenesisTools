@@ -37,7 +37,9 @@
     color: var(--muted-foreground);
 }
 
+/* Drawn at 16 px; its hit area takes the row's 32 px height and 4 px on each side. */
 .toggle {
+    position: relative;
     display: inline-grid;
     flex: none;
     place-items: center;
@@ -45,6 +47,12 @@
     height: 1rem;
     border-radius: 0.25rem;
     color: var(--muted-foreground);
+}
+
+.toggle::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem -0.25rem;
 }
 
 .toggle:hover {

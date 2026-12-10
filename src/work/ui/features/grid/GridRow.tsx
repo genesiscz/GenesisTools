@@ -62,8 +62,9 @@ const DROP_CLASS: Record<DropZone, string> = {
     into: "bg-[var(--work-wash-strong)] shadow-[inset_0_0_0_1px_var(--primary)]",
 };
 
+/** The caret of a tree row: drawn at 16 px, it takes the row's height and half the gap on each side as its hit area. */
 const CARET_CLASS =
-    "flex size-4 shrink-0 items-center justify-center rounded-sm text-vk-muted-foreground hover:bg-[var(--work-wash-strong)] hover:text-vk-foreground";
+    "relative flex size-4 shrink-0 items-center justify-center rounded-sm text-vk-muted-foreground after:absolute after:-inset-x-0.5 after:-inset-y-2 after:content-[''] hover:bg-[var(--work-wash-strong)] hover:text-vk-foreground";
 
 export type RowVerb = "add-child" | "add-below" | "add-more" | "move" | "copy-link" | "unsnooze" | `type:${ItemType}`;
 
@@ -457,7 +458,7 @@ export const ItemRow = memo(function ItemRow({
                 >
                     {canDrag && !editing ? (
                         <span
-                            className="work-row-grip flex size-4 shrink-0 items-center justify-center text-vk-muted-foreground"
+                            className="work-row-grip relative flex size-4 shrink-0 items-center justify-center text-vk-muted-foreground after:absolute after:-start-1 after:-end-0.5 after:-inset-y-2 after:content-['']"
                             aria-label={`Drag ${node.title} to another place`}
                             title="Drag to move it. Alt and an arrow move it too."
                             {...drag.attributes}
