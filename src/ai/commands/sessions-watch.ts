@@ -328,9 +328,9 @@ function registerCatchUp(sessions: Command): void {
         );
 }
 
-function registerDialog(sessions: Command): void {
-    sessions
-        .command("dialog <session>")
+function registerDialogShow(dialog: Command): void {
+    dialog
+        .command("show <session>")
         .description(
             "The dialog a Claude session's screen shows now (a permission prompt, a question): its options and the answer command"
         )
@@ -368,13 +368,16 @@ function registerDialog(sessions: Command): void {
         });
 }
 
-function registerAnswer(sessions: Command): void {
-    sessions
+function registerDialogAnswer(dialog: Command): void {
+    dialog
         .command("answer <session> <option>")
         .description(
             "Press an option (1-9 or a-i) of the dialog on a Claude session's screen; only while the dialog still has the fingerprint you saw"
         )
-        .requiredOption("--expected <fingerprint>", "The dialog's fingerprint from `ai sessions dialog` or the watch")
+        .requiredOption(
+            "--expected <fingerprint>",
+            "The dialog's fingerprint from `ai sessions dialog show` or the watch"
+        )
         .option("--json", "Print the outcome as JSON")
         .action(async (sessionId: string, option: string, flags: { expected: string; json?: boolean }) => {
             try {
@@ -401,11 +404,14 @@ function registerAnswer(sessions: Command): void {
         });
 }
 
-/** `ai sessions active | watch | catch-up | dialog | answer`: follow agent sessions from another agent (a T3 thread, a Monitor). */
+/** `ai sessions active | watch | catch-up | dialog show | dialog answer`: follow agent sessions from another agent (a T3 thread, a Monitor). */
 export function registerSessionsWatchCommands(sessions: Command): void {
     registerActive(sessions);
     registerWatch(sessions);
     registerCatchUp(sessions);
-    registerDialog(sessions);
-    registerAnswer(sessions);
+    const dialog = sessions
+        .command("dialog")
+        .description("A Claude session's open dialog (a permission prompt, a question): show it, or answer it");
+    registerDialogShow(dialog);
+    registerDialogAnswer(dialog);
 }

@@ -200,7 +200,7 @@ function body(event: WatchEvent): { lead: string; text: string } {
 
 /** The command that answers a screen dialog: it re-reads the screen and presses only while the fingerprint matches. */
 export function answerCommand(sessionId: string, dialog: { fingerprint: string }, option = "<n>"): string {
-    return `tools ai sessions answer ${sessionId} ${option} --expected ${dialog.fingerprint}`;
+    return `tools ai sessions dialog answer ${sessionId} ${option} --expected ${dialog.fingerprint}`;
 }
 
 /** The screen dialog as lines: title, what it is about, the question, numbered options, and the answer command. */
