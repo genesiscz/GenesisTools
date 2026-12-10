@@ -155,14 +155,10 @@ export interface RunWatchOptions extends Omit<SelectOptions, "now"> {
     write: (events: WatchEvent[], meta: { origin: WatchOrigin; originChanged: boolean }) => void;
 }
 
-/** Hours of history the source must cover for a window of `sinceMs`. */
-function sourceHours(sinceMs: number): number {
-    return Math.max(1, sinceMs / 3_600_000);
-}
-
 /**
- * The watch loop. Each tick reads the session list (the widget's live roster when it runs, else a scan every 15 s),
- * builds the views of the selected sessions, turns the change into events and prints at most `batch` of them. With a
+ * The watch loop. Each tick reads the shared session roster (the widget's live roster when it runs, else a cold read
+ * reused for 15 s), builds the views of the selected sessions and turns the change into events. The snapshot of a
+ * new watch prints whole at once; later events print at most `batch` per flush, the rest on the next tick. With a
  * state id the memory is saved after each tick, so a re-armed watch prints no snapshot again, only the sessions it
  * has not seen.
  */
@@ -185,7 +181,7 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         if (scanned && now - scanned.at < 15_000 && options.prefer !== "widget-roster") {
             source = scanned.source;
         } else {
-            source = await readWatchSource({ hours: sourceHours(options.sinceMs), prefer: options.prefer });
+            source = await readWatchSource({ prefer: options.prefer });
             if (source.origin === "scan") {
                 scanned = { at: now, source };
             }
@@ -195,11 +191,12 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         const diff = diffTick({ state, views, now, fresh, agentText: (agent) => agentLastText(agent, now) });
         state = diff.state;
         fresh = false;
-        queue.push(...diff.events);
+        const snapshot = diff.events.filter((event) => event.kind === "snapshot");
+        queue.push(...diff.events.filter((event) => event.kind !== "snapshot"));
 
         const originChanged = source.origin !== lastOrigin;
         lastOrigin = source.origin;
-        const flushed = queue.splice(0, options.batch);
+        const flushed = [...snapshot, ...queue.splice(0, options.batch)];
 
         if (flushed.length > 0 || originChanged) {
             options.write(flushed, { origin: source.origin, originChanged });
@@ -215,4 +212,53 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
 
         await Bun.sleep(queue.length > 0 ? Math.min(1_000, options.tickMs) : options.tickMs);
     }
+}
+
+/** One line of the watch's jsonl form: an event, or the source it reads when that changes. */
+export type WatchStreamLine = { origin: WatchOrigin } | WatchEvent;
+
+/** The jsonl lines of one flush: the same for the CLI's `--format jsonl` and the hub server's stream door. */
+export function watchJsonlLines(
+    events: readonly WatchEvent[],
+    meta: { origin: WatchOrigin; originChanged: boolean }
+): string[] {
+    return [
+        ...(meta.originChanged ? [SafeJSON.stringify({ origin: meta.origin }, { strict: true })] : []),
+        ...events.map((event) => SafeJSON.stringify(event, { strict: true })),
+    ];
+}
+
+/** A jsonl line back as an event or a source change; null for a line that is neither. */
+export function parseWatchStreamLine(line: string): WatchStreamLine | null {
+    try {
+        const parsed: unknown = SafeJSON.parse(line, { strict: true });
+        if (typeof parsed !== "object" || parsed === null) {
+            return null;
+        }
+
+        if ("origin" in parsed && (parsed.origin === "widget-roster" || parsed.origin === "scan")) {
+            return { origin: parsed.origin };
+        }
+
+        if (isWatchEvent(parsed)) {
+            return parsed;
+        }
+    } catch (err) {
+        log.debug({ err }, "unreadable watch stream line");
+    }
+
+    return null;
+}
+
+/** Our own stream door wrote the line; the check only keeps a line of another shape out. */
+function isWatchEvent(value: object): value is WatchEvent {
+    return (
+        "kind" in value &&
+        typeof value.kind === "string" &&
+        "tag" in value &&
+        typeof value.tag === "string" &&
+        "session" in value &&
+        typeof value.session === "object" &&
+        value.session !== null
+    );
 }

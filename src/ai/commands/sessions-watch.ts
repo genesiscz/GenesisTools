@@ -1,15 +1,20 @@
-import type { SessionsFilterFlags } from "@app/ai/lib/sessions/watch/args";
-import { DEFAULT_WATCH_WINDOW, WATCH_SOURCES, type WatchEvent } from "@app/ai/lib/sessions/watch/types";
+import type { SessionsFilterFlags, WatchRunFlags } from "@app/ai/lib/sessions/watch/args";
+import { WATCH_REPLY_MODES, type WatchReplyMode } from "@app/ai/lib/sessions/watch/format";
+import {
+    DEFAULT_WATCH_WINDOW,
+    WATCH_SOURCES,
+    type WatchEvent,
+    type WatchOrigin,
+} from "@app/ai/lib/sessions/watch/types";
+import type { WatchStreamLine } from "@app/ai/lib/sessions/watch/watch";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { asResult } from "@genesiscz/utils/cli/result";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
-import { env } from "@genesiscz/utils/env";
 import { parseDuration } from "@genesiscz/utils/format";
-import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
-import { nativeRootsKey } from "@genesiscz/utils/providers/session-paths";
 import { clipOneLine } from "@genesiscz/utils/string";
 import type { Command } from "commander";
+import pc from "picocolors";
 import { pickSessionProvider, sessionProviderOption } from "./session-provider";
 
 const log = logger.child({ component: "ai:sessions-watch" });
@@ -28,30 +33,30 @@ function withFilterFlags(command: Command): Command {
         .option("--source <kind>", `Where the session list comes from: ${WATCH_SOURCES.join(", ")}`, "auto");
 }
 
-/** The argv the hub server's door matches: the same flags, in the form `parseArgv` reads. */
-function activeArgv(flags: SessionsFilterFlags): string[] {
-    const argv = ["ai", "sessions", "active", "--json"];
-    const pairs: Array<[string, string | undefined]> = [
-        ["--since", flags.since],
-        ["--provider", flags.provider],
-        ["--exclude-host", flags.excludeHost],
-        ["--include-host", flags.includeHost],
-        ["--exclude-session", flags.excludeSession],
-        ["--source", flags.source],
-    ];
-
-    for (const [flag, value] of pairs) {
-        if (value !== undefined) {
-            argv.push(flag, value);
-        }
-    }
-
-    return argv;
-}
-
 function failWith(error: unknown): void {
     process.exitCode = 1;
     out.printlnErr(error instanceof Error ? error.message : String(error));
+}
+
+/** Colors and blocks only for a person at a terminal; an agent, a pipe or a Monitor gets plain text. */
+function colorOn(): boolean {
+    return pc.isColorSupported && process.stdout.isTTY === true;
+}
+
+function replyMode(value: string): WatchReplyMode {
+    if (!(WATCH_REPLY_MODES as readonly string[]).includes(value)) {
+        throw new Error(`--reply takes ${WATCH_REPLY_MODES.join(" or ")}, not "${value}"`);
+    }
+
+    return value === "line" ? "line" : "full";
+}
+
+function sourceLine(origin: WatchOrigin, viaServer: boolean): string {
+    const where =
+        origin === "widget-roster"
+            ? "the widget's live session roster"
+            : "a cold read of the session roster, reused for 15 s (no widget watch runs)";
+    return `[watch] source: ${where}${viaServer ? ", followed through the hub server" : ""}`;
 }
 
 function registerActive(sessions: Command): void {
@@ -59,22 +64,24 @@ function registerActive(sessions: Command): void {
         sessions
             .command("active")
             .description(
-                "The sessions active in a window (any record, or a live process): state, last reply, open decisions, sub-agents"
+                "The sessions active in a window (newest record, or a live process): state, last reply, open decisions, sub-agents"
             )
     )
         .option("--json", "Print { generatedAt, origin, sinceMs, sessions }")
-        .action(async (flags: SessionsFilterFlags & { json?: boolean }) => {
+        .option("--reply <mode>", `How much of each last reply to show: ${WATCH_REPLY_MODES.join(", ")}`, "full")
+        .action(async (flags: SessionsFilterFlags & { json?: boolean; reply: string }) => {
             try {
-                const { activeSessionsResult, sessionsFilter } = await import("@app/ai/lib/sessions/watch/args");
+                const { activeSessionsResult, filterArgv, sessionsFilter } = await import(
+                    "@app/ai/lib/sessions/watch/args"
+                );
                 const filter = sessionsFilter(flags);
+                const reply = replyMode(flags.reply);
 
-                if (flags.json && env.tools.hubServerEnabled()) {
-                    const { callHubServer } = await import("@app/hub/server/client");
-                    // A resident hub server answers from its warm caches; with none, this process does the work.
-                    const answered = await callHubServer({
-                        argv: activeArgv(flags),
+                if (flags.json) {
+                    const { hubServerFirst } = await import("@app/hub/server/first");
+                    const answered = await hubServerFirst({
+                        argv: ["ai", "sessions", "active", "--json", ...filterArgv(flags)],
                         timeoutMs: 2_500,
-                        rootsKey: nativeRootsKey(),
                     });
 
                     if (answered && answered.exit === 0) {
@@ -90,11 +97,12 @@ function registerActive(sessions: Command): void {
                     return;
                 }
 
-                const { eventLine } = await import("@app/ai/lib/sessions/watch/format");
+                const { renderEvent } = await import("@app/ai/lib/sessions/watch/format");
                 const now = Date.now();
+                const color = colorOn();
                 for (const [index, session] of result.sessions.entries()) {
                     const event: WatchEvent = { kind: "snapshot", at: now, tag: `S${index + 1}`, session };
-                    out.println(eventLine(event, now));
+                    out.println(renderEvent(event, { now, reply, color }));
                 }
 
                 out.printlnErr(`${result.sessions.length} sessions · source ${result.origin}`);
@@ -104,96 +112,120 @@ function registerActive(sessions: Command): void {
         });
 }
 
+interface WatchFlags extends WatchRunFlags {
+    format: string;
+    reply: string;
+}
+
 function registerWatch(sessions: Command): void {
     withFilterFlags(
         sessions
             .command("watch")
             .description(
-                "Stream the active sessions as lines for a Monitor: a snapshot, then turn ends, questions, permissions, decisions and sub-agent starts and ends"
+                "Stream the active sessions for a Monitor or a terminal: a snapshot, then turn ends, questions, permissions, decisions and sub-agent starts and ends"
             )
     )
         .option(
             "--state-id <id>",
             "Remember what this watch already printed, so a re-armed watch prints no snapshot again, only new sessions"
         )
-        .option("--batch <n>", "Event lines per flush; the rest follow on the next tick", "10")
+        .option("--batch <n>", "Event lines per flush after the snapshot; the rest follow on the next tick", "10")
         .option("--tick <dur>", "How often the sessions are read", "2s")
         .option("--until <dur>", "Stop after this long (default: until killed)")
-        .option("--format <kind>", "line or jsonl", "line")
-        .action(
-            async (
-                flags: SessionsFilterFlags & {
-                    stateId?: string;
-                    batch: string;
-                    tick: string;
-                    until?: string;
-                    format: string;
-                }
-            ) => {
-                try {
-                    const [{ sessionsFilter }, { eventLine }, { runWatch }] = await Promise.all([
+        .option("--format <kind>", "line (for people and agents) or jsonl (one event object per line)", "line")
+        .option("--reply <mode>", `How much of each reply to show: ${WATCH_REPLY_MODES.join(", ")}`, "full")
+        .action(async (flags: WatchFlags) => {
+            try {
+                const [{ watchRunSettings, watchStreamArgv }, { renderEvent }, watchLib, { hubServerStreamFirst }] =
+                    await Promise.all([
                         import("@app/ai/lib/sessions/watch/args"),
                         import("@app/ai/lib/sessions/watch/format"),
                         import("@app/ai/lib/sessions/watch/watch"),
+                        import("@app/hub/server/first"),
                     ]);
-                    const filter = sessionsFilter(flags);
-                    const batch = Number(flags.batch);
-                    const tickMs = parseDuration(flags.tick);
-                    const untilMs = flags.until ? parseDuration(flags.until) : 0;
+                const settings = watchRunSettings(flags);
+                const reply = replyMode(flags.reply);
 
-                    if (!Number.isInteger(batch) || batch < 1) {
-                        throw new Error(`--batch takes a whole number above 0, not "${flags.batch}"`);
+                if (flags.format !== "line" && flags.format !== "jsonl") {
+                    throw new Error(`--format takes line or jsonl, not "${flags.format}"`);
+                }
+
+                const color = flags.format === "line" && colorOn();
+                const show = (item: WatchStreamLine, viaServer: boolean): string => {
+                    if ("origin" in item) {
+                        return sourceLine(item.origin, viaServer);
                     }
 
-                    if (!(tickMs >= 500)) {
-                        throw new Error(`--tick takes a duration of at least 500ms, not "${flags.tick}"`);
+                    return renderEvent(item, { reply, color });
+                };
+                const print = (lines: string[]) => {
+                    if (lines.length > 0) {
+                        out.print(`${lines.join("\n")}\n`);
                     }
+                };
 
-                    if (flags.format !== "line" && flags.format !== "jsonl") {
-                        throw new Error(`--format takes line or jsonl, not "${flags.format}"`);
-                    }
-
-                    await withInterrupt(
-                        (signal) =>
-                            runWatch({
-                                ...filter,
-                                ...(flags.stateId ? { stateId: flags.stateId } : {}),
-                                batch,
-                                tickMs,
-                                untilMs,
+                await withInterrupt(
+                    async (signal) => {
+                        // The hub server's stream door runs the same loop with its warm caches; a server that restarts
+                        // for new code is followed again. With no server (or no door), this process runs the loop.
+                        for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+                            const end = await hubServerStreamFirst({
+                                argv: watchStreamArgv(flags),
                                 signal,
-                                write: (events, meta) => {
-                                    const lines: string[] = [];
-
-                                    if (meta.originChanged && flags.format === "line") {
-                                        lines.push(
-                                            meta.origin === "widget-roster"
-                                                ? "[watch] source: the widget's live session roster"
-                                                : "[watch] source: an own scan every 15 s (no widget watch runs)"
-                                        );
+                                onLine: (line) => {
+                                    if (flags.format === "jsonl") {
+                                        print([line]);
+                                        return;
                                     }
 
-                                    for (const event of events) {
-                                        lines.push(
-                                            flags.format === "jsonl"
-                                                ? SafeJSON.stringify(event, { strict: true })
-                                                : eventLine(event)
-                                        );
-                                    }
-
-                                    if (lines.length > 0) {
-                                        out.print(`${lines.join("\n")}\n`);
+                                    const item = watchLib.parseWatchStreamLine(line);
+                                    if (item) {
+                                        print([show(item, true)]);
                                     }
                                 },
-                            }),
-                        { handleTermination: true }
-                    );
-                } catch (error) {
-                    log.warn({ err: error }, "sessions watch failed");
-                    failWith(error);
-                }
+                            });
+
+                            if (!end) {
+                                break;
+                            }
+
+                            if (end.reason === "done" || end.reason === "cancelled") {
+                                return;
+                            }
+
+                            if (end.reason === "error") {
+                                log.debug({ stderr: end.stderr }, "watch stream door failed; running the watch here");
+                                break;
+                            }
+                        }
+
+                        if (signal.aborted) {
+                            return;
+                        }
+
+                        await watchLib.runWatch({
+                            ...settings,
+                            signal,
+                            write: (events, meta) => {
+                                if (flags.format === "jsonl") {
+                                    print(watchLib.watchJsonlLines(events, meta));
+                                    return;
+                                }
+
+                                print([
+                                    ...(meta.originChanged ? [sourceLine(meta.origin, false)] : []),
+                                    ...events.map((event) => show(event, false)),
+                                ]);
+                            },
+                        });
+                    },
+                    { handleTermination: true }
+                );
+            } catch (error) {
+                log.warn({ err: error }, "sessions watch failed");
+                failWith(error);
             }
-        );
+        });
 }
 
 function registerCatchUp(sessions: Command): void {

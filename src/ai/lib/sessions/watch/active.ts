@@ -212,8 +212,15 @@ export interface ActiveSessionsOptions extends Omit<SelectOptions, "now"> {
     source: WatchSource;
 }
 
-/** The selected sessions with their state, last reply, open decisions and sub-agents. */
+/**
+ * The selected sessions with their state, last reply, open decisions and sub-agents. The file's mtime only picks the
+ * candidates (`selectSessions`); the time of the newest record decides, because a file can be touched without a new
+ * record (one session's file moved two hours after its last record on 2026-12-10). A live process keeps a session in.
+ */
 export function activeSessions({ source, now = Date.now(), ...options }: ActiveSessionsOptions): WatchSessionView[] {
     const decisions = openDecisionsBySession();
-    return selectSessions(source, { ...options, now }).map((selected) => sessionView(selected, decisions, now));
+    const cutoff = now - options.sinceMs;
+    return selectSessions(source, { ...options, now })
+        .map((selected) => sessionView(selected, decisions, now))
+        .filter((view) => view.live || view.lastAt >= cutoff);
 }

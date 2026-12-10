@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AgentParent, AgentsTree } from "@app/hub/lib/agents/types";
 import type { AgentSessionRow } from "../agent-session-rows";
 import { selectSessions, withProcess } from "./active";
-import { eventLine } from "./format";
+import { eventLine, renderEvent } from "./format";
 import type { WatchSource } from "./source";
 import { emptyWatchState, type WatchAgentView, type WatchSessionView } from "./types";
 import { diffTick } from "./watch";
@@ -219,7 +219,7 @@ describe("eventLine", () => {
         const line = eventLine({ kind: "decision", at: NOW, tag: "S4", session: view("abcdef1234"), decision }, NOW);
 
         expect(line).toBe(
-            "[S4 abcdef12 work-web · project @ main] decision S4-D7: Keep the cache? (recommended a). a) keep; b) drop"
+            "[S4 abcdef12 work-web · project @ main] decision: S4-D7 Keep the cache? (recommended a). a) keep; b) drop"
         );
     });
 
@@ -252,5 +252,24 @@ describe("withProcess", () => {
         });
 
         expect(next.events.map((event) => event.kind)).toEqual(["ended"]);
+    });
+});
+
+describe("renderEvent", () => {
+    test("a plain block carries the whole reply under its head, and plain text has no color codes", () => {
+        const reply = "First paragraph.\n\n- one\n- two";
+        const event = { kind: "turn-end" as const, at: NOW, tag: "S2", session: view("abcdef1234"), text: reply };
+        const block = renderEvent(event, { now: NOW, reply: "full", color: false });
+
+        expect(block.split("\n")).toEqual([
+            "[S2 abcdef12 work-web · project @ main] turn-end",
+            "    First paragraph.",
+            "",
+            "    - one",
+            "    - two",
+        ]);
+        expect(block.includes("\u001b[")).toBe(false);
+        expect(renderEvent(event, { now: NOW, reply: "line", color: false })).toBe(eventLine(event, NOW));
+        expect(renderEvent(event, { now: NOW, reply: "full", color: true })).toContain("\u001b[");
     });
 });
