@@ -140,13 +140,17 @@ function registerWatch(sessions: Command): void {
         .option("--reply <mode>", `How much of each reply to show: ${WATCH_REPLY_MODES.join(", ")}`, "full")
         .action(async (flags: WatchFlags) => {
             try {
-                const [{ watchRunSettings, watchStreamArgv }, { renderEvent }, watchLib, { hubServerStreamFirst }] =
-                    await Promise.all([
-                        import("@app/ai/lib/sessions/watch/args"),
-                        import("@app/ai/lib/sessions/watch/format"),
-                        import("@app/ai/lib/sessions/watch/watch"),
-                        import("@app/hub/server/first"),
-                    ]);
+                const [
+                    { watchRunSettings, watchStreamArgv },
+                    { renderEvent },
+                    watchLib,
+                    { hubServerSocketPresent, hubServerStreamFirst },
+                ] = await Promise.all([
+                    import("@app/ai/lib/sessions/watch/args"),
+                    import("@app/ai/lib/sessions/watch/format"),
+                    import("@app/ai/lib/sessions/watch/watch"),
+                    import("@app/hub/server/first"),
+                ]);
                 // Without --state-id the run still gets one for its own life, so the server's loop and this process's
                 // fallback share one memory and a server restart prints no second snapshot.
                 const watchFlags = { ...flags, stateId: flags.stateId ?? runStateId() };
@@ -205,6 +209,12 @@ function registerWatch(sessions: Command): void {
                             });
 
                             if (!end) {
+                                // A socket with no answer is a server that drains for new code (every commit restarts
+                                // it): wait for its successor as after a restart, instead of running here for 30 min.
+                                if (afterRestart === 0 && hubServerSocketPresent()) {
+                                    afterRestart = 1;
+                                }
+
                                 if (afterRestart === 0 || afterRestart > 5) {
                                     break;
                                 }

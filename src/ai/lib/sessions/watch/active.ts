@@ -143,13 +143,13 @@ export function sessionView(
     // Claude Code's registry names it at once.
     const waitsOn =
         live && (fromTranscript === "working" || fromTranscript === "stalled")
-            ? registryDialog(row.provider, row.sessionId, now)
+            ? registryDialog(row.sessionId, now)
             : null;
     const cutOff =
         !waitsOn &&
         live &&
         (fromTranscript === "working" || fromTranscript === "stalled") &&
-        registryIdle(row.provider, row.sessionId, now) === true;
+        registryIdle(row.sessionId, now) === true;
     const state: WatchSessionState = waitsOn
         ? waitsOn.kind === "permission"
             ? "permission"

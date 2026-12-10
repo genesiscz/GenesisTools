@@ -25,11 +25,7 @@ function claudeInventory(now: number): ClaudeLiveSession[] {
  * True when Claude Code's registry says the session sits idle at its prompt: a turn the transcript still shows as
  * running was cut off (Esc, an API error, a usage limit) and nothing runs. Null when the registry does not know.
  */
-export function registryIdle(provider: string, sessionId: string, now: number): boolean | null {
-    if (provider !== "claude") {
-        return null;
-    }
-
+export function registryIdle(sessionId: string, now: number): boolean | null {
     try {
         const entry = claudeInventory(now).find((session) => session.sessionId === sessionId);
         return entry ? entry.status === "idle" : null;
@@ -42,13 +38,10 @@ export function registryIdle(provider: string, sessionId: string, now: number): 
 /**
  * The dialog a Claude session waits on right now, from Claude Code's own registry (`waitingFor: "permission prompt"`
  * or `"input needed"`): the one signal that sees a permission prompt, which the transcript shows only as a tool call
- * with no result (it reads as "stalled"). Null for another provider and for a session that waits on nothing.
+ * with no result (it reads as "stalled"). Null for a session that waits on nothing, and for a Codex or Grok session,
+ * which this registry never lists.
  */
-export function registryDialog(provider: string, sessionId: string, now: number): OpenDialog | null {
-    if (provider !== "claude") {
-        return null;
-    }
-
+export function registryDialog(sessionId: string, now: number): OpenDialog | null {
     try {
         return claudeRegistryDialog(sessionId, () => claudeInventory(now));
     } catch (err) {
@@ -93,7 +86,7 @@ export async function answerScreenDialog({
 }): Promise<ScreenAnswerOutcome> {
     // A fresh registry read: the press must not ride a dialog that closed in the last seconds.
     inventory = undefined;
-    if (!registryDialog("claude", sessionId, Date.now())) {
+    if (!registryDialog(sessionId, Date.now())) {
         return { kind: "refused", reason: "Claude Code's registry shows no open dialog in this session", dialog: null };
     }
 
