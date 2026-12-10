@@ -566,6 +566,8 @@ public protocol WorkSource: AnyObject {
     func machine() async throws -> WorkMachineSettings
     /// Writes one setting of this Mac's machine file; the change names the value before, for Undo.
     func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange
+    /// Installs the daemon task that runs the trigger checks on this Mac: the write of `tools work triggers-install`.
+    func installTriggers() async throws -> WorkTriggersInstalled
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
     /// Store changes from any writer and the service's connection state.
     func changes() -> AsyncStream<WorkSourceEvent>
@@ -642,6 +644,9 @@ public extension WorkSource {
     }
     func restoreNotify(project: String?, scope: WorkNotifyScope, changes: [WorkNotifyChange]) async throws -> WorkActionOutcome {
         throw WorkSourceError("This source cannot restore notification rules.")
+    }
+    func installTriggers() async throws -> WorkTriggersInstalled {
+        throw WorkSourceError("This source cannot install the trigger checks.")
     }
 }
 
@@ -1037,6 +1042,10 @@ public final class LiveWorkSource: WorkSource {
     public func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange {
         let answer: WorkMachineReply = try reply(await rpc.work.machineSet(try Self.machineParams(setting, to: value)))
         return WorkMachineChange(setting: setting, from: answer.from.machine, to: answer.to.machine)
+    }
+
+    public func installTriggers() async throws -> WorkTriggersInstalled {
+        try reply(await rpc.work.triggersInstall(WorkTriggersInstallParams(call: .init())))
     }
 
     static func machineParams(_ setting: WorkMachineSetting, to value: WorkMachineValue) throws -> WorkMachineSetParams {
