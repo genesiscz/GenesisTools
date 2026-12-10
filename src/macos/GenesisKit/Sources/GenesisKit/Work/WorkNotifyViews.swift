@@ -183,7 +183,8 @@ public struct WorkNotifyPane: View {
                         WorkMachineSection(machine: machine, enabled: serviceAvailable) { setting, value in
                             Task { await screen.setMachine(setting, to: value) }
                         }
-                        .padding(.horizontal, 10).padding(.bottom, 12)
+                        // The grid's footer (its legend and "Command line") starts 16 pt in; this section lines up with it.
+                        .padding(.horizontal, 16).padding(.bottom, 12)
                     }
                     if let failure = screen.failure { retry(failure, form: .compact) }
                 }
