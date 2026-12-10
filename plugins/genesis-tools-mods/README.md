@@ -29,7 +29,7 @@ tools agents hooks config describe mods.resumeGuard.minTokens
 tools agents hooks mods watch --write
 ```
 
-Every mod but the full diff and the idle compaction starts off. A session that was running at the install needs
+Every mod but the full diff, the idle compaction and the 🔧 view chip starts off. A session that was running at the install needs
 `/reload-plugins` once. A session that loads this folder through `CLAUDE_CODE_PLUGIN_DIRS` (what `mods watch`
 writes) reloads the mods by itself when a file here is saved. Each mod appends what it did to
 `~/.genesis-tools/agents/mods-log/<mod>.jsonl`.
@@ -93,7 +93,15 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
 - `stall`: a band row with `continue` when a reply ends on what it was about to do and nothing can wake the session.
 - `resumeGuard`: refuses once a SendMessage that would resume an agent whose prompt cache went cold while it holds a
   large context. See below.
-
+- `view` (on): a 🔧 chip at the right end of the band's first row opens the View sidebar (`/mod-view`). It holds one
+  switch per thing the mods can show or hide in the transcript (script rows, their code and results, the calls Claude
+  Code draws as nothing, grouped calls, agent messages, diffs, `[ask]` and times, the hook chip). A press runs
+  `tools agents hooks config set mods.<key> <value> --write`, so the switch holds in every session, and redraws. Each
+  row ends with `⏺` when the model read what the switch shows, or `◦` when only you see it. Under the switches, the
+  sidebar lists what Claude Code hides that no mod can draw (thinking, reminders, the text behind a reply summary).
+  Settings: `enabled` true (the chip), `groups` fold (`unfold`: every "Read 3 files" line draws its calls as rows,
+  as ctrl+o does), `messages` head (a message another agent, teammate or session sent draws its first 20 lines
+  instead of Claude Code's one line; `line` keeps Claude Code's line, `full` draws all of it).
 ## The resume guard (`mods.resumeGuard`)
 
 ### What it does

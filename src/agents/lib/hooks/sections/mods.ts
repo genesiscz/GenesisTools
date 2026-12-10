@@ -12,7 +12,7 @@ import {
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { ModsConfig } from "../config";
 
-// Every mod past the full diff and the idle compaction starts off: `tools agents hooks mods enable <name> --write`.
+// Every mod past the full diff, the idle compaction and the 🔧 view chip starts off: `tools agents hooks mods enable <name> --write`.
 const DEFAULT_MODS: ModsConfig = {
     diff: {
         fullDiff: true,
@@ -68,6 +68,7 @@ const DEFAULT_MODS: ModsConfig = {
     sidebar: { hints: true, feedback: "line", focus: "command" },
     stall: { enabled: false, action: "button", minutes: 5 },
     resumeGuard: { enabled: false, idleSeconds: 295, minTokens: 150_000, teammates: true },
+    view: { enabled: true, groups: "fold", messages: "head" },
 };
 
 /**
@@ -96,6 +97,7 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
     const decisions = partOf(held.decisions);
     const inbox = partOf(held.inbox);
     const code = partOf(held.codemode);
+    const view = partOf(held.view);
     const minutes = countOr(problems, {
         field: "mods.idleCompact.minutes",
         value: idle.minutes ?? held.idleCompactMinutes,
@@ -246,6 +248,11 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             minTokens: limitedOr(problems, "resumeGuard.minTokens", resume.minTokens, base.resumeGuard.minTokens),
             teammates: boolOr(resume.teammates, base.resumeGuard.teammates),
         },
+        view: {
+            enabled: boolOr(view.enabled, base.view.enabled),
+            groups: oneOf(view.groups, ["fold", "unfold"], base.view.groups),
+            messages: oneOf(view.messages, ["line", "head", "full"], base.view.messages),
+        },
     };
 }
 
@@ -382,6 +389,8 @@ const MOD_CHOICES: Record<string, readonly string[]> = {
     "sidebar.feedback": ["line", "toast", "both"],
     "sidebar.focus": ["command", "always", "never"],
     "stall.action": ["button", "auto"],
+    "view.groups": ["fold", "unfold"],
+    "view.messages": ["line", "head", "full"],
 };
 
 function isFields(value: unknown): value is Record<string, unknown> {
@@ -453,6 +462,7 @@ export const MODS_HOOK_SECTION: HookConfigSection<ModsConfig> = {
         "mods.stall.<enabled|action|minutes>",
         "mods.log.<readings>",
         "mods.resumeGuard.<enabled|idleSeconds|minTokens|teammates>",
+        "mods.view.<enabled|groups|messages>",
     ],
     owns: (key) => key.startsWith("mods."),
     set: withMods,

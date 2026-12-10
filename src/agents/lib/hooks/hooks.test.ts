@@ -936,6 +936,23 @@ describe("applySetting", () => {
         });
     });
 
+    it("mods.view: the 🔧 chip on, groups folded, the head of a message, and only their named values", () => {
+        const set = (key: string, value: string) => applySetting(DEFAULT_HOOKS_CONFIG, key, value).mods.view;
+        const problems: string[] = [];
+
+        expect(DEFAULT_HOOKS_CONFIG.mods.view).toEqual({ enabled: true, groups: "fold", messages: "head" });
+        expect(set("mods.view.enabled", "false").enabled).toBe(false);
+        expect(set("mods.view.groups", "unfold").groups).toBe("unfold");
+        expect(set("mods.view.messages", "full").messages).toBe("full");
+        expect(() => set("mods.view.groups", "open")).toThrow("fold or unfold");
+        expect(() => set("mods.view.messages", "all")).toThrow("line, head or full");
+        expect(HOOK_CONFIG_SECTIONS.mods.merge({ view: { groups: 1, messages: "x" } }, problems).view).toEqual({
+            enabled: true,
+            groups: "fold",
+            messages: "head",
+        });
+    });
+
     it("mods.resumeGuard: off by default, bounded, and set by a named value or any number in range", () => {
         const set = (key: string, value: string) => applySetting(DEFAULT_HOOKS_CONFIG, key, value).mods.resumeGuard;
 

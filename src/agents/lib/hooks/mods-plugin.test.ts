@@ -276,7 +276,7 @@ describe("the mods section", () => {
                     MODS_DEFAULTS
                 );
         const on = Object.entries(MOD_SWITCHES).filter(([, keys]) => keys.every((key) => valueAt(key) === true));
-        expect(on.map(([name]) => name)).toEqual(["diff", "idleCompact"]);
+        expect(on.map(([name]) => name)).toEqual(["diff", "idleCompact", "view"]);
         expect(modSwitchKeys(["git", "hooks", "git"]).keys).toEqual(["mods.git.enabled", "mods.hooks.tokens"]);
         expect(modSwitchKeys(["all"]).keys).toHaveLength(Object.keys(MOD_SWITCHES).length);
         expect(modSwitchKeys(["gti"]).unknown).toEqual(["gti"]);

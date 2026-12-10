@@ -99,6 +99,12 @@ export interface ModsSettings {
      * of `minTokens` (20,000 to 2,000,000) or more; `teammates` covers teammates too.
      */
     resumeGuard: { enabled: boolean; idleSeconds: number; minTokens: number; teammates: boolean };
+    /**
+     * The 🔧 view control (`view.tsx`): `enabled` the band chip that opens the View sidebar, `groups` a group line
+     * ("Read 3 files") unfolded into its calls' rows, `messages` a message another agent, teammate or session sent
+     * drawn as one line (Claude Code), its first lines (`head`) or whole (`full`).
+     */
+    view: { enabled: boolean; groups: "fold" | "unfold"; messages: "line" | "head" | "full" };
 }
 
 function whole(value: unknown, min: number, max: number, fallback: number): number {
@@ -182,6 +188,7 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
     const decisions = part("decisions");
     const inbox = part("inbox");
     const code = part("codemode");
+    const view = part("view");
     const pick = <T extends string>(value: unknown, choices: readonly T[], fallback: T): T =>
         choices.find((choice) => choice === value) ?? fallback;
 
@@ -324,6 +331,11 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             idleSeconds: whole(resume.idleSeconds, 60, 3600, d.resumeGuard.idleSeconds),
             minTokens: whole(resume.minTokens, 20_000, 2_000_000, d.resumeGuard.minTokens),
             teammates: bool(resume.teammates, d.resumeGuard.teammates),
+        },
+        view: {
+            enabled: bool(view.enabled, d.view.enabled),
+            groups: pick(view.groups, ["fold", "unfold"], d.view.groups),
+            messages: pick(view.messages, ["line", "head", "full"], d.view.messages),
         },
     };
 }

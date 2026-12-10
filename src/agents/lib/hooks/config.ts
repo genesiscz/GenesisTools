@@ -505,6 +505,16 @@ export interface ModsConfig {
      * values with their reasons.
      */
     resumeGuard: { enabled: boolean; idleSeconds: number; minTokens: number; teammates: boolean };
+    /**
+     * The 🔧 view control and the rows Claude Code hides by itself that the mods can show:
+     * - `enabled`: the 🔧 chip at the right end of the band's first row; it opens the View sidebar (`/mod-view`), one
+     *   switch per thing the mods can show or hide, each written to its `mods.*` key.
+     * - `groups`: a run of reads and searches that Claude Code folds into one count line ("Read 3 files") stays one
+     *   line (`fold`), or draws each call as its own row with its result (`unfold`), as ctrl+o does.
+     * - `messages`: a message that another agent, a teammate or another session sent draws as Claude Code's one dim
+     *   line that names the sender (`line`), as its first 20 lines (`head`), or whole (`full`).
+     */
+    view: { enabled: boolean; groups: "fold" | "unfold"; messages: "line" | "head" | "full" };
 }
 
 /** The keys at the top of `hooks.json`, beside the sections. */

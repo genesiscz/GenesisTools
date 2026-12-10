@@ -225,7 +225,7 @@ tools agents hooks config rules --disable zsh-word-split --write
 
 `hooks mods` alone runs `mods status`. `mods install --scope` is `user` (default), `project` or `local`. The mod
 names are `diff`, `idleCompact`, `agentModel`, `agentRow`, `decisions`, `inbox`, `links`, `git`, `askRow`, `toolTime`, `spinner`,
-`cacheBand`, `tmpUsage`, `agentsBand`, `hooks`, `hooksDedupe`, `stall` and `resumeGuard`. `enable` and `disable` take
+`cacheBand`, `tmpUsage`, `agentsBand`, `hooks`, `hooksDedupe`, `stall`, `resumeGuard` and `view`. `enable` and `disable` take
 `--replace-subagent-line` for `agentRow`. `mods watch` writes the folder into `CLAUDE_CODE_PLUGIN_DIRS` in the `env`
 block of the Claude settings; `--off` takes it out.
 
@@ -1078,6 +1078,14 @@ context again. `tools agents hooks config describe mods.resumeGuard.minTokens` s
 its named values with when to pick each, and `config set` takes a name
 (`config set mods.resumeGuard.minTokens recommended --write`) as well as a number. The measurements behind the
 defaults are in the plugin's [README](../../plugins/genesis-tools-mods/README.md#the-resume-guard-modsresumeguard).
+
+**The view control.** `mods.view` (`enabled` on, `groups` `fold`, `messages` `head`): a 🔧 chip at the right end of
+the band's first row opens the View sidebar (`/mod-view`), one switch per thing the mods can show or hide in the
+transcript. A press writes the switch's key with `config set mods.<key> <value> --write` and redraws, and each row
+says whether the model read what it shows (`⏺`) or only the person sees it (`◦`). `groups unfold` draws every
+"Read 3 files" line as its calls' rows; `messages` draws a message another agent, teammate or session sent as Claude
+Code's one line (`line`), its first 20 lines (`head`) or whole (`full`). `config set mods.view false --write` hides
+the chip; `/mod-view` still opens the sidebar.
 
 #### The daily mods (all off by default)
 

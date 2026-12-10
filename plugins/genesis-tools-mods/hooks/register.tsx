@@ -111,6 +111,7 @@ import { progressSuffix, spinner } from "./spinner";
 import { clearStall, noteStop, stallCatcher, stallRow } from "./stall";
 import { tmpRow, tmpUsage } from "./tmp-usage";
 import { callTimeOf, noteCallTime } from "./tool-time";
+import { drawsMessage, messageRow, view, viewChip } from "./view";
 
 // The full-diff mod. When the diff hook (`tools agents hooks`) cut a Bash call's message, it wrote the
 // whole diff to ~/.genesis-tools/agents/hook-diffs/<tool_use_id>.md. This draws those hunks with Claude
@@ -1013,6 +1014,7 @@ const FEATURES: Feature[] = [
     agentsBand,
     hookLedger,
     stallCatcher,
+    view,
 ];
 
 /**
@@ -1371,6 +1373,7 @@ export const register: Register = (on) => {
                     decisions: chip("decisions", () => decisionsChip(reader, ui)),
                     inbox: chip("inbox", () => inboxChip(reader, ui)),
                     codemode: chip("codemode", async () => repeatChip(ui, (await settingsOf(reader)).codemode)),
+                    view: chip("view", () => viewChip(reader, ui)),
                     stall: row("stall", () => stallRow(reader, ui)),
                     cache: row("cache", () => cacheRow(reader, ui)),
                     agents: row(`agents ${columns}`, () => agentsRow(reader, ui, columns)),
@@ -1393,6 +1396,8 @@ export const register: Register = (on) => {
                     shownChip(parts.inbox, "inbox"),
                     shownChip(parts.codemode, "codemode"),
                     hooks ? { element: hooks, width: hooksChipWidth() } : null,
+                    // Last, so the 🔧 sits at the band's top right.
+                    shownChip(parts.view, "view"),
                 ].filter((held) => held !== null);
                 // The first row gives the chips their text and a column before each. `bodyColumns` already leaves out the
                 // engine's five columns at the right end, which hold its `[-]`.
@@ -1490,6 +1495,24 @@ export const register: Register = (on) => {
         )
     );
 
+    // `mods.view.messages`: a message another agent, teammate or session sent, which Claude Code folds to one line that
+    // names the sender, draws its first lines or all of it. ctrl+o (`isExpanded`) keeps the engine's row.
+    on("ui.render", { component: "UserMessage" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            async () => {
+                const mode = (await settingsOf(hostOf($))).view.messages;
+
+                if (!drawsMessage(e.props, mode)) {
+                    return next(e);
+                }
+
+                return messageRow($.ui.resolve(e), e.props, { mode, key: e.requestId });
+            },
+            () => abandoned($, e)
+        )
+    );
+
     on("ui.render", { component: "ToolGroup" }, ($, e, next) =>
         stoppable(
             next.signal,
@@ -1510,6 +1533,14 @@ export const register: Register = (on) => {
                         if (!e.props.isExpanded) {
                             e = { ...e, props: { ...e.props, isExpanded: true } };
                         }
+                    }
+
+                    // `mods.view.groups` `unfold`: every group line draws its calls as rows, as ctrl+o does.
+                    if (
+                        !e.props.isExpanded &&
+                        (await phase("settings", settingsOf(hostOf($)))).view.groups === "unfold"
+                    ) {
+                        e = { ...e, props: { ...e.props, isExpanded: true } };
                     }
 
                     // The mark is for the diff hook of later calls; this drawing does not wait for it.

@@ -2,7 +2,7 @@
 
 import type { ModsSettings } from "./settings";
 
-/** Every mod past the full diff and the idle compaction starts off: `tools agents hooks mods enable <name> --write`. */
+/** Every mod past the full diff, the idle compaction and the 🔧 view chip starts off: `tools agents hooks mods enable <name> --write`. */
 export const MODS_DEFAULTS: ModsSettings = {
     diff: { fullDiff: true, collapseGitSync: true, bottomRow: true, filesOnly: false, foldAfterLines: 20 },
     idleCompact: { enabled: true, minutes: 56, minTokens: 200000 },
@@ -52,4 +52,5 @@ export const MODS_DEFAULTS: ModsSettings = {
     sidebar: { hints: true, feedback: "line", focus: "command" },
     stall: { enabled: false, action: "button", minutes: 5 },
     resumeGuard: { enabled: false, idleSeconds: 295, minTokens: 150000, teammates: true },
+    view: { enabled: true, groups: "fold", messages: "head" },
 };
