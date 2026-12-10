@@ -7,7 +7,13 @@ import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
-import { REMINDER_IDS, TRIGGER_BATTERY_MODES, TRIGGER_EFFECTS, TRIGGER_SKIP_REASONS } from "./triggers/types";
+import {
+    MACHINE_SETTING_PATHS,
+    REMINDER_IDS,
+    TRIGGER_BATTERY_MODES,
+    TRIGGER_EFFECTS,
+    TRIGGER_SKIP_REASONS,
+} from "./triggers/types";
 
 const state = z.enum(ITEM_STATES);
 const type = z.enum(ITEM_TYPES);
@@ -269,6 +275,17 @@ export const triggersResultSchema = z.object({
         due: z.object({ enabled: z.boolean(), hour: z.number().int() }),
         wait: z.object({ enabled: z.boolean(), afterDays: z.number().int() }),
     }),
+});
+
+/** A value of one machine setting: a switch, a number of minutes, hours or days, or the battery mode. */
+export const machineSettingValueSchema = z.union([z.boolean(), z.number(), z.string()]);
+
+/** `machineSet`: the setting, its value before (null: the default applied) and after, and the file it wrote. */
+export const machineSetResultSchema = z.object({
+    path: z.enum(MACHINE_SETTING_PATHS),
+    from: machineSettingValueSchema.nullable(),
+    to: machineSettingValueSchema.nullable(),
+    file: z.string(),
 });
 
 export const triggerRunReportSchema = z.object({

@@ -684,6 +684,11 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         sprintDelete: defineFormatter<WorkResults["sprintDelete"]>({
             text: (d) => [`deleted ${d.sprint.name} (${d.sprint.id}) of ${d.sprint.project}`],
         }),
+        machineSet: defineFormatter<WorkResults["machineSet"]>({
+            text: (d) => [
+                `set machine.${d.path} to ${d.to === null ? "its default" : String(d.to)} (was ${d.from === null ? "the default" : String(d.from)}) in ${d.file}`,
+            ],
+        }),
         triggers: defineFormatter<TriggersResult>({
             text: triggersText,
             table: (d) => ({

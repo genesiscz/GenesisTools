@@ -142,6 +142,20 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
 
 export const REMINDER_LIMITS = { hour: { min: 0, max: 23 }, afterDays: { min: 1, max: 365 } } as const;
 
+/** The settings of this Mac a door may write (machineSet), by their path under `machine.` in the machine file. */
+export const MACHINE_SETTING_PATHS = [
+    "triggers.everyMinutes",
+    "triggers.onBattery",
+    "triggers.batteryEveryMinutes",
+    "reminders.due.enabled",
+    "reminders.due.hour",
+    "reminders.wait.enabled",
+    "reminders.wait.afterDays",
+] as const;
+export type MachineSettingPath = (typeof MACHINE_SETTING_PATHS)[number];
+/** A switch, a number of minutes, hours or days, or the battery mode; the machine file's shape checks which. */
+export type MachineSettingValue = boolean | number | string;
+
 /** One reminder a run told, or that a dry run would tell. */
 export interface ReminderSent {
     item: string;
