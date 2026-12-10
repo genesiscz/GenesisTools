@@ -96,10 +96,12 @@ final class WorkInspectorLayoutTests: XCTestCase {
             let text = lines.joined(separator: "\n")
             XCTAssertTrue(text.contains("Invoice export drops"), text)
             for expected in ["Item", "People", "Plan", "Bug facts", "Dates", "What a user sees", "In production",
-                             "Yes, a live user can hit it", "2 h", "Description", "Acceptance", "Summary", "Steps",
+                             "Yes, a live user can hit it", "Description", "Acceptance", "Summary", "Steps",
                              "Export review", "Clear"] {
                 XCTAssertTrue(text.contains(expected), "\(name): missing \(expected) in:\n\(text)")
             }
+            // The recognizer reads the estimate "2 h" as "2 h" or "2h".
+            XCTAssertTrue(text.contains("2 h") || text.contains("2h"), "\(name): missing the estimate in:\n\(text)")
             XCTAssertFalse(text.contains("## Summary"), "a heading never shows its marks:\n\(text)")
             XCTAssertFalse(text.contains("[ ]"), "the acceptance is a checklist, not its marks:\n\(text)")
             // Frames from the views themselves, top-left origin.
