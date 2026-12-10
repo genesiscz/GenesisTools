@@ -95,7 +95,7 @@ function triggerDefLine(
     return `${def.id}  ${def.kind} ${def.target}  on ${def.on}${arg} → ${def.effect}${fromWait}${blockerNote}`;
 }
 
-/** The daemon task of the trigger checks, as triggersInstall and the CLI's triggers-uninstall answer. */
+/** The daemon task of the trigger checks, as triggersInstall answers. */
 export interface TriggersTaskView {
     task: string;
     installed: boolean;
@@ -111,6 +111,20 @@ export const triggersTaskFormatter = defineFormatter<TriggersTaskView>({
               ? [
                     `the daemon task ${d.task} is not installed; an install runs the triggers ${d.every ?? ""}`,
                     `  ${d.command}`,
+                ]
+              : [`the daemon task ${d.task} is not installed; no daemon runs the triggers`],
+});
+
+/** The triggersUninstall answer: what the call removed, or (a dry run) what an uninstall would remove. */
+export const triggersUninstallFormatter = defineFormatter<{ task: string; installed: boolean; removed: boolean }>({
+    text: (d) =>
+        d.removed
+            ? [
+                  `removed the daemon task ${d.task}; the trigger checks and the reminders stop on this Mac until an install, and the saved triggers stay`,
+              ]
+            : d.installed
+              ? [
+                    `the daemon task ${d.task} is installed; an uninstall removes it and stops the trigger checks and the reminders`,
                 ]
               : [`the daemon task ${d.task} is not installed; no daemon runs the triggers`],
 });
@@ -710,6 +724,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             ],
         }),
         triggersInstall: triggersTaskFormatter,
+        triggersUninstall: triggersUninstallFormatter,
         triggers: defineFormatter<TriggersResult>({
             text: triggersText,
             table: (d) => ({

@@ -34,6 +34,7 @@ import {
     type TriggerKind,
     type TriggerPort,
     type TriggerTask,
+    type TriggerTaskRemoval,
 } from "./triggers/types";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
@@ -838,7 +839,13 @@ describe("triggers (P3)", () => {
                 };
             },
         };
-        return { kinds: () => [kind], power: async () => power, scheduled: async () => true, install: noInstall };
+        return {
+            kinds: () => [kind],
+            power: async () => power,
+            scheduled: async () => true,
+            install: noInstall,
+            uninstall: noUninstall,
+        };
     }
 
     let folder = "";
@@ -1205,7 +1212,13 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
                         : { ok: true, snapshot: "waiting", fired: null };
                 },
             };
-            return { kinds: () => [kind], power: async () => "ac", scheduled: async () => true, install: noInstall };
+            return {
+                kinds: () => [kind],
+                power: async () => "ac",
+                scheduled: async () => true,
+                install: noInstall,
+                uninstall: noUninstall,
+            };
         }
 
         function at(now: string): WorkSession {
@@ -1371,6 +1384,7 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
                 power: async () => "ac",
                 scheduled: async () => true,
                 install: noInstall,
+                uninstall: noUninstall,
             };
         }
 
@@ -1605,6 +1619,7 @@ describe("reminders (w_q6oyrv10)", () => {
             power: async () => "ac",
             scheduled: async () => scheduled,
             install: noInstall,
+            uninstall: noUninstall,
         };
         return {
             ctx: { ...base, now: () => clock, ports: { ...base.ports, triggers: port } },
@@ -1643,6 +1658,7 @@ describe("reminders (w_q6oyrv10)", () => {
                 installs.push(dryRun);
                 return task;
             },
+            uninstall: noUninstall,
         };
         const at = (dryRun: boolean, triggers: TriggerPort | undefined): WorkSession => {
             const s = session(dryRun);
@@ -1673,6 +1689,70 @@ describe("reminders (w_q6oyrv10)", () => {
             ],
         });
         expect(await install(at(false, undefined))).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "TRIGGERS_MISSING" }],
+        });
+    });
+
+    test("triggersUninstall removes the daemon task through the port, a dry run says it is installed and removes nothing, a failure says why, and a door without trigger kinds refuses", async () => {
+        const uninstalls: boolean[] = [];
+        let registered = true;
+        const port: TriggerPort = {
+            kinds: () => [],
+            power: async () => "ac",
+            scheduled: async () => registered,
+            install: noInstall,
+            uninstall: async ({ dryRun }) => {
+                uninstalls.push(dryRun);
+                const removed = !dryRun && registered;
+
+                if (!dryRun) {
+                    registered = false;
+                }
+
+                return { task: "work-triggers", removed };
+            },
+        };
+        const at = (dryRun: boolean, triggers: TriggerPort | undefined): WorkSession => {
+            const s = session(dryRun);
+            return { ...s, ctx: { ...s.ctx, ports: { ...s.ctx.ports, triggers } } };
+        };
+        const uninstall = (s: WorkSession) => callWork("triggersUninstall", {}, s);
+
+        expect(await uninstall(at(true, port))).toMatchObject({
+            ok: true,
+            dryRun: true,
+            data: { task: "work-triggers", installed: true, removed: false },
+        });
+        expect(registered).toBe(true);
+        expect(data(await uninstall(at(false, port)))).toEqual({
+            task: "work-triggers",
+            installed: false,
+            removed: true,
+        });
+        // A second uninstall finds no task: it removes nothing and still answers not installed.
+        expect(data(await uninstall(at(false, port)))).toEqual({
+            task: "work-triggers",
+            installed: false,
+            removed: false,
+        });
+        expect(uninstalls).toEqual([true, false, false]);
+        const broken: TriggerPort = {
+            ...port,
+            uninstall: async () => {
+                throw new Error("EACCES: permission denied");
+            },
+        };
+        expect(await uninstall(at(false, broken))).toMatchObject({
+            ok: false,
+            diagnostics: [
+                {
+                    code: "TRIGGERS_UNINSTALL_FAILED",
+                    message: "The daemon config could not be written: EACCES: permission denied",
+                },
+            ],
+        });
+        expect(await uninstall(at(false, undefined))).toMatchObject({
             ok: false,
             diagnostics: [{ code: "TRIGGERS_MISSING" }],
         });
@@ -1842,4 +1922,9 @@ describe("reminders (w_q6oyrv10)", () => {
 /** The install of a trigger port in a test that installs no daemon task. */
 async function noInstall(): Promise<TriggerTask> {
     throw new Error("this test installs no daemon task");
+}
+
+/** The uninstall of a trigger port in a test that removes no daemon task. */
+async function noUninstall(): Promise<TriggerTaskRemoval> {
+    throw new Error("this test removes no daemon task");
 }
