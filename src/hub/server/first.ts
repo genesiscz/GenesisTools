@@ -6,14 +6,14 @@ import { callHubServer, type HubServerEnd, subscribeHubServer } from "./client";
 import type { CallResult } from "./protocol";
 
 /** A server that is not running is started for the next ask, at most once per five minutes (`ensureHubServer`). */
-function startForNextAsk(why: string): void {
+function startForNextAsk(why: string, afterDrain = false): void {
     // A test runs under a sandbox home: a server started there would outlive the test.
     if (isTestProcess()) {
         return;
     }
 
     void import("./ensure")
-        .then(({ ensureHubServer }) => ensureHubServer())
+        .then(({ ensureHubServer }) => ensureHubServer({ afterDrain }))
         .then((state) => logger.debug({ why, state }, "[hub-server first] no answer; the server is asked to run"))
         .catch((err: unknown) => logger.debug({ err }, "[hub-server first] could not start the hub server"));
 }
@@ -50,10 +50,13 @@ export async function hubServerStreamFirst({
     argv,
     onLine,
     signal,
+    afterDrain = false,
 }: {
     argv: string[];
     onLine: (line: string) => void;
     signal: AbortSignal;
+    /** The last stream ended because its server drained on purpose: start the successor now if none runs. */
+    afterDrain?: boolean;
 }): Promise<HubServerEnd | null> {
     if (!env.tools.hubServerEnabled()) {
         return null;
@@ -61,7 +64,7 @@ export async function hubServerStreamFirst({
 
     const end = await subscribeHubServer({ argv, onLine, signal });
     if (!end) {
-        startForNextAsk(argv.slice(0, 3).join(" "));
+        startForNextAsk(argv.slice(0, 3).join(" "), afterDrain);
     }
 
     return end;

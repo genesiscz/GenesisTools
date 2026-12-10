@@ -6,7 +6,7 @@ import {
     type WatchEvent,
     type WatchOrigin,
 } from "@app/ai/lib/sessions/watch/types";
-import type { WatchStreamLine } from "@app/ai/lib/sessions/watch/watch";
+import { RUN_STATE_PREFIX, type WatchStreamLine } from "@app/ai/lib/sessions/watch/watch";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { asResult } from "@genesiscz/utils/cli/result";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
@@ -49,6 +49,10 @@ function replyMode(value: string): WatchReplyMode {
     }
 
     return value === "line" ? "line" : "full";
+}
+
+function runStateId(): string {
+    return `${RUN_STATE_PREFIX}${process.pid}-${Date.now()}`;
 }
 
 function sourceLine(origin: WatchOrigin, viaServer: boolean): string {
@@ -143,7 +147,10 @@ function registerWatch(sessions: Command): void {
                         import("@app/ai/lib/sessions/watch/watch"),
                         import("@app/hub/server/first"),
                     ]);
-                const settings = watchRunSettings(flags);
+                // Without --state-id the run still gets one for its own life, so the server's loop and this process's
+                // fallback share one memory and a server restart prints no second snapshot.
+                const watchFlags = { ...flags, stateId: flags.stateId ?? runStateId() };
+                const settings = watchRunSettings(watchFlags);
                 const reply = replyMode(flags.reply);
 
                 if (flags.format !== "line" && flags.format !== "jsonl") {
@@ -168,10 +175,14 @@ function registerWatch(sessions: Command): void {
                     async (signal) => {
                         // The hub server's stream door runs the same loop with its warm caches; a server that restarts
                         // for new code is followed again. With no server (or no door), this process runs the loop.
-                        for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+                        // A server that drains for new code is answered by its successor within seconds: after a
+                        // restart the watch waits for it (5 tries, 2 s apart) before it runs the loop here.
+                        let afterRestart = 0;
+                        while (!signal.aborted) {
                             const end = await hubServerStreamFirst({
-                                argv: watchStreamArgv(flags),
+                                argv: watchStreamArgv(watchFlags),
                                 signal,
+                                afterDrain: afterRestart === 1,
                                 onLine: (line) => {
                                     if (flags.format === "jsonl") {
                                         print([line]);
@@ -186,7 +197,13 @@ function registerWatch(sessions: Command): void {
                             });
 
                             if (!end) {
-                                break;
+                                if (afterRestart === 0 || afterRestart > 5) {
+                                    break;
+                                }
+
+                                afterRestart++;
+                                await Bun.sleep(2_000);
+                                continue;
                             }
 
                             if (end.reason === "done" || end.reason === "cancelled") {
@@ -197,6 +214,12 @@ function registerWatch(sessions: Command): void {
                                 log.debug({ stderr: end.stderr }, "watch stream door failed; running the watch here");
                                 break;
                             }
+
+                            log.debug(
+                                { reason: end.reason },
+                                "watch stream ended with the server; following its successor"
+                            );
+                            afterRestart = 1;
                         }
 
                         if (signal.aborted) {

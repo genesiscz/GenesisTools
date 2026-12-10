@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -121,8 +122,15 @@ export function diffTick({
     return { events, state: next };
 }
 
+/** The state id a watch without `--state-id` gets for its own life; its file lives in the system temp folder. */
+export const RUN_STATE_PREFIX = "run-";
+
 export function watchStatePath(stateId: string): string {
     const safe = stateId.replace(/[^\w.-]/g, "_");
+    if (safe.startsWith(RUN_STATE_PREFIX)) {
+        return join(tmpdir(), "genesis-tools-sessions-watch", `${safe}.json`);
+    }
+
     return join(toolDataDir("ai", "sessions-watch"), `${safe}.json`);
 }
 
