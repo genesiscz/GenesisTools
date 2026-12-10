@@ -6,6 +6,7 @@
 
 import { Api } from "@app/azure-devops/api";
 import { formatJSON, saveGlobalCache } from "@app/azure-devops/cache";
+import { scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
 import type { OutputFormat } from "@app/azure-devops/types";
 import { extractDashboardId, requireConfig } from "@app/azure-devops/utils";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -15,9 +16,9 @@ import type { Command } from "commander";
 /**
  * Handle dashboard command - fetch dashboard and list queries
  */
-async function handleDashboard(input: string, format: OutputFormat): Promise<void> {
+async function handleDashboard(input: string, format: OutputFormat, project?: string): Promise<void> {
     logger.debug(`[dashboard] Starting with input: ${input}`);
-    const config = requireConfig();
+    const config = scopeConfigToProject(requireConfig(), { input, project });
     logger.debug(`[dashboard] Config loaded: org=${config.org}, project=${config.project}`);
     const api = new Api(config);
     const dashboardId = extractDashboardId(input);
@@ -66,7 +67,11 @@ export function registerDashboardCommand(program: Command): void {
         .command("dashboard <input>")
         .description("Fetch dashboard and list its queries")
         .option("-f, --format <format>", "Output format (ai, md, json)", "ai")
-        .action(async (input: string, options: { format: OutputFormat }) => {
-            await handleDashboard(input, options.format);
+        .option(
+            "--project <name>",
+            "Project of the dashboard (default: the project in the URL, else the configured project)"
+        )
+        .action(async (input: string, options: { format: OutputFormat; project?: string }) => {
+            await handleDashboard(input, options.format, options.project);
         });
 }

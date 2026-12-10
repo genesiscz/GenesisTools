@@ -1,0 +1,18 @@
+{
+    "name": "placeholder-check-scan",
+    "capturedAt": "2026-12-09T22:57:28.047Z",
+    "commit": "8cd700a9d6",
+    "loadAvg": [
+        25.734375,
+        18.5380859375,
+        16.232421875
+    ],
+    "hostname": "MartasBook.local",
+    "metrics": {
+        "folded.cpuMs": 2807,
+        "folded.wallMs": 441,
+        "perNeedle.cpuMs": 15763,
+        "perNeedle.wallMs": 2367
+    },
+    "notes": "813 needles; arms alternate; load 22.8 17.5 15.8 before, 25.7 18.5 16.2 after; perNeedle is the scan before 2026-12-09 | commit 8cd700a9d6 | uptime 23:57  up 12 days, 18 mins, 18 users, load averages: 25.73 18.54 16.23"
+}

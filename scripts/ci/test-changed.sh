@@ -33,7 +33,15 @@ fi
 
 extra=()
 if grep -Eq '^\.githooks/|^scripts/git/install-hooks\.ts$' <<< "$changed"; then
-    extra+=(scripts/ci/pre-commit-hook.test.ts)
+    extra+=(scripts/ci/pre-commit-hook.test.ts scripts/ci/hook-stage.test.ts)
+fi
+# The pre-commit test runs the stage runner and the biome script as processes, so no import reaches them.
+if grep -Eq '^scripts/ci/(hook-stage\.ts|biome-staged\.sh)$' <<< "$changed"; then
+    [[ " ${extra[*]-} " == *" scripts/ci/pre-commit-hook.test.ts "* ]] || extra+=(scripts/ci/pre-commit-hook.test.ts)
+fi
+# pushed-tip.test.ts runs the real pre-push hook in a scratch repository.
+if grep -Fxq '.githooks/pre-push' <<< "$changed"; then
+    extra+=(scripts/ci/pushed-tip.test.ts)
 fi
 if grep -Fxq '.github/workflows/ci.yml' <<< "$changed"; then
     extra+=(scripts/ci/typecheck.test.ts scripts/ci/summarize-tests.test.ts)

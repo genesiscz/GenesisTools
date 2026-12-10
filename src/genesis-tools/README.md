@@ -143,6 +143,7 @@ Every entry is still printed by Git: the watcher only names the paths to ask Git
 |---|---|
 | `worktree snapshot <root>` | Ask the service for the Git status of one worktree. The first call opens the watch and answers `opening`; a later call answers `ok` with the entries. |
 | `worktree watchers` | List the worktrees the running service watches. Opens no root. |
+| `worktree release` | End the daemon watches GenesisTools added that no process used for `--idle-minutes` (default 360), or whose folder is gone. A watch another program added, or one with a subscription or trigger, stays. `--dry-run` ends nothing; `--json` prints the outcome per driver. |
 
 `worktree snapshot` flags: `--driver <id>` (the watch driver: `watchman` or `parcel`; default `watchman`),
 `--since <mark>` (the mark of an earlier answer: the answer then also lists the paths that changed since) and

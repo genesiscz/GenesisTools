@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger, out } from "@genesiscz/utils/logger";
 import type { MetricsStatus } from "@genesiscz/utils/metrics/protocol";
 import { openMetricsService } from "@genesiscz/utils/metrics/service-client";
@@ -119,7 +120,7 @@ async function list(flags: JsonFlag): Promise<void> {
 
     if (backlog > 0 && state.source !== "service") {
         out.printlnErr(
-            `The store lacks ${(backlog / 1_048_576).toFixed(1)} MB of events that wait in the spool: the counts above are old. A \`tools metrics query\` takes in up to 16 MB of them first and the service drains the rest in the background, so a large backlog can still be missing right after it.`
+            `The store lacks ${(backlog / 1_048_576).toFixed(1)} MB of events that wait in the spool: the counts above are old. A \`${toolCommand("metrics query")}\` takes in up to 16 MB of them first and the service drains the rest in the background, so a large backlog can still be missing right after it.`
         );
     }
 }

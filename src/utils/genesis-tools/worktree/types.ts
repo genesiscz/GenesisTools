@@ -11,6 +11,8 @@ export interface WorktreeSnapshotParams {
     driver: WorktreeDriverId;
     since?: string;
     fenceMs?: number;
+    /** How long a watch this program added may go unused before the service ends it; 0 never ends one. */
+    releaseIdleMs?: number;
 }
 
 export const WORKTREE_UNAVAILABLE = [

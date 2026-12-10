@@ -626,6 +626,11 @@ export interface BuildInboxInput {
     dialogs?: readonly OpenQuestion[];
     /** The clock items age against (`stale`); tests pass a fixed one. */
     now?: number;
+    /**
+     * Only items asked at or after this time (ms), and only the sessions that still have one: `question inbox --hours
+     * 20m` from the CLI. Unset for the widget and the hub, which list everything still waiting.
+     */
+    itemsSince?: number;
 }
 
 interface Group {
@@ -654,6 +659,7 @@ export function buildInbox({
     unread = [],
     dialogs = [],
     now = Date.now(),
+    itemsSince,
 }: BuildInboxInput): InboxSession[] {
     const known = new Map(sessions.map((session) => [session.sessionId, session]));
     const groups = new Map<string, Group>();
@@ -804,7 +810,9 @@ export function buildInbox({
     for (const entry of groups.values()) {
         const policy = (item: InboxItem) =>
             inboxKind(kinds, item.kind, item.kind === "todo" ? item.task.owner : undefined);
-        entry.items = entry.items.filter((item) => policy(item).show);
+        entry.items = entry.items.filter(
+            (item) => policy(item).show && (itemsSince === undefined || (Date.parse(item.at) || 0) >= itemsSince)
+        );
         if (entry.items.length === 0) {
             continue;
         }

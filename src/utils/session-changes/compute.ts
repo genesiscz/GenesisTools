@@ -48,6 +48,12 @@ export interface SessionChangesInput {
      * turns is still read when it could feed a later one: a heredoc, or a script the session wrote.
      */
     onlyTools?: readonly string[];
+    /**
+     * Compute only the turns from this time on (epoch ms), with the same rule as `onlyTools`: every earlier turn comes
+     * back with no files, a turn without a time is computed. The timeline's session detail shows one period, and a
+     * window whose older commands were all analysed grew to the whole session for their writers.
+     */
+    onlySince?: number;
 }
 
 function directoryNow(path: string): boolean {
@@ -641,7 +647,8 @@ export function computeChanges(
 ) {
     const cover = new Set<string>();
     const triggers = { writers: 0, rows: 0 };
-    const rows = input.log ?? [];
+    // A row of a turn after the window's end belongs to a turn this window does not compute.
+    const rows = (input.log ?? []).filter((row) => !window?.laterTurns.has(row.turn));
     const calls = input.transcript?.calls ?? [];
     const findRoot = input.repoRoot ?? repoRootOf;
     const rootCache = new Map<string, string | null>();
@@ -688,8 +695,16 @@ export function computeChanges(
               ...rows.filter((row) => row.toolUseId && wanted.has(row.toolUseId)).map((row) => row.turn),
           ])
         : null;
-    const inScope = (turnId: string) => scope === null || scope.has(turnId);
     const turns = new Map<string, TurnChanges>();
+    const inScope = (turnId: string) => {
+        if (scope !== null && !scope.has(turnId)) {
+            return false;
+        }
+
+        const at = input.onlySince === undefined ? undefined : turns.get(turnId)?.at;
+        const ms = at ? Date.parse(at) : Number.NaN;
+        return input.onlySince === undefined || !Number.isFinite(ms) || ms >= input.onlySince;
+    };
     const previous = new Map(settled?.turns.map((turn) => [turn.turnId, turn]));
     const reused = new Set<string>();
 
@@ -731,6 +746,13 @@ export function computeChanges(
         if (row.toolUseId && !named && window.shellCalls.has(row.toolUseId)) {
             const finishedTurn = window.finishedShellTurns?.get(row.toolUseId);
             if (finishedTurn && window.earlierTurns.has(finishedTurn) && !promptTurns?.has(row.turn)) {
+                return false;
+            }
+
+            // Its call finished in a turn past the window's end, which the full read moves it to: none of its touches
+            // land in a turn this window computes. A row logged under the call's own id has no turn of the ledger, so
+            // the filter of later turns above lets it through, and covering it could never hold the call.
+            if (finishedTurn && window.laterTurns.has(finishedTurn) && !promptTurns?.has(row.turn)) {
                 return false;
             }
             cover.add(row.toolUseId);

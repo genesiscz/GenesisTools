@@ -258,7 +258,7 @@ export function registerAdminCommands(program: Command): void {
                 }
 
                 if (!existsSync(path)) {
-                    problems.push("bazar.db does not exist yet: run tools bazar run");
+                    problems.push(`bazar.db does not exist yet: run ${toolCommand("bazar run")}`);
                 }
 
                 if (opts.live) {
@@ -407,7 +407,7 @@ export function registerAdminCommands(program: Command): void {
             out.println(bazarStorage().getConfigPath());
         });
 
-    const daemon = program.command("daemon").description("The scheduled run (tools daemon)");
+    const daemon = program.command("daemon").description(`The scheduled run (${toolCommand("daemon")})`);
 
     daemon
         .command("install")

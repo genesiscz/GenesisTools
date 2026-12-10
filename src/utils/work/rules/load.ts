@@ -249,20 +249,37 @@ function setPath(target: Record<string, unknown>, path: string[], value: unknown
     }
 }
 
-export type SetResult = { ok: true; file: WorkConfigFile } | { ok: false; problem: string };
+/** previous: the value at the path before the write (undefined when the key was absent). */
+export type SetResult = { ok: true; file: WorkConfigFile; previous: unknown } | { ok: false; problem: string };
+
+function valueAt(root: unknown, keys: readonly string[]): unknown {
+    let node = root;
+
+    for (const key of keys) {
+        if (typeof node !== "object" || node === null || !Object.hasOwn(node, key)) {
+            return undefined;
+        }
+
+        node = Reflect.get(node, key);
+    }
+
+    return node;
+}
 
 /**
  * Sets one value of the machine file by a dotted path (`projects.App.rules.types.bug.fields.where`), under the
- * file's lock. The result must still fit the shape, or nothing is written.
+ * file's lock. The result must still fit the shape, or nothing is written. A dry run checks it and writes nothing.
  */
 export async function setWorkConfigValue({
     path,
     value,
     configPath = workConfigPath(),
+    dryRun = false,
 }: {
     path: string;
     value: unknown;
     configPath?: string;
+    dryRun?: boolean;
 }): Promise<SetResult> {
     const keys = path.split(".");
 
@@ -283,6 +300,7 @@ export async function setWorkConfigValue({
             };
         }
 
+        const previous = valueAt(migrated.raw, keys);
         const next = structuredClone(migrated.raw);
         setPath(next, keys, value);
         const parsed = workConfigFileSchema.safeParse(next);
@@ -304,7 +322,8 @@ export async function setWorkConfigValue({
             }
         }
 
-        return { write: parsed.data, result: { ok: true, file: parsed.data } };
+        const result = { ok: true as const, file: parsed.data, previous };
+        return dryRun ? { keep: result } : { write: parsed.data, result };
     });
 }
 
@@ -462,6 +481,16 @@ export async function setWorkNotifyConfig(options: NotifyConfigWrite): Promise<N
             }
             const segments = [...base, type, action];
             setPath(migrated.raw, segments, desired ?? undefined);
+            // A removal that empties the type object removes it too, so an Undo leaves the file as it was.
+            const typeRules = valueAt(migrated.raw, [...base, type]);
+            if (
+                desired === null &&
+                typeof typeRules === "object" &&
+                typeRules !== null &&
+                Object.keys(typeRules).length === 0
+            ) {
+                setPath(migrated.raw, [...base, type], undefined);
+            }
             changed.push({ path: segments.join("."), type, action, from: before, to: desired });
         }
         const result: NotifyConfigSetResult = { ok: true, changed, file: configPath };

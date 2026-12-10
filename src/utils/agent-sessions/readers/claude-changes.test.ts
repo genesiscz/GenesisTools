@@ -7,7 +7,14 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { applyReplacement, computeSessionChanges } from "@genesiscz/utils/session-changes";
 import { advanceFrom, readClaudeTranscriptFolded } from "./claude-changes";
-import { emptyParseState, parseClaudeTranscript, parseLines, readClaudeTranscript } from "./claude-changes-parse";
+import { advanceClaudeFacts } from "./claude-changes-facts";
+import {
+    emptyParseState,
+    parseClaudeTranscript,
+    parseLines,
+    readClaudeTranscript,
+    slimToolResultLine,
+} from "./claude-changes-parse";
 import { AmbiguousSessionIdError, canonicalClaudeTranscript, canonicalClaudeTranscriptSync } from "./claude-locate";
 
 import { at, jsonl, type Line, prompt, REPO, result, use } from "./fixtures/changes/claude-sessions";
@@ -201,6 +208,76 @@ describe("readClaudeTranscriptFolded", () => {
         expect(final.turns.find((turn) => turn.turnId === "p1")?.prompt).toBe("from the agent");
         expect(final.calls.find((call) => call.id === "t-sub")?.agentId).toBe("a1");
         expect(final.turns.find((turn) => turn.turnId === "p2")?.prompt).toBe("další krok 🚀");
+        // Large results: a Read's text and result are dropped before the parse, an Edit's and a shell call's are read,
+        // and a result for a call no file holds goes whole to the merge. The fold must still equal the full read.
+        const bulk = `say "hi" \\ ${"x".repeat(9000)} ]}{[ ž`;
+        const big = (id: string, toolUseResult: unknown) => ({
+            ...result("p2", id, 9, { toolUseResult }),
+            message: {
+                role: "user",
+                content: [{ type: "tool_result", tool_use_id: id, content: bulk, is_error: false }],
+            },
+        });
+        appendFileSync(
+            main,
+            lines([
+                use("t-read", "Read", { file_path: `${REPO}/a.ts` }, 8),
+                big("t-read", { file: { content: bulk } }),
+                use("t-edit", "Edit", { file_path: `${REPO}/a.ts`, old_string: "x", new_string: "y" }, 10),
+                big("t-edit", { originalFile: `${bulk}\n` }),
+                use("t-sh", "Bash", { command: "bun fix.ts" }, 12),
+                big("t-sh", { stdout: bulk, bashEditDiff: { files: [{ filePath: `${REPO}/c.ts`, hunks: [] }] } }),
+                big("t-elsewhere", { stdout: bulk }),
+            ])
+        );
+        const large = same();
+        expect(large.calls.find((call) => call.id === "t-edit")?.before).toBe(`${bulk}\n`);
+        expect(large.calls.find((call) => call.id === "t-sh")?.harnessDetected).toEqual([
+            { path: `${REPO}/c.ts`, created: false },
+        ]);
+        expect(large.calls.find((call) => call.id === "t-read")?.finishedAt).not.toBeNull();
+    });
+});
+
+describe("slimToolResultLine", () => {
+    const bulk = `a \\" b "${"y".repeat(9000)}"`;
+    const line = (id: string) =>
+        Buffer.from(
+            SafeJSON.stringify(
+                {
+                    ...result("p1", id, 1, { toolUseResult: { stdout: bulk } }),
+                    message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: bulk }] },
+                },
+                { strict: true }
+            )
+        );
+    const state = emptyParseState();
+    parseLines(
+        jsonl([
+            use("t-grep", "Grep", { pattern: "x" }, 0),
+            use("t-bash", "Bash", { command: "ls" }, 0),
+            use("t-write", "Write", { file_path: "/x/a.ts", content: "a" }, 0),
+        ]),
+        null,
+        state
+    );
+
+    it("drops the text and result of a known call no rule reads them for, and nothing else", () => {
+        const slim = slimToolResultLine(line("t-grep"), state);
+        const entry = SafeJSON.parse(slim?.toString() ?? "", { strict: true });
+        const full = SafeJSON.parse(line("t-grep").toString(), { strict: true });
+        expect(entry).toEqual({
+            ...full,
+            toolUseResult: null,
+            message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t-grep", content: null }] },
+        });
+    });
+
+    it("keeps a line whole for a shell call, a file tool, an unknown call, or a short line", () => {
+        expect(slimToolResultLine(line("t-bash"), state)).toBeNull();
+        expect(slimToolResultLine(line("t-write"), state)).toBeNull();
+        expect(slimToolResultLine(line("t-unknown"), state)).toBeNull();
+        expect(slimToolResultLine(Buffer.from(SafeJSON.stringify(result("p1", "t-grep", 1))), state)).toBeNull();
     });
 });
 
@@ -316,4 +393,26 @@ it("invalidates a nonzero-start fold when the prefix changes without moving the 
     expect(next).not.toBe(old);
     expect(next?.mark).not.toEqual(old.mark);
     expect([...(next?.state.turns.keys() ?? [])]).toEqual(["p2"]);
+});
+
+it("reads a transcript that grew after its facts up to their end, and refuses one whose read bytes changed", () => {
+    const main = join(mkdtempSync(join(tmpdir(), "gt-window-")), "grown.jsonl");
+    const head = jsonl([prompt("p1", "one", 0)]);
+    const read = jsonl([prompt("p1", "one", 0), prompt("p2", "two", 10)]);
+    const appended = jsonl([prompt("p3", "three", 20)]);
+    writeFileSync(main, `${read}\n`);
+    const facts = advanceClaudeFacts(main, true);
+    appendFileSync(main, `${appended}\n`);
+    const start = Buffer.byteLength(head) + 1;
+
+    const grown = advanceFrom(main, null, null, start, facts);
+    expect(grown?.consumed).toBe(facts.consumed);
+    expect([...(grown?.state.turns.keys() ?? [])]).toEqual(["p2"]);
+    // A window bounded at its end stops at that turn start, inside the bytes the facts read.
+    const bounded = advanceFrom(main, null, null, 0, facts, start);
+    expect(bounded?.consumed).toBe(start);
+    expect([...(bounded?.state.turns.keys() ?? [])]).toEqual(["p1"]);
+
+    writeFileSync(main, `${read.replace("two", "TWO")}\n${appended}\n`);
+    expect(advanceFrom(main, null, null, start, facts)).toBeNull();
 });

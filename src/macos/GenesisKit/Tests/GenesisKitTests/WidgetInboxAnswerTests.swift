@@ -124,6 +124,41 @@ final class WidgetInboxAnswerTests: XCTestCase {
         }
     }
 
+    /// Every ref kind an answer may carry (`QaRef["type"]`: commit, file, plan, url) opens the target the hub found
+    /// for it; a ref without one is text, never a link that opens nothing (Martin, 2026-12-07: "GenesisClaude
+    /// 8ff577fc61" was a dead line, and a commit should open the hub).
+    func testEachRefKindOpensItsTargetAndAnUnresolvedOneIsText() throws {
+        let json = """
+        [
+          {"type": "commit", "value": "GenesisClaude 8ff577fc61",
+           "link": "https://links.example/hub?repo=GenesisClaude&commit=8ff577fc61"},
+          {"type": "commit", "value": "643559b11c", "link": "genesis-tools://hub?repo=%2Ffixture%2Fwork&commit=643559b11c"},
+          {"type": "file", "value": "src/layout.ts:12", "path": "/fixture/work/src/layout.ts", "line": 12},
+          {"type": "plan", "value": ".claude/plans/2026-12-07-Plan.md", "path": "/fixture/work/.claude/plans/2026-12-07-Plan.md"},
+          {"type": "url", "value": "https://github.com/owner/repo/pull/12", "link": "https://github.com/owner/repo/pull/12"},
+          {"type": "commit", "value": "the merge commit"},
+          {"type": "file", "value": "/fixture/work/src/gone.ts"},
+          {"type": "url", "value": "javascript:alert(1)", "link": "javascript:alert(1)"}
+        ]
+        """
+        let refs = try JSONDecoder().decode([WidgetReference].self, from: Data(json.utf8))
+        XCTAssertEqual(refs.map(\.target), [
+            .link(try XCTUnwrap(URL(string: "https://links.example/hub?repo=GenesisClaude&commit=8ff577fc61"))),
+            .link(try XCTUnwrap(URL(string: "genesis-tools://hub?repo=%2Ffixture%2Fwork&commit=643559b11c"))),
+            .file(path: "/fixture/work/src/layout.ts", line: 12),
+            .file(path: "/fixture/work/.claude/plans/2026-12-07-Plan.md", line: nil),
+            .link(try XCTUnwrap(URL(string: "https://github.com/owner/repo/pull/12"))),
+            .text,
+            .text,
+            .text,
+        ])
+        XCTAssertEqual(refs[0].linkTooltip, "Open this commit in the hub")
+        XCTAssertEqual(refs[4].linkTooltip, "Open github.com")
+        // A ref from a hub before the targets decodes and opens nothing.
+        let old = try JSONDecoder().decode(WidgetReference.self, from: Data(#"{"type":"commit","value":"8ff577fc61"}"#.utf8))
+        XCTAssertEqual(old.target, .text)
+    }
+
     func testOpeningAGroupedAnswerAddsTheAnswerAndKeepsAShortQuestionInTheHead() throws {
         var item = WidgetInboxItem(id: "answer:a3", sourceId: "a3", kind: "answer", key: session.key,
                                    at: 5000, needsAnswer: false, title: "Which fruit is ripe?", count: 3)

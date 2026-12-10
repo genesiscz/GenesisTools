@@ -190,8 +190,8 @@ export function sessionEnv(
 /**
  * Claude Code's arguments: the session id (new) or the resumed id, the effort, the subagents, the settings, the user's
  * own. `settingsEnv` rides in `--settings`, because Claude Code applies the `env` of ~/.claude/settings.json over the
- * process environment and only CLI settings beat it: a user-wide CLAUDE_CODE_AUTO_COMPACT_WINDOW of 700000 would let
- * a 500K Codex session fill its window before compacting. A user's own `--settings` wins and drops ours.
+ * process environment and only CLI settings beat it: a user-wide CLAUDE_CODE_AUTO_COMPACT_WINDOW of 433000 would make
+ * a 500K Codex session compact at about 400K instead of near its window. A user's own `--settings` wins and drops ours.
  */
 export function sessionArgs(input: {
     sessionId: string;

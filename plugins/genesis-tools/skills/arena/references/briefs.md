@@ -29,6 +29,17 @@ the real output.
 > Say what the case changed in your design and why, what it confirmed, and which parts stay general.
 > If the case tempts you to special-case something, say how the general design covers it instead.
 > Set `status: grounded`. Report in at most five lines.
+>
+> Your code folder is `<dir>/code/seat-<n>/`: probes in `probes/` named `<row id>-<what>.ts`, and the compiled
+> design in `final.ts` with each block between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
+> In the seat file, show signatures and cite full blocks as `code/seat-<n>/final.ts#<name>`; do not paste them.
+>
+> If you finish before the other seats, do not end your turn. Set the field below in your own
+> frontmatter first (the command refuses with exit 4 until you do), then run
+> `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until status=grounded` and run it again
+> each time it exits 3. It returns within 170 s, so your context stays in the prompt cache while
+> you wait. When it exits 0, end your turn with your report. After 30 minutes of waiting, end your
+> turn anyway and name the seat you waited for.
 
 ## Phase 3: review round R (resume, or fresh when `advise` says so)
 
@@ -45,6 +56,17 @@ the real output.
 > Changing your mind is the point when the evidence is better; holding a position needs new
 > evidence, not repetition. Set `round: <R>`. Report in at most five lines: what you changed, and
 > which rows you still dispute.
+>
+> Your code folder is `<dir>/code/seat-<n>/`: probes in `probes/` named `<row id>-<what>.ts`, and the compiled
+> design in `final.ts` with each block between `// @arena-block <name> -> <repo path>` and `// @arena-end`.
+> In the seat file, show signatures and cite full blocks as `code/seat-<n>/final.ts#<name>`; do not paste them.
+>
+> If you finish before the other seats, do not end your turn. Set the field below in your own
+> frontmatter first (the command refuses with exit 4 until you do), then run
+> `bun <arena.ts> wait --dir <dir> --topic <Topic> --seat <n> --until round=<R>` and run it again
+> each time it exits 3. It returns within 170 s, so your context stays in the prompt cache while
+> you wait. When it exits 0, end your turn with your report. After 30 minutes of waiting, end your
+> turn anyway and name the seat you waited for.
 
 ## Fresh seat (replaces a cold resume)
 

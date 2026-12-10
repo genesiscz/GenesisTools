@@ -128,7 +128,7 @@ function lastOptionList(lines: string[]): Map<string, OptionLine> {
 }
 
 /** A label without the letter it may start with ("a) Keep it" is "Keep it"); "" for a bare letter. */
-function withoutLetter(label: string, letter: string): string {
+export function withoutLetter(label: string, letter: string): string {
     const found = optionLine(label);
     return found && found.letter === letter ? found.text : label.trim();
 }

@@ -2508,7 +2508,10 @@
         gnCodeLines = !!lines;
         gnCodeSrc = [];
         gnMedia = media || {};
+        // Where a render spends its time, for the host's perf log (`markdown.page.phases`, written for a slow render).
+        var gnT = [performance.now()];
         var html = gnRenderText(markdown);
+        gnT.push(performance.now());
         // Replacing the article collapses the page height for an instant, which
         // clamps the scroll to the top. Split view re-renders while you type, and an
         // agent writes to an open note, so the reading position has to survive every
@@ -2526,22 +2529,31 @@
             focus = kept ? gnCaptureFocus() : null;
         var art = document.getElementById("gn-article");
         var folds = kept ? gnCaptureFolds(art) : null;
+        gnT.push(performance.now());
         art.textContent = "";
-        art.appendChild(gnApplyMedia(gnSummaryMarkdown(gnSanitize(html))));
+        var gnFrag = gnApplyMedia(gnSummaryMarkdown(gnSanitize(html)));
+        gnT.push(performance.now());
+        art.appendChild(gnFrag);
+        gnT.push(performance.now());
         gnRestoreFolds(art, folds);
         // An empty note says so, so it never looks like a page that failed to draw. Drawn by CSS: the find and a copy
         // of the page never see it.
         art.classList.toggle("gn-is-empty", !String(markdown || "").trim());
         gnRenderProps(props, editable);
         gnSugClose();
+        gnT.push(performance.now());
         gnWireTasks();
         gnWireLinks();
         gnWireJSON();
+        gnT.push(performance.now());
         window.gnRunMermaid();
+        gnT.push(performance.now());
         gnLastSlug = "";
         gnPageAfterRender();
+        gnT.push(performance.now());
         gnApplyGit();
         gnApplyDiff();
+        gnT.push(performance.now());
         if (gnHL) {
             gnApplyHL(false);
         }
@@ -2575,6 +2587,12 @@
         gnRestoreSelection(selection);
         gnRestoreFocus(focus);
         gnOnScroll();
+        gnT.push(performance.now());
+        var gnN = ["markdown", "capture", "sanitize", "append", "props", "wire", "mermaid", "after", "marks", "layout"];
+        window.gnPhases = {};
+        for (var gi = 1; gi < gnT.length; gi++) {
+            window.gnPhases[gnN[gi - 1]] = Math.round(gnT[gi] - gnT[gi - 1]);
+        }
     }
     // A render that throws left an empty article and no word about it (Genesis Markdown, 2026-10-13: a note stuck at
     // "+ Add property" in split view). Now the article says so, and Swift logs the error.
@@ -2584,6 +2602,13 @@
     // A render that throws keeps whatever the article shows (the last good text, when the throw came before it was
     // replaced) and Swift puts "This page could not be drawn." with Retry over the page; the raw error sits behind
     // its Details. The return value tells Swift the render drew ("ok"), which takes such a notice away.
+    // A kept page is back in the window (`MarkdownWebKept`): the outline and the scroll memory followed another
+    // tab meanwhile, so the page says again where it is.
+    window.gnWake = () => {
+        gnLastSlug = "";
+        gnPostScroll();
+        gnOnScroll();
+    };
     window.gnRender = function () {
         window.gnRenderedTag = String(arguments[6] || "");
         try {

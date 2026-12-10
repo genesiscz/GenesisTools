@@ -1,5 +1,5 @@
 import type { NativeCall, NativeScan, ToolTiming } from "@genesiscz/utils/ai/transcripts/insights-types";
-import { eachLine } from "@genesiscz/utils/ai/transcripts/native-scan";
+import { nonEmptyLines } from "@genesiscz/utils/ai/transcripts/native-scan";
 import { parseTranscriptLine } from "@genesiscz/utils/ai/transcripts/parse-line";
 import { claudeCacheWrites, claudeServiceTier } from "@genesiscz/utils/ai/usage/spend/parse";
 import { isObject } from "@genesiscz/utils/object";
@@ -18,12 +18,12 @@ function isConversationLine(line: string): boolean {
  * shares one `message.id` and one usage record, counted once at its first line. Sub-agent lines
  * (`isSidechain`) belong to another conversation and are skipped.
  */
-export function scanClaudeNative(text: string): NativeScan {
+export function scanClaudeNative(input: string | Iterable<string>): NativeScan {
     const scan: NativeScan = { ordinals: new Map(), calls: [], toolTimings: new Map(), cwd: null, branch: null };
     const seenMessages = new Set<string>();
     let ordinal = 0;
 
-    eachLine(text, (line) => {
+    const visit = (line: string): void => {
         if (!isConversationLine(line)) {
             return;
         }
@@ -105,7 +105,11 @@ export function scanClaudeNative(text: string): NativeScan {
                 scan.toolTimings.set(block.tool_use_id, timing);
             }
         }
-    });
+    };
+
+    for (const line of nonEmptyLines(input)) {
+        visit(line);
+    }
 
     return scan;
 }

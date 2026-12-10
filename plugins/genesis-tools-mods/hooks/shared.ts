@@ -103,7 +103,8 @@ export interface Host {
     /** A short notice that fades by itself. */
     toast: (text: string) => void;
     /** Draws this plugin's `ui.render` hooks again, so a band or pane shows the state just changed. */
-    redraw: () => void;
+    /** Draws this plugin's `ui.render` hooks again; `why` names the feature in the `mods.render` redraw counts. */
+    redraw: (why?: string) => void;
 }
 
 /** `<home>/.genesis-tools/agents`; `GENESIS_TOOLS_HOME` replaces the home, as it does for every tool. */

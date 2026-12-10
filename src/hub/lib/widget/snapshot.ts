@@ -35,6 +35,7 @@ import { renderFormAnswer } from "@app/question/lib/pending/render";
 import { listFormsSnapshot, listPendingFormHeadsSnapshot, type PendingFormHead } from "@app/question/lib/pending/store";
 import type { AskForm, AskItem } from "@app/question/lib/pending/types";
 import { type QaRow, queryEntriesOfSessionsSnapshot, queryEntriesSnapshot } from "@app/question/lib/read-model";
+import { type ShownRef, shownRefs } from "@app/question/lib/ref-links";
 import { askedAtOf, INBOX_STALE_MS, waitingSet, waitsOnHuman } from "@app/question/lib/waiting/set";
 import { type CallerBrief, type CallerRecord, callerBrief } from "@genesiscz/utils/agent/identity/caller-record";
 import type { TranscriptAnchor } from "@genesiscz/utils/agent/source-anchor";
@@ -163,7 +164,8 @@ export interface WidgetCard {
     formItems?: AskItem[];
     formAnswers?: AskForm["answers"];
     attachments: ImageAttachment[];
-    refs: { type: string; value: string }[];
+    /** The refs listed under the card's buttons, each with the link or file a click opens (`shownRefs`). */
+    refs: ShownRef[];
     read: boolean;
     entryId?: string;
     /** Decision cards: the chosen option letters and the answer text, however they were stored. */
@@ -2110,9 +2112,11 @@ export async function widgetSnapshot({
             );
         })
         .reverse()
-        .map((card) =>
-            withExcerpts({ card, cited: citedRefs.get(card.id), excerpts: sources.excerpts ?? widgetExcerpts })
-        );
+        .map((card) => {
+            const cited = citedRefs.get(card.id);
+            const shown = withExcerpts({ card, cited, excerpts: sources.excerpts ?? widgetExcerpts });
+            return withShownRefs(shown, cited?.cwd);
+        });
     const activity =
         selectedId && sources.events
             ? await read(
@@ -2171,6 +2175,16 @@ function withExcerpts({
 
     const refs = excerpts(cited.refs, cited.cwd);
     return refs.length > 0 ? { ...card, decision: { ...card.decision, refs } } : card;
+}
+
+/** A shown card's refs with their targets: only cards in the window pay for the file lookups and the link gate. */
+function withShownRefs(card: WidgetCard, citedCwd: string | undefined): WidgetCard {
+    if (card.refs.length === 0) {
+        return card;
+    }
+
+    const context = { repoRoot: card.sourceContext?.repoRoot, cwd: card.sourceContext?.cwd ?? citedCwd };
+    return { ...card, refs: shownRefs(card.refs, context) };
 }
 
 /** The newest cards a warm session brings; those that wait for an answer come on top of these. */

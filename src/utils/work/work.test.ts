@@ -1,16 +1,41 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import type { Reply } from "@genesiscz/utils/output/reply";
+import { workMethods } from "./api";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
+import { workFormatters } from "./formatters";
+import { callWork, type WorkSession } from "./handlers";
 import type { ChangeKind } from "./model/change";
-import type { Actor } from "./model/item";
-import { asItemId } from "./model/item";
+import type { Actor, ItemFields } from "./model/item";
+import { asItemId, mergeFields } from "./model/item";
+import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
+import { defaultNotify, type NotifyLine, notifyActionOf, runNotifyOnce } from "./notify";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
-import { listItems, showItem, triage } from "./read";
+import { listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
 import { reopen } from "./reopen";
-import { type WorkContext, write } from "./service";
+import { loadWorkRules, type ProjectLocation } from "./rules/load";
+import { type WorkContext, type WriteData, write } from "./service";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
+import { selectChangesAfter, selectItem } from "./store/rows";
+import { WORK_MIGRATIONS } from "./store/schema";
+import { SIBLING_ORDER } from "./store/view";
+import { reminderRuleOf, resolveReminderSettings } from "./triggers/reminders";
+import { nextCheckAt, resolveTriggerSettings, runTriggersOnce } from "./triggers/run";
+import {
+    DEFAULT_REMINDER_SETTINGS,
+    DEFAULT_TRIGGER_SETTINGS,
+    type PowerSource,
+    type TriggerKind,
+    type TriggerPort,
+    type TriggerTask,
+    type TriggerTaskRemoval,
+} from "./triggers/types";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
     return {
@@ -227,6 +252,138 @@ describe("writes", () => {
         ).toEqual([asItemId(d)]);
     });
 
+    test("a move places an item between two others; its revision and update time stay", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        const order = () =>
+            db
+                .query<{ id: string }, []>(`SELECT id FROM items ORDER BY ${SIBLING_ORDER}`)
+                .all()
+                .map((row) => row.id);
+        const journal = () => db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM changes").get()?.n;
+        expect(order()).toEqual([a, b, d]);
+        const was = selectItem(db, d);
+
+        expect((await write(c, { verb: "move", ref: d, after: a })).ok).toBe(true);
+        expect(order()).toEqual([a, d, b]);
+        expect(selectItem(db, d)).toMatchObject({ rev: was?.rev, updatedTs: was?.updatedTs });
+
+        const writes = journal();
+        const again = await write(c, { verb: "move", ref: d, after: a, before: b });
+        expect(again.ok && again.data.noop).toBe(true);
+        expect(journal()).toBe(writes);
+
+        expect((await write(c, { verb: "move", ref: d, before: a })).ok).toBe(true);
+        expect(order()).toEqual([d, a, b]);
+        const wrong = await write(c, { verb: "move", ref: d, after: b, before: a });
+        expect(wrong.ok).toBe(false);
+        expect(wrong.diagnostics[0].code).toBe("MOVE_ORDER");
+    });
+
+    test("a move next to a row with no rank gives that row the next key at the end", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        db.run("UPDATE items SET rank = NULL WHERE id = ?", [b]);
+        expect((await write(c, { verb: "move", ref: a, after: b })).ok).toBe(true);
+        expect(
+            db
+                .query<{ id: string }, []>(`SELECT id FROM items ORDER BY ${SIBLING_ORDER}`)
+                .all()
+                .map((row) => row.id)
+        ).toEqual([d, b, a]);
+    });
+
+    test("a null parent takes an item out, through move and through edit; a null field clears it", async () => {
+        const c = ctx("s1");
+        const [a, b] = [await spotted(c, "a"), await spotted(c, "b")];
+        const parents = () => showItem(db, b)?.refs.out.filter((r) => r.kind === "parent").length;
+
+        expect((await write(c, { verb: "move", ref: b, parent: a })).ok).toBe(true);
+        expect(parents()).toBe(1);
+        expect((await write(c, { verb: "move", ref: b, parent: null })).ok).toBe(true);
+        expect(parents()).toBe(0);
+        const none = await write(c, { verb: "move", ref: b, parent: null });
+        expect(none.ok && none.data.noop).toBe(true);
+
+        expect((await write(c, { verb: "edit", ref: b, parent: a })).ok).toBe(true);
+        expect((await write(c, { verb: "edit", ref: b, parent: null })).ok).toBe(true);
+        expect(parents()).toBe(0);
+
+        expect((await write(c, { verb: "edit", ref: b, fields: { due: "2026-12-24", estimate: 3 } })).ok).toBe(true);
+        expect((await write(c, { verb: "edit", ref: b, fields: { due: null } })).ok).toBe(true);
+        expect(selectItem(db, b)?.fields).toMatchObject({ estimate: 3 });
+        expect(selectItem(db, b)?.fields.due).toBeUndefined();
+    });
+
+    test("a move refuses a cycle, through a parent and through a handoff that holds the new parent", async () => {
+        const c = ctx("s1");
+        const [a, b] = [await spotted(c, "a"), await spotted(c, "b")];
+        expect((await write(c, { verb: "move", ref: b, parent: a })).ok).toBe(true);
+        const cycle = await write(c, { verb: "move", ref: a, parent: b });
+        expect(cycle.ok).toBe(false);
+        expect(cycle.diagnostics[0].code).toBe("PARENT_CYCLE");
+
+        const stamp = {
+            v: 1 as const,
+            actor: actor("s1"),
+            ts: "2026-11-17T20:00:00.000Z",
+            origin: { via: "local" as const },
+        };
+        applyChange(db, {
+            ...stamp,
+            item: asItemId("h_cycle"),
+            kind: "created",
+            payload: { title: "pack", project: "Proj", type: "handoff", state: "open", tags: [], fields: {} },
+        });
+        applyChange(db, {
+            ...stamp,
+            item: asItemId("h_cycle"),
+            kind: "linked",
+            payload: { kind: "member", to: b, slot: "t1" },
+        });
+        const through = await write(c, { verb: "move", ref: "h_cycle", parent: b });
+        expect(through.ok).toBe(false);
+        expect(through.diagnostics[0].code).toBe("PARENT_CYCLE");
+    });
+
+    test("the journal applied again to an empty store gives the same ranks", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        expect((await write(c, { verb: "move", ref: d, before: a })).ok).toBe(true);
+        expect((await write(c, { verb: "move", ref: a, after: b })).ok).toBe(true);
+        const ranks = (from: Database) =>
+            from.query<{ id: string; rank: string }, []>("SELECT id, rank FROM items ORDER BY id").all();
+        const copy = openWorkDb(":memory:");
+
+        for (const { seq: _seq, ...change } of selectChangesAfter(db, 0, 1000)) {
+            applyChange(copy, change);
+        }
+
+        expect(ranks(copy)).toEqual(ranks(db));
+        copy.close();
+    });
+
+    test("600 moves to one spot keep every key short: the store spreads a crowded spot", async () => {
+        const c = ctx("s1");
+        const ids: string[] = [];
+
+        for (let index = 0; index < 6; index++) {
+            ids.push(await spotted(c, `item ${index}`));
+        }
+
+        for (let index = 0; index < 600; index++) {
+            const moved = index % 2 === 0 ? ids[4] : ids[5];
+            const reply = await write(c, { verb: "move", ref: moved, after: ids[1] });
+            expect(reply.ok).toBe(true);
+        }
+
+        const rows = db
+            .query<{ id: string; rank: string }, []>(`SELECT id, rank FROM items ORDER BY ${SIBLING_ORDER}`)
+            .all();
+        expect(Math.max(...rows.map((row) => row.rank.length))).toBeLessThanOrEqual(RANK_CROWDED);
+        expect(rows.map((row) => row.id)).toEqual([ids[0], ids[1], ids[5], ids[4], ids[2], ids[3]]);
+    });
+
     test("accept, finish, a second finish answers a noop, drop needs a reason", async () => {
         const c = ctx("s1");
         const id = await spotted(c);
@@ -356,4 +513,1418 @@ describe("triage", () => {
         expect(byRef.get(a)?.next.map((n) => n.call?.method)).toEqual(["accept", "drop", "addMember", "handoff"]);
         expect(byRef.get(b)?.group).toBe("reopened-no-worker");
     });
+
+    test("an item the owner claimed is never 'worker gone': the owner is a person, not a session (W1-20)", async () => {
+        const owner = ctx("owner-web", fakeDelivery("delivered"), { kind: "owner" });
+        const id = await spotted(ctx("s1"), "taken on the board");
+        await write(owner, { verb: "accept", refs: [id] });
+        await write(owner, { verb: "claim", ref: id });
+        const rows = await triage(db, "Proj", async () => false);
+        expect(rows.find((r) => r.ref === id)).toBeUndefined();
+        expect(workerOf(db, asItemId(id))).toMatchObject({ kind: "owner" });
+        expect(
+            workerLabel({ kind: "owner", harness: "web", sessionId: null, sessionTitle: null, model: null, host: null })
+        ).toBe("Owner · web");
+    });
 });
+
+describe("fixed, waits for the owner (P18)", () => {
+    const owner = (delivery: SessionDelivery = fakeDelivery("delivered")) =>
+        ctx("owner-1", delivery, { kind: "owner" });
+
+    async function fixedIdea(agent: WorkContext, title: string): Promise<string> {
+        const id = await spotted(agent, title, { type: "idea" });
+        const reply = await write(agent, { verb: "finish", ref: id, proof: `proof of ${title}` });
+
+        if (!reply.ok || reply.data.items[0].state !== "fixed") {
+            throw new Error(`${id} did not wait for the owner`);
+        }
+
+        return id;
+    }
+
+    function refsOf(result: ReturnType<typeof listItems>): string[] {
+        return result.ok ? result.rows.map((row) => row.ref).sort() : [];
+    }
+
+    test("the owner confirms two fixed items at once: both are done, keep the agent's proof and worker, and lose the tag", async () => {
+        const agent = ctx("finder");
+        const first = await fixedIdea(agent, "first");
+        const second = await fixedIdea(agent, "second");
+        const waiting = await spotted(agent, "still spotted", { type: "idea" });
+        expect(refsOf(listItems(db, { states: ["fixed"] }))).toEqual([first, second].sort());
+        expect(refsOf(listItems(db, { tag: "awaits-owner" }))).toEqual([first, second].sort());
+
+        const refused = await write(ctx("finder"), { verb: "confirm", refs: [first] });
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics[0].code).toBe("ROLE_REFUSED");
+        expect(refused.diagnostics[0].message).toContain(`confirm of ${first} (type idea) needs lead or owner`);
+
+        const confirmed = await write(owner(), { verb: "confirm", refs: [first, second, waiting] });
+        expect(confirmed.ok && confirmed.data.items.map((item) => `${item.id} ${item.state}`)).toEqual([
+            `${first} done`,
+            `${second} done`,
+            `${waiting} spotted`,
+        ]);
+        expect(confirmed.diagnostics.map((d) => d.code)).toEqual(["NOOP"]);
+        expect(refsOf(listItems(db, { tag: "awaits-owner" }))).toEqual([]);
+        expect(selectItem(db, first)?.tags).toEqual([]);
+        expect(workerOf(db, asItemId(first))?.sessionId).toBe("finder");
+        expect(
+            showItem(db, first)
+                ?.log.filter((change) => change.kind === "moved")
+                .map((change) => change.payload)
+        ).toEqual([
+            { from: "spotted", to: "fixed", proof: { text: "proof of first" } },
+            { from: "fixed", to: "done" },
+        ]);
+    });
+
+    test("a rejection reopens a fixed item with the reason and sends it to the agent", async () => {
+        const delivery = fakeDelivery("delivered");
+        const id = await fixedIdea(ctx("finder", delivery), "half done");
+        const reply = await reopen(owner(delivery), { ref: id, why: "the second case still fails" });
+        expect(reply.ok).toBe(true);
+
+        if (!reply.ok) {
+            return;
+        }
+
+        expect(reply.data.item.state).toBe("reopened");
+        expect(reply.data.item.tags).toEqual([]);
+        expect(reply.data.worker?.sessionId).toBe("finder");
+        expect(delivery.sent[0].text).toContain("Why: the second case still fails");
+    });
+
+    test("triage shows a fixed item under awaits-owner with confirm and reopen as its next actions", async () => {
+        const id = await fixedIdea(ctx("finder"), "waits");
+        const rows = await triage(db, "Proj", async () => true);
+        const row = rows.find((r) => r.ref === id);
+        expect(row).toMatchObject({ group: "awaits-owner", state: "fixed" });
+        expect(row?.worker).toBeDefined();
+        expect(row?.next.map((n) => n.call?.method)).toEqual(["confirm", "reopen"]);
+        const text = workFormatters().triage.text(rows, { tty: false, width: 120 }).join("\n");
+        expect(text).toContain("awaits-owner:");
+        expect(text).toContain("fixed by:");
+    });
+
+    test("a typed awaits-owner tag is left out, and a fixed item keeps the one its state gives", async () => {
+        const made = await write(ctx("s1"), { verb: "add", type: "task", title: "tagged" });
+        const id = made.ok ? made.data.items[0].id : "";
+        const typed = await write(ctx("s1"), { verb: "edit", ref: id, tags: ["x", "awaits-owner"] });
+        expect(typed.ok && typed.data.items[0].tags).toEqual(["x"]);
+        expect(typed.diagnostics.map((d) => d.code)).toEqual(["TAG_DERIVED"]);
+
+        const fixed = await fixedIdea(ctx("finder"), "tags stay");
+        const kept = await write(ctx("finder"), { verb: "edit", ref: fixed, tags: ["y"] });
+        expect(kept.ok && kept.data.items[0].tags).toEqual(["y", "awaits-owner"]);
+    });
+
+    test("the migration keeps every item and drops a typed awaits-owner tag; a replay of the journal gives the same items", async () => {
+        const agent = ctx("finder");
+        const confirmed = await fixedIdea(agent, "confirmed");
+        const waiting = await fixedIdea(agent, "waiting");
+        const rejected = await fixedIdea(agent, "rejected");
+        await write(owner(), { verb: "confirm", refs: [confirmed] });
+        await reopen(owner(), { ref: rejected, why: "not yet" });
+        await write(agent, { verb: "edit", ref: waiting, tags: ["ui"] });
+        const plain = await spotted(agent, "plain");
+
+        const items = (target: Database) => target.query("SELECT * FROM items ORDER BY id").all();
+        const replayed = openWorkDb(":memory:");
+
+        try {
+            for (const change of selectChangesAfter(db, 0, 10_000)) {
+                applyChange(replayed, change);
+            }
+
+            expect(items(replayed)).toEqual(items(db));
+        } finally {
+            replayed.close();
+        }
+
+        // A row from an older build with a typed copy of the tag keeps only what its state gives.
+        db.run("UPDATE items SET tags = ? WHERE id = ?", ['["ui","awaits-owner"]', plain]);
+        const before = items(db).length;
+        const migration = WORK_MIGRATIONS.find((m) => m.id === "2026-12-work-v4-awaits-owner");
+        expect(migration).toBeDefined();
+        migration?.apply(db, { tableName: "items" });
+        expect(items(db)).toHaveLength(before);
+        expect(selectItem(db, plain)?.tags).toEqual(["ui"]);
+        expect(selectItem(db, waiting)?.tags).toEqual(["ui", "awaits-owner"]);
+        expect(selectItem(db, confirmed)?.state).toBe("done");
+    });
+
+    test("the widget counts carry the items that wait for the owner, and a confirm takes them off", async () => {
+        const agent = ctx("finder");
+        const waiting = await fixedIdea(agent, "waiting");
+        await spotted(agent, "still spotted");
+        expect(projectCounts(db)).toEqual([{ project: "Proj", spotted: 1, reopened: 0, fixed: 1, held: 0 }]);
+
+        await write(owner(), { verb: "confirm", refs: [waiting] });
+        expect(projectCounts(db)).toEqual([{ project: "Proj", spotted: 1, reopened: 0, fixed: 0, held: 0 }]);
+    });
+});
+
+describe("waits, close checks and triggers (P1)", () => {
+    const def = {
+        id: "r1",
+        kind: "date",
+        target: "2026-12-15",
+        on: "reached",
+        effect: "ready" as const,
+        addedTs: "2026-12-09T20:00:00.000Z",
+    };
+
+    test("mergeFields keeps and clears the wait, the close check and the triggers", () => {
+        const fields: ItemFields = {
+            where: "src/x.ts",
+            waitingFor: { who: "UX", what: "answer", since: "2026-12-09T20:00:00.000Z" },
+            closeCheck: { text: "the icon matches the design", command: "bun run test" },
+            triggers: [def],
+        };
+        expect(mergeFields(fields, { where: "src/y.ts" })).toEqual({ ...fields, where: "src/y.ts" });
+        expect(mergeFields(fields, { waitingFor: null, closeCheck: null, triggers: null })).toEqual({
+            where: "src/x.ts",
+        });
+    });
+
+    test("a store opened twice applies the trigger-state migration once", () => {
+        const folder = mkdtempSync(join(tmpdir(), "work-trigger-state-"));
+
+        try {
+            const path = join(folder, "work.db");
+            openWorkDb(path).close();
+            const again = openWorkDb(path);
+
+            try {
+                const applied = again
+                    .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM _migrations WHERE id = ?")
+                    .get("work:2026-12-work-trigger-state");
+                expect(applied?.n).toBe(1);
+                expect(again.query("SELECT * FROM trigger_state").all()).toEqual([]);
+            } finally {
+                again.close();
+            }
+        } finally {
+            rmSync(folder, { recursive: true, force: true });
+        }
+    });
+
+    test("a triggered change applies its patch and bumps rev; notify tells it at the inbox level", () => {
+        const base = {
+            v: 1 as const,
+            item: asItemId("w_wait"),
+            actor: actor("s-a"),
+            ts: "2026-12-09T20:00:00.000Z",
+            origin: { via: "local" as const },
+        };
+        applyChange(db, {
+            ...base,
+            kind: "created",
+            payload: {
+                type: "task",
+                state: "open",
+                project: "Proj",
+                title: "Card icon",
+                tags: [],
+                fields: { waitingFor: { who: "UX", what: "answer", since: base.ts }, triggers: [def] },
+            },
+        });
+        const before = selectItem(db, "w_wait");
+        const fired = applyChange(db, {
+            ...base,
+            ts: "2026-12-15T00:05:00.000Z",
+            kind: "triggered",
+            payload: {
+                trigger: def,
+                event: "reached",
+                text: "2026-12-15 was reached",
+                set: { fields: { waitingFor: null, triggers: null } },
+            },
+        });
+        const after = selectItem(db, "w_wait");
+        expect(after?.rev).toBe((before?.rev ?? 0) + 1);
+        expect(after?.fields).toEqual({});
+        expect(after?.updatedTs).toBe("2026-12-15T00:05:00.000Z");
+        expect(notifyActionOf(fired)).toBe("triggered");
+        expect(defaultNotify({ type: "task", action: "triggered" })).toBe("inbox");
+    });
+});
+
+describe("the wait and the close check in the store (P2)", () => {
+    test("a wait needs a who, a command needs a text, and since moves only when who or what changes", async () => {
+        const agent = ctx("s-a");
+        const refusedWait = await write(agent, { verb: "add", title: "x", type: "task", wait: { what: "review" } });
+        expect(refusedWait.ok).toBe(false);
+        expect(refusedWait.diagnostics[0].code).toBe("WAIT_NEEDS_WHO");
+        const refusedCheck = await write(agent, {
+            verb: "add",
+            title: "x",
+            type: "task",
+            closeCheck: { command: "bun run test" },
+        });
+        expect(refusedCheck.ok).toBe(false);
+        expect(refusedCheck.diagnostics[0].code).toBe("CLOSE_CHECK_NEEDS_TEXT");
+
+        const added = await write(agent, { verb: "add", title: "Banner text", type: "task", wait: { who: "UX" } });
+        const ref = added.ok ? added.data.items[0].id : "";
+        const first = selectItem(db, ref)?.fields.waitingFor;
+        expect(first).toMatchObject({ who: "UX", what: "answer" });
+
+        await write(agent, { verb: "edit", ref, wait: { note: "the copy for the banner" } });
+        const noted = selectItem(db, ref)?.fields.waitingFor;
+        expect(noted?.note).toBe("the copy for the banner");
+        expect(noted?.since).toBe(first?.since ?? "");
+
+        await write(agent, {
+            verb: "edit",
+            ref,
+            wait: { what: "review", link: "https://gitlab.example.com/g/p/-/merge_requests/17" },
+        });
+        const review = selectItem(db, ref)?.fields.waitingFor;
+        expect(review?.what).toBe("review");
+        expect(review?.since).not.toBe(first?.since);
+
+        await write(agent, {
+            verb: "edit",
+            ref,
+            closeCheck: { text: "the banner shows the copy", command: "bun run test" },
+        });
+        await write(agent, { verb: "edit", ref, closeCheck: { command: null } });
+        expect(selectItem(db, ref)?.fields.closeCheck).toEqual({ text: "the banner shows the copy" });
+        await write(agent, { verb: "edit", ref, wait: null, closeCheck: null });
+        expect(selectItem(db, ref)?.fields).toEqual({});
+    });
+});
+
+describe("triggers (P3)", () => {
+    const PR = "https://forge.example.com/owner/repo/pull/17";
+
+    interface FakeTarget {
+        approved: boolean;
+        error?: string;
+        reads: number;
+    }
+
+    /** A test double of a forge kind: the second member of TRIGGER_KINDS beside the real ones (P4). */
+    function fakePort(targets: Map<string, FakeTarget>, power: PowerSource = "ac"): TriggerPort {
+        const kind: TriggerKind = {
+            id: "fake-pr",
+            label: "Fake PR",
+            network: true,
+            events: [
+                { id: "approved", label: "approved", arg: "user" },
+                { id: "merged", label: "merged" },
+            ],
+            accepts: (input) => input.startsWith("https://forge.example.com/"),
+            normalize: async (input) => ({ ok: true, target: input.trim(), label: "owner/repo#17" }),
+            async observe(def) {
+                const target = targets.get(def.target);
+
+                if (target === undefined) {
+                    return { ok: false, error: "no such PR", retryable: false };
+                }
+
+                target.reads++;
+
+                if (target.error !== undefined) {
+                    return { ok: false, error: target.error, retryable: true };
+                }
+
+                return {
+                    ok: true,
+                    snapshot: target.approved ? "approved" : "open",
+                    fired: target.approved ? { event: "approved", text: "PR 17 was approved" } : null,
+                };
+            },
+        };
+        return {
+            kinds: () => [kind],
+            power: async () => power,
+            scheduled: async () => true,
+            install: noInstall,
+            uninstall: noUninstall,
+        };
+    }
+
+    let folder = "";
+
+    beforeEach(() => {
+        folder = mkdtempSync(join(tmpdir(), "work-triggers-"));
+    });
+
+    afterEach(() => {
+        rmSync(folder, { recursive: true, force: true });
+    });
+
+    function session(port: TriggerPort | undefined, dryRun = false): WorkSession {
+        const base = ctx("s-a");
+        return {
+            ctx: { ...base, ports: { ...base.ports, ...(port !== undefined ? { triggers: port } : {}) } },
+            call: dryRun ? { dryRun: true } : {},
+            configPath: join(folder, "config.json"),
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        };
+    }
+
+    function ok<T>(reply: Reply<unknown>, parse: (value: unknown) => T): T {
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n"));
+        }
+
+        return parse(reply.data);
+    }
+
+    test("machineSet writes one machine setting with the CLI's writer: out of bounds refused, read back, undone with from", async () => {
+        // The triggers read needs a door with trigger kinds; machineSet needs none.
+        const s = session(fakePort(new Map()));
+        const file = join(folder, "config.json");
+        const set = (params: Record<string, unknown>, at: WorkSession = s) => callWork("machineSet", params, at);
+        const read = async () =>
+            ok(await callWork("triggers", {}, s), (value) => workMethods.triggers.result.parse(value));
+        const refused: [string, unknown][] = [
+            ["reminders.due.hour", 24],
+            ["reminders.due.hour", -1],
+            ["reminders.due.hour", 8.5],
+            ["reminders.wait.afterDays", 0],
+            ["reminders.wait.afterDays", 366],
+            ["triggers.everyMinutes", 4],
+            ["triggers.batteryEveryMinutes", 1441],
+            ["triggers.onBattery", "never"],
+            ["reminders.due.enabled", "yes"],
+            ["reminders.wait.enabled", 1],
+        ];
+
+        for (const [path, value] of refused) {
+            expect((await set({ path, value })).diagnostics.map((d) => `${d.code}:${d.field}`)).toEqual([
+                "CONFIG_REFUSED:value",
+            ]);
+        }
+
+        expect((await set({ path: "machine.prefix", value: "X" })).ok).toBe(false);
+        expect((await read()).reminders).toEqual({
+            due: { enabled: true, hour: 9 },
+            wait: { enabled: true, afterDays: 7 },
+        });
+
+        expect(await set({ path: "reminders.due.hour", value: 8 })).toMatchObject({
+            ok: true,
+            data: { path: "reminders.due.hour", from: null, to: 8, file },
+        });
+        await set({ path: "reminders.wait.afterDays", value: 14 });
+        await set({ path: "reminders.due.enabled", value: false });
+        await set({ path: "triggers.onBattery", value: "skip" });
+        await set({ path: "triggers.everyMinutes", value: 15 });
+        const written = await read();
+        expect(written.reminders).toEqual({ due: { enabled: false, hour: 8 }, wait: { enabled: true, afterDays: 14 } });
+        expect(written.settings).toMatchObject({ everyMinutes: 15, onBattery: "skip" });
+
+        // The reply's from undoes a write; null (a key that was absent) brings the default back.
+        const again = await set({ path: "reminders.due.hour", value: 10 });
+        expect(again).toMatchObject({ ok: true, data: { from: 8, to: 10 } });
+        await set({ path: "reminders.due.hour", value: 8 });
+        await set({ path: "reminders.due.hour", value: null });
+        expect((await read()).reminders.due.hour).toBe(9);
+
+        // A dry run checks the value and writes nothing; a word typed on a command line reads as JSON.
+        expect(await set({ path: "reminders.wait.afterDays", value: 30 }, session(undefined, true))).toMatchObject({
+            ok: true,
+            data: { from: 14, to: 30 },
+        });
+        expect((await read()).reminders.wait.afterDays).toBe(14);
+        expect(await set({ path: "reminders.due.hour", value: "11" })).toMatchObject({ ok: true, data: { to: 11 } });
+        expect(
+            workFormatters().machineSet.text(
+                { path: "reminders.due.hour", from: 8, to: 11, file },
+                { tty: false, width: 120 }
+            )
+        ).toEqual([`set machine.reminders.due.hour to 11 (was 8) in ${file}`]);
+    });
+
+    const report = (reply: Reply<unknown>) => ok(reply, (value) => workMethods.triggersRun.result.parse(value));
+    const triggered = (ref: string) =>
+        selectChangesAfter(db, 0, 10_000).filter((change) => change.item === ref && change.kind === "triggered");
+    const addReview = async (s: WorkSession, link = PR) => {
+        const reply = await callWork(
+            "add",
+            { title: "Banner text", type: "task", waitingFor: "alice", waitingWhat: "review", waitingLink: link },
+            s
+        );
+        return { reply, ref: ok(reply, (value) => (value as WriteData).items[0].id) };
+    };
+
+    test("a fake kind fires once: the wait clears, the journal has one triggered change, the inbox one line", async () => {
+        const targets = new Map([[PR, { approved: false, reads: 0 }]]);
+        const s = session(fakePort(targets));
+        const { ref } = await addReview(s);
+        expect(selectItem(db, ref)?.fields.triggers).toEqual([
+            {
+                id: "r1",
+                kind: "fake-pr",
+                target: PR,
+                on: "approved",
+                effect: "ready",
+                fromWait: true,
+                addedTs: expect.any(String),
+            },
+        ]);
+        const lines: NotifyLine[] = [];
+        const deps = {
+            db,
+            loadRules: (location: ProjectLocation) =>
+                loadWorkRules({ ...location, configPath: join(folder, "config.json") }),
+            inbox: async (line: NotifyLine) => void lines.push(line),
+        };
+        await runNotifyOnce(deps);
+
+        expect(report(await callWork("triggersRun", {}, s)).fired).toEqual([]);
+        expect(targets.get(PR)?.reads).toBe(1);
+
+        const target = targets.get(PR);
+
+        if (target !== undefined) {
+            target.approved = true;
+        }
+
+        expect(report(await callWork("triggersRun", { force: true }, s)).fired).toEqual([
+            { item: ref, trigger: "r1", text: "PR 17 was approved" },
+        ]);
+        expect(selectItem(db, ref)?.fields).toEqual({});
+        expect(triggered(ref)).toHaveLength(1);
+        expect(triggered(ref)[0].actor).toMatchObject({ kind: "connector", harness: "work-triggers" });
+        expect(db.query("SELECT * FROM trigger_state").all()).toEqual([]);
+
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.text])).toEqual([
+            ["triggered", "Banner text: PR 17 was approved; the wait for alice (review) is cleared"],
+        ]);
+        expect(report(await callWork("triggersRun", { force: true }, s)).checked).toBe(0);
+        expect(triggered(ref)).toHaveLength(1);
+    });
+
+    test("two runs at once fire once; a dry run writes neither a change nor run state", async () => {
+        const targets = new Map([[PR, { approved: true, reads: 0 }]]);
+        const s = session(fakePort(targets));
+        const { ref } = await addReview(s);
+        const changes = () => selectChangesAfter(db, 0, 10_000).length;
+        const before = changes();
+
+        const dry = report(await callWork("triggersRun", { force: true }, session(fakePort(targets), true)));
+        expect(dry).toMatchObject({ dryRun: true, checked: 1, fired: [{ item: ref, trigger: "r1" }] });
+        expect(changes()).toBe(before);
+        expect(db.query("SELECT * FROM trigger_state").all()).toEqual([]);
+
+        const [a, b] = await Promise.all([
+            callWork("triggersRun", { force: true }, s),
+            callWork("triggersRun", { force: true }, s),
+        ]);
+        expect(report(a).fired.length + report(b).fired.length).toBe(1);
+        expect(triggered(ref)).toHaveLength(1);
+    });
+
+    test("battery with skip skips a network kind; a failing kind backs off and triggers shows its last error", async () => {
+        const targets = new Map([[PR, { approved: false, reads: 0, error: "HTTP 502" }]]);
+        const port = fakePort(targets);
+        const s = session(port);
+        const { ref } = await addReview(s);
+        const skipped = await runTriggersOnce({
+            db,
+            port: fakePort(targets, "battery"),
+            settings: { ...DEFAULT_TRIGGER_SETTINGS, onBattery: "skip" },
+            now: new Date("2026-12-09T20:00:00.000Z"),
+            dryRun: false,
+            force: true,
+            deadlineMs: 90_000,
+            fire: async () => "fired",
+        });
+        expect(skipped).toMatchObject({ checked: 0, skipped: [{ reason: "battery", count: 1 }] });
+        expect(targets.get(PR)?.reads).toBe(0);
+
+        expect(report(await callWork("triggersRun", { force: true }, s)).failed).toEqual([
+            { item: ref, trigger: "r1", error: "HTTP 502" },
+        ]);
+        const listed = ok(await callWork("triggers", { failing: true }, s), (value) =>
+            workMethods.triggers.result.parse(value)
+        );
+        expect(listed.rows).toHaveLength(1);
+        expect(listed.rows[0]).toMatchObject({
+            item: ref,
+            url: PR,
+            label: "Fake PR · approved",
+            state: { failures: 1, lastError: "HTTP 502" },
+        });
+        expect(listed.settings).toEqual(DEFAULT_TRIGGER_SETTINGS);
+        expect(report(await callWork("triggersRun", {}, s)).skipped).toEqual([{ reason: "not-due", count: 1 }]);
+
+        const now = new Date("2026-12-09T20:00:00.000Z");
+        const at = (failures: number, power: PowerSource = "ac") =>
+            nextCheckAt({ now, settings: DEFAULT_TRIGGER_SETTINGS, power, network: true, failures });
+        expect(at(0)?.toISOString()).toBe("2026-12-09T20:10:00.000Z");
+        expect(at(1)?.toISOString()).toBe("2026-12-09T20:20:00.000Z");
+        expect(at(3)?.toISOString()).toBe("2026-12-09T21:00:00.000Z");
+        expect(at(0, "battery")?.toISOString()).toBe("2026-12-09T20:30:00.000Z");
+        expect(
+            nextCheckAt({ now, settings: DEFAULT_TRIGGER_SETTINGS, power: "ac", network: false, failures: 2 })
+        ).toEqual(now);
+        expect(resolveTriggerSettings({ everyMinutes: 1, batteryEveryMinutes: 99_999 })).toEqual({
+            everyMinutes: 5,
+            onBattery: "slow",
+            batteryEveryMinutes: 1440,
+        });
+    });
+
+    test("a review wait arms one approved trigger, --no-waiting-for takes it, and an unknown link only warns", async () => {
+        const s = session(fakePort(new Map()));
+        const { ref } = await addReview(s);
+        ok(
+            await callWork("trigger", { ref, target: "https://forge.example.com/owner/repo/pull/18", on: "merged" }, s),
+            (v) => v
+        );
+        expect(selectItem(db, ref)?.fields.triggers?.map((def) => [def.id, def.on, def.fromWait])).toEqual([
+            ["r1", "approved", true],
+            ["r2", "merged", undefined],
+        ]);
+
+        ok(await callWork("edit", { ref, waitingFor: null }, s), (v) => v);
+        expect(selectItem(db, ref)?.fields.triggers?.map((def) => def.id)).toEqual(["r2"]);
+        ok(await callWork("untrigger", { ref, id: "r2" }, s), (v) => v);
+        expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+
+        const unknown = await addReview(s, "https://git.example.org/x/y/-/merge_requests/3");
+        expect(unknown.reply.diagnostics.map((d) => d.code)).toContain("NO_TRIGGER_KIND");
+        expect(selectItem(db, unknown.ref)?.fields.waitingFor?.what).toBe("review");
+        expect(selectItem(db, unknown.ref)?.fields.triggers).toBeUndefined();
+
+        const missing = await callWork("triggers", {}, session(undefined));
+        expect(missing.ok).toBe(false);
+        expect(missing.diagnostics[0].code).toBe("TRIGGERS_MISSING");
+    });
+});
+
+describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprints", () => {
+    function session(who: Actor = actor("s-a"), port?: TriggerPort): WorkSession {
+        const base = ctx(who.sessionId);
+        return {
+            ctx: { ...base, actor: who, ports: { ...base.ports, ...(port !== undefined ? { triggers: port } : {}) } },
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        };
+    }
+
+    async function call<T>(method: string, params: Record<string, unknown>, s: WorkSession = session()): Promise<T> {
+        const reply = await callWork(method, params, s);
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("; "));
+        }
+
+        return reply.data as T;
+    }
+
+    async function added(params: Record<string, unknown>, s: WorkSession = session()): Promise<string> {
+        return (await call<WriteData>("add", { type: "task", ...params }, s)).items[0].id;
+    }
+
+    const refsOf = (rows: { ref?: string }[]) => rows.map((row) => row.ref);
+
+    describe("assignee (w_vzmvwho2)", () => {
+        test("me is the owner or this session, null clears it, and any or none are refused as a name", async () => {
+            const owner = session(actor(null, { kind: "owner", harness: "web" }));
+            const mine = await added({ title: "the owner's", assignee: "me" }, owner);
+            expect(selectItem(db, mine)?.fields.assignee).toBe("owner");
+            const agents = await added({ title: "the agent's", assignee: "Me" });
+            expect(selectItem(db, agents)?.fields.assignee).toBe("s-a");
+            const alices = await added({ title: "alice's", assignee: " alice " });
+            expect(selectItem(db, alices)?.fields.assignee).toBe("alice");
+
+            await call("edit", { ref: alices, assignee: null });
+            expect(selectItem(db, alices)?.fields.assignee).toBeUndefined();
+
+            for (const word of ["none", "ANY"]) {
+                const refused = await callWork("add", { title: "x", type: "task", assignee: word }, session());
+                expect(refused.ok).toBe(false);
+                expect(refused.diagnostics.map((d) => d.code)).toEqual(["BAD_ASSIGNEE"]);
+            }
+
+            const nobody = await callWork("edit", { ref: mine, assignee: "me" }, session(actor(null)));
+            expect(nobody.diagnostics.map((d) => d.code)).toEqual(["BAD_ASSIGNEE"]);
+        });
+
+        test("list and outline filter by assignee without case, rows carry it, facets count it; the worker stays apart", async () => {
+            const a = await added({ title: "first", assignee: "alice" });
+            const b = await added({ title: "second", assignee: "alice" });
+            const c = await added({ title: "third", assignee: "ALICE" });
+            const d = await added({ title: "fourth", assignee: "bob" });
+            const e = await added({ title: "fifth" });
+            const mine = await added({ title: "sixth", assignee: "me" });
+            await call("claim", { ref: a }, session(actor("s-b")));
+
+            const list = (assignee: unknown) => call<{ ref?: string; assignee?: string }[]>("list", { assignee });
+            expect(refsOf(await list("Alice"))).toEqual([a, b, c]);
+            expect(refsOf(await list("none"))).toEqual([e]);
+            expect(refsOf(await list("any"))).toEqual([a, b, c, d, mine]);
+            expect(refsOf(await list("me"))).toEqual([mine]);
+            expect(refsOf(await list(["bob", "me"]))).toEqual([d, mine]);
+
+            const rows = await list("alice");
+            expect(rows[0]).toMatchObject({ ref: a, assignee: "alice", worker: "claude s-b" });
+            expect(workFormatters().list.text?.(rows as never, {} as never)?.[0]).toContain("@alice");
+
+            const outline = await call<{ nodes: { ref: string; assignee?: string }[] }>("outline", {
+                project: "Proj",
+                assignee: "bob",
+            });
+            expect(outline.nodes.filter((node) => node.ref === d).map((node) => node.assignee)).toEqual(["bob"]);
+
+            const facets = await call<{ assignees: Record<string, number> }>("facets", { project: "Proj" });
+            expect(facets.assignees).toEqual({ alice: 3, bob: 1, "s-a": 1 });
+        });
+    });
+
+    describe("snooze (w_5ijkz4x5)", () => {
+        /** A test double of the date kind: a day is reached at local midnight. */
+        function datePort(): TriggerPort {
+            const kind: TriggerKind = {
+                id: "fake-date",
+                label: "Fake date",
+                network: false,
+                events: [{ id: "reached", label: "is reached" }],
+                accepts: (input) => /^\d{4}-\d{2}-\d{2}/.test(input.trim()),
+                normalize: async (input) =>
+                    /^\d{4}-(0[1-9]|1[0-2])-\d{2}(T\d{2}:\d{2})?$/.test(input.trim())
+                        ? { ok: true, target: input.trim(), label: input.trim() }
+                        : { ok: false, error: `${input} is not a day` },
+                async observe(def, _previous, { now }) {
+                    const [year, month, day] = def.target.slice(0, 10).split("-").map(Number);
+                    return now.getTime() >= new Date(year, month - 1, day).getTime()
+                        ? {
+                              ok: true,
+                              snapshot: "reached",
+                              fired: { event: "reached", text: `${def.target} was reached` },
+                          }
+                        : { ok: true, snapshot: "waiting", fired: null };
+                },
+            };
+            return {
+                kinds: () => [kind],
+                power: async () => "ac",
+                scheduled: async () => true,
+                install: noInstall,
+                uninstall: noUninstall,
+            };
+        }
+
+        function at(now: string): WorkSession {
+            const s = session(actor("s-a"), datePort());
+            return { ...s, ctx: { ...s.ctx, now: () => now } };
+        }
+
+        const listed = async (params: Record<string, unknown>, s: WorkSession) =>
+            refsOf(await call<{ ref?: string }[]>("list", params, s));
+
+        test("a wait on me until the day and a date trigger: the lists hide it until the day, READY until the trigger fires", async () => {
+            const before = at("2026-11-17T10:00:00.000Z");
+            const ref = await added({ title: "put away" }, before);
+            const other = await added({ title: "stays" }, before);
+            const reply = await callWork("snooze", { ref, until: "2026-11-20", note: "after the release" }, before);
+            expect(reply.ok).toBe(true);
+            expect(reply.diagnostics.map((d) => d.code)).toEqual(["SNOOZED"]);
+            const item = selectItem(db, ref);
+            expect(item?.fields.waitingFor).toMatchObject({
+                who: "me",
+                what: "other",
+                note: "after the release",
+                until: "2026-11-20",
+            });
+            expect(
+                item?.fields.triggers?.map((def) => [def.kind, def.target, def.on, def.effect, def.fromWait])
+            ).toEqual([["fake-date", "2026-11-20", "reached", "ready", true]]);
+
+            const hidden = await callWork("list", {}, before);
+            expect(hidden.ok && refsOf(hidden.data as { ref?: string }[])).toEqual([other]);
+            expect(hidden.diagnostics.map((d) => d.code)).toEqual(["SNOOZED_HIDDEN"]);
+            expect(await listed({ snoozed: "show" }, before)).toEqual([ref, other]);
+            expect(await listed({ snoozed: "only" }, before)).toEqual([ref]);
+            expect(await listed({ ready: true, snoozed: "show" }, before)).toEqual([other]);
+            const outline = await call<{ nodes: { ref: string }[] }>("outline", { project: "Proj" }, before);
+            expect(outline.nodes.map((node) => node.ref)).not.toContain(ref);
+            const row = await call<{ waiting?: { until?: string } }[]>(
+                "list",
+                { snoozed: "only", fields: ["ref", "waiting"] },
+                before
+            );
+            expect(row[0].waiting?.until).toBe("2026-11-20");
+
+            // The day came, the trigger has not fired yet: the lists show it, READY does not.
+            const after = at("2026-11-21T08:00:00.000Z");
+            expect(await listed({}, after)).toEqual([ref, other]);
+            expect(await listed({ ready: true }, after)).toEqual([other]);
+
+            const run = await call<{ fired: { item: string }[] }>("triggersRun", {}, after);
+            expect(run.fired.map((fired) => fired.item)).toEqual([ref]);
+            expect(selectItem(db, ref)?.fields.waitingFor).toBeUndefined();
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+            const texts = selectChangesAfter(db, 0, 10_000)
+                .filter((change) => change.item === ref && change.kind === "triggered")
+                .map((change) => (change.payload as { text: string }).text);
+            expect(texts).toEqual(["2026-11-20 was reached; the snooze ends"]);
+            expect(await listed({ ready: true }, after)).toEqual([ref, other]);
+        });
+
+        test("a real wait, a past day, a bad day and a closed item refuse it; a second snooze moves the day; unsnooze ends it", async () => {
+            const s = at("2026-11-17T10:00:00.000Z");
+            const waiting = await added({ title: "waits for alice", waitingFor: "alice" }, s);
+            const codes = async (params: Record<string, unknown>) =>
+                (await callWork("snooze", params, s)).diagnostics.map((d) => d.code);
+            expect(await codes({ ref: waiting, until: "2026-11-20" })).toEqual(["WAIT_EXISTS"]);
+
+            const ref = await added({ title: "snoozed" }, s);
+            expect(await codes({ ref, until: "2026-11-01" })).toEqual(["SNOOZE_PAST"]);
+            expect(await codes({ ref, until: "tomorrow" })).toEqual(["INVALID_DATE"]);
+            expect(await codes({ ref, until: "2026-13-01" })).toEqual(["INVALID_DATE"]);
+            expect(await codes({ ref, until: "2026-11-31" })).toEqual(["INVALID_DATE"]);
+            expect(await codes({ ref, until: "2026-11-30T24:00" })).toEqual(["INVALID_DATE"]);
+
+            await call("snooze", { ref, until: "2026-11-20" }, s);
+            const since = selectItem(db, ref)?.fields.waitingFor?.since;
+            await call("snooze", { ref, until: "2026-11-25T09:30" }, s);
+            const moved = selectItem(db, ref);
+            expect(moved?.fields.waitingFor).toMatchObject({ until: "2026-11-25T09:30", since });
+            expect(moved?.fields.triggers?.map((def) => def.target)).toEqual(["2026-11-25T09:30"]);
+            expect((await callWork("snooze", { ref, until: "2026-11-25T09:30" }, s)).diagnostics[0].code).toBe(
+                "SNOOZED_ALREADY"
+            );
+
+            await call("edit", { ref, waitingNote: "a note" }, s);
+            expect(selectItem(db, ref)?.fields.waitingFor?.until).toBe("2026-11-25T09:30");
+
+            await call("unsnooze", { ref }, s);
+            expect(selectItem(db, ref)?.fields.waitingFor).toBeUndefined();
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+            expect((await callWork("unsnooze", { ref }, s)).diagnostics[0].code).toBe("NOT_SNOOZED");
+            expect((await callWork("unsnooze", { ref: waiting }, s)).diagnostics[0].code).toBe("NOT_SNOOZED");
+            expect(selectItem(db, waiting)?.fields.waitingFor?.who).toBe("alice");
+
+            await call("snooze", { ref, until: "2026-11-20" }, s);
+            await call("edit", { ref, waitingFor: "bob" }, s);
+            expect(selectItem(db, ref)?.fields.waitingFor).toMatchObject({ who: "bob" });
+            expect(selectItem(db, ref)?.fields.waitingFor?.until).toBeUndefined();
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+
+            await call("drop", { refs: [waiting], why: "not needed" }, s);
+            await call("edit", { ref: waiting, waitingFor: null }, s);
+            expect(await codes({ ref: waiting, until: "2026-11-20" })).toEqual(["ITEM_CLOSED"]);
+            expect((await callWork("snooze", { ref, until: "2026-11-20" }, session())).diagnostics[0].code).toBe(
+                "TRIGGERS_MISSING"
+            );
+        });
+    });
+
+    describe("outside blockers (w_v164gb6b)", () => {
+        /** A test double of the forge, ADO and date kinds: an MR merges when the test says so. */
+        function outsidePort(merged: Set<string>): TriggerPort {
+            const mr: TriggerKind = {
+                id: "fake-mr",
+                label: "Fake MR",
+                network: true,
+                events: [
+                    { id: "merged", label: "is merged" },
+                    { id: "approved", label: "is approved", arg: "user" },
+                    { id: "closed", label: "is closed without a merge" },
+                ],
+                accepts: (input) => input.startsWith("https://forge.example.com/"),
+                normalize: async (input) => ({
+                    ok: true,
+                    target: input.trim(),
+                    label: `g/p!${input.trim().split("/").pop()}`,
+                }),
+                async observe(def) {
+                    const fired = def.on === "merged" && merged.has(def.target);
+                    return {
+                        ok: true,
+                        snapshot: fired ? "merged" : "open",
+                        fired: fired ? { event: "merged", text: `${def.target} was merged` } : null,
+                    };
+                },
+            };
+            const ado: TriggerKind = {
+                id: "fake-ado",
+                label: "Fake ADO",
+                network: true,
+                events: [
+                    { id: "state-changed", label: "changes state" },
+                    { id: "state-is", label: "reaches a state", arg: "state" },
+                ],
+                accepts: (input) => /^#?\d+$/.test(input.trim()),
+                normalize: async (input) => ({
+                    ok: true,
+                    target: input.trim().replace("#", ""),
+                    label: `#${input.trim().replace("#", "")}`,
+                }),
+                observe: async () => ({ ok: true, snapshot: "Active", fired: null }),
+            };
+            const day: TriggerKind = {
+                id: "fake-date",
+                label: "Date",
+                network: false,
+                events: [{ id: "reached", label: "is reached" }],
+                accepts: (input) => /^\d{4}-\d{2}-\d{2}/.test(input),
+                normalize: async (input) => ({ ok: true, target: input, label: input }),
+                observe: async () => ({ ok: true, snapshot: "waiting", fired: null }),
+            };
+            return {
+                kinds: () => [mr, ado, day],
+                power: async () => "ac",
+                scheduled: async () => true,
+                install: noInstall,
+                uninstall: noUninstall,
+            };
+        }
+
+        const mrUrl = "https://forge.example.com/g/p/-/merge_requests/17";
+
+        test("an MR blocks an item: READY and --blocked count it, outline marks it, and its merge clears it", async () => {
+            const merged = new Set<string>();
+            const port = outsidePort(merged);
+            const base = session(actor("s-a"), port);
+            const s = { ...base, ctx: { ...base.ctx, now: () => "2026-11-17T10:00:00.000Z" } };
+            const later = { ...base, ctx: { ...base.ctx, now: () => "2026-11-17T12:00:00.000Z" } };
+            const ref = await added({ title: "ship after the MR" }, s);
+            const free = await added({ title: "free" }, s);
+            const reply = await callWork("block", { ref, target: mrUrl, note: "needs the new API" }, s);
+            expect(reply.ok).toBe(true);
+            const item = selectItem(db, ref);
+            expect(item?.fields.blockers).toEqual([
+                {
+                    id: "b2",
+                    kind: "fake-mr",
+                    target: mrUrl,
+                    label: "g/p!17",
+                    note: "needs the new API",
+                    triggers: ["r2", "r2.2"],
+                    addedTs: expect.any(String),
+                },
+            ]);
+            expect(item?.fields.triggers?.map((def) => [def.id, def.on, def.effect])).toEqual([
+                ["r2", "merged", "note"],
+                ["r2.2", "closed", "note"],
+            ]);
+
+            const listed = async (params: Record<string, unknown>) =>
+                refsOf(await call<{ ref?: string }[]>("list", params, s));
+            expect(await listed({ ready: true })).toEqual([free]);
+            expect(await listed({ blocked: true })).toEqual([ref]);
+            expect(await listed({ blocked: false })).toEqual([free]);
+            const rows = await call<{ ref: string; outsideBlockers?: number }[]>("list", {}, s);
+            expect(rows.find((row) => row.ref === ref)?.outsideBlockers).toBe(1);
+            const outline = await call<{
+                nodes: { ref: string; ready: boolean; blockedBy: number; outsideBlockers?: number }[];
+            }>("outline", { project: "Proj" }, s);
+            expect(outline.nodes.find((node) => node.ref === ref)).toMatchObject({
+                ready: false,
+                blockedBy: 0,
+                outsideBlockers: 1,
+            });
+            expect(outline.nodes.find((node) => node.ref === free)?.ready).toBe(true);
+            const shown = await call<Parameters<ReturnType<typeof workFormatters>["show"]["text"]>[0]>(
+                "show",
+                { ref },
+                s
+            );
+            expect(workFormatters().show.text(shown, { tty: false, width: 120 }).join("\n")).toContain(
+                "Blocked by: g/p!17 (b2) · its trigger clears it"
+            );
+
+            expect((await call<{ fired: unknown[] }>("triggersRun", {}, s)).fired).toEqual([]);
+            merged.add(mrUrl);
+            const run = await call<{ fired: { item: string }[] }>("triggersRun", {}, later);
+            expect(run.fired.map((fired) => fired.item)).toEqual([ref]);
+            expect(selectItem(db, ref)?.fields.blockers).toBeUndefined();
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+            const texts = selectChangesAfter(db, 0, 10_000)
+                .filter((change) => change.item === ref && change.kind === "triggered")
+                .map((change) => (change.payload as { text: string }).text);
+            expect(texts).toEqual([`${mrUrl} was merged; the outside blocker g/p!17 is cleared`]);
+            expect(await listed({ ready: true })).toEqual([ref, free]);
+        });
+
+        test("refusals, an ADO state, a text blocker, untrigger and unblock", async () => {
+            const s = session(actor("s-a"), outsidePort(new Set()));
+            const ref = await added({ title: "blocked twice" }, s);
+            const codes = async (params: Record<string, unknown>) =>
+                (await callWork("block", { ref, ...params }, s)).diagnostics.map((d) => d.code);
+            expect(await codes({ target: "2026-12-20" })).toEqual(["NOT_OUTSIDE"]);
+            expect(await codes({ target: "#1234" })).toEqual(["EVENT_REQUIRED"]);
+            expect(await codes({ target: "#1234", on: "state-is" })).toEqual(["ARG_REQUIRED"]);
+            expect(await codes({ target: mrUrl, arg: "alice" })).toEqual(["BAD_ARG"]);
+            expect(await codes({ target: mrUrl, on: "reopened" })).toEqual(["BAD_EVENT"]);
+            expect(await codes({ target: "legal sign-off", on: "merged" })).toEqual(["BAD_EVENT"]);
+
+            await call("block", { ref, target: "#1234", on: "state-is", arg: "Closed" }, s);
+            expect(selectItem(db, ref)?.fields.triggers?.map((def) => [def.kind, def.target, def.on, def.arg])).toEqual(
+                [["fake-ado", "1234", "state-is", "Closed"]]
+            );
+            expect(await codes({ target: "1234", on: "state-is", arg: "Closed" })).toEqual(["BLOCKER_EXISTS"]);
+            expect(await codes({ target: "legal sign-off" })).toEqual(["NO_TRIGGER_KIND"]);
+            await call("block", { ref, target: mrUrl, on: "merged" }, s);
+            const held = selectItem(db, ref)?.fields.blockers ?? [];
+            expect(held.map((blocker) => [blocker.id, blocker.label, blocker.triggers])).toEqual([
+                ["b2", "#1234", ["r2"]],
+                ["b3", "legal sign-off", []],
+                ["b4", "g/p!17", ["r4"]],
+            ]);
+
+            await call("untrigger", { ref, id: "r4" }, s);
+            expect(selectItem(db, ref)?.fields.blockers?.[2].triggers).toEqual([]);
+            expect((await callWork("unblock", { ref, blocker: "b9" }, s)).diagnostics[0].code).toBe("NO_BLOCKER");
+            await call("unblock", { ref, blocker: "legal sign-off" }, s);
+            await call("unblock", { ref, blocker: "#1234" }, s);
+            expect(selectItem(db, ref)?.fields.triggers).toBeUndefined();
+            await call("unblock", { ref, blocker: "b4" }, s);
+            expect(selectItem(db, ref)?.fields.blockers).toBeUndefined();
+
+            const plain = await added({ title: "no port" }, session());
+            const noPort = await callWork("block", { ref: plain, target: mrUrl }, session());
+            expect(noPort.ok).toBe(true);
+            expect(noPort.diagnostics.map((d) => d.code)).toEqual(["NO_TRIGGER_KIND"]);
+            await call("drop", { refs: [plain], why: "not needed" }, s);
+            expect(
+                (await callWork("block", { ref: plain, target: "#77", on: "state-changed" }, s)).diagnostics[0].code
+            ).toBe("ITEM_CLOSED");
+        });
+    });
+
+    describe("sprints (w_jdvvcrif)", () => {
+        function at(now: string, project?: string): WorkSession {
+            const s = session(actor("s-a"));
+            return { ...s, ctx: { ...s.ctx, now: () => now, ...(project !== undefined ? { project } : {}) } };
+        }
+
+        type Sprint = { id: string; project: string; name: string; start: string; end: string; current: boolean };
+        const codes = async (method: string, params: Record<string, unknown>, s: WorkSession) =>
+            (await callWork(method, params, s)).diagnostics.map((d) => d.code);
+
+        test("a sprint per project and span: set by name or id, current by the local day, no two share a day", async () => {
+            const s = at("2026-12-03T10:00:00.000Z");
+            const first = (
+                await call<{ sprint: Sprint }>(
+                    "sprintSet",
+                    { name: "Sprint 1", start: "2026-12-01", end: "2026-12-14" },
+                    s
+                )
+            ).sprint;
+            expect(first).toMatchObject({
+                project: "Proj",
+                name: "Sprint 1",
+                start: "2026-12-01",
+                end: "2026-12-14",
+                current: true,
+            });
+            expect(first.id).toMatch(/^s_/);
+            const second = (
+                await call<{ sprint: Sprint }>(
+                    "sprintSet",
+                    { name: "Sprint 2", start: "2026-12-15", end: "2026-12-28" },
+                    s
+                )
+            ).sprint;
+            expect(second.current).toBe(false);
+            await call("sprintSet", { name: "Other 1", project: "Other", start: "2026-12-10", end: "2026-12-20" }, s);
+
+            const all = await call<{ today: string; sprints: Sprint[] }>("sprints", {}, s);
+            expect(all.today).toBe("2026-12-03");
+            expect(all.sprints.map((sprint) => [sprint.project, sprint.name, sprint.current])).toEqual([
+                ["Other", "Other 1", false],
+                ["Proj", "Sprint 1", true],
+                ["Proj", "Sprint 2", false],
+            ]);
+            expect(
+                (await call<{ sprints: Sprint[] }>("sprints", { project: "Proj", current: true }, s)).sprints.map(
+                    (sprint) => sprint.name
+                )
+            ).toEqual(["Sprint 1"]);
+            const later = at("2026-12-16T10:00:00.000Z");
+            expect(
+                (await call<{ sprints: Sprint[] }>("sprints", { current: true }, later)).sprints.map(
+                    (sprint) => sprint.name
+                )
+            ).toEqual(["Other 1", "Sprint 2"]);
+
+            expect(await codes("sprintSet", { name: "Sprint 3", start: "2026-12-28", end: "2027-01-10" }, s)).toEqual([
+                "SPRINT_OVERLAP",
+            ]);
+            expect(await codes("sprintSet", { name: "sprint 1", end: "2026-12-16" }, s)).toEqual(["SPRINT_OVERLAP"]);
+            const moved = (await call<{ sprint: Sprint }>("sprintSet", { name: "sprint 1", end: "2026-12-13" }, s))
+                .sprint;
+            expect(moved).toMatchObject({ id: first.id, name: "Sprint 1", start: "2026-12-01", end: "2026-12-13" });
+            const renamed = (await call<{ sprint: Sprint }>("sprintSet", { id: first.id, name: "Kickoff" }, s)).sprint;
+            expect(renamed).toMatchObject({ id: first.id, name: "Kickoff", end: "2026-12-13" });
+            expect(await codes("sprintSet", { id: first.id, name: "Sprint 2" }, s)).toEqual(["SPRINT_NAME_TAKEN"]);
+
+            expect(await codes("sprintSet", { start: "2026-12-01", end: "2026-12-02" }, s)).toEqual(["NAME_REQUIRED"]);
+            expect(await codes("sprintSet", { name: "Sprint 9", start: "2027-02-01" }, s)).toEqual(["DATES_REQUIRED"]);
+            expect(await codes("sprintSet", { name: "Sprint 9", start: "2027-02-01", end: "2027-02-30" }, s)).toEqual([
+                "INVALID_DATE",
+            ]);
+            expect(await codes("sprintSet", { name: "Sprint 9", start: "2027-02-10", end: "2027-02-01" }, s)).toEqual([
+                "SPRINT_DATES",
+            ]);
+            expect(await codes("sprintSet", { id: "s_nothere", name: "x" }, s)).toEqual(["NOT_FOUND"]);
+
+            const dry = { ...s, call: { ...s.call, dryRun: true } };
+            expect((await callWork("sprintDelete", { sprint: "Kickoff" }, dry)).ok).toBe(true);
+            expect((await call<{ sprints: Sprint[] }>("sprints", { project: "Proj" }, s)).sprints).toHaveLength(2);
+            await call("sprintDelete", { sprint: "Kickoff" }, s);
+            await call("sprintDelete", { sprint: second.id }, s);
+            expect(await codes("sprintDelete", { sprint: "Kickoff" }, s)).toEqual(["NOT_FOUND"]);
+            expect((await call<{ sprints: Sprint[] }>("sprints", {}, s)).sprints.map((sprint) => sprint.name)).toEqual([
+                "Other 1",
+            ]);
+            expect(
+                workFormatters().sprints.text(
+                    { today: "2026-12-12", sprints: [{ ...renamed, current: true }] as never },
+                    { tty: false, width: 120 }
+                )
+            ).toEqual([`${first.id}  Proj  Kickoff  2026-12-01 → 2026-12-13  current`]);
+        });
+    });
+});
+
+describe("reminders (w_q6oyrv10)", () => {
+    let folder = "";
+    let clock = "";
+
+    beforeEach(() => {
+        folder = mkdtempSync(join(tmpdir(), "work-reminders-"));
+    });
+
+    afterEach(() => {
+        rmSync(folder, { recursive: true, force: true });
+    });
+
+    /** A local time of December 2026, so the test reads the same in any time zone. */
+    const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).toISOString();
+
+    function session(dryRun = false, scheduled = true): WorkSession {
+        const base = ctx("s-a");
+        const port: TriggerPort = {
+            kinds: () => [],
+            power: async () => "ac",
+            scheduled: async () => scheduled,
+            install: noInstall,
+            uninstall: noUninstall,
+        };
+        return {
+            ctx: { ...base, now: () => clock, ports: { ...base.ports, triggers: port } },
+            call: dryRun ? { dryRun: true } : {},
+            configPath: join(folder, "config.json"),
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        };
+    }
+
+    function data(reply: Reply<unknown>): unknown {
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n"));
+        }
+
+        return reply.data;
+    }
+
+    const run = async (s: WorkSession) =>
+        workMethods.triggersRun.result.parse(data(await callWork("triggersRun", {}, s)));
+    const add = async (s: WorkSession, title: string, due: string) =>
+        (data(await callWork("add", { title, type: "task", due }, s)) as WriteData).items[0].id;
+    const machine = (reminders: unknown) =>
+        writeFileSync(join(folder, "config.json"), SafeJSON.stringify({ version: 2, machine: { reminders } }));
+
+    test("triggersInstall writes the daemon task through the port, a dry run only names it, a failure says why, and a door without trigger kinds refuses", async () => {
+        const task = { task: "work-triggers", every: "every 5 minutes", command: "bun run daemon.ts" };
+        const installs: boolean[] = [];
+        const port: TriggerPort = {
+            kinds: () => [],
+            power: async () => "ac",
+            scheduled: async () => false,
+            install: async ({ dryRun }) => {
+                installs.push(dryRun);
+                return task;
+            },
+            uninstall: noUninstall,
+        };
+        const at = (dryRun: boolean, triggers: TriggerPort | undefined): WorkSession => {
+            const s = session(dryRun);
+            return { ...s, ctx: { ...s.ctx, ports: { ...s.ctx.ports, triggers } } };
+        };
+        const install = (s: WorkSession) => callWork("triggersInstall", {}, s);
+
+        expect(await install(at(true, port))).toMatchObject({
+            ok: true,
+            dryRun: true,
+            data: { ...task, installed: false },
+        });
+        expect(data(await install(at(false, port)))).toEqual({ ...task, installed: true });
+        expect(installs).toEqual([true, false]);
+        const broken: TriggerPort = {
+            ...port,
+            install: async () => {
+                throw new Error("EACCES: permission denied");
+            },
+        };
+        expect(await install(at(false, broken))).toMatchObject({
+            ok: false,
+            diagnostics: [
+                {
+                    code: "TRIGGERS_INSTALL_FAILED",
+                    message: "The daemon config could not be written: EACCES: permission denied",
+                },
+            ],
+        });
+        expect(await install(at(false, undefined))).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "TRIGGERS_MISSING" }],
+        });
+    });
+
+    test("triggersUninstall removes the daemon task through the port, a dry run says it is installed and removes nothing, a failure says why, and a door without trigger kinds refuses", async () => {
+        const uninstalls: boolean[] = [];
+        let registered = true;
+        const port: TriggerPort = {
+            kinds: () => [],
+            power: async () => "ac",
+            scheduled: async () => registered,
+            install: noInstall,
+            uninstall: async ({ dryRun }) => {
+                uninstalls.push(dryRun);
+                const removed = !dryRun && registered;
+
+                if (!dryRun) {
+                    registered = false;
+                }
+
+                return { task: "work-triggers", removed };
+            },
+        };
+        const at = (dryRun: boolean, triggers: TriggerPort | undefined): WorkSession => {
+            const s = session(dryRun);
+            return { ...s, ctx: { ...s.ctx, ports: { ...s.ctx.ports, triggers } } };
+        };
+        const uninstall = (s: WorkSession) => callWork("triggersUninstall", {}, s);
+
+        expect(await uninstall(at(true, port))).toMatchObject({
+            ok: true,
+            dryRun: true,
+            data: { task: "work-triggers", installed: true, removed: false },
+        });
+        expect(registered).toBe(true);
+        expect(data(await uninstall(at(false, port)))).toEqual({
+            task: "work-triggers",
+            installed: false,
+            removed: true,
+        });
+        // A second uninstall finds no task: it removes nothing and still answers not installed.
+        expect(data(await uninstall(at(false, port)))).toEqual({
+            task: "work-triggers",
+            installed: false,
+            removed: false,
+        });
+        expect(uninstalls).toEqual([true, false, false]);
+        const broken: TriggerPort = {
+            ...port,
+            uninstall: async () => {
+                throw new Error("EACCES: permission denied");
+            },
+        };
+        expect(await uninstall(at(false, broken))).toMatchObject({
+            ok: false,
+            diagnostics: [
+                {
+                    code: "TRIGGERS_UNINSTALL_FAILED",
+                    message: "The daemon config could not be written: EACCES: permission denied",
+                },
+            ],
+        });
+        expect(await uninstall(at(false, undefined))).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "TRIGGERS_MISSING" }],
+        });
+    });
+
+    test("a due day is told on the day and the day after, once each from the set hour; a closed item or an older day is not", async () => {
+        clock = at(14, 12);
+        const s = session();
+        const ref = await add(s, "Banner text", "2026-12-15");
+        await add(s, "Old task", "2026-12-01");
+        const dropped = await add(s, "Dropped task", "2026-12-15");
+        data(await callWork("drop", { refs: [dropped], why: "not needed" }, s));
+        const rev = selectItem(db, ref)?.rev;
+        const lines: NotifyLine[] = [];
+        const deps = {
+            db,
+            loadRules: (location: ProjectLocation) =>
+                loadWorkRules({ ...location, configPath: join(folder, "config.json") }),
+            inbox: async (line: NotifyLine) => void lines.push(line),
+        };
+        await runNotifyOnce(deps);
+
+        clock = at(15, 8);
+        expect((await run(s)).reminded).toEqual([]);
+        clock = at(15, 10);
+        expect((await run(s)).reminded).toEqual([{ item: ref, reminder: "due", text: "due today, 2026-12-15" }]);
+        clock = at(15, 18);
+        expect((await run(s)).reminded).toEqual([]);
+        clock = at(16, 9);
+        expect((await run(s)).reminded).toEqual([
+            { item: ref, reminder: "due", text: "was due yesterday, 2026-12-15, and is still open" },
+        ]);
+        clock = at(17, 10);
+        expect((await run(s)).reminded).toEqual([]);
+
+        const told = selectChangesAfter(db, 0, 10_000).filter((change) => change.kind === "reminded");
+        expect(told.map((change) => [change.item, change.payload])).toEqual([
+            [ref, { reminder: "due", key: "2026-12-15", text: "due today, 2026-12-15" }],
+            [ref, { reminder: "due", key: "2026-12-15+1", text: "was due yesterday, 2026-12-15, and is still open" }],
+        ]);
+        expect(told[0].actor).toMatchObject({ kind: "connector", harness: "work-triggers" });
+        expect(notifyActionOf(told[0])).toBe("due");
+        expect(defaultNotify({ type: "task", action: "due" })).toBe("inbox");
+        expect(selectItem(db, ref)?.rev).toBe(rev);
+
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.title, line.text])).toEqual([
+            ["due", `task ${ref} is due`, "Banner text: due today, 2026-12-15"],
+            ["due", `task ${ref} is due`, "Banner text: was due yesterday, 2026-12-15, and is still open"],
+        ]);
+    });
+
+    test("a dry run writes nothing, two runs at once tell once, and machine.reminders turns it off or moves the hour", async () => {
+        clock = at(14, 12);
+        const s = session();
+        const ref = await add(s, "Banner text", "2026-12-15");
+        const changes = () => selectChangesAfter(db, 0, 10_000).length;
+        const before = changes();
+
+        clock = at(15, 10);
+        const dry = await run(session(true));
+        expect(dry).toMatchObject({ dryRun: true, reminded: [{ item: ref, reminder: "due" }] });
+        expect(workFormatters().triggersRun.text(dry, { tty: false, width: 120 }).join("\n")).toContain(
+            `would remind ${ref} (due): due today, 2026-12-15`
+        );
+        expect(changes()).toBe(before);
+
+        const [a, b] = await Promise.all([run(s), run(s)]);
+        expect(a.reminded.length + b.reminded.length).toBe(1);
+        expect(changes()).toBe(before + 1);
+
+        machine({ due: { enabled: false } });
+        clock = at(16, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        machine({ due: { hour: 13 } });
+        expect((await run(s)).reminded).toEqual([]);
+        clock = at(16, 13);
+        expect((await run(s)).reminded).toHaveLength(1);
+        expect(resolveReminderSettings({ due: { hour: 30 } }).due).toEqual({ enabled: true, hour: 23 });
+    });
+
+    test("triggers shows the reminder settings and names the daemon task once an open item has a due day", async () => {
+        clock = at(14, 12);
+        const s = session(false, false);
+        expect((await callWork("triggers", {}, s)).next).toEqual([]);
+        await add(s, "Banner text", "2026-12-15");
+        const reply = await callWork("triggers", {}, s);
+        expect(workMethods.triggers.result.parse(data(reply)).reminders).toEqual(DEFAULT_REMINDER_SETTINGS);
+        expect(reply.next.map((next) => next.do).join("\n")).toContain("no daemon task runs the triggers yet");
+    });
+    test("a wait is nudged once when it is N days old, a new who starts its own days, and machine.reminders.wait moves N or turns it off", async () => {
+        clock = at(1, 12);
+        const s = session();
+        const ref = (
+            data(await callWork("add", { title: "Card icon", type: "task", waitingFor: "UX" }, s)) as WriteData
+        ).items[0].id;
+        expect(selectItem(db, ref)?.fields.waitingFor?.since).toBe(at(1, 12));
+        const lines: NotifyLine[] = [];
+        const deps = {
+            db,
+            loadRules: (location: ProjectLocation) =>
+                loadWorkRules({ ...location, configPath: join(folder, "config.json") }),
+            inbox: async (line: NotifyLine) => void lines.push(line),
+        };
+        await runNotifyOnce(deps);
+
+        clock = at(7, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        clock = at(8, 12);
+        expect((await run(s)).reminded).toEqual([
+            { item: ref, reminder: "wait", text: "has waited 7 days for UX (answer)" },
+        ]);
+        clock = at(9, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.title, line.text])).toEqual([
+            ["wait-nudge", `task ${ref} still waits`, "Card icon: has waited 7 days for UX (answer)"],
+        ]);
+
+        data(await callWork("edit", { ref, waitingFor: "Design" }, s));
+        expect(selectItem(db, ref)?.fields.waitingFor?.since).toBe(at(9, 12));
+        clock = at(15, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        machine({ wait: { afterDays: 3 } });
+        expect((await run(s)).reminded).toEqual([
+            { item: ref, reminder: "wait", text: "has waited 6 days for Design (answer)" },
+        ]);
+
+        data(await callWork("edit", { ref, waitingFor: "QA" }, s));
+        machine({ wait: { enabled: false } });
+        clock = at(30, 12);
+        expect((await run(s)).reminded).toEqual([]);
+        expect(resolveReminderSettings({ wait: { afterDays: 0 } }).wait).toEqual({ enabled: true, afterDays: 1 });
+
+        // w_n27bbdr6: a snooze (a wait on me with `until`) that lasts longer than afterDays is never nudged; the
+        // same wait without `until` is, on its eighth day.
+        const plain = { who: "me", what: "other" as const, since: at(1, 12) };
+        const snoozed = { ...plain, until: "2026-12-20" };
+        const settings = resolveReminderSettings(undefined);
+        const rule = reminderRuleOf("wait");
+        expect(rule?.owed({ waitingFor: snoozed }, new Date(at(9, 12)), settings)).toBeNull();
+        expect(rule?.owed({ waitingFor: snoozed }, new Date(at(19, 12)), settings)).toBeNull();
+        expect(rule?.owed({ waitingFor: plain }, new Date(at(9, 12)), settings)).toEqual({
+            key: at(1, 12),
+            text: "has waited 8 days for me (other)",
+        });
+    });
+
+    test("list --waiting-days lists only the waits open at least that many days", async () => {
+        clock = at(1, 12);
+        const s = session();
+        const addWait = async (title: string) =>
+            (data(await callWork("add", { title, type: "task", waitingFor: "UX" }, s)) as WriteData).items[0].id;
+        const old = await addWait("Card icon");
+        clock = at(6, 12);
+        const fresh = await addWait("Banner text");
+        await add(s, "Not waiting", "2026-12-20");
+        clock = at(9, 12);
+        const listed = async (waitingDays: number) =>
+            workMethods.list.result.parse(data(await callWork("list", { waitingDays }, s))).map((row) => row.ref);
+        expect(await listed(8)).toEqual([old]);
+        expect(await listed(2)).toEqual([old, fresh]);
+        expect(await listed(9)).toEqual([]);
+    });
+});
+
+/** The install of a trigger port in a test that installs no daemon task. */
+async function noInstall(): Promise<TriggerTask> {
+    throw new Error("this test installs no daemon task");
+}
+
+/** The uninstall of a trigger port in a test that removes no daemon task. */
+async function noUninstall(): Promise<TriggerTaskRemoval> {
+    throw new Error("this test removes no daemon task");
+}

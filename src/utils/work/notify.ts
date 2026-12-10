@@ -9,13 +9,26 @@
  */
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import { actorLabel, changeSummary } from "./changes";
+import { MENTION_KEY_PREFIX, mentionsOf, OWNER_NAMES } from "./mentions";
 import type { Change } from "./model/change";
-import type { DeliveredPayload, MovedPayload, PairedPayload } from "./model/payloads";
+import type {
+    DeliveredPayload,
+    MovedPayload,
+    PairedPayload,
+    RemindedPayload,
+    TriggeredPayload,
+} from "./model/payloads";
 import { type ItemType, SEVERITIES, type Severity } from "./model/vocab";
+import { NOTICES_KEY, type NoticeSwitches, type OwnerNotice, parseNotices } from "./notices";
 import type { NotifyAction, NotifyLevel, NotifyRule, NotifySurface, ProjectRules } from "./rules/config";
 import { type LoadProjectRules, loadRulesForItems } from "./rules/load";
 import type { NotifyLayer, NotifyLayerInput } from "./rules/resolve";
 import { selectChangesAfter, selectItem } from "./store/rows";
+import { ancestorsOf } from "./tree";
+import { reminderRuleOf } from "./triggers/reminders";
+import { uiGet } from "./ui-state";
+import { OWNER_WATCHER } from "./watch";
 
 export { NOTIFY_SURFACES, type NotifySurface } from "./rules/config";
 export type { NotifyLayer } from "./rules/resolve";
@@ -38,8 +51,15 @@ function rank(severity: Severity | undefined): number {
     return severity === undefined ? Number.POSITIVE_INFINITY : SEVERITIES.indexOf(severity);
 }
 
-/** The defaults of decision 3: two new kinds are one inbox line; every other new kind shows in the tree only. */
+/**
+ * The defaults of decision 3: two new kinds are one inbox line; every other new kind shows in the tree only. An item
+ * that waits for the owner's confirm is an inbox line too, because nothing else closes it.
+ */
 export function defaultNotify(q: NotifyQuestion): NotifyLevel {
+    if (q.action === "fixed" || q.action === "triggered" || q.action === "due" || q.action === "wait-nudge") {
+        return "inbox";
+    }
+
     if (q.action === "reopen-undelivered" && rank(q.severity) <= rank("high")) {
         return "inbox";
     }
@@ -111,22 +131,31 @@ export function notifyActionOf(change: Change): NotifyAction | null {
                 return "accepted";
             }
 
-            return moved.to === "done"
-                ? "finished"
-                : moved.to === "dropped"
-                  ? "dropped"
-                  : moved.to === "reopened"
-                    ? "reopened"
-                    : moved.to === "active"
-                      ? "claimed"
-                      : null;
+            return moved.to === "fixed"
+                ? "fixed"
+                : moved.to === "done"
+                  ? "finished"
+                  : moved.to === "dropped"
+                    ? "dropped"
+                    : moved.to === "reopened"
+                      ? "reopened"
+                      : moved.to === "active"
+                        ? "claimed"
+                        : null;
         }
-        case "delivered":
-            return (change.payload as DeliveredPayload).receipt.outcome === "nobody-alive"
+        case "delivered": {
+            // A mention that found nobody alive stays on the comment; only a reopen nobody took is news.
+            const delivered = change.payload as DeliveredPayload;
+            return delivered.receipt.outcome === "nobody-alive" && !delivered.key.startsWith(MENTION_KEY_PREFIX)
                 ? "reopen-undelivered"
                 : null;
+        }
         case "commented":
             return "commented";
+        case "triggered":
+            return "triggered";
+        case "reminded":
+            return reminderRuleOf((change.payload as RemindedPayload).reminder)?.action ?? null;
         case "paired": {
             const state = (change.payload as PairedPayload).pairing.state;
             return state === "held" ? "sync-held" : state === "failed" ? "sync-failed" : null;
@@ -140,7 +169,8 @@ export interface NotifyLine {
     item: string;
     project: string;
     type: ItemType;
-    action: NotifyAction;
+    /** A rule's action, or the owner's own notice (a watched item changed, a comment named the owner). */
+    action: NotifyAction | OwnerNotice;
     level: NotifyLevel;
     title: string;
     text: string;
@@ -168,6 +198,7 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     spotted: "spotted",
     accepted: "accepted",
     claimed: "claimed",
+    fixed: "is fixed and waits for the owner's confirm",
     finished: "finished",
     reopened: "reopened",
     "reopen-undelivered": "reopened, and no session took the message",
@@ -175,7 +206,47 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     commented: "has a new comment",
     "sync-held": "has a change held for a lead or the owner",
     "sync-failed": "could not be pushed",
+    // A note effect moves nothing, so the word says only that a trigger fired; the text says what it did.
+    triggered: "had a trigger fire",
+    due: "is due",
+    "wait-nudge": "still waits",
 };
+
+const NOTICE_WORDS: Record<OwnerNotice, string> = {
+    watched: "changed (you watch it)",
+    mentioned: "mentions you",
+};
+
+/** The owner's own notice for a change, when its switch is on; none for the owner's own changes. */
+export function ownerNoticeOf(db: Database, change: Change, switches: NoticeSwitches): OwnerNotice | null {
+    if (change.actor.kind === "owner") {
+        return null;
+    }
+
+    if (switches.mentions && (change.kind === "commented" || change.kind === "comment-edited")) {
+        const payload = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
+        const stored = Reflect.get(payload, "mentions");
+        const text = Reflect.get(payload, "text");
+        const names = Array.isArray(stored) ? stored.map(String) : typeof text === "string" ? mentionsOf(text) : [];
+
+        if (names.some((name) => OWNER_NAMES.includes(name))) {
+            return "mentioned";
+        }
+    }
+
+    if (!switches.watched || change.kind === "delivered") {
+        return null;
+    }
+
+    const watched = db.query<{ item: string }, [string]>("SELECT item FROM watches WHERE who = ?").all(OWNER_WATCHER);
+    const items = new Set(watched.map((row) => row.item));
+
+    if (items.size === 0) {
+        return null;
+    }
+
+    return items.has(change.item) || ancestorsOf(db, change.item).some((row) => items.has(row.ref)) ? "watched" : null;
+}
 
 /**
  * Claim delivery after loading rules. Advance through the journal only when each line has been delivered or skipped.
@@ -199,6 +270,9 @@ export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
         return action !== null && item !== null ? [{ change, action, item }] : [];
     });
     const projects = await loadRulesForItems(batch, deps.loadRules);
+    const switches = parseNotices(uiGet(db, [NOTICES_KEY])[NOTICES_KEY]?.value).surfaces.widget;
+    // One watched line per item and pass: an agent that edits a watched item five times in one write is one line.
+    const watchedSent = new Set<string>();
     const token = randomUUID();
     const now = new Date();
     const lease = db.run(
@@ -233,6 +307,7 @@ export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
             }
 
             const entry = ready.get(change.seq);
+            let told = false;
 
             if (entry !== undefined) {
                 const { action, item } = entry;
@@ -251,10 +326,37 @@ export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
                         action,
                         level: resolved.level,
                         title: `${item.type} ${item.id} ${ACTION_WORDS[action]}`,
-                        text: `${item.title}\n\n${item.project} · decided by ${resolved.from}`,
+                        // A firing or a reminder says what happened: "Banner text: MR !17 was approved; the wait … is
+                        // cleared", "Banner text: due today, 2026-12-15".
+                        text:
+                            change.kind === "triggered" || change.kind === "reminded"
+                                ? `${item.title}: ${(change.payload as TriggeredPayload | RemindedPayload).text}`
+                                : `${item.title}\n\n${item.project} · decided by ${resolved.from}`,
                         sessionId: change.actor.sessionId,
                     });
                     sent++;
+                    told = true;
+                }
+            }
+
+            const notice = told ? null : ownerNoticeOf(db, change, switches);
+            const noticed = notice === null ? null : selectItem(db, change.item);
+
+            if (notice !== null && noticed !== null && !(notice === "watched" && watchedSent.has(noticed.id))) {
+                await deps.inbox({
+                    item: noticed.id,
+                    project: noticed.project,
+                    type: noticed.type,
+                    action: notice,
+                    level: "inbox",
+                    title: `${noticed.type} ${noticed.id} ${NOTICE_WORDS[notice]}`,
+                    text: `${noticed.title}\n\n${actorLabel(change.actor)} ${change.kind}${changeSummary(change)}`,
+                    sessionId: change.actor.sessionId,
+                });
+                sent++;
+
+                if (notice === "watched") {
+                    watchedSent.add(noticed.id);
                 }
             }
 

@@ -2,6 +2,15 @@ import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
+import type { PowerSignalName, PowerSnapshot } from "@genesiscz/utils/macos/power";
+import {
+    type GateCaller,
+    type GateOverrides,
+    type HeldVerdict,
+    type PowerInputs,
+    parsePolicy,
+} from "@genesiscz/utils/power";
 import type { DaemonTask, RunResult, TaskState } from "./types";
 
 const logsBaseDir = mkdtempSync(join(tmpdir(), "scheduler-test-"));
@@ -801,5 +810,306 @@ describe("dispatch with priorities and missed runs", () => {
         // After the catch-up the task waits for its next regular slot, tomorrow.
         expect(state.reason).toBeUndefined();
         expect(state.nextRunAt.getTime()).toBeGreaterThan(Date.now());
+    });
+});
+
+describe("power rules", () => {
+    const task: DaemonTask = {
+        name: "purge",
+        command: "true",
+        every: "every 2 hours",
+        retries: 2,
+        enabled: true,
+    };
+    const open: GateOverrides = { force: false, ci: false, outer: null };
+
+    function inputsWith(gates: Record<string, unknown>): PowerInputs {
+        const { policy, problems } = parsePolicy({ tooling: { gates } });
+        expect(problems).toEqual([]);
+        return { policy, problems, pauses: { pauses: {} }, revision: "test" };
+    }
+
+    function battery(input: { source: "ac" | "battery"; percent: number; at: number }): PowerSnapshot {
+        return {
+            at: input.at,
+            signals: {
+                battery: {
+                    ok: true,
+                    value: {
+                        source: input.source,
+                        battery: {
+                            percent: input.percent,
+                            state: input.source === "ac" ? "charging" : "discharging",
+                            minutesToEmpty: null,
+                            minutesToFull: null,
+                            cycleCount: null,
+                        },
+                        adapter: null,
+                        flow: { wallWatts: null, systemWatts: null, batteryWatts: null },
+                        reader: "ioreg",
+                    },
+                },
+            },
+        };
+    }
+
+    const minimum50 = inputsWith({ "daemon.purge": { holdWhen: [{ batteryBelow: 50 }] } });
+
+    test("a due run held by its rule is deferred 15 minutes, on AC too, said once, and runs once the charge reaches the minimum", async () => {
+        const { POWER_RECHECK_MS } = await import("./scheduler");
+        const now = new Date("2026-12-04T00:30:00Z");
+        const taskStates = new Map<string, TaskState>([
+            ["purge", { nextRunAt: new Date(now.getTime() - 1_000), attemptCount: 0, running: false }],
+        ]);
+        const activeRuns = new Set<string>();
+        const holds: Array<{ verdict: HeldVerdict; caller: GateCaller }> = [];
+        const onHold = (verdict: HeldVerdict, caller: GateCaller) => {
+            holds.push({ verdict, caller });
+        };
+        runTaskMock.mockClear();
+
+        dispatchDueTasks({
+            tasks: [task],
+            taskStates,
+            activeRuns,
+            logsBaseDir,
+            now,
+            notify: noopNotify,
+            runTask: runTaskMock,
+            power: {
+                inputs: minimum50,
+                overrides: open,
+                snapshot: battery({ source: "ac", percent: 49, at: now.getTime() }),
+            },
+            onHold,
+        });
+
+        expect(runTaskMock).not.toHaveBeenCalled();
+        expect(taskStates.get("purge")?.nextRunAt.getTime()).toBe(now.getTime() + POWER_RECHECK_MS);
+        expect(holds).toHaveLength(1);
+        expect(holds[0]?.verdict.gate).toBe("daemon.purge");
+        expect(holds[0]?.verdict.hold.action).toBe("defer");
+        expect(holds[0]?.caller).toEqual({
+            where: "daemon task purge",
+            command: "true",
+            retryAt: now.getTime() + POWER_RECHECK_MS,
+        });
+
+        const later = new Date(now.getTime() + POWER_RECHECK_MS);
+        dispatchDueTasks({
+            tasks: [task],
+            taskStates,
+            activeRuns,
+            logsBaseDir,
+            now: later,
+            notify: noopNotify,
+            runTask: runTaskMock,
+            power: {
+                inputs: minimum50,
+                overrides: open,
+                snapshot: battery({ source: "battery", percent: 50, at: later.getTime() }),
+            },
+            onHold,
+        });
+        await drainActiveRuns(activeRuns);
+
+        expect(runTaskMock).toHaveBeenCalledTimes(1);
+        expect(holds).toHaveLength(1);
+    });
+
+    test("the child gets the decision in GT_POWER_DECIDED, so its nested gates do not ask again", async () => {
+        const now = new Date("2026-12-04T01:00:00Z");
+        const taskStates = new Map<string, TaskState>([
+            ["purge", { nextRunAt: new Date(now.getTime() - 1_000), attemptCount: 0, running: false }],
+        ]);
+        const activeRuns = new Set<string>();
+        runTaskMock.mockClear();
+
+        dispatchDueTasks({
+            tasks: [task],
+            taskStates,
+            activeRuns,
+            logsBaseDir,
+            now,
+            notify: noopNotify,
+            runTask: runTaskMock,
+            power: {
+                inputs: minimum50,
+                overrides: open,
+                snapshot: battery({ source: "battery", percent: 80, at: now.getTime() }),
+            },
+            onHold: () => {
+                throw new Error("nothing is held at 80%");
+            },
+        });
+        await drainActiveRuns(activeRuns);
+
+        const calls = runTaskMock.mock.calls as unknown[][];
+        expect(calls[0]?.[3]).toMatchObject({
+            env: { [env.power.getDecidedEnvKey()]: `daemon.purge@${now.getTime()}` },
+        });
+    });
+
+    test("a hold does not consume failure retries: after three holds the run starts at attempt 1 with no streak", async () => {
+        const { POWER_RECHECK_MS } = await import("./scheduler");
+        let now = new Date("2026-12-04T02:00:00Z");
+        const state: TaskState = { nextRunAt: new Date(now.getTime() - 1_000), attemptCount: 0, running: false };
+        const taskStates = new Map<string, TaskState>([["purge", state]]);
+        const activeRuns = new Set<string>();
+        runTaskMock.mockClear();
+
+        for (let hold = 0; hold < 3; hold++) {
+            dispatchDueTasks({
+                tasks: [task],
+                taskStates,
+                activeRuns,
+                logsBaseDir,
+                now,
+                notify: noopNotify,
+                runTask: runTaskMock,
+                power: {
+                    inputs: minimum50,
+                    overrides: open,
+                    snapshot: battery({ source: "battery", percent: 20, at: now.getTime() }),
+                },
+                onHold: () => {},
+            });
+            now = new Date(now.getTime() + POWER_RECHECK_MS);
+        }
+
+        expect(runTaskMock).not.toHaveBeenCalled();
+        expect(state.attemptCount).toBe(0);
+        expect(state.failureStreak).toBeUndefined();
+
+        dispatchDueTasks({
+            tasks: [task],
+            taskStates,
+            activeRuns,
+            logsBaseDir,
+            now,
+            notify: noopNotify,
+            runTask: runTaskMock,
+            power: {
+                inputs: minimum50,
+                overrides: open,
+                snapshot: battery({ source: "ac", percent: 90, at: now.getTime() }),
+            },
+            onHold: () => {},
+        });
+        await drainActiveRuns(activeRuns);
+
+        const calls = runTaskMock.mock.calls as unknown[][];
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.[1]).toBe(1);
+        expect(state.failureStreak).toBeUndefined();
+    });
+
+    test("an unmigrated task.power still holds as the rule it will become, and a gate rule wins over it", async () => {
+        const { decide } = await import("@genesiscz/utils/power");
+        const { readTickPower } = await import("./scheduler");
+        const now = new Date("2026-12-04T03:00:00Z");
+        // A task as stored before the power rules: the field is no longer in DaemonTask.
+        const legacyTask: DaemonTask = Object.assign({ ...task }, { power: { minBatteryPercent: 50 } });
+        const snapshot = battery({ source: "battery", percent: 40, at: now.getTime() });
+        const tick = (gates: Record<string, unknown>) =>
+            readTickPower({
+                tasks: [legacyTask],
+                now,
+                inputs: () => inputsWith(gates),
+                overrides: () => open,
+                readSignals: async () => snapshot,
+            });
+
+        const unmigrated = await tick({});
+        const held = decide({ gate: "daemon.purge", ...unmigrated, now: now.getTime() });
+        expect(held.run).toBe(false);
+        expect(held.run ? null : held.hold.rule.holdWhen).toEqual([{ batteryBelow: 50 }]);
+
+        const userRule = await tick({ "daemon.purge": { preset: "off" } });
+        expect(decide({ gate: "daemon.purge", ...userRule, now: now.getTime() }).run).toBe(true);
+    });
+
+    test("readTickPower reads no signal when no due task has a rule, and one read for every due rule", async () => {
+        const { readTickPower } = await import("./scheduler");
+        const now = new Date("2026-12-04T04:00:00Z");
+        const reads: PowerSignalName[][] = [];
+        const readSignals = async (names: PowerSignalName[]) => {
+            reads.push(names);
+            return battery({ source: "battery", percent: 40, at: now.getTime() });
+        };
+        const other: DaemonTask = { ...task, name: "other" };
+
+        const idle = await readTickPower({
+            tasks: [task, other],
+            now,
+            inputs: () => inputsWith({}),
+            overrides: () => open,
+            readSignals,
+        });
+        expect(reads).toEqual([]);
+        expect(idle.snapshot.signals).toEqual({});
+
+        const forced = await readTickPower({
+            tasks: [task],
+            now,
+            inputs: () => minimum50,
+            overrides: () => ({ ...open, force: true }),
+            readSignals,
+        });
+        expect(reads).toEqual([]);
+        expect(forced.snapshot.signals).toEqual({});
+
+        const both = inputsWith({
+            "daemon.purge": { holdWhen: [{ batteryBelow: 50 }] },
+            "daemon.other": { holdWhen: [{ on: "battery" }] },
+        });
+        await readTickPower({ tasks: [task, other], now, inputs: () => both, overrides: () => open, readSignals });
+        expect(reads).toEqual([["battery"]]);
+    });
+
+    test("a failed or late power read lets the run start (power unknown), and nothing is held", async () => {
+        const { readTickPower } = await import("./scheduler");
+        const now = new Date("2026-12-04T05:00:00Z");
+        const failed = await readTickPower({
+            tasks: [task],
+            now,
+            inputs: () => minimum50,
+            overrides: () => open,
+            readSignals: async () => {
+                throw new Error("ioreg died");
+            },
+        });
+        expect(failed.snapshot.signals.battery).toEqual({ ok: false, reason: "ioreg died" });
+
+        const late = await readTickPower({
+            tasks: [task],
+            now,
+            inputs: () => minimum50,
+            overrides: () => open,
+            readSignals: () => new Promise<PowerSnapshot>(() => {}),
+            timeoutMs: 20,
+        });
+        expect(late.snapshot.signals.battery?.ok).toBe(false);
+
+        const taskStates = new Map<string, TaskState>([
+            ["purge", { nextRunAt: new Date(now.getTime() - 1_000), attemptCount: 0, running: false }],
+        ]);
+        const activeRuns = new Set<string>();
+        runTaskMock.mockClear();
+        dispatchDueTasks({
+            tasks: [task],
+            taskStates,
+            activeRuns,
+            logsBaseDir,
+            now,
+            notify: noopNotify,
+            runTask: runTaskMock,
+            power: failed,
+            onHold: () => {
+                throw new Error("an unknown power state holds nothing");
+            },
+        });
+        await drainActiveRuns(activeRuns);
+        expect(runTaskMock).toHaveBeenCalledTimes(1);
     });
 });

@@ -1023,7 +1023,7 @@ export function refreshAnswers(host: Host, why: string, force = false): Promise<
             read.decisions.map((decision) => decision.n),
             read.entries
         );
-        host.redraw();
+        host.redraw("answers");
 
         return read;
     })();
@@ -1175,7 +1175,7 @@ export async function stageAnswer(
                     : decision
             ),
         };
-        host.redraw();
+        host.redraw("answers");
     }
 
     if (refresh) {

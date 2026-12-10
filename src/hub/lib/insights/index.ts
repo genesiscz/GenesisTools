@@ -14,7 +14,6 @@ import { cleanSessionTitle } from "@genesiscz/utils/agent-sessions/user-text";
 import type { FleetStuckCheck } from "@genesiscz/utils/ai/live-sessions/fleet";
 import { PROVIDER_ALIASES } from "@genesiscz/utils/ai/providers/aliases";
 import {
-    allTranscriptTurns,
     type ResolvedTranscript,
     resolveTranscript,
     resolveTranscripts,
@@ -22,20 +21,27 @@ import {
     transcriptEnvelope,
 } from "@genesiscz/utils/ai/transcripts";
 import type { NativeScan } from "@genesiscz/utils/ai/transcripts/insights-types";
-import { transcriptParser } from "@genesiscz/utils/ai/transcripts/load";
+import { transcriptParser, transcriptTurnPage, transcriptTurnPages } from "@genesiscz/utils/ai/transcripts/load";
 import { readTail } from "@genesiscz/utils/ai/transcripts/native-scan";
-import { buildToolStats, buildTurnCosts, type CallPricer } from "@genesiscz/utils/ai/transcripts/turn-cost";
+import { type CallPricer, ToolStatsFold, TurnCostFold } from "@genesiscz/utils/ai/transcripts/turn-cost";
 import type { AgentId } from "@genesiscz/utils/ai/usage/spend/drivers";
 import { priceUsage } from "@genesiscz/utils/ai/usage/spend/priced-usage";
 import { concurrentMap } from "@genesiscz/utils/async";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { readWholeTextSync } from "@genesiscz/utils/fs/read-lines";
+import { readLastLines, readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage";
 import { cached } from "@genesiscz/utils/storage/cache-flag";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
 import { openAgentSessionIds } from "../procs/sources";
-import { composeHandoff, type HandoffDraft, type HandoffMeta, type HandoffRange } from "./handoff";
+import {
+    composeHandoff,
+    firstWorkPrompt,
+    type HandoffDraft,
+    type HandoffMeta,
+    type HandoffRange,
+    handoffWindowHolds,
+} from "./handoff";
 import { readStuckThresholds, stuckVerdict } from "./stuck";
 import type { SessionInsights, SessionStuck, StuckThresholds } from "./types";
 
@@ -99,13 +105,22 @@ export function catalogPricer(agent: AgentId): CallPricer {
     };
 }
 
-function readText(path: string): string | null {
+/**
+ * The provider's native scan of a session file, folded over its lines as they stream off the disk (a `.jsonl.zst`
+ * rollout reads decompressed). The file is never one string: a 2.2 GB session could not be read whole at all.
+ */
+function nativeOf(resolved: ResolvedTranscript): { native: NativeScan | null; defaultModel: string | null } {
+    const scan = resolveHistoryProvider(resolved.provider).reader.scanInsights;
+
+    if (!scan || resolved.source !== "native") {
+        return { native: null, defaultModel: null };
+    }
+
     try {
-        // A `.jsonl.zst` rollout (Codex 0.164 compresses old ones) reads as its decompressed text.
-        return readWholeTextSync(path);
+        return scan(readLinesSync(resolved.filePath));
     } catch (err) {
-        log.warn({ err, path }, "session file unreadable");
-        return null;
+        log.warn({ err, path: resolved.filePath }, "session file unreadable");
+        return { native: null, defaultModel: null };
     }
 }
 
@@ -134,40 +149,6 @@ export function cachedInsightsFit(
     return (
         hit.provider === resolved.provider && hit.sessionId === resolved.sessionId && hit.filePath === resolved.filePath
     );
-}
-
-interface Loaded {
-    resolved: ResolvedTranscript;
-    turns: TranscriptTurn[];
-    native: NativeScan | null;
-    defaultModel: string | null;
-}
-
-/** `withNative: false` skips the second full read of the session file (a caller that needs no usage, model or folder). */
-async function loadTranscript(resolved: ResolvedTranscript, { withNative = true } = {}): Promise<Loaded> {
-    const turns = await allTranscriptTurns(resolved);
-    let native: NativeScan | null = null;
-    let defaultModel: string | null = null;
-
-    if (withNative && resolved.source === "native") {
-        const scan = resolveHistoryProvider(resolved.provider).reader.scanInsights;
-        const text = scan ? readText(resolved.filePath) : null;
-
-        if (scan && text !== null) {
-            ({ native, defaultModel } = scan(text));
-        }
-    }
-
-    log.debug(
-        {
-            sessionId: resolved.sessionId,
-            provider: resolved.provider,
-            turns: turns.length,
-            calls: native?.calls.length,
-        },
-        "insights transcript loaded"
-    );
-    return { resolved, turns, native, defaultModel };
 }
 
 /** The verdict for one resolved transcript, from its tail only (cheap even for a huge file). */
@@ -259,23 +240,35 @@ async function computeInsights({
     thresholds: StuckThresholds;
     now: number;
 }): Promise<SessionInsights> {
-    const loaded = await loadTranscript(resolved);
-    const costs = buildTurnCosts({
-        turns: loaded.turns,
-        native: loaded.native,
-        defaultModel: loaded.defaultModel,
-        price: catalogPricer(resolved.provider),
-    });
-    const tools = buildToolStats({ turns: loaded.turns, native: loaded.native });
-    const firstPrompt = loaded.turns.find((turn) => turn.role === "user");
+    // Folded a page of turns at a time: a 2.2 GB session held every turn and the whole file, 15 GB (2026-12-09).
+    const { native, defaultModel } = nativeOf(resolved);
+    const costFold = new TurnCostFold({ native, defaultModel, price: catalogPricer(resolved.provider) });
+    const toolFold = new ToolStatsFold(native);
+    let firstPrompt: TranscriptTurn | undefined;
+    let turnCount = 0;
+
+    for await (const page of transcriptTurnPages(resolved)) {
+        for (const turn of page) {
+            costFold.add(turn);
+            toolFold.add(turn);
+            turnCount += 1;
+
+            if (!firstPrompt && turn.role === "user") {
+                firstPrompt = turn;
+            }
+        }
+    }
+
+    const costs = costFold.result();
+    const tools = toolFold.result();
     const result: SessionInsights = {
         sessionId: resolved.sessionId,
         provider: resolved.provider,
         filePath: resolved.filePath,
         title: firstPrompt ? firstPrompt.text.split("\n", 1)[0]?.trim().slice(0, 120) || null : null,
-        cwd: loaded.native?.cwd ?? null,
-        branch: loaded.native?.branch ?? null,
-        turnCount: loaded.turns.length,
+        cwd: native?.cwd ?? null,
+        branch: native?.branch ?? null,
+        turnCount,
         priced: costs.priced,
         pricingNote: INSIGHTS_PRICING_NOTE,
         totals: costs.totals,
@@ -468,21 +461,113 @@ function indexedTitle(provider: string, sessionId: string): string | null {
     }
 }
 
-/** The handoff markdown for a range of one session's prompts. */
+/** The windows of a transcript's end that `nativePlace` scans before it reads the whole file. */
+const PLACE_WINDOWS = [256 * 1024, 4 * 1024 * 1024, 32 * 1024 * 1024] as const;
+
+/**
+ * The session's folder and branch: the last ones a line recorded (`NativeScan`), so a window of the file's end that
+ * holds a line with each gives the same answer as the whole file. The whole file is read only when no window does.
+ */
+function nativePlace(resolved: ResolvedTranscript): { cwd: string | null; branch: string | null } {
+    const scan = resolveHistoryProvider(resolved.provider).reader.scanInsights;
+
+    if (!scan || resolved.source !== "native") {
+        return { cwd: null, branch: null };
+    }
+
+    for (const maxBytes of PLACE_WINDOWS) {
+        try {
+            const read = readLastLines(resolved.filePath, { maxBytes });
+            const { native } = scan(read.lines);
+
+            if (read.wholeFile || (native?.cwd && native.branch)) {
+                return { cwd: native?.cwd ?? null, branch: native?.branch ?? null };
+            }
+        } catch (err) {
+            log.warn({ err, path: resolved.filePath }, "handoff: the end of the session file is unreadable");
+            return { cwd: null, branch: null };
+        }
+    }
+
+    log.debug({ path: resolved.filePath }, "handoff: no window of the file's end names both folder and branch");
+    const { native } = nativeOf(resolved);
+    return { cwd: native?.cwd ?? null, branch: native?.branch ?? null };
+}
+
+/** The turns a handoff reads around its range at first; a range that needs more widens it (four times each step). */
+const HANDOFF_PAGE_TURNS = 400;
+
+/** The page of turns a handoff of `range` reads with `pad` turns around it: the newest for `last`, around `from`-`to`. */
+function handoffPage(resolved: ResolvedTranscript, range: HandoffRange, pad: number) {
+    if ("last" in range) {
+        return transcriptTurnPage(resolved, { limit: pad });
+    }
+
+    const offset = Math.max(0, range.from - 1 - pad);
+    return transcriptTurnPage(resolved, { offset, limit: Math.max(0, range.to - offset) + pad });
+}
+
+/**
+ * The turns a handoff of `range` needs: the smallest page around the range that `handoffWindowHolds` accepts, read
+ * through the turn index of a large session, and the session's first work prompt when a draft without a title is named
+ * by it.
+ */
+async function handoffTurns(
+    resolved: ResolvedTranscript,
+    range: HandoffRange,
+    named: boolean
+): Promise<{ turns: TranscriptTurn[]; offset: number; firstWorkPrompt?: TranscriptTurn | null }> {
+    let pad = HANDOFF_PAGE_TURNS;
+    let page = await handoffPage(resolved, range, pad);
+
+    while (!handoffWindowHolds({ ...page, range })) {
+        pad *= 4;
+        page = await handoffPage(resolved, range, pad);
+    }
+
+    log.debug(
+        { sessionId: resolved.sessionId, offset: page.offset, turns: page.turns.length, total: page.total },
+        "handoff: turns read"
+    );
+
+    const inPage = page.offset === 0 ? firstWorkPrompt(page.turns) : undefined;
+
+    if (named || inPage) {
+        return { turns: page.turns, offset: page.offset };
+    }
+
+    for (let offset = 0; offset < page.total; offset += HANDOFF_PAGE_TURNS) {
+        const head = await transcriptTurnPage(resolved, { offset, limit: HANDOFF_PAGE_TURNS });
+        const found = firstWorkPrompt(head.turns);
+
+        if (found) {
+            return { turns: page.turns, offset: page.offset, firstWorkPrompt: found };
+        }
+    }
+
+    return { turns: page.turns, offset: page.offset, firstWorkPrompt: null };
+}
+
+/**
+ * The handoff markdown for a range of one session's prompts. A large session reads its newest turns back to the
+ * range, not every turn, and its folder and branch from the end of its file.
+ */
 export async function sessionHandoff(options: HandoffOptions): Promise<HandoffResult> {
     const resolved = await resolveTranscript(options.sessionId);
-    // The native scan only supplies the folder and branch here; the hub passes both, so it reads the file once.
-    const loaded = await loadTranscript(resolved, { withNative: !(options.cwd && options.branch) });
-    const cwd = options.cwd ?? loaded.native?.cwd ?? null;
+    const title = options.title ?? indexedTitle(resolved.provider, resolved.sessionId);
+    const read = await handoffTurns(resolved, options.range, Boolean(title?.trim()));
+    // The hub passes the folder and branch; only a caller without them reads the file's end for them.
+    const place = options.cwd && options.branch ? null : nativePlace(resolved);
+    const cwd = options.cwd ?? place?.cwd ?? null;
     const meta: HandoffMeta = {
         sessionId: resolved.sessionId,
         provider: resolved.provider,
-        title: options.title ?? indexedTitle(resolved.provider, resolved.sessionId),
+        title,
         cwd,
-        branch: options.branch ?? loaded.native?.branch ?? null,
+        branch: options.branch ?? place?.branch ?? null,
         resumeCommand: resumeCommandLine(resolved.provider, resolved.sessionId, { account: options.account ?? null }),
     };
-    const draft = composeHandoff({ turns: loaded.turns, meta, range: options.range });
+    const draft = composeHandoff({ ...read, meta, range: options.range });
     log.debug(
         { sessionId: resolved.sessionId, from: draft.fromNumber, to: draft.toNumber, open: draft.openItems.length },
         "handoff composed"

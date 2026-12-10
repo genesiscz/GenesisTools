@@ -11,11 +11,23 @@ export interface HlsVariant {
     audioGroup?: string;
 }
 
+/** An `EXT-X-MEDIA:TYPE=AUDIO` entry with a URI: the audio of a variant kept in a playlist of its own. */
+export interface HlsAudioRendition {
+    groupId: string;
+    uri: string;
+    name?: string;
+    language?: string;
+    /** `DEFAULT=YES`: the rendition a player takes when nobody picks one. */
+    isDefault: boolean;
+}
+
 export interface HlsMasterPlaylist {
     kind: "master";
     variants: HlsVariant[];
     /** Audio groups whose renditions are separate playlists (a URI on `EXT-X-MEDIA:TYPE=AUDIO`). */
     separateAudioGroups: string[];
+    /** Every separate audio rendition, in playlist order. */
+    audioRenditions: HlsAudioRendition[];
 }
 
 export interface HlsSegment {
@@ -82,7 +94,7 @@ export function parsePlaylist(text: string, baseUrl: string): HlsPlaylist {
 
 function parseMaster(lines: string[], baseUrl: string): HlsMasterPlaylist {
     const variants: HlsVariant[] = [];
-    const separateAudioGroups = new Set<string>();
+    const audioRenditions: HlsAudioRendition[] = [];
     let pending: Record<string, string> | null = null;
 
     for (const line of lines) {
@@ -90,7 +102,13 @@ function parseMaster(lines: string[], baseUrl: string): HlsMasterPlaylist {
             const media = parseAttributes(tagValue(line));
 
             if (media.TYPE === "AUDIO" && media.URI && media["GROUP-ID"]) {
-                separateAudioGroups.add(media["GROUP-ID"]);
+                audioRenditions.push({
+                    groupId: media["GROUP-ID"],
+                    uri: new URL(media.URI, baseUrl).href,
+                    name: media.NAME,
+                    language: media.LANGUAGE,
+                    isDefault: media.DEFAULT === "YES",
+                });
             }
 
             continue;
@@ -118,7 +136,8 @@ function parseMaster(lines: string[], baseUrl: string): HlsMasterPlaylist {
         pending = null;
     }
 
-    return { kind: "master", variants, separateAudioGroups: [...separateAudioGroups] };
+    const separateAudioGroups = [...new Set(audioRenditions.map((rendition) => rendition.groupId))];
+    return { kind: "master", variants, separateAudioGroups, audioRenditions };
 }
 
 function parseMedia(lines: string[], baseUrl: string): HlsMediaPlaylist {

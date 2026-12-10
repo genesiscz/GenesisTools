@@ -739,7 +739,9 @@ export const GENESIS_REPLACE_DESCRIPTION =
     "ran and its status is unknown, exit 3); no control key means none was asked or it could not be measured. The " +
     "report: ok, exitCode (0 landed, 1 a MISS and nothing written, 2 refused, 3 written but the verify failed), " +
     "files with sha256Before (the hash of the content the run read), renamedTo on a renamed file and each op's " +
-    'status (OK | MISS | SKIP), with an internal NOOP refusal encoded as MISS and reason "find === replace ' +
+    "status (OK | MISS | SKIP); the paste op of a move or a copy also has pasted: { mode, from, lines, sha256 }, the " +
+    "block it took and its full hash for the next run's sha256= guard; " +
+    'an internal NOOP refusal is encoded as MISS with reason "find === replace ' +
     '(no-op edit)" so the v1 status union stays frozen; it contributes to missCount. Then found, expected ' +
     '(the declared count: a number or "all") and lines (the ' +
     "1-based line of each occurrence it found), expected and lines on OK and MISS alike; a file pre-flight refused " +

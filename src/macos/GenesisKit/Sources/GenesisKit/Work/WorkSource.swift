@@ -46,16 +46,23 @@ public struct WorkRowValue: Identifiable, Equatable, Sendable, Decodable {
     public var project: String?
     public var slot: String?
     public var pairings: [WorkPairingValue]?
+    /// Who should do it (`fields.assignee`): known before anyone claims it. The worker is who claimed it.
+    public var assignee: String?
+    /// The MRs, PRs and ADO work items recorded as blocking it (`fields.blockers`).
+    public var outsideBlockers: Int?
     public var id: String { ref }
 
     public init(ref: String, state: String, type: String, severity: String? = nil, worker: String? = nil,
-                title: String, project: String? = nil, slot: String? = nil, pairings: [WorkPairingValue]? = nil) {
+                title: String, project: String? = nil, slot: String? = nil, pairings: [WorkPairingValue]? = nil,
+                assignee: String? = nil, outsideBlockers: Int? = nil) {
         self.ref = ref; self.state = state; self.type = type; self.severity = severity
         self.worker = worker; self.title = title; self.project = project; self.slot = slot
-        self.pairings = pairings
+        self.pairings = pairings; self.assignee = assignee; self.outsideBlockers = outsideBlockers
     }
 
-    public var isOpen: Bool { ["spotted", "open", "active", "reopened"].contains(state) }
+    /// The states of an open item: the ones "Move to" offers.
+    public static let openStates = ["spotted", "open", "active", "fixed", "reopened"]
+    public var isOpen: Bool { Self.openStates.contains(state) }
 }
 
 /// An open handoff or epic with its members.
@@ -96,16 +103,42 @@ public struct WorkTriageValue: Identifiable, Equatable, Sendable, Decodable {
     public var userSees: String?
     public var severity: String?
     public var spottedBy: String?
+    /// The harness of the session that spotted it (`claude`, `codex`, `grok`), when a session did.
+    public var spottedHarness: String?
+    /// When the item was made, as the store wrote it (ISO 8601).
+    public var createdTs: String?
     public var worker: String?
     public var pairings: [WorkPairingValue]?
     public var id: String { ref }
 
     public init(ref: String, group: String, type: String, state: String, title: String, where: String? = nil,
                 why: String? = nil, userSees: String? = nil, severity: String? = nil, spottedBy: String? = nil,
-                worker: String? = nil, pairings: [WorkPairingValue]? = nil) {
+                spottedHarness: String? = nil, createdTs: String? = nil, worker: String? = nil,
+                pairings: [WorkPairingValue]? = nil) {
         self.ref = ref; self.group = group; self.type = type; self.state = state; self.title = title
         self.where = `where`; self.why = why; self.userSees = userSees; self.severity = severity
-        self.spottedBy = spottedBy; self.worker = worker; self.pairings = pairings
+        self.spottedBy = spottedBy; self.spottedHarness = spottedHarness; self.createdTs = createdTs
+        self.worker = worker; self.pairings = pairings
+    }
+
+    /// Who spotted it and when, as a triage row shows it.
+    var origin: WorkRowOrigin? {
+        guard spottedBy != nil || spottedHarness != nil || createdTs != nil else { return nil }
+        return WorkRowOrigin(by: spottedBy, harness: spottedHarness, createdTs: createdTs)
+    }
+}
+
+/// Who made a triage item and when: the row's last facts, as on the web's triage list.
+struct WorkRowOrigin: Equatable, Sendable {
+    var by: String?
+    var harness: String?
+    var createdTs: String?
+
+    var tooltip: String {
+        let agent = harness.map { Harness(rawValue: $0.lowercased())?.label ?? $0 }
+        let who = [by, agent.map { "in \($0)" }].compactMap { $0 }.joined(separator: " ")
+        let when = UsageTime.date(createdTs).map { $0.formatted(date: .abbreviated, time: .shortened) }
+        return [who.isEmpty ? nil : "Spotted by \(who)", when].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -114,14 +147,36 @@ public struct WorkSnapshotValue: Equatable, Sendable {
     public var project: String
     public var containers: [WorkContainerValue]
     public var triage: [WorkTriageValue]
+    /// The items put away until a day, by ref, with that day (local `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`). The list
+    /// leaves them out until the reader shows them.
+    public var snoozed: [String: String]
+    /// The project's sprint that holds today, if it has one.
+    public var sprint: WorkSprintValue?
 
-    public init(project: String, containers: [WorkContainerValue], triage: [WorkTriageValue]) {
+    public init(project: String, containers: [WorkContainerValue], triage: [WorkTriageValue],
+                snoozed: [String: String] = [:], sprint: WorkSprintValue? = nil) {
         self.project = project; self.containers = containers; self.triage = triage
+        self.snoozed = snoozed; self.sprint = sprint
     }
 
     public var spotted: [WorkTriageValue] { triage.filter { $0.group == "spotted" } }
     public var reopened: [WorkTriageValue] { triage.filter { $0.group == "reopened-no-worker" } }
+    /// Items an agent fixed that wait for the owner's confirm (the state fixed).
+    public var awaitingConfirm: [WorkTriageValue] { triage.filter { $0.group == "awaits-owner" } }
     public var openHandoffs: [WorkContainerValue] { containers.filter { $0.type == "handoff" } }
+}
+
+/// A sprint of a project (`work.sprints`): its name and its first and last day (local `YYYY-MM-DD`). Items are not
+/// linked to it; the web lists, adds and edits sprints.
+public struct WorkSprintValue: Equatable, Sendable, Decodable {
+    public var id: String
+    public var name: String
+    public var start: String
+    public var end: String
+
+    public init(id: String, name: String, start: String, end: String) {
+        self.id = id; self.name = name; self.start = start; self.end = end
+    }
 }
 
 /// One cell of the notify grid: who hears about one action on one type, each layer's level, and the layer that decides.
@@ -205,12 +260,57 @@ public enum WorkScreenAction: Equatable, Sendable {
     // A tree member can belong to another project. Its own settings decide which connector gets the push.
     case unpair(ref: String, connector: String, project: String? = nil)
     case sync(ref: String, project: String? = nil)
+    /// A new parent for the item, or none, and its place beside a sibling: right after `after` or right before
+    /// `before`. The service refuses the item itself and every item below it.
+    case move(ref: String, parent: WorkParentChoice, before: String? = nil, after: String? = nil)
+    /// A new item below `parent`.
+    case addChild(parent: String, title: String, type: String)
+    /// The owner's confirm of items an agent fixed: each becomes done and keeps the agent's proof. One call for all.
+    case confirm(refs: [String])
+    /// Several spotted items accepted in one call (a multi-row selection).
+    case acceptMany(refs: [String])
+    /// Several items dropped with one reason in one call (a multi-row selection).
+    case dropMany(refs: [String], why: String)
+    /// The item's own tags, all of them: the store keeps the tags its state sets.
+    case setTags(ref: String, tags: [String])
+    /// A new item with the fields of the create sheet. It has no ref until the store answers; its parent stands in.
+    case create(WorkNewItem)
+    /// Fields of the item's wait or close check.
+    case edit(ref: String, edit: WorkItemEdit)
+    /// A one-shot trigger on the item.
+    case trigger(WorkTriggerRequest)
+    /// A trigger taken off the item before it fires; the journal keeps it.
+    case untrigger(ref: String, id: String)
+    /// The item put away until a day (local `YYYY-MM-DD`): a wait on the owner and a date trigger that ends it. A
+    /// second snooze moves the day.
+    case snooze(ref: String, until: String)
+    /// A snooze ended now: its wait and its date trigger go.
+    case unsnooze(ref: String)
+    /// An MR, a PR or an ADO work item that blocks the item. Without a kind the store reads it from the address.
+    case block(ref: String, target: String, kind: String? = nil, note: String? = nil)
+    /// An outside blocker taken off by its id, its address or its label, with the triggers it armed.
+    case unblock(ref: String, blocker: String)
 
     public var ref: String {
         switch self {
         case let .claim(ref), let .release(ref), let .comment(ref, _), let .accept(ref), let .drop(ref, _), let .finish(ref, _), let .reopen(ref, _),
-             let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _): return ref
+             let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _), let .move(ref, _, _, _),
+             let .addChild(ref, _, _), let .setTags(ref, _), let .edit(ref, _), let .untrigger(ref, _),
+             let .snooze(ref, _), let .unsnooze(ref), let .block(ref, _, _, _), let .unblock(ref, _): return ref
+        case let .trigger(request): return request.ref
+        case let .confirm(refs), let .acceptMany(refs), let .dropMany(refs, _): return refs.first ?? ""
+        case let .create(item): return item.parent ?? ""
         }
+    }
+
+    /// Every item the write touches: the refs of a confirm, none for a new item, else the one item.
+    public var refs: [String] {
+        switch self {
+        case let .confirm(refs), let .acceptMany(refs), let .dropMany(refs, _): return refs
+        case .create: return []
+        default: break
+        }
+        return [ref]
     }
 
     /// The past tense for the notice after the write.
@@ -226,6 +326,21 @@ public enum WorkScreenAction: Equatable, Sendable {
         case let .addMember(_, handoff): return "Added to \(handoff)"
         case .unpair: return "Unpaired"
         case .sync: return "Pushed"
+        case .move(_, .under, _, _): return "Moved"
+        case .move(_, .noParent, _, _): return "Parent removed"
+        case .addChild: return "Added"
+        case .confirm: return "Confirmed"
+        case .setTags: return "Tags saved"
+        case .create: return "Added"
+        case .acceptMany: return "Accepted"
+        case .dropMany: return "Dropped"
+        case let .edit(_, edit): return edit.done
+        case .trigger: return "Trigger added"
+        case .untrigger: return "Trigger removed"
+        case let .snooze(_, until): return "Snoozed until \(WorkWaitWords.day(until))"
+        case .unsnooze: return "Unsnoozed"
+        case .block: return "Blocker added"
+        case .unblock: return "Blocker removed"
         }
     }
 
@@ -241,6 +356,20 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .addMember: return "add to a handoff"
         case .unpair: return "unpair"
         case .sync: return "sync"
+        case .move: return "move"
+        case .addChild: return "add a child to"
+        case .confirm: return "confirm"
+        case .setTags: return "save the tags of"
+        case .create: return "add"
+        case .acceptMany: return "accept"
+        case .dropMany: return "drop"
+        case let .edit(_, edit): return edit.verb
+        case .trigger: return "add a trigger to"
+        case .untrigger: return "remove a trigger from"
+        case .snooze: return "snooze"
+        case .unsnooze: return "unsnooze"
+        case .block: return "add a blocker to"
+        case .unblock: return "remove a blocker from"
         }
     }
 }
@@ -253,9 +382,52 @@ public struct WorkActionOutcome: Equatable, Sendable {
     public var partial: Bool
     /// The rules a notification write changed, so Undo can put them back.
     public var changes: [WorkNotifyChange]
-    public init(ok: Bool, message: String, partial: Bool = false, changes: [WorkNotifyChange] = []) {
-        self.ok = ok; self.message = message; self.partial = partial; self.changes = changes
+    /// The ref of the item a create made, so the screen can open it.
+    public var created: String?
+    public init(ok: Bool, message: String, partial: Bool = false, changes: [WorkNotifyChange] = [], created: String? = nil) {
+        self.ok = ok; self.message = message; self.partial = partial; self.changes = changes; self.created = created
     }
+}
+
+/// A new item as the create sheet fills it: the fields of the web's create dialog. Dates are days (`YYYY-MM-DD`).
+public struct WorkNewItem: Equatable, Sendable {
+    public var type: String
+    public var title: String
+    public var project: String
+    public var parent: String?
+    public var severity: String?
+    public var tags: [String]
+    public var `for`: String?
+    public var start: String?
+    public var due: String?
+    /// Hours.
+    public var estimate: Double?
+    public var body: String?
+
+    public init(type: String = "task", title: String = "", project: String, parent: String? = nil, severity: String? = nil,
+                tags: [String] = [], for: String? = nil, start: String? = nil, due: String? = nil, estimate: Double? = nil,
+                body: String? = nil) {
+        self.type = type; self.title = title; self.project = project; self.parent = parent; self.severity = severity
+        self.tags = tags; self.for = `for`; self.start = start; self.due = due; self.estimate = estimate; self.body = body
+    }
+}
+
+/// A tag of the registry (`work.tags`) with its counts. Tags compare without case.
+public struct WorkTagValue: Identifiable, Equatable, Sendable, Decodable {
+    public var name: String
+    /// A tag somebody saved in the registry; the others are ad hoc, only used on items.
+    public var saved: Bool
+    /// The items that carry it, and how many of them are open.
+    public var usages: Int
+    public var open: Int
+    public var note: String?
+    public var id: String { name.lowercased() }
+
+    public init(name: String, saved: Bool = false, usages: Int = 0, open: Int = 0, note: String? = nil) {
+        self.name = name; self.saved = saved; self.usages = usages; self.open = open; self.note = note
+    }
+
+    public static func same(_ lhs: String, _ rhs: String) -> Bool { lhs.caseInsensitiveCompare(rhs) == .orderedSame }
 }
 
 public struct WorkActionNotice: Identifiable {
@@ -276,6 +448,98 @@ public enum WorkSourceEvent: Sendable {
     case localChange, serviceChange, serviceDisconnected
 }
 
+/// How many items sit below one, on every level, per state (`Rollup` in src/utils/work/tree.ts).
+public struct WorkRollupValue: Equatable, Sendable, Decodable {
+    public var total: Int
+    public var open: Int
+    public var states: [String: Int]
+
+    public init(total: Int = 0, open: Int = 0, states: [String: Int] = [:]) {
+        self.total = total; self.open = open; self.states = states
+    }
+}
+
+/// One row of a project's plan tree (`OutlineNode` in src/utils/work/tree.ts). The outline lists its nodes in
+/// pre-order. An item below two others (its parent and a handoff) has a node in each place, each with its own `key`.
+public struct WorkOutlineNodeValue: Identifiable, Equatable, Sendable, Decodable {
+    public var ref: String
+    public var state: String
+    public var type: String
+    public var severity: String?
+    public var worker: String?
+    public var title: String
+    public var project: String
+    public var slot: String?
+    public var parent: String?
+    /// The refs from the root to this node, joined by ">".
+    public var key: String
+    /// The ref of the node above this one; nil for a root.
+    public var above: String?
+    /// How the node hangs below `above`: "root", "parent" (the plan tree) or "member" (a task of a handoff).
+    public var via: String
+    public var depth: Int
+    /// The plan-tree children, open or closed.
+    public var children: Int
+    public var rollup: WorkRollupValue
+    /// False for a node that the service sent only as the context of a match below it.
+    public var match: Bool
+    public var rank: String?
+    public var tags: [String]
+    public var `for`: String?
+    public var start: String?
+    public var due: String?
+    public var estimate: Double?
+    public var updatedTs: String
+    /// Who should do it (`fields.assignee`).
+    public var assignee: String?
+    /// The open items of the store that block it.
+    public var blockedBy: Int?
+    /// The MRs, PRs and ADO work items recorded as blocking it.
+    public var outsideBlockers: Int?
+    public var id: String { key }
+
+    public init(ref: String, state: String = "open", type: String = "task", severity: String? = nil,
+                worker: String? = nil, title: String, project: String, slot: String? = nil, parent: String? = nil,
+                key: String? = nil, above: String? = nil, via: String = "root", depth: Int = 0, children: Int = 0,
+                rollup: WorkRollupValue = .init(), match: Bool = true, rank: String? = nil, tags: [String] = [],
+                for: String? = nil, start: String? = nil, due: String? = nil, estimate: Double? = nil,
+                updatedTs: String = "", assignee: String? = nil, blockedBy: Int? = nil, outsideBlockers: Int? = nil) {
+        self.ref = ref; self.state = state; self.type = type; self.severity = severity; self.worker = worker
+        self.title = title; self.project = project; self.slot = slot; self.parent = parent; self.key = key ?? ref
+        self.above = above; self.via = via; self.depth = depth; self.children = children; self.rollup = rollup
+        self.match = match; self.rank = rank; self.tags = tags; self.`for` = `for`; self.start = start
+        self.due = due; self.estimate = estimate; self.updatedTs = updatedTs
+        self.assignee = assignee; self.blockedBy = blockedBy; self.outsideBlockers = outsideBlockers
+    }
+
+    /// The node as a list row, for the row views and the filter.
+    public var row: WorkRowValue {
+        WorkRowValue(ref: ref, state: state, type: type, severity: severity, worker: worker, title: title,
+                     project: project, slot: slot, assignee: assignee, outsideBlockers: outsideBlockers)
+    }
+
+    /// The refs above this node, root first.
+    public var path: [String] { key.split(separator: ">").dropLast().map(String.init) }
+}
+
+/// A project's plan tree, in pre-order.
+public struct WorkOutlineValue: Equatable, Sendable, Decodable {
+    public var project: String?
+    public var nodes: [WorkOutlineNodeValue]
+    /// The service stopped at its node limit.
+    public var truncated: Bool
+
+    public init(project: String? = nil, nodes: [WorkOutlineNodeValue], truncated: Bool = false) {
+        self.project = project; self.nodes = nodes; self.truncated = truncated
+    }
+}
+
+/// Where `move` puts an item: below another item, or at the top of the tree with no parent.
+public enum WorkParentChoice: Equatable, Sendable {
+    case under(String)
+    case noParent
+}
+
 /// Where the Work screen reads and writes. Tests give a fake; the app gives LiveWorkSource.
 @MainActor
 public protocol WorkSource: AnyObject {
@@ -284,6 +548,28 @@ public protocol WorkSource: AnyObject {
     func list(project: String) async throws -> [WorkRowValue]
     func detail(ref: String) async throws -> WorkItemDetail
     func notify(project: String) async throws -> [WorkNotifyRow]
+    /// The plan tree of a project on every level, or the tree below one item when `root` names it.
+    func outline(project: String, root: String?) async throws -> WorkOutlineValue
+    /// Sets or removes an item's parent (nil keeps it), and places it before or after a sibling.
+    func move(ref: String, parent: WorkParentChoice?, before: String?, after: String?) async throws -> WorkActionOutcome
+    /// The open items of every project whose words match `query`, at most `limit`, for the "Move to" chooser.
+    func findOpen(query: String, limit: Int) async throws -> [WorkRowValue]
+    /// The refs of every item below `ref` on any level, handoff members included.
+    func below(ref: String) async throws -> [String]
+    /// The items an agent fixed that wait for the owner's confirm, of one project or, for nil, of every project.
+    func awaitingConfirm(project: String?) async throws -> [WorkRowValue]
+    /// The tag registry with its counts: every tag holding `query`, saved ones first; for an empty query every tag.
+    func tags(project: String?, query: String) async throws -> [WorkTagValue]
+    /// The triggers of one item with their last check, and the kinds a new trigger may have.
+    func triggers(item: String, project: String?) async throws -> WorkTriggers
+    /// How often this Mac checks the triggers, and its reminders of a due day and an old wait (the machine file).
+    func machine() async throws -> WorkMachineSettings
+    /// Writes one setting of this Mac's machine file; the change names the value before, for Undo.
+    func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange
+    /// Installs the daemon task that runs the trigger checks on this Mac: the write of `tools work triggers-install`.
+    func installTriggers() async throws -> WorkTriggersInstalled
+    /// Removes the daemon task that runs the trigger checks on this Mac: the write of `tools work triggers-uninstall`.
+    func uninstallTriggers() async throws -> WorkTriggersUninstalled
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
     /// Store changes from any writer and the service's connection state.
     func changes() -> AsyncStream<WorkSourceEvent>
@@ -361,11 +647,55 @@ public extension WorkSource {
     func restoreNotify(project: String?, scope: WorkNotifyScope, changes: [WorkNotifyChange]) async throws -> WorkActionOutcome {
         throw WorkSourceError("This source cannot restore notification rules.")
     }
+    func installTriggers() async throws -> WorkTriggersInstalled {
+        throw WorkSourceError("This source cannot install the trigger checks.")
+    }
+    func uninstallTriggers() async throws -> WorkTriggersUninstalled {
+        throw WorkSourceError("This source cannot uninstall the trigger checks.")
+    }
 }
 
 extension WorkSource {
     public func list(project: String) async throws -> [WorkRowValue] {
         throw WorkSourceError("This source cannot read the project index.")
+    }
+
+    /// A source without a plan tree has an empty one, so the list keeps its epics in their own section.
+    public func outline(project: String, root: String?) async throws -> WorkOutlineValue {
+        WorkOutlineValue(project: project, nodes: [])
+    }
+
+    public func move(ref: String, parent: WorkParentChoice?, before: String?, after: String?) async throws -> WorkActionOutcome {
+        throw WorkSourceError("This source cannot move items.")
+    }
+
+    public func findOpen(query: String, limit: Int) async throws -> [WorkRowValue] {
+        throw WorkSourceError("This source cannot search every project.")
+    }
+
+    public func below(ref: String) async throws -> [String] {
+        throw WorkSourceError("This source cannot read the items below an item.")
+    }
+
+    public func awaitingConfirm(project: String?) async throws -> [WorkRowValue] {
+        throw WorkSourceError("This source cannot read the items that wait for a confirm.")
+    }
+
+    /// The tag registry: every tag with `query` in its name, saved ones first; an empty query lists every tag.
+    public func tags(project: String?, query: String) async throws -> [WorkTagValue] {
+        throw WorkSourceError("This source cannot read the tag registry.")
+    }
+
+    public func triggers(item: String, project: String?) async throws -> WorkTriggers {
+        throw WorkSourceError("This source cannot read the triggers.")
+    }
+
+    public func machine() async throws -> WorkMachineSettings {
+        throw WorkSourceError("This source cannot read the settings of this Mac.")
+    }
+
+    public func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange {
+        throw WorkSourceError("This source cannot change the settings of this Mac.")
     }
 }
 
@@ -391,13 +721,31 @@ public final class LiveWorkSource: WorkSource {
         let call = WorkTreeParamsCall(project: project)
         async let tree = rpc.work.tree(WorkTreeParams(project: project, call: call))
         async let triage = rpc.work.triage(WorkTriageParams(project: project, call: WorkTriageParamsCall(project: project)))
-        return try await assembleSnapshot(project: project, tree: tree, triage: triage)
+        async let snoozed = rpc.work.list(Self.snoozedParams(project: project))
+        async let sprints = rpc.work.sprints(WorkSprintsParams(project: project, current: true, call: .init(project: project)))
+        // A service without sprints still gives the list; the sprint line then stays away.
+        let sprint = try? await sprints
+        return try await assembleSnapshot(project: project, tree: tree, triage: triage, snoozed: snoozed, sprints: sprint)
     }
 
-    private nonisolated func assembleSnapshot(project: String, tree: WorkTreeResult, triage: WorkTriageResult) async throws -> WorkSnapshotValue {
+    private nonisolated func assembleSnapshot(project: String, tree: WorkTreeResult, triage: WorkTriageResult,
+                                              snoozed: WorkListResult, sprints: WorkSprintsResult?) async throws -> WorkSnapshotValue {
+        struct Snoozed: Decodable { struct Wait: Decodable { var until: String? }; var ref: String; var waiting: Wait? }
+        struct Sprints: Decodable { var sprints: [WorkSprintValue] }
         let treeData: TreeData = try reply(tree)
         let rows: [WorkTriageValue] = try reply(triage)
-        return WorkSnapshotValue(project: project, containers: treeData.containers, triage: rows)
+        let away: [Snoozed] = try reply(snoozed)
+        let sprint: Sprints? = sprints.flatMap { try? reply($0) }
+        return WorkSnapshotValue(project: project, containers: treeData.containers, triage: rows,
+                                 snoozed: Dictionary(away.compactMap { row in row.waiting?.until.map { (row.ref, $0) } },
+                                                     uniquingKeysWith: { first, _ in first }),
+                                 sprint: sprint?.sprints.first)
+    }
+
+    /// The items of the project put away until a later day, with that day: the list leaves them out and counts them.
+    static func snoozedParams(project: String) -> WorkListParams {
+        WorkListParams(project: project, snoozed: .value2, fields: ["ref", "waiting"], limit: 5000,
+                       call: .init(project: project))
     }
 
     public func detail(ref: String) async throws -> WorkItemDetail {
@@ -411,10 +759,78 @@ public final class LiveWorkSource: WorkSource {
     public func list(project: String) async throws -> [WorkRowValue] {
         let span = PerfSpans.begin("work.index.load", awaits: true)
         defer { span.end() }
-        let fields = ["ref", "state", "type", "severity", "worker", "title", "project", "slot"]
+        let fields = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "assignee"]
         let rows: [WorkRowValue] = try await listRows(project: project, fields: fields, ref: { $0.ref })
         // The archive reads from newest to oldest.
         return Array(rows.reversed())
+    }
+
+    public func findOpen(query: String, limit: Int) async throws -> [WorkRowValue] {
+        let span = PerfSpans.begin("work.move.find", awaits: true)
+        defer { span.end() }
+        return try reply(await rpc.work.list(Self.findOpenParams(query: query, limit: limit)))
+    }
+
+    public func below(ref: String) async throws -> [String] {
+        struct Row: Decodable { var ref: String }
+        let rows: [Row] = try reply(await rpc.work.list(Self.belowParams(ref: ref)))
+        return rows.map(\.ref)
+    }
+
+    public func tags(project: String?, query: String) async throws -> [WorkTagValue] {
+        struct Tags: Decodable { var tags: [WorkTagValue] }
+        let data: Tags = try reply(await rpc.work.tags(Self.tagsParams(project: project, query: query)))
+        return data.tags
+    }
+
+    /// Without a query every tag (the picker shows the saved ones, or all while none is saved); with one, the matches.
+    static func tagsParams(project: String?, query: String) -> WorkTagsParams {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return WorkTagsParams(project: project, q: query.isEmpty ? nil : query, all: query.isEmpty ? true : nil, limit: 200,
+                              call: project.map { WorkTagsParamsCall(project: $0) })
+    }
+
+    /// The create sheet's fields as `work.add` takes them; an empty text is left out.
+    static func addParams(_ item: WorkNewItem) throws -> WorkAddParams {
+        guard let type = WorkAddParamsType(rawValue: item.type) else { throw WorkSourceError("Choose a known work type.") }
+        let severity = try item.severity.map { value in
+            guard let severity = WorkAddParamsSeverity(rawValue: value) else { throw WorkSourceError("Choose a known severity.") }
+            return severity
+        }
+        func text(_ value: String?) -> String? {
+            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return value
+        }
+        return WorkAddParams(title: item.title.trimmingCharacters(in: .whitespacesAndNewlines), type: type,
+                             parent: text(item.parent), for: text(item.for), body: text(item.body),
+                             tags: item.tags.isEmpty ? nil : item.tags, severity: severity, start: text(item.start),
+                             due: text(item.due), estimate: item.estimate, call: .init(project: item.project))
+    }
+
+    /// Every project (no `project`), the open states only, matched by the service's word search.
+    static func findOpenParams(query: String, limit: Int) -> WorkListParams {
+        WorkListParams(q: query, state: WorkRowValue.openStates.compactMap(WorkListParamsStateItem.init(rawValue:)),
+                       fields: ["ref", "state", "type", "title", "project"], limit: limit)
+    }
+
+    public func awaitingConfirm(project: String?) async throws -> [WorkRowValue] {
+        let span = PerfSpans.begin("work.awaiting.load", awaits: true)
+        defer { span.end() }
+        return try reply(await rpc.work.list(Self.awaitingParams(project: project)))
+    }
+
+    /// The state fixed, of one project or of every project.
+    static func awaitingParams(project: String?) throws -> WorkListParams {
+        guard let fixed = WorkListParamsStateItem(rawValue: "fixed") else {
+            throw WorkSourceError("This build of the Work service has no state fixed.")
+        }
+        return WorkListParams(project: project, state: [fixed], fields: ["ref", "state", "type", "title", "project", "worker"],
+                              limit: 200, call: project.map { WorkListParamsCall(project: $0) })
+    }
+
+    /// Every level below `ref`, handoff members included, in one page of the service's largest size.
+    static func belowParams(ref: String) -> WorkListParams {
+        WorkListParams(under: ref, deep: true, fields: ["ref"], limit: 5000)
     }
 
     private func listRows<Row: Decodable>(project: String? = nil, fields: [String],
@@ -434,6 +850,39 @@ public final class LiveWorkSource: WorkSource {
             }
             after = last
         } while true
+    }
+
+    // MARK: - Plan tree
+
+    public func outline(project: String, root: String?) async throws -> WorkOutlineValue {
+        let span = PerfSpans.begin("work.outline.load", awaits: true)
+        defer { span.end() }
+        // Every level: 32 is the deepest the service reads. The node limit stays the service's own.
+        // Snoozed items come too: the screen leaves them out by itself, so showing them reads nothing again.
+        return try reply(await rpc.work.outline(Self.outlineParams(project: project, root: root)))
+    }
+
+    static func outlineParams(project: String, root: String?) -> WorkOutlineParams {
+        WorkOutlineParams(project: project, root: root, depth: 32, snoozed: .value1, call: .init(project: project))
+    }
+
+    public func move(ref: String, parent: WorkParentChoice?, before: String?, after: String?) async throws -> WorkActionOutcome {
+        let done = parent.map { WorkScreenAction.move(ref: ref, parent: $0).done } ?? "Moved"
+        return try Self.outcome(decode(await rpc.work.move(Self.moveParams(ref: ref, parent: parent, before: before,
+                                                                           after: after, project: nil))), done: done)
+    }
+
+    static func moveParams(ref: String, parent: WorkParentChoice?, before: String?, after: String?,
+                                   project: String?) -> WorkMoveParams {
+        // An absent parent keeps the one the item has; an explicit null removes it.
+        let target: GenesisToolsNullable<String>? = parent.map { choice in
+            switch choice {
+            case let .under(parent): return .value(parent)
+            case .noParent: return .null
+            }
+        }
+        return WorkMoveParams(ref: ref, parent: target, before: before, after: after,
+                              call: project.map { WorkMoveParamsCall(project: $0) })
     }
 
     public func notify(project: String) async throws -> [WorkNotifyRow] {
@@ -511,6 +960,47 @@ public final class LiveWorkSource: WorkSource {
             let result: UnpairData = try reply(await rpc.work.unpair(params))
             let message = result.removed ? "Unpaired" : "Already unpaired"
             return WorkActionOutcome(ok: true, message: message)
+        case let .move(ref, parent, before, after):
+            outcome = try decode(await rpc.work.move(Self.moveParams(ref: ref, parent: parent, before: before,
+                                                                     after: after, project: project)))
+        case let .confirm(refs):
+            outcome = try decode(await rpc.work.confirm(WorkConfirmParams(refs: refs, call: .init(project: project))))
+        case let .setTags(ref, tags):
+            outcome = try decode(await rpc.work.edit(WorkEditParams(ref: ref, tags: tags, call: .init(project: project))))
+        case let .acceptMany(refs):
+            outcome = try decode(await rpc.work.accept(WorkAcceptParams(refs: refs, call: .init(project: project))))
+        case let .dropMany(refs, why):
+            outcome = try decode(await rpc.work.drop(WorkDropParams(refs: refs, why: why, call: .init(project: project))))
+        case let .create(item):
+            struct Added: Decodable { struct Item: Decodable { var id: String }; var items: [Item] }
+            let added: Added = try reply(await rpc.work.add(Self.addParams(item)))
+            return WorkActionOutcome(ok: true, message: action.done, created: added.items.first?.id)
+        case let .addChild(parent, title, type):
+            guard let kind = WorkAddParamsType(rawValue: type) else { throw WorkSourceError("Choose a known work type.") }
+            outcome = try decode(await rpc.work.add(WorkAddParams(title: title, type: kind, parent: parent,
+                                                                  call: .init(project: project))))
+        case let .edit(ref, edit):
+            outcome = try decode(await rpc.work.edit(Self.editParams(ref: ref, edit: edit, project: project)))
+        case let .trigger(request):
+            guard let effect = WorkTriggerParamsEffect(rawValue: request.effect) else {
+                throw WorkSourceError("Choose what a firing does.")
+            }
+            outcome = try decode(await rpc.work.trigger(WorkTriggerParams(ref: request.ref, target: request.target,
+                                                                          kind: request.kind, on: request.on,
+                                                                          arg: request.arg, effect: effect,
+                                                                          call: .init(project: project))))
+        case let .untrigger(ref, id):
+            outcome = try decode(await rpc.work.untrigger(WorkUntriggerParams(ref: ref, id: id, call: .init(project: project))))
+        case let .snooze(ref, until):
+            outcome = try decode(await rpc.work.snooze(WorkSnoozeParams(ref: ref, until: until, call: .init(project: project))))
+        case let .unsnooze(ref):
+            outcome = try decode(await rpc.work.unsnooze(WorkUnsnoozeParams(ref: ref, call: .init(project: project))))
+        case let .block(ref, target, kind, note):
+            outcome = try decode(await rpc.work.block(WorkBlockParams(ref: ref, target: target, kind: kind, note: note,
+                                                                      call: .init(project: project))))
+        case let .unblock(ref, blocker):
+            outcome = try decode(await rpc.work.unblock(WorkUnblockParams(ref: ref, blocker: blocker,
+                                                                          call: .init(project: project))))
         case let .sync(ref, itemProject):
             let params = WorkSyncParams(release: ref, call: .init(project: itemProject ?? project))
             let result: SyncData = try reply(await rpc.work.sync(params))
@@ -523,9 +1013,68 @@ public final class LiveWorkSource: WorkSource {
             }
             return WorkActionOutcome(ok: true, message: "Pushed to \(Plural.count(result.pushed, "connector"))")
         }
+        return Self.outcome(outcome, done: action.done)
+    }
+
+    static func editParams(ref: String, edit: WorkItemEdit, project: String) throws -> WorkEditParams {
+        func nullable(_ value: WorkItemEdit.Text?) -> GenesisToolsNullable<String>? {
+            switch value {
+            case nil: return nil
+            case let .set(text): return .value(text)
+            case .clear: return .null
+            }
+        }
+        var what: GenesisToolsNullable<WorkEditParamsWaitingWhat>?
+        if let raw = edit.waitingWhat {
+            guard let kind = WorkEditParamsWaitingWhat(rawValue: raw) else { throw WorkSourceError("Choose what it waits for.") }
+            what = .value(kind)
+        }
+        return WorkEditParams(ref: ref, waitingFor: nullable(edit.waitingFor), waitingWhat: what,
+                              waitingNote: nullable(edit.waitingNote), waitingLink: nullable(edit.waitingLink),
+                              closeCheck: nullable(edit.closeCheck), closeCheckCommand: nullable(edit.closeCheckCommand),
+                              assignee: nullable(edit.assignee), call: .init(project: project))
+    }
+
+    public func triggers(item: String, project: String?) async throws -> WorkTriggers {
+        try reply(await rpc.work.triggers(WorkTriggersParams(item: item, call: .init(project: project))))
+    }
+
+    /// The triggers read of no item: its settings and reminders are this Mac's, the same for every project.
+    public func machine() async throws -> WorkMachineSettings {
+        try reply(await rpc.work.triggers(WorkTriggersParams(call: .init())))
+    }
+
+    public func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange {
+        let answer: WorkMachineReply = try reply(await rpc.work.machineSet(try Self.machineParams(setting, to: value)))
+        return WorkMachineChange(setting: setting, from: answer.from.machine, to: answer.to.machine)
+    }
+
+    public func installTriggers() async throws -> WorkTriggersInstalled {
+        try reply(await rpc.work.triggersInstall(WorkTriggersInstallParams(call: .init())))
+    }
+
+    public func uninstallTriggers() async throws -> WorkTriggersUninstalled {
+        try reply(await rpc.work.triggersUninstall(WorkTriggersUninstallParams(call: .init())))
+    }
+
+    static func machineParams(_ setting: WorkMachineSetting, to value: WorkMachineValue) throws -> WorkMachineSetParams {
+        guard let path = WorkMachineSetParamsPath(rawValue: setting.rawValue) else {
+            throw WorkSourceError("The work service does not know the setting \(setting.rawValue)")
+        }
+        let sent: WorkMachineSetParamsValue
+        switch value {
+        case let .flag(on): sent = .option0(on)
+        case let .number(number): sent = .option1(Double(number))
+        case let .choice(choice): sent = .option2(choice)
+        case .reset: sent = .option3(GenesisToolsNull())
+        }
+        return WorkMachineSetParams(path: path, value: sent, call: .init())
+    }
+
+    private static func outcome(_ outcome: Envelope<IgnoredData>, done: String) -> WorkActionOutcome {
         if let value = outcome.value {
             return value.ok
-                ? WorkActionOutcome(ok: true, message: action.done)
+                ? WorkActionOutcome(ok: true, message: done)
                 : WorkActionOutcome(ok: false, message: value.diagnostics.first?.message ?? "The store refused it")
         }
         return WorkActionOutcome(ok: false, message: outcome.skipped.first?.reason ?? "The work service could not run it")

@@ -11,7 +11,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { Change } from "../model/change";
 import type { Actor, Item, ItemId, Reference } from "../model/item";
 import { asItemId } from "../model/item";
-import type { EditedPayload, ItemPatch } from "../model/payloads";
+import type { EditedPayload, ItemPatch, LinkPayload } from "../model/payloads";
 import type { ItemType, Role } from "../model/vocab";
 import { type LoadProjectRules, loadRulesForItems } from "../rules/load";
 import { allows, defaultWrite, type RuleLayerInput } from "../rules/resolve";
@@ -216,7 +216,7 @@ function pushActors(db: Database, id: ItemId, after: number, withPlacements: boo
         : " AND NOT (kind IN ('linked', 'unlinked') AND json_extract(payload, '$.kind') = 'parent')";
     return db
         .query<{ actor: string }, [ItemId, number]>(
-            `SELECT DISTINCT actor FROM changes WHERE item = ? AND seq > ? AND json_extract(origin, '$.via') <> 'connector'${placements}`
+            `SELECT DISTINCT actor FROM changes WHERE item = ? AND seq > ? AND json_extract(origin, '$.via') <> 'connector' AND kind <> 'ranked'${placements}`
         )
         .all(id, after)
         .map(({ actor }) => SafeJSON.parse(actor) as Actor);
@@ -783,21 +783,40 @@ function noteOf({
     return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
+/** The synced facts a change made here touches: the keys of an edit, and `parent` for a move under another item. */
+function localFactsOf(change: Change): string[] {
+    if (change.origin.via === "connector" || change.origin.via === "legacy") {
+        return [];
+    }
+
+    if (change.kind === "edited") {
+        return Object.keys((change.payload as EditedPayload).set);
+    }
+
+    const moved =
+        (change.kind === "linked" || change.kind === "unlinked") && (change.payload as LinkPayload).kind === "parent";
+    return moved ? ["parent"] : [];
+}
+
 /**
- * The other direction of drift: a local edit of a fact the outside owns (the title of a task born outside). The push
- * never sends it; the pairing says so, after the push, so a successful push of the local facts does not hide it.
+ * The other direction of drift: a local edit of a fact the outside owns (the title of a task born outside), and a
+ * move of such a task under another parent. The push never sends it; the pairing says so, after the push, so a
+ * successful push of the local facts does not hide it, and a pull does not take a move back silently.
  */
 function markLocalDrift(deps: SyncDeps, changes: readonly Change[], report: SyncReport): void {
+    const touched = new Map<ItemId, Set<string>>();
+
     for (const change of changes) {
-        if (change.kind !== "edited" || change.origin.via === "connector" || change.origin.via === "legacy") {
-            continue;
+        const facts = localFactsOf(change);
+
+        if (facts.length > 0) {
+            touched.set(change.item, new Set([...(touched.get(change.item) ?? []), ...facts]));
         }
+    }
 
-        const set = (change.payload as EditedPayload).set;
-        const keys = Object.keys(set);
-
-        for (const pairing of selectPairings(deps.db, { item: change.item })) {
-            const owned = SYNCED_FACTS.filter((fact) => pairing.origin[fact] === "remote" && keys.includes(fact));
+    for (const [item, keys] of touched) {
+        for (const pairing of selectPairings(deps.db, { item })) {
+            const owned = SYNCED_FACTS.filter((fact) => pairing.origin[fact] === "remote" && keys.has(fact));
 
             if (owned.length > 0) {
                 const local = localDriftFacts(pairing);
@@ -954,7 +973,8 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
 
             for (const change of changes) {
                 // A change a connector made (a pull, a pairing) is not pushed back.
-                if (change.origin.via !== "connector") {
+                // A new place in the manual order is not sent: the order stays on this side.
+                if (change.origin.via !== "connector" && change.kind !== "ranked") {
                     touched.add(change.item);
                 }
             }
@@ -1101,6 +1121,8 @@ export async function resolveDrift(
 
         const set: ItemPatch = {};
         const left: SyncedFact[] = [];
+        // The outside parent is read against this side inside the transaction below.
+        let parentKey: string | null | undefined;
 
         for (const fact of named) {
             if (fact === "title" && remote.title !== undefined) {
@@ -1113,6 +1135,8 @@ export async function resolveDrift(
                 set.tags = remote.tags;
             } else if (fact === "severity" && remote.severity !== undefined) {
                 set.severity = remote.severity;
+            } else if (fact === "parent" && remote.parentKey !== undefined) {
+                parentKey = remote.parentKey;
             } else if (fact !== "state" || remote.state === undefined) {
                 left.push(fact);
             }
@@ -1142,6 +1166,17 @@ export async function resolveDrift(
                     payload: { from: row.state, to: remote.state, why: "taken from outside by sync --resolve" },
                 });
             }
+            if (parentKey !== undefined) {
+                const place = outsidePlace(db, { connector: pairing.connector, project: row.project, item, parentKey });
+
+                if (place.at === "elsewhere") {
+                    const from = sqlView(db).parentOf(item);
+                    placeAt(db, deps, { item, from, to: place.to, connector: pairing.connector });
+                } else if (place.at === "unknown") {
+                    left.push("parent");
+                }
+            }
+
             const resolved = named.filter((fact) => !left.includes(fact));
             const remainingRemote = factsChangedOutside(pairing).filter((fact) => !resolved.includes(fact));
             const remainingLocal = localDriftFacts(pairing).filter((fact) => !resolved.includes(fact));
@@ -1220,15 +1255,250 @@ export interface PullReport {
     made: ItemId[];
     updated: ItemId[];
     drift: ItemId[];
+    /** Why an item stays where it is here: its outside parent is not paired here, or it was moved here. */
+    notes?: string[];
+    /** A dry run: the outside items it would make, and the items it would change; nothing is written. */
+    preview?: { make: PullPreviewItem[]; update: ItemId[]; drift: ItemId[] };
+}
+
+/** One outside item a dry run of a pull would make here. */
+export interface PullPreviewItem {
+    key: string;
+    title: string;
+    /** The outside key of its parent; null when it has none outside. */
+    parentKey?: string | null;
+}
+
+/** The outside items with each parent before its children when both are in the batch, else in the order read. */
+function parentsFirst(remotes: readonly RemoteItem[]): RemoteItem[] {
+    const byKey = new Map(remotes.map((remote) => [remote.remoteKey, remote]));
+    const ordered: RemoteItem[] = [];
+    const placed = new Set<string>();
+    const place = (remote: RemoteItem, path: Set<string>): void => {
+        if (placed.has(remote.remoteKey) || path.has(remote.remoteKey)) {
+            return;
+        }
+
+        path.add(remote.remoteKey);
+        const parent = typeof remote.parentKey === "string" ? byKey.get(remote.parentKey) : undefined;
+
+        if (parent !== undefined) {
+            place(parent, path);
+        }
+
+        placed.add(remote.remoteKey);
+        ordered.push(remote);
+    };
+
+    for (const remote of remotes) {
+        place(remote, new Set());
+    }
+
+    return ordered;
+}
+
+/** The item paired with an outside key on one connector: the one in this project, else the only one in any project. */
+function pairedItem(
+    db: Database,
+    where: { connector: string; remoteKey: string; project: string }
+): { item: ItemId } | { missing: "none" | "several" } {
+    const here = selectPairings(db, where)[0];
+
+    if (here !== undefined) {
+        return { item: here.item };
+    }
+
+    const anywhere = selectPairings(db, { connector: where.connector, remoteKey: where.remoteKey });
+    return anywhere.length === 1 ? { item: anywhere[0].item } : { missing: anywhere.length === 0 ? "none" : "several" };
+}
+
+/** True when `item` is `under` or above it, through parents and through the handoffs that hold each node. */
+function isAbove(db: Database, item: ItemId, under: ItemId): boolean {
+    const view = sqlView(db);
+    const seen = new Set<string>();
+    const queue: string[] = [under];
+
+    for (let cursor = queue.pop(); cursor !== undefined; cursor = queue.pop()) {
+        if (cursor === item) {
+            return true;
+        }
+
+        if (seen.has(cursor)) {
+            continue;
+        }
+
+        seen.add(cursor);
+        const above = view.parentOf(cursor);
+
+        if (above !== null) {
+            queue.push(above);
+        }
+
+        queue.push(...view.memberships(cursor).map((membership) => membership.handoff));
+    }
+
+    return false;
+}
+
+/** Where the outside puts an item, read against where it is here. */
+type OutsidePlace = { at: "same" } | { at: "elsewhere"; to: ItemId | null } | { at: "unknown"; note: string };
+
+function outsidePlace(
+    db: Database,
+    input: { connector: string; project: string; item: ItemId; parentKey: string | null }
+): OutsidePlace {
+    const here = sqlView(db).parentOf(input.item);
+
+    if (input.parentKey === null) {
+        return here === null ? { at: "same" } : { at: "elsewhere", to: null };
+    }
+
+    const found = pairedItem(db, { connector: input.connector, remoteKey: input.parentKey, project: input.project });
+
+    if ("missing" in found) {
+        return {
+            at: "unknown",
+            note:
+                found.missing === "none"
+                    ? `its outside parent ${input.parentKey} is not paired here; pull ${input.parentKey} to place it`
+                    : `its outside parent ${input.parentKey} is paired with several items in other projects`,
+        };
+    }
+
+    if (found.item === here) {
+        return { at: "same" };
+    }
+
+    return isAbove(db, input.item, found.item)
+        ? { at: "unknown", note: `under ${found.item} it would be above itself` }
+        : { at: "elsewhere", to: found.item };
+}
+
+/** The outside key of an item's parent on one connector: null with no parent, undefined when the parent has none. */
+function parentKeyHere(db: Database, item: ItemId, connector: string): string | null | undefined {
+    const parent = sqlView(db).parentOf(item);
+
+    if (parent === null) {
+        return null;
+    }
+
+    return selectPairings(db, { item: parent, connector })[0]?.remoteKey || undefined;
+}
+
+/** A move of the item here that no sync pass has read yet, so its pairing does not name it as drift so far. */
+function moveNotYetSeen(db: Database, item: ItemId, connector: string): boolean {
+    return (
+        db
+            .query<{ one: number }, [ItemId, string, string]>(
+                `SELECT 1 AS one FROM changes
+                 WHERE item = ?1 AND kind IN ('linked', 'unlinked') AND json_extract(payload, '$.kind') = 'parent'
+                   AND json_extract(origin, '$.via') NOT IN ('connector', 'legacy')
+                   AND seq > COALESCE((SELECT seq FROM cursors WHERE consumer = ?2), 0)
+                   AND seq > COALESCE((SELECT MAX(seq) FROM changes WHERE item = ?1 AND kind IN ('paired', 'unpaired')
+                                           AND json_extract(origin, '$.id') = ?3), 0)
+                 LIMIT 1`
+            )
+            .get(item, CURSOR, connector) !== null
+    );
+}
+
+/** What a pull does with the parent of a paired item. */
+type ParentPull =
+    | { do: "nothing" }
+    /** Owned outside and equal on both sides. */
+    | { do: "settle" }
+    /** Owned outside: the item goes where the outside puts it. */
+    | { do: "move"; from: ItemId | null; to: ItemId | null }
+    /** Owned outside, moved here: it stays, and the pairing drifts. */
+    | { do: "keep"; note: string }
+    /** Owned here and changed outside. */
+    | { do: "drift" }
+    /** Owned outside, and the outside parent cannot be placed here. */
+    | { do: "note"; note: string };
+
+function parentPull(
+    db: Database,
+    input: { connector: string; project: string; item: ItemId; pairing: Pairing; parentKey: string | null | undefined }
+): ParentPull {
+    const { connector, item, pairing, parentKey } = input;
+
+    if (parentKey === undefined) {
+        return { do: "nothing" };
+    }
+
+    if (pairing.origin.parent === "local") {
+        const here = parentKeyHere(db, item, connector);
+        return here !== undefined && here !== parentKey ? { do: "drift" } : { do: "nothing" };
+    }
+
+    const place = outsidePlace(db, { connector, project: input.project, item, parentKey });
+
+    if (place.at !== "elsewhere") {
+        return place.at === "same" ? { do: "settle" } : { do: "note", note: place.note };
+    }
+
+    if (localDriftFacts(pairing).includes("parent") || moveNotYetSeen(db, item, connector)) {
+        return {
+            do: "keep",
+            note: `it was moved here, so its outside place is not taken; \`sync --resolve ${item} --take theirs\` takes it`,
+        };
+    }
+
+    return { do: "move", from: sqlView(db).parentOf(item), to: place.to };
+}
+
+/** Puts an item under another parent, or out of every parent, as the connector. */
+function placeAt(
+    db: Database,
+    deps: Pick<SyncDeps, "now">,
+    { item, from, to, connector }: { item: ItemId; from: ItemId | null; to: ItemId | null; connector: string }
+): void {
+    const actor = CONNECTOR_ACTOR(connector);
+    const origin = { via: "connector" as const, id: connector };
+
+    if (from !== null) {
+        applyChange(db, {
+            v: 1,
+            ts: deps.now(),
+            item,
+            actor,
+            origin,
+            kind: "unlinked",
+            payload: { kind: "parent", to: from },
+        });
+    }
+
+    if (to !== null) {
+        applyChange(db, { v: 1, ts: deps.now(), item, actor, origin, kind: "linked", payload: { kind: "parent", to } });
+    }
+}
+
+/** Runs the writes of a dry run and throws them away, so its report says what a real run would do. */
+function rolledBack(db: Database, fn: () => void): void {
+    db.run("BEGIN IMMEDIATE");
+
+    try {
+        fn();
+    } finally {
+        db.run("ROLLBACK");
+    }
 }
 
 /**
  * Reads outside items. An unknown one becomes a local item born outside ("move = pair, never move"); a known one
- * brings the facts the outside owns, and a difference in a fact the local side owns is drift.
+ * brings the facts the outside owns, and a difference in a fact the local side owns is drift. An item born outside
+ * goes under the item paired with its outside parent on the same connector, in any project, unless it was moved here.
+ * With `tree` the connector also reads every item below the keys; one of those that is paired in another project
+ * stays there. A dry run (`preview`) reads as a pull does and writes nothing.
  */
 export async function pullRemote(
     deps: SyncDeps & { newId: () => ItemId; project: string },
-    { connector: connectorId, remoteKeys }: { connector: string; remoteKeys: readonly string[] }
+    {
+        connector: connectorId,
+        remoteKeys,
+        tree = false,
+        preview = false,
+    }: { connector: string; remoteKeys: readonly string[]; tree?: boolean; preview?: boolean }
 ): Promise<PullReport> {
     const connector = Object.hasOwn(deps.connectors, connectorId) ? deps.connectors[connectorId] : undefined;
     const report: PullReport = { made: [], updated: [], drift: [] };
@@ -1244,15 +1514,27 @@ export async function pullRemote(
         throw new Error(problems.join("; ") || `Connector ${connectorId} is disabled in ${deps.project}.`);
     }
 
-    const remotes = await connector.pull(
-        { remoteKeys },
-        { settings: config.settings, project: deps.project, machinePrefix: deps.machinePrefix }
+    const remotes = parentsFirst(
+        await connector.pull(
+            { remoteKeys, tree },
+            { settings: config.settings, project: deps.project, machinePrefix: deps.machinePrefix }
+        )
     );
     const { db } = deps;
     const actor = CONNECTOR_ACTOR(connectorId);
     const origin = { via: "connector" as const, id: connectorId };
+    const asked = new Set(remoteKeys);
+    const make: PullPreviewItem[] = [];
+    const note = (text: string): void => {
+        report.notes = [...(report.notes ?? []), text];
+    };
+    const changed = (id: ItemId): void => {
+        if (!report.updated.includes(id)) {
+            report.updated.push(id);
+        }
+    };
 
-    inTransaction(db, () => {
+    const pull = (): void => {
         for (const remote of remotes) {
             const pairing = selectPairings(db, {
                 project: deps.project,
@@ -1261,6 +1543,16 @@ export async function pullRemote(
             })[0];
 
             if (pairing === undefined) {
+                // Asked by its key, it gets an item in this project; found below one, it stays where it is paired.
+                const elsewhere = asked.has(remote.remoteKey)
+                    ? undefined
+                    : selectPairings(db, { connector: connectorId, remoteKey: remote.remoteKey })[0];
+
+                if (elsewhere !== undefined) {
+                    note(`${remote.remoteKey} is paired with ${elsewhere.item} in another project; it stays there`);
+                    continue;
+                }
+
                 const id = deps.newId();
                 applyChange(db, {
                     v: 1,
@@ -1289,7 +1581,28 @@ export async function pullRemote(
                     state: "in-sync",
                     updatedTs: deps.now(),
                 });
+
+                if (typeof remote.parentKey === "string") {
+                    const place = outsidePlace(db, {
+                        connector: connectorId,
+                        project: deps.project,
+                        item: id,
+                        parentKey: remote.parentKey,
+                    });
+
+                    if (place.at === "elsewhere") {
+                        placeAt(db, deps, { item: id, from: null, to: place.to, connector: connectorId });
+                    } else if (place.at === "unknown") {
+                        note(`${remote.remoteKey}: ${place.note}`);
+                    }
+                }
+
                 report.made.push(id);
+                make.push({
+                    key: remote.remoteKey,
+                    title: remote.title ?? remote.remoteKey,
+                    ...(remote.parentKey !== undefined ? { parentKey: remote.parentKey } : {}),
+                });
                 continue;
             }
 
@@ -1303,8 +1616,27 @@ export async function pullRemote(
             const drifted: SyncedFact[] = [];
             // Facts the outside owns that this pull leaves equal to the remote: their local drift is resolved.
             const settled: SyncedFact[] = [];
+            let parent: ParentPull = { do: "nothing" };
 
             for (const fact of SYNCED_FACTS) {
+                if (fact === "parent") {
+                    parent = parentPull(db, {
+                        connector: connectorId,
+                        project: deps.project,
+                        item: item.id,
+                        pairing,
+                        parentKey: remote.parentKey,
+                    });
+
+                    if (parent.do === "settle" || parent.do === "move") {
+                        settled.push(fact);
+                    } else if (parent.do === "drift") {
+                        drifted.push(fact);
+                    }
+
+                    continue;
+                }
+
                 const theirs = remoteFact(remote, fact);
 
                 const matches =
@@ -1343,18 +1675,29 @@ export async function pullRemote(
                     kind: "edited",
                     payload: { set },
                 });
-                report.updated.push(item.id);
+                changed(item.id);
+            }
+
+            if (parent.do === "move") {
+                placeAt(db, deps, { item: item.id, from: parent.from, to: parent.to, connector: connectorId });
+                changed(item.id);
+            } else if (parent.do === "keep" || parent.do === "note") {
+                note(`${remote.remoteKey} (${item.id}): ${parent.note}`);
             }
 
             const before = localDriftFacts(pairing);
-            const local = before.filter((fact) => !settled.includes(fact));
+            const kept = parent.do === "keep";
+            const local = SYNCED_FACTS.filter(
+                (fact) => (before.includes(fact) && !settled.includes(fact)) || (kept && fact === "parent")
+            );
 
-            if (drifted.length > 0) {
-                writePairing(db, deps, {
-                    ...pairing,
-                    state: "drift",
-                    note: noteOf({ remote: drifted, local }),
-                });
+            if (drifted.length > 0 || kept) {
+                const next = noteOf({ remote: drifted, local });
+
+                if (pairing.state !== "drift" || pairing.note !== next) {
+                    writePairing(db, deps, { ...pairing, state: "drift", note: next });
+                }
+
                 report.drift.push(item.id);
             } else if (local.length < before.length) {
                 const keep = hasReasonLine(pairing) || pairing.state === "pending";
@@ -1365,9 +1708,21 @@ export async function pullRemote(
                 });
             }
         }
-    });
+    };
 
-    return report;
+    if (!preview) {
+        inTransaction(db, pull);
+        return report;
+    }
+
+    rolledBack(db, pull);
+    return {
+        made: [],
+        updated: [],
+        drift: [],
+        ...(report.notes !== undefined ? { notes: report.notes } : {}),
+        preview: { make, update: report.updated, drift: report.drift },
+    };
 }
 
 /** `pair <ref> <connector> <key>`: one more pairing row on a local item; the next push brings the label outside. */

@@ -580,7 +580,7 @@ async function measure(host: Host): Promise<void> {
     };
 
     usage = reading;
-    host.redraw();
+    host.redraw("tmp-usage");
     await logReading(host, "tmp", {
         folder: scratch,
         totalKb: sessionTotalKb(reading),
@@ -632,7 +632,7 @@ export const tmpUsage: Feature = {
 
         if (touched.length > 0) {
             markSizeStale(touched);
-            host.redraw();
+            host.redraw("tmp-usage");
         }
     },
     sidebars: [{ id: TMP_PANE, title: "Session files", draw: tmpPane }],

@@ -192,6 +192,10 @@ struct MarkdownWebView: NSViewRepresentable {
     var onProperties: (([MarkdownProperty]) -> Void)? = nil
     /// Files dropped onto the page. nil = the page keeps AppKit's own handling.
     var onDropFiles: (([URL]) -> Void)? = nil
+    /// The page stays whole after it leaves the window and comes back for the same key (`MarkdownWebKept`): a tab
+    /// switch back to a note shows it at once. It is asked when the page comes and when it leaves, so a tab that
+    /// closed meanwhile answers nil. nil = the page is given up as before.
+    var keepKey: (() -> String?)? = nil
     /// The file being shown. Its images and JSON files resolve against its
     /// folder; nil = the page shows no local media.
     var documentURL: URL? = nil
@@ -227,7 +231,14 @@ struct MarkdownWebView: NSViewRepresentable {
         // thread on every tab switch (39% of a switch's main-thread time) and left the page blank until the template
         // loaded. Without a spare, build one as before.
         context.coordinator.renderReady = context.environment.genRenderReady
-        if let spare = MarkdownWebSpare.shared.take(for: context.coordinator) {
+        if let web = context.coordinator.woken {
+            // A kept page (`MarkdownWebKept`): it has its article, its scroll position and its messages wired.
+            RenderProbe.hit("md.webView.kept")
+            context.coordinator.wake()
+            proxy?.web = web
+            return web
+        }
+        if let spare = MarkdownWebSpare.shared.take(for: context.coordinator) ?? MarkdownWebKept.shared.reuseOldest(for: context.coordinator) {
             let web = spare.web
             web.onDropFiles = { [weak coordinator = context.coordinator] urls in
                 coordinator?.parent.onDropFiles?(urls)
@@ -264,14 +275,21 @@ struct MarkdownWebView: NSViewRepresentable {
     /// (`MarkdownWebSpare.recycle`), so the next tab switch renders into a loaded page instead of building one.
     static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.renderReady = nil
+        // A page that shows a failure is not worth keeping: the next visit renders again.
+        let failed = coordinator.currentNotice != nil
         coordinator.hideNotice()
-        coordinator.web = nil
         if coordinator.parent.proxy?.web === web {
             coordinator.parent.proxy?.web = nil
         }
-        if let page = web as? MarkdownDropWebView {
-            MarkdownWebSpare.shared.recycle(page, media: coordinator.media)
+        guard let page = web as? MarkdownDropWebView else {
+            coordinator.web = nil
+            return
         }
+        if !failed, let key = coordinator.parent.keepKey?(), MarkdownWebKept.shared.keep(key, coordinator: coordinator, web: page) {
+            return
+        }
+        coordinator.web = nil
+        MarkdownWebSpare.shared.recycle(page, media: coordinator.media)
     }
 
     /// Transparent, so the SwiftUI vault background shows through the margins, and pinch to zoom: a pinch magnifies the
@@ -376,9 +394,18 @@ struct MarkdownWebView: NSViewRepresentable {
                 c.eval("window.gnFindStep(\(find.delta))")
             }
         }
+        c.finishWake()
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    /// A page kept for `keepKey` comes back with its own coordinator: it knows what the page already shows.
+    func makeCoordinator() -> Coordinator {
+        if let key = keepKey?(), let kept = MarkdownWebKept.shared.take(key) {
+            kept.coordinator.parent = self
+            kept.coordinator.woken = kept.web
+            return kept.coordinator
+        }
+        return Coordinator(self)
+    }
 
     /// A page problem: the host's log, the perf log and the unified log (`log show --predicate 'subsystem ==
     /// "genesiskit"'`), so it can be found in an app whose perf log is off.
@@ -470,6 +497,47 @@ struct MarkdownWebView: NSViewRepresentable {
         var ready = false
         /// The enclosing `GenRenderSwap`'s signal: called when a render has built the page.
         var renderReady: GenRenderReady?
+        /// A kept page between `makeCoordinator` and `makeNSView`: held here, because `web` is weak.
+        var woken: MarkdownDropWebView?
+        /// Out of the window, in `MarkdownWebKept`: the page's messages (a scroll, a section) are not the reader's.
+        private(set) var parked = false
+        private var waking = false
+        private var rendersAtWake = 0
+        /// Renders sent to the page that have not answered yet.
+        private var rendersInFlight = 0
+        var rendering: Bool { rendersInFlight > 0 }
+
+        func park() {
+            parked = true
+            // A video that plays on would be heard from a page nobody sees.
+            eval("document.querySelectorAll('video,audio').forEach(function(m){m.pause()})")
+        }
+
+        func unpark() {
+            parked = false
+        }
+
+        /// The kept page is back in a pane. `finishWake` follows at the end of the same `updateNSView`.
+        func wake() {
+            woken = nil
+            parked = false
+            waking = true
+            rendersAtWake = renderTag
+        }
+
+        /// A kept page whose text is still the note's shows at once; one whose note changed meanwhile was sent a
+        /// render by the update, and that render reports as any other. The section and the find count are the
+        /// page's own again (the outline and the find bar followed another tab meanwhile).
+        func finishWake() {
+            guard waking else { return }
+            waking = false
+            guard renderTag == rendersAtWake else { return }
+            eval("window.gnWake&&window.gnWake()")
+            if let q = activeFindQuery {
+                eval("window.gnFind(\(MarkdownWebView.jsString(q)),true,\(activeFindOptions))")
+            }
+            renderReady?()
+        }
         var pending: String?
         var lastMarkdown: String?
         var lastScrollTarget: String?
@@ -675,12 +743,25 @@ struct MarkdownWebView: NSViewRepresentable {
             if renderedOnce && !same { MainActor.assumeIsolated { hideNotice() } }
             renderedOnce = true
             renderedDocument = parent.documentURL
+            let sent = PerfLog.now()
+            let bytes = body.utf8.count
+            rendersInFlight += 1
             web?.evaluateJavaScript(
                 "window.gnRender(\(MarkdownWebView.jsString(body)),\(props),\(editable),\(vocabulary),\(mediaJSON),\(parent.lineNumbers),\(tag),\(same))"
             ) { [weak self] result, error in
+                self?.rendersInFlight -= 1
                 if let error {
                     MarkdownWebView.report("render \(tag) call failed: \(error.localizedDescription)")
                 } else {
+                    // What the page needed for this text (markdown-it, the highlighter, the DOM), as the host waits
+                    // for it, and where the page spent it (`gnPhases`: markdown, sanitize, layout and the rest, in ms).
+                    // Only a slow one is written: a split view renders on every typing beat.
+                    if let sent, CFAbsoluteTimeGetCurrent() - sent >= 0.1 {
+                        PerfLog.since("markdown.page.render bytes=\(bytes)", sent)
+                        self?.web?.evaluateJavaScript("JSON.stringify(window.gnPhases||null)") { phases, _ in
+                            PerfLog.mark("markdown.page.phases bytes=\(bytes) \(phases as? String ?? "none")")
+                        }
+                    }
                     self?.renderReady?()
                     // A render that drew takes a failure notice away (Retry worked, or the text was fixed).
                     if (result as? String) == "ok" {
@@ -749,6 +830,10 @@ struct MarkdownWebView: NSViewRepresentable {
         /// The page's web process died (memory pressure): the page is blank until it loads again, and the text
         /// is sent again once it is ready.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            if parked {
+                MainActor.assumeIsolated { MarkdownWebKept.shared.forget(self) }
+                return
+            }
             ready = false
             processEnds += 1
             // A page whose process ends again before it ever got ready would only loop: the reader gets Retry.
@@ -851,7 +936,7 @@ struct MarkdownWebView: NSViewRepresentable {
         func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
             // Only the page's own script talks to Swift. Frames are stripped and
             // refused by the CSP; this is the last check if one ever appears.
-            guard message.frameInfo.isMainFrame,
+            guard message.frameInfo.isMainFrame, !parked,
                   let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
             switch type {
             case "ready":

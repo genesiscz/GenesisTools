@@ -19,6 +19,21 @@ export type WatchChanges =
     | { kind: "changes"; clock: string; changes: WatchChange[]; fenceMs: number }
     | { kind: "lost"; reason: WatchLoss; detail?: string };
 
+/** Why `release` ended a watch: nobody used it for the idle time, or its folder is gone. */
+export type WatchReleaseReason = "idle" | "gone";
+/** Why `release` kept a watch of its own: open in this process, used within the idle time, or another client holds it. */
+export type WatchKeepReason = "in-use" | "recent" | "subscribed" | "holders-unknown";
+
+export type WatchRelease =
+    | {
+          ok: true;
+          released: Array<{ root: string; reason: WatchReleaseReason }>;
+          kept: Array<{ root: string; reason: WatchKeepReason }>;
+          /** Roots the daemon no longer watched (it restarted, or someone else ended them): dropped from the ledger. */
+          forgotten: string[];
+      }
+    | { ok: false; detail: string };
+
 export interface WatchedRoot {
     /** Changes when a new daemon or stream replaced the one that made earlier clocks. */
     readonly instance: string;
@@ -46,5 +61,11 @@ export interface WatchDriver {
     available(): Promise<{ ok: true; version: string } | { ok: false; reason: string }>;
     /** `gitDir` and the driver's own cookies are never reported as changes. */
     open(spec: { root: string; gitDir: string }): Promise<WatchOpen>;
+    /**
+     * Ends the watches this program added (never one another program added) that no process of it used for `idleMs`,
+     * or whose folder is gone, unless another client still holds them. A driver whose watches end with the process
+     * answers with empty lists. `dryRun` reports what it would end and ends nothing.
+     */
+    release(options: { idleMs: number; dryRun?: boolean }): Promise<WatchRelease>;
     dispose(): Promise<void>;
 }

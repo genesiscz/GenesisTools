@@ -298,6 +298,11 @@ export function hubLink(
     return linkOn(probe, "hub", `hub?${pairs.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&")}`);
 }
 
+/** A work item (`w_8hrsi77f`) in the hub's Work mode, its detail open. */
+export function workItemLink(probe: GenesisProbe, ref: string): string | undefined {
+    return linkOn(probe, "hub", `hub?work=${encodeURIComponent(ref)}`);
+}
+
 /** Scrolls a live Claude session to where DECISION `n` was first asked. */
 export function decisionLink(probe: GenesisProbe, session: string, n: number): string | undefined {
     return linkOn(probe, "claude-find", `claude/find/${encodeURIComponent(session)}/decision/${n}`);

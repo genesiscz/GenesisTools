@@ -199,7 +199,7 @@ test("a stalled sound recovery ends the stop at its deadline and keeps .piece/ f
             },
         });
         expect(calls).toBeGreaterThan(1);
-        expect(state.warning).toContain("sound recovery did not finish within 0.2s");
+        expect(state.warning).toContain("Sound recovery did not finish within 0.2s");
         expect(state.stopReason).toBe("requested");
         const events = readFileSync(join(folder, ".piece", "sound-events.jsonl"), "utf8")
             .trim()
@@ -624,7 +624,7 @@ describe("the recorder keeps the meeting's sound", () => {
             expect(store.read(created.id)?.recording?.audio).toMatchObject({ files: expectedFiles });
             if (mode === "--fixture-no-mic-grant") {
                 expect(kept.filter((row) => row.kept === "normal").map((row) => row.source)).toEqual(["system"]);
-                expect(state.warning?.match(/the microphone is not granted/g)).toHaveLength(1);
+                expect(state.warning?.match(/the microphone is not granted/gi)).toHaveLength(1);
             }
         }
     );
@@ -634,7 +634,7 @@ describe("the recorder keeps the meeting's sound", () => {
 
         expect(requests[0]?.audio?.sources).toEqual(["mic", "system"]);
         expect(requests.slice(1).map((request) => request.audio?.sources)).toEqual([["system"]]);
-        expect(state.warning).toContain("the microphone is not granted");
+        expect(state.warning).toContain("The microphone is not granted");
     });
 
     test("a track with startMs -240 gets a zeroAt 0.24 s before the first frame", async () => {

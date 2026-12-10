@@ -14,11 +14,37 @@ import type {
 import { atom, read, update } from "claude-code";
 import type { FlippedFiles, FoldAll, ShownCalls } from "../types";
 import { agentClock } from "./agent-clock";
-import { agentModelStep, spawnWithModel } from "./agent-model";
+import { agentModelStep, noteMode, spawnWithModel, streamTakesModel } from "./agent-model";
 import { agentsBand, agentsRow, noteTranscript, recordSpawn } from "./agents-band";
 import { askOnRow } from "./ask-row";
 import { bandTree } from "./band";
 import { cacheBand, cacheRow, markEnded } from "./cache-band";
+import {
+    drawScriptRow,
+    groupHeaders,
+    isScriptGroup,
+    loopOf,
+    noteContext,
+    noteScriptCall,
+    noteScriptCallEnd,
+    noteUnfolded,
+    openedByPerson,
+    planRow,
+    repeatChip,
+    runOutput,
+    SCRIPT_ERROR,
+    scriptStep,
+    thrownScriptRow,
+} from "./codemode";
+import {
+    contextChip,
+    contextLedger,
+    isRowOpen,
+    noteAppended,
+    setRowOpen,
+    THINK_PREFIX,
+    thinkingRow,
+} from "./context-ledger";
 import { decisions, decisionsChip } from "./decisions";
 import { primeGenesisProbe } from "./genesis";
 import { gitBand, gitRows, recordCheckout } from "./git-band";
@@ -53,7 +79,8 @@ import {
     rememberToolPaths,
     takeLinkedPullRequestNote,
 } from "./links";
-import { startLiveClock } from "./live";
+import { liveDue, setLiveSeconds, startLiveClock } from "./live";
+import { noteRedraw, profiled } from "./render-profile";
 import { resumeGuard } from "./resume-guard";
 import {
     type CallSection,
@@ -93,6 +120,7 @@ import { progressSuffix, spinner } from "./spinner";
 import { clearStall, noteStop, stallCatcher, stallRow } from "./stall";
 import { tmpRow, tmpUsage } from "./tmp-usage";
 import { callTimeOf, noteCallTime } from "./tool-time";
+import { drawsMessage, messageRow, sendRow, view, viewChip } from "./view";
 
 // The full-diff mod. When the diff hook (`tools agents hooks`) cut a Bash call's message, it wrote the
 // whole diff to ~/.genesis-tools/agents/hook-diffs/<tool_use_id>.md. This draws those hunks with Claude
@@ -137,7 +165,12 @@ const notesOf = noteIndex();
  * row at the same moment (2026-12-02 18:43Z: eight group renders of 3 to 8 calls ended within 6 ms of each other
  * after 3.2 to 5.7 s, while the engine clock ticked on time). A read that changes what a row draws asks for a redraw.
  */
-const heldDiffs = heldByKey<Diffs>({ freshMs: NOTE_LIST_MS, same: sameDiffs });
+const heldDiffs = heldByKey<Diffs>({
+    freshMs: NOTE_LIST_MS,
+    same: sameDiffs,
+    blank: (diffs) => diffs.sections.length === 0 && diffs.syncs.size === 0 && diffs.omitted.length === 0,
+    changed: (_key, first) => noteRedraw(first ? "diffs.first" : "diffs.changed"),
+});
 /** Reads whose end already asks for a redraw, so rows that share one read ask once. */
 const redrawAfter = new WeakSet<Promise<boolean>>();
 /** How long a row with nothing held waits for its first read before it draws without diffs and redraws when they come. */
@@ -189,13 +222,37 @@ function sameDiffs(held: Diffs, read: Diffs): boolean {
     return shape(held) === shape(read);
 }
 
-/** Asks for one redraw when `refresh` changes what is held; draws that share one read ask once. */
+/**
+ * How long changed reads wait to share one redraw. Every redraw draws every row of the transcript again, and rows
+ * that came into view while scrolling each ended their first read at its own moment, one redraw each.
+ */
+const DIFFS_REDRAW_MS = 250;
+/** A live redraw due this soon takes the place of a held read's redraw. */
+const LIVE_SOON_MS = 1_000;
+let diffsRedrawDue = false;
+
+/** Asks for one redraw when `refresh` changes what is held; reads that end within `DIFFS_REDRAW_MS` share it. */
 function redrawOnChange(reader: Host, refresh: Promise<boolean>): void {
     if (!redrawAfter.has(refresh)) {
         redrawAfter.add(refresh);
-        void refresh.then((changed) => {
-            if (changed) {
-                reader.redraw();
+        void refresh.then(async (changed) => {
+            if (!changed || diffsRedrawDue) {
+                return;
+            }
+
+            diffsRedrawDue = true;
+
+            try {
+                await reader.sleep?.(DIFFS_REDRAW_MS);
+            } finally {
+                diffsRedrawDue = false;
+                const due = liveDue();
+
+                // The live clock redraws within a second anyway: a band part whose time moved draws then, and a
+                // redraw now would draw every row of the transcript twice a second (2026-12-09, mods.render).
+                if (due === undefined || due - Date.now() > LIVE_SOON_MS) {
+                    reader.redraw("held-read");
+                }
             }
         });
     }
@@ -873,7 +930,10 @@ function hostOf($: EngineInterface): Host {
         scroll: (requestId) => $.ui.scroll({ to: { requestId }, block: "start" }),
         openUrl: (url) => run(["open", url], { timeoutMs: 10_000 }),
         toast: (text) => $.ui.toast(text),
-        redraw: () => $.ui.invalidate("ui.render"),
+        redraw: (why) => {
+            noteRedraw(why);
+            $.ui.invalidate("ui.render");
+        },
     };
 }
 
@@ -963,6 +1023,8 @@ const FEATURES: Feature[] = [
     agentsBand,
     hookLedger,
     stallCatcher,
+    view,
+    contextLedger,
 ];
 
 /**
@@ -1078,10 +1140,14 @@ export const register: Register = (on) => {
         }
 
         rememberToolPaths(e);
+        const settings = await settingsOf(host);
+        // A code-mode script's call joins its script (in memory now; its state is written behind the call).
+        const scriptCtx = noteContext($, host, settings);
+        const scriptCall = noteScriptCall(scriptCtx, e);
 
         // The start time the toolTime mod draws on the row: a read and a write of session state, so only while the
         // mod is on (it is off by default) and not on every call.
-        if ((await settingsOf(host)).toolTime.enabled) {
+        if (settings.toolTime.enabled) {
             await noteCallTime($, e.tool_use_id).catch((error: unknown) =>
                 logMod(host, "toolTime", { error: String(error) })
             );
@@ -1091,6 +1157,16 @@ export const register: Register = (on) => {
 
         try {
             const result = await next(e);
+
+            if (scriptCall) {
+                noteScriptCallEnd(
+                    scriptCtx,
+                    e,
+                    scriptCall,
+                    result.deny !== undefined || result.isError === true,
+                    result.result
+                );
+            }
 
             await recordCheckout(host, e);
             afterTools({ host, event: e, features: liveFeatures() });
@@ -1156,8 +1232,13 @@ export const register: Register = (on) => {
             );
         }
 
-        if (settings.agentModel.enabled) {
+        if (settings.agentModel.enabled && streamTakesModel()) {
             stream = streamOf(agentModelStep(stream, settings.agentModel.format));
+        }
+
+        // Notes each REPL script the loop sends, so the calls that follow are tied to it (`codemode.tsx`).
+        if (settings.codemode.enabled) {
+            stream = streamOf(scriptStep(stream, loopOf(e.agentId)));
         }
 
         if (settings.links.enabled && e.agentId === undefined) {
@@ -1188,6 +1269,7 @@ export const register: Register = (on) => {
     });
 
     on("classic.*", async ($, e, next) => {
+        noteMode(e);
         noteTranscript(e);
         await noteStop(hostOf($), e);
         const result = await next(e);
@@ -1283,6 +1365,11 @@ export const register: Register = (on) => {
                 void notePanes($);
                 const host = hostOf($);
                 const reader = backgroundHost ?? host;
+                // `mods.live.seconds` for the times this band draws; a changed setting counts from the next draw.
+                void settingsOf(reader).then(
+                    (settings) => setLiveSeconds(settings.live.seconds),
+                    () => undefined
+                );
                 const ui = $.ui.resolve(e);
                 const columns = e.props.bodyColumns;
                 // Each part as last read, read again behind this draw (`heldBand`); the key names the drawing's surface
@@ -1296,6 +1383,9 @@ export const register: Register = (on) => {
                     hooks: row("hooks", () => hooksChip(reader, ui)),
                     decisions: chip("decisions", () => decisionsChip(reader, ui)),
                     inbox: chip("inbox", () => inboxChip(reader, ui)),
+                    codemode: chip("codemode", async () => repeatChip(ui, (await settingsOf(reader)).codemode)),
+                    view: chip("view", () => viewChip(reader, ui)),
+                    context: chip("context", () => contextChip(reader, ui)),
                     stall: row("stall", () => stallRow(reader, ui)),
                     cache: row("cache", () => cacheRow(reader, ui)),
                     agents: row(`agents ${columns}`, () => agentsRow(reader, ui, columns)),
@@ -1316,7 +1406,11 @@ export const register: Register = (on) => {
                 const chips = [
                     shownChip(parts.decisions, "decisions"),
                     shownChip(parts.inbox, "inbox"),
+                    shownChip(parts.codemode, "codemode"),
                     hooks ? { element: hooks, width: hooksChipWidth() } : null,
+                    shownChip(parts.context, "context"),
+                    // Last, so the 🔧 sits at the band's top right.
+                    shownChip(parts.view, "view"),
                 ].filter((held) => held !== null);
                 // The first row gives the chips their text and a column before each. `bodyColumns` already leaves out the
                 // engine's five columns at the right end, which hold its `[-]`.
@@ -1414,40 +1508,150 @@ export const register: Register = (on) => {
         )
     );
 
-    on("ui.render", { component: "ToolGroup" }, ($, e, next) =>
+    // `mods.view.injected` and `mods.view.thinking` (`context-ledger.tsx`): every stored row passes here before it is
+    // kept. An injected row goes into the Context ledger; a main-loop thinking block gets a placed row right after it.
+    on("session.append", async ($, e, next) => {
+        const id = noteAppended(e, settingsNow().view);
+        const kept = await next(e);
+
+        if (id) {
+            void $.ui
+                .place({ id })
+                .catch((error: unknown) =>
+                    logMod(hostOf($), "view", { event: "place-failed", id, error: String(error) })
+                );
+        }
+
+        return kept;
+    });
+
+    // A placed thinking row of this plugin (`mods.view.thinking`); any other placed row passes on.
+    on("ui.render", { component: "Placed" }, async ($, e, next) => {
+        if (!e.props.id.startsWith(THINK_PREFIX)) {
+            return next(e);
+        }
+
+        const id = e.props.id;
+        const fold = { open: await isRowOpen($, id), toggle: (open: boolean) => void setRowOpen($, id, open) };
+        const drawn = thinkingRow($.ui.resolve(e), id, settingsNow().view.thinking, fold);
+
+        return drawn ?? next(e);
+    });
+
+    // `mods.view.messages`: a message another agent, teammate or session sent, which Claude Code folds to one line that
+    // names the sender, draws its first lines or all of it. ctrl+o (`isExpanded`) keeps the engine's row.
+    on("ui.render", { component: "UserMessage" }, ($, e, next) =>
         stoppable(
             next.signal,
             async () => {
-                const ui = $.ui.resolve(e);
-                // The mark is for the diff hook of later calls; this drawing does not wait for it.
-                void announceScriptRows(
-                    $,
-                    e.props.calls.map((call) => call.tool_use_id)
-                );
-                const drawn = await timedPart(
-                    hostOf($),
-                    "group.diffs",
-                    withGroupDiffs($, e.props, e.requestId, ui, await next(e)),
-                    { calls: e.props.calls.length }
-                );
-                const calls = e.props.calls.map((call) => ({ tool: call.tool, input: call.input }));
+                const mode = (await settingsOf(hostOf($))).view.messages;
 
-                // An unfolded group's rows draw their own times.
-                const time = e.props.isExpanded
-                    ? undefined
-                    : await callTimeOf(
-                          $,
-                          hostOf($),
-                          e.props.calls.map((call) => call.tool_use_id)
-                      );
+                if (!drawsMessage(e.props, mode)) {
+                    return next(e);
+                }
 
-                return askOnRow(hostOf($), ui, drawn, {
-                    id: e.requestId,
-                    isRunning: e.props.isActive || e.props.isExpanded,
-                    calls,
-                    time,
-                });
+                const key = `msg:${e.props.text.length}:${e.props.text.slice(0, 120)}`;
+                const fold = {
+                    open: await isRowOpen($, key),
+                    toggle: (open: boolean) => void setRowOpen($, key, open),
+                };
+
+                return messageRow($.ui.resolve(e), e.props, { mode, key: e.requestId, fold });
             },
+            () => abandoned($, e)
+        )
+    );
+
+    on("ui.render", { component: "ToolGroup" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            () =>
+                profiled(hostOf($), "ToolGroup", async (phase) => {
+                    const ui = $.ui.resolve(e);
+
+                    // `mods.codemode`: a group line of a script's calls ("Read 1 file") unfolds into the calls' rows, so
+                    // each draws as `Read(<path>)` or folds under its script's summary (Martin, 2026-12-07).
+                    // Claude Code passes `isExpanded` on to the rows, so the rows are told the unfold was the mod's.
+                    if (
+                        isScriptGroup(e.props.calls) &&
+                        (await phase("settings", settingsOf(hostOf($)))).codemode.enabled
+                    ) {
+                        const ids = e.props.calls.map((call) => call.tool_use_id);
+                        noteUnfolded(ids, !e.props.isExpanded);
+
+                        if (!e.props.isExpanded) {
+                            e = { ...e, props: { ...e.props, isExpanded: true } };
+                        }
+                    }
+
+                    // `mods.view.groups` `unfold`: every group line draws its calls as rows, as ctrl+o does.
+                    if (
+                        !e.props.isExpanded &&
+                        (await phase("settings", settingsOf(hostOf($)))).view.groups === "unfold"
+                    ) {
+                        e = { ...e, props: { ...e.props, isExpanded: true } };
+                    }
+
+                    // The mark is for the diff hook of later calls; this drawing does not wait for it.
+                    void announceScriptRows(
+                        $,
+                        e.props.calls.map((call) => call.tool_use_id)
+                    );
+                    const engine = await phase("engine", next(e));
+                    const drawn = await phase(
+                        "diffs",
+                        timedPart(hostOf($), "group.diffs", withGroupDiffs($, e.props, e.requestId, ui, engine), {
+                            calls: e.props.calls.length,
+                        })
+                    );
+                    const { Box } = ui;
+                    const settings = await settingsOf(hostOf($));
+                    // A script's header (its description and code) above the group line that holds its earliest call.
+                    const heads =
+                        settings.codemode.enabled && isScriptGroup(e.props.calls)
+                            ? await phase(
+                                  "headers",
+                                  groupHeaders($, ui, {
+                                      groupId: e.requestId,
+                                      callIds: e.props.calls.map((call) => call.tool_use_id),
+                                      code: settings.codemode,
+                                  })
+                              )
+                            : null;
+                    const shown = heads ? (
+                        <Box key={`${e.requestId}:with-head`} flexDirection="column">
+                            {heads}
+                            {drawn}
+                        </Box>
+                    ) : (
+                        drawn
+                    );
+                    const calls = e.props.calls.map((call) => ({ tool: call.tool, input: call.input }));
+
+                    // An unfolded group's rows draw their own times.
+                    const time = e.props.isExpanded
+                        ? undefined
+                        : await phase(
+                              "time",
+                              callTimeOf(
+                                  $,
+                                  hostOf($),
+                                  e.props.calls.map((call) => call.tool_use_id)
+                              )
+                          );
+
+                    return phase(
+                        "ask",
+                        Promise.resolve(
+                            askOnRow(hostOf($), ui, shown, {
+                                id: e.requestId,
+                                isRunning: e.props.isActive || e.props.isExpanded,
+                                calls,
+                                time,
+                            })
+                        )
+                    );
+                }),
             () => abandoned($, e)
         )
     );
@@ -1455,50 +1659,149 @@ export const register: Register = (on) => {
     on("ui.render", { component: "ToolUse" }, ($, e, next) =>
         stoppable(
             next.signal,
-            async () => {
-                const ui = $.ui.resolve(e);
-                const { tool, input, output, tool_use_id, isRunning } = e.props;
-                void announceScriptRows($, [tool_use_id]);
-                const drawn = await timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, await next(e)));
+            () =>
+                profiled(hostOf($), "ToolUse", async (phase) => {
+                    const ui = $.ui.resolve(e);
+                    const { tool, input, output, tool_use_id, isRunning } = e.props;
+                    void announceScriptRows($, [tool_use_id]);
+                    const settings = await phase("settings", settingsOf(hostOf($)));
 
-                const time = await callTimeOf($, hostOf($), [tool_use_id]);
+                    // `mods.codemode`: a script's rows (one line, folded, marked) and a thrown script as one red line.
+                    if (settings.codemode.enabled) {
+                        if (
+                            tool_use_id.startsWith(SCRIPT_ERROR) &&
+                            settings.codemode.errors === "line" &&
+                            !openedByPerson(e.props)
+                        ) {
+                            return thrownScriptRow(ui, tool_use_id, output);
+                        }
 
-                return askOnRow(hostOf($), ui, drawn, {
-                    id: tool_use_id,
-                    isRunning,
-                    calls: [{ tool, input, output }],
-                    time,
-                });
-            },
+                        const plan = tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
+                            ? await phase("plan", planRow($, e.props, settings.codemode, { claim: true }))
+                            : undefined;
+
+                        if (plan) {
+                            return phase(
+                                "script",
+                                drawScriptRow($, {
+                                    host: hostOf($),
+                                    ui,
+                                    props: e.props,
+                                    plan,
+                                    settings,
+                                    engine: async (shown) =>
+                                        timedPart(
+                                            hostOf($),
+                                            "call.diffs",
+                                            withCallDiffs(
+                                                $,
+                                                e.props,
+                                                ui,
+                                                await phase(
+                                                    "engine",
+                                                    next({ ...e, props: { ...e.props, input: shown } })
+                                                )
+                                            )
+                                        ),
+                                })
+                            );
+                        }
+                    }
+
+                    // `mods.view.sendRow`: a SendMessage the model sent itself draws its recipient and first line.
+                    const isSend =
+                        tool === "SendMessage" &&
+                        !tool_use_id.startsWith(SCRIPT_CALL_PREFIX) &&
+                        settings.view.sendRow === "label";
+                    const engine = isSend ? sendRow(ui, e.props) : await phase("engine", next(e));
+                    const drawn = await phase(
+                        "diffs",
+                        timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, engine))
+                    );
+
+                    const time = await phase("time", callTimeOf($, hostOf($), [tool_use_id]));
+
+                    return phase(
+                        "ask",
+                        Promise.resolve(
+                            askOnRow(hostOf($), ui, drawn, {
+                                id: tool_use_id,
+                                isRunning,
+                                calls: [{ tool, input, output }],
+                                time,
+                            })
+                        )
+                    );
+                }),
             () => abandoned($, e)
         )
     );
 
     // The line fold (`line-fold.tsx`): a Write over an existing file or an Edit whose diff is past
     // `mods.diff.foldAfterLines` draws its first lines and `show all`, also when a REPL script made the call (its
-    // calls are rows of their own). With `mods.diff.scriptWrites` `line`, a script's Write is one line instead. The ctrl+o transcript and `--verbose` draw it whole, as the engine does.
-    on(
-        "ui.render",
-        { component: "ToolResult", surface: "terminal", props: { tool: ["Write", "Edit"] } },
-        ($, e, next) =>
-            stoppable(
-                next.signal,
-                async () => {
+    // calls are rows of their own). With `mods.codemode.writes` `line`, a script's Write is one line instead. The ctrl+o transcript and `--verbose` draw it whole, as the engine does.
+    on("ui.render", { component: "ToolResult", surface: "terminal" }, ($, e, next) =>
+        stoppable(
+            next.signal,
+            () =>
+                profiled(hostOf($), "ToolResult", async (phase) => {
+                    const all = await phase("settings", settingsOf(hostOf($)));
+
+                    // `mods.codemode`: the result of a row the script's summary hides, or of a probe whose row says
+                    // `exists?`, draws nothing.
+                    if (
+                        all.codemode.enabled &&
+                        !openedByPerson(e.props) &&
+                        e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
+                    ) {
+                        const plan = await phase(
+                            "plan",
+                            planRow($, { ...e.props, input: undefined, isRunning: false }, all.codemode)
+                        );
+
+                        if (
+                            plan?.kind === "hidden" ||
+                            plan?.kind === "summary" ||
+                            (plan?.kind === "row" && plan.call?.probe && all.codemode.probes === "line") ||
+                            (plan?.kind === "row" &&
+                                all.codemode.results === "line" &&
+                                !plan.call?.breaks &&
+                                !plan.call?.failed &&
+                                !e.props.isErrored)
+                        ) {
+                            const { Box } = $.ui.resolve(e);
+
+                            return <Box key={`${e.props.tool_use_id}:result-hidden`} />;
+                        }
+
+                        // The first edit of a run of edits of one file draws the hunks of the whole run.
+                        const output =
+                            plan?.kind === "row" ? runOutput(e.props.tool_use_id, e.props.output) : e.props.output;
+
+                        if (output !== e.props.output) {
+                            e = { ...e, props: { ...e.props, output } };
+                        }
+                    }
+
+                    if (e.props.tool !== "Write" && e.props.tool !== "Edit") {
+                        return phase("engine", next(e));
+                    }
+
                     // The setting and a count from the stored hunks come first: a redraw with the fold off, or a diff under the
                     // limit, never builds the whole patch only to drop it.
-                    if (e.props.isErrored || e.props.isExpanded) {
+                    if (e.props.isErrored || openedByPerson(e.props)) {
                         return next(e);
                     }
 
-                    const settings = (await settingsOf(hostOf($))).diff;
+                    const settings = all.diff;
 
-                    // `mods.diff.scriptWrites` `line`: a code-mode script's Write draws as one line, whatever its diff.
+                    // `mods.codemode.writes` `line`: a code-mode script's Write draws as one line, whatever its diff.
                     const written =
                         e.props.tool === "Write" && e.props.tool_use_id.startsWith(SCRIPT_CALL_PREFIX)
                             ? writtenFile(e.props.output)
                             : undefined;
 
-                    if (written && settings.scriptWrites === "line") {
+                    if (written && all.codemode.writes === "line") {
                         const cwd = await $.session.cwd().catch(() => undefined);
 
                         return scriptWriteLine($.ui.resolve(e), {
@@ -1538,9 +1841,9 @@ export const register: Register = (on) => {
                     }
 
                     return foldedEdit(ui, { id, diff, limit, open: () => setWhole($, id, true) });
-                },
-                () => abandoned($, e)
-            )
+                }),
+            () => abandoned($, e)
+        )
     );
 };
 /**

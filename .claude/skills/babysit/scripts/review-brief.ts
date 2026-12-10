@@ -52,6 +52,9 @@ export interface ReviewBriefInput {
     delegate?: { manifest: ReviewManifest; effort: ReviewEffort };
 }
 
+/** The reviewer is a Sol worker on 6.1, not the catalog's newest Sol (6.2 runs only under a strict plan-it spec). */
+const REVIEW_MODEL = resolveOpenAiSubModel("sol61");
+
 export function reviewBrief({
     pr,
     title,
@@ -129,7 +132,7 @@ export function reviewSpawnCommand({ pr, wt, base, briefPath, postMerge }: Revie
         : ["--base", `origin/${base}`];
     const argv = [
         ...["tools", "codex", "spawn", "--mode", "review", "--pr", String(pr), ...target],
-        ...["--name", `bs-${pr}-review`, "--model", resolveOpenAiSubModel("sol"), "--write", "ask", "--cwd", wt],
+        ...["--name", `bs-${pr}-review`, "--model", REVIEW_MODEL, "--write", "ask", "--cwd", wt],
         ...["--label", `babysit pr${pr} review`, "--prompt-file", briefPath],
     ];
 

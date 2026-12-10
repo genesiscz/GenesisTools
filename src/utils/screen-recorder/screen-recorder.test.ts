@@ -47,6 +47,7 @@ import { readRecordingManifest, renameRecording } from "./library";
 import {
     callTimeoutFor,
     isLiveEntryAlive,
+    joinWarnings,
     type LiveNotification,
     LiveRecordingServer,
     listLiveRecordings,
@@ -433,6 +434,30 @@ describe("native capture over --control-stdin (a fake ax-tool)", () => {
         }
     });
 
+    test("a capture the deadline cut after it kept frames recorded: it ends as stopped, not as a failed stream", async () => {
+        const processes = await import("./process");
+        const run = spyOn(processes, "runCaptureProcess").mockResolvedValue({
+            exitCode: 0,
+            stdout: SafeJSON.stringify({
+                ok: true,
+                data: {
+                    frames: [{ path: "/tmp/piece/keep-0001.png", timestampMs: 0 }],
+                    firstFrameEpochMs: 1_794_000_034_000,
+                },
+            }),
+            stderr: "",
+            timedOut: true,
+            aborted: false,
+        });
+        try {
+            const result = await recorder.capture(request({ outDir: mkdtempSync(join(tmpdir(), "late-capture-")) }));
+            expect(result.frames).toHaveLength(1);
+            expect(result.endedEarly).toBe("stopped");
+        } finally {
+            run.mockRestore();
+        }
+    });
+
     test("an ax-tool whose help names no capture-blockers answers undefined, not an empty list", async () => {
         expect(await recorder.captureBlockers()).toBeUndefined();
         expect(recorder.supports.captureBlockers).toBe(false);
@@ -725,6 +750,22 @@ test("mutations from two clients share one recorder queue", async () => {
 });
 
 describe("live recordings", () => {
+    test("warnings join as sentences, never with a dangling '.;', and nothing is cut", () => {
+        expect(
+            joinWarnings([
+                "The continuous sound did not start at 12:50 (audio-record did not become ready). The sound is recorded inside the screen pieces; sound between two pieces can be missing.",
+                "capture failed 3 times in a row: the capture stream failed; it keeps trying",
+                "kept 2 sound file(s) a capture left behind",
+                "  ",
+                "is it slow?",
+            ])
+        ).toBe(
+            "The continuous sound did not start at 12:50 (audio-record did not become ready). The sound is recorded inside the screen pieces; sound between two pieces can be missing. Capture failed 3 times in a row: the capture stream failed; it keeps trying. Kept 2 sound file(s) a capture left behind. Is it slow?"
+        );
+        expect(joinWarnings([])).toBeUndefined();
+        expect(joinWarnings(["", " ; "])).toBeUndefined();
+    });
+
     test("a discard waits as long as a stop for the post-processing; other calls keep the short deadline", () => {
         const short = callTimeoutFor("pause", undefined);
         expect(callTimeoutFor("discard", undefined)).toBe(callTimeoutFor("stop", {}));
@@ -794,19 +835,34 @@ describe("live recordings", () => {
         expect(await client.listJobs()).toEqual([]);
 
         server.update({ frames: 3, warning: "a note" });
+        server.update({
+            warnings: ["the sound did not start at 12:50 (x). It is in the pieces.", "capture failed; it keeps trying"],
+        });
+        expect(readLiveRecording("meeting-m1", dir)).toMatchObject({
+            warning: "The sound did not start at 12:50 (x). It is in the pieces. Capture failed; it keeps trying.",
+            warnings: ["the sound did not start at 12:50 (x). It is in the pieces.", "capture failed; it keeps trying"],
+        });
         server.update({ warning: undefined });
         const saved = SafeJSON.parse(readFileSync(join(dir, "meeting-m1.json"), "utf8"), { strict: true });
 
         expect(saved).toMatchObject({ version: 1, state: "paused", frames: 3, controls: [...control.methods] });
         expect(saved).not.toHaveProperty("warning");
+        expect(saved).not.toHaveProperty("warnings");
 
         server.close("requested");
         await withTimeout(ended.promise, 2_000, new Error("ended event timed out"));
 
-        expect(events.map((event) => event.event)).toEqual(["state", "warning", "warning", "ended"]);
+        expect(events.map((event) => event.event)).toEqual(["state", "warning", "warning", "warning", "ended"]);
         expect(events.filter((event) => event.event === "warning").map((event) => event.params)).toEqual([
-            { warning: "a note" },
-            { warning: null },
+            { warning: "a note", warnings: ["a note"] },
+            {
+                warning: "The sound did not start at 12:50 (x). It is in the pieces. Capture failed; it keeps trying.",
+                warnings: [
+                    "the sound did not start at 12:50 (x). It is in the pieces.",
+                    "capture failed; it keeps trying",
+                ],
+            },
+            { warning: null, warnings: [] },
         ]);
         expect(existsSync(join(dir, "meeting-m1.json"))).toBe(false);
         expect(existsSync(join(dir, "meeting-m1.sock"))).toBe(false);
@@ -2369,6 +2425,29 @@ test("a peekaboo capture that exits 0 but says success false fails, instead of c
     }
 });
 
+test("native display output cut by its deadline, or empty, is a capture error the recording retries", async () => {
+    const commands = await import("@genesiscz/utils/process/bounded-command");
+    const late = Object.assign(new Error("Command deadline reached."), { code: "ETIMEDOUT" });
+    // The deadline fired, the late JSON was dropped, and the tool still exited 0 (2026-12-03 19:24).
+    const answers = [
+        { status: 0, stdout: "", stderr: "", signal: null, error: late },
+        { status: 0, stdout: "", stderr: "", signal: null },
+    ];
+    const recorder = new NativeFrameRecorder({ axTool: async () => ["/fixture/ax-tool"], launch: (argv) => argv });
+
+    for (const answer of answers) {
+        const run = spyOn(commands, "boundedCommand").mockImplementation(async ({ command }) =>
+            command.at(-1) === "screens" ? answer : { status: 0, stdout: "", stderr: "", signal: null }
+        );
+
+        try {
+            await expect(recorder.displays()).rejects.toBeInstanceOf(CaptureError);
+        } finally {
+            run.mockRestore();
+        }
+    }
+});
+
 test("peekaboo display output rejects incomplete JSON as a capture error", async () => {
     const commands = await import("@genesiscz/utils/process/bounded-command");
     const { PeekabooFrameRecorder } = await import("./peekaboo");
@@ -3005,6 +3084,19 @@ describe("never-capture windows (capture-blockers)", () => {
         expect(neverCapturePlan({ blockers: [], action: "fallback", quitApps })).toEqual({
             quit: [],
             frameSource: "auto",
+            preferTap: false,
+        });
+        // A read that failed: such a window may be there, so screenshots where one is found and the sound by the tap.
+        for (const action of ["fallback", "quit"] as const) {
+            expect(neverCapturePlan({ blockers: undefined, action, quitApps })).toEqual({
+                quit: [],
+                frameSource: "auto",
+                preferTap: true,
+            });
+        }
+        expect(neverCapturePlan({ blockers: undefined, action: "ignore", quitApps })).toEqual({
+            quit: [],
+            frameSource: "stream",
             preferTap: false,
         });
         // Only an allow-listed app with a launch time is quit; the rest gets the fallback.

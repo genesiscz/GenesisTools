@@ -5,11 +5,28 @@
  */
 import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
-import { ITEM_STATES, ITEM_TYPES, SEVERITIES } from "./model/vocab";
+import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
+import {
+    MACHINE_SETTING_PATHS,
+    REMINDER_IDS,
+    TRIGGER_BATTERY_MODES,
+    TRIGGER_EFFECTS,
+    TRIGGER_SKIP_REASONS,
+} from "./triggers/types";
 
 const state = z.enum(ITEM_STATES);
 const type = z.enum(ITEM_TYPES);
+
+/** Whom an item waits for, as a list row, an outline node and the dashboard carry it (no note). */
+export const waitingRowSchema = z.object({
+    who: z.string(),
+    what: z.enum(WAIT_KINDS),
+    since: z.string(),
+    link: z.string().optional(),
+    // Snooze (w_5ijkz4x5): the local day or minute the snooze ends.
+    until: z.string().optional(),
+});
 
 export const itemRowSchema = z.object({
     ref: z.string(),
@@ -20,10 +37,13 @@ export const itemRowSchema = z.object({
     title: z.string(),
     project: z.string(),
     slot: z.string().optional(),
+    parent: z.string().optional(),
+    children: z.number().int().optional(),
+    // Assignee (w_vzmvwho2): who should do it; the worker is who claimed it.
+    assignee: z.string().optional(),
+    // Outside blockers (w_v164gb6b): how many MRs, PRs or ADO items block it.
+    outsideBlockers: z.number().int().optional(),
 });
-
-/** A list row; with `fields` the caller picks columns, so each one is optional on the wire. */
-export const listRowSchema = itemRowSchema.partial();
 
 const pairingRowSchema = z.object({
     connector: z.string(),
@@ -34,6 +54,21 @@ const pairingRowSchema = z.object({
     driftDirection: z.enum(["local", "remote"]).optional(),
     note: z.string().optional(),
 });
+
+/**
+ * A list row; with `fields` the caller picks columns, so each one is optional on the wire. `updated` comes with
+ * order updated, `pairings` with a pairing filter.
+ */
+export const listRowSchema = itemRowSchema
+    .extend({
+        rank: z.string().optional(),
+        due: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        updated: z.string().optional(),
+        pairings: z.array(pairingRowSchema).optional(),
+        waiting: waitingRowSchema.optional(),
+    })
+    .partial();
 
 export type PairingRow = z.infer<typeof pairingRowSchema>;
 const pairings = z.array(pairingRowSchema).optional();
@@ -55,6 +90,64 @@ export const treeResultSchema = z.object({
     spotted: z.number().int(),
 });
 
+/** How many items are below one, on all levels, per state. */
+export const rollupSchema = z.object({
+    total: z.number().int(),
+    open: z.number().int(),
+    states: z.record(z.string(), z.number().int()),
+});
+
+export const outlineNodeSchema = itemRowSchema.extend({
+    type: z.union([type, z.literal("project")]),
+    key: z.string(),
+    above: z.string().nullable(),
+    via: z.enum(["root", "parent", "member"]),
+    depth: z.number().int(),
+    children: z.number().int(),
+    rollup: rollupSchema,
+    match: z.boolean(),
+    rank: z.string().optional(),
+    tags: z.array(z.string()),
+    for: z.string().optional(),
+    start: z.string().optional(),
+    due: z.string().optional(),
+    estimate: z.number().optional(),
+    updatedTs: z.string(),
+    createdTs: z.string(),
+    stateSinceTs: z.string(),
+    blockedBy: z.number().int(),
+    blocks: z.number().int(),
+    ready: z.boolean(),
+    hours: z.object({ estimate: z.number(), spent: z.number().optional(), left: z.number().optional() }).optional(),
+    checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
+    waiting: waitingRowSchema.optional(),
+    /** How many triggers it holds. */
+    triggers: z.number().int().optional(),
+    // Outside blockers (w_v164gb6b): how many MRs, PRs or ADO items block it; ready is false while any does.
+    outsideBlockers: z.number().int().optional(),
+});
+
+export const outlineResultSchema = z.object({
+    project: z.string().optional(),
+    nodes: z.array(outlineNodeSchema),
+    truncated: z.boolean(),
+});
+
+const counts = z.record(z.string(), z.number().int());
+
+export const facetsSchema = z.object({
+    projects: counts,
+    states: counts,
+    types: counts,
+    severities: counts,
+    tags: z.array(z.object({ tag: z.string(), count: z.number().int() })),
+    workers: z.array(z.object({ worker: z.string(), count: z.number().int() })),
+    /** Items per whom they wait for. */
+    waiting: counts,
+    // Assignee (w_vzmvwho2): items per assignee, spelled as most items spell it.
+    assignees: counts,
+});
+
 export const nextActionSchema = z.object({
     do: z.string(),
     call: z.object({ method: z.string(), params: z.record(z.string(), z.unknown()) }).optional(),
@@ -64,7 +157,7 @@ export const nextActionSchema = z.object({
 export const triageRowSchema = z.object({
     ref: z.string(),
     pairings,
-    group: z.enum(["spotted", "reopened-no-worker", "active-worker-gone", "spotted-in-finished"]),
+    group: z.enum(TRIAGE_GROUPS),
     type,
     state,
     title: z.string(),
@@ -74,8 +167,155 @@ export const triageRowSchema = z.object({
     severity: z.enum(SEVERITIES).optional(),
     spottedIn: z.object({ ref: z.string(), title: z.string(), state }).optional(),
     spottedBy: z.string().optional(),
+    spottedHarness: z.string().optional(),
+    createdTs: z.string(),
+    checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
     worker: z.string().optional(),
     next: z.array(nextActionSchema),
+});
+
+export const changeRowSchema = z.object({
+    seq: z.number().int(),
+    ts: z.string(),
+    item: z.string(),
+    project: z.string(),
+    kind: z.string(),
+    actor: z.string(),
+    surface: z.string().optional(),
+    request: z.string().optional(),
+    summary: z.string(),
+    data: z.unknown().optional(),
+});
+
+export const changesResultSchema = z.object({ changes: z.array(changeRowSchema), head: z.number().int() });
+
+export const uiGetResultSchema = z.object({
+    values: z.record(z.string(), z.object({ value: z.unknown(), rev: z.number().int() }).nullable()),
+});
+export const uiSetResultSchema = z.object({ rev: z.number().int() });
+
+export const watchResultSchema = z.object({ item: z.string(), watching: z.boolean() });
+export const watchingResultSchema = z.object({ items: z.array(z.string()) });
+
+export const tagRowSchema = z.object({
+    name: z.string(),
+    saved: z.boolean(),
+    scope: z.string(),
+    color: z.string().optional(),
+    note: z.string().optional(),
+    usages: z.number().int(),
+    open: z.number().int(),
+    variants: z.array(z.string()),
+    projects: z.array(z.string()),
+});
+
+export const tagsResultSchema = z.object({ tags: z.array(tagRowSchema) });
+export const tagSetResultSchema = z.object({ tag: tagRowSchema });
+export const tagRenameResultSchema = z.object({ items: z.number().int(), merged: z.boolean() });
+export const tagDeleteResultSchema = z.object({ items: z.number().int() });
+
+// Sprints (w_jdvvcrif): a named span of local days in one project; current holds today.
+export const sprintRowSchema = z.object({
+    id: z.string(),
+    project: z.string(),
+    name: z.string(),
+    start: z.string(),
+    end: z.string(),
+    current: z.boolean(),
+    createdTs: z.string(),
+    updatedTs: z.string(),
+});
+export const sprintsResultSchema = z.object({ today: z.string(), sprints: z.array(sprintRowSchema) });
+export const sprintSetResultSchema = z.object({ sprint: sprintRowSchema });
+export const sprintDeleteResultSchema = z.object({ sprint: sprintRowSchema });
+
+export const triggerDefSchema = z.object({
+    id: z.string(),
+    kind: z.string(),
+    target: z.string(),
+    on: z.string(),
+    arg: z.string().optional(),
+    effect: z.enum(TRIGGER_EFFECTS),
+    fromWait: z.literal(true).optional(),
+    addedTs: z.string(),
+});
+
+const triggerEventSchema = z.object({
+    id: z.string(),
+    label: z.string(),
+    arg: z.enum(["user", "state"]).optional(),
+});
+
+export const triggersResultSchema = z.object({
+    rows: z.array(
+        z.object({
+            item: z.string(),
+            project: z.string(),
+            title: z.string(),
+            def: triggerDefSchema,
+            label: z.string(),
+            url: z.string().optional(),
+            state: z.object({
+                lastCheckTs: z.string().nullable(),
+                nextCheckTs: z.string().nullable(),
+                failures: z.number().int(),
+                lastError: z.string().nullable(),
+            }),
+        })
+    ),
+    kinds: z.array(z.object({ id: z.string(), label: z.string(), events: z.array(triggerEventSchema) })),
+    scheduled: z.boolean().nullable(),
+    settings: z.object({
+        everyMinutes: z.number().int(),
+        onBattery: z.enum(TRIGGER_BATTERY_MODES),
+        batteryEveryMinutes: z.number().int(),
+    }),
+    // Reminders (w_q6oyrv10, w_uaw57n2p): the machine's setting of each reminder.
+    reminders: z.object({
+        due: z.object({ enabled: z.boolean(), hour: z.number().int() }),
+        wait: z.object({ enabled: z.boolean(), afterDays: z.number().int() }),
+    }),
+});
+
+/** A value of one machine setting: a switch, a number of minutes, hours or days, or the battery mode. */
+export const machineSettingValueSchema = z.union([z.boolean(), z.number(), z.string()]);
+
+/** `machineSet`: the setting, its value before (null: the default applied) and after, and the file it wrote. */
+export const machineSetResultSchema = z.object({
+    path: z.enum(MACHINE_SETTING_PATHS),
+    from: machineSettingValueSchema.nullable(),
+    to: machineSettingValueSchema.nullable(),
+    file: z.string(),
+});
+
+/** `triggersInstall`: the daemon task of the trigger checks, and whether it is registered after the call. */
+export const triggersInstallResultSchema = z.object({
+    task: z.string(),
+    installed: z.boolean(),
+    every: z.string(),
+    command: z.string(),
+});
+
+/**
+ * `triggersUninstall`: the daemon task of the trigger checks, whether it is registered after the call (a dry run: now)
+ * and whether this call removed it.
+ */
+export const triggersUninstallResultSchema = z.object({
+    task: z.string(),
+    installed: z.boolean(),
+    removed: z.boolean(),
+});
+
+export const triggerRunReportSchema = z.object({
+    at: z.string(),
+    power: z.enum(["ac", "battery", "unknown"]),
+    dryRun: z.boolean(),
+    checked: z.number().int(),
+    fired: z.array(z.object({ item: z.string(), trigger: z.string(), text: z.string() })),
+    failed: z.array(z.object({ item: z.string(), trigger: z.string(), error: z.string() })),
+    skipped: z.array(z.object({ reason: z.enum(TRIGGER_SKIP_REASONS), count: z.number().int() })),
+    // Reminders (w_q6oyrv10): told by this run, or that a dry run would tell.
+    reminded: z.array(z.object({ item: z.string(), reminder: z.enum(REMINDER_IDS), text: z.string() })),
 });
 
 /** The reply envelope every door returns (`Reply<T>` in `src/utils/output/reply.ts`). */
@@ -91,6 +331,7 @@ export function replySchemaOf(data: z.ZodType) {
                 severity: z.enum(["error", "warning", "info"]),
                 message: z.string(),
                 field: z.string().optional(),
+                data: z.unknown().optional(),
             })
         ),
         next: z.array(nextActionSchema),

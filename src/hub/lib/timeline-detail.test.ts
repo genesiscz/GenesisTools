@@ -327,7 +327,7 @@ beforeAll(async () => {
 function deps(overrides: Partial<TimelineDetailDeps> = {}): TimelineDetailDeps {
     return {
         git: (args, cwd) => git(args, cwd),
-        transcript: async () => ({ resolved: RESOLVED, turns: TURNS }),
+        transcript: async () => ({ resolved: RESOLVED, turns: TURNS.map((turn, index) => ({ turn, index })) }),
         changes: () => CHANGES,
         subagents: () => SUBAGENTS,
         prs: async () => [pr(scratch.root)],

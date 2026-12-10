@@ -120,6 +120,35 @@ function storedRow(overrides: Partial<DecisionRecord> = {}): DecisionRecord {
     };
 }
 
+describe("inbox item window", () => {
+    test("itemsSince keeps only items asked in the window and drops a session left with none", () => {
+        const old = storedRow({
+            id: "d_1_s-old",
+            sessionId: "s-old",
+            number: 1,
+            createdTs: "2026-03-01T08:00:00.000Z",
+        });
+        const recent = storedRow({
+            id: "d_2_s-new",
+            sessionId: "s-new",
+            number: 2,
+            createdTs: "2026-03-01T09:50:00.000Z",
+        });
+        const all = buildInbox({ sessions: [], scans: new Map(), rows: [old, recent], forms: [] });
+        const windowed = buildInbox({
+            sessions: [],
+            scans: new Map(),
+            rows: [old, recent],
+            forms: [],
+            itemsSince: Date.parse("2026-03-01T09:40:00.000Z"),
+        });
+
+        expect(all.map((session) => session.sessionId).sort()).toEqual(["s-new", "s-old"]);
+        expect(windowed.map((session) => session.sessionId)).toEqual(["s-new"]);
+        expect(windowed[0]?.waiting).toBe(1);
+    });
+});
+
 describe("decision option labels", () => {
     test("bare letters take the words of their prompt lines, which then leave the prompt (decision 31)", () => {
         const row = storedRow();

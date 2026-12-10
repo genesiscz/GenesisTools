@@ -7,7 +7,7 @@
  * turns whose lines contain the query are parsed and checked, so a hit on a JSON key never counts.
  */
 import { logger } from "@genesiscz/utils/logger";
-import { allTranscriptTurns } from "./load";
+import { allTranscriptTurns, FULL_PARSE_MAX_BYTES, transcriptByteSize } from "./load";
 import type { ResolvedTranscript } from "./resolve";
 import {
     indexedTurnAt,
@@ -16,6 +16,7 @@ import {
     type TurnIndex,
     type TurnIndexOptions,
     turnIndexOfTranscript,
+    usesTurnIndex,
 } from "./turn-index";
 import type { TranscriptTurn } from "./types";
 
@@ -35,6 +36,11 @@ export interface TranscriptSearchResult {
     /** 0-based global turn indices, ascending, at most `limit` of them. */
     turns: number[];
     truncated: boolean;
+    /**
+     * Set when the turns were not searched: a large session whose turn index is still being built (each read adds a
+     * capped part), or a query the byte scan cannot narrow. A whole parse of such a session is never started here.
+     */
+    incomplete?: true;
 }
 
 /** Whether a reader would find `lowerQuery` (already lower-cased) in the turn. */
@@ -231,6 +237,14 @@ export async function searchTranscript(
     const indexed = indexedMatches({ resolved, lowerQuery, options: indexOptions });
     if (indexed) {
         return resultOf({ sessionId: resolved.sessionId, matches: indexed, limit });
+    }
+
+    if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= FULL_PARSE_MAX_BYTES) {
+        logger.info(
+            { file: resolved.filePath, query: opts.query.length },
+            "transcript search: no ready turn index for a large session, so it is not parsed whole"
+        );
+        return { ...resultOf({ sessionId: resolved.sessionId, matches: [], limit }), incomplete: true };
     }
 
     const matches: number[] = [];

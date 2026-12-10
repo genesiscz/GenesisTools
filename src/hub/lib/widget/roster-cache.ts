@@ -157,6 +157,41 @@ export function readWarmStartRoster(root?: string): Promise<WidgetRoster | undef
     return readWidgetRosterCache({ root, maxAgeMs: WIDGET_ROSTER_WARM_START_MAX_AGE_MS });
 }
 
+/** Where a roster came from: the running widget watch's published cache, or a cold read of this process. */
+export type WidgetRosterOrigin = "widget-roster" | "scan";
+
+/**
+ * The session roster for any reader outside the widget (the session watch, `ai sessions active`): the running widget
+ * watch's published roster when it is fresh (about 3 ms; the watch follows every transcript and rewrites it on each
+ * change), else the same cold read the widget itself does (`streamWidgetRoster`). `prefer: "scan"` skips the cache;
+ * `prefer: "widget-roster"` refuses the cold read and returns undefined with no fresh cache.
+ */
+export async function currentWidgetRoster({
+    root,
+    prefer = "auto",
+}: {
+    root?: string;
+    prefer?: "auto" | WidgetRosterOrigin;
+} = {}): Promise<{ roster: WidgetRoster; origin: WidgetRosterOrigin } | undefined> {
+    if (prefer !== "scan") {
+        const cached = await readWidgetRosterCache({ root });
+        if (cached && !cached.backfill) {
+            return { roster: cached, origin: "widget-roster" };
+        }
+
+        if (prefer === "widget-roster") {
+            return undefined;
+        }
+
+        logger.debug(
+            { root, backfill: !!cached?.backfill },
+            "no complete widget roster cache; reading the roster cold"
+        );
+    }
+
+    return { roster: await streamWidgetRoster(), origin: "scan" };
+}
+
 /**
  * The sources a one-shot snapshot reads: the running watch's roster when it has a fresh one, so the settings page
  * does not rebuild the agents tree cold (1.8 s of CPU), and the index otherwise. Everything else is read fresh.

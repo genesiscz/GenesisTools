@@ -206,7 +206,7 @@ export function renderModsDefaults(): string {
         "",
         'import type { ModsSettings } from "./settings";',
         "",
-        "/** Every mod past the full diff and the idle compaction starts off: `tools agents hooks mods enable <name> --write`. */",
+        "/** Every mod past the full diff, the idle compaction and the 🔧 view chip starts off: `tools agents hooks mods enable <name> --write`. */",
         ...literal(DEFAULT_HOOKS_CONFIG.mods, 0, "export const MODS_DEFAULTS: ModsSettings = ", ";"),
         "",
     ].join("\n");

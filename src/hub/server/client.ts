@@ -4,7 +4,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { isObject } from "@genesiscz/utils/object";
 import { hubServerSocketPath } from "./paths";
-import { type CallResult, LineBuffer } from "./protocol";
+import { type CallResult, type EndReason, LineBuffer } from "./protocol";
 
 /** A reply past this is dropped and the caller does the work itself, instead of buffering until the timeout. */
 const MAX_REPLY_CHARS = 64 * 1024 * 1024;
@@ -145,4 +145,121 @@ export async function askHubServer(
             finish({ state: connected ? "busy" : "absent" });
         });
     });
+}
+
+/** How a followed stream door ended; `closed` is a connection that dropped before the server said why. */
+export interface HubServerEnd {
+    exit: number;
+    stderr: string;
+    reason: EndReason | "closed";
+}
+
+/**
+ * Follow one stream door of the resident hub server (`op: "subscribe"`, the op the app's ToolsServerClient uses):
+ * each line the door writes reaches `onLine`. Null when no server listens, or it refuses before the first line (no
+ * door for this argv, draining): the caller then runs the stream itself. An aborted `signal` sends `cancel`.
+ * Never starts a server.
+ */
+export async function subscribeHubServer({
+    argv,
+    onLine,
+    signal,
+    socketPath = hubServerSocketPath(),
+}: {
+    argv: string[];
+    onLine: (line: string) => void;
+    signal: AbortSignal;
+    socketPath?: string;
+}): Promise<HubServerEnd | null> {
+    if (!existsSync(socketPath) || signal.aborted) {
+        return null;
+    }
+
+    return new Promise((resolve) => {
+        let settled = false;
+        let started = false;
+        const lines = new LineBuffer(MAX_REPLY_CHARS);
+        const socket = createConnection(socketPath);
+        const finish = (end: HubServerEnd | null, why?: string) => {
+            if (settled) {
+                return;
+            }
+
+            settled = true;
+            signal.removeEventListener("abort", cancel);
+            socket.destroy();
+            if (why) {
+                logger.debug({ argv: argv.slice(0, 3), why }, "[hub-server client] stream ended");
+            }
+
+            resolve(end);
+        };
+        const cancel = () => {
+            if (socket.writable) {
+                socket.write(`${SafeJSON.stringify({ id: 1, op: "cancel" }, { strict: true })}\n`);
+            }
+
+            finish({ exit: 0, stderr: "", reason: "cancelled" });
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+        socket.setEncoding("utf8");
+        socket.once("connect", () => {
+            socket.write(`${SafeJSON.stringify({ id: 1, op: "subscribe", argv }, { strict: true })}\n`);
+        });
+        socket.on("data", (chunk: string) => {
+            const complete = lines.push(chunk);
+            if (complete === null) {
+                finish(started ? { exit: 1, stderr: "", reason: "closed" } : null, "reply line too long");
+                return;
+            }
+
+            for (const line of complete) {
+                let message: unknown;
+                try {
+                    message = SafeJSON.parse(line, { strict: true });
+                } catch (err) {
+                    logger.debug({ err }, "[hub-server client] unreadable stream message");
+                    continue;
+                }
+
+                if (!isObject(message)) {
+                    continue;
+                }
+
+                if (Array.isArray(message.lines)) {
+                    started = true;
+                    for (const written of message.lines) {
+                        if (typeof written === "string") {
+                            onLine(written);
+                        }
+                    }
+
+                    continue;
+                }
+
+                if (message.end === true) {
+                    finish({
+                        exit: typeof message.exit === "number" ? message.exit : 1,
+                        stderr: typeof message.stderr === "string" ? message.stderr : "",
+                        reason: isEndReason(message.reason) ? message.reason : "error",
+                    });
+                    return;
+                }
+
+                if (message.ok === false) {
+                    finish(
+                        started ? { exit: 1, stderr: "", reason: "error" } : null,
+                        `server answered ${String(message.code)}`
+                    );
+                    return;
+                }
+            }
+        });
+        socket.once("error", (err) => finish(started ? { exit: 1, stderr: "", reason: "closed" } : null, err.message));
+        socket.once("close", () => finish(started ? { exit: 1, stderr: "", reason: "closed" } : null, "closed"));
+    });
+}
+
+function isEndReason(value: unknown): value is EndReason {
+    return value === "done" || value === "cancelled" || value === "restart" || value === "error";
 }

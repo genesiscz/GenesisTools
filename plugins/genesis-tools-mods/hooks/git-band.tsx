@@ -626,7 +626,7 @@ async function refreshNow(host: Host, why: string): Promise<void> {
         .filter((row): row is GitBand => row !== undefined);
 
     rows = next;
-    host.redraw();
+    host.redraw("git-band");
     await logReading(host, "git", {
         event: "refresh",
         why,
@@ -724,7 +724,7 @@ async function command(host: Host, args: string): Promise<string> {
     if (verb === "on" || verb === "off" || verb === "toggle") {
         const now = verb === "toggle" ? !(await isOn(host)) : verb === "on";
         turnedOn = now;
-        host.redraw();
+        host.redraw("git-band");
 
         if (now) {
             await refresh(host, "command");
@@ -1132,7 +1132,7 @@ async function proposeFolders(host: Host, typed: string): Promise<void> {
 
     if (asked === addAsked) {
         addFound = found;
-        host.redraw();
+        host.redraw("git-band");
     }
 }
 
@@ -1241,7 +1241,7 @@ export async function toggle(
     }
 
     work.flip();
-    host.redraw();
+    host.redraw("git-band");
 
     try {
         await refresh(host, "sidebar");
@@ -1495,7 +1495,7 @@ function checkoutLine(
                 opened.add(band.root);
             }
 
-            host.redraw();
+            host.redraw("git-band");
         },
     };
     kit.pressables?.push(row);

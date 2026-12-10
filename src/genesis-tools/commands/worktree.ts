@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { WATCH_DRIVER_IDS } from "@genesiscz/utils/fs/watch-driver/registry";
+import { WATCH_DRIVER_IDS, WATCH_DRIVERS } from "@genesiscz/utils/fs/watch-driver/registry";
+import { DEFAULT_RELEASE_IDLE_MS } from "@genesiscz/utils/genesis-tools/worktree/service";
 import { callWorktreeSnapshot, requestServiceStart } from "@genesiscz/utils/genesis-tools/worktree/thin-client";
 import { out } from "@genesiscz/utils/logger";
 import { formatTable } from "@genesiscz/utils/table";
@@ -79,6 +80,73 @@ export function registerWorktreeCommand(program: Command): void {
                 );
             }
             out.println(`mark: ${result.mark}`);
+        });
+
+    worktree
+        .command("release")
+        .description(
+            "End the file watches GenesisTools added that no process used for a while, or whose folder is gone; a watch another program added or subscribes to stays"
+        )
+        .option(
+            "--idle-minutes <n>",
+            "how long a watch must have been unused",
+            String(DEFAULT_RELEASE_IDLE_MS / 60_000)
+        )
+        .option("--dry-run", "list what would end, and end nothing")
+        .option("--json", "print the outcome per driver as JSON")
+        .action(async (options: { idleMinutes: string; dryRun?: boolean; json?: boolean }) => {
+            const minutes = Number(options.idleMinutes);
+
+            if (!Number.isInteger(minutes) || minutes < 0) {
+                process.exitCode = 1;
+                out.println(`--idle-minutes takes a whole number of minutes, 0 or more, not ${options.idleMinutes}`);
+                return;
+            }
+
+            const outcomes = [];
+
+            for (const id of WATCH_DRIVER_IDS) {
+                const driver = await WATCH_DRIVERS[id].load();
+
+                try {
+                    outcomes.push({
+                        driver: id,
+                        ...(await driver.release({ idleMs: minutes * 60_000, dryRun: options.dryRun ?? false })),
+                    });
+                } finally {
+                    await driver.dispose();
+                }
+            }
+
+            if (outcomes.some((outcome) => !outcome.ok)) {
+                process.exitCode = 1;
+            }
+
+            if (options.json) {
+                out.result(outcomes);
+                return;
+            }
+
+            const rows = outcomes.flatMap((outcome) => {
+                if (!outcome.ok) {
+                    return [[outcome.driver, "failed", outcome.detail]];
+                }
+
+                return [
+                    ...outcome.released.map((item) => [
+                        outcome.driver,
+                        options.dryRun ? `would end (${item.reason})` : `ended (${item.reason})`,
+                        item.root,
+                    ]),
+                    ...outcome.kept.map((item) => [outcome.driver, `kept (${item.reason})`, item.root]),
+                    ...outcome.forgotten.map((root) => [outcome.driver, "no longer watched", root]),
+                ];
+            });
+            out.println(
+                rows.length === 0
+                    ? "GenesisTools holds no watch of its own."
+                    : formatTable(rows, ["driver", "outcome", "root"])
+            );
         });
 
     worktree

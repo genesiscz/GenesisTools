@@ -1,0 +1,257 @@
+/**
+ * The Templates group of the Settings page (M1-15): every template the create dialog offers, the built-ins marked;
+ * a template can be used, changed, copied for one project, or removed. Changing a built-in saves a copy under its id.
+ */
+import { TagPicker } from "@app/work/ui/components/pickers";
+import { openCreate } from "@app/work/ui/lib/create";
+import { workQuery } from "@app/work/ui/lib/hooks";
+import { pushUndo } from "@app/work/ui/lib/undo";
+import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { ITEM_TYPES, type ItemType, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { useQuery } from "@tanstack/react-query";
+import { Input } from "@ui/arc/input/input";
+import { Select } from "@ui/arc/select/select";
+import { Textarea } from "@ui/arc/textarea/textarea";
+import { Button } from "@ui/vitrinka/atoms/button";
+import { useId, useState } from "react";
+import { BUILT_IN_TEMPLATES, isBuiltIn, newTemplateId, type WorkTemplate } from "./templates";
+import { useTemplates } from "./use-templates";
+
+const NOT_JUDGED = "none";
+
+function isItemType(value: string): value is ItemType {
+    return (ITEM_TYPES as readonly string[]).includes(value);
+}
+
+export function TemplatesSettings() {
+    const { saved, save } = useTemplates();
+    const [editing, setEditing] = useState<WorkTemplate>();
+    const [failure, setFailure] = useState<string>();
+    const savedIds = new Set(saved.map((template) => template.id));
+    const shown = [...saved, ...BUILT_IN_TEMPLATES.filter((template) => !savedIds.has(template.id))];
+
+    const write = async (next: WorkTemplate[], label: string): Promise<void> => {
+        const before = saved;
+        setFailure(undefined);
+
+        try {
+            await save(next);
+            pushUndo({ label, undo: () => save(before) });
+        } catch (error) {
+            setFailure(error instanceof Error ? error.message : String(error));
+        }
+    };
+
+    const remove = (template: WorkTemplate): void => {
+        void write(
+            saved.filter((entry) => entry.id !== template.id),
+            isBuiltIn(template.id)
+                ? `Template "${template.name}" back to its built-in form`
+                : `Template "${template.name}" removed`
+        );
+    };
+
+    return (
+        <div className="flex flex-col gap-2 px-[var(--work-pad-x)] py-2" data-power-templates="">
+            <p className="m-0 text-[0.8125rem] text-muted-foreground">
+                The create dialog offers these in its Template menu; a template for one project shows only there. They
+                are kept in the work store, so every browser sees the same list.
+            </p>
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                {shown.map((template) => (
+                    <li
+                        key={template.id}
+                        className="flex flex-wrap items-center gap-2 text-[0.8125rem]"
+                        data-template={template.id}
+                    >
+                        <span className="min-w-0 flex-1 truncate">
+                            {template.name}
+                            <span className="text-muted-foreground">
+                                {" "}
+                                · {typeFace(template.type).label} · {template.project ?? "every project"}
+                                {isBuiltIn(template.id)
+                                    ? savedIds.has(template.id)
+                                        ? " · built-in, changed"
+                                        : " · built-in"
+                                    : ""}
+                            </span>
+                        </span>
+                        <Button
+                            variant="quiet"
+                            size="sm"
+                            onClick={() =>
+                                openCreate({ project: template.project, type: template.type, template: template.id })
+                            }
+                        >
+                            Use
+                        </Button>
+                        <Button variant="quiet" size="sm" onClick={() => setEditing(template)}>
+                            Change
+                        </Button>
+                        {savedIds.has(template.id) && (
+                            <Button variant="quiet" size="sm" onClick={() => remove(template)}>
+                                {isBuiltIn(template.id) ? "Reset" : "Remove"}
+                            </Button>
+                        )}
+                    </li>
+                ))}
+            </ul>
+            {editing === undefined ? (
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    className="self-start"
+                    onClick={() => setEditing({ id: "", name: "", type: "task", fields: {} })}
+                >
+                    New template
+                </Button>
+            ) : (
+                <TemplateEditor
+                    key={editing.id}
+                    template={editing}
+                    onCancel={() => setEditing(undefined)}
+                    onSave={(next) => {
+                        const id =
+                            next.id === ""
+                                ? newTemplateId(
+                                      next.name,
+                                      shown.map((entry) => entry.id)
+                                  )
+                                : next.id;
+                        const stored = { ...next, id };
+                        const list = saved.some((entry) => entry.id === id)
+                            ? saved.map((entry) => (entry.id === id ? stored : entry))
+                            : [...saved, stored];
+                        setEditing(undefined);
+                        void write(list, `Template "${stored.name}" saved`);
+                    }}
+                />
+            )}
+            {failure !== undefined && (
+                <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
+                    The templates were not saved: {failure}
+                </p>
+            )}
+        </div>
+    );
+}
+
+function TemplateEditor({
+    template,
+    onSave,
+    onCancel,
+}: {
+    template: WorkTemplate;
+    onSave: (template: WorkTemplate) => void;
+    onCancel: () => void;
+}) {
+    const ids = useId();
+    const projects = useQuery(workQuery("projects", {}));
+    const [draft, setDraft] = useState(template);
+    const fields = draft.fields;
+    const setFields = (patch: Partial<WorkTemplate["fields"]>): void =>
+        setDraft((old) => ({ ...old, fields: { ...old.fields, ...patch } }));
+    const text = (value: string): string | undefined => (value === "" ? undefined : value);
+
+    return (
+        <form
+            className="flex flex-col gap-3 rounded-md border border-border/70 p-3"
+            aria-label="Template"
+            onSubmit={(event) => {
+                event.preventDefault();
+
+                if (draft.name.trim() !== "") {
+                    onSave({ ...draft, name: draft.name.trim() });
+                }
+            }}
+        >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Input
+                    label="Name"
+                    value={draft.name}
+                    autoFocus
+                    onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                />
+                <Select
+                    label="Type"
+                    value={draft.type}
+                    options={ITEM_TYPES.filter((type) => type !== "handoff").map((type) => ({
+                        value: type,
+                        label: typeFace(type).label,
+                    }))}
+                    onValueChange={(value) => {
+                        if (isItemType(value)) {
+                            setDraft({ ...draft, type: value });
+                        }
+                    }}
+                />
+                <Input
+                    label="Project"
+                    list={`${ids}-projects`}
+                    value={draft.project ?? ""}
+                    placeholder="Every project"
+                    onChange={(event) => {
+                        const project = event.target.value.trim();
+                        const { project: _old, ...rest } = draft;
+                        setDraft(project === "" ? rest : { ...rest, project });
+                    }}
+                />
+                <datalist id={`${ids}-projects`}>
+                    {(projects.data ?? []).map((name) => (
+                        <option key={name} value={name} />
+                    ))}
+                </datalist>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Input
+                    label="Title starts with"
+                    value={fields.title ?? ""}
+                    placeholder="Bug: "
+                    onChange={(event) => setFields({ title: text(event.target.value) })}
+                />
+                <Select
+                    label="Severity"
+                    value={fields.severity ?? NOT_JUDGED}
+                    options={[
+                        { value: NOT_JUDGED, label: "Not set" },
+                        ...SEVERITIES.map((severity) => ({
+                            value: severity,
+                            label: severityFace(severity)?.label ?? severity,
+                        })),
+                    ]}
+                    onValueChange={(value) =>
+                        setFields({ severity: SEVERITIES.find((severity) => severity === value) })
+                    }
+                />
+            </div>
+            <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">Tags</span>
+                <TagPicker
+                    project={draft.project}
+                    value={fields.tags ?? []}
+                    onChange={(tags) => setFields({ tags: tags.length > 0 ? tags : undefined })}
+                />
+            </div>
+            <Textarea
+                label="Text"
+                rows={4}
+                value={fields.body ?? ""}
+                onChange={(event) => setFields({ body: text(event.target.value) })}
+            />
+            <Textarea
+                label="Acceptance"
+                rows={3}
+                value={fields.acceptance ?? ""}
+                onChange={(event) => setFields({ acceptance: text(event.target.value) })}
+            />
+            <div className="flex gap-2">
+                <Button type="submit" variant="primary" size="sm" disabled={draft.name.trim() === ""}>
+                    Save template
+                </Button>
+                <Button variant="ghost" size="sm" onClick={onCancel}>
+                    Cancel
+                </Button>
+            </div>
+        </form>
+    );
+}

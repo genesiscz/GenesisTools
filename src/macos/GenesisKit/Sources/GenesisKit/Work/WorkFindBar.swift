@@ -10,6 +10,10 @@ public struct WorkFindBar: View {
     private let focusRequest: Int
     private let clearRequest: Int
     private let filterNotice: String?
+    /// The project's snoozed items, which the list leaves out until the reader shows them.
+    private let snoozedCount: Int
+    /// The project's sprint that holds today.
+    private let sprint: WorkSprintValue?
     private let onClear: () -> Void
     private let onSubmit: () -> Void
     @FocusState private var searchFocused: Bool
@@ -18,6 +22,7 @@ public struct WorkFindBar: View {
 
     public init(filter: Binding<WorkFilter>, matchedCount: Int, totalCount: Int,
                 focusRequest: Int = 0, clearRequest: Int = 0, filterNotice: String? = nil,
+                snoozedCount: Int = 0, sprint: WorkSprintValue? = nil,
                 onClear: @escaping () -> Void, onSubmit: @escaping () -> Void) {
         _filter = filter
         _query = State(initialValue: filter.wrappedValue.text)
@@ -26,6 +31,8 @@ public struct WorkFindBar: View {
         self.focusRequest = focusRequest
         self.clearRequest = clearRequest
         self.filterNotice = filterNotice
+        self.snoozedCount = snoozedCount
+        self.sprint = sprint
         self.onClear = onClear
         self.onSubmit = onSubmit
     }
@@ -38,6 +45,7 @@ public struct WorkFindBar: View {
                 stateMenu
                 severityMenu
                 mineButton
+                assignedButton
             }
             if filter.isActive {
                 HStack(spacing: 12) {
@@ -62,6 +70,8 @@ public struct WorkFindBar: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("work.find.notice")
             }
+            if let sprint { WorkSprintLine(sprint: sprint) }
+            if snoozedCount > 0 { snoozedLine }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -176,21 +186,58 @@ public struct WorkFindBar: View {
     }
 
     private var mineButton: some View {
-        Button { filter.mine.toggle() } label: {
+        check("Mine", isOn: $filter.mine, tooltip: "Show items you claimed and items nobody claimed",
+              identifier: "work.find.mine")
+    }
+
+    private var assignedButton: some View {
+        check("Assigned to me", isOn: $filter.assignedToMe,
+              tooltip: "Show items whose assignee is you, whoever claimed them", identifier: "work.find.assigned")
+    }
+
+    private func check(_ title: String, isOn: Binding<Bool>, tooltip: String, identifier: String) -> some View {
+        Button { isOn.wrappedValue.toggle() } label: {
             HStack(spacing: 5) {
-                Image(systemName: filter.mine ? "checkmark.square.fill" : "square")
-                Text("Mine")
+                Image(systemName: isOn.wrappedValue ? "checkmark.square.fill" : "square")
+                Text(title).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .font(.system(size: 11))
             .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
         }
         .buttonStyle(.genHoverPlain())
-        .foregroundStyle(filter.mine ? Color.accentColor : Color.primary)
-        .instantTooltip("Show work assigned to you and items not claimed by an agent")
-        .accessibilityLabel("Mine")
-        .accessibilityValue(filter.mine ? "On" : "Off")
-        .accessibilityIdentifier("work.find.mine")
+        .foregroundStyle(isOn.wrappedValue ? Color.accentColor : Color.primary)
+        .instantTooltip(tooltip)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn.wrappedValue ? "On" : "Off")
+        .accessibilityIdentifier(identifier)
+    }
+
+    /// The snoozed items the list leaves out, in words, with the one control that shows or hides them.
+    private var snoozedLine: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "moon.zzz").accessibilityHidden(true)
+            // A narrow pane wraps the sentence instead of cutting its end off.
+            Text(verbatim: Self.snoozedWords(snoozedCount, shown: filter.showsSnoozed))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("work.find.snoozed.words")
+            Button(filter.showsSnoozed ? "Hide them" : "Show them") { filter.showsSnoozed.toggle() }
+                .buttonStyle(.genHoverPlain())
+                .foregroundStyle(Color.accentColor)
+                .instantTooltip(filter.showsSnoozed ? "Leave the snoozed items out until their day"
+                                    : "List the snoozed items, each with the day it comes back")
+                .accessibilityIdentifier("work.find.snoozed.toggle")
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.find.snoozed")
+    }
+
+    nonisolated static func snoozedWords(_ count: Int, shown: Bool) -> String {
+        if shown { return count == 1 ? "One snoozed item is shown." : "\(count) snoozed items are shown." }
+        return count == 1 ? "One snoozed item is hidden until its day." : "\(count) snoozed items are hidden until their day."
     }
 
     private func facet(_ title: String, values: [String], spokenValues: [String]? = nil, active: Bool, identifier: String,
@@ -224,16 +271,53 @@ public struct WorkFindBar: View {
     }
 }
 
+/// The project's current sprint as one quiet line: its name, its days and when it ends. The Work web lists, adds and
+/// edits sprints; this window only shows the one that holds today.
+struct WorkSprintLine: View {
+    let sprint: WorkSprintValue
+    var now = Date()
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "flag").accessibilityHidden(true)
+            Text(verbatim: sprint.name).fontWeight(.medium).foregroundStyle(.primary)
+            Text(verbatim: Self.words(sprint, now: now))
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .instantTooltip("The sprint that holds today. The Work web lists, adds and edits sprints.")
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("work.find.sprint")
+    }
+
+    /// "Dec 8 to Dec 19 · ends in 9 days".
+    nonisolated static func words(_ sprint: WorkSprintValue, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        let days = WorkWaitWords.date(sprint.end).flatMap {
+            calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: $0).day
+        } ?? 0
+        let end = days <= 0 ? "last day today" : days == 1 ? "ends tomorrow" : "ends in \(days) days"
+        return "\(WorkWaitWords.day(sprint.start, now: now)) to \(WorkWaitWords.day(sprint.end, now: now)) · \(end)"
+    }
+}
+
 /// One stable set of controls through every size: resizing never replaces the focused text field.
 /// A wide pane uses one row. At medium widths facets follow the field. At 320 pt they form two rows.
 private struct WorkFindControlsLayout: Layout {
     private let gap: CGFloat = 8
     private let rowHeight: CGFloat = 30
 
-    private func frames(width: CGFloat) -> [CGRect] {
-        if width >= 525 {
-            let facets: [CGFloat] = [60, 116, 76, 50]
-            let searchWidth = width - facets.reduce(0, +) - CGFloat(facets.count) * gap
+    /// The least width of the find field beside the facets; below it the facets go under the field.
+    private let leastSearchWidth: CGFloat = 200
+
+    private func frames(width: CGFloat, ideal: [CGFloat]) -> [CGRect] {
+        // A facet is as wide as its label, so a chosen value ("Type: Bug +2") is never cut to "Type:…".
+        let least: [CGFloat] = [60, 116, 76, 50, 104]
+        let facets = least.indices.map { max(least[$0], min(ceil($0 < ideal.count ? ideal[$0] : 0), 190)) }
+        let searchWidth = width - facets.reduce(0, +) - CGFloat(facets.count) * gap
+        if width >= 525, searchWidth >= leastSearchWidth {
             var frames = [CGRect(x: 0, y: 0, width: searchWidth, height: rowHeight)]
             for facetWidth in facets {
                 let x = (frames.last?.maxX ?? 0) + gap
@@ -241,23 +325,27 @@ private struct WorkFindControlsLayout: Layout {
             }
             return frames
         }
-        let columns = width >= 460 ? 4 : 2
+        let columns = width >= 560 ? facets.count : width >= 400 ? 3 : 2
         let facetWidth = max(0, (width - CGFloat(columns - 1) * gap) / CGFloat(columns))
         return [CGRect(x: 0, y: 0, width: width, height: rowHeight)]
-            + (0..<4).map { index in
+            + facets.indices.map { index in
                 CGRect(x: CGFloat(index % columns) * (facetWidth + gap),
                        y: CGFloat(index / columns + 1) * (rowHeight + gap),
                        width: facetWidth, height: rowHeight)
             }
     }
 
+    private func ideal(_ subviews: Subviews) -> [CGFloat] {
+        subviews.dropFirst().map { $0.sizeThatFits(.unspecified).width }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = max(0, proposal.width ?? 740)
-        return CGSize(width: width, height: frames(width: width).map(\.maxY).max() ?? rowHeight)
+        return CGSize(width: width, height: frames(width: width, ideal: ideal(subviews)).map(\.maxY).max() ?? rowHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let positions = frames(width: bounds.width)
+        let positions = frames(width: bounds.width, ideal: ideal(subviews))
         for (subview, frame) in zip(subviews, positions) {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           anchor: .topLeading, proposal: ProposedViewSize(frame.size))

@@ -1,5 +1,6 @@
 import type { TranscriptAnchor } from "@genesiscz/utils/agent/source-anchor";
 import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
+import type { WindowContext } from "@genesiscz/utils/agent-sessions/types";
 
 import { isAccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
 import { harnessDriver } from "@genesiscz/utils/ai/providers/harness-index";
@@ -62,13 +63,15 @@ function turns({
     records,
     resolved,
     toolCallId,
+    context,
 }: {
     records: LocatedRecord[];
     resolved: ResolvedTranscript;
     toolCallId?: string;
+    context: WindowContext;
 }): { turns: TranscriptTurn[]; truncated: boolean } {
     const values = records.map((item) => item.value);
-    const result = resolveHistoryProvider(resolved.provider).reader.windowTurns(values);
+    const result = resolveHistoryProvider(resolved.provider).reader.windowTurns(values, context);
     const truncated = result.some(
         (turn) => turn.text.length > 8_000 || (turn.reasoning?.length ?? 0) > 2_000 || turn.tools.length > 12
     );
@@ -151,6 +154,7 @@ export function transcriptAround({
         cursor = buffer.length;
     }
     const rows: LocatedRecord[] = [];
+    const windowRow = resolveHistoryProvider(resolved.provider).reader.windowRow;
     let gapBefore = false;
     while (cursor < buffer.length) {
         signal?.throwIfAborted();
@@ -159,13 +163,16 @@ export function transcriptAround({
             result.skippedLines += 1;
             break;
         }
-        if (end - cursor > MAX_LINE_BYTES) {
-            gapBefore = true;
+        const long = end - cursor > MAX_LINE_BYTES;
+        // A line too long to read whole still counts as skipped, but the reader keeps what a neighbouring turn needs
+        // of it (a Claude response's usage belongs on its first row with its last row's figures).
+        const value = long
+            ? windowRow(buffer.subarray(cursor, end))
+            : parseTranscriptLine(buffer.toString("utf8", cursor, end));
+        if (long) {
             result.skippedLines += 1;
-            cursor = end + 1;
-            continue;
         }
-        const value = parseTranscriptLine(buffer.toString("utf8", cursor, end));
+
         if (value) {
             const rawAt = value.timestamp;
             const at =
@@ -178,7 +185,9 @@ export function transcriptAround({
             gapBefore = false;
         } else {
             gapBefore = true;
-            result.skippedLines += 1;
+            if (!long) {
+                result.skippedLines += 1;
+            }
         }
         cursor = end + 1;
     }
@@ -209,10 +218,18 @@ export function transcriptAround({
             .slice(selected + 1, selected + count + 1)
             .filter((row) => row.offset - anchorRow.offset <= MAX_WINDOW_BYTES / 2);
         result.anchorOffset = anchorRow.offset;
+        const first = selected - before.length;
         const rendered = turns({
             records: [...before, anchorRow, ...after],
             resolved,
             toolCallId: anchor.kind === "native" ? anchor.toolCallId : undefined,
+            // The rest of the scanned rows, so a reader completes what the window cuts (a response's rows).
+            context: {
+                before: rows.slice(0, first).map((row) => row.value),
+                after: rows.slice(selected + 1 + after.length).map((row) => row.value),
+                fromFileStart: start === 0,
+                toFileEnd: true,
+            },
         });
         const window = rendered.turns;
         result.truncated ||= rendered.truncated;

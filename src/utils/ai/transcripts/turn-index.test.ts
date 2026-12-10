@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { isObject } from "@genesiscz/utils/object";
 import { transcriptAround } from "./around";
-import { transcriptEnvelope } from "./load";
+import { allTranscriptTurns, transcriptEnvelope } from "./load";
 import type { ResolvedTranscript } from "./resolve";
 import { searchTranscript } from "./search";
-import { indexedClaudeEnvelope, turnIndexFor } from "./turn-index";
+import { indexedClaudeEnvelope, indexedTurnPages, indexedTurnsWithin, turnIndexFor } from "./turn-index";
+import { totalsOf } from "./types";
 
 let serial = 0;
 const USER_LINE = '{"type":"user","uuid":"u';
@@ -228,6 +231,151 @@ describe("indexedClaudeEnvelope", () => {
     });
 });
 
+describe("a build in pages", () => {
+    const UNLIMITED = { ms: 60_000, bytes: Number.MAX_SAFE_INTEGER };
+
+    test("a build stopped at its budget saves its pages, and the next call goes on from the last one", async () => {
+        const { resolved, dir, file } = setup(conversation(30));
+        const whole = turnIndexFor(file, { minBytes: 0, dir: `${dir}-whole`, budget: UNLIMITED });
+
+        // One small page per call: each call reads one page, saves it and stops.
+        const step = { minBytes: 0, dir, pageBytes: 512, budget: { ms: 60_000, bytes: 1 } };
+        expect(turnIndexFor(file, step)).toBeNull();
+        const saved = SafeJSON.parse(readFileSync(`${dir}/${readdirSync(dir)[0]}`, "utf8"), { strict: true }) as {
+            building?: boolean;
+            indexedBytes: number;
+            turnOffsets: number[];
+        };
+        expect(saved.building).toBe(true);
+        expect(saved.indexedBytes).toBeGreaterThan(0);
+        expect(saved.indexedBytes).toBeLessThan(statSync(file).size);
+
+        let calls = 1;
+        let index = turnIndexFor(file, step);
+        while (!index && calls < 1000) {
+            calls += 1;
+            index = turnIndexFor(file, step);
+        }
+
+        expect(calls).toBeGreaterThan(2);
+        expect(index?.building).toBeUndefined();
+        expect(index?.turnOffsets.slice(0, saved.turnOffsets.length)).toEqual(saved.turnOffsets);
+        expect(index?.turnOffsets).toEqual(whole?.turnOffsets ?? []);
+        expect(index?.totals).toEqual(whole?.totals ?? { modelCalls: 0 });
+        await expectSameAsFullParse(resolved, dir);
+    });
+
+    test("an append extends the index from its saved end, never from byte 0", async () => {
+        const { resolved, dir, file } = setup(conversation(200));
+        expect(turnIndexFor(file, { minBytes: 0, dir, budget: UNLIMITED })).not.toBeNull();
+        const before = statSync(file).size;
+        appendFileSync(file, conversation(2, "more "));
+        const appended = statSync(file).size - before;
+
+        // The budget covers the appended bytes and one page, far less than the file: only an extension finishes.
+        const pageBytes = 4096;
+        expect(before).toBeGreaterThan(appended + pageBytes * 4);
+        const index = turnIndexFor(file, {
+            minBytes: 0,
+            dir,
+            pageBytes,
+            budget: { ms: 60_000, bytes: appended + pageBytes },
+        });
+
+        expect(index).not.toBeNull();
+        await expectSameAsFullParse(resolved, dir);
+    });
+
+    test("pages of turns join into the whole parse, and a period reads only its turns with their index", async () => {
+        const { resolved, dir, file } = setup(conversation(40));
+        const options = { minBytes: 0, dir, budget: UNLIMITED };
+        const full = await allTranscriptTurns(resolved);
+
+        const pages = [...(indexedTurnPages(resolved, 7, options) ?? [])];
+        expect(pages.length).toBe(Math.ceil(full.length / 7));
+        expect(pages.flat()).toEqual(full);
+
+        const times = full.map((turn) => Date.parse(turn.at ?? ""));
+        const sinceMs = times[10] ?? 0;
+        const untilMs = times[30] ?? 0;
+        const expected = full
+            .map((turn, index) => ({ turn, index }))
+            .filter(({ turn }) => Date.parse(turn.at ?? "") >= sinceMs && Date.parse(turn.at ?? "") <= untilMs);
+        expect(expected.length).toBeGreaterThan(0);
+        expect(indexedTurnsWithin(resolved, { sinceMs, untilMs }, options)).toEqual(expected);
+        expect(indexedTurnsWithin(resolved, { sinceMs: 0, untilMs: 1 }, options)).toEqual([]);
+        expect(turnIndexFor(file, options)?.turnAts?.length).toBe(full.length);
+    });
+
+    test("a page that starts or ends inside a response counts its usage as the full parse does, for any page size", async () => {
+        // One response is written as one row per content block, all sharing message.id. The full parse puts its usage
+        // on its first visible row, with the last row's figures; a page cut through it must do the same.
+        const row = (id: string, content: unknown[], output: number) => {
+            serial += 1;
+            return line({
+                type: "assistant",
+                uuid: `a${serial}`,
+                timestamp: at(),
+                message: {
+                    id,
+                    role: "assistant",
+                    content,
+                    usage: { input_tokens: 100, cache_read_input_tokens: 50, output_tokens: output },
+                },
+            });
+        };
+        let text = "";
+        for (let i = 0; i < 6; i++) {
+            const id = `msg_${i}`;
+            text += user(`prompt ${i}`);
+            // Round 3's response runs past the result reach, so its last figures sit far after its first row.
+            const rows = i === 3 ? 20 : 3;
+            for (let k = 0; k < rows; k++) {
+                text += row(id, [{ type: "text", text: `part ${k} of ${i}` }], k + 1);
+            }
+            text += row(id, [{ type: "tool_use", id: `t${i}`, name: "Bash", input: { command: "echo" } }], 100 + i);
+            text += toolResult(`t${i}`, `out ${i}`);
+        }
+        const { resolved, dir } = setup(text);
+        const options = { minBytes: 0, dir, budget: UNLIMITED };
+        const full = await allTranscriptTurns(resolved);
+
+        for (const size of [1, 2, 3, 5, 7, 11]) {
+            expect(totalsOf([...(indexedTurnPages(resolved, size, options) ?? [])].flat())).toEqual(totalsOf(full));
+            expect([...(indexedTurnPages(resolved, size, options) ?? [])].flat()).toEqual(full);
+        }
+
+        const positions = full.map((_, index) => index);
+        const sparse = indexedClaudeEnvelope(resolved, { turns: positions }, { ...options });
+        expect(sparse?.turns).toEqual((await transcriptEnvelope(resolved, { turns: positions })).turns);
+        const times = full.map((turn) => Date.parse(turn.at ?? ""));
+        expect(indexedTurnsWithin(resolved, { sinceMs: times[6] ?? 0, untilMs: times[40] ?? 0 }, options)).toEqual(
+            full.map((turn, index) => ({ turn, index })).filter(({ index }) => index >= 6 && index <= 40)
+        );
+    });
+
+    test("an index written before turn times existed is built again with them", () => {
+        const { dir, file } = setup(conversation(10));
+        const built = turnIndexFor(file, { minBytes: 0, dir, budget: UNLIMITED });
+        const indexFile = `${dir}/${readdirSync(dir)[0]}`;
+        const old = SafeJSON.parse(readFileSync(indexFile, "utf8"), { strict: true }) as Record<string, unknown>;
+        delete old.turnAts;
+        writeFileSync(indexFile, SafeJSON.stringify(old, { strict: true }));
+
+        const again = turnIndexFor(file, { minBytes: 0, dir, budget: UNLIMITED });
+        expect(again?.turnAts?.length).toBe(built?.turnOffsets.length);
+        expect(again?.turnOffsets).toEqual(built?.turnOffsets ?? []);
+    });
+
+    test("a line longer than a page widens the page instead of stopping", async () => {
+        const { resolved, dir, file } = setup(conversation(3) + user("x".repeat(5000)) + conversation(2, "after "));
+        const index = turnIndexFor(file, { minBytes: 0, dir, pageBytes: 256, budget: UNLIMITED });
+
+        expect(index).not.toBeNull();
+        await expectSameAsFullParse(resolved, dir);
+    });
+});
+
 describe("searchTranscript", () => {
     const content = () =>
         conversation(3) +
@@ -338,6 +486,157 @@ describe("bounded receipt transcript context", () => {
         expect(result.around[0]?.text).toBe("at receipt");
         expect(result.around[0]?.tools[0]?.result).toBe("done");
         expect(result.after[0]?.text).toBe("after");
+    });
+
+    test("a window cut inside a response gives each turn the usage the full parse gives it", async () => {
+        // One response, three rows sharing message.id: the full parse counts its usage once, on the first row, with the
+        // last row's figures. A window that starts at the second row or ends at the second row must not move it.
+        const row = (content: unknown[], output: number) => {
+            serial += 1;
+            return line({
+                type: "assistant",
+                uuid: `a${serial}`,
+                timestamp: at(),
+                message: {
+                    id: "msg_cut",
+                    role: "assistant",
+                    content,
+                    usage: { input_tokens: 100, cache_read_input_tokens: 50, output_tokens: output },
+                },
+            });
+        };
+        const fixture = setup(
+            user("before") +
+                row([{ type: "text", text: "row one" }], 1) +
+                row([{ type: "text", text: "row two" }], 2) +
+                row([{ type: "tool_use", id: "cut-tool", name: "Bash", input: { command: "echo" } }], 3) +
+                toolResult("cut-tool", "done") +
+                user("after")
+        );
+        const full = new Map((await allTranscriptTurns(fixture.resolved)).map((turn) => [turn.id, turn.usage]));
+        const usageOf = (turns: { text: string; usage?: unknown }[]) =>
+            turns.map((turn) => [turn.text, turn.usage ?? null]);
+        const expected = (turns: { id: string; text: string }[]) =>
+            turns.map((turn) => [turn.text, full.get(turn.id.slice(turn.id.indexOf(":") + 1)) ?? null]);
+
+        // Starts at row two: row one, before the window, holds the usage.
+        const started = transcriptAround({
+            resolved: fixture.resolved,
+            anchor: { kind: "native", provider: "claude", sessionId: "session", receivedAt: 0, toolCallId: "cut-tool" },
+            radius: 1,
+            before: 1,
+            after: 1,
+        });
+        expect(started.around[0]?.text).toBe("");
+        expect(usageOf([...started.before, ...started.around])).toEqual(
+            expected([...started.before, ...started.around])
+        );
+
+        // Ends at row two: row one holds the figures of row three, after the window.
+        const rowOneAt = 1_700_000_000_000 + (serial - 4) * 1000;
+        const ended = transcriptAround({
+            resolved: fixture.resolved,
+            anchor: { kind: "receipt-time", provider: "claude", sessionId: "session", receivedAt: rowOneAt },
+            radius: 1,
+            before: 0,
+            after: 1,
+        });
+        expect(ended.around[0]?.text).toBe("row one");
+        expect(usageOf([...ended.around, ...ended.after])).toEqual(expected([...ended.around, ...ended.after]));
+        expect(ended.around[0]?.usage?.outputTokens).toBe(3);
+
+        // A window whose first response reaches back past everything read: its first row is unknown, so no usage.
+        const records = readFileSync(fixture.file, "utf8")
+            .trim()
+            .split("\n")
+            .map((text) => SafeJSON.parse(text, { strict: true }))
+            .filter(isObject);
+        const reader = resolveHistoryProvider("claude").reader;
+        const cut = reader.windowTurns(records.slice(2), {
+            before: [],
+            after: [],
+            fromFileStart: false,
+            toFileEnd: true,
+        });
+        expect(cut.map((turn) => turn.usage ?? null)).toEqual(cut.map(() => null));
+        expect(
+            reader.windowTurns(records.slice(1), {
+                before: records.slice(0, 1),
+                after: [],
+                fromFileStart: true,
+                toFileEnd: true,
+            })[0]?.usage?.outputTokens
+        ).toBe(3);
+    });
+
+    test("a row too long for the window still places its response's usage as the full parse does", async () => {
+        // A line over 64 KB is never read whole, but a row of a response still decides where that response's usage
+        // goes: on its first visible row, with its last row's figures. The reader keeps that much of the long row.
+        const big = "y".repeat(70 * 1024);
+        const row = (content: unknown[], output: number) => {
+            serial += 1;
+            return line({
+                type: "assistant",
+                uuid: `a${serial}`,
+                timestamp: at(),
+                message: {
+                    id: "msg_long",
+                    model: "claude-test",
+                    role: "assistant",
+                    content,
+                    usage: { input_tokens: 100, cache_read_input_tokens: 50, output_tokens: output },
+                },
+            });
+        };
+        const longFirst = setup(
+            user("before") +
+                row([{ type: "text", text: `\n ${big}` }], 1) +
+                row([{ type: "text", text: "row two" }], 2) +
+                row([{ type: "tool_use", id: "long-tool", name: "Bash", input: { command: "echo" } }], 3) +
+                toolResult("long-tool", "done")
+        );
+        const first = transcriptAround({
+            resolved: longFirst.resolved,
+            anchor: {
+                kind: "native",
+                provider: "claude",
+                sessionId: "session",
+                receivedAt: 0,
+                toolCallId: "long-tool",
+            },
+            radius: 3,
+            before: 2,
+            after: 0,
+        });
+        expect(first.skippedLines).toBe(1);
+        const firstTurns = [...first.before, ...first.around];
+        expect(
+            firstTurns.map((turn) => [turn.text.length > 100 ? "long" : turn.text, turn.usage?.outputTokens])
+        ).toEqual([
+            ["long", 3],
+            ["row two", undefined],
+            ["", undefined],
+        ]);
+        expect(firstTurns[0]?.text.endsWith("y…")).toBe(true);
+
+        const rowOneAt = 1_700_000_000_000 + (serial + 2) * 1000;
+        const longLast = setup(
+            user("before") +
+                row([{ type: "text", text: "row one" }], 1) +
+                row([{ type: "text", text: "row two" }], 2) +
+                row([{ type: "tool_use", id: "big-tool", name: "Write", input: { content: big } }], 3) +
+                toolResult("big-tool", "done")
+        );
+        const last = transcriptAround({
+            resolved: longLast.resolved,
+            anchor: { kind: "receipt-time", provider: "claude", sessionId: "session", receivedAt: rowOneAt },
+            radius: 1,
+            before: 0,
+            after: 1,
+        });
+        expect(last.around[0]?.text).toBe("row one");
+        expect(last.around[0]?.usage?.outputTokens).toBe(3);
+        expect(last.after.map((turn) => turn.text)).toEqual(["row two"]);
     });
 
     test("receipt time and missing native anchors are explicit fallbacks", () => {

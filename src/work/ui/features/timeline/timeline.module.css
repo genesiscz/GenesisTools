@@ -1,0 +1,405 @@
+/* P15: the timeline. Arc's gantt classes draw the time scale, the bars, the markers and the today line. This file
+   gives them the variables that Arc's screen shell would set, in the dashboard's own tokens, and adds the parts the
+   gantt has no class for: the tree column of an outline. Every colour is a theme token or a work variable. */
+.frame {
+    --ss-main: var(--background);
+    --ss-hover: var(--work-wash);
+    --gt-row: var(--work-row-h);
+    --gt-bar: calc(var(--work-row-h) - 0.75rem);
+    --gt-select: var(--work-wash-strong);
+    --gt-tint: 15%;
+    --gt-fill: 32%;
+    --gt-edge: 34%;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    font-size: 0.8125rem;
+}
+
+.chart {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.notice {
+    flex: none;
+    padding: 0.375rem var(--work-pad-x);
+    border-bottom: 1px solid var(--work-hairline);
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+.row[data-match="false"] {
+    color: var(--muted-foreground);
+}
+
+/* Drawn at 16 px; its hit area takes the row's 32 px height and 4 px on each side. */
+.toggle {
+    position: relative;
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 0.25rem;
+    color: var(--muted-foreground);
+}
+
+.toggle::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem -0.25rem;
+}
+
+.toggle:hover {
+    color: var(--foreground);
+    background: var(--work-wash);
+}
+
+.toggle svg {
+    transition: rotate var(--arc-duration-fast) var(--arc-ease-standard);
+}
+
+.toggle[aria-expanded="true"] svg {
+    rotate: 90deg;
+}
+
+.spacer {
+    width: 1rem;
+    flex: none;
+}
+
+.title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 0.25rem;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit;
+    cursor: pointer;
+}
+
+.title:hover {
+    color: var(--foreground);
+}
+
+.parent {
+    font-weight: 500;
+    color: var(--foreground);
+}
+
+.date {
+    flex: none;
+    margin-left: auto;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground);
+}
+
+.srOnly {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* P12 (W6): the scale has three tiers, so the Today pill covers no tick (W1-50). */
+.coarse.coarse {
+    top: 4px;
+}
+
+.fine.fine {
+    bottom: 4px;
+}
+
+.todayTag.todayTag {
+    top: 21px;
+    bottom: auto;
+}
+
+/* A bar too short for its title (Arc hides the name under 92 px) shows the title right of it, as a marker does
+   (W2-20). The bar is the size container, so the label sits outside it and still reads its width. */
+.mark {
+    container: work-bar / inline-size;
+}
+.barOutside {
+    position: absolute;
+    top: 0;
+    left: calc(100% + 8px);
+    display: none;
+    height: 100%;
+    align-items: center;
+    color: var(--arc-foreground);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+}
+@container work-bar (max-width: 92px) {
+    .barOutside {
+        display: flex;
+    }
+}
+
+/* A bar that starts left of the view keeps its label at the view's left edge (W1-49). --gt-view is the scroll offset,
+   --gt-x the bar's first day. */
+.barLabel.barLabel {
+    padding-left: max(8px, calc(var(--gt-view, 0px) - var(--gt-x, 0) * var(--gt-scale) * 1px + 8px));
+}
+
+/* Overdue is red (W1-47); a schedule problem has an amber edge (M3-7); an epic's dates from its children are dashed. */
+.mark[data-late] {
+    --tone: var(--work-tone-danger);
+}
+
+.mark[data-conflict]:not([data-late]) > span:first-child {
+    box-shadow: inset 0 0 0 1.5px var(--work-tone-warn);
+}
+
+.mark[data-conflict]:not([data-late]) > span:first-child:is([class*="diamond"]) {
+    box-shadow:
+        0 0 0 2px var(--ss-main),
+        0 0 0 3.5px var(--work-tone-warn);
+}
+
+.mark[data-derived] {
+    cursor: pointer;
+}
+
+.mark[data-derived] > span:first-child {
+    background: color-mix(in oklab, var(--tone) 6%, var(--ss-main));
+    box-shadow: none;
+    border: 1px dashed color-mix(in oklab, var(--foreground) 40%, transparent);
+}
+
+/* A milestone (start and due on one day) is a square diamond, a due day alone the rounder Arc one. */
+.milestone.milestone {
+    border-radius: 0;
+}
+
+.tip.tip {
+    z-index: 7;
+}
+
+.date[data-late] {
+    color: var(--work-tone-danger);
+}
+
+.date[data-conflict] {
+    color: var(--work-tone-warn);
+    text-decoration: underline dotted;
+}
+
+.date[data-derived] {
+    font-style: italic;
+}
+
+.head {
+    color: var(--foreground);
+    background: var(--work-wash);
+}
+
+.headCount {
+    font-weight: 400;
+    color: var(--muted-foreground);
+}
+
+/* The parent's span reads its dates on hover (W1-48). */
+.summary.summary {
+    pointer-events: auto;
+    cursor: help;
+}
+
+/* The empty row of an undated item: drag across it to draw a bar (W3-37). */
+.lane {
+    position: absolute;
+    right: 0;
+    left: 0;
+    height: var(--gt-row);
+    cursor: crosshair;
+    touch-action: pan-y;
+}
+
+.lane:hover {
+    background: color-mix(in oklab, var(--foreground) 3%, transparent);
+}
+
+.drawn {
+    z-index: 3;
+}
+
+/* The dependency arrows (M3-26) sit above the grid and under the bars. */
+.links {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.link {
+    fill: none;
+    stroke: color-mix(in oklab, var(--foreground) 40%, transparent);
+    stroke-width: 1.25;
+}
+
+.link[data-kind="critical"] {
+    stroke: var(--work-tone-progress);
+    stroke-width: 2;
+}
+
+.link[data-kind="late"] {
+    stroke: var(--work-tone-danger);
+    stroke-width: 1.5;
+}
+
+.arrowHead {
+    fill: color-mix(in oklab, var(--foreground) 40%, transparent);
+}
+
+.arrowHead[data-kind="critical"] {
+    fill: var(--work-tone-progress);
+}
+
+.arrowHead[data-kind="late"] {
+    fill: var(--work-tone-danger);
+}
+
+/* The right edge of the title column: a splitter (W1-51). */
+.edge {
+    position: absolute;
+    z-index: 3;
+    top: 0;
+    right: -4px;
+    bottom: 0;
+    width: 8px;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.edge:hover,
+.edge:focus-visible {
+    background: color-mix(in oklab, var(--primary) 35%, transparent);
+}
+
+.edgeRows {
+    z-index: 6;
+}
+
+.live {
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--foreground);
+}
+
+/* Room under the last row, so it scrolls clear of the Undo note (W2-44). */
+.room {
+    flex: none;
+    height: 6rem;
+}
+
+/* The legend's samples. */
+.swatch {
+    position: relative;
+    flex: none;
+    width: 1.5rem;
+    height: 0.875rem;
+    margin-top: 0.1875rem;
+}
+
+.swatch::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 0.25rem;
+}
+
+.swatch[data-swatch="bar"]::before {
+    background: color-mix(in oklab, var(--work-tone-progress) 32%, var(--background));
+    box-shadow: inset 0 0 0 1px var(--work-tone-progress);
+}
+
+.swatch[data-swatch="marker"]::before {
+    inset: 0.125rem 0.4375rem;
+    border-radius: 0.125rem;
+    background: var(--muted-foreground);
+    rotate: 45deg;
+}
+
+.swatch[data-swatch="summary"]::before {
+    inset: 0.3125rem 0;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--foreground) 25%, transparent);
+}
+
+.swatch[data-swatch="late"]::before {
+    background: color-mix(in oklab, var(--work-tone-danger) 32%, var(--background));
+    box-shadow: inset 0 0 0 1px var(--work-tone-danger);
+}
+
+.swatch[data-swatch="conflict"]::before {
+    box-shadow: inset 0 0 0 1.5px var(--work-tone-warn);
+}
+
+.swatch[data-swatch="derived"]::before {
+    border: 1px dashed color-mix(in oklab, var(--foreground) 40%, transparent);
+}
+
+.swatch[data-swatch="link"]::before {
+    inset: 0.375rem 0.125rem;
+    border-radius: 0;
+    border-top: 1.5px solid var(--work-tone-progress);
+}
+
+.swatch[data-swatch="today"]::before {
+    inset: 0 0.6875rem;
+    border-radius: 0;
+    background: var(--primary);
+}
+
+.swatch[data-swatch="lane"]::before {
+    background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .toggle svg {
+        transition: none;
+    }
+}
+
+/* The sprint that holds today (w_jdvvcrif): a quiet wash over its days behind the bars, and a strip under its days in
+   the scale, so the present sprint reads at a glance without covering a tick or the Today pill. */
+.sprintBand {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(var(--len) * var(--gt-scale) * 1px);
+    transform: translateX(calc(var(--d) * var(--gt-scale) * 1px));
+    border-inline: 1px dashed color-mix(in oklab, var(--arc-accent) 45%, transparent);
+    background: color-mix(in oklab, var(--arc-accent) 6%, transparent);
+    pointer-events: none;
+}
+
+.sprintStrip {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    width: calc(var(--len) * var(--gt-scale) * 1px);
+    transform: translateX(calc(var(--d) * var(--gt-scale) * 1px));
+    border-radius: 2px 2px 0 0;
+    background: color-mix(in oklab, var(--arc-accent) 70%, transparent);
+}

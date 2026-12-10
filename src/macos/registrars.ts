@@ -49,6 +49,10 @@ export const MACOS_REGISTRARS: LazyRegistrar[] = [
     { names: ["sleep"], load: async () => (await import("@app/macos/commands/sleep/index")).registerSleepCommand },
     { names: ["swap"], load: async () => (await import("@app/macos/commands/swap/index")).registerSwapCommand },
     {
+        names: ["battery"],
+        load: async () => (await import("@app/macos/commands/battery/index")).registerBatteryCommand,
+    },
+    {
         names: ["voice-memos"],
         load: async () => (await import("@app/macos/commands/voice-memos/index")).registerVoiceMemosCommand,
     },

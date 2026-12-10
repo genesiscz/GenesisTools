@@ -10,6 +10,7 @@ import {
     claudeInstallLocations,
     findClaudeCommand,
     findClaudeExecutable,
+    isClaudeVersionOutput,
     pickClaudeCommand,
     probeScript,
 } from "./index";
@@ -172,6 +173,14 @@ describe("probeScript in a real shell", () => {
 
     test("an undefined name exits 97", async () => {
         expect((await run(":", "gt-no-such-claude-wrapper")).exitCode).toBe(97);
+    });
+
+    test("a patched build's version label still reads as Claude", () => {
+        expect(isClaudeVersionOutput("2.1.337 (Claude Code)")).toBe(true);
+        expect(isClaudeVersionOutput("zsh noise\n2.1.337 (Claude Mod)")).toBe(true);
+        expect(isClaudeVersionOutput("2.1.337 Claude Code++")).toBe(true);
+        expect(isClaudeVersionOutput("v22.1.0")).toBe(false);
+        expect(isClaudeVersionOutput("Claude is not here")).toBe(false);
     });
 
     test("a function that prints Claude Code answers", async () => {

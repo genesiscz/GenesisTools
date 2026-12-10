@@ -247,6 +247,68 @@ describe("checkTree", () => {
         expect(errors[0]).toContain('no command "unused"');
     });
 
+    // `tools meetings voices enroll|score` and `tools meetings confirm|reject` register their words in a loop.
+    test.each([
+        'for (const name of ["enroll", "score"] as const) { program.command(name); }',
+        'for (const name of ["enroll", "score"] as const) { program.command(`${name} <meeting>`); }',
+        'for (const [name, status] of [["enroll", "a"], ["score", "b"]] as const) { program.command(name); }',
+        'for (const [name] of [["enroll"], ["score"]]) { program.command(`${name}`).argument("<x>"); }',
+        'for (const [, name] of [[1, "enroll"], [2, "score"]]) { program.command(name); }',
+    ])("resolves the variable of a for-of loop over a literal array: %s", (registration) => {
+        const root = tree({
+            "src/foo/index.ts": registration,
+            "src/other/index.ts": 'toolCommand("foo enroll"); toolCommand("foo score"); toolCommand("foo gone");',
+        });
+        const errors = checkTree(root, ["src/foo/index.ts", "src/other/index.ts"]);
+
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain('no command "gone"');
+    });
+
+    test.each([
+        'for (const name of ["enroll", dynamic]) { program.command(name); }',
+        "for (const name of list) { program.command(name); }",
+        'for (const name of [...list, "enroll"]) { program.command(name); }',
+        'for (const [name] of [["enroll"], dynamic]) { program.command(name); }',
+        'for (const [name = "enroll"] of [[dynamic]]) { program.command(name); }',
+        'for (let name of ["enroll"]) { name = dynamic; program.command(name); }',
+        'for (const name of ["enroll"]) { program.command(`${name}${dynamic}`); }',
+    ])("does not infer a loop registration from a non-literal element: %s", (registration) => {
+        const root = tree({
+            "src/foo/index.ts": `program.command("status"); ${registration}`,
+            "src/other/index.ts": 'toolCommand("foo status"); toolCommand("foo enroll");',
+        });
+        const errors = checkTree(root, ["src/foo/index.ts", "src/other/index.ts"]);
+
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain('no command "enroll"');
+    });
+
+    // `tools work spot` is one of the commands `toCliCommands` makes from the method table of `@genesiscz/utils/work/api`.
+    test("accepts the methods of a table that the tool turns into commands, and still rejects others", () => {
+        const root = tree({
+            "src/foo/index.ts": 'import { api } from "./api";\ntoCliCommands(program, api, { run });',
+            "src/foo/api.ts": 'export const api = { spot: defineMethod({ name: "spot", doc: "file it" }) };',
+            "src/other/index.ts": 'toolCommand("foo spot");\ntoolCommand("foo gone");',
+        });
+        const errors = checkTree(root, ["src/foo/index.ts", "src/foo/api.ts", "src/other/index.ts"]);
+
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain("src/other/index.ts:2");
+    });
+
+    test("does not take a method table as commands when the tool makes no commands from one", () => {
+        const root = tree({
+            "src/foo/index.ts": 'program.command("status");',
+            "src/foo/toolset.ts": 'export const api = { spot: defineMethod({ name: "spot", doc: "file it" }) };',
+            "src/other/index.ts": 'toolCommand("foo status");\ntoolCommand("foo spot");',
+        });
+        const errors = checkTree(root, ["src/foo/index.ts", "src/foo/toolset.ts", "src/other/index.ts"]);
+
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain('no command "spot"');
+    });
+
     test("does not infer registration words from mutable let or var initializers", () => {
         const root = tree({
             "src/foo/index.ts":

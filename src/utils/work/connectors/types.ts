@@ -114,6 +114,8 @@ export interface RemoteItem {
     severity?: Severity;
     tags?: string[];
     labels?: string[];
+    /** The outside key of its parent: null when it has none outside, absent from a connector that does not read it. */
+    parentKey?: string | null;
 }
 
 export interface ConnectorContext<S = unknown> {
@@ -141,7 +143,11 @@ export interface Connector<S = unknown> {
     };
     status(ctx: ConnectorContext<S>): Promise<{ ok: boolean; detail: string }>;
     push(intents: readonly PushIntent[], ctx: ConnectorContext<S>): Promise<PushResult[]>;
-    pull(ask: { remoteKeys: readonly string[] }, ctx: ConnectorContext<S>): Promise<RemoteItem[]>;
+    /**
+     * The outside items of these keys, each parent before its children. With `tree` also every item below them,
+     * level by level.
+     */
+    pull(ask: { remoteKeys: readonly string[]; tree?: boolean }, ctx: ConnectorContext<S>): Promise<RemoteItem[]>;
     /** Compare a decoded remote state against the representation this connector sends. */
     stateMatches?(remote: RemoteItem, local: ItemState): boolean;
 }

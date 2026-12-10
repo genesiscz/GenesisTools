@@ -29,7 +29,7 @@ tools agents hooks config describe mods.resumeGuard.minTokens
 tools agents hooks mods watch --write
 ```
 
-Every mod but the full diff and the idle compaction starts off. A session that was running at the install needs
+Every mod but the full diff, the idle compaction and the 🔧 view chip starts off. A session that was running at the install needs
 `/reload-plugins` once. A session that loads this folder through `CLAUDE_CODE_PLUGIN_DIRS` (what `mods watch`
 writes) reloads the mods by itself when a file here is saved. Each mod appends what it did to
 `~/.genesis-tools/agents/mods-log/<mod>.jsonl`.
@@ -40,10 +40,32 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
 
 - `diff` (on): the whole diff of a Bash call whose diff-hook message was cut, under the call's row. A diff past
   `mods.diff.foldAfterLines` lines (20), Claude Code's own Write and Edit diffs included, draws its first lines and `show all`.
-  `mods.diff.scriptWrites line` draws a Write that a code-mode (REPL) script made as one line, `Wrote 12 lines to <path>`,
-  with no preview (`full`, the default, draws it as Claude Code does).
+- `codemode`: rows of a code-mode (REPL) script's calls. A script of 5 calls or more (`foldAt`) draws one summary row,
+  `⏺ script <description> · 12 calls: Read 9, Bash 3 · 2 failed · 9 probes (2 missing: src/a.ts, src/b.ts) [show]`, and
+  hides its other rows; a failed call stays visible, a probe that found no file does not. `show` lists every call under the same summary, one line each
+  with its whole path (`⎿ Read(src/a.ts) exists? ✗`, a run of one call as `×n`), and `hide` folds it again. A Write, an
+  Edit, an Agent or a question always draws as its own row and splits the fold (`breaks`): the summary above it counts
+  the calls before it, and the calls after it fold apart. Edits of one file one after another (`edit(path, [...])`) are one row with the whole
+  run's diff and `· 7 edits`. A group line of a script's calls ("Read 1 file") unfolds into the calls' rows, and those rows still fold. A shown row of a call that
+  did not fail is one line, `Read(<path>)`, with no result under it (`results line`). Paths are never cut. A `file().text()` (a one-line Read, then
+  the Read) counts as one read. A one-line Read that a script uses to check a file draws as
+  `Read(src/a.ts) exists? ✓` with no result, paths are relative to the session folder, and the 4th identical call of a
+  script (`repeatAt`) is marked `×4` on its own row (an earlier row never changes). `[ask]` goes on a script's first
+  row only and quotes the whole script. A shown call that is not a write draws as the mod's own `Tool(<what>)` line
+  (`rows label`), because Claude Code draws a script's SendMessage, Skill or TaskStop as nothing. A script draws a header,
+  `⏺ script <description> [hide code]` with its code under it, above its earliest row or group line (`code open`;
+  `button` keeps the code closed until pressed). A script's calls draw with a hollow dot, `◦ Read(...)`, because their
+  output stays in the script unless it returns it; a call of the model draws `⏺ Read(...)` and enters the context (`mark dot`). A script that threw draws one red line. The spinner names the running script.
+  After 3 missing probes a loop gets one note that suggests one Glob instead (`hint once`). `writes line` draws a
+  script's Write as one line, `Wrote 12 lines to <path>`, with no preview. Each step is a `tools metrics` event,
+  `agent-context / codemode.intervention` (dims `kind` hint, probe, fold or repeat, `tool`, `detail`, `hinted`; a
+  hint's value is its length in characters): `tools metrics query agent-context codemode.intervention --group-by kind`.
+  Off by default. Settings and defaults: `enabled` false, `side` first (all, none), `probes` line (full), `paths`
+  relative (absolute), `fold` auto (always, never), `foldAt` 5, `repeatAt` 4 (0 off), `spinner` true, `hint` once (off),
+  `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none), `results` line (full), `rows` label (engine), `code` open (button, summary), `codeLines` 5 (a `more lines` button shows the rest), `codeWrap` cut (wrap: long lines continue on rows under them), `mark` dot (none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
 - `idleCompact` (on): compacts an idle session 56 minutes after its last turn, before the 1-hour prompt cache expires.
-- `agentModel`: a subagent's model in front of its description on its rows.
+- `agentModel`: a subagent's model in front of its description on its rows (in auto mode only on the agents panel row
+  and the finished line, because auto mode's classifier refuses an Agent call whose streamed input a hook changed).
 - `agentRow`: the agents panel under the prompt names each subagent's model and effort beside its type.
 - `decisions`: the Decisions sidebar (`/decisions`) with every `❓ DECISION` of the session.
 - `inbox`: the Inbox sidebar (`/mod-inbox`) with what the session put in the GenesisTools inbox.
@@ -54,7 +76,12 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   while `[ask]` is off. The time is session state per `tool_use_id`, noted as the call starts, so it survives a reload
   of the mod; rows from before the mod ran (a resumed session) show none. `ago` counts wall-clock minutes, so every
   row changes at the same minute and the one live clock redraws once a minute.
+- `live` (`seconds` `last-minute`): live times on the band count in seconds only under a minute (`4m`, then
+  `42s`); `always` counts every second. Each change of a drawn time redraws every row of the transcript.
 - `spinner`: the spinner line names the running tool, its time and the working subagents.
+- Render timing: every row and band render adds its time per phase to `mods.render` in the metrics spool, summed per
+  1 minute window (`kind` `window`, one append a minute), with the 20 slowest renders over 50 ms as their own events (`kind` `slow`) and each redraw counted
+  under `component` `redraw` by the feature that asked for it (`render-profile.ts`).
 - `cacheBand`: the prompt cache countdown of this session and of the others close to expiry.
 - `tmpUsage`: what the session keeps on disk and the free disk (`/mod-tmp`).
 - `agentsBand`: one band row per working subagent with model, age, idle time and tool calls (`/mod-agents`).
@@ -67,7 +94,21 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
 - `stall`: a band row with `continue` when a reply ends on what it was about to do and nothing can wake the session.
 - `resumeGuard`: refuses once a SendMessage that would resume an agent whose prompt cache went cold while it holds a
   large context. See below.
-
+- `view` (on): a 🔧 chip at the right end of the band's first row opens the View sidebar (`/mod-view`). It holds one
+  switch per thing the mods can show or hide in the transcript (script rows, their code and results, the calls Claude
+  Code draws as nothing, grouped calls, agent messages, diffs, `[ask]` and times, the hook chip). A press runs
+  `tools agents hooks config set mods.<key> <value> --write`, so the switch holds in every session, and redraws. Each
+  row ends with `⏺` when the model read what the switch shows, or `◦` when only you see it. Under the switches, the
+  sidebar lists what Claude Code hides that no mod can draw (thinking, reminders, the text behind a reply summary).
+  Settings: `enabled` true (the chip), `groups` fold (`unfold`: every "Read 3 files" line draws its calls as rows,
+  as ctrl+o does), `messages` head (a message another agent, teammate or session sent draws its first 20 lines
+  instead of Claude Code's one line; `line` keeps Claude Code's line, `full` draws all of it), `injected` true (a
+  `+ctx 43` chip and the Context sidebar, `/mod-context`: every reminder, attachment and hook context the engine stored
+  for the model with no row on screen, by kind with a token estimate, each opening to its text; a row no request carries
+  is left out), `thinking` head (the main loop's thinking as a row of the mod's own after its block, first 6 lines;
+  `full` or `hidden`), `sendRow` label (a SendMessage the model calls itself draws `⏺ SendMessage(<to>)` and the
+  message's first line; `engine` keeps Claude Code's row). The ledger and the thinking text live in the session's
+  process: after a reload of the mods the ledger starts empty and an earlier thinking row draws nothing.
 ## The resume guard (`mods.resumeGuard`)
 
 ### What it does

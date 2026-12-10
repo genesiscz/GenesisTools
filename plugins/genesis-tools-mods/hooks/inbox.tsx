@@ -175,7 +175,7 @@ async function inboxPane(host: Host, kit: Kit): Promise<RenderElement> {
                                 flipped.add(entry.id);
                             }
 
-                            host.redraw();
+                            host.redraw("inbox");
                             void logMod(host, "inbox", { event: open ? "fold" : "open", id: entry.id });
                         },
                     },

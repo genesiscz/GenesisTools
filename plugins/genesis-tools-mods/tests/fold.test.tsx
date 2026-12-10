@@ -527,8 +527,8 @@ test("a Write past the limit into the session's scratchpad folder is left to the
     await beside.unmount();
 });
 
-test("mods.diff.scriptWrites line draws a code-mode script's Write as one line; full and a Write tool call draw as the engine does", async ($, on) => {
-    resultEngine(on, { "/home/test/.genesis-tools/agents/hooks.json": '{"mods":{"diff":{"scriptWrites":"line"}}}' });
+test("mods.codemode.writes line draws a code-mode script's Write as one line; full and a Write tool call draw as the engine does", async ($, on) => {
+    resultEngine(on, { "/home/test/.genesis-tools/agents/hooks.json": '{"mods":{"codemode":{"writes":"line"}}}' });
 
     const mount = (props: Record<string, unknown>, id: string) =>
         $.ui.mount({
@@ -562,9 +562,11 @@ test("mods.diff.scriptWrites line draws a code-mode script's Write as one line; 
         await ui.unmount();
     }
 
-    expect(MODS_DEFAULTS.diff.scriptWrites).toBe("full");
-    expect(modsSettings('{"mods":{"diff":{"scriptWrites":"line"}}}').diff.scriptWrites).toBe("line");
-    expect(modsSettings('{"mods":{"diff":{"scriptWrites":"short"}}}').diff.scriptWrites).toBe("full");
+    expect(MODS_DEFAULTS.codemode.writes).toBe("full");
+    expect(modsSettings('{"mods":{"codemode":{"writes":"line"}}}').codemode.writes).toBe("line");
+    // The key of before 2026-12-07.
+    expect(modsSettings('{"mods":{"diff":{"scriptWrites":"line"}}}').codemode.writes).toBe("line");
+    expect(modsSettings('{"mods":{"codemode":{"writes":"short"}}}').codemode.writes).toBe("full");
 });
 
 test("mods.diff.foldAfterLines 0 never folds a Write, and a shell block's file draws whole", async ($, on) => {
@@ -991,6 +993,8 @@ test("a group of many calls draws at once while its notes are read, and draws th
     expect(await ui.findAll({ type: "Code" })).toHaveLength(0);
 
     release();
+    // Reads that end within 250 ms share one redraw.
+    await clock.advance(250);
     let codes = 0;
 
     for (let tries = 0; tries < 200 && codes === 0; tries += 1) {

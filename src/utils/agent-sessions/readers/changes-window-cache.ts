@@ -5,8 +5,28 @@ import { onReleaseMemory } from "@genesiscz/utils/process/release-memory";
 
 export const CHUNK_BYTES = 8 * 1024 * 1024;
 const IDLE_MS = 10 * 60_000;
-/** The most bytes one record may hold while it waits for its newline; a longer one makes the window unavailable. */
-export const MAX_RECORD_BYTES = 16 * 1024 * 1024;
+/**
+ * The most bytes one record may hold while it waits for its newline; a longer one makes the window unavailable. A
+ * sub-agent's tool result reached 23.7 MB in a 2.2 GB session, so the bound leaves room for such a record.
+ */
+export const MAX_RECORD_BYTES = 64 * 1024 * 1024;
+
+let scratch: Buffer | null = null;
+onReleaseMemory("session-changes read buffer", () => {
+    scratch = null;
+});
+
+/**
+ * A read buffer of at least `bytes` (at most `CHUNK_BYTES` kept between calls), shared by the synchronous folds of
+ * this folder: its content is valid until the next call. A caller that needs more grows its own copy.
+ */
+export function readBuffer(bytes: number): Buffer {
+    if (!scratch || scratch.length < bytes) {
+        scratch = Buffer.allocUnsafe(Math.max(bytes, Math.min(CHUNK_BYTES, scratch?.length ?? 0)));
+    }
+
+    return scratch;
+}
 
 export function changesCache<T>(name: string) {
     const entries = new Map<string, { used: number; state: T }>();
@@ -58,6 +78,14 @@ export interface LineFold<T> {
     ctime: number;
 }
 
+/**
+ * The same file as `facts` read, only longer: a live session appends while a window is read. A reader of bytes before
+ * `facts.consumed` may go on, because those bytes were hashed when the facts were folded.
+ */
+export function grownGeneration(facts: LineFold<unknown>, stat: Stats): boolean {
+    return facts.ino === stat.ino && stat.size >= facts.consumed && !sameGeneration(facts, stat);
+}
+
 export function sameGeneration(facts: LineFold<unknown>, stat: Stats): boolean {
     return (
         facts.ino === stat.ino &&
@@ -83,8 +111,12 @@ export function advanceLines<T>(options: {
     try {
         const stat = fstatSync(fd);
         const { size, ino, mtimeMs, ctimeMs } = stat;
-        if (options.verified && !sameGeneration(options.verified, stat)) {
+        const { verified } = options;
+        if (verified && !sameGeneration(verified, stat) && !grownGeneration(verified, stat)) {
             throw new Error("transcript changed before range read");
+        }
+        if (verified && options.until === undefined) {
+            throw new Error("a verified range read needs its end");
         }
         const until = options.until ?? size;
         if (start > until || until > size) {
@@ -144,11 +176,27 @@ export function advanceLines<T>(options: {
                 throw new Error("complete transcript record without its newline");
             }
         }
-        const mark = prefix?.finish();
-        if (mark?.stable === false || (options.verified && !sameGeneration(options.verified, fstatSync(fd)))) {
+        let mark = prefix?.finish();
+        // A live session appends while a scan runs. The consumed bytes still count when they hash the same now.
+        if (mark?.stable === false && !options.verified) {
+            const again = readPrefixMark(fd, fold.consumed).finish();
+            mark = again.stable && again.digest === mark.digest ? again : mark;
+        }
+        const after = fstatSync(fd);
+        if (
+            mark?.stable === false ||
+            (verified && !sameGeneration(verified, after) && !grownGeneration(verified, after))
+        ) {
             throw new Error("transcript changed during scan");
         }
-        Object.assign(fold, { mark: mark?.digest ?? "", size, mtime: mtimeMs, ctime: ctimeMs });
+        // A range of a verified generation keeps that generation, so its reader can tell it belongs to those facts.
+        const generation = verified ?? { size, mtime: mtimeMs, ctime: ctimeMs };
+        Object.assign(fold, {
+            mark: mark?.digest ?? "",
+            size: generation.size,
+            mtime: generation.mtime,
+            ctime: generation.ctime,
+        });
         return fold;
     } finally {
         closeSync(fd);

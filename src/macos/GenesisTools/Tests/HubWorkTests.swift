@@ -116,8 +116,13 @@ final class HubWorkTests: XCTestCase {
         let watch = model.screen.$projectsLoaded.dropFirst().first(where: { $0 }).sink { _ in loaded.fulfill() }
         model.activate(sessions: sessions)
         beforeProjectsLoad()
-        await fulfillment(of: [loaded], timeout: 3)
+        await fulfillment(of: [loaded], timeout: 10)
         watch.cancel()
+        // The project list ends before the first snapshot does. A test that reads rows right after this needs them.
+        let deadline = Date().addingTimeInterval(10)
+        while model.screen.project != nil, model.screen.snapshot == nil, model.screen.failure == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     func testOpeningProjectDefaultsToTheMostRecentlyActiveSession() async {
@@ -657,7 +662,9 @@ extension HubWorkTests {
             WorkProjectsList(screen: screen, filter: "", openProject: { screen.project = $0 }).frame(width: 200)
             WorkMain(screen: screen, preferences: preferences)
         }
-        .frame(width: width, height: 1000)
+        // 1200 pt: the inspector also holds the assignee, the snooze and the outside blockers, and History stays in
+        // the picture below them.
+        .frame(width: width, height: 1200)
         .background(Color.black)
         .environment(\.colorScheme, .dark)
         return try HubInboxUXTests.render(view: AnyView(view), name: name, folderKey: "HUB_WORK_SHOTS")
@@ -769,12 +776,13 @@ extension HubWorkTests {
                 XCTAssertTrue(selectedText.contains("Tasks"), selectedText)
                 XCTAssertTrue(selectedText.contains("Verify the release"), selectedText)
             } else if name == "done" {
-                XCTAssertTrue(selectedText.contains("History"), selectedText)
+                // The recognizer reads the 13 pt section title as "History" or "Historv".
+                XCTAssertTrue(selectedText.contains("Histor"), selectedText)
                 XCTAssertTrue(selectedText.contains("finished it"), selectedText)
                 XCTAssertTrue(selectedText.contains("Reopened fixture store contains the receipt"), selectedText)
             } else {
                 XCTAssertTrue(selectedText.contains("Where"), selectedText)
-                XCTAssertTrue(selectedText.contains("History"), selectedText)
+                XCTAssertTrue(selectedText.contains("Histor"), selectedText)
             }
             if name == "narrow" {
                 XCTAssertTrue(selectedText.contains("All items"), selectedText)
@@ -857,6 +865,35 @@ extension HubWorkTests {
 
     /// This is the keyboard selection handler and the hub's real Back/Forward actions, without a global key monitor.
     /// WorkFindTests separately cover filtered order and end boundaries.
+    /// ⌘N opens the create sheet with the project on screen while Work is shown, and stays New Agent Session elsewhere.
+    func testCommandNOpensTheCreateSheetOnlyOnTheWorkScreen() async throws {
+        HubDefaults.isolate()
+        let hub = HubModel(wantedSession: nil, tab: .transcript, workSource: FakeWorkSource())
+        defer { hub.work.deactivate() }
+        await enter(hub.work)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        let dispatcher = KeymapDispatcher()
+        let held = HubKeymap.registerWindowCommands(model: hub, window: window, dispatcher: dispatcher)
+        defer { held.forEach { $0.cancel() } }
+        func commandN() -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: "n",
+                                         charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45)
+            return dispatcher.handle(event!)
+        }
+        XCTAssertTrue(hub.apply(HubRequest(["--mode", "work"])))
+        XCTAssertTrue(commandN())
+        XCTAssertEqual(hub.work.screen.newItem, WorkNewItem(project: try XCTUnwrap(hub.work.screen.project)))
+        hub.work.screen.newItem = nil
+        XCTAssertTrue(hub.apply(HubRequest(["--mode", "sessions"])))
+        _ = commandN()
+        XCTAssertNil(hub.work.screen.newItem, "outside Work, ⌘N is New Agent Session")
+    }
+
     func testKeyboardSelectionHandlersEnterHubBackAndForwardHistory() async throws {
         HubDefaults.isolate()
         let hub = HubModel(wantedSession: nil, tab: .transcript, workSource: FakeWorkSource())

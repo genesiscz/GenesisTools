@@ -1,0 +1,314 @@
+import { describe, expect, test } from "bun:test";
+import type { AgentParent, AgentsTree } from "@app/hub/lib/agents/types";
+import type { AgentSessionRow } from "../agent-session-rows";
+import { selectSessions, withProcess } from "./active";
+import { eventLine, renderEvent } from "./format";
+import type { WatchSource } from "./source";
+import { emptyWatchState, type WatchAgentView, type WatchEvent, type WatchSessionView } from "./types";
+import { diffTick } from "./watch";
+
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+const MIN = 60_000;
+
+function row(sessionId: string, ageMin: number, over: Partial<AgentSessionRow> = {}): AgentSessionRow {
+    return {
+        provider: "claude",
+        sessionId,
+        title: `title ${sessionId}`,
+        cwd: "/work/project",
+        cwdShort: "project",
+        project: "project",
+        mtime: NOW - ageMin * MIN,
+        model: null,
+        account: "work",
+        filePath: `/tmp/${sessionId}.jsonl`,
+        ...over,
+    } as AgentSessionRow;
+}
+
+function parent(sessionId: string, open: boolean): AgentParent {
+    return {
+        sessionId,
+        provider: "claude",
+        title: null,
+        project: null,
+        cwd: "/work/project",
+        filePath: `/tmp/${sessionId}.jsonl`,
+        model: null,
+        account: null,
+        startedAt: null,
+        lastAt: new Date(NOW).toISOString(),
+        live: false,
+        open,
+        children: [],
+    };
+}
+
+function source(rows: AgentSessionRow[], parents: AgentParent[] = []): WatchSource {
+    const tree: AgentsTree = { generatedAt: "", parents, orphans: [] };
+    return { origin: "scan", rows, tree };
+}
+
+describe("selectSessions", () => {
+    test("the window counts any record, and a live process is in whatever its age", () => {
+        const picked = selectSessions(
+            source([row("aaaaaa01", 5), row("bbbbbb02", 50), row("cccccc03", 300)], [parent("cccccc03", true)]),
+            { sinceMs: 20 * MIN, now: NOW }
+        );
+
+        expect(picked.map(({ row }) => row.sessionId)).toEqual(["aaaaaa01", "cccccc03"]);
+    });
+
+    test("host and session filters", () => {
+        const rows = [
+            row("aaaaaa01", 1, { host: { kind: "t3", id: "thread" } }),
+            row("bbbbbb02", 2),
+            row("cccccc03", 3, { provider: "codex" }),
+        ];
+
+        const outsideT3 = selectSessions(source(rows), { sinceMs: 20 * MIN, now: NOW, excludeHosts: ["t3"] });
+        expect(outsideT3.map(({ row }) => row.sessionId)).toEqual(["bbbbbb02", "cccccc03"]);
+
+        const claudeOnly = selectSessions(source(rows), {
+            sinceMs: 20 * MIN,
+            now: NOW,
+            providers: ["claude"],
+            includeHosts: ["none"],
+            excludeSessions: ["cccccc"],
+        });
+        expect(claudeOnly.map(({ row }) => row.sessionId)).toEqual(["bbbbbb02"]);
+    });
+});
+
+function view(sessionId: string, over: Partial<WatchSessionView> = {}): WatchSessionView {
+    return {
+        sessionId,
+        provider: "claude",
+        title: "work-web",
+        project: "project",
+        branch: "main",
+        account: "work",
+        cwd: "/work/project",
+        filePath: `/tmp/${sessionId}.jsonl`,
+        host: null,
+        live: true,
+        lastAt: NOW,
+        turnStartedAt: null,
+        state: "working",
+        lastText: "",
+        question: null,
+        questionKey: null,
+        decisions: [],
+        agents: [],
+        ...over,
+    };
+}
+
+function agent(id: string, status: WatchAgentView["status"]): WatchAgentView {
+    return {
+        id,
+        name: null,
+        description: "Review the diff",
+        agentType: "general-purpose",
+        model: "sonnet",
+        status,
+        startedAt: null,
+        lastAt: new Date(NOW).toISOString(),
+        filePath: `/tmp/${id}.jsonl`,
+        provider: "claude",
+    };
+}
+
+const decision = { id: "d_7_s1", number: 7, title: "Keep the cache?", recommended: "a", options: ["keep", "drop"] };
+
+describe("diffTick", () => {
+    const agentText = (a: WatchAgentView) => `result of ${a.id}`;
+
+    test("a new watch prints one snapshot row per session and nothing else", () => {
+        const { events, state } = diffTick({
+            state: emptyWatchState(),
+            views: [view("s1", { decisions: [decision], agents: [agent("a1", "running")] }), view("s2")],
+            now: NOW,
+            fresh: true,
+            agentText,
+        });
+
+        expect(events.map((event) => [event.kind, event.tag])).toEqual([
+            ["snapshot", "S1"],
+            ["snapshot", "S2"],
+        ]);
+        expect(state.nextTag).toBe(3);
+    });
+
+    test("a re-armed watch prints no snapshot again, only a session it has not seen", () => {
+        const first = diffTick({ state: emptyWatchState(), views: [view("s1")], now: NOW, fresh: true, agentText });
+        const again = diffTick({
+            state: first.state,
+            views: [view("s1"), view("s3")],
+            now: NOW + 1,
+            fresh: false,
+            agentText,
+        });
+
+        expect(again.events.map((event) => [event.kind, event.tag])).toEqual([["joined", "S2"]]);
+    });
+
+    test("turn ends, questions, decisions, sub-agent starts and ends, and the end of a process", () => {
+        const first = diffTick({
+            state: emptyWatchState(),
+            views: [view("s1", { agents: [agent("a1", "running")] })],
+            now: NOW,
+            fresh: true,
+            agentText,
+        });
+        const next = diffTick({
+            state: first.state,
+            views: [
+                view("s1", {
+                    state: "waiting-for-you",
+                    lastText: "Done: the fix is in.",
+                    live: false,
+                    decisions: [decision],
+                    agents: [agent("a1", "completed"), agent("a2", "running")],
+                }),
+            ],
+            now: NOW + 1,
+            fresh: false,
+            agentText,
+        });
+
+        expect(next.events.map((event) => event.kind)).toEqual([
+            "turn-end",
+            "ended",
+            "agent-end",
+            "agent-start",
+            "decision",
+        ]);
+        expect(next.events[2].text).toBe("result of a1");
+
+        const quiet = diffTick({
+            state: next.state,
+            views: [
+                view("s1", {
+                    state: "waiting-for-you",
+                    lastText: "Done: the fix is in.",
+                    live: false,
+                    decisions: [decision],
+                    agents: [agent("a1", "completed"), agent("a2", "running")],
+                }),
+            ],
+            now: NOW + 2,
+            fresh: false,
+            agentText,
+        });
+        expect(quiet.events).toEqual([]);
+    });
+
+    test("a permission dialog is one event per dialog", () => {
+        const first = diffTick({ state: emptyWatchState(), views: [view("s1")], now: NOW, fresh: true, agentText });
+        const asking = view("s1", { state: "permission", question: "Run rm?", questionKey: "call-1" });
+        const once = diffTick({ state: first.state, views: [asking], now: NOW + 1, fresh: false, agentText });
+        const twice = diffTick({ state: once.state, views: [asking], now: NOW + 2, fresh: false, agentText });
+
+        expect(once.events.map((event) => [event.kind, event.text])).toEqual([["permission", "Run rm?"]]);
+        expect(twice.events).toEqual([]);
+    });
+});
+
+describe("eventLine", () => {
+    test("a decision carries its session tag, so two sessions' DECISION 7 read apart", () => {
+        const line = eventLine({ kind: "decision", at: NOW, tag: "S4", session: view("abcdef1234"), decision }, NOW);
+
+        expect(line).toBe(
+            "[S4 abcdef12 work-web · project @ main] decision: S4-D7 Keep the cache? (recommended a). a) keep; b) drop"
+        );
+    });
+
+    test("one event is one line, whatever the reply holds", () => {
+        const line = eventLine(
+            { kind: "turn-end", at: NOW, tag: "S1", session: view("s1"), text: "First line\n\nSecond line" },
+            NOW
+        );
+
+        expect(line.includes("\n")).toBe(false);
+        expect(line).toContain("turn-end: First line");
+    });
+});
+
+describe("withProcess", () => {
+    test("a running or stalled turn with no process is closed, and it raises no stalled event", () => {
+        const agentText = (a: WatchAgentView) => `result of ${a.id}`;
+        expect(withProcess("stalled", false)).toBe("closed");
+        expect(withProcess("working", false)).toBe("closed");
+        expect(withProcess("waiting-for-you", false)).toBe("waiting-for-you");
+        expect(withProcess("stalled", true)).toBe("stalled");
+
+        const first = diffTick({ state: emptyWatchState(), views: [view("s1")], now: NOW, fresh: true, agentText });
+        const next = diffTick({
+            state: first.state,
+            views: [view("s1", { live: false, state: "closed" })],
+            now: NOW + 1,
+            fresh: false,
+            agentText,
+        });
+
+        expect(next.events.map((event) => event.kind)).toEqual(["ended"]);
+    });
+});
+
+describe("renderEvent", () => {
+    test("a plain block carries the whole reply under its head, and plain text has no color codes", () => {
+        const reply = "First paragraph.\n\n- one\n- two";
+        const event = { kind: "turn-end" as const, at: NOW, tag: "S2", session: view("abcdef1234"), text: reply };
+        const block = renderEvent(event, { now: NOW, reply: "full", color: false });
+
+        expect(block.split("\n")).toEqual([
+            "[S2 abcdef12 work-web · project @ main] turn-end",
+            "    First paragraph.",
+            "",
+            "    - one",
+            "    - two",
+        ]);
+        expect(block.includes("\u001b[")).toBe(false);
+        expect(renderEvent(event, { now: NOW, reply: "line", color: false })).toBe(eventLine(event, NOW));
+        expect(renderEvent(event, { now: NOW, reply: "full", color: true })).toContain("\u001b[");
+    });
+});
+
+describe("decisions that stop waiting, and turns that start", () => {
+    test("an answered decision is told with its option and answer; a session that works again says so", () => {
+        const agentText = (a: WatchAgentView) => `result of ${a.id}`;
+        const asked = view("s1", { state: "waiting-for-you", decisions: [decision] });
+        const first = diffTick({ state: emptyWatchState(), views: [asked], now: NOW, fresh: true, agentText });
+        const outcome = { state: "answered", option: "b", answer: "drop it", via: "inbox" };
+        const next = diffTick({
+            state: first.state,
+            views: [view("s1", { state: "working", decisions: [] })],
+            now: NOW + 1,
+            fresh: false,
+            agentText,
+            decisionOutcome: (id) => (id === decision.id ? { decision, outcome } : undefined),
+        });
+
+        expect(next.events.map((event) => event.kind)).toEqual(["decision-closed", "turn-start"]);
+        expect(eventLine(next.events[0] as WatchEvent, NOW)).toBe(
+            "[S1 s1 work-web · project @ main] decision-closed: S1-D7 Keep the cache?: answered, option b, via inbox. Last: drop it"
+        );
+    });
+});
+
+describe("prompts", () => {
+    test("a new turn start is a prompt event; a state file from before records it first and tells nothing", () => {
+        const agentText = (a: WatchAgentView) => `result of ${a.id}`;
+        const waiting = view("s1", { state: "waiting-for-you", turnStartedAt: NOW - 60_000 });
+        const first = diffTick({ state: emptyWatchState(), views: [waiting], now: NOW, fresh: true, agentText });
+        const prompted = view("s1", { state: "working", turnStartedAt: NOW });
+        const next = diffTick({ state: first.state, views: [prompted], now: NOW + 1, fresh: false, agentText });
+
+        expect(next.events.map((event) => event.kind)).toEqual(["prompt"]);
+
+        const old = { ...first.state, sessions: { s1: { ...first.state.sessions.s1, turnStartedAt: undefined } } };
+        const quiet = diffTick({ state: old, views: [prompted], now: NOW + 1, fresh: false, agentText });
+        expect(quiet.events.map((event) => event.kind)).toEqual(["turn-start"]);
+    });
+});

@@ -276,7 +276,7 @@ describe("the mods section", () => {
                     MODS_DEFAULTS
                 );
         const on = Object.entries(MOD_SWITCHES).filter(([, keys]) => keys.every((key) => valueAt(key) === true));
-        expect(on.map(([name]) => name)).toEqual(["diff", "idleCompact"]);
+        expect(on.map(([name]) => name)).toEqual(["diff", "idleCompact", "view"]);
         expect(modSwitchKeys(["git", "hooks", "git"]).keys).toEqual(["mods.git.enabled", "mods.hooks.tokens"]);
         expect(modSwitchKeys(["all"]).keys).toHaveLength(Object.keys(MOD_SWITCHES).length);
         expect(modSwitchKeys(["gti"]).unknown).toEqual(["gti"]);
@@ -293,9 +293,13 @@ describe("the mods section", () => {
                     agentModel: { format: "short" },
                     cacheBand: { warnMinutes: 99 },
                     hooks: { dedupe: false },
+                    codemode: { enabled: true, side: "all", foldAt: 1 },
                 },
             })
         );
+        // Out of range keeps the default; the old `mods.diff.scriptWrites` key is read too.
+        expect(read.codemode).toMatchObject({ enabled: true, side: "all", foldAt: 5, writes: "full" });
+        expect(modsSettings('{"mods":{"diff":{"scriptWrites":"line"}}}').codemode.writes).toBe("line");
 
         expect(read.diff).toEqual({
             fullDiff: false,
@@ -303,7 +307,6 @@ describe("the mods section", () => {
             bottomRow: true,
             filesOnly: false,
             foldAfterLines: 20,
-            scriptWrites: "full",
         });
         expect(read.idleCompact).toEqual({ enabled: false, minutes: 40, minTokens: 200_000 });
         expect(read.agentModel).toEqual({ enabled: false, format: "short" });

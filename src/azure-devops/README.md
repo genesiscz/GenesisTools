@@ -217,6 +217,10 @@ Four modes:
 - **Template from a work item**: writes a template pre-filled from that item, parent link included.
 - **From a template file** (`--from-file`): creates the item. This is the mode for scripts and agents.
 
+When a rule of the process refuses the new item (TF401320: a field the type requires has no value, or a value is not
+in its list), every mode stops with one line per refused field: its name, its reference name, why the rule refused
+it and its allowed values, then the template line that sets the first one.
+
 Generated templates go to `.claude/azure/tasks/created/<timestamp>-New<Type>.json`. They use the schema
 `azure-devops-workitem-v1`:
 
@@ -720,13 +724,13 @@ tools azure-devops wiki diff 1234 08bab813 fd625f6e            # between two ver
 
 | Subcommand | Options |
 | ---------- | ------- |
-| `list` | `--format table\|json` |
-| `pages [path]` | `--wiki <name>`, `--depth <n\|all>` (default 1), `--ids`, `--format table\|json` |
-| `get <page>` | `--wiki`, `-f md\|json`, `--no-content`, `--images`, `--output-dir <path>` |
+| `list` | `--project <name>`, `--format table\|json` |
+| `pages [path]` | `--wiki <name>`, `--project <name>`, `--depth <n\|all>` (default 1), `--ids`, `--format table\|json` |
+| `get <page>` | `--wiki`, `--project`, `-f md\|json`, `--no-content`, `--images`, `--output-dir <path>` |
 | | `-o, --output <file>`, `--views <days>` (default 30; 0 skips the call) |
-| `search <text...>` | `--wiki`, `--top <n>` (default 25), `--skip <n>`, `--format table\|json` |
-| `history <page>` | `--wiki`, `--top <n>` (default 20), `--format table\|json` |
-| `diff <page> [from] [to]` | `--wiki`, `--context <n>` (default 3), `--format diff\|json` |
+| `search <text...>` | `--wiki`, `--project`, `--top <n>` (default 25), `--skip <n>`, `--format table\|json` |
+| `history <page>` | `--wiki`, `--project`, `--top <n>` (default 20), `--format table\|json` |
+| `diff <page> [from] [to]` | `--wiki`, `--project`, `--context <n>` (default 3), `--format diff\|json` |
 
 `wiki get` prints a details table (id, path, URL, git path, last change, views, subpages, attachments) and then the
 page markdown.
@@ -734,6 +738,11 @@ page markdown.
 A page is named by a wiki URL (`/_wiki/wikis/<wiki>/<id>/<slug>` or `?pagePath=…&pageId=…`), a page id, or a page
 path. `--wiki <name|id>` picks the wiki; without it the command uses the wiki in the URL, else the project wiki. The
 name also matches without `.wiki` and with spaces for dashes.
+
+The wiki can belong to any project of the configured organization. The project comes from `--project <name>`, else
+from the URL (`dev.azure.com/<org>/<project>/…`, the organization compared without case), else from the config. A page
+id or a page path of another project needs `--project`. `query` and `dashboard` take `--project` and read the project
+from a URL the same way, and a `testplan` URL selects its project too. A URL of another organization is refused.
 
 - **Ids in `pages`.** The Pages API returns an id only for the page that was asked for, never for its subpages.
   `pages` looks every id up (one call per page) when the listing has 50 pages or fewer, and with `--ids` beyond that.

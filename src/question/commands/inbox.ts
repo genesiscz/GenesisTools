@@ -6,6 +6,7 @@ import type { DecisionAnswer } from "../lib/decisions/answers";
 import type { PromptReceipt } from "../lib/decisions/store";
 import type { AnswerDecisionDeps, InboxAnswerResult } from "../lib/inbox/answer";
 import type { DialogAnswerDeps } from "../lib/inbox/dialog-answer";
+import { windowHours } from "../lib/inbox/window";
 import type { AskDeps } from "../lib/pending/ask";
 import type { AskAnswer } from "../lib/pending/types";
 import { collect } from "./options";
@@ -32,11 +33,6 @@ interface AnswerFlags {
     image?: string[];
     batch?: string;
     dryRun?: boolean;
-}
-
-function positiveInt(value: string | undefined, fallback: number): number {
-    const parsed = Number.parseInt(value ?? "", 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 /** `--expected-revision <n>`: a revision is 1 or more; anything else is refused, never read as "no check". */
@@ -271,7 +267,10 @@ export function registerInboxCommand(program: Command, deps: InboxCommandDeps = 
     const inbox = program
         .command("inbox")
         .description("Sessions waiting for you: decisions in their last reply, open decisions, pending forms")
-        .option("--hours <n>", "Sessions active in the last N hours", "72")
+        .option(
+            "--hours <n>",
+            "Only what was asked in the last N hours, or a duration: 20m, 2h, 3d (default: the sessions of the last 72 hours, with everything still waiting)"
+        )
         .option("--session <id>", "Every decision of this one session, in every state: { sessionId, decisions }")
         .option("--json", "Print { sessions, scanned, elapsedMs }")
         .option(
@@ -306,8 +305,33 @@ export function registerInboxCommand(program: Command, deps: InboxCommandDeps = 
                 return;
             }
 
+            // An explicit --hours is a window for the items too; without it the list is the widget's (everything
+            // still waiting in the sessions of the last 72 hours).
+            const itemsInWindow = options.hours !== undefined;
+            const hours = windowHours(options.hours, 72);
+
+            if (options.json) {
+                const { hubServerFirst } = await import("@app/hub/server/first");
+                const answered = await hubServerFirst({
+                    argv: [
+                        "question",
+                        "inbox",
+                        "--json",
+                        "--hours",
+                        String(hours),
+                        ...(itemsInWindow ? ["--items-in-window"] : []),
+                    ],
+                    timeoutMs: 5_000,
+                });
+
+                if (answered && answered.exit === 0) {
+                    out.print(answered.stdout);
+                    return;
+                }
+            }
+
             const { loadInbox } = await import("../lib/inbox/load");
-            const result = await loadInbox({ hours: positiveInt(options.hours, 72) });
+            const result = await loadInbox({ hours, itemsInWindow });
 
             if (options.json) {
                 out.result(result);

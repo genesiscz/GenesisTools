@@ -60,6 +60,8 @@ export class PolicyDisplays implements DisplayChoice {
     /** The displays chosen by id over the socket; undefined while the policy decides. */
     chosen?: number[];
     private lastConnected = "";
+    /** The last display list that answered, for a piece whose listing did not. */
+    private lastDisplays?: DisplayInfo[];
 
     constructor(
         public policy: DisplayMode,
@@ -73,7 +75,7 @@ export class PolicyDisplays implements DisplayChoice {
 
     async targets(recording: DisplayHost): Promise<PieceTarget[]> {
         const { recorder } = recording;
-        const displays = await recorder.displays();
+        const displays = await this.connectedDisplays(recorder);
         const { targets, fallback } = pieceTargets({
             policy: this.policy,
             displays,
@@ -104,6 +106,26 @@ export class PolicyDisplays implements DisplayChoice {
         }
 
         return targets;
+    }
+
+    /**
+     * The connected displays. A listing that did not answer (`ax-tool screens` past its deadline while WindowServer is
+     * busy) gives the last list that did, so the piece records instead of counting as failed: two such listings in a row
+     * made 2 of the 3 failures of a meeting on 2026-12-07. A listing that answered something wrong still throws.
+     */
+    private async connectedDisplays(recorder: FrameRecorder): Promise<DisplayInfo[]> {
+        try {
+            const displays = await recorder.displays();
+            this.lastDisplays = displays;
+            return displays;
+        } catch (error) {
+            if (!(error instanceof CaptureError) || error.kind !== "unavailable" || !this.lastDisplays) {
+                throw error;
+            }
+
+            log.warn({ error }, "the display list did not answer; the piece records the displays of the last list");
+            return this.lastDisplays;
+        }
     }
 
     async list(recording: DisplayHost): Promise<DisplayEntry[]> {

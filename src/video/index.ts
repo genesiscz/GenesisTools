@@ -23,6 +23,7 @@ import { secondsToMicroseconds } from "@genesiscz/utils/video/sampling";
 import { VIDEO_FPS, VIDEO_GROUPS, videoSettingsSchema } from "@genesiscz/utils/video/types";
 import { Command } from "commander";
 import { registerAllClipCommands } from "./clips/command";
+import { registerYoutubeCommands } from "./commands/youtube";
 import { collectInputs, encodeVideos, exitCodeFor, renderRows, summarize } from "./encode";
 import { createEncodeReporter, ENCODE_FORMATS, isEncodeFormat } from "./encode-progress";
 import { registerShrinkCommand } from "./shrink/command";
@@ -314,6 +315,7 @@ export function registerVideoCommands(program: Command): void {
         );
     registerShrinkCommand(program);
     registerStreamCommands(program);
+    registerYoutubeCommands(program);
     registerAllClipCommands(program);
 }
 

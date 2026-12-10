@@ -155,9 +155,48 @@ public struct WidgetImageReference: Codable, Identifiable, Equatable, Sendable {
     public var label: String?
     public var comparison: Comparison?
 }
+/// A ref an answer or a card lists (`ShownRef` in src/question/lib/ref-links.ts): the value as the agent wrote it, and
+/// the target the hub found for it. A ref with neither `link` nor `path` opens nothing and is drawn as text.
 public struct WidgetReference: Codable, Equatable, Sendable {
     public var type: String
     public var value: String
+    /// An http(s) page, or the hub at a commit (`https://<link host>/hub?…` or `genesis-tools://hub?…`).
+    public var link: String? = nil
+    /// A file or a plan found on this Mac, absolute.
+    public var path: String? = nil
+    public var line: Int? = nil
+
+    /// What a click on the ref does.
+    public enum Target: Equatable, Sendable {
+        case file(path: String, line: Int?)
+        case link(URL)
+        case text
+    }
+
+    /// The schemes a ref's link may open: web pages, and the app's own hub and markdown links. Anything else
+    /// (`javascript:`, `file:`) stays text.
+    static let openableSchemes: Set<String> = ["https", "http", "genesis-tools", "genesis-md"]
+
+    public var target: Target {
+        if let path, path.hasPrefix("/") { return .file(path: path, line: line) }
+        if let link, let url = URL(string: link), let scheme = url.scheme?.lowercased(),
+           Self.openableSchemes.contains(scheme) {
+            return .link(url)
+        }
+        return .text
+    }
+
+    /// The tooltip of a linked ref: what the click opens.
+    public var linkTooltip: String {
+        switch type {
+        case "commit": return "Open this commit in the hub"
+        default:
+            if case .link(let url) = target, let host = url.host(), url.scheme?.hasPrefix("http") == true {
+                return "Open " + host
+            }
+            return "Open " + value
+        }
+    }
 }
 /// A card's kind as the hub writes it: the `WidgetCard["kind"]` union in src/hub/lib/widget/snapshot.ts. A kind this
 /// build does not know decodes to `unknown` with its text, so one new hub kind does not fail the whole snapshot; the

@@ -15,6 +15,8 @@ export type FakeWatchDriver = WatchDriver & {
     emit(root: string, changes: WatchChange[]): void;
     lose(root: string, reason: WatchLoss): void;
     hold(root: string): () => void;
+    /** Every `release` call, in order. */
+    readonly releaseCalls: Array<{ idleMs: number; dryRun: boolean }>;
 };
 
 /**
@@ -23,6 +25,7 @@ export type FakeWatchDriver = WatchDriver & {
  */
 export function fakeDriver(): FakeWatchDriver {
     const roots = new Map<string, FakeRoot>();
+    const releaseCalls: Array<{ idleMs: number; dryRun: boolean }> = [];
 
     const stateOf = (root: string): FakeRoot => {
         let state = roots.get(root);
@@ -128,6 +131,11 @@ export function fakeDriver(): FakeWatchDriver {
         facts: { outlivesProcess: false, fence: "own-cookie", fencesLinkedWorktrees: true },
         available: async () => ({ ok: true, version: "fake" }),
         open: async (spec) => ({ ok: true, watched: watchedRoot(spec.root) }),
+        releaseCalls,
+        release: async (options) => {
+            releaseCalls.push({ idleMs: options.idleMs, dryRun: options.dryRun ?? false });
+            return { ok: true, released: [], kept: [], forgotten: [] };
+        },
         dispose: async () => {
             roots.clear();
         },

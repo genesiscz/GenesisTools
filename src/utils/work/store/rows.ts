@@ -24,6 +24,7 @@ export interface ItemRow {
     created_ts: string;
     updated_ts: string;
     closed_ts: string | null;
+    rank?: string | null;
 }
 
 function parse<T>(text: string): T {
@@ -67,6 +68,10 @@ export function rowToItem(row: ItemRow): Item {
 
     if (row.closed_ts !== null) {
         item.closedTs = row.closed_ts;
+    }
+
+    if (row.rank !== null && row.rank !== undefined) {
+        item.rank = row.rank;
     }
 
     return item;
@@ -143,9 +148,38 @@ export function journalHead(db: Database): number {
     return db.query<{ seq: number }, []>("SELECT COALESCE(MAX(seq), 0) AS seq FROM changes").get()?.seq ?? 0;
 }
 
+/** The highest rank of the store, or null in an empty one. */
+export function selectLastRank(db: Database): string | null {
+    return db.query<{ rank: string | null }, []>("SELECT MAX(rank) AS rank FROM items").get()?.rank ?? null;
+}
+
+/** The nearest rank on one side of a rank, over every item: the manual order is one key space. */
+export function selectRankNear(db: Database, rank: string, side: "below" | "above"): string | null {
+    const sql =
+        side === "below"
+            ? "SELECT MAX(rank) AS rank FROM items WHERE rank < ?"
+            : "SELECT MIN(rank) AS rank FROM items WHERE rank > ?";
+    return db.query<{ rank: string | null }, [string]>(sql).get(rank)?.rank ?? null;
+}
+
+/** The ranked items from a rank on, that rank included, nearest first. */
+export function selectRanksFrom(
+    db: Database,
+    ask: { rank: string; side: "below" | "above"; limit: number }
+): { id: ItemId; rank: string }[] {
+    const sql =
+        ask.side === "below"
+            ? "SELECT id, rank FROM items WHERE rank <= ? ORDER BY rank DESC LIMIT ?"
+            : "SELECT id, rank FROM items WHERE rank >= ? ORDER BY rank LIMIT ?";
+    return db.query<{ id: ItemId; rank: string }, [string, number]>(sql).all(ask.rank, ask.limit);
+}
+
+/** The items a write touched since a journal position. A new place in the order touches nothing a connector sends. */
 export function itemsChangedAfter(db: Database, seq: number): Item[] {
     return db
-        .query<ItemRow, [number]>("SELECT * FROM items WHERE id IN (SELECT item FROM changes WHERE seq > ?)")
+        .query<ItemRow, [number]>(
+            "SELECT * FROM items WHERE id IN (SELECT item FROM changes WHERE seq > ? AND kind <> 'ranked')"
+        )
         .all(seq)
         .map(rowToItem);
 }
@@ -183,12 +217,17 @@ export function selectChanges(db: Database, item: string, limit = 500): Change[]
         .reverse();
 }
 
-/** The newest "moved to done" change of one item that a real actor made (not the legacy import), in one indexed read. */
+/**
+ * The newest finish of one item that a real actor made (not the legacy import), in one indexed read: a move to done,
+ * or a move to fixed (waits for the owner). The owner's confirm of a fixed item is no finish: the agent stays the one.
+ */
 export function selectLatestFinish(db: Database, item: string): Change | null {
     const row = db
         .query<ChangeRow, [string]>(
             `SELECT ${CHANGE_COLUMNS} FROM changes WHERE item = ? AND kind = 'moved'
-             AND json_extract(payload, '$.to') = 'done' AND json_extract(actor, '$.kind') <> 'legacy'
+             AND (json_extract(payload, '$.to') = 'fixed'
+                  OR (json_extract(payload, '$.to') = 'done' AND COALESCE(json_extract(payload, '$.from'), '') <> 'fixed'))
+             AND json_extract(actor, '$.kind') <> 'legacy'
              ORDER BY seq DESC LIMIT 1`
         )
         .get(item);

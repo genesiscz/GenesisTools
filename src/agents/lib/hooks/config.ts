@@ -335,12 +335,6 @@ export interface ModsConfig {
          * mod's own diff blocks under a shell call. 0 never folds. Claude Code already folds a new file by itself.
          */
         foldAfterLines: number;
-        /**
-         * How the result of a Write that a code-mode (REPL) script made is drawn: `full` as Claude Code draws it (its
-         * summary and a preview of the content), `line` as one line with the file's line count and path. A script
-         * that loops `write()` over many files draws one row per file, each with its preview, in `full`.
-         */
-        scriptWrites: "full" | "line";
     };
     /**
      * Compact an idle Claude session `minutes` after its last turn, before the 1-hour prompt cache expires, when
@@ -408,8 +402,70 @@ export interface ModsConfig {
      * whole minutes or hours since (`(5m ago)`), which changes once a minute for every row together.
      */
     toolTime: { enabled: boolean; ago: boolean };
+    /**
+     * Live times on the band (a cache countdown, an agent's run time). `seconds`: `last-minute` counts in seconds only
+     * under a minute (`4m`, then `42s`), `always` counts every second (`4m 05s`). Each change of a drawn time redraws
+     * every row of the transcript, so `always` costs one full redraw a second while a time shows.
+     */
+    live: { seconds: "always" | "last-minute" };
     /** The running tool, its time and the working subagents on the spinner line. */
     spinner: { enabled: boolean };
+    /**
+     * Code-mode (REPL) scripts. Claude Code draws every tool call a script makes as a row of its own, so one script
+     * with 13 reads drew 26 lines (each row two high under `[ask]` and its time). The mod ties each call to its
+     * script (the script the loop sent last) and draws:
+     * - `side`: `first` puts `[ask]` (it quotes the whole script) and the time on the script's first row only,
+     *   `all` on every row as before, `none` on no row. A row without them is one line.
+     * - `probes`: `line` draws a Read of 1 or 2 lines (a script's "does this file exist" check) as
+     *   `Read(<path>) exists? ✗`, `full` as Claude Code draws it.
+     * - `paths`: `relative` draws a path inside the session's folder relative to it, `absolute` as given.
+     * - `fold`: `auto` folds a script of `foldAt` or more calls into one summary row with `show`, `always`
+     *   folds every script, `never` folds none. A failed call stays visible under the summary.
+     * - `repeatAt`: the n-th identical call of a script and every later one carries `×n` on its own row, and the
+     *   band shows a chip for it (a poll loop); 0 turns it off. An earlier row is never changed.
+     * - `spinner`: the spinner line names the running script with its calls and failures (needs `mods.spinner`).
+     * - `hint`: `once` hands a loop one note after 3 failed one-line Read probes (use one Glob), `off` never.
+     * - `errors`: `line` draws a script that threw as one red line with its error, `full` as Claude Code draws it.
+     * - `writes`: a script's Write result as Claude Code draws it (`full`) or as one line (`line`). It works with
+     *   `enabled` off too. Before 2026-12-07 it was `mods.diff.scriptWrites`, still read and set by that name.
+     * - `breaks`: which calls always draw as a row of their own and split the fold in two, so the summary above
+     *   such a row counts the calls before it: `shown` a Write, an Edit, an Agent or a question, `writes` only a
+     *   Write or an Edit, `none` folds them too.
+     * - `results`: a shown row of a script that did not fail is one line (`line`: the result under it, such as
+     *   "Read 1 line", draws nothing), or the row and its result as Claude Code draws them (`full`). A Write's or an
+     *   Edit's diff and a failed call's error always draw.
+     * - `rows`: a shown call of a script that is not a write draws as the mod's own `Tool(<what>)` line (`label`),
+     *   or as Claude Code draws it (`engine`), which is nothing for some tools (SendMessage, Skill, TaskStop).
+     * - `code`: a script's header (`⏺ script <description>` and its code) above its earliest drawn row or group
+     *   line: `open` shows the code until `hide code`, `button` hides it until `code`, `summary` has no header
+     *   and puts the `code` button only on a folded script's summary.
+     * - `codeLines`: how many lines of the code the header shows (1 to 500); a `more lines` button under them shows
+     *   the rest of the code, and `fewer lines` folds it back.
+     * - `codeWrap`: a line of those first lines that is wider than the terminal is cut at the edge (`cut`), so the
+     *   header takes `codeLines` rows at most, or wraps onto rows under it (`wrap`). The whole code always wraps.
+     * - `mark`: `dot` draws a script's calls with a hollow dot (`◦ Read(...)`), because their output stays in the
+     *   script unless it returns it, while a call of the model (`⏺ Read(...)`) enters the context; `none` does not.
+     */
+    codemode: {
+        enabled: boolean;
+        side: "first" | "all" | "none";
+        probes: "line" | "full";
+        paths: "relative" | "absolute";
+        fold: "auto" | "always" | "never";
+        foldAt: number;
+        repeatAt: number;
+        spinner: boolean;
+        hint: "once" | "off";
+        errors: "line" | "full";
+        writes: "full" | "line";
+        breaks: "shown" | "writes" | "none";
+        results: "line" | "full";
+        rows: "label" | "engine";
+        code: "open" | "button" | "summary";
+        codeLines: number;
+        codeWrap: "cut" | "wrap";
+        mark: "dot" | "none";
+    };
     /**
      * The prompt cache countdown in the band: yellow under `cautionMinutes`, red under `warnMinutes`; `others` adds
      * the other sessions inside the yellow window.
@@ -449,6 +505,29 @@ export interface ModsConfig {
      * values with their reasons.
      */
     resumeGuard: { enabled: boolean; idleSeconds: number; minTokens: number; teammates: boolean };
+    /**
+     * The 🔧 view control and the rows Claude Code hides by itself that the mods can show:
+     * - `enabled`: the 🔧 chip at the right end of the band's first row; it opens the View sidebar (`/mod-view`), one
+     *   switch per thing the mods can show or hide, each written to its `mods.*` key.
+     * - `groups`: a run of reads and searches that Claude Code folds into one count line ("Read 3 files") stays one
+     *   line (`fold`), or draws each call as its own row with its result (`unfold`), as ctrl+o does.
+     * - `messages`: a message that another agent, a teammate or another session sent draws as Claude Code's one dim
+     *   line that names the sender (`line`), as its first 20 lines (`head`), or whole (`full`).
+     * - `injected`: a band chip that counts what the engine put in the model's context with no row of its own
+     *   (reminders, attachments, hook context), and the Context sidebar (`/mod-context`) that lists each with its text.
+     * - `thinking`: the model's thinking, which Claude Code hides outside ctrl+o, as a row of the mod's own under the
+     *   reply: `hidden`, its first 6 lines (`head`) or whole (`full`).
+     * - `sendRow`: a SendMessage the model calls itself draws as the mod's `SendMessage(<to>)` row with the message's
+     *   first line (`label`), or as Claude Code draws it (`engine`).
+     */
+    view: {
+        enabled: boolean;
+        groups: "fold" | "unfold";
+        messages: "line" | "head" | "full";
+        injected: boolean;
+        thinking: "hidden" | "head" | "full";
+        sendRow: "label" | "engine";
+    };
 }
 
 /** The keys at the top of `hooks.json`, beside the sections. */

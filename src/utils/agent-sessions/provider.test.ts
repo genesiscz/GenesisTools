@@ -63,6 +63,7 @@ test("a registered fourth history provider can be resolved without an account al
                 pendingCall: () => null,
             },
             windowTurns: () => [],
+            windowRow: () => null,
             readBackward: noBackwardRead,
             continuedIn: noContinuedIn,
             currentModel: noCurrentModel,

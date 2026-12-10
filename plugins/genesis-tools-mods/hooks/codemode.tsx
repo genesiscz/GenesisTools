@@ -1,0 +1,1579 @@
+// Code-mode (REPL) scripts as the person sees them (`mods.codemode`). Claude Code draws each tool call a script makes
+// as a row of its own: in a subagent's view one script with 13 one-line reads drew 26 lines, each row two high under
+// `[ask]` and its time, every time the same second (2026-12-07). The main view already folds a turn's calls into one
+// group line; a subagent's view and an unfolded group do not.
+//
+// The engine gives a script's call no link to its script (its id is `repl_<uuid>`). The mod makes one: the model's
+// stream names each REPL call as it is sent (`turn.step`, per loop), and a script's calls start after that, so a call
+// belongs to the script its loop sent last. Two scripts of one loop that run at the same time (a detached one) are
+// not told apart: the later one gets the calls.
+//
+// What it draws, each a setting (`ModsSettings.codemode`): one line per row (`side`, `paths`, `probes`), a script of
+// `foldAt` or more calls folded to one summary row with `show` (`fold`), `×n` on the n-th identical call
+// (`repeatAt`, never on an earlier row) and a band chip for it, the script on the spinner line, and a script that
+// threw as one red line (`errors`). A Write, an Edit, an Agent or a question always draws as its own row and splits
+// the fold in two (`breaks`): the summary above it counts the calls before it, and `show` lists them. It also hands a loop one note when its one-line Read probes keep missing
+// (`hint`). Each of these is a `tools metrics` event (`agent-context / codemode.intervention`), written in
+// batches off the tool call's path.
+import type {
+    ElementTable,
+    EngineInterface,
+    HookStream,
+    RenderElement,
+    ToolCallInput,
+    TurnStepChunk,
+    TurnStepResult,
+} from "claude-code";
+import { atom, read, update } from "claude-code";
+import type { OpenScripts, ScriptCall, ScriptFacts, ScriptPart } from "../types";
+import { askOnRow } from "./ask-row";
+import { grouped, shownPath } from "./line-fold";
+import { CODEMODE_DEFINITION, METRICS_SPOOL_VERSION, type SpoolEvent, spoolEvents } from "./metrics";
+import { noteRedraw } from "./render-profile";
+import type { ModsSettings } from "./settings";
+import { appendJsonl, type Host, isRecord, logMod } from "./shared";
+import { callTimeText, toolTimeClock } from "./tool-time";
+
+type CodeSettings = ModsSettings["codemode"];
+
+/** The id prefix of a script's call (`SCRIPT_CALL_PREFIX` in register.tsx). */
+export const SCRIPT_CALL = "repl_";
+/** The id prefix of the row a script that threw leaves. */
+export const SCRIPT_ERROR = "repl-error-";
+/** The tool the model writes a script with. */
+const SCRIPT_TOOL = "REPL";
+const MAX_CALLS = 400;
+const MAX_SCRIPTS = 200;
+/** A loop gets the hint after this many one-line Read probes on files that do not exist. */
+export const HINT_AFTER = 3;
+
+export const openScripts = atom({ plugin: "genesis-tools-mods", key: "openScripts" } as const, [] as OpenScripts);
+
+export const codeOpen = atom({ plugin: "genesis-tools-mods", key: "codeOpen" } as const, [] as OpenScripts);
+/** The script ids whose whole code the person opened with `more lines`; the newest 200. */
+export const codeMore = atom({ plugin: "genesis-tools-mods", key: "codeMore" } as const, [] as OpenScripts);
+
+/** Each script's code by script id, the newest MAX_SCRIPTS, for the `code` button; empty after a reload. */
+const codes = new Map<string, { description: string; code: string }>();
+
+/** Each script's lead row (script id to call id), the newest 200. */
+export const leadRows = atom({ plugin: "genesis-tools-mods", key: "leadRows" }, {} as Record<string, string>);
+
+/** The script each loop sent last: `main` or a subagent's id. */
+const sent = new Map<string, { id: string; description: string; code: string }>();
+/** Every script seen this session (the newest MAX_SCRIPTS), the truth the state members mirror. */
+const scripts = new Map<string, ScriptFacts>();
+/** Per script, how often each tool and input ran. */
+const seen = new Map<string, Map<string, { count: number; label: string }>>();
+/** Per loop, the failed one-line probes, and whether the loop had its hint. */
+const probes = new Map<string, { missing: number; names: string[]; hinted: boolean }>();
+const writes = new Map<string, { running: Promise<void>; dirty: boolean }>();
+/** Hints and metrics lines still being written (tests wait for them). */
+const pending = new Set<Promise<void>>();
+
+function track(work: Promise<void>): void {
+    pending.add(work);
+    void work.finally(() => pending.delete(work));
+}
+/** The settings of the last call, for the spinner line, which draws without waiting. */
+let spinnerOn = false;
+
+export function loopOf(agentId: string | undefined): string {
+    return agentId ?? "main";
+}
+
+/** The facts of a script by id, as last noted; for the spinner line and tests. */
+export function scriptFacts(id: string): ScriptFacts | undefined {
+    return scripts.get(id);
+}
+
+/** The script a call of a script belongs to; undefined for any other call or before the mod saw it. */
+export function scriptOfCall(callId: string): ScriptFacts | undefined {
+    for (const facts of scripts.values()) {
+        if (facts.calls.some((call) => call.id === callId)) {
+            return facts;
+        }
+    }
+
+    return undefined;
+}
+
+/** Forgets every script: a test starts clean. */
+export function forgetScripts(): void {
+    sent.clear();
+    scripts.clear();
+    seen.clear();
+    probes.clear();
+    writes.clear();
+    leads.clear();
+    callPart.clear();
+    runOutputs.clear();
+    headerHolders.clear();
+    codes.clear();
+    callIndex.clear();
+}
+
+/**
+ * The output the first edit of a run draws: its own hunks, then the hunks of the edits that joined it, so the run of
+ * one file is one row with one diff. An edit whose result the mod did not keep (a reload) adds nothing.
+ */
+export function runOutput(callId: string, output: unknown): unknown {
+    const id = callIndex.get(callId);
+    const facts = id ? scripts.get(id) : undefined;
+    const members = facts?.calls.filter((item) => item.runOf === callId) ?? [];
+
+    if (members.length === 0 || !isRecord(output) || !Array.isArray(output.structuredPatch)) {
+        return output;
+    }
+
+    const hunks = members.flatMap((member) => {
+        const held = runOutputs.get(member.id);
+
+        return isRecord(held) && Array.isArray(held.structuredPatch) ? held.structuredPatch : [];
+    });
+
+    return hunks.length === 0 ? output : { ...output, structuredPatch: [...output.structuredPatch, ...hunks] };
+}
+
+/** Whether every call of a group line is a call of a code-mode script the mod knows: such a group unfolds to rows. */
+/**
+ * The calls of a group line the mod unfolded itself (`isScriptGroup`). Claude Code passes the group's `isExpanded` on
+ * to each row and result, so without this the rows read the mod's unfold as the person's ctrl+o and stop folding.
+ */
+const unfoldedByMod = new Set<string>();
+
+/** Notes a group line's calls: unfolded by the mod (`true`) or by Claude Code itself (`false`, ctrl+o). */
+export function noteUnfolded(ids: ReadonlyArray<string | undefined>, byMod: boolean): void {
+    for (const id of ids) {
+        if (!id) {
+            continue;
+        }
+
+        if (byMod) {
+            unfoldedByMod.add(id);
+        } else {
+            unfoldedByMod.delete(id);
+        }
+    }
+
+    while (unfoldedByMod.size > MAX_CALLS * 4) {
+        const oldest = unfoldedByMod.values().next().value;
+
+        if (oldest === undefined) {
+            break;
+        }
+
+        unfoldedByMod.delete(oldest);
+    }
+}
+
+/** True when the person opened the row (ctrl+o, `--verbose`), not when the mod unfolded its group line. */
+export function openedByPerson(props: { tool_use_id: string; isExpanded?: boolean }): boolean {
+    return props.isExpanded === true && !unfoldedByMod.has(props.tool_use_id);
+}
+
+export function isScriptGroup(calls: ReadonlyArray<{ tool_use_id?: string }>): boolean {
+    return calls.length > 0 && calls.every((item) => item.tool_use_id !== undefined && callIndex.has(item.tool_use_id));
+}
+
+/** A loop sent a script (`turn.step`); its calls from now on belong to it. */
+export function noteScriptSent(loop: string, id: string, input?: { description?: string; code?: string }): void {
+    const script = { id, description: input?.description ?? "", code: input?.code ?? "" };
+    sent.set(loop, script);
+    codes.delete(id);
+    codes.set(id, script);
+
+    for (const old of codes.keys()) {
+        if (codes.size <= MAX_SCRIPTS) {
+            break;
+        }
+
+        codes.delete(old);
+    }
+}
+
+/**
+ * Passes a model stream on unchanged and notes the first REPL call it names, with its description and code once the
+ * arguments are whole. Only a tool chunk and its input chunks are read; every chunk goes on as it came.
+ *
+ * A step that sends two scripts (a script, then a short check) runs them one after the other, and the mod cannot
+ * hear where the first ends, so the calls of both count under the first: the one with the work and the description.
+ * Noting the last one instead put a 16-call script under a one-line `throw` with no description (live test,
+ * 2026-12-07).
+ */
+export async function* scriptStep(
+    stream: HookStream<TurnStepChunk, TurnStepResult | undefined>,
+    loop: string
+): AsyncGenerator<TurnStepChunk, TurnStepResult | undefined> {
+    const calls = new Map<number, { id: string; json: string }>();
+
+    for await (const chunk of stream) {
+        if (chunk.kind === "tool" && chunk.name === SCRIPT_TOOL) {
+            if (calls.size === 0) {
+                noteScriptSent(loop, chunk.id);
+            }
+
+            calls.set(chunk.index, { id: chunk.id, json: "" });
+        } else if (chunk.kind === "input") {
+            const held = calls.get(chunk.index);
+
+            if (held) {
+                held.json += chunk.json;
+            }
+        }
+
+        yield chunk;
+    }
+
+    const first = [...calls.entries()].sort(([a], [b]) => a - b)[0]?.[1];
+
+    if (first) {
+        noteScriptSent(loop, first.id, scriptInput(first.json));
+    }
+
+    return stream.result;
+}
+
+function scriptInput(json: string): { description?: string; code?: string } {
+    try {
+        const value: unknown = JSON.parse(json);
+
+        if (!isRecord(value)) {
+            return {};
+        }
+
+        return {
+            description: typeof value.description === "string" ? value.description : undefined,
+            code: typeof value.code === "string" ? value.code : undefined,
+        };
+    } catch {
+        // Arguments cut off mid-stream: the script keeps an empty description.
+        return {};
+    }
+}
+
+/** The tool's arguments of a call, without the envelope keys. */
+function argsOf(e: ToolCallInput): Record<string, unknown> {
+    const {
+        tool: _tool,
+        tool_use_id: _id,
+        agentId: _agent,
+        requestMeta: _meta,
+        ...rest
+    } = e as ToolCallInput & Record<string, unknown>;
+
+    return rest;
+}
+
+/** What a call did, in one short line: `date +%H:%M`, `src/a.ts`. */
+export function callLabel(tool: string, args: Record<string, unknown>): string {
+    const main = [
+        args.command,
+        args.file_path,
+        args.path,
+        args.pattern,
+        args.url,
+        args.query,
+        args.skill,
+        args.to,
+        args.task_id,
+        args.description,
+    ].find((value): value is string => typeof value === "string" && value.trim() !== "");
+    const text = (main ?? JSON.stringify(args)).replace(/\s+/g, " ").trim();
+    const isPath = main !== undefined && (main === args.file_path || main === args.path);
+
+    // A path is never cut (Martin, 2026-12-07); a long command is.
+    return !isPath && text.length > 160 ? `${text.slice(0, 160)}…` : text || tool;
+}
+
+/** The tools that always draw as a row of their own and split a script's fold (`breaks`). */
+const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+/** Edits that join a run: the same file, one after another, draw as one row (Martin, 2026-12-07). */
+const RUN_TOOLS = new Set(["Edit", "MultiEdit"]);
+/** The result of each edit of a run, by call id, for the run's first row (`runOutput`); the newest 400. */
+const runOutputs = new Map<string, unknown>();
+const SHOWN_TOOLS = new Set([...WRITE_TOOLS, "Agent", "AskUserQuestion"]);
+
+/** Whether a call of this tool breaks the fold: it draws as its own row, and the calls after it fold apart. */
+export function breaksFold(tool: string, breaks: CodeSettings["breaks"]): boolean {
+    if (breaks === "none") {
+        return false;
+    }
+
+    return breaks === "writes" ? WRITE_TOOLS.has(tool) : SHOWN_TOOLS.has(tool);
+}
+
+function newPart(): ScriptPart {
+    return { total: 0, failed: 0, probes: 0, missing: 0, missingNames: [], byTool: {} };
+}
+
+/** The counts of a part of a script; a script noted before parts existed is one part. */
+function partOf(facts: ScriptFacts, index: number): ScriptPart {
+    facts.segments ??= [];
+
+    while (facts.segments.length <= index) {
+        facts.segments.push(newPart());
+    }
+
+    return facts.segments[index] as ScriptPart;
+}
+
+/** Takes a call back out of its script's counts. */
+function unnote(facts: ScriptFacts, call: ScriptCall): void {
+    facts.calls = facts.calls.filter((item) => item !== call);
+    facts.total -= 1;
+    facts.byTool[call.tool] = Math.max(0, (facts.byTool[call.tool] ?? 1) - 1);
+    facts.probes -= call.probe ? 1 : 0;
+    callIndex.delete(call.id);
+    callPart.delete(call.id);
+
+    if (call.breaks) {
+        return;
+    }
+
+    const part = partOf(facts, call.segment ?? 0);
+    part.total -= 1;
+    part.byTool[call.tool] = Math.max(0, (part.byTool[call.tool] ?? 1) - 1);
+    part.probes -= call.probe ? 1 : 0;
+}
+
+/** A Read of 1 or 2 lines: the way a script checks that a file exists. */
+export function isProbe(tool: string, args: Record<string, unknown>): boolean {
+    return tool === "Read" && typeof args.limit === "number" && args.limit <= 2;
+}
+
+function baseName(path: unknown): string {
+    return typeof path === "string" ? (path.split(/[\\/]/).pop() ?? path) : "";
+}
+
+/** What the notes need from the engine; register.tsx builds it from `$`, a test from fakes. */
+export interface NoteContext {
+    host: Host;
+    settings: ModsSettings;
+    /** Mirror a call's script and a script's facts into session state, which redraws its rows; absent in tests. */
+    setCall?: (callId: string, scriptId: string) => Promise<unknown>;
+    setScript?: (facts: ScriptFacts) => Promise<unknown>;
+    /** Hands the loop a note (`$.session.append`); resolves the refusal's text, or undefined once it is queued. */
+    append: (text: string, agentId: string | undefined) => Promise<string | undefined>;
+}
+
+/** The note context of a hook's `$`. */
+export function noteContext($: EngineInterface, host: Host, settings: ModsSettings): NoteContext {
+    return {
+        host,
+        settings,
+        setCall: (callId, scriptId) =>
+            $.state.set({ plugin: "genesis-tools-mods", key: "codeCall", id: callId }, scriptId),
+        setScript: (facts) => $.state.set({ plugin: "genesis-tools-mods", key: "codeScript", id: facts.id }, facts),
+        append: async (text, agentId) => {
+            const result = await $.session.append({
+                message: { type: "user", content: [{ type: "text", text }] },
+                ...(agentId === undefined ? {} : { agentId }),
+            });
+
+            return isRecord(result) && typeof result.deny === "string" ? result.deny : undefined;
+        },
+    };
+}
+
+/**
+ * A call of a script starts: it joins the script its loop sent last. The facts change in memory now; the state
+ * members that redraw the rows are written behind the call (`persist`), so the call never waits on them.
+ * Undefined for a call that is no script's, or while the mod is off.
+ */
+export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall | undefined {
+    const id = e.tool_use_id;
+    spinnerOn = ctx.settings.codemode.enabled && ctx.settings.codemode.spinner;
+
+    if (!ctx.settings.codemode.enabled || id === undefined || !id.startsWith(SCRIPT_CALL)) {
+        return undefined;
+    }
+
+    const loop = loopOf(e.agentId);
+    const script = sent.get(loop);
+
+    if (!script) {
+        return undefined;
+    }
+
+    const args = argsOf(e);
+    const facts = scripts.get(script.id) ?? newFacts(script.id, loop, script.description);
+    facts.description ||= script.description;
+
+    if (facts.code === undefined && script.code) {
+        Object.assign(facts, keptCode(script.code));
+    }
+
+    const path = typeof args.file_path === "string" ? args.file_path : undefined;
+    const probe = isProbe(e.tool, args);
+    const previous = facts.calls.at(-1);
+    // `edit(path, [...])` sends one Edit per change: the run of edits of one file is one row, the first one.
+    const runHead =
+        RUN_TOOLS.has(e.tool) &&
+        path !== undefined &&
+        previous &&
+        RUN_TOOLS.has(previous.tool) &&
+        previous.path === path
+            ? (previous.runOf ?? previous.id)
+            : undefined;
+    const segment = runHead ? (previous?.segment ?? 0) : (facts.breaks ?? 0);
+
+    // `file().text()` sends a one-line Read and the Read of the file: the model asked for one read, so it counts once.
+    if (
+        e.tool === "Read" &&
+        previous?.tool === "Read" &&
+        previous.path === path &&
+        previous.probe !== probe &&
+        (previous.segment ?? 0) === segment
+    ) {
+        if (probe) {
+            return undefined;
+        }
+
+        unnote(facts, previous);
+    }
+
+    const breaks = breaksFold(e.tool, ctx.settings.codemode.breaks);
+    const counts = seen.get(script.id) ?? new Map<string, { count: number; label: string }>();
+    seen.set(script.id, counts);
+    const key = `${e.tool} ${JSON.stringify(args)}`;
+    const label = callLabel(e.tool, args);
+    const held = counts.get(key) ?? { count: 0, label };
+    held.count += 1;
+    counts.set(key, held);
+    const call: ScriptCall = {
+        id,
+        tool: e.tool,
+        nth: held.count,
+        probe,
+        failed: false,
+        done: false,
+        segment,
+        label,
+        breaks,
+        ...(path ? { path } : {}),
+        ...(runHead ? { runOf: runHead } : {}),
+    };
+
+    facts.total += 1;
+    facts.byTool[e.tool] = (facts.byTool[e.tool] ?? 0) + 1;
+
+    if (facts.calls.length < MAX_CALLS) {
+        facts.calls.push(call);
+    }
+
+    if (call.probe) {
+        facts.probes += 1;
+    }
+
+    if (held.count >= 2 && held.count > (facts.topRepeat?.count ?? 0)) {
+        facts.topRepeat = { label: held.label, count: held.count };
+    }
+
+    const part = breaks ? undefined : partOf(facts, segment);
+
+    if (breaks) {
+        // An edit that joins a run ends no new part: the run is one row.
+        facts.breaks = runHead ? (facts.breaks ?? 0) : segment + 1;
+    } else if (part) {
+        part.total += 1;
+        part.byTool[e.tool] = (part.byTool[e.tool] ?? 0) + 1;
+        part.probes += probe ? 1 : 0;
+
+        if (held.count >= 2 && held.count > (part.topRepeat?.count ?? 0)) {
+            part.topRepeat = { label: held.label, count: held.count };
+        }
+    }
+
+    const code = ctx.settings.codemode;
+    const events: SpoolEvent[] = [];
+
+    if (code.repeatAt > 0 && held.count === code.repeatAt) {
+        events.push(eventOf(loop, { kind: "repeat", tool: e.tool, detail: label, value: held.count }));
+    }
+
+    if (code.fold === "auto" && part?.total === code.foldAt) {
+        events.push(eventOf(loop, { kind: "fold", tool: null, detail: null, value: facts.total }));
+    }
+
+    remember(facts);
+    callIndex.set(id, script.id);
+    callPart.set(id, segment);
+    persist(ctx, facts, { call: id, segment });
+    track(spool(ctx.host, events));
+
+    return call;
+}
+
+/** A call of a script ended; a failed one-line probe counts toward its loop's hint. */
+export function noteScriptCallEnd(
+    ctx: NoteContext,
+    e: ToolCallInput,
+    call: ScriptCall,
+    failed: boolean,
+    output?: unknown
+): void {
+    const facts = scriptOfCall(call.id);
+    call.done = true;
+    call.failed = failed;
+
+    if (RUN_TOOLS.has(call.tool) && output !== undefined) {
+        runOutputs.set(call.id, output);
+
+        for (const old of runOutputs.keys()) {
+            if (runOutputs.size <= MAX_CALLS) {
+                break;
+            }
+
+            runOutputs.delete(old);
+        }
+    }
+
+    if (!facts) {
+        return;
+    }
+
+    const loop = facts.loop;
+    const events: SpoolEvent[] = [];
+    const part = call.breaks ? undefined : partOf(facts, call.segment ?? 0);
+
+    if (failed) {
+        facts.failed += 1;
+
+        if (part) {
+            part.failed += 1;
+        }
+    }
+
+    if (call.probe) {
+        const args = argsOf(e);
+        const state = probes.get(loop) ?? { missing: 0, names: [], hinted: false };
+        probes.set(loop, state);
+        events.push(
+            eventOf(loop, {
+                kind: "probe",
+                tool: "Read",
+                detail: failed ? "missing" : "found",
+                value: 1,
+                hinted: state.hinted,
+            })
+        );
+
+        if (failed) {
+            facts.missing += 1;
+            const name = baseName(args.file_path);
+            const whole = typeof args.file_path === "string" ? args.file_path : "";
+
+            for (const held of part ? [facts, part] : [facts]) {
+                held.missing += held === part ? 1 : 0;
+
+                if (held.missingNames.length < 3 && whole && !held.missingNames.includes(whole)) {
+                    held.missingNames.push(whole);
+                }
+            }
+
+            state.missing += 1;
+
+            if (state.names.length < 3 && name && !state.names.includes(name)) {
+                state.names.push(name);
+            }
+
+            if (ctx.settings.codemode.hint === "once" && !state.hinted && state.missing >= HINT_AFTER) {
+                state.hinted = true;
+                track(giveHint(ctx, loop, state.missing, state.names));
+            }
+        }
+    }
+
+    persist(ctx, facts, {});
+    track(spool(ctx.host, events));
+}
+
+/** The note a loop gets once its probes keep missing. */
+export function hintText(missing: number, names: readonly string[]): string {
+    const example = names.length > 0 ? ` (${names.join(", ")})` : "";
+
+    return [
+        "Code-mode note from the genesis-tools-mods plugin: " +
+            missing +
+            " one-line Read probes in your scripts hit files that do not exist" +
+            example +
+            ".",
+        "To find files, run one Glob (or one `ls` / `rg --files` through the shell) in the script and read only the hits.",
+        "Each guessed path costs a tool call and a row on the person's screen. This note comes once.",
+    ].join(" ");
+}
+
+async function giveHint(ctx: NoteContext, loop: string, missing: number, names: readonly string[]): Promise<void> {
+    const text = hintText(missing, names);
+
+    try {
+        const denied = await ctx.append(text, loop === "main" ? undefined : loop);
+        await logMod(ctx.host, "codemode", { event: "hint", loop, missing, denied });
+
+        if (!denied) {
+            await spool(ctx.host, [
+                eventOf(loop, {
+                    kind: "hint",
+                    tool: null,
+                    detail: "probes",
+                    value: text.length,
+                    context: { text, approxTokens: Math.ceil(text.length / 4) },
+                }),
+            ]);
+        }
+    } catch (error) {
+        await logMod(ctx.host, "codemode", { event: "hint-failed", loop, error: String(error) }).catch(() => undefined);
+    }
+}
+
+let sessionId = "";
+
+function eventOf(
+    loop: string,
+    part: {
+        kind: string;
+        tool: string | null;
+        detail: string | null;
+        value: number;
+        hinted?: boolean;
+        context?: unknown;
+    }
+): SpoolEvent {
+    return {
+        v: METRICS_SPOOL_VERSION,
+        project: CODEMODE_DEFINITION.define.project,
+        metric: CODEMODE_DEFINITION.define.metric,
+        at: Date.now(),
+        value: part.value,
+        dims: {
+            session: sessionId,
+            agent: loop,
+            kind: part.kind,
+            tool: part.tool,
+            detail: part.detail,
+            hinted: part.hinted ?? null,
+        },
+        ...(part.context === undefined ? {} : { context: part.context }),
+    };
+}
+
+/** The events into the metrics spool, queued with the mods' other lines; never awaited by a tool call. */
+async function spool(host: Host, events: SpoolEvent[]): Promise<void> {
+    if (events.length === 0) {
+        return;
+    }
+
+    try {
+        sessionId ||= await host.sessionId();
+
+        for (const event of events) {
+            event.dims.session = sessionId;
+        }
+
+        const home = (await host.env("GENESIS_TOOLS_HOME")) ?? (await host.env("HOME"));
+
+        if (!home) {
+            return;
+        }
+
+        await spoolEvents({
+            append: (to, record) => appendJsonl(host, to, record),
+            report: ({ error, ...failure }) =>
+                logMod(host, "codemode", { event: "metrics-failed", ...failure, error: String(error) }),
+            home,
+            definition: CODEMODE_DEFINITION,
+            events,
+            at: Date.now(),
+        });
+    } catch (error) {
+        await logMod(host, "codemode", { event: "metrics-failed", error: String(error) }).catch(() => undefined);
+    }
+}
+
+function newFacts(id: string, loop: string, description: string): ScriptFacts {
+    return {
+        id,
+        loop,
+        at: toolTimeClock.now(),
+        description,
+        total: 0,
+        failed: 0,
+        probes: 0,
+        missing: 0,
+        missingNames: [],
+        byTool: {},
+        calls: [],
+        breaks: 0,
+        segments: [],
+    };
+}
+
+/** Which script each call belongs to, for the rows and the spinner without a scan. */
+const callIndex = new Map<string, string>();
+/** The part of its script each call belongs to. */
+const callPart = new Map<string, number>();
+
+function remember(facts: ScriptFacts): void {
+    if (!scripts.has(facts.id)) {
+        scripts.set(facts.id, facts);
+
+        while (scripts.size > MAX_SCRIPTS) {
+            const oldest = scripts.keys().next().value;
+
+            if (oldest === undefined) {
+                break;
+            }
+
+            scripts.delete(oldest);
+            seen.delete(oldest);
+        }
+    }
+}
+
+/**
+ * Mirrors a script's facts into session state, which redraws its rows and survives a reload of the mod. One write
+ * runs at a time per script; changes while it runs are written once after it.
+ */
+function persist(ctx: NoteContext, facts: ScriptFacts, change: { call?: string; segment?: number }): void {
+    const { setCall, setScript } = ctx;
+
+    if (change.call && setCall) {
+        // `<script id>#<part>`: a row drawn after a reload of the mod still finds its part.
+        void setCall(change.call, `${facts.id}#${change.segment ?? 0}`).catch((error: unknown) =>
+            logMod(ctx.host, "codemode", { event: "state-failed", error: String(error) })
+        );
+    }
+
+    if (!setScript) {
+        return;
+    }
+
+    const held = writes.get(facts.id);
+
+    if (held) {
+        held.dirty = true;
+        return;
+    }
+
+    const entry = { running: Promise.resolve(), dirty: false };
+    writes.set(facts.id, entry);
+    entry.running = (async () => {
+        try {
+            do {
+                entry.dirty = false;
+                await setScript(structuredClone(facts));
+            } while (entry.dirty);
+
+            if (facts.loop === "main" && facts.topRepeat) {
+                ctx.host.redraw("codemode");
+            }
+        } catch (error) {
+            await logMod(ctx.host, "codemode", { event: "state-failed", error: String(error) }).catch(() => undefined);
+        } finally {
+            writes.delete(facts.id);
+        }
+    })();
+}
+
+/** Waits for every state write (tests). */
+export async function settledScripts(): Promise<void> {
+    while (writes.size > 0 || pending.size > 0) {
+        await Promise.all([...[...writes.values()].map((entry) => entry.running), ...pending]);
+    }
+}
+
+/**
+ * The spinner's words for a call of a script: `script "Read env" · 5 calls, 2 failed`; undefined for any other call or
+ * while `mods.codemode.spinner` is off.
+ */
+export function spinnerScriptLabel(callId: string): string | undefined {
+    if (!spinnerOn) {
+        return undefined;
+    }
+
+    const id = callIndex.get(callId);
+    const facts = id ? scripts.get(id) : undefined;
+
+    if (!facts) {
+        return undefined;
+    }
+
+    const name = facts.description ? `"${cut(facts.description, 40)}"` : "";
+    const failed = facts.failed > 0 ? `, ${facts.failed} failed` : "";
+
+    return `${(`script ${name}`).trim()} · ${facts.total} ${facts.total === 1 ? "call" : "calls"}${failed}`;
+}
+
+function cut(text: string, max: number): string {
+    const one = text.replace(/\s+/g, " ").trim();
+
+    return one.length > max ? `${one.slice(0, max)}…` : one;
+}
+
+/** `Read 7, Bash 4`: the tools of a script, most used first. */
+function toolsText(byTool: Record<string, number>): string {
+    return Object.entries(byTool)
+        .sort((a, b) => b[1] - a[1])
+        .map(([tool, count]) => `${tool} ${count}`)
+        .join(", ");
+}
+
+/** The summary of a folded part of a script: what it called, what failed, its top repeat. Paths are whole. */
+export function summaryText(
+    facts: ScriptPart,
+    repeatAt: number,
+    showPath: (path: string) => string = (path) => path
+): string {
+    const parts = [`${grouped(facts.total)} ${facts.total === 1 ? "call" : "calls"}: ${toolsText(facts.byTool)}`];
+
+    if (facts.probes > 0) {
+        const names = facts.missingNames.length > 0 ? `: ${facts.missingNames.map(showPath).join(", ")}` : "";
+        parts.push(`${facts.probes} probes${facts.missing > 0 ? ` (${facts.missing} missing${names})` : ""}`);
+    }
+
+    if (facts.failed > facts.missing) {
+        parts.push(`${facts.failed - facts.missing} failed`);
+    }
+
+    if (repeatAt > 0 && facts.topRepeat && facts.topRepeat.count >= repeatAt) {
+        parts.push(`${facts.topRepeat.label} ×${facts.topRepeat.count}`);
+    }
+
+    return parts.join(" · ");
+}
+
+export interface RowProps {
+    tool_use_id: string;
+    tool: string;
+    input: unknown;
+    isRunning: boolean;
+    isErrored: boolean;
+    isExpanded?: boolean;
+    output?: unknown;
+}
+
+/** How a row of a script draws: hidden, the summary, or the engine's row (one line) with its marks. */
+export type RowPlan =
+    | { kind: "hidden" }
+    | { kind: "summary"; facts: ScriptFacts; part: ScriptPart; segment: number; open: boolean }
+    | {
+          kind: "row";
+          facts: ScriptFacts;
+          part: ScriptPart;
+          segment: number;
+          call: ScriptCall | undefined;
+          first: boolean;
+          open: boolean;
+          folded: boolean;
+      };
+
+/** The script's lead row by id, the first row a drawn row claimed; for tests and a reload. */
+const leads = new Map<string, string>();
+
+/**
+ * The row of a script that carries its summary, `hide` and `[ask]`: the earliest call Claude Code drew as a row of
+ * its own. Claude Code folds a run of Read, Grep, Glob and Bash calls into one group line that no row hook sees, so a
+ * script's first call is often no row at all; the summary there would never show while the script's other rows hide.
+ * A row drawn folded (`claim`) takes the lead when it comes before the one that has it; the ctrl+o transcript, which
+ * draws every call as a row, takes nothing.
+ */
+async function leadRow(
+    $: EngineInterface,
+    facts: ScriptFacts,
+    segment: number,
+    props: RowProps,
+    claim: boolean
+): Promise<string | undefined> {
+    // Each part of a script has its own lead: `<script id>#<part>`.
+    const key = `${facts.id}#${segment}`;
+    const held = (await read($, leadRows))[key];
+    const current = leads.get(key) ?? held;
+
+    if (!claim || openedByPerson(props)) {
+        return current;
+    }
+
+    const order = (id: string | undefined) => {
+        const at = facts.calls.findIndex((item) => item.id === id);
+
+        return at < 0 ? Number.MAX_SAFE_INTEGER : at;
+    };
+
+    if (current !== undefined && order(current) <= order(props.tool_use_id)) {
+        return current;
+    }
+
+    leads.set(key, props.tool_use_id);
+    await update($, leadRows, (all) =>
+        Object.fromEntries([...Object.entries(all).filter(([id]) => id !== key), [key, props.tool_use_id]].slice(-200))
+    ).catch(() => undefined);
+
+    // A row that held the lead must draw again, hidden. A write from inside a draw does not redraw the rows that
+    // read it (seen in the plugin test kit, 2026-12-07), so ask once; a lead moves at most once per row drawn.
+    if (current !== undefined) {
+        noteRedraw("codemode.leadRow");
+        $.ui.invalidate("ui.render");
+    }
+
+    return props.tool_use_id;
+}
+
+/** Reads the script of a row from session state; the read makes the row redraw when the script changes. */
+export async function planRow(
+    $: EngineInterface,
+    props: RowProps,
+    code: CodeSettings,
+    options: { claim?: boolean } = {}
+): Promise<RowPlan | undefined> {
+    // The state reads make the row redraw when its script changes; the facts in memory are newer while they last,
+    // and the state's survive a reload of the mod.
+    const link = await $.state
+        .get({ plugin: "genesis-tools-mods", key: "codeCall", id: props.tool_use_id })
+        .catch(() => undefined);
+    const [linkedScript, linkedPart] = typeof link?.value === "string" ? link.value.split("#") : [];
+    const scriptId = callIndex.get(props.tool_use_id) ?? linkedScript;
+
+    if (!scriptId) {
+        return undefined;
+    }
+
+    const held = await $.state
+        .get({ plugin: "genesis-tools-mods", key: "codeScript", id: scriptId })
+        .catch(() => undefined);
+    const facts = scripts.get(scriptId) ?? held?.value;
+
+    if (!facts || typeof facts !== "object") {
+        return undefined;
+    }
+
+    const call = facts.calls.find((item) => item.id === props.tool_use_id);
+
+    // An edit that joined a run draws nothing: the run's first row draws the whole run.
+    if (call?.runOf && !call.failed && !props.isErrored && !openedByPerson(props)) {
+        return { kind: "hidden" };
+    }
+
+    const segment = call?.segment ?? callPart.get(props.tool_use_id) ?? (linkedPart ? Number(linkedPart) : 0);
+    // A call that breaks the fold (an Agent, a Write) counts in no part. Its part is the calls before it, and a part
+    // that has none draws no summary: a script of five Agent calls drew "5 calls: Agent 5 · show" above each of them,
+    // whose `show` listed nothing (2026-12-09). Only a script noted before parts existed is one part.
+    const part: ScriptPart = facts.segments?.[segment] ?? (call?.breaks ? newPart() : facts);
+    const lead = await leadRow($, facts, segment, props, options.claim === true);
+    const first = lead === props.tool_use_id;
+    const open = (await read($, openScripts)).includes(scriptId);
+    const folded =
+        !openedByPerson(props) &&
+        part.total > 0 &&
+        (code.fold === "always" || (code.fold === "auto" && part.total >= code.foldAt));
+    const row = { kind: "row", facts, part, segment, call, first, open, folded } as const;
+
+    // A call that breaks the fold (a Write) always draws; as its part's first row it carries the summary above it.
+    if (!folded || call?.breaks) {
+        return row;
+    }
+
+    if (first) {
+        return { kind: "summary", facts, part, segment, open };
+    }
+
+    // A failed call stays visible under the summary; `show` lists the others in the summary. A one-line probe that
+    // found no file is no failure: the summary names its path (a poll for a file drew one red row per try, 2026-12-07).
+    return (call?.failed || props.isErrored) && !call?.probe ? row : { kind: "hidden" };
+}
+
+/** Opens or folds a script's rows (`show` / `hide`). */
+export async function setScriptOpen($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
+    await update($, openScripts, (list) =>
+        [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200)
+    );
+}
+
+/** The input a row draws with: a path relative to the session's folder, a probe without its line range. */
+export function shownInput(input: unknown, tool: string, options: { cwd?: string; code: CodeSettings }): unknown {
+    if (!isRecord(input)) {
+        return input;
+    }
+
+    const out: Record<string, unknown> = { ...input };
+
+    if (options.code.paths === "relative") {
+        for (const key of ["file_path", "path", "notebook_path"]) {
+            if (typeof out[key] === "string") {
+                out[key] = shownPath(out[key] as string, options.cwd);
+            }
+        }
+    }
+
+    if (options.code.probes === "line" && isProbe(tool, input)) {
+        delete out.limit;
+        delete out.offset;
+    }
+
+    return out;
+}
+
+/** The marks after a row: `exists? ✗` on a probe, `×4` on the fourth identical call. */
+export function rowMarks(
+    ui: ElementTable,
+    plan: Extract<RowPlan, { kind: "row" }>,
+    props: RowProps,
+    code: CodeSettings
+): RenderElement[] {
+    const { Text } = ui;
+    const marks: RenderElement[] = [];
+    const call = plan.call;
+
+    if (code.probes === "line" && call?.probe && !props.isRunning) {
+        const missing = call.failed || props.isErrored;
+        marks.push(
+            <Text key={`${props.tool_use_id}:probe`} color={missing ? "red" : "green"}>
+                {missing ? " exists? ✗" : " exists? ✓"}
+            </Text>
+        );
+    }
+
+    const run = call ? plan.facts.calls.filter((item) => item.runOf === call.id).length : 0;
+
+    if (run > 0) {
+        marks.push(
+            <Text key={`${props.tool_use_id}:run`} dimColor>
+                {` · ${run + 1} edits`}
+            </Text>
+        );
+    }
+
+    if (code.repeatAt > 0 && call && call.nth >= code.repeatAt) {
+        marks.push(
+            <Text key={`${props.tool_use_id}:nth`} color="yellow">
+                {` ×${call.nth}`}
+            </Text>
+        );
+    }
+
+    return marks;
+}
+
+/** One row of a script drawn by the plan; `engine` draws the engine's row for the input given. */
+export async function drawScriptRow(
+    $: EngineInterface,
+    args: {
+        host: Host;
+        ui: ElementTable;
+        props: RowProps;
+        plan: RowPlan;
+        settings: ModsSettings;
+        engine: (input: unknown) => Promise<RenderElement>;
+    }
+): Promise<RenderElement> {
+    const { host, ui, props, plan, settings } = args;
+    const { Box, Button, Text } = ui;
+    const code = settings.codemode;
+
+    if (plan.kind === "hidden") {
+        return <Box key={`${props.tool_use_id}:hidden`} />;
+    }
+
+    const facts = plan.facts;
+    const quote = [{ tool: "REPL", input: { description: facts.description, code: scriptCode(facts)?.code ?? "" } }];
+    const time = settings.toolTime.enabled
+        ? callTimeText(facts.at, { ago: settings.toolTime.ago, now: toolTimeClock.now() })
+        : undefined;
+    const side = (drawn: RenderElement, first: boolean) =>
+        code.side === "none" || (code.side === "first" && !first)
+            ? drawn
+            : askOnRow(host, ui, drawn, { id: props.tool_use_id, isRunning: props.isRunning, calls: quote, time });
+
+    const cwd = code.paths === "relative" ? await $.session.cwd().catch(() => undefined) : undefined;
+    const showPath = (path: string) => (code.paths === "relative" ? shownPath(path, cwd) : path);
+    const name = facts.description ? `${cut(facts.description, 80)} · ` : "";
+    // One look for the summary, folded or open: only the button changes (Martin, 2026-12-07). The code and its button
+    // go on the one element that holds the script's header (`claimHeader`): its earliest drawn row or group line.
+    const holds =
+        code.code === "summary"
+            ? plan.kind === "summary" || (plan.first && plan.folded)
+            : claimHeader($, facts, props.tool_use_id, [props.tool_use_id]);
+    const showCode = holds && (await codeShown($, facts.id, code));
+    const moreOpen = showCode && (await read($, codeMore)).includes(facts.id);
+    const head = (open: boolean) => (
+        <Box key={`${facts.id}:${plan.segment}:head`} flexDirection="row">
+            <Text color={plan.part.failed > 0 ? "red" : "green"}>{"⏺ "}</Text>
+            <Text bold>{"script"}</Text>
+            {holds ? <Box marginLeft={1}>{codeButton($, ui, facts.id, showCode)}</Box> : null}
+            <Text> </Text>
+            <Text>{`${name + summaryText(plan.part, code.repeatAt, showPath)} `}</Text>
+            <Button
+                key={`${facts.id}:${open ? "hide" : "show"}`}
+                dimColor
+                onPress={() => void setScriptOpen($, facts.id, !open)}
+            >
+                {open ? "hide" : "show"}
+            </Button>
+        </Box>
+    );
+    const block = (open: boolean) =>
+        open || showCode ? (
+            <Box key={`${facts.id}:${plan.segment}:${open ? "open" : "code"}`} flexDirection="column">
+                {head(open)}
+                {showCode
+                    ? codeLines(ui, {
+                          id: facts.id,
+                          script: scriptCode(facts),
+                          code,
+                          whole: moreOpen,
+                          toggle: (isOpen) => void setCodeMore($, facts.id, isOpen),
+                      })
+                    : null}
+                {open ? callLines(ui, plan.facts, plan.segment, plan.part, showPath) : null}
+            </Box>
+        ) : (
+            head(false)
+        );
+
+    if (plan.kind === "summary") {
+        return side(block(plan.open), true);
+    }
+
+    // `rows label`: Claude Code draws some calls of a script (SendMessage, Skill, TaskStop) as nothing, which left a
+    // lone `[ask]` and a time, so every call but a write draws as the mod's own `Tool(<what>)` line (2026-12-09).
+    const drawn =
+        WRITE_TOOLS.has(props.tool) || code.rows === "engine"
+            ? await args.engine(shownInput(props.input, props.tool, { cwd, code }))
+            : ownCallRow(ui, props, { showPath, mark: code.mark });
+    const marks = rowMarks(ui, plan, props, code);
+    const row =
+        marks.length === 0 ? (
+            drawn
+        ) : (
+            <Box key={`${props.tool_use_id}:marked`} flexDirection="row" alignItems="flex-end">
+                <Box flexShrink={1}>{drawn}</Box>
+                <Box flexShrink={0} flexDirection="row">
+                    {marks}
+                </Box>
+            </Box>
+        );
+
+    // A Write that comes first in its part: the summary of the calls before it, then the Write as Claude Code draws it.
+    if (plan.first && plan.folded) {
+        const sided = await side(row, true);
+
+        return (
+            <Box key={`${facts.id}:${plan.segment}:above`} flexDirection="column">
+                {block(plan.open)}
+                {sided}
+            </Box>
+        );
+    }
+
+    // A script that does not fold has no summary: the row that holds its header draws the header above itself.
+    if (holds && code.code !== "summary") {
+        const sided = await side(row, plan.first);
+
+        return (
+            <Box key={`${facts.id}:${plan.segment}:headed`} flexDirection="column">
+                {scriptHeader($, ui, { facts, shown: showCode, code, key: props.tool_use_id, moreOpen })}
+                {sided}
+            </Box>
+        );
+    }
+
+    return side(row, plan.first);
+}
+
+/** A script's call as the mod draws it: `⏺ SendMessage(<to>)`, green when done, red when it failed. */
+function ownCallRow(
+    ui: ElementTable,
+    props: RowProps,
+    options: { showPath: (path: string) => string; mark: CodeSettings["mark"] }
+): RenderElement {
+    const { showPath, mark } = options;
+    const { Box, Text } = ui;
+    const held = isRecord(props.input) ? props.input : {};
+    const label = callLabel(props.tool, held);
+    const isPath = label === held.file_path || label === held.path;
+    const dot = props.isRunning ? undefined : props.isErrored ? "red" : "green";
+
+    return (
+        <Box key={`${props.tool_use_id}:own`} flexDirection="row">
+            <Text color={dot} dimColor={props.isRunning}>
+                {mark === "dot" ? "◦ " : "⏺ "}
+            </Text>
+            <Text bold>{props.tool}</Text>
+            <Text>{`(${isPath ? showPath(label) : label})`}</Text>
+        </Box>
+    );
+}
+
+/** Which drawn element carries a script's header, by script id: the row or group line with its earliest call. */
+const headerHolders = new Map<string, { holder: string; order: number }>();
+
+/**
+ * Whether `holder` (a row's id or a group line's id) carries the script's header: the drawn element that holds the
+ * script's earliest call. A later claim by an earlier element moves the header and redraws, as `leadRow` does.
+ */
+export function claimHeader(
+    $: EngineInterface,
+    facts: ScriptFacts,
+    holder: string,
+    callIds: ReadonlyArray<string | undefined>
+): boolean {
+    const orders = callIds.map((id) => facts.calls.findIndex((item) => item.id === id)).filter((at) => at >= 0);
+    const order = orders.length > 0 ? Math.min(...orders) : Number.MAX_SAFE_INTEGER;
+    const held = headerHolders.get(facts.id);
+
+    if (held && held.holder !== holder && held.order <= order) {
+        return false;
+    }
+
+    if (held?.holder !== holder || held.order !== order) {
+        headerHolders.delete(facts.id);
+        headerHolders.set(facts.id, { holder, order });
+
+        while (headerHolders.size > 400) {
+            headerHolders.delete(headerHolders.keys().next().value as string);
+        }
+
+        if (held && held.holder !== holder) {
+            noteRedraw("codemode.claimHeader");
+            $.ui.invalidate("ui.render");
+        }
+    }
+
+    return true;
+}
+
+/** Whether a script's code shows: `code open` shows it until `hide code`, `button` hides it until `code`. */
+async function codeShown($: EngineInterface, id: string, code: CodeSettings): Promise<boolean> {
+    const toggled = (await read($, codeOpen)).includes(id);
+
+    return code.code === "open" ? !toggled : toggled;
+}
+
+/** Flips a script's `code` / `hide code` from what the setting shows. */
+async function toggleCode($: EngineInterface, id: string): Promise<void> {
+    await update($, codeOpen, (list) =>
+        (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]).slice(-200)
+    );
+}
+
+function codeButton($: EngineInterface, ui: ElementTable, id: string, shown: boolean): RenderElement {
+    const { Button } = ui;
+
+    return (
+        <Button key={`${id}:${shown ? "hide-code" : "code"}`} dimColor onPress={() => void toggleCode($, id)}>
+            {shown ? "hide code" : "code"}
+        </Button>
+    );
+}
+
+/**
+ * A script's header above its first drawn row or group line: `⏺ script <description>`, the `code` button, and the
+ * code under it (Martin, 2026-12-09: "i want to be able to see the script straight"). With `mark dot` it says what
+ * the hollow dot of its calls means: their output stays in the script unless the script returns it.
+ */
+function scriptHeader(
+    $: EngineInterface,
+    ui: ElementTable,
+    args: { facts: ScriptFacts; shown: boolean; code: CodeSettings; key: string; moreOpen: boolean }
+): RenderElement {
+    const { Box, Text } = ui;
+    const { facts, shown, code, key, moreOpen } = args;
+
+    return (
+        <Box key={`${key}:script-head`} flexDirection="column">
+            <Box key={`${key}:script-head-row`} flexDirection="row">
+                <Text color={facts.calls.some((item) => item.failed) ? "red" : "cyan"}>{"⏺ "}</Text>
+                <Text bold>{"script"}</Text>
+                <Text>{facts.description ? ` ${cut(facts.description, 100)} ` : " "}</Text>
+                {codeButton($, ui, facts.id, shown)}
+                {code.mark === "dot" ? <Text dimColor>{"  ◦ ran in the script, not in context"}</Text> : null}
+            </Box>
+            {shown
+                ? codeLines(ui, {
+                      id: facts.id,
+                      script: scriptCode(facts),
+                      code,
+                      whole: moreOpen,
+                      toggle: (isOpen) => void setCodeMore($, facts.id, isOpen),
+                  })
+                : null}
+        </Box>
+    );
+}
+
+/** The headers a group line of a script's calls carries: one per script whose earliest drawn call it holds. */
+export async function groupHeaders(
+    $: EngineInterface,
+    ui: ElementTable,
+    args: { groupId: string; callIds: ReadonlyArray<string | undefined>; code: CodeSettings }
+): Promise<RenderElement | null> {
+    const { Box } = ui;
+    const { groupId, callIds, code } = args;
+
+    if (code.code === "summary") {
+        return null;
+    }
+
+    const scripts = [
+        ...new Map(
+            callIds.flatMap((id) => {
+                const facts = id ? scriptOfCall(id) : undefined;
+
+                return facts ? [[facts.id, facts] as const] : [];
+            })
+        ).values(),
+    ].filter((facts) => claimHeader($, facts, groupId, callIds));
+
+    if (scripts.length === 0) {
+        return null;
+    }
+
+    const heads = await Promise.all(
+        scripts.map(async (facts) =>
+            scriptHeader($, ui, {
+                facts,
+                shown: await codeShown($, facts.id, code),
+                code,
+                key: `${groupId}:${facts.id}`,
+                moreOpen: (await read($, codeMore)).includes(facts.id),
+            })
+        )
+    );
+
+    return (
+        <Box key={`${groupId}:script-heads`} flexDirection="column">
+            {heads}
+        </Box>
+    );
+}
+
+/**
+ * The calls of an open part, one line each in start order, with whole paths: Claude Code draws most of them in a
+ * group line no row hook sees, so `show` lists them here. A run of the same call is one line with `×n`.
+ */
+function callLines(
+    ui: ElementTable,
+    facts: ScriptFacts,
+    segment: number,
+    part: ScriptPart,
+    showPath: (path: string) => string
+): RenderElement[] {
+    const { Box, Text } = ui;
+    const calls = facts.calls.filter((item) => (item.segment ?? 0) === segment && !item.breaks);
+    const lines: RenderElement[] = [];
+    let at = 0;
+
+    while (at < calls.length) {
+        const call = calls[at] as ScriptCall;
+        let end = at + 1;
+
+        while (end < calls.length && sameLine(calls[end] as ScriptCall, call)) {
+            end += 1;
+        }
+
+        const count = end - at;
+        const what = call.path ? showPath(call.path) : (call.label ?? "");
+        const parts: RenderElement[] = [
+            <Text key="tree" dimColor>
+                {"  ⎿ "}
+            </Text>,
+            <Text key="call">{`${call.tool}(${what})`}</Text>,
+        ];
+
+        if (call.probe && call.done) {
+            parts.push(
+                <Text key="probe" color={call.failed ? "red" : "green"}>
+                    {call.failed ? " exists? ✗" : " exists? ✓"}
+                </Text>
+            );
+        } else if (call.failed) {
+            parts.push(
+                <Text key="failed" color="red">
+                    {" failed"}
+                </Text>
+            );
+        }
+
+        if (count > 1) {
+            parts.push(
+                <Text key="count" color="yellow">
+                    {` ×${count}`}
+                </Text>
+            );
+        }
+
+        lines.push(
+            <Box key={`${call.id}:line`} flexDirection="row">
+                {parts}
+            </Box>
+        );
+        at = end;
+    }
+
+    const more = part.total - calls.length;
+
+    if (more > 0) {
+        lines.push(
+            <Text key={`${facts.id}:${segment}:more`} dimColor>
+                {`  … ${grouped(more)} more ${more === 1 ? "call" : "calls"} (the mod keeps the first ${MAX_CALLS})`}
+            </Text>
+        );
+    }
+
+    return lines;
+}
+
+function sameLine(a: ScriptCall, b: ScriptCall): boolean {
+    return a.tool === b.tool && a.label === b.label && a.failed === b.failed && a.probe === b.probe;
+}
+
+/** The most lines and bytes of a script's code that its facts keep (`codeLines` draws at most 500). */
+const KEPT_LINES = 500;
+const KEPT_BYTES = 64 * 1024;
+
+/** The start of a script's code that its facts keep, with the whole code's line count when it is cut. */
+export function keptCode(code: string): { code: string; codeLineCount?: number } {
+    const lines = code.split("\n");
+    let kept = lines.slice(0, KEPT_LINES).join("\n");
+
+    if (kept.length > KEPT_BYTES) {
+        kept = kept.slice(0, KEPT_BYTES);
+        kept = kept.slice(0, Math.max(0, kept.lastIndexOf("\n")));
+    }
+
+    return kept.length === code.length ? { code } : { code: kept, codeLineCount: lines.length };
+}
+
+/** A script's code: from memory while it lasts, else what its facts kept, which survives a reload of the mods. */
+function scriptCode(facts: ScriptFacts): { code: string; total: number } | undefined {
+    const code = codes.get(facts.id)?.code || facts.code;
+
+    if (!code) {
+        return undefined;
+    }
+
+    const lines = code.split("\n").length;
+
+    return { code, total: codes.get(facts.id)?.code ? lines : (facts.codeLineCount ?? lines) };
+}
+
+/** Shows a script's whole code (`more lines`) or only its first lines (`fewer lines`). */
+export async function setCodeMore($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
+    await update($, codeMore, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200));
+}
+
+/** Shows or hides a script's code (`code` / `hide code`). */
+export async function setCodeOpen($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
+    await update($, codeOpen, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-200));
+}
+
+/** A script's code as dim lines, cut at `max` lines; a note when the mods reloaded since it was sent. */
+/**
+ * A script's code: its first `codeLines` lines, each cut at the terminal's edge under `codeWrap cut`, and a
+ * `more lines` button that shows the rest, wrapped (Martin, 2026-12-09: a script of 8 long lines took 30 rows, "show
+ * the 5 lines as always and the rest extendable").
+ */
+function codeLines(
+    ui: ElementTable,
+    args: {
+        id: string;
+        script: { code: string; total: number } | undefined;
+        code: CodeSettings;
+        whole: boolean;
+        toggle: (open: boolean) => void;
+    }
+): RenderElement {
+    const { Box, Button, Code, Text } = ui;
+    const { id, script, code } = args;
+
+    if (!script) {
+        return (
+            <Text key={`${id}:code:gone`} dimColor>
+                {"  the code of this script is not kept: the mods reloaded after it was sent"}
+            </Text>
+        );
+    }
+
+    const lines = script.code.split("\n");
+    const whole = lines.length > code.codeLines && args.whole;
+    const shown = whole ? lines : lines.slice(0, code.codeLines);
+    const hidden = script.total - shown.length;
+    const more =
+        lines.length > code.codeLines ? (
+            <Button key={`${id}:${whole ? "fewer" : "more"}-lines`} dimColor onPress={() => args.toggle(!whole)}>
+                {whole ? "fewer lines" : `${grouped(lines.length - code.codeLines)} more lines`}
+            </Button>
+        ) : null;
+
+    return (
+        <Box key={`${id}:code`} flexDirection="column" paddingLeft={2}>
+            <Code
+                key={`${id}:code:source`}
+                source={shown.join("\n")}
+                language="javascript"
+                startLine={1}
+                wrap={whole || code.codeWrap === "wrap" ? "wrap" : "truncate-end"}
+            />
+            {more}
+            {hidden > 0 && whole ? (
+                <Text key={`${id}:code:cut`} dimColor>{`… ${grouped(hidden)} more lines the mod did not keep`}</Text>
+            ) : null}
+        </Box>
+    );
+}
+
+/** The first line of a thrown script's error, without the engine's `Error:` prefix doubled. */
+export function errorLine(output: unknown): string {
+    const text =
+        typeof output === "string"
+            ? output
+            : isRecord(output) && typeof output.error === "string"
+              ? output.error
+              : Array.isArray(output)
+                ? output.map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : "")).join("\n")
+                : JSON.stringify(output ?? "");
+    const line = text
+        .split("\n")
+        .map((item) => item.trim())
+        .find((item) => item && !/^<\/?(error|tool_use_error)>$/.test(item));
+
+    return cut((line ?? "the script threw").replace(/^<\/?error>|<\/?error>$/g, ""), 160);
+}
+
+/** A script that threw, as one red line. */
+export function thrownScriptRow(ui: ElementTable, id: string, output: unknown): RenderElement {
+    const { Box, Text } = ui;
+
+    return (
+        <Box key={`${id}:thrown`} flexDirection="row">
+            <Text color="red">{`⏺ script failed: ${errorLine(output)}`}</Text>
+        </Box>
+    );
+}
+
+/** The band chip of the main loop's newest script while one of its calls repeats `repeatAt` times or more. */
+export function repeatChip(ui: ElementTable, code: CodeSettings): { element: RenderElement; width: number } | null {
+    if (!code.enabled || code.repeatAt === 0) {
+        return null;
+    }
+
+    const id = sent.get("main")?.id;
+    const facts = id ? scripts.get(id) : undefined;
+    const top = facts?.topRepeat;
+
+    if (!top || top.count < code.repeatAt) {
+        return null;
+    }
+
+    const label = `⟳ ${cut(top.label, 30)} ×${top.count}`;
+    const { Text } = ui;
+
+    return {
+        element: (
+            <Text key="codemode-chip" color="yellow">
+                {label}
+            </Text>
+        ),
+        width: [...label].length,
+    };
+}

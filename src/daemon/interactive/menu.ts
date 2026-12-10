@@ -3,11 +3,11 @@ import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import pc from "picocolors";
 import { getDaemonPid, getSignalableDaemonPid, startDaemon } from "../daemon";
-import { loadConfig, removeTask, setTaskEnabled, upsertTask } from "../lib/config";
+import { loadConfig, removeTask, setTaskEnabled } from "../lib/config";
 import { formatInterval } from "../lib/interval";
 import { getDaemonStatus, installLaunchd, uninstallLaunchd } from "../lib/launchd";
 import { runLogViewer } from "./log-viewer";
-import { runTaskEditor } from "./task-editor";
+import { runTaskEditor, saveEditedTask } from "./task-editor";
 
 export async function runInteractiveMenu(): Promise<void> {
     while (true) {
@@ -136,14 +136,14 @@ async function listTasks(): Promise<void> {
 }
 
 async function addTask(): Promise<void> {
-    const task = await runTaskEditor();
+    const edited = await runTaskEditor();
 
-    if (!task) {
+    if (!edited) {
         return;
     }
 
-    await upsertTask(task);
-    p.log.success(`Task "${task.name}" created`);
+    await saveEditedTask(edited, "tools daemon (menu)");
+    p.log.success(`Task "${edited.task.name}" created`);
 }
 
 async function toggleTask(): Promise<void> {

@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { ensureWidgetRunning } from "@app/hub/lib/widget/autostart";
 import { ensureWatcher } from "@app/meetings/lib/watcher";
+import { withTimeout } from "@genesiscz/utils/async";
 import { configureLogger, logger } from "@genesiscz/utils/logger";
 import {
     attemptStaleTakeover,
@@ -11,8 +12,8 @@ import {
     readLivePid,
     readSignalablePid,
 } from "@genesiscz/utils/process/pidfile";
-import { getLogsBaseDir, getPidFile } from "./lib/config";
-import { runSchedulerLoop } from "./lib/scheduler";
+import { getLogsBaseDir, getPidFile, migrateDaemonPower } from "./lib/config";
+import { LOAD_CONFIG_TIMEOUT_MS, runSchedulerLoop } from "./lib/scheduler";
 
 const { log } = logger.scoped("daemon");
 
@@ -98,6 +99,15 @@ export async function startDaemon(): Promise<void> {
         .catch((err) => log.warn({ err }, "[daemon] widget start check failed"));
 
     const stopWatchingMeetings = superviseMeetingsWatcher();
+
+    // Legacy battery minimums move into the power rules; until it succeeds the scheduler still reads them.
+    await withTimeout(
+        migrateDaemonPower(),
+        LOAD_CONFIG_TIMEOUT_MS,
+        new Error(`the power migration timed out after ${LOAD_CONFIG_TIMEOUT_MS} ms`)
+    )
+        .then((result) => log.info(result, "[daemon] power migration"))
+        .catch((err) => log.warn({ err }, "[daemon] power migration failed; legacy battery minimums still apply"));
 
     const cleanup = () => {
         stopWatchingMeetings();

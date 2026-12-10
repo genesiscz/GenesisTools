@@ -6,7 +6,9 @@ export const claudeCodePatches = [
         id: "version-label",
         description: "Mark patched builds in --version output",
         find: " (Claude Code)${",
-        replace: " (Claude Mod) ${",
+        // Same byte length as the match (`definePatch` refuses another), and it keeps the words "Claude Code", so every
+        // check that reads them (`isClaudeVersionOutput`, other tools) still knows the build.
+        replace: " Claude Code++${",
     }),
     restartWithoutModePatch,
 ];

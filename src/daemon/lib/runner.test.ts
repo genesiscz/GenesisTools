@@ -115,6 +115,26 @@ describe("runTask", () => {
 
     // The vault refuses to remember or auto-allow a bun whose working folder changed after it started, and the
     // home folder changes every few seconds, so a task must start in a folder nothing writes into.
+    it.skipIf(skip.onWindows)("hands the run's extra env (the power decision) to the child", async () => {
+        const logsDir = makeTempDir();
+        const task: DaemonTask = {
+            name: "env-task",
+            command: 'printf "%s" "$GT_POWER_DECIDED"',
+            every: "every 1 minute",
+            retries: 0,
+            enabled: true,
+        };
+
+        const result = await runTask(task, 1, logsDir, {
+            reason: "scheduled",
+            priority: "normal",
+            env: { GT_POWER_DECIDED: "daemon.env-task@1765000000000" },
+        });
+
+        expect(result.exitCode).toBe(0);
+        expect(stdoutOf(result.logFile)).toEqual(["daemon.env-task@1765000000000"]);
+    });
+
     it.skipIf(skip.onWindows)("starts every task in the daemon's own empty working folder", async () => {
         const logsDir = makeTempDir();
         const task: DaemonTask = {

@@ -16,17 +16,13 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
  * repository and cannot import it, so `scripts/gen-harness-plugin.ts` writes the CLI's defaults into `mods-defaults.ts`.
  */
 export interface ModsSettings {
-    /**
-     * `foldAfterLines`: a diff past this many lines draws its first lines and `show all`; 0 never folds.
-     * `scriptWrites`: a code-mode script's Write result draws as the engine draws it (`full`) or as one line (`line`).
-     */
+    /** `foldAfterLines`: a diff past this many lines draws its first lines and `show all`; 0 never folds. */
     diff: {
         fullDiff: boolean;
         collapseGitSync: boolean;
         bottomRow: boolean;
         filesOnly: boolean;
         foldAfterLines: number;
-        scriptWrites: "full" | "line";
     };
     idleCompact: { enabled: boolean; minutes: number; minTokens: number };
     agentModel: { enabled: boolean; format: "label" | "short" | "version" };
@@ -53,7 +49,38 @@ export interface ModsSettings {
     askRow: { enabled: boolean };
     /** The local start time of each tool call under `[ask]` (or in its place); `ago` adds `(5m ago)`. */
     toolTime: { enabled: boolean; ago: boolean };
+    /** `seconds`: a live time counts in seconds always, or only under a minute (`live.ts`). */
+    live: { seconds: "always" | "last-minute" };
     spinner: { enabled: boolean };
+    /**
+     * Code-mode (REPL) scripts (`codemode.tsx`): `side` where `[ask]` and the time go, `probes` how a one-line Read
+     * draws, `paths` relative or absolute, `fold` and `foldAt` when a script folds to one summary row, `repeatAt`
+     * the n-th identical call that gets `×n` (0 off), `spinner` the script on the spinner line, `hint` one note to
+     * a loop whose probes keep missing, `errors` a thrown script as one red line, `writes` a script's Write as one
+     * line (`mods.diff.scriptWrites` until 2026-12-07; works with `enabled` off), `breaks` which calls always draw
+     * as a row and split the fold in two (`shown`: writes, edits, agents and questions; `writes`; `none`), `results` a shown row of a call that did not
+     * fail as one line (`line`) or with its result under it (`full`).
+     */
+    codemode: {
+        enabled: boolean;
+        side: "first" | "all" | "none";
+        probes: "line" | "full";
+        paths: "relative" | "absolute";
+        fold: "auto" | "always" | "never";
+        foldAt: number;
+        repeatAt: number;
+        spinner: boolean;
+        hint: "once" | "off";
+        errors: "line" | "full";
+        writes: "full" | "line";
+        breaks: "shown" | "writes" | "none";
+        results: "line" | "full";
+        rows: "label" | "engine";
+        code: "open" | "button" | "summary";
+        codeLines: number;
+        codeWrap: "cut" | "wrap";
+        mark: "dot" | "none";
+    };
     cacheBand: { enabled: boolean; warnMinutes: number; cautionMinutes: number; others: boolean };
     tmpUsage: { enabled: boolean; minutes: number };
     agentsBand: { enabled: boolean; warnMinutes: number };
@@ -72,6 +99,21 @@ export interface ModsSettings {
      * of `minTokens` (20,000 to 2,000,000) or more; `teammates` covers teammates too.
      */
     resumeGuard: { enabled: boolean; idleSeconds: number; minTokens: number; teammates: boolean };
+    /**
+     * The 🔧 view control (`view.tsx`): `enabled` the band chip that opens the View sidebar, `groups` a group line
+     * ("Read 3 files") unfolded into its calls' rows, `messages` a message another agent, teammate or session sent
+     * drawn as one line (Claude Code), its first lines (`head`) or whole (`full`).
+     */
+    view: {
+        enabled: boolean;
+        groups: "fold" | "unfold";
+        messages: "line" | "head" | "full";
+        /** The +ctx chip and the Context sidebar of what the engine injected (`context-ledger.tsx`). */
+        injected: boolean;
+        thinking: "hidden" | "head" | "full";
+        /** A SendMessage the model calls itself as the mod's row (`label`) or Claude Code's (`engine`). */
+        sendRow: "label" | "engine";
+    };
 }
 
 function whole(value: unknown, min: number, max: number, fallback: number): number {
@@ -154,6 +196,10 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
     const git = part("git");
     const decisions = part("decisions");
     const inbox = part("inbox");
+    const code = part("codemode");
+    const view = part("view");
+    const pick = <T extends string>(value: unknown, choices: readonly T[], fallback: T): T =>
+        choices.find((choice) => choice === value) ?? fallback;
 
     return {
         diff: {
@@ -162,8 +208,6 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             bottomRow: bool(diff.bottomRow, d.diff.bottomRow),
             filesOnly: bool(diff.filesOnly, d.diff.filesOnly),
             foldAfterLines: whole(diff.foldAfterLines, 0, 10_000, d.diff.foldAfterLines),
-            scriptWrites:
-                diff.scriptWrites === "full" || diff.scriptWrites === "line" ? diff.scriptWrites : d.diff.scriptWrites,
         },
         idleCompact: {
             enabled: bool(idle.enabled, legacyIdle ?? d.idleCompact.enabled),
@@ -232,7 +276,29 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             enabled: enabled("toolTime", d.toolTime.enabled),
             ago: bool(part("toolTime").ago, d.toolTime.ago),
         },
+        live: { seconds: pick(part("live").seconds, ["always", "last-minute"], d.live.seconds) },
         spinner: { enabled: enabled("spinner", d.spinner.enabled) },
+        codemode: {
+            enabled: bool(code.enabled, d.codemode.enabled),
+            side: pick(code.side, ["first", "all", "none"], d.codemode.side),
+            probes: pick(code.probes, ["line", "full"], d.codemode.probes),
+            paths: pick(code.paths, ["relative", "absolute"], d.codemode.paths),
+            fold: pick(code.fold, ["auto", "always", "never"], d.codemode.fold),
+            foldAt: whole(code.foldAt, 2, 1000, d.codemode.foldAt),
+            repeatAt: whole(code.repeatAt, 0, 1000, d.codemode.repeatAt),
+            spinner: bool(code.spinner, d.codemode.spinner),
+            hint: pick(code.hint, ["once", "off"], d.codemode.hint),
+            errors: pick(code.errors, ["line", "full"], d.codemode.errors),
+            // `mods.diff.scriptWrites` until 2026-12-07, as the CLI reads it (`mergeMods`).
+            writes: pick(code.writes ?? diff.scriptWrites, ["full", "line"], d.codemode.writes),
+            breaks: pick(code.breaks, ["shown", "writes", "none"], d.codemode.breaks),
+            results: pick(code.results, ["line", "full"], d.codemode.results),
+            rows: pick(code.rows, ["label", "engine"], d.codemode.rows),
+            code: pick(code.code, ["open", "button", "summary"], d.codemode.code),
+            codeLines: whole(code.codeLines, 1, 500, d.codemode.codeLines),
+            codeWrap: pick(code.codeWrap, ["cut", "wrap"], d.codemode.codeWrap),
+            mark: pick(code.mark, ["dot", "none"], d.codemode.mark),
+        },
         cacheBand: {
             enabled: bool(cache.enabled, d.cacheBand.enabled),
             warnMinutes: whole(cache.warnMinutes, 1, 59, d.cacheBand.warnMinutes),
@@ -274,6 +340,14 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             idleSeconds: whole(resume.idleSeconds, 60, 3600, d.resumeGuard.idleSeconds),
             minTokens: whole(resume.minTokens, 20_000, 2_000_000, d.resumeGuard.minTokens),
             teammates: bool(resume.teammates, d.resumeGuard.teammates),
+        },
+        view: {
+            enabled: bool(view.enabled, d.view.enabled),
+            groups: pick(view.groups, ["fold", "unfold"], d.view.groups),
+            messages: pick(view.messages, ["line", "head", "full"], d.view.messages),
+            injected: bool(view.injected, d.view.injected),
+            thinking: pick(view.thinking, ["hidden", "head", "full"], d.view.thinking),
+            sendRow: pick(view.sendRow, ["label", "engine"], d.view.sendRow),
         },
     };
 }

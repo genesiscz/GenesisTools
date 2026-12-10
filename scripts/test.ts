@@ -82,15 +82,6 @@ async function install(reason: string): Promise<void> {
     // a state we are not sure about.
 }
 
-const broken = diagnose(ROOT);
-
-if (broken) {
-    await install(broken);
-} else if (!(await stampMatches())) {
-    // Lockfile moved since the last verified install (branch switch, pull).
-    await install("dependencies are stale");
-}
-
 /**
  * Standalone sub-projects with their own dependency trees (own package.json,
  * NOT workspace members), whose tests the default sweep includes. Without their
@@ -100,29 +91,45 @@ if (broken) {
  */
 const SUBPROJECTS = ["apps/eve"];
 
-for (const rel of SUBPROJECTS) {
-    const dir = join(ROOT, rel);
+/** Repairs the root tree and each sub-project's tree before any `bun test` starts. */
+async function repairDependencies(): Promise<void> {
+    const broken = diagnose(ROOT);
 
-    if (!(await Bun.file(join(dir, "package.json")).exists())) {
-        continue;
+    if (broken) {
+        await install(broken);
+    } else if (!(await stampMatches())) {
+        // Lockfile moved since the last verified install (branch switch, pull).
+        await install("dependencies are stale");
     }
 
-    // Empty canary list: only the node_modules-missing check applies — the
-    // root canaries name root-tree packages a sub-project never has.
-    const subBroken = diagnose(dir, []);
-    if (!subBroken) {
-        continue;
-    }
+    for (const rel of SUBPROJECTS) {
+        const dir = join(ROOT, rel);
 
-    warn(`${rel}: ${subBroken} — running bun install`);
-    const proc = Bun.spawn(INSTALL_COMMAND, { cwd: dir, env: process.env, stdio: ["inherit", "inherit", "inherit"] });
-    const code = await proc.exited;
+        if (!(await Bun.file(join(dir, "package.json")).exists())) {
+            continue;
+        }
 
-    if (code !== 0 && (isolatedInstall || diagnose(dir, []))) {
-        process.stderr.write(
-            `\x1b[31m[test] ${rel}: bun install failed (exit ${code}) and node_modules is still missing\x1b[0m\n`
-        );
-        process.exit(code);
+        // Empty canary list: only the node_modules-missing check applies — the
+        // root canaries name root-tree packages a sub-project never has.
+        const subBroken = diagnose(dir, []);
+        if (!subBroken) {
+            continue;
+        }
+
+        warn(`${rel}: ${subBroken} — running bun install`);
+        const proc = Bun.spawn(INSTALL_COMMAND, {
+            cwd: dir,
+            env: process.env,
+            stdio: ["inherit", "inherit", "inherit"],
+        });
+        const code = await proc.exited;
+
+        if (code !== 0 && (isolatedInstall || diagnose(dir, []))) {
+            process.stderr.write(
+                `\x1b[31m[test] ${rel}: bun install failed (exit ${code}) and node_modules is still missing\x1b[0m\n`
+            );
+            process.exit(code);
+        }
     }
 }
 
@@ -207,16 +214,21 @@ function reportGates(): void {
     }
 }
 
-reportGates();
+/** The lines every run prints before its first `bun test`. */
+function announceRun(): void {
+    reportGates();
 
-// GENESIS_TOOLS_TEST_WORKER_LOG: the preload appends to one file, so a run starts it empty and two runs
-// never mix. `bun scripts/test-worker-log.ts` reads it afterwards.
-const workerLog = process.env.GENESIS_TOOLS_TEST_WORKER_LOG?.trim();
+    // GENESIS_TOOLS_TEST_WORKER_LOG: the preload appends to one file, so a run starts it empty and two runs
+    // never mix. `bun scripts/test-worker-log.ts` reads it afterwards.
+    const workerLog = process.env.GENESIS_TOOLS_TEST_WORKER_LOG?.trim();
 
-if (workerLog) {
-    const path = workerLog === "1" ? join(process.cwd(), "test-worker-log.jsonl") : workerLog;
-    writeFileSync(path, "");
-    process.stderr.write(`\x1b[90m[test] worker log: ${path} (read it with bun scripts/test-worker-log.ts)\x1b[0m\n`);
+    if (workerLog) {
+        const path = workerLog === "1" ? join(process.cwd(), "test-worker-log.jsonl") : workerLog;
+        writeFileSync(path, "");
+        process.stderr.write(
+            `\x1b[90m[test] worker log: ${path} (read it with bun scripts/test-worker-log.ts)\x1b[0m\n`
+        );
+    }
 }
 
 /**
@@ -659,17 +671,6 @@ async function runProfile(jobs: number, roots: string[]): Promise<number> {
     return failed.length > 0 ? 1 : 0;
 }
 
-const profileIndex = args.indexOf("--profile");
-
-if (profileIndex !== -1) {
-    const { jobs, roots } = profileArgs(args, Math.min(8, cpus().length));
-    finish(await runProfile(jobs, roots));
-}
-
-if (hasExplicitPaths) {
-    finish(await runBunTest([...args, ...ALWAYS_EXCLUDES.map((glob) => `--path-ignore-patterns=${glob}`)]));
-}
-
 /**
  * bun's per-test default is 5 s, which is a budget for the TEST, not for the machine it shares.
  *
@@ -687,31 +688,92 @@ if (hasExplicitPaths) {
  */
 const PARALLEL_TIMEOUT_MS = 20_000;
 
-const phases = fullRunPhases({
-    args,
-    excludes: EXCLUDES,
-    loadSensitive: LOAD_SENSITIVE_FILES,
-    ownProcess: OWN_PROCESS_FILES,
-    parallelTimeoutMs: PARALLEL_TIMEOUT_MS,
-});
-const exits: number[] = [];
-const report: string[] = [];
-
-for (const phase of phases) {
-    if (phase.banner) {
-        process.stderr.write(`\x1b[90m[test] ${phase.banner}\x1b[0m\n`);
+/** One run: the profile mode, the named files, or the full suite in phases. Returns its exit code. */
+async function runSuite(): Promise<number> {
+    if (args.includes("--profile")) {
+        const { jobs, roots } = profileArgs(args, Math.min(8, cpus().length));
+        return await runProfile(jobs, roots);
     }
 
-    const code = await runBunTest(phase.testArgs);
-    exits.push(code);
-    report.push(`${phase.name} ${code}`);
-
-    // A killed phase ends the run: the phases after it would only report on a machine that
-    // just needed the tripwire.
-    if (stalled) {
-        break;
+    if (hasExplicitPaths) {
+        return await runBunTest([...args, ...ALWAYS_EXCLUDES.map((glob) => `--path-ignore-patterns=${glob}`)]);
     }
+
+    const phases = fullRunPhases({
+        args,
+        excludes: EXCLUDES,
+        loadSensitive: LOAD_SENSITIVE_FILES,
+        ownProcess: OWN_PROCESS_FILES,
+        parallelTimeoutMs: PARALLEL_TIMEOUT_MS,
+    });
+    const exits: number[] = [];
+    const report: string[] = [];
+
+    for (const phase of phases) {
+        if (phase.banner) {
+            process.stderr.write(`\x1b[90m[test] ${phase.banner}\x1b[0m\n`);
+        }
+
+        const code = await runBunTest(phase.testArgs);
+        exits.push(code);
+        report.push(`${phase.name} ${code}`);
+
+        // A killed phase ends the run: the phases after it would only report on a machine that
+        // just needed the tripwire.
+        if (stalled) {
+            break;
+        }
+    }
+
+    process.stderr.write(`[test] phase exits: ${report.join(", ")}\n`);
+    return firstFailure(exits);
 }
 
-process.stderr.write(`[test] phase exits: ${report.join(", ")}\n`);
-finish(firstFailure(exits));
+/**
+ * The power rules decide the whole run, the dependency repair included: gate run.test.files for named paths,
+ * run.test.suite for the full suite. A held run prints why and a FOR AGENTS block, writes no completion marker and
+ * exits 75. Under CI, GT_POWER=off or an outer gate (GT_POWER_DECIDED, a hook stage) the run goes ahead, and the
+ * `bun test` children get GT_POWER_DECIDED. The run records metric check.run.
+ */
+async function runUnderPowerRules(work: () => Promise<number>): Promise<number> {
+    // lazy: this runner starts before `bun install` repairs the tree (see the header), and the power module needs
+    // that tree (zod, pino), so a static import would crash the runner where it must repair. Cold cost 0.05-0.14 s
+    // (/usr/bin/time, three runs, 2026-12-08).
+    const power = await import("@genesiscz/utils/power").catch((error: unknown) => {
+        warn(
+            `the power rules were not read (${error instanceof Error ? error.message : String(error)}); the run is not gated`
+        );
+        return null;
+    });
+    if (!power) {
+        return await work();
+    }
+
+    let code = 0;
+    const result = await power.runGated({
+        gate: hasExplicitPaths ? "run.test.files" : "run.test.suite",
+        caller: { where: "GenesisTools", command: `bun scripts/test.ts ${args.join(" ")}`.trim() },
+        work: async (childEnv) => {
+            Object.assign(testEnv, childEnv);
+            code = await work();
+            if (stalled) {
+                return { kind: "timeout" };
+            }
+
+            return code === 0 ? { kind: "pass" } : { kind: "fail", exitCode: code };
+        },
+    });
+    if (!result.ran) {
+        process.exit(power.exitCodeOf(result));
+    }
+
+    return code;
+}
+
+finish(
+    await runUnderPowerRules(async () => {
+        await repairDependencies();
+        announceRun();
+        return await runSuite();
+    })
+);

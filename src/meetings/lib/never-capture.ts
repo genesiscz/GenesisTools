@@ -61,8 +61,9 @@ export interface NeverCaptureStart {
 /**
  * A recording's start on displays with never-capture windows: read the blockers once; with `quit` quit the planned
  * apps (`onQuit` hears of them at once, so a later failure still starts them again), and read the blockers again;
- * then plan. Undefined when the recorder cannot list blockers or the listing failed: the recording streams as before.
- * It never throws.
+ * then plan. Undefined when the recorder cannot list blockers: the recording streams as before. A listing that failed
+ * plans as if such a window were there (screenshots where one is found, the sound through the tap), except with
+ * `ignore`. It never throws.
  */
 export async function startNeverCapture(options: {
     recorder: FrameRecorder;
@@ -81,7 +82,32 @@ export async function startNeverCapture(options: {
             return undefined;
         }
 
-        let blockers = await recorder.captureBlockers();
+        let blockers: CaptureBlocker[] | undefined;
+
+        try {
+            blockers = await recorder.captureBlockers();
+        } catch (error) {
+            // Such a window may be there: the frames may take screenshots (each capture looks again) and the sound
+            // takes the tap. Planning streams here kept a whole meeting on its slowest path (2026-12-07).
+            const plan = neverCapturePlan({
+                blockers: undefined,
+                action: settings.action,
+                quitApps: settings.quitApps,
+            });
+            log.warn(
+                { error, action: settings.action, frameSource: plan.frameSource, preferTap: plan.preferTap },
+                "the never-capture windows could not be read; the recording plans as if one were there"
+            );
+
+            if (settings.action === "ignore") {
+                return undefined;
+            }
+
+            return {
+                setup: { action: settings.action, frameSource: plan.frameSource, preferTap: plan.preferTap },
+                quit: [],
+            };
+        }
 
         if (!blockers) {
             return undefined;

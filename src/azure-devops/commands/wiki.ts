@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { Api } from "@app/azure-devops/api";
+import { projectFlagHint, scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
 import {
     diffWikiPage,
     fillPageIds,
@@ -26,6 +27,7 @@ const PAGE_FORMATS = ["md", "json"] as const;
 const DIFF_FORMATS = ["diff", "json"] as const;
 const TOOL = "tools azure-devops";
 const AUTO_ID_LIMIT = 50;
+const PROJECT_HELP = "Project the wiki belongs to (default: the project in the URL, else the configured project)";
 
 function checkFormat(format: string, values: readonly string[], subcommand: string[]): boolean {
     if (values.includes(format)) {
@@ -57,13 +59,16 @@ export function registerWikiCommand(program: Command): void {
     wiki.command("list")
         .alias("ls")
         .description("List the project's wikis")
+        .option("--project <name>", "Project to list (default: the configured project)")
         .option("--format <format>", "Output format: table|json", "table")
-        .action(async (options: { format: string }) => {
+        .action(async (options: { project?: string; format: string }) => {
             if (!checkFormat(options.format, TABLE_FORMATS, ["wiki", "list"])) {
                 return;
             }
 
-            const api = new Api(requireConfig());
+            const configured = requireConfig();
+            const config = scopeConfigToProject(configured, { project: options.project });
+            const api = new Api(config);
             const wikis = await api.getWikis();
 
             if (options.format === "json") {
@@ -71,7 +76,7 @@ export function registerWikiCommand(program: Command): void {
                 return;
             }
 
-            renderCliHeader("Wikis", `${wikis.length} in the project`);
+            renderCliHeader("Wikis", `${wikis.length} in ${config.project}`);
             const table = createBoxTable(["NAME", "TYPE", "BRANCH", "MAPPED PATH", "ID"]);
 
             for (const item of wikis) {
@@ -85,69 +90,82 @@ export function registerWikiCommand(program: Command): void {
             }
 
             out.println(table.toString());
-            out.println(pc.dim(`\nNext: ${TOOL} wiki pages --wiki "<name>"`));
+            out.println(pc.dim(`\nNext: ${TOOL} wiki pages --wiki "<name>"${projectFlagHint(config, configured)}`));
         });
 
     wiki.command("pages")
         .description("List the page tree under a path (default: the wiki root)")
         .argument("[path]", "Page path, page id or wiki page URL", "/")
         .option("--wiki <name>", "Wiki name or id (default: the project wiki)")
+        .option("--project <name>", PROJECT_HELP)
         .option("--depth <depth>", "Levels below the page: a number or 'all'", "1")
         .option("--ids", `Look up every page id (one call per page; automatic up to ${AUTO_ID_LIMIT} pages)`)
         .option("--format <format>", "Output format: table|json", "table")
-        .action(async (pathArg: string, options: { wiki?: string; depth: string; ids?: boolean; format: string }) => {
-            if (!checkFormat(options.format, TABLE_FORMATS, ["wiki", "pages"])) {
-                return;
-            }
-
-            let depth: number | "all" = "all";
-
-            if (options.depth !== "all") {
-                const parsed = parseCount(options.depth, "--depth", { allowZero: true });
-
-                if (parsed === null) {
+        .action(
+            async (
+                pathArg: string,
+                options: { wiki?: string; project?: string; depth: string; ids?: boolean; format: string }
+            ) => {
+                if (!checkFormat(options.format, TABLE_FORMATS, ["wiki", "pages"])) {
                     return;
                 }
 
-                depth = parsed;
+                let depth: number | "all" = "all";
+
+                if (options.depth !== "all") {
+                    const parsed = parseCount(options.depth, "--depth", { allowZero: true });
+
+                    if (parsed === null) {
+                        return;
+                    }
+
+                    depth = parsed;
+                }
+
+                const configured = requireConfig();
+                const config = scopeConfigToProject(configured, { input: pathArg, project: options.project });
+                const api = new Api(config);
+                const { wiki: picked, page } = await resolveWikiPage({
+                    api,
+                    input: pathArg,
+                    wikiName: options.wiki,
+                    recursionLevel: recursionLevelForDepth(depth),
+                });
+                const tree = flattenPageTree(page, depth);
+                const lookUpIds = options.ids === true || tree.length <= AUTO_ID_LIMIT;
+                const rows = lookUpIds ? await fillPageIds({ api, wiki: picked, rows: tree }) : tree;
+
+                if (options.format === "json") {
+                    out.result({ wiki: picked.name, root: page.path, rows });
+                    return;
+                }
+
+                renderCliHeader(`${picked.name}`, page.path);
+
+                for (const row of rows) {
+                    const id = pc.dim(String(row.id ?? "").padStart(6));
+                    const marker = row.hasChildren ? pc.cyan("▸ ") : "  ";
+                    out.println(`${id}  ${"  ".repeat(row.depth)}${marker}${row.name}`);
+                }
+
+                out.println(
+                    pc.dim(
+                        `\n  ${rows.length} page(s) · read one: ${TOOL} wiki get <id|path> --wiki "${picked.name}"${projectFlagHint(config, configured)}`
+                    )
+                );
+
+                if (!lookUpIds) {
+                    out.println(pc.dim(`  Ids not looked up for ${rows.length} pages; add --ids to fetch them.`));
+                }
             }
-
-            const api = new Api(requireConfig());
-            const { wiki: picked, page } = await resolveWikiPage({
-                api,
-                input: pathArg,
-                wikiName: options.wiki,
-                recursionLevel: recursionLevelForDepth(depth),
-            });
-            const tree = flattenPageTree(page, depth);
-            const lookUpIds = options.ids === true || tree.length <= AUTO_ID_LIMIT;
-            const rows = lookUpIds ? await fillPageIds({ api, wiki: picked, rows: tree }) : tree;
-
-            if (options.format === "json") {
-                out.result({ wiki: picked.name, root: page.path, rows });
-                return;
-            }
-
-            renderCliHeader(`${picked.name}`, page.path);
-
-            for (const row of rows) {
-                const id = pc.dim(String(row.id ?? "").padStart(6));
-                const marker = row.hasChildren ? pc.cyan("▸ ") : "  ";
-                out.println(`${id}  ${"  ".repeat(row.depth)}${marker}${row.name}`);
-            }
-
-            out.println(pc.dim(`\n  ${rows.length} page(s) · read one: ${TOOL} wiki get <id|path>`));
-
-            if (!lookUpIds) {
-                out.println(pc.dim(`  Ids not looked up for ${rows.length} pages; add --ids to fetch them.`));
-            }
-        });
+        );
 
     wiki.command("get")
         .alias("show")
         .description("Show one page: details (id, path, URL, last change, views, subpages, attachments) and content")
         .argument("<page>", "Wiki page URL, page id or page path")
         .option("--wiki <name>", "Wiki name or id (default: the wiki in the URL, else the project wiki)")
+        .option("--project <name>", PROJECT_HELP)
         .option("-f, --format <format>", "Output format: md|json", "md")
         .option("--no-content", "Details only, without the page markdown")
         .option("--images", "Download the page's /.attachments/ files and point the links at the copies")
@@ -159,6 +177,7 @@ export function registerWikiCommand(program: Command): void {
                 pageArg: string,
                 options: {
                     wiki?: string;
+                    project?: string;
                     format: string;
                     content: boolean;
                     images?: boolean;
@@ -177,7 +196,7 @@ export function registerWikiCommand(program: Command): void {
                     return;
                 }
 
-                const config = requireConfig();
+                const config = scopeConfigToProject(requireConfig(), { input: pageArg, project: options.project });
                 const api = new Api(config);
                 const details = await loadWikiPageDetails({
                     api,
@@ -213,55 +232,66 @@ export function registerWikiCommand(program: Command): void {
         .description("Full-text search over the wiki pages of the project")
         .argument("<text...>", "Search text")
         .option("--wiki <name>", "Only this wiki (name or id)")
+        .option("--project <name>", "Project to search (default: the configured project)")
         .option("--top <n>", "Maximum results", "25")
         .option("--skip <n>", "Skip the first N results", "0")
         .option("--format <format>", "Output format: table|json", "table")
-        .action(async (textParts: string[], options: { wiki?: string; top: string; skip: string; format: string }) => {
-            if (!checkFormat(options.format, TABLE_FORMATS, ["wiki", "search"])) {
-                return;
+        .action(
+            async (
+                textParts: string[],
+                options: { wiki?: string; project?: string; top: string; skip: string; format: string }
+            ) => {
+                if (!checkFormat(options.format, TABLE_FORMATS, ["wiki", "search"])) {
+                    return;
+                }
+
+                const top = parseCount(options.top, "--top");
+                const skip = parseCount(options.skip, "--skip", { allowZero: true });
+
+                if (top === null || skip === null) {
+                    return;
+                }
+
+                const configured = requireConfig();
+                const config = scopeConfigToProject(configured, { project: options.project });
+                const api = new Api(config);
+                const searchText = textParts.join(" ");
+                let wikiNames: string[] | undefined;
+
+                if (options.wiki) {
+                    wikiNames = [pickWiki(await api.getWikis(), options.wiki).name];
+                }
+
+                const response = await api.searchWiki({ searchText, wikiNames, top, skip });
+                const rows = toSearchRows(config, response);
+
+                if (options.format === "json") {
+                    out.result({ searchText, count: response.count, results: rows });
+                    return;
+                }
+
+                renderCliHeader(`Wiki search: ${searchText}`, `${response.count} match(es), showing ${rows.length}`);
+
+                if (rows.length === 0) {
+                    out.println(pc.dim("  No page matches."));
+                    return;
+                }
+
+                const table = createBoxTable(["PAGE", "MATCH"]);
+
+                for (const row of rows) {
+                    const match = stripHighlightTags(row.highlights[0] ?? "");
+                    table.push([truncateDisplay(row.pagePath, 70), truncateDisplay(match, 60)]);
+                }
+
+                out.println(table.toString());
+                out.println(
+                    pc.dim(
+                        `\n  Read one: ${TOOL} wiki get "${rows[0].pagePath}" --wiki "${rows[0].wiki}"${projectFlagHint(config, configured)}`
+                    )
+                );
             }
-
-            const top = parseCount(options.top, "--top");
-            const skip = parseCount(options.skip, "--skip", { allowZero: true });
-
-            if (top === null || skip === null) {
-                return;
-            }
-
-            const config = requireConfig();
-            const api = new Api(config);
-            const searchText = textParts.join(" ");
-            let wikiNames: string[] | undefined;
-
-            if (options.wiki) {
-                wikiNames = [pickWiki(await api.getWikis(), options.wiki).name];
-            }
-
-            const response = await api.searchWiki({ searchText, wikiNames, top, skip });
-            const rows = toSearchRows(config, response);
-
-            if (options.format === "json") {
-                out.result({ searchText, count: response.count, results: rows });
-                return;
-            }
-
-            renderCliHeader(`Wiki search: ${searchText}`, `${response.count} match(es), showing ${rows.length}`);
-
-            if (rows.length === 0) {
-                out.println(pc.dim("  No page matches."));
-                return;
-            }
-
-            const table = createBoxTable(["PAGE", "MATCH"]);
-
-            for (const row of rows) {
-                const match = stripHighlightTags(row.highlights[0] ?? "");
-                table.push([truncateDisplay(row.pagePath, 70), truncateDisplay(match, 60)]);
-            }
-
-            out.println(table.toString());
-            out.println(pc.dim(`\n  Read one: ${TOOL} wiki get "${rows[0].pagePath}"`));
-        });
+        );
 
     wiki.command("diff")
         .description("What changed in a page between two versions (default: the last edit)")
@@ -269,6 +299,7 @@ export function registerWikiCommand(program: Command): void {
         .argument("[from]", "Older commit id or prefix (default: the version before <to>)")
         .argument("[to]", "Newer commit id or prefix (default: the newest version)")
         .option("--wiki <name>", "Wiki name or id (default: the wiki in the URL, else the project wiki)")
+        .option("--project <name>", PROJECT_HELP)
         .option("--context <n>", "Unchanged lines around each change", "3")
         .option("--format <format>", "Output format: diff|json", "diff")
         .action(
@@ -276,7 +307,7 @@ export function registerWikiCommand(program: Command): void {
                 pageArg: string,
                 from: string | undefined,
                 to: string | undefined,
-                options: { wiki?: string; context: string; format: string }
+                options: { wiki?: string; project?: string; context: string; format: string }
             ) => {
                 if (!checkFormat(options.format, DIFF_FORMATS, ["wiki", "diff"])) {
                     return;
@@ -288,7 +319,7 @@ export function registerWikiCommand(program: Command): void {
                     return;
                 }
 
-                const config = requireConfig();
+                const config = scopeConfigToProject(requireConfig(), { input: pageArg, project: options.project });
                 const result = await diffWikiPage({
                     api: new Api(config),
                     config,
@@ -331,9 +362,10 @@ export function registerWikiCommand(program: Command): void {
         .description("The commits that changed one page, newest first")
         .argument("<page>", "Wiki page URL, page id or page path")
         .option("--wiki <name>", "Wiki name or id (default: the wiki in the URL, else the project wiki)")
+        .option("--project <name>", PROJECT_HELP)
         .option("--top <n>", "Maximum commits", "20")
         .option("--format <format>", "Output format: table|json", "table")
-        .action(async (pageArg: string, options: { wiki?: string; top: string; format: string }) => {
+        .action(async (pageArg: string, options: { wiki?: string; project?: string; top: string; format: string }) => {
             if (!checkFormat(options.format, TABLE_FORMATS, ["wiki", "history"])) {
                 return;
             }
@@ -344,7 +376,7 @@ export function registerWikiCommand(program: Command): void {
                 return;
             }
 
-            const api = new Api(requireConfig());
+            const api = new Api(scopeConfigToProject(requireConfig(), { input: pageArg, project: options.project }));
             const { wiki: picked, page } = await resolveWikiPage({
                 api,
                 input: pageArg,

@@ -76,6 +76,10 @@ export const env = {
         getUiPort: () => getTrimmed("SPOTIFY_UI_PORT"),
     },
 
+    work: {
+        getUiPort: () => getTrimmed("WORK_UI_PORT"),
+    },
+
     ui: {
         /**
          * Dashboard look for this dev server (`cyberpunk`, `gold-bento`, `native`). VITE_-prefixed so

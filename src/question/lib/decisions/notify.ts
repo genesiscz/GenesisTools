@@ -5,6 +5,7 @@ import { CHANNEL_NAMES, notificationsConfig } from "@genesiscz/utils/notificatio
 import { MAX_ANSWER_LETTERS, REPLY_TOKEN_KEY } from "@genesiscz/utils/notifications/phone-wire";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import { clipOneLine } from "@genesiscz/utils/string";
+import { loadTelegramBotConfig } from "@genesiscz/utils/telegram-bot/lib/config";
 import { decisionChoice } from "../act/act";
 import { type ActTokenStore, issueActTokens, issueAnswerToken, issueReplyToken } from "../act/tokens";
 import { hubItemClickCommand } from "../hub-link";
@@ -12,6 +13,7 @@ import { NOTICE_IDS, type NoticeDeps, noticeItem, postNotice } from "../notices/
 import { waitsOnHuman } from "../waiting/set";
 import { recommendedLetters, shownDecisionText } from "./option-labels";
 import { type DecisionRecord, decisionAskedIn, kindOf } from "./store";
+import { fitDecisionText, TELEGRAM_DECISION_MAX } from "./telegram-text";
 
 const log = logger.child({ component: "question:decision-notify" });
 
@@ -19,6 +21,8 @@ const MESSAGE_MAX = 220;
 /** The lock screen shows about four lines; the rest is a tap away. */
 const PROMPT_MAX = 400;
 const OPTION_MAX = 120;
+/** One post sends at most this many Telegram messages; the rest get one message that points at the hub. */
+const TELEGRAM_POST_MAX = 20;
 
 /**
  * Whether a posted row raises a banner: it is open (a stage never re-raises one) and the waiting set says it
@@ -75,6 +79,10 @@ export interface DecisionNoticeDeps {
     bundle?: string;
     /** Whether the phone channel is on for decisions; read from the notify config when omitted. */
     phoneEnabled?: boolean;
+    /** Whether the Telegram channel is on for decisions; read from the notify config when omitted. */
+    telegramEnabled?: boolean;
+    /** Projects whose decisions the bot already posts with their text (`telegram-bot decisions enable --text`). */
+    botTextProjects?: readonly string[];
 }
 
 /**
@@ -142,7 +150,8 @@ async function postGroupedBanner(waiting: DecisionRecord[], deps: DecisionNotice
                 id,
                 execute: click,
                 actions: [{ id: "open-hub", title: "Open in hub", execute: click }, ...letters],
-                only: CHANNEL_NAMES.filter((name) => name !== "phone"),
+                // Telegram gets one full message per decision (`postTelegramMessages`), never this clipped line.
+                only: CHANNEL_NAMES.filter((name) => name !== "phone" && name !== "telegram"),
             },
             items: waiting.map((row) => noticeItem("decision", row.id)),
         },
@@ -206,6 +215,88 @@ async function postPhonePushes(waiting: DecisionRecord[], deps: DecisionNoticeDe
     return posted;
 }
 
+/** The whole decision for a Telegram message: where it was asked, the full prompt, every option, the recommendation. */
+export function telegramDecisionBody(row: DecisionRecord, max: number): string {
+    const shown = shownDecisionText({ prompt: row.prompt, options: row.options, type: kindOf(row) });
+    const where = decisionAskedIn(row) ?? [row.project, row.sessionTitle].filter(Boolean).join(" · ");
+
+    return fitDecisionText(
+        {
+            head: [where],
+            prompt: shown.prompt,
+            options: shown.options,
+            foot: [row.recommended ? `Recommended: ${row.recommended}` : ""],
+        },
+        max
+    );
+}
+
+/**
+ * One Telegram message per waiting row with the whole decision, so a chat read on the phone never needs the hub to
+ * see the options. A post of more than `TELEGRAM_POST_MAX` rows sends the newest ones and one message that counts the
+ * rest. A row whose project the bot already posts with its text (`postDecisionsToTelegram`) is left to the bot.
+ */
+export async function postTelegramMessages(waiting: DecisionRecord[], deps: DecisionNoticeDeps = {}): Promise<number> {
+    const botText = new Set(deps.botTextProjects ?? (await botTextProjects()));
+    const rows = waiting.filter((row) => !(row.project && botText.has(row.project)));
+    const shown = rows.slice(-TELEGRAM_POST_MAX);
+    const rest = rows.slice(0, rows.length - shown.length);
+    let posted = 0;
+
+    for (const row of shown) {
+        const title = decisionLabel(row);
+        const sent = await postNotice(
+            {
+                event: {
+                    app: "question",
+                    title,
+                    message: telegramDecisionBody(row, TELEGRAM_DECISION_MAX - title.length - 1),
+                    id: NOTICE_IDS.telegram(row.id),
+                    only: ["telegram"],
+                },
+                items: [noticeItem("decision", row.id)],
+            },
+            deps.notices
+        );
+        posted += sent ? 1 : 0;
+    }
+
+    if (rest.length > 0) {
+        const [first] = rest;
+        await postNotice(
+            {
+                event: {
+                    app: "question",
+                    title: `${rest.length} more decisions wait for you`,
+                    message: rest.map(decisionLabel).join("\n"),
+                    id: NOTICE_IDS.telegram(`more-${first.id}`),
+                    only: ["telegram"],
+                },
+                items: rest.map((row) => noticeItem("decision", row.id)),
+            },
+            deps.notices
+        );
+    }
+
+    return posted;
+}
+
+async function botTextProjects(): Promise<string[]> {
+    const bot = await loadTelegramBotConfig();
+    const projects = bot?.decisions?.projects ?? {};
+    return Object.entries(projects)
+        .filter(([, project]) => project.text)
+        .map(([name]) => name);
+}
+
+async function telegramOn(deps: DecisionNoticeDeps): Promise<boolean> {
+    if (deps.telegramEnabled !== undefined) {
+        return deps.telegramEnabled;
+    }
+
+    return (await notificationsConfig.getChannels("question")).telegram.enabled;
+}
+
 async function phoneOn(deps: DecisionNoticeDeps): Promise<boolean> {
     if (deps.phoneEnabled !== undefined) {
         return deps.phoneEnabled;
@@ -229,15 +320,21 @@ export async function postDecisionNotices(rows: DecisionRecord[], deps: Decision
     }
 
     try {
-        const [banner, pushed] = await Promise.all([
+        const [banner, pushed, telegram] = await Promise.all([
             withTimeout(postGroupedBanner(waiting, deps), 10_000).catch((err: unknown) => {
                 log.warn({ err }, "decision banner delivery failed or exceeded its deadline");
                 return false;
             }),
             phoneOn(deps).then((enabled) => (enabled ? postPhonePushes(waiting, deps) : 0)),
+            telegramOn(deps)
+                .then((enabled) => (enabled ? postTelegramMessages(waiting, deps) : 0))
+                .catch((err: unknown) => {
+                    log.warn({ err }, "decision Telegram messages failed");
+                    return 0;
+                }),
         ]);
-        log.info({ ids: waiting.map((row) => row.id), banner, pushed }, "decision notices sent");
-        return banner || pushed > 0;
+        log.info({ ids: waiting.map((row) => row.id), banner, pushed, telegram }, "decision notices sent");
+        return banner || pushed > 0 || telegram > 0;
     } catch (err) {
         log.warn(
             { err, ids: waiting.map((row) => row.id) },

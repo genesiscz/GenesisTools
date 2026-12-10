@@ -165,6 +165,75 @@ export interface HookLedger {
 /** When each tool call started (epoch ms), by its `tool_use_id`: one member per drawn row. */
 export type CallStartedAt = number;
 
+/** One tool call a code-mode script made, as the code-mode mod keeps it (`codemode.tsx`). */
+export interface ScriptCall {
+    id: string;
+    tool: string;
+    /** The n-th call of the script with this tool and input: 1 for the first, 4 for the fourth `date`. */
+    nth: number;
+    /** A Read of 1 or 2 lines: a "does this file exist" check. */
+    probe: boolean;
+    failed: boolean;
+    done: boolean;
+    /** The part of the script it belongs to; a call that breaks the fold ends its part. Missing before 2026-12-07: 0. */
+    segment?: number;
+    /** What it did, whole: the command, the path, the pattern. */
+    label?: string;
+    /** The file it read or wrote, whole. */
+    path?: string;
+    /** It always draws as a row of its own and ends a part of the fold (`mods.codemode.breaks`). */
+    breaks?: boolean;
+    /** The first edit of the run this edit joined: the same file, one edit after another. It draws no row. */
+    runOf?: string;
+}
+
+/** The counts of one part of a script: the calls between two calls that break the fold, those calls not counted. */
+export interface ScriptPart {
+    total: number;
+    failed: number;
+    probes: number;
+    missing: number;
+    /** Paths of failed probes, the first three. */
+    missingNames: string[];
+    byTool: Record<string, number>;
+    topRepeat?: { label: string; count: number };
+}
+
+/** What the mod knows of one code-mode script: the script the loop sent last, and the calls made since. */
+export interface ScriptFacts {
+    id: string;
+    /** `main` or the subagent's id. */
+    loop: string;
+    /** When its first call started (epoch ms). */
+    at: number;
+    description: string;
+    total: number;
+    failed: number;
+    probes: number;
+    missing: number;
+    /** Paths of failed probes, the first three. */
+    missingNames: string[];
+    byTool: Record<string, number>;
+    /** The calls in start order, the first 400. */
+    calls: ScriptCall[];
+    /** The call repeated most, with its count, once it ran twice. */
+    topRepeat?: { label: string; count: number };
+    /** How many calls broke the fold so far: the part the next call belongs to. */
+    breaks?: number;
+    /** The counts of each part, in order. Missing before 2026-12-07: the whole script is one part. */
+    segments?: ScriptPart[];
+    /**
+     * The script's code, its first 500 lines and 64 KB, kept with the facts so the header shows it after a reload of
+     * the mods. Missing before 2026-12-09: the code lived only in memory, and every reload lost it.
+     */
+    code?: string;
+    /** The line count of the whole code, when `code` holds only its start. */
+    codeLineCount?: number;
+}
+
+/** The script ids whose folded rows the person opened with `show`; the newest 200. */
+export type OpenScripts = string[];
+
 declare module "claude-code" {
     interface PluginState {
         "genesis-tools-mods": {
@@ -173,6 +242,16 @@ declare module "claude-code" {
             shown: ShownCalls;
             whole: WholeDiffs;
             callAt: import("claude-code").StateFamily<CallStartedAt>;
+            codeScript: import("claude-code").StateFamily<ScriptFacts>;
+            codeCall: import("claude-code").StateFamily<string>;
+            openScripts: OpenScripts;
+            /** The script ids whose code the person opened with the `code` button; the newest 200. */
+            codeOpen: OpenScripts;
+            codeMore: OpenScripts;
+            /** The thinking rows and messages the person opened past their head lines; the newest 300. */
+            openRows: string[];
+            /** Each script's lead row: the call id that carries its summary (the first row Claude Code drew on its own). */
+            leadRows: Record<string, string>;
         };
     }
 }

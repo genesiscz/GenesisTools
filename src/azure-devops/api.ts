@@ -67,13 +67,15 @@ import type {
 } from "@app/azure-devops/types";
 import { wiqlTimePrecisionParam } from "@app/azure-devops/wiql-builder";
 import { concurrentMap } from "@genesiscz/utils/async";
+import { azAccessToken } from "@genesiscz/utils/azure-devops/az-cli";
+import { AZURE_DEVOPS_RESOURCE_ID } from "@genesiscz/utils/azure-devops/work-item";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { buildUrl } from "@genesiscz/utils/url";
-import { $ } from "bun";
 
 // Azure DevOps API resource ID (constant for all Azure DevOps organizations)
-export const AZURE_DEVOPS_RESOURCE_ID = "499b84ac-1321-427f-aa17-267ca6975798";
+// Moved to @genesiscz/utils/azure-devops/work-item (w_7voblu8n) with the work item state reader the work triggers use.
+export { AZURE_DEVOPS_RESOURCE_ID };
 
 /** How long one Azure DevOps request may take, the body included, before `send` gives up. */
 export const ADO_REQUEST_TIMEOUT_MS = 30_000;
@@ -276,17 +278,11 @@ export class Api {
         }
 
         logger.debug("[api] Fetching new access token via: az account get-access-token");
-        // .nothrow() so a non-zero exit returns a result instead of throwing — lets us read stderr,
-        // which is where AADSTS / MFA-expired / proxy errors live.
-        const result =
-            await $`az account get-access-token --resource ${AZURE_DEVOPS_RESOURCE_ID} --query accessToken -o tsv`
-                .nothrow()
-                .quiet();
+        // The answer carries stderr on a failure, which is where AADSTS / MFA-expired / proxy errors live.
+        const result = await azAccessToken(AZURE_DEVOPS_RESOURCE_ID);
 
-        const stdout = result.stdout.toString().trim();
-        const stderr = result.stderr.toString().trim();
-
-        if (result.exitCode !== 0 || !stdout) {
+        if (!result.ok) {
+            const stderr = result.stderr;
             // First stderr line typically begins with "ERROR: " — strip it so the prefix isn't doubled.
             const firstLine = stderr.split("\n")[0] ?? "";
             const summary = firstLine.replace(/^ERROR:\s*/i, "") || "az account get-access-token returned no token";
@@ -295,10 +291,10 @@ export class Api {
             throw new AzAuthError(`Azure CLI auth failed: ${summary}`, stderr, suggestion);
         }
 
-        this.cachedToken = stdout;
+        this.cachedToken = result.token;
         this.tokenExpiry = Date.now() + 5 * 60_000;
         logger.debug("[api] Access token obtained and cached");
-        return stdout;
+        return result.token;
     }
 
     /**

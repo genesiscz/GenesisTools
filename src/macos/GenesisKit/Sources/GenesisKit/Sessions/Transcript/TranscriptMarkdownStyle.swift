@@ -18,6 +18,8 @@ public struct TranscriptMarkdownStyle: Sendable {
     public var blockSpacing: CGFloat
     /// Multiplies heading sizes.
     public var headingScale: CGFloat
+    /// h1 to h6 in points, before `headingScale`; nil keeps the renderer's own sizes.
+    public var headingSizes: [CGFloat]? = nil
 
     /// The transcript's look: the session palette, compact headings.
     public static let sessionTranscript = TranscriptMarkdownStyle(

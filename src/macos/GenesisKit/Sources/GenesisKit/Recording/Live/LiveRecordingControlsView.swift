@@ -98,8 +98,8 @@ struct LiveRecordingControlsView: View {
     }
 
     static func messages(for recording: LiveRecording) -> [String] {
-        var messages = [recording.warning].compactMap { $0 }
-        if let error = recording.lastError, error != recording.warning { messages.append(error) }
+        var messages = recording.warningLines
+        if let error = recording.lastError, !messages.contains(error) { messages.append(error) }
         return messages
     }
 

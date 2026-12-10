@@ -3,7 +3,7 @@ import { release } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
+import { type BoundedCommandResult, boundedCommand } from "@genesiscz/utils/process/bounded-command";
 import { z } from "zod";
 import { audioLevelEvent } from "./audio-levels";
 import { AudioSession, type RecorderAudioOptions } from "./audio-session";
@@ -75,6 +75,30 @@ export type NativeOptionalFlag = (typeof NATIVE_OPTIONAL_FLAGS)[number];
 
 const HELP_TIMEOUT_MS = 10_000;
 const SCREENS_TIMEOUT_MS = 10_000;
+
+/**
+ * The JSON an ax-tool listing printed, or a `CaptureError`, so a recording counts a failed piece and tries again.
+ * A run its deadline cut can still exit 0 once the late output is dropped (2026-12-03: `screens` stalled while
+ * WindowServer was busy, and the empty output ended a meeting's recording on a JSON parse error).
+ */
+function axJson(result: BoundedCommandResult, command: string): unknown {
+    if (result.error) {
+        throw new CaptureError("unavailable", `ax-tool ${command} did not finish: ${result.error.message}`);
+    }
+
+    if (result.status !== 0) {
+        throw new CaptureError("unavailable", `ax-tool ${command} exited ${result.status}: ${result.stderr.trim()}`);
+    }
+
+    try {
+        return SafeJSON.parse(result.stdout, { strict: true });
+    } catch (error) {
+        throw new CaptureError(
+            "unavailable",
+            `ax-tool ${command} printed no JSON (${result.stdout.length} bytes): ${error instanceof Error ? error.message : String(error)}`
+        );
+    }
+}
 
 const nativeFrame = z.object({
     path: z.string(),
@@ -151,7 +175,8 @@ function detectFlags(axTool: string[]): Promise<Set<NativeOptionalFlag>> {
 
     if (!cached) {
         cached = boundedCommand({ command: [...axTool, "--help"], timeoutMs: HELP_TIMEOUT_MS }).then((result) => {
-            if (result.status !== 0) {
+            // A help cut by its deadline exits 0 with its text dropped: an empty flag set must not be cached.
+            if (result.error || result.status !== 0) {
                 helpCache.delete(key);
                 return new Set<NativeOptionalFlag>();
             }
@@ -669,7 +694,8 @@ export class NativeFrameRecorder extends FrameRecorder {
     private runner(axTool: string[]): AxCommandRunner {
         return async (args, { timeoutMs }) => {
             const result = await boundedCommand({ command: [...axTool, ...args], timeoutMs });
-            return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+            // A run cut short (deadline, output budget) has no trustworthy exit status, whatever the child said.
+            return { status: result.error ? null : result.status, stdout: result.stdout, stderr: result.stderr };
         };
     }
 
@@ -739,11 +765,7 @@ export class NativeFrameRecorder extends FrameRecorder {
         const axTool = await this.axTool();
         const result = await boundedCommand({ command: [...axTool, "screens"], timeoutMs: SCREENS_TIMEOUT_MS });
 
-        if (result.status !== 0) {
-            throw new CaptureError("unavailable", `ax-tool screens exited ${result.status}: ${result.stderr.trim()}`);
-        }
-
-        return parseDisplayList(SafeJSON.parse(result.stdout, { strict: true }));
+        return parseDisplayList(axJson(result, "screens"));
     }
 
     override async audioDevices(): Promise<AudioDevices> {
@@ -755,14 +777,7 @@ export class NativeFrameRecorder extends FrameRecorder {
 
         const result = await boundedCommand({ command: [...axTool, "audio-devices"], timeoutMs: SCREENS_TIMEOUT_MS });
 
-        if (result.status !== 0) {
-            throw new CaptureError(
-                "unavailable",
-                `ax-tool audio-devices exited ${result.status}: ${result.stderr.trim()}`
-            );
-        }
-
-        return parseAudioDevices(SafeJSON.parse(result.stdout, { strict: true }));
+        return parseAudioDevices(axJson(result, "audio-devices"));
     }
 
     /** An older tool leaves the recording on its piece sound path. */
@@ -892,8 +907,10 @@ export class NativeFrameRecorder extends FrameRecorder {
                     : {}),
                 ...(frame.motionBoxes ? { motionBoxes: frame.motionBoxes } : {}),
             }));
+            // The deadline cut a capture that kept frames: it recorded, late (2026-12-07: ScreenCaptureKit gave the
+            // first frame 34 s after the spawn), so it ends as stopped, never as a failed stream.
             const ending = run.timedOut
-                ? "stream-error"
+                ? (endedEarly ?? "stopped")
                 : (endedEarly ?? (cancelled || run.aborted ? "stopped" : undefined));
             return {
                 startedAtMs:

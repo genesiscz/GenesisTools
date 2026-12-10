@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 enum WorkNotifyWords {
-    static let actions = ["spotted", "accepted", "claimed", "finished", "reopened", "reopen-undelivered",
-                          "dropped", "commented", "sync-held", "sync-failed"]
+    static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
+                          "dropped", "commented", "sync-held", "sync-failed", "triggered", "due", "wait-nudge"]
     private struct Level {
         let token: String
         let name: String
@@ -26,12 +26,16 @@ enum WorkNotifyWords {
         case "accepted": return "Accepted"
         case "claimed": return "Claimed"
         case "finished": return "Finished"
+        case "fixed": return "Fixed, waits for you"
         case "reopened": return "Reopened"
         case "reopen-undelivered": return "Reopen not delivered"
         case "dropped": return "Dropped"
         case "commented": return "Commented"
         case "sync-held": return "Sync held"
         case "sync-failed": return "Sync failed"
+        case "triggered": return "Trigger fired"
+        case "due": return "Due"
+        case "wait-nudge": return "Old wait"
         default: return "Change"
         }
     }
@@ -174,6 +178,17 @@ public struct WorkNotifyPane: View {
                                        pending: screen.notifyPending, command: screen.notifyCommand,
                                        serviceAvailable: serviceAvailable) { scope, type, action, level in
                         Task { await screen.setNotify(scope: scope, type: type, action: action, level: level) }
+                    }
+                    if let machine = screen.machine {
+                        WorkMachineSection(machine: machine, enabled: serviceAvailable, set: { setting, value in
+                            Task { await screen.setMachine(setting, to: value) }
+                        }, install: screen.triggersInstall, onInstall: {
+                            Task { await screen.installTriggers() }
+                        }, uninstall: screen.triggersUninstall, onUninstall: {
+                            Task { await screen.uninstallTriggers() }
+                        })
+                        // The grid's footer (its legend and "Command line") starts 16 pt in; this section lines up with it.
+                        .padding(.horizontal, 16).padding(.bottom, 12)
                     }
                     if let failure = screen.failure { retry(failure, form: .compact) }
                 }
@@ -442,7 +457,7 @@ struct WorkNotifyFrozenGrid: View {
                 .clipped()
                 .background(WorkNotifyHostReader(host: host).allowsHitTesting(false))
                 .contentShape(Rectangle())
-                .focusable().focused($gridFocused)
+                .focusable(interactions: .edit).focused($gridFocused)
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space, .return, .escape]) { press in
                     guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
                     return key(press.key, reader: reader, viewport: geometry.size)

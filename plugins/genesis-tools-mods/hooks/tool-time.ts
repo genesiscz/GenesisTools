@@ -39,6 +39,13 @@ export function callTimeText(at: number, options: { ago: boolean; now?: number }
     return options.ago ? `${clockOf(at)} (${liveWallAgo(at, options.now)})` : clockOf(at);
 }
 
+/**
+ * The noted starts already read: a start never changes once noted, and every redraw of every row read it again from
+ * session state (2026-12-09: 1.5 ms of each group draw, one draw per row each second while a live time showed).
+ */
+const startsRead = new Map<string, number>();
+const STARTS_KEPT = 4_000;
+
 /** The time line of a row: its first call with a noted start; undefined while the mod is off or none is noted. */
 export async function callTimeOf(
     $: EngineInterface,
@@ -53,6 +60,14 @@ export async function callTimeOf(
 
     // All reads at once, the first noted start in call order wins: a resumed group has no start for any call, and
     // reading them one after another cost one awaited read per call on every redraw.
+    const first = ids.find((id) => id !== undefined);
+    // The first call's start wins when it is known; a later call's known start still needs the earlier ones read.
+    const known = first === undefined ? undefined : startsRead.get(first);
+
+    if (known !== undefined) {
+        return callTimeText(known, { ago: settings.ago, now: toolTimeClock.now() });
+    }
+
     const held = await Promise.all(
         ids.map((id) =>
             id === undefined
@@ -60,7 +75,17 @@ export async function callTimeOf(
                 : $.state.get({ plugin: "genesis-tools-mods", key: "callAt", id }).catch(() => undefined)
         )
     );
-    const at = held.map((entry) => entry?.value).find((value) => typeof value === "number");
+    const index = held.findIndex((entry) => typeof entry?.value === "number");
+    const at = index === -1 ? undefined : held[index]?.value;
+    const id = ids[index];
+
+    if (typeof at === "number" && id !== undefined) {
+        startsRead.set(id, at);
+
+        if (startsRead.size > STARTS_KEPT) {
+            startsRead.delete(startsRead.keys().next().value ?? id);
+        }
+    }
 
     return typeof at === "number" ? callTimeText(at, { ago: settings.ago, now: toolTimeClock.now() }) : undefined;
 }

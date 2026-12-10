@@ -1,0 +1,368 @@
+import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { newestOwnPrompt } from "@genesiscz/utils/agent-sessions/session-backward";
+import type { ScreenDialog } from "@genesiscz/utils/agents/dialogs/screen";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { activeSessions, agentLastText, decisionOutcome, type SelectOptions } from "./active";
+import { screenDialog } from "./dialog";
+import { readWatchSource, type WatchSource } from "./source";
+import {
+    emptyWatchState,
+    type WatchAgentView,
+    type WatchDecisionOutcome,
+    type WatchDecisionView,
+    type WatchEvent,
+    type WatchOrigin,
+    type WatchSessionMemory,
+    type WatchSessionView,
+    type WatchSourcePreference,
+    type WatchState,
+} from "./types";
+
+const log = logger.child({ component: "ai:sessions-watch" });
+
+function textHash(text: string): string {
+    return text ? Bun.hash(text).toString(36) : "";
+}
+
+function memoryOf(view: WatchSessionView, tag: string): WatchSessionMemory {
+    return {
+        tag,
+        state: view.state,
+        textHash: textHash(view.lastText),
+        questionKey: view.questionKey,
+        live: view.live,
+        agents: Object.fromEntries(view.agents.map((agent) => [agent.id, agent.status])),
+        decisions: view.decisions.map((decision) => decision.id),
+        turnStartedAt: view.turnStartedAt,
+    };
+}
+
+/**
+ * The events between the last tick and this one, and the memory after it. Pure: `agentText` reads a finished
+ * sub-agent's last message. A session the memory does not know yet gets one `snapshot` row (the first tick of a new
+ * watch) or one `joined` row (a session that became active later, or one a re-armed watch had not seen): that row
+ * carries its state, its open decisions and its agents, so no other event repeats them.
+ */
+export function diffTick({
+    state,
+    views,
+    now,
+    fresh,
+    agentText,
+    decisionOutcome,
+}: {
+    state: WatchState;
+    views: readonly WatchSessionView[];
+    now: number;
+    /** True on the first tick of a watch with no remembered state: new sessions are its snapshot. */
+    fresh: boolean;
+    agentText: (agent: WatchAgentView) => string;
+    /** A decision of the log by id with how it stands now; a decision that stopped waiting is told with it. */
+    decisionOutcome?: (id: string) => { decision: WatchDecisionView; outcome: WatchDecisionOutcome } | undefined;
+}): { events: WatchEvent[]; state: WatchState } {
+    const next: WatchState = { ...state, sessions: { ...state.sessions } };
+    const events: WatchEvent[] = [];
+
+    for (const view of views) {
+        const known = next.sessions[view.sessionId];
+
+        if (!known) {
+            const tag = `S${next.nextTag}`;
+            next.nextTag += 1;
+            next.sessions[view.sessionId] = memoryOf(view, tag);
+            events.push({ kind: fresh ? "snapshot" : "joined", at: now, tag, session: view });
+            continue;
+        }
+
+        const event = (partial: Omit<WatchEvent, "at" | "tag" | "session">) =>
+            events.push({ ...partial, at: now, tag: known.tag, session: view });
+        const hash = textHash(view.lastText);
+
+        if (
+            view.state === "waiting-for-you" &&
+            view.lastText &&
+            (known.state !== view.state || hash !== known.textHash)
+        ) {
+            event({ kind: "turn-end", text: view.lastText });
+        }
+
+        if ((view.state === "question" || view.state === "permission") && view.questionKey !== known.questionKey) {
+            event({ kind: view.state, text: view.question ?? view.lastText });
+        }
+
+        if (view.state === "stalled" && known.state !== "stalled") {
+            event({ kind: "stalled" });
+        }
+
+        if (view.state === "idle" && known.state !== "idle") {
+            event({ kind: "idle" });
+        }
+
+        if (known.live && !view.live) {
+            event({ kind: "ended" });
+        }
+
+        for (const agent of view.agents) {
+            const before = known.agents[agent.id];
+
+            if (!before) {
+                event(
+                    agent.status === "running"
+                        ? { kind: "agent-start", agent }
+                        : { kind: "agent-end", agent, text: agentText(agent) }
+                );
+            } else if (before === "running" && agent.status !== "running") {
+                event({ kind: "agent-end", agent, text: agentText(agent) });
+            } else if (before !== "running" && agent.status === "running") {
+                event({ kind: "agent-start", agent });
+            }
+        }
+
+        for (const decision of view.decisions) {
+            if (!known.decisions.includes(decision.id)) {
+                event({ kind: "decision", decision });
+            }
+        }
+
+        const open = new Set(view.decisions.map((decision) => decision.id));
+        for (const id of known.decisions) {
+            const closed = open.has(id) ? undefined : decisionOutcome?.(id);
+            if (closed) {
+                event({ kind: "decision-closed", decision: closed.decision, outcome: closed.outcome });
+            }
+        }
+
+        // A new turn opened: the prompt that opened it is read after the diff (`withPrompts`). Without one (a state file
+        // from before, or a turn the transcript does not date) the session only says it works again.
+        const prompted =
+            known.turnStartedAt !== undefined &&
+            view.turnStartedAt !== null &&
+            view.turnStartedAt !== known.turnStartedAt;
+
+        if (prompted) {
+            event({ kind: "prompt" });
+        } else if (view.state === "working" && known.state !== "working" && known.state !== "stalled") {
+            event({ kind: "turn-start" });
+        }
+
+        next.sessions[view.sessionId] = memoryOf(view, known.tag);
+    }
+
+    return { events, state: next };
+}
+
+/** The state id a watch without `--state-id` gets for its own life; its file lives in the system temp folder. */
+export const RUN_STATE_PREFIX = "run-";
+
+export function watchStatePath(stateId: string): string {
+    const safe = stateId.replace(/[^\w.-]/g, "_");
+    if (safe.startsWith(RUN_STATE_PREFIX)) {
+        return join(tmpdir(), "genesis-tools-sessions-watch", `${safe}.json`);
+    }
+
+    return join(toolDataDir("ai", "sessions-watch"), `${safe}.json`);
+}
+
+export function loadWatchState(path: string | undefined): { state: WatchState; fresh: boolean } {
+    if (!path || !existsSync(path)) {
+        return { state: emptyWatchState(), fresh: true };
+    }
+
+    try {
+        const parsed = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }) as WatchState;
+        if (parsed?.version === 1 && parsed.sessions) {
+            return { state: parsed, fresh: false };
+        }
+    } catch (err) {
+        log.warn({ err, path }, "watch state unreadable; starting a new one");
+    }
+
+    return { state: emptyWatchState(), fresh: true };
+}
+
+export interface RunWatchOptions extends Omit<SelectOptions, "now"> {
+    stateId?: string;
+    /** Event lines per flush; the rest wait for the next tick, none is dropped. */
+    batch: number;
+    tickMs: number;
+    prefer: WatchSourcePreference;
+    /** Stop after this long; 0 runs until the signal aborts. */
+    untilMs: number;
+    signal: AbortSignal;
+    write: (events: WatchEvent[], meta: { origin: WatchOrigin; originChanged: boolean }) => void;
+}
+
+/**
+ * The watch loop. Each tick reads the shared session roster (the widget's live roster when it runs, else a cold read
+ * reused for 15 s), builds the views of the selected sessions and turns the change into events. The snapshot of a
+ * new watch prints whole at once; later events print at most `batch` per flush, the rest on the next tick. With a
+ * state id the memory is saved after each tick, so a re-armed watch prints no snapshot again, only the sessions it
+ * has not seen.
+ */
+export async function runWatch(options: RunWatchOptions): Promise<void> {
+    const path = options.stateId ? watchStatePath(options.stateId) : undefined;
+    const loaded = loadWatchState(path);
+    let state = loaded.state;
+    let fresh = loaded.fresh;
+    const queue: WatchEvent[] = [];
+    const startedAt = Date.now();
+    let scanned: { at: number; source: WatchSource } | undefined;
+    let lastOrigin: WatchOrigin | undefined;
+    const dialogs = new Map<string, ScreenDialog | null>();
+
+    log.debug({ path, fresh, sessions: Object.keys(state.sessions).length }, "sessions watch started");
+
+    while (!options.signal.aborted) {
+        const now = Date.now();
+        let source: WatchSource;
+
+        if (scanned && now - scanned.at < 15_000 && options.prefer !== "widget-roster") {
+            source = scanned.source;
+        } else {
+            source = await readWatchSource({ prefer: options.prefer });
+            if (source.origin === "scan") {
+                scanned = { at: now, source };
+            }
+        }
+
+        const views = activeSessions({ ...options, source, now });
+        const diff = diffTick({
+            state,
+            views,
+            now,
+            fresh,
+            agentText: (agent) => agentLastText(agent, now),
+            decisionOutcome: (id) => decisionOutcome(id),
+        });
+        state = diff.state;
+        fresh = false;
+        await Promise.all([withScreenDialogs(diff.events, dialogs), withPrompts(diff.events)]);
+        const snapshot = diff.events.filter((event) => event.kind === "snapshot");
+        queue.push(...diff.events.filter((event) => event.kind !== "snapshot"));
+
+        const originChanged = source.origin !== lastOrigin;
+        lastOrigin = source.origin;
+        const flushed = [...snapshot, ...queue.splice(0, options.batch)];
+
+        if (flushed.length > 0 || originChanged) {
+            options.write(flushed, { origin: source.origin, originChanged });
+        }
+
+        if (path) {
+            atomicWriteFileSync(path, SafeJSON.stringify(state, { strict: true }));
+        }
+
+        if (options.untilMs > 0 && now - startedAt >= options.untilMs) {
+            break;
+        }
+
+        await Bun.sleep(queue.length > 0 ? Math.min(1_000, options.tickMs) : options.tickMs);
+    }
+
+    // The state file already counts these events as told: a watch that stops (a server drain, --until) prints them now.
+    if (queue.length > 0 && lastOrigin) {
+        options.write(queue.splice(0), { origin: lastOrigin, originChanged: false });
+    }
+}
+
+/**
+ * A session the registry shows at a dialog gets the dialog off its screen (title, question, every option), read once
+ * per dialog (`questionKey`), so the reader can answer it without opening the terminal.
+ */
+async function withScreenDialogs(events: WatchEvent[], cache: Map<string, ScreenDialog | null>): Promise<void> {
+    for (const event of events) {
+        const key = event.session.questionKey;
+        const atDialog =
+            event.kind === "permission" ||
+            event.kind === "question" ||
+            event.kind === "snapshot" ||
+            event.kind === "joined";
+
+        if (!atDialog || !key?.startsWith("registry:")) {
+            continue;
+        }
+
+        if (!cache.has(key)) {
+            cache.set(key, await screenDialog(event.session.sessionId));
+        }
+
+        const dialog = cache.get(key);
+        if (dialog) {
+            event.dialog = dialog;
+        }
+    }
+}
+
+/** A `prompt` event gets the prompt in the user's own words (a harness delivery or a summary is skipped). */
+async function withPrompts(events: WatchEvent[]): Promise<void> {
+    await Promise.all(
+        events
+            .filter((event) => event.kind === "prompt")
+            .map(async (event) => {
+                try {
+                    const prompt = await newestOwnPrompt({
+                        kind: event.session.provider,
+                        transcriptPath: event.session.filePath,
+                    });
+                    event.text =
+                        prompt?.text ?? "(no prompt in the user's own words: a delivered message or a summary)";
+                } catch (err) {
+                    log.debug({ err, session: event.session.sessionId }, "the new prompt could not be read");
+                }
+            })
+    );
+}
+
+/** One line of the watch's jsonl form: an event, or the source it reads when that changes. */
+export type WatchStreamLine = { origin: WatchOrigin } | WatchEvent;
+
+/** The jsonl lines of one flush: the same for the CLI's `--format jsonl` and the hub server's stream door. */
+export function watchJsonlLines(
+    events: readonly WatchEvent[],
+    meta: { origin: WatchOrigin; originChanged: boolean }
+): string[] {
+    return [
+        ...(meta.originChanged ? [SafeJSON.stringify({ origin: meta.origin }, { strict: true })] : []),
+        ...events.map((event) => SafeJSON.stringify(event, { strict: true })),
+    ];
+}
+
+/** A jsonl line back as an event or a source change; null for a line that is neither. */
+export function parseWatchStreamLine(line: string): WatchStreamLine | null {
+    try {
+        const parsed: unknown = SafeJSON.parse(line, { strict: true });
+        if (typeof parsed !== "object" || parsed === null) {
+            return null;
+        }
+
+        if ("origin" in parsed && (parsed.origin === "widget-roster" || parsed.origin === "scan")) {
+            return { origin: parsed.origin };
+        }
+
+        if (isWatchEvent(parsed)) {
+            return parsed;
+        }
+    } catch (err) {
+        log.debug({ err }, "unreadable watch stream line");
+    }
+
+    return null;
+}
+
+/** Our own stream door wrote the line; the check only keeps a line of another shape out. */
+function isWatchEvent(value: object): value is WatchEvent {
+    return (
+        "kind" in value &&
+        typeof value.kind === "string" &&
+        "tag" in value &&
+        typeof value.tag === "string" &&
+        "session" in value &&
+        typeof value.session === "object" &&
+        value.session !== null
+    );
+}

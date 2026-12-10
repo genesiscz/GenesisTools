@@ -8,6 +8,8 @@ export interface Diagnostic {
     severity: "error" | "warning" | "info";
     message: string;
     field?: string;
+    /** Facts a caller acts on (the current revision of a refused stale write, the ignored keys). */
+    data?: unknown;
 }
 
 /** A next step for the caller: a method call each door prints in its own form, or a question for the user. */

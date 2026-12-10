@@ -384,7 +384,14 @@ export const createLogger = (options: LoggerOptions = {}): pino.Logger => {
             write(chunk, _enc, cb) {
                 try {
                     // biome-ignore lint/style/noRestrictedGlobals: pino records are strict machine JSON; comment-json would re-add the import-time cost this file avoids
-                    const lvl = (JSON.parse(chunk.toString()) as { level: number }).level;
+                    const record = JSON.parse(chunk.toString()) as { level: number; fileOnly?: unknown };
+                    // A record that the caller already told the user (a sentence on stderr) goes to the day log only.
+                    if (record.fileOnly === true) {
+                        cb();
+                        return;
+                    }
+
+                    const lvl = record.level;
                     // "silent" has no entry → threshold undefined → drop all,
                     // matching pino.levels.values[consoleLevel] semantics.
                     const threshold = PINO_LEVEL_VALUES[consoleLevel];

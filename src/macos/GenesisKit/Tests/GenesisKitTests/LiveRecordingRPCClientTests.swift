@@ -340,6 +340,17 @@ final class LiveRecordingOverlayTests: XCTestCase {
         XCTAssertNil(overlay.merged(into: warned).warning)
     }
 
+    func testWarningsListComesThroughAndASingleWarningIsAListOfOne() {
+        var overlay = LiveRecordingOverlay()
+        overlay.applyWarning(["warning": "The sound did not start. Capture failed.",
+                              "warnings": ["the sound did not start", "capture failed", ""]])
+        XCTAssertEqual(overlay.merged(into: entry).warningLines, ["the sound did not start", "capture failed"])
+        overlay.applyStatus(["state": "recording", "warning": "older recorder"])
+        XCTAssertEqual(overlay.merged(into: entry).warningLines, ["older recorder"])
+        overlay.applyWarning(["warning": NSNull(), "warnings": []])
+        XCTAssertEqual(overlay.merged(into: entry).warningLines, [])
+    }
+
     func testFileFramesWinWhenTheyAreAhead() {
         var overlay = LiveRecordingOverlay()
         overlay.applyFrame(nil)
