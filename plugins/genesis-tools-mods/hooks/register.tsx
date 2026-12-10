@@ -36,7 +36,15 @@ import {
     scriptStep,
     thrownScriptRow,
 } from "./codemode";
-import { contextChip, contextLedger, noteAppended, THINK_PREFIX, thinkingRow } from "./context-ledger";
+import {
+    contextChip,
+    contextLedger,
+    isRowOpen,
+    noteAppended,
+    setRowOpen,
+    THINK_PREFIX,
+    thinkingRow,
+} from "./context-ledger";
 import { decisions, decisionsChip } from "./decisions";
 import { primeGenesisProbe } from "./genesis";
 import { gitBand, gitRows, recordCheckout } from "./git-band";
@@ -1523,7 +1531,9 @@ export const register: Register = (on) => {
             return next(e);
         }
 
-        const drawn = thinkingRow($.ui.resolve(e), e.props.id, settingsNow().view.thinking);
+        const id = e.props.id;
+        const fold = { open: await isRowOpen($, id), toggle: (open: boolean) => void setRowOpen($, id, open) };
+        const drawn = thinkingRow($.ui.resolve(e), id, settingsNow().view.thinking, fold);
 
         return drawn ?? next(e);
     });
@@ -1540,7 +1550,13 @@ export const register: Register = (on) => {
                     return next(e);
                 }
 
-                return messageRow($.ui.resolve(e), e.props, { mode, key: e.requestId });
+                const key = `msg:${e.props.text.length}:${e.props.text.slice(0, 120)}`;
+                const fold = {
+                    open: await isRowOpen($, key),
+                    toggle: (open: boolean) => void setRowOpen($, key, open),
+                };
+
+                return messageRow($.ui.resolve(e), e.props, { mode, key: e.requestId, fold });
             },
             () => abandoned($, e)
         )

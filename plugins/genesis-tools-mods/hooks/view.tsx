@@ -4,6 +4,7 @@
 // also says whether the model read what the row shows (⏺) or only you see it (◦). What Claude Code hides with no way for
 // a mod to draw it is listed under the switches.
 import type { ElementTable, RenderElement, RenderPropsOf } from "claude-code";
+import { moreLinesButton, type RowFold } from "./context-ledger";
 import { genesisProbe } from "./genesis";
 import { type Feature, forgetSettings, type Host, isRecord, logMod, type ModsSettings, settingsOf } from "./shared";
 import { dimNote, headerRow, type Kit, listRow, pressed, sectionTitle, sidebarFrame, wrapWords } from "./sidebar";
@@ -373,12 +374,13 @@ export function drawsMessage(props: RenderPropsOf["UserMessage"], mode: ModsSett
 export function messageRow(
     ui: ElementTable,
     props: RenderPropsOf["UserMessage"],
-    options: { mode: ModsSettings["view"]["messages"]; key: string }
+    options: { mode: ModsSettings["view"]["messages"]; key: string; fold?: RowFold }
 ): RenderElement {
     const { Box, Text } = ui;
     const lines = props.text.split("\n");
-    const kept = options.mode === "head" ? lines.slice(0, MESSAGE_HEAD_LINES) : lines;
+    const kept = options.mode === "head" && !options.fold?.open ? lines.slice(0, MESSAGE_HEAD_LINES) : lines;
     const more = lines.length - kept.length;
+    const fold = options.mode === "head" && lines.length > MESSAGE_HEAD_LINES ? options.fold : undefined;
     const sender = props.from?.name ?? props.origin.kind;
 
     return (
@@ -386,7 +388,7 @@ export function messageRow(
             <Text dimColor>{`⏺ from ${sender}`}</Text>
             <Box paddingLeft={2} flexDirection="column">
                 <Text wrap="wrap">{kept.join("\n")}</Text>
-                {more > 0 ? <Text dimColor>{`… ${more} more lines (ctrl+o shows all)`}</Text> : null}
+                {moreLinesButton(ui, { key: options.key, hidden: more, fold, hint: "ctrl+o shows all" })}
             </Box>
         </Box>
     );

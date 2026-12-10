@@ -4,7 +4,7 @@
 // the mod keeps a ledger of the injected rows (the Context sidebar, `/mod-context`, and a band chip) and places a row of
 // its own (`$.ui.place`) right after each thinking block of the main loop, drawn by the `Placed` hook. Both live in this
 // process only: a reload of the mods starts the ledger empty, and a placed thinking row drawn after a reload is empty.
-import type { ElementTable, RenderElement } from "claude-code";
+import { atom, type ElementTable, type EngineInterface, type RenderElement, read, update } from "claude-code";
 import { type Feature, type Host, type ModsSettings, settingsOf } from "./shared";
 import { dimNote, headerRow, type Kit, listRow, plural, sectionTitle, sidebarFrame, wrapWords } from "./sidebar";
 
@@ -18,6 +18,58 @@ const KEPT_CHARS = 4_000;
 const KEPT_THOUGHTS = 300;
 const SHOWN_ROWS = 40;
 const OPEN_LINES = 12;
+
+/**
+ * The thinking rows and messages the person opened past their head lines (`more lines`): a placed row's id or a
+ * message's key. Session state, so an open row stays open through a redraw and a reload of the mod. The newest 300.
+ */
+export const openRows = atom({ plugin: "genesis-tools-mods", key: "openRows" } as const, [] as string[]);
+
+export async function isRowOpen($: EngineInterface, id: string): Promise<boolean> {
+    return (await read($, openRows)).includes(id);
+}
+
+/** Opens a cut row to all its lines, or folds it back to its head. */
+export async function setRowOpen($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
+    await update($, openRows, (list) => [...list.filter((item) => item !== id), ...(isOpen ? [id] : [])].slice(-300));
+}
+
+/** What a cut row needs to draw its `more lines` button: whether it is open, and how to flip it. */
+export interface RowFold {
+    open: boolean;
+    toggle: (open: boolean) => void;
+}
+
+/** The `N more lines` / `fewer lines` button under a cut row; the old hint text when no fold is given. */
+export function moreLinesButton(
+    ui: ElementTable,
+    args: { key: string; hidden: number; fold: RowFold | undefined; hint: string }
+): RenderElement | null {
+    const { Button, Text } = ui;
+    const { key, hidden, fold } = args;
+
+    if (fold?.open) {
+        return (
+            <Button key={`${key}:fewer-lines`} dimColor onPress={() => fold.toggle(false)}>
+                fewer lines
+            </Button>
+        );
+    }
+
+    if (hidden <= 0) {
+        return null;
+    }
+
+    if (!fold) {
+        return <Text dimColor>{`… ${hidden} more lines (${args.hint})`}</Text>;
+    }
+
+    return (
+        <Button key={`${key}:more-lines`} dimColor onPress={() => fold.toggle(true)}>
+            {`${hidden} more lines`}
+        </Button>
+    );
+}
 
 /** One row the engine stored for the model with no row on screen. */
 export interface InjectedRow {
@@ -151,7 +203,8 @@ export function noteAppended(e: AppendedRow, view: ModsSettings["view"], now = D
 export function thinkingRow(
     ui: ElementTable,
     id: string,
-    mode: ModsSettings["view"]["thinking"]
+    mode: ModsSettings["view"]["thinking"],
+    fold?: RowFold
 ): RenderElement | null {
     const text = thoughts.get(id);
 
@@ -161,8 +214,9 @@ export function thinkingRow(
 
     const { Box, Text } = ui;
     const lines = text.split("\n");
-    const kept = mode === "head" ? lines.slice(0, THINKING_HEAD_LINES) : lines;
+    const kept = mode === "head" && !fold?.open ? lines.slice(0, THINKING_HEAD_LINES) : lines;
     const more = lines.length - kept.length;
+    const foldable = mode === "head" && lines.length > THINKING_HEAD_LINES ? fold : undefined;
 
     return (
         <Box key={`${id}:thinking`} flexDirection="column">
@@ -173,7 +227,7 @@ export function thinkingRow(
                 <Text dimColor italic wrap="wrap">
                     {kept.join("\n")}
                 </Text>
-                {more > 0 ? <Text dimColor>{`… ${more} more lines (mods.view.thinking full)`}</Text> : null}
+                {moreLinesButton(ui, { key: id, hidden: more, fold: foldable, hint: "mods.view.thinking full" })}
             </Box>
         </Box>
     );

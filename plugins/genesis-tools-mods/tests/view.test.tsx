@@ -186,9 +186,24 @@ test("a message another agent sent draws its first lines; ctrl+o and a typed pro
 
     const row = await mount({});
     expect(await row.find({ text: "⏺ from reviewer" })).toBeDefined();
-    expect(await row.find({ text: "… 5 more lines (ctrl+o shows all)" })).toBeDefined();
+    expect(await row.find({ text: "5 more lines" })).toBeDefined();
+    expect(await row.find({ text: `line ${MESSAGE_HEAD_LINES + 1}` })).toBeUndefined();
     expect(await row.find({ text: "engine row reviewer" })).toBeUndefined();
     await row.unmount();
+
+    // A press on `5 more lines` opens the message in place; `fewer lines` folds it back.
+    const pressed = await mount({});
+    await pressed.press({ key: "msg-1:more-lines" });
+    await pressed.unmount();
+    const opened = await mount({});
+    expect(await opened.find({ text: "fewer lines" })).toBeDefined();
+    expect(await opened.find({ text: "5 more lines" })).toBeUndefined();
+    expect(await opened.find({ text: `line ${MESSAGE_HEAD_LINES + 5}` })).toBeDefined();
+    await opened.press({ key: "msg-1:fewer-lines" });
+    await opened.unmount();
+    const folded = await mount({});
+    expect(await folded.find({ text: "5 more lines" })).toBeDefined();
+    await folded.unmount();
 
     const expanded = await mount({ isExpanded: true });
     expect(await expanded.find({ text: "engine row reviewer" })).toBeDefined();
@@ -405,8 +420,15 @@ test("through the engine, a thinking block is placed after its row and draws its
 
     const row = await mount(`${THINK_PREFIX}row-think`);
     expect(await row.find({ text: "✻ Thinking" })).toBeDefined();
-    expect(await row.find({ text: "… 2 more lines (mods.view.thinking full)" })).toBeDefined();
+    expect(await row.find({ text: "2 more lines" })).toBeDefined();
+    await row.press({ key: `${THINK_PREFIX}row-think:more-lines` });
     await row.unmount();
+
+    // The press opened it: the next draw shows every line and a `fewer lines` button.
+    const open = await mount(`${THINK_PREFIX}row-think`);
+    expect(await open.find({ text: "fewer lines" })).toBeDefined();
+    expect(await open.find({ text: "2 more lines" })).toBeUndefined();
+    await open.unmount();
 
     // A row whose text this process never kept (placed before a reload) draws the engine's.
     const gone = await mount(`${THINK_PREFIX}after-a-reload`);
