@@ -7,7 +7,7 @@ import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
-import { Ban, X } from "lucide-react";
+import { Ban, Plus, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { DETAIL_LIST, DETAIL_ROW, InlineError } from "./parts";
 import { type TriggerKindView, triggerEventWords } from "./waits-model";
@@ -90,10 +90,11 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
                     )}
                     <Button
                         size="sm"
-                        variant="secondary"
+                        variant="ghost"
                         title="An MR, a PR or an ADO work item that has to merge or close first."
                         onClick={() => setAdding(true)}
                     >
+                        <Plus className="size-3.5" aria-hidden="true" />
                         Add a blocker
                     </Button>
                 </div>
