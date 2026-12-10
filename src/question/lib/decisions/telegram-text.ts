@@ -1,0 +1,53 @@
+import { withoutLetter } from "./option-labels";
+
+/** Telegram refuses a message over 4096 characters. Each text here stays under this, to leave room for a title. */
+export const TELEGRAM_DECISION_MAX = 4000;
+
+/** The prompt keeps at least this much when many long options compete with it for the message. */
+const PROMPT_FLOOR = 800;
+
+const CUT_MARK = "… (the rest is in the hub)";
+
+function clip(value: string, max: number, mark = "…"): string {
+    return value.length > max ? `${value.slice(0, Math.max(0, max - mark.length))}${mark}` : value;
+}
+
+/** "a) text" per option; an option that already starts with its own letter ("a) text") does not get it twice. */
+function lettered(options: readonly string[], max: number): string[] {
+    return options.map((option, index) => {
+        const letter = String.fromCharCode(97 + index);
+        return `${letter}) ${clip(withoutLetter(option, letter), max)}`;
+    });
+}
+
+/**
+ * One decision as Telegram text that fits `max`. The head, every option line and the foot are always there; an option
+ * is cut only when the options alone would leave the prompt less than `PROMPT_FLOOR`, and then every option gets the
+ * same share. The prompt gets what is left and says where the rest is.
+ */
+export function fitDecisionText(
+    {
+        head,
+        prompt,
+        options,
+        foot,
+    }: { head: readonly string[]; prompt: string; options: readonly string[]; foot: readonly string[] },
+    max = TELEGRAM_DECISION_MAX
+): string {
+    const block = (lines: readonly string[]) => lines.filter(Boolean).join("\n");
+    const top = block(head);
+    const bottom = block(foot);
+    // Two blank lines around the prompt and one before the foot: at most 6 separator characters.
+    const fixed = top.length + bottom.length + 6;
+    const fullOptions = lettered(options, Number.POSITIVE_INFINITY);
+    const optionRoom = Math.max(0, max - fixed - PROMPT_FLOOR);
+    const optionLines =
+        block(fullOptions).length <= optionRoom
+            ? fullOptions
+            : lettered(options, Math.max(40, Math.floor(optionRoom / Math.max(1, options.length)) - 4));
+    const middle = block(optionLines);
+    const promptRoom = Math.max(0, max - fixed - middle.length);
+    const body = clip(prompt.trim(), promptRoom, CUT_MARK);
+
+    return [top, body, middle, bottom].filter(Boolean).join("\n\n");
+}
