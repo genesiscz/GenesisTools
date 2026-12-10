@@ -11,6 +11,8 @@ const log = logger.child({ component: "ai:sessions-watch" });
 
 /** One read of Claude Code's session registry serves every session of a tick (it can ask `ps` for live pids). */
 const INVENTORY_TTL_MS = 3_000;
+/** How long the registry must say idle before a turn that never ended counts as cut off. */
+const IDLE_SETTLE_MS = 15_000;
 let inventory: { at: number; sessions: ClaudeLiveSession[] } | undefined;
 
 function claudeInventory(now: number): ClaudeLiveSession[] {
@@ -28,7 +30,13 @@ function claudeInventory(now: number): ClaudeLiveSession[] {
 export function registryIdle(sessionId: string, now: number): boolean | null {
     try {
         const entry = claudeInventory(now).find((session) => session.sessionId === sessionId);
-        return entry ? entry.status === "idle" : null;
+        if (!entry) {
+            return null;
+        }
+
+        // Between a turn's last record and the next prompt the registry is briefly idle; only a settled idle counts.
+        const settled = entry.updatedAt === undefined || now - entry.updatedAt >= IDLE_SETTLE_MS;
+        return entry.status === "idle" && settled;
     } catch (err) {
         log.debug({ err, sessionId }, "Claude session registry unreadable; no idle signal");
         return null;
