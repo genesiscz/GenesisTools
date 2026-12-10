@@ -13,10 +13,8 @@
  * - each following command word is registered under that tool: `.command("<word>")`,
  *   `.alias(…)`, `.aliases([…])`, `new Command("<word>")`, `buildGroup("<word>")`, a
  *   `commandName: "<word>"` registry entry, a lazy registrar key (`clones: async () => import(…)`),
- *   an entry of a hand-routed tool's `SUBCOMMANDS` list, or a method of a method table that the tool turns
- *   into commands with `toCliCommands(api, program, { positional })` (`@genesiscz/utils/api-descriptor/cli`):
- *   each `defineMethod({ name })` that the `methods` of `api` reach in the module that declares `api`, with the
- *   methods its `positional` table gives arguments,
+ *   an entry of a hand-routed tool's `SUBCOMMANDS` list, or a `defineMethod({ name: "<word>" })` entry
+ *   in a tool that turns its method table into commands with `toCliCommands`,
  *   in `src/<tool>/**` or in a module the tool imports (`@app/<other>/…`, `@genesiscz/utils/…`).
  *
  * Command words are checked per tool, not per parent command: a registrar gets its parent `Command` as a
@@ -26,13 +24,14 @@
  *
  * It stops at the first word that is not a command word (`--flag`, `<value>`) and after a command
  * that takes positional arguments (`.command("add <name>")`, or a chained `.argument(…)`), because
- * what follows is a value. A path built at runtime is skipped. Exit codes: 0 clean, 1 a stale
- * reference or a broken scan (a `toCliCommands` method table it cannot read is one), never anything else.
+ * what follows is a value. A registered word may come through a local binding: a `const`, a choice of two
+ * literals, a `for (const x of [ … ])` loop over literals (or tuples of them), and a template of those. A path
+ * built at runtime is skipped. Exit codes: 0 clean, 1 a stale reference or a broken scan, never anything else.
  *
  * Run: bun scripts/ci/check-tool-commands.ts
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { TOOL_ALIASES } from "@genesiscz/utils/cli/tool-names";
 import { out } from "@genesiscz/utils/logger";
 import { calleeName, parseSource, stringValue, unwrap, walk } from "@genesiscz/utils/ts/source/parse";
@@ -308,6 +307,9 @@ export function checkRef(ref: ToolCommandRef, index: CommandIndex): string | nul
 interface Registrations {
     words: Set<string>;
     takesArguments: Set<string>;
+    /** The names of `defineMethod({ name })` entries: commands only in a tool that calls `toCliCommands`. */
+    methods: Set<string>;
+    makesMethodCommands: boolean;
 }
 
 const REGISTERING_CALLS = new Set(["command", "alias", "buildGroup"]);
@@ -369,6 +371,76 @@ function literalValues(node: ts.Expression | undefined): string[] {
     return [];
 }
 
+/**
+ * The literal values each name a `for (const … of [ … ])` loop declares takes, one per array element: an identifier
+ * gets the elements' literals, a `[a, b]` pattern the literal at its index in each tuple element. A name with a
+ * non-literal element, a spread or a default gets [] (unknown).
+ */
+function forOfBindings(declaration: ts.VariableDeclaration): Map<ts.Identifier, string[]> {
+    const names = new Map<ts.Identifier, string[]>();
+    const list = declaration.parent;
+    const loop = list.parent;
+
+    if (!ts.isForOfStatement(loop) || loop.initializer !== list) {
+        return names;
+    }
+
+    const iterated = unwrap(loop.expression);
+    const elements = ts.isArrayLiteralExpression(iterated) ? [...iterated.elements] : undefined;
+    const valuesAt = (pick: (element: ts.Expression) => string[]): string[] => {
+        const values = (elements ?? []).map(pick);
+
+        return elements?.length && values.every((value) => value.length) ? values.flat() : [];
+    };
+
+    if (ts.isIdentifier(declaration.name)) {
+        names.set(
+            declaration.name,
+            valuesAt((element) => literalValues(element))
+        );
+    } else if (ts.isArrayBindingPattern(declaration.name)) {
+        declaration.name.elements.forEach((binding, index) => {
+            if (ts.isOmittedExpression(binding) || !ts.isIdentifier(binding.name)) {
+                return;
+            }
+
+            const known = !binding.dotDotDotToken && !binding.initializer;
+            names.set(
+                binding.name,
+                known
+                    ? valuesAt((element) => {
+                          const tuple = unwrap(element);
+
+                          return ts.isArrayLiteralExpression(tuple) ? literalValues(tuple.elements[index]) : [];
+                      })
+                    : []
+            );
+        });
+    }
+
+    return names;
+}
+
+/** The strings a template can be: every combination of the values its parts resolve to, or [] when one is unknown. */
+function templateValues(
+    template: ts.TemplateExpression,
+    valuesOf: (node: ts.Expression | undefined) => string[]
+): string[] {
+    let results = [template.head.text];
+
+    for (const span of template.templateSpans) {
+        const values = valuesOf(span.expression);
+
+        if (!values.length) {
+            return [];
+        }
+
+        results = results.flatMap((prefix) => values.map((value) => `${prefix}${value}${span.literal.text}`));
+    }
+
+    return results;
+}
+
 /** Resolve local bindings without reading imports, libraries, tsconfig, or checking diagnostics. */
 function registrationValues(source: ts.SourceFile): (node: ts.Expression | undefined) => string[] {
     const host: ts.CompilerHost = {
@@ -388,7 +460,15 @@ function registrationValues(source: ts.SourceFile): (node: ts.Expression | undef
     const bindings = new Map<ts.Symbol, string[]>();
 
     walk(source, (node) => {
-        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+        if (ts.isVariableDeclaration(node) && ts.isForOfStatement(node.parent.parent)) {
+            for (const [name, values] of forOfBindings(node)) {
+                const symbol = checker.getSymbolAtLocation(name);
+
+                if (symbol) {
+                    bindings.set(symbol, values);
+                }
+            }
+        } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
             const symbol = checker.getSymbolAtLocation(node.name);
 
             if (symbol) {
@@ -472,217 +552,19 @@ function registrationValues(source: ts.SourceFile): (node: ts.Expression | undef
     };
 }
 
-/** An identifier and the module that declares it: the specifier it is imported from, or none when the file declares it. */
-interface BindingRef {
-    name: string;
-    specifier?: string;
-}
-
-/** A `toCliCommands(api, program, { positional })` call, which registers one command per method of `api`. */
-interface MethodTableRef {
-    /** The calling file: a relative specifier and a local binding resolve from it. */
-    from: string;
-    api: BindingRef;
-    /** The table of the methods that take arguments, when it is a binding rather than an object literal. */
-    positional?: BindingRef;
-}
-
-interface ScannedFile {
-    /** The modules the file imports, static and dynamic. */
-    modules: string[];
-    tables: MethodTableRef[];
-}
-
-/** The local names an import declaration binds, each with the name it has in the imported module. */
-function importedBindings(declaration: ts.ImportDeclaration, specifier: string): [string, BindingRef][] {
-    const named = declaration.importClause?.namedBindings;
-
-    if (!named || !ts.isNamedImports(named)) {
-        return [];
-    }
-
-    return named.elements.map((element) => [
-        element.name.text,
-        { name: (element.propertyName ?? element.name).text, specifier },
-    ]);
-}
-
-/** The value of `key` in an object literal: `key: value`, or the identifier of a `{ key }` shorthand. */
-function propertyValue(object: ts.ObjectLiteralExpression, key: string): ts.Expression | undefined {
-    for (const property of object.properties) {
-        if (ts.isPropertyAssignment(property) && propertyKey(property.name) === key) {
-            return unwrap(property.initializer);
-        }
-
-        if (ts.isShorthandPropertyAssignment(property) && property.name.text === key) {
-            return property.name;
-        }
-    }
-
-    return undefined;
-}
-
-/** The methods of a positional table (`{ show: ["ref"] }`) that take at least one argument. */
-function positionalMethods(table: ts.Expression): string[] {
-    const inner = unwrap(table);
-
-    if (!ts.isObjectLiteralExpression(inner)) {
-        return [];
-    }
-
-    return inner.properties.flatMap((property) => {
-        if (!ts.isPropertyAssignment(property)) {
-            return [];
-        }
-
-        const key = propertyKey(property.name);
-        const value = unwrap(property.initializer);
-
-        return key && ts.isArrayLiteralExpression(value) && value.elements.length > 0 ? [key] : [];
-    });
-}
-
-/**
- * The names of the `defineMethod({ name })` calls that the `methods` of an API descriptor reach, following the
- * module's own top-level bindings (`methods: Object.values(workMethods)` reads `workMethods`).
- */
-function methodNames(api: ts.Expression, values: ReadonlyMap<string, ts.Expression>): string[] {
-    const inner = unwrap(api);
-    const descriptor = ts.isCallExpression(inner) && inner.arguments[0] ? unwrap(inner.arguments[0]) : inner;
-    const methods = ts.isObjectLiteralExpression(descriptor) ? propertyValue(descriptor, "methods") : undefined;
-    const names: string[] = [];
-    const followed = new Set<string>();
-    const visit = (node: ts.Node): void => {
-        if (ts.isCallExpression(node) && calleeName(node) === "defineMethod") {
-            const method = node.arguments[0] && unwrap(node.arguments[0]);
-            const name =
-                method && ts.isObjectLiteralExpression(method) ? stringValue(propertyValue(method, "name")) : undefined;
-
-            if (name) {
-                names.push(name);
-            }
-
-            return;
-        }
-
-        const memberName = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
-
-        if (ts.isIdentifier(node) && !memberName) {
-            const value = values.get(node.text);
-
-            if (value && !followed.has(node.text)) {
-                followed.add(node.text);
-                visit(value);
-            }
-
-            return;
-        }
-
-        ts.forEachChild(node, visit);
-    };
-
-    if (methods) {
-        visit(methods);
-    }
-
-    return names;
-}
-
-/** The top-level `const` and `let` values of a module, by name. */
-function moduleValues(file: string): Map<string, ts.Expression> {
-    const { source } = parseSource(file, readFileSync(file, "utf8"));
-    const values = new Map<string, ts.Expression>();
-
-    for (const statement of source.statements) {
-        if (!ts.isVariableStatement(statement)) {
-            continue;
-        }
-
-        for (const declaration of statement.declarationList.declarations) {
-            if (ts.isIdentifier(declaration.name) && declaration.initializer) {
-                values.set(declaration.name.text, declaration.initializer);
-            }
-        }
-    }
-
-    return values;
-}
-
-/** A specifier as a file under `src`: `@genesiscz/utils/…`, `@app/…`, or a path relative to `from`. */
-function moduleFile({ src, from, specifier }: { src: string; from: string; specifier: string }): string | undefined {
-    const utils = /^@genesiscz\/utils\/(.+)$/.exec(specifier)?.[1];
-
-    if (utils) {
-        return utilsModuleFile(src, utils);
-    }
-
-    const app = /^@app\/(.+)$/.exec(specifier)?.[1];
-    const resolved = app
-        ? resolveSpecifier({ specifier: join(src, app), exists: existsSync })
-        : specifier.startsWith(".")
-          ? resolveSpecifier({ from, specifier, exists: existsSync })
-          : null;
-
-    return resolved ?? undefined;
-}
-
-/**
- * The command words of one `toCliCommands` call: the name of each method of its table, and the methods its positional
- * table gives arguments. A table the scan cannot read throws: every verb of the tool would read as stale otherwise.
- */
-function methodTableCommands({
-    root,
-    src,
-    table,
-}: {
-    root: string;
-    src: string;
-    table: MethodTableRef;
-}): Registrations {
-    const caller = relative(root, table.from);
-    const readBinding = (binding: BindingRef): { value: ts.Expression; values: Map<string, ts.Expression> } => {
-        const file =
-            binding.specifier === undefined
-                ? table.from
-                : moduleFile({ src, from: table.from, specifier: binding.specifier });
-        const values = file ? moduleValues(file) : new Map<string, ts.Expression>();
-        const value = values.get(binding.name);
-
-        if (!value) {
-            throw new Error(
-                `${caller} passes ${binding.name} to toCliCommands, but ${binding.specifier ?? caller} declares no top-level ${binding.name} to read its commands from`
-            );
-        }
-
-        return { value, values };
-    };
-
-    const api = readBinding(table.api);
-    const names = methodNames(api.value, api.values);
-
-    if (names.length === 0) {
-        throw new Error(
-            `${caller} passes ${table.api.name} to toCliCommands, but its methods reach no defineMethod({ name: "…" }) the scan can read`
-        );
-    }
-
-    const takesArguments = table.positional ? positionalMethods(readBinding(table.positional).value) : [];
-
-    return {
-        words: new Set(names.filter((name) => COMMAND_WORD.test(name))),
-        takesArguments: new Set(takesArguments.filter((name) => COMMAND_WORD.test(name))),
-    };
-}
-
-/** Records the command words a source file registers; returns the modules it imports and the method tables it turns into commands. */
-function scanSourceFile(path: string, into: Registrations): ScannedFile {
+/** Records the command words a source file registers; returns the modules it imports, static and dynamic. */
+function scanSourceFile(path: string, into: Registrations): string[] {
     const { source } = parseSource(path, readFileSync(path, "utf8"));
     const modules: string[] = [];
-    const imported = new Map<string, BindingRef>();
-    const tableCalls: { api: string; positional?: string }[] = [];
     let resolveBinding: ReturnType<typeof registrationValues> | undefined;
     const valuesOf = (node: ts.Expression | undefined): string[] => {
-        if (node && ts.isIdentifier(unwrap(node))) {
+        const inner = node && unwrap(node);
+
+        if (inner && ts.isTemplateExpression(inner)) {
+            return templateValues(inner, valuesOf);
+        }
+
+        if (node && inner && ts.isIdentifier(inner)) {
             resolveBinding ??= registrationValues(source);
             return resolveBinding(node);
         }
@@ -702,39 +584,12 @@ function scanSourceFile(path: string, into: Registrations): ScannedFile {
         }
     };
 
-    // `toCliCommands(api, program, { positional })` registers one command per method of `api`, read once the tool's
-    // files are known. A test's table is not the tool's CLI.
-    const recordMethodTable = (call: ts.CallExpression): void => {
-        const api = call.arguments[0] && unwrap(call.arguments[0]);
-        const options = call.arguments[2] && unwrap(call.arguments[2]);
-
-        if (!api || !ts.isIdentifier(api) || /\.test\.tsx?$/.test(path)) {
-            return;
-        }
-
-        const positional =
-            options && ts.isObjectLiteralExpression(options) ? propertyValue(options, "positional") : undefined;
-        const positionalName = positional && ts.isIdentifier(positional) ? positional.text : undefined;
-
-        for (const method of positional && !positionalName ? positionalMethods(positional) : []) {
-            if (COMMAND_WORD.test(method)) {
-                into.takesArguments.add(method);
-            }
-        }
-
-        tableCalls.push({ api: api.text, positional: positionalName });
-    };
-
     walk(source, (node) => {
         if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
             const specifier = stringValue(node.moduleSpecifier);
 
             if (specifier) {
                 modules.push(specifier);
-
-                for (const [local, binding] of ts.isImportDeclaration(node) ? importedBindings(node, specifier) : []) {
-                    imported.set(local, binding);
-                }
             }
 
             return;
@@ -753,13 +608,25 @@ function scanSourceFile(path: string, into: Registrations): ScannedFile {
 
             const name = calleeName(node);
             const [first] = node.arguments;
+            const descriptor = first && unwrap(first);
 
-            if (name && REGISTERING_CALLS.has(name)) {
+            if (name === "toCliCommands") {
+                into.makesMethodCommands = true;
+            } else if (name === "defineMethod" && descriptor && ts.isObjectLiteralExpression(descriptor)) {
+                for (const property of descriptor.properties) {
+                    const word =
+                        ts.isPropertyAssignment(property) && propertyKey(property.name) === "name"
+                            ? stringValue(unwrap(property.initializer))
+                            : undefined;
+
+                    if (word && COMMAND_WORD.test(word)) {
+                        into.methods.add(word);
+                    }
+                }
+            } else if (name && REGISTERING_CALLS.has(name)) {
                 for (const value of valuesOf(first)) {
                     add(value);
                 }
-            } else if (name === "toCliCommands") {
-                recordMethodTable(node);
             } else if (name === "aliases" && first && ts.isArrayLiteralExpression(first)) {
                 for (const element of first.elements) {
                     add(stringValue(element));
@@ -813,16 +680,7 @@ function scanSourceFile(path: string, into: Registrations): ScannedFile {
         }
     });
 
-    const binding = (name: string): BindingRef => imported.get(name) ?? { name };
-
-    return {
-        modules,
-        tables: tableCalls.map((call) => ({
-            from: path,
-            api: binding(call.api),
-            positional: call.positional === undefined ? undefined : binding(call.positional),
-        })),
-    };
+    return modules;
 }
 
 function sourceFiles(dir: string): string[] {
@@ -880,12 +738,18 @@ export function buildCommandIndex(root: string): CommandIndex {
 
     const aliases = TOOL_ALIASES;
     const byTool = new Map<string, Registrations>();
-    const byFile = new Map<string, Registrations & ScannedFile>();
-    const collect = (file: string, into: Registrations & { tables: MethodTableRef[] }): string[] => {
+    const byFile = new Map<string, Registrations & { imports: string[] }>();
+    const collect = (file: string, into: Registrations): string[] => {
         let entry = byFile.get(file);
         if (!entry) {
-            const registered: Registrations = { words: new Set(), takesArguments: new Set() };
-            entry = { ...registered, ...scanSourceFile(file, registered) };
+            entry = {
+                words: new Set(),
+                takesArguments: new Set(),
+                methods: new Set(),
+                makesMethodCommands: false,
+                imports: [],
+            };
+            entry.imports = scanSourceFile(file, entry);
             byFile.set(file, entry);
         }
         for (const word of entry.words) {
@@ -894,8 +758,11 @@ export function buildCommandIndex(root: string): CommandIndex {
         for (const word of entry.takesArguments) {
             into.takesArguments.add(word);
         }
-        into.tables.push(...entry.tables);
-        return entry.modules;
+        for (const word of entry.methods) {
+            into.methods.add(word);
+        }
+        into.makesMethodCommands ||= entry.makesMethodCommands;
+        return entry.imports;
     };
 
     const registrations = (tool: string): Registrations => {
@@ -906,8 +773,12 @@ export function buildCommandIndex(root: string): CommandIndex {
         }
 
         const folder = tools.get(tool.toLowerCase()) ?? tool;
-        const tables: MethodTableRef[] = [];
-        const found = { words: new Set<string>(), takesArguments: new Set<string>(), tables };
+        const found: Registrations = {
+            words: new Set(),
+            takesArguments: new Set(),
+            methods: new Set(),
+            makesMethodCommands: false,
+        };
         const extraFiles = new Set<string>();
         const utilsFiles = new Set<string>();
 
@@ -948,16 +819,10 @@ export function buildCommandIndex(root: string): CommandIndex {
             }
         }
 
-        // A tool that makes its commands from a method table (`tools work`) registers no `.command("<verb>")` to read.
-        for (const table of found.tables) {
-            const derived = methodTableCommands({ root, src, table });
-
-            for (const word of derived.words) {
-                found.words.add(word);
-            }
-
-            for (const word of derived.takesArguments) {
-                found.takesArguments.add(word);
+        // `toCliCommands` adds one command per method of a table (`tools work spot`); elsewhere a table is a toolset.
+        if (found.makesMethodCommands) {
+            for (const method of found.methods) {
+                found.words.add(method);
             }
         }
 
