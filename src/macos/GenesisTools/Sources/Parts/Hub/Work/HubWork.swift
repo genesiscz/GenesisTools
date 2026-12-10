@@ -454,8 +454,11 @@ struct WorkMain: View {
                                 reader.scrollTo(ref, anchor: nil)
                             }
                         case .route:
-                            if reduceMotion { reader.scrollTo(ref, anchor: nil) }
-                            else { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(ref, anchor: nil) } }
+                            // A routed row the reader has not seen yet lands mid-list with its neighbours around it,
+                            // never on the bottom edge; a row already wholly shown does not move.
+                            guard reveal.isFullyVisible(ref) != true else { return }
+                            if reduceMotion { reader.scrollTo(ref, anchor: .center) }
+                            else { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(ref, anchor: .center) } }
                         }
                     }
                     .onChange(of: screen.selection.map { screen.visibleRefs.contains($0) } ?? false, initial: true) { old, nowVisible in
@@ -467,9 +470,11 @@ struct WorkMain: View {
                         // below the fold). On that first value the rows are not laid out yet, so the scroll waits one
                         // turn. A row already on screen does not move.
                         if old == nowVisible {
-                            DispatchQueue.main.async { reader.scrollTo(ref, anchor: nil) }
-                        } else {
-                            reader.scrollTo(ref, anchor: nil)
+                            DispatchQueue.main.async {
+                                if reveal.isFullyVisible(ref) != true { reader.scrollTo(ref, anchor: .center) }
+                            }
+                        } else if reveal.isFullyVisible(ref) != true {
+                            reader.scrollTo(ref, anchor: .center)
                         }
                     }
                     // initial: a count clicked on the Notify pane switches to this list and sets the jump in one step.
