@@ -219,7 +219,7 @@ const NOT_DEFINED_EXIT = 97;
  */
 /**
  * Whether a `--version` output is Claude Code's: `2.1.337 (Claude Code)`, or a patched build that renames its label
- * (`2.1.337 (Claude Mod)`, `tools claude code patch`). On 2026-12-10 the check read only "Claude Code", so after the
+ * (`2.1.337 Claude Code++` now, `2.1.337 (Claude Mod)` before 2026-12-10, `tools claude code patch`). On 2026-12-10 the check read only "Claude Code", so after the
  * week-long pick cache ran out every candidate read as not Claude and `tools claude` started bare `claude`, without
  * the `ccc` wrapper's --dangerously-skip-permissions.
  */

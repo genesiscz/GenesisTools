@@ -178,6 +178,7 @@ describe("probeScript in a real shell", () => {
     test("a patched build's version label still reads as Claude", () => {
         expect(isClaudeVersionOutput("2.1.337 (Claude Code)")).toBe(true);
         expect(isClaudeVersionOutput("zsh noise\n2.1.337 (Claude Mod)")).toBe(true);
+        expect(isClaudeVersionOutput("2.1.337 Claude Code++")).toBe(true);
         expect(isClaudeVersionOutput("v22.1.0")).toBe(false);
         expect(isClaudeVersionOutput("Claude is not here")).toBe(false);
     });
