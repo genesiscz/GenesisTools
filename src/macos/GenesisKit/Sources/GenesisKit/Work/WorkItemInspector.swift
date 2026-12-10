@@ -192,7 +192,8 @@ public struct WorkItemInspector: View {
                 }
             }
             if !detail.log.isEmpty {
-                section("History", count: detail.log.count) { WorkInspectorHistory(events: detail.log) }
+                // No count: how many events an item has is nothing to act on.
+                section("History") { WorkInspectorHistory(events: detail.log) }
             }
             comment(ref: ref)
         }
