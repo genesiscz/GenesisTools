@@ -1084,8 +1084,12 @@ the band's first row opens the View sidebar (`/mod-view`), one switch per thing 
 transcript. A press writes the switch's key with `config set mods.<key> <value> --write` and redraws, and each row
 says whether the model read what it shows (`⏺`) or only the person sees it (`◦`). `groups unfold` draws every
 "Read 3 files" line as its calls' rows; `messages` draws a message another agent, teammate or session sent as Claude
-Code's one line (`line`), its first 20 lines (`head`) or whole (`full`). `config set mods.view false --write` hides
-the chip; `/mod-view` still opens the sidebar.
+Code's one line (`line`), its first 20 lines (`head`) or whole (`full`). `injected` (on) keeps a ledger of what the
+engine stored for the model with no row on screen (`session.append` at the `attachment` and `hook-context` doors and
+meta rows a request carries): a `+ctx <n>` chip and the Context sidebar (`/mod-context`). `thinking` (`head`) places a
+row of the mod's own after each main-loop thinking block (`$.ui.place`) with its first 6 lines, `full` or `hidden`.
+`sendRow` (`label`) draws a SendMessage the model calls itself as `SendMessage(<to>)` with the message's first line.
+`config set mods.view false --write` hides the chip; `/mod-view` still opens the sidebar.
 
 #### The daily mods (all off by default)
 

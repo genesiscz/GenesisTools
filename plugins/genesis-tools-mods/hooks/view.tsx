@@ -180,6 +180,30 @@ export const VIEW_SECTIONS: readonly ViewSection[] = [
                 reader: "model",
             },
             {
+                key: "view.sendRow",
+                label: "A SendMessage the model sends: recipient and first line",
+                detail: "mods.view.sendRow label draws SendMessage(<to>) and the message's first line; engine keeps Claude Code's row.",
+                on: "label",
+                off: "engine",
+                reader: "model",
+            },
+            {
+                key: "view.thinking",
+                label: "The model's thinking under its reply",
+                detail: "mods.view.thinking head draws its first 6 lines as a row of the mod's own (full: all); Claude Code shows it only in ctrl+o.",
+                on: "head",
+                off: "hidden",
+                reader: "model",
+            },
+            {
+                key: "view.injected",
+                label: "Reminders, attachments and hook context: chip and Context sidebar",
+                detail: "mods.view.injected: every row the engine stored for the model with no row on screen, in /mod-context.",
+                on: "true",
+                off: "false",
+                reader: "model",
+            },
+            {
                 key: "hooks.tokens",
                 label: "What hooks inject: band chip and Hooks sidebar",
                 detail: "mods.hooks.tokens: Claude Code draws no row for hook output and reminders the model reads.",
@@ -193,8 +217,6 @@ export const VIEW_SECTIONS: readonly ViewSection[] = [
 
 /** What Claude Code hides that no mod can draw, each with the engine's reason. */
 export const HIDDEN_FOR_GOOD: readonly string[] = [
-    "Thinking: no render component carries it.",
-    "System reminders and attachments: prompt.attachment only changes what the model reads.",
     "The text behind a reply summary: AssistantMessage carries the summary alone.",
     "A subagent's own rows: open it from the tasks list (or /mod-agents).",
     "Deferred tool schemas: tool.describe pins a tool, it draws nothing.",
@@ -366,6 +388,43 @@ export function messageRow(
                 <Text wrap="wrap">{kept.join("\n")}</Text>
                 {more > 0 ? <Text dimColor>{`… ${more} more lines (ctrl+o shows all)`}</Text> : null}
             </Box>
+        </Box>
+    );
+}
+
+/** A SendMessage's recipient and its message's first line, from the call's input. */
+export function sendParts(input: unknown): { to: string; first: string } {
+    const held = isRecord(input) ? input : {};
+    const to = typeof held.to === "string" ? held.to : "?";
+    const message = typeof held.message === "string" ? held.message : JSON.stringify(held.message ?? "");
+    const first = message.split("\n").find((line) => line.trim()) ?? "";
+
+    return { to, first: first.trim() };
+}
+
+/** A SendMessage the model sent itself, as the mod draws it (`mods.view.sendRow` `label`): `⏺ SendMessage(<to>)` and the first line. */
+export function sendRow(
+    ui: ElementTable,
+    props: { tool_use_id: string; input: unknown; isRunning: boolean; isErrored: boolean }
+): RenderElement {
+    const { Box, Text } = ui;
+    const { to, first } = sendParts(props.input);
+    const dot = props.isRunning ? undefined : props.isErrored ? "red" : "green";
+
+    return (
+        <Box key={`${props.tool_use_id}:send`} flexDirection="column">
+            <Box flexDirection="row">
+                <Text color={dot} dimColor={props.isRunning}>
+                    ⏺{" "}
+                </Text>
+                <Text bold>SendMessage</Text>
+                <Text>{`(${to})`}</Text>
+            </Box>
+            {first ? (
+                <Text dimColor wrap="truncate-end">
+                    {`  ⎿  ${first}`}
+                </Text>
+            ) : null}
         </Box>
     );
 }

@@ -1,9 +1,27 @@
 import type { On } from "claude-code";
 import { type Engine, expect, mock, test } from "claude-code/testing";
+import {
+    CONTEXT_PANE,
+    forgetLedger,
+    injectedRows,
+    isInjected,
+    noteAppended,
+    THINK_PREFIX,
+    THINKING_HEAD_LINES,
+} from "../hooks/context-ledger";
 import { forgetGenesisProbe } from "../hooks/genesis";
 import { MODS_DEFAULTS, modsSettings } from "../hooks/settings";
 import { forgetSettings } from "../hooks/shared";
-import { drawsMessage, isOn, MESSAGE_HEAD_LINES, setArgv, VIEW_PANE, VIEW_SECTIONS, valueAt } from "../hooks/view";
+import {
+    drawsMessage,
+    isOn,
+    MESSAGE_HEAD_LINES,
+    sendParts,
+    setArgv,
+    VIEW_PANE,
+    VIEW_SECTIONS,
+    valueAt,
+} from "../hooks/view";
 
 // Run with `claude plugin test plugins/genesis-tools-mods`; the repo's bun runner skips this folder.
 
@@ -68,9 +86,16 @@ const PANE_PROPS = {
 };
 
 test("view settings: the chip ships on, groups folded and the head of a message; a bad value keeps the default", () => {
-    expect(MODS_DEFAULTS.view).toEqual({ enabled: true, groups: "fold", messages: "head" });
-    expect(modsSettings(JSON.stringify({ mods: { view: { groups: "unfold", messages: "full" } } })).view).toEqual({
+    expect(MODS_DEFAULTS.view).toEqual({
         enabled: true,
+        groups: "fold",
+        messages: "head",
+        injected: true,
+        thinking: "head",
+        sendRow: "label",
+    });
+    expect(modsSettings(JSON.stringify({ mods: { view: { groups: "unfold", messages: "full" } } })).view).toEqual({
+        ...MODS_DEFAULTS.view,
         groups: "unfold",
         messages: "full",
     });
@@ -250,5 +275,208 @@ test("the band's first row ends with the 🔧 chip while mods.view.enabled is on
     }
 
     expect(chip?.text).toBe("🔧");
+    await ui.unmount();
+});
+
+const REMINDER = {
+    door: "attachment" as const,
+    uuid: "row-reminder",
+    message: {
+        type: "attachment" as const,
+        name: "todo_reminder",
+        role: "user" as const,
+        isMeta: true as const,
+        content: [{ type: "text", text: "Remember the todo list.\nSecond line." }],
+    },
+};
+const THOUGHT = {
+    door: "response" as const,
+    uuid: "row-think",
+    message: {
+        type: "assistant" as const,
+        content: [
+            {
+                type: "thinking",
+                thinking: Array.from({ length: THINKING_HEAD_LINES + 2 }, (_, n) => `thought ${n + 1}`).join("\n"),
+            },
+            { type: "text", text: "the reply" },
+        ],
+    },
+};
+
+test("the context ledger keeps what the engine injected, and a main-loop thinking block gets a row id", () => {
+    forgetLedger();
+    const view = MODS_DEFAULTS.view;
+
+    expect(isInjected(REMINDER)).toBe(true);
+    expect(isInjected({ ...THOUGHT, door: "response" })).toBe(false);
+    expect(
+        isInjected({
+            door: "hook-context",
+            uuid: "h",
+            message: { type: "user" as const, role: "user" as const, content: [] },
+        })
+    ).toBe(true);
+    // A row no request carries (no role) never reached the model, and an empty one is not listed.
+    expect(isInjected({ ...REMINDER, message: { ...REMINDER.message, role: undefined } })).toBe(false);
+    noteAppended({ ...REMINDER, uuid: "row-empty", message: { ...REMINDER.message, content: [] } }, view);
+    expect(injectedRows()).toHaveLength(0);
+    expect(noteAppended(REMINDER, view, 1_000)).toBeUndefined();
+    expect(injectedRows()).toEqual([
+        {
+            uuid: "row-reminder",
+            at: 1_000,
+            door: "attachment",
+            name: "todo_reminder",
+            chars: "Remember the todo list.\nSecond line.".length,
+            text: "Remember the todo list.\nSecond line.",
+        },
+    ]);
+    expect(noteAppended(THOUGHT, view)).toBe(`${THINK_PREFIX}row-think`);
+    // Hidden thinking and a subagent's thinking get no row; injected off notes nothing.
+    expect(noteAppended(THOUGHT, { ...view, thinking: "hidden" })).toBeUndefined();
+    expect(noteAppended({ ...THOUGHT, agentId: "agent-1" }, view)).toBeUndefined();
+    noteAppended({ ...REMINDER, uuid: "row-2" }, { ...view, injected: false });
+    expect(injectedRows()).toHaveLength(1);
+});
+
+/** The engine's bottom for a stored row and a placed row; the ids the plugin placed. */
+function storeRows(on: On): string[] {
+    const placed: string[] = [];
+    on("session.append", ($, e, next) => next(e));
+    on("ui.place", async (_$, e) => {
+        placed.push(e.id);
+
+        return { value: { isPlaced: true as const, requestId: `placed-${e.id}` } };
+    });
+
+    return placed;
+}
+
+test("through the engine, an injected row reaches the Context sidebar, which opens it to the text the model read", async ($, on) => {
+    engine(on, {});
+    storeRows(on);
+    await $.session.append({ ...REMINDER, origin: { kind: "model", model: "m" } });
+    const ui = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "Pane",
+        requestId: CONTEXT_PANE,
+        props: { ...PANE_PROPS, title: "Context" },
+    });
+
+    expect(await ui.find({ text: "todo_reminder ×1 · ~9" })).toBeDefined();
+    expect(await ui.find({ text: "Remember the todo list." })).toBeUndefined();
+    await ui.press({ key: "ctx:row-reminder" });
+    let opened = await ui.find({ text: "Remember the todo list." });
+
+    for (let tries = 0; tries < 50 && !opened; tries += 1) {
+        await ui.redraw();
+        opened = await ui.find({ text: "Remember the todo list." });
+    }
+
+    expect(opened).toBeDefined();
+    await ui.unmount();
+});
+
+test("through the engine, a thinking block is placed after its row and draws its first lines", async ($, on) => {
+    engine(on, {});
+    const placed = storeRows(on);
+    on("ui.render", { component: "Placed" }, async ($, e) => {
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>{`engine placed ${e.props.id}`}</Text>;
+    });
+    await $.session.append({ ...THOUGHT, origin: { kind: "model", model: "m" } });
+
+    for (let tries = 0; tries < 50 && placed.length === 0; tries += 1) {
+        await Promise.resolve();
+    }
+
+    expect(placed).toEqual([`${THINK_PREFIX}row-think`]);
+    const mount = (rowId: string) =>
+        $.ui.mount({
+            plugin: "genesis-tools-mods",
+            surface: "terminal",
+            component: "Placed",
+            requestId: `placed-${rowId}`,
+            props: { id: rowId, plugin: "genesis-tools-mods" },
+        });
+
+    const row = await mount(`${THINK_PREFIX}row-think`);
+    expect(await row.find({ text: "✻ Thinking" })).toBeDefined();
+    expect(await row.find({ text: "… 2 more lines (mods.view.thinking full)" })).toBeDefined();
+    await row.unmount();
+
+    // A row whose text this process never kept (placed before a reload) draws the engine's.
+    const gone = await mount(`${THINK_PREFIX}after-a-reload`);
+    expect(await gone.find({ text: `engine placed ${THINK_PREFIX}after-a-reload` })).toBeDefined();
+    await gone.unmount();
+});
+
+test("a SendMessage the model sends draws its recipient and first line; engine keeps Claude Code's row", async ($, on) => {
+    expect(sendParts({ to: "reviewer", message: "\n  please check a.ts\nmore" })).toEqual({
+        to: "reviewer",
+        first: "please check a.ts",
+    });
+    const draw = async (sendRow: string) => {
+        engine(on, { view: { sendRow } });
+        on("ui.render", { component: "ToolUse" }, async ($, e) => {
+            const { Text } = $.ui.resolve(e);
+
+            return <Text>{`engine ${e.props.tool}`}</Text>;
+        });
+        const ui = await $.ui.mount({
+            plugin: "genesis-tools-mods",
+            surface: "terminal",
+            component: "ToolUse",
+            requestId: `toolu_send_${sendRow}`,
+            props: {
+                tool_use_id: `toolu_send_${sendRow}`,
+                tool: "SendMessage",
+                input: { to: "reviewer", message: "please check a.ts" },
+                isRunning: false,
+                isErrored: false,
+                isInterrupted: false,
+            },
+        });
+        const found = {
+            own: await ui.find({ text: "SendMessage(reviewer)" }),
+            first: await ui.find({ text: "  ⎿  please check a.ts" }),
+            engine: await ui.find({ text: "engine SendMessage" }),
+        };
+        await ui.unmount();
+
+        return found;
+    };
+
+    const own = await draw("label");
+    expect(own.own).toBeDefined();
+    expect(own.first).toBeDefined();
+    expect(own.engine).toBeUndefined();
+});
+
+test("mods.view.sendRow engine keeps Claude Code's SendMessage row", async ($, on) => {
+    engine(on, { view: { sendRow: "engine" } });
+    on("ui.render", { component: "ToolUse" }, async ($, e) => {
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>{`engine ${e.props.tool}`}</Text>;
+    });
+    const ui = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolUse",
+        requestId: "toolu_send_engine",
+        props: {
+            tool_use_id: "toolu_send_engine",
+            tool: "SendMessage",
+            input: { to: "reviewer", message: "please check a.ts" },
+            isRunning: false,
+            isErrored: false,
+            isInterrupted: false,
+        },
+    });
+    expect(await ui.find({ text: "engine SendMessage" })).toBeDefined();
     await ui.unmount();
 });

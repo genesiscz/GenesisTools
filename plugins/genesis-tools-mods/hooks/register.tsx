@@ -36,6 +36,7 @@ import {
     scriptStep,
     thrownScriptRow,
 } from "./codemode";
+import { contextChip, contextLedger, noteAppended, THINK_PREFIX, thinkingRow } from "./context-ledger";
 import { decisions, decisionsChip } from "./decisions";
 import { primeGenesisProbe } from "./genesis";
 import { gitBand, gitRows, recordCheckout } from "./git-band";
@@ -111,7 +112,7 @@ import { progressSuffix, spinner } from "./spinner";
 import { clearStall, noteStop, stallCatcher, stallRow } from "./stall";
 import { tmpRow, tmpUsage } from "./tmp-usage";
 import { callTimeOf, noteCallTime } from "./tool-time";
-import { drawsMessage, messageRow, view, viewChip } from "./view";
+import { drawsMessage, messageRow, sendRow, view, viewChip } from "./view";
 
 // The full-diff mod. When the diff hook (`tools agents hooks`) cut a Bash call's message, it wrote the
 // whole diff to ~/.genesis-tools/agents/hook-diffs/<tool_use_id>.md. This draws those hunks with Claude
@@ -1015,6 +1016,7 @@ const FEATURES: Feature[] = [
     hookLedger,
     stallCatcher,
     view,
+    contextLedger,
 ];
 
 /**
@@ -1374,6 +1376,7 @@ export const register: Register = (on) => {
                     inbox: chip("inbox", () => inboxChip(reader, ui)),
                     codemode: chip("codemode", async () => repeatChip(ui, (await settingsOf(reader)).codemode)),
                     view: chip("view", () => viewChip(reader, ui)),
+                    context: chip("context", () => contextChip(reader, ui)),
                     stall: row("stall", () => stallRow(reader, ui)),
                     cache: row("cache", () => cacheRow(reader, ui)),
                     agents: row(`agents ${columns}`, () => agentsRow(reader, ui, columns)),
@@ -1396,6 +1399,7 @@ export const register: Register = (on) => {
                     shownChip(parts.inbox, "inbox"),
                     shownChip(parts.codemode, "codemode"),
                     hooks ? { element: hooks, width: hooksChipWidth() } : null,
+                    shownChip(parts.context, "context"),
                     // Last, so the 🔧 sits at the band's top right.
                     shownChip(parts.view, "view"),
                 ].filter((held) => held !== null);
@@ -1494,6 +1498,34 @@ export const register: Register = (on) => {
             () => abandoned($, e)
         )
     );
+
+    // `mods.view.injected` and `mods.view.thinking` (`context-ledger.tsx`): every stored row passes here before it is
+    // kept. An injected row goes into the Context ledger; a main-loop thinking block gets a placed row right after it.
+    on("session.append", async ($, e, next) => {
+        const id = noteAppended(e, settingsNow().view);
+        const kept = await next(e);
+
+        if (id) {
+            void $.ui
+                .place({ id })
+                .catch((error: unknown) =>
+                    logMod(hostOf($), "view", { event: "place-failed", id, error: String(error) })
+                );
+        }
+
+        return kept;
+    });
+
+    // A placed thinking row of this plugin (`mods.view.thinking`); any other placed row passes on.
+    on("ui.render", { component: "Placed" }, async ($, e, next) => {
+        if (!e.props.id.startsWith(THINK_PREFIX)) {
+            return next(e);
+        }
+
+        const drawn = thinkingRow($.ui.resolve(e), e.props.id, settingsNow().view.thinking);
+
+        return drawn ?? next(e);
+    });
 
     // `mods.view.messages`: a message another agent, teammate or session sent, which Claude Code folds to one line that
     // names the sender, draws its first lines or all of it. ctrl+o (`isExpanded`) keeps the engine's row.
@@ -1659,7 +1691,12 @@ export const register: Register = (on) => {
                         }
                     }
 
-                    const engine = await phase("engine", next(e));
+                    // `mods.view.sendRow`: a SendMessage the model sent itself draws its recipient and first line.
+                    const isSend =
+                        tool === "SendMessage" &&
+                        !tool_use_id.startsWith(SCRIPT_CALL_PREFIX) &&
+                        settings.view.sendRow === "label";
+                    const engine = isSend ? sendRow(ui, e.props) : await phase("engine", next(e));
                     const drawn = await phase(
                         "diffs",
                         timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, engine))

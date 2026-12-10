@@ -68,7 +68,14 @@ const DEFAULT_MODS: ModsConfig = {
     sidebar: { hints: true, feedback: "line", focus: "command" },
     stall: { enabled: false, action: "button", minutes: 5 },
     resumeGuard: { enabled: false, idleSeconds: 295, minTokens: 150_000, teammates: true },
-    view: { enabled: true, groups: "fold", messages: "head" },
+    view: {
+        enabled: true,
+        groups: "fold",
+        messages: "head",
+        injected: true,
+        thinking: "head",
+        sendRow: "label",
+    },
 };
 
 /**
@@ -252,6 +259,9 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             enabled: boolOr(view.enabled, base.view.enabled),
             groups: oneOf(view.groups, ["fold", "unfold"], base.view.groups),
             messages: oneOf(view.messages, ["line", "head", "full"], base.view.messages),
+            injected: boolOr(view.injected, base.view.injected),
+            thinking: oneOf(view.thinking, ["hidden", "head", "full"], base.view.thinking),
+            sendRow: oneOf(view.sendRow, ["label", "engine"], base.view.sendRow),
         },
     };
 }
@@ -391,6 +401,8 @@ const MOD_CHOICES: Record<string, readonly string[]> = {
     "stall.action": ["button", "auto"],
     "view.groups": ["fold", "unfold"],
     "view.messages": ["line", "head", "full"],
+    "view.thinking": ["hidden", "head", "full"],
+    "view.sendRow": ["label", "engine"],
 };
 
 function isFields(value: unknown): value is Record<string, unknown> {
@@ -462,7 +474,7 @@ export const MODS_HOOK_SECTION: HookConfigSection<ModsConfig> = {
         "mods.stall.<enabled|action|minutes>",
         "mods.log.<readings>",
         "mods.resumeGuard.<enabled|idleSeconds|minTokens|teammates>",
-        "mods.view.<enabled|groups|messages>",
+        "mods.view.<enabled|groups|messages|injected|thinking|sendRow>",
     ],
     owns: (key) => key.startsWith("mods."),
     set: withMods,

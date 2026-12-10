@@ -513,8 +513,21 @@ export interface ModsConfig {
      *   line (`fold`), or draws each call as its own row with its result (`unfold`), as ctrl+o does.
      * - `messages`: a message that another agent, a teammate or another session sent draws as Claude Code's one dim
      *   line that names the sender (`line`), as its first 20 lines (`head`), or whole (`full`).
+     * - `injected`: a band chip that counts what the engine put in the model's context with no row of its own
+     *   (reminders, attachments, hook context), and the Context sidebar (`/mod-context`) that lists each with its text.
+     * - `thinking`: the model's thinking, which Claude Code hides outside ctrl+o, as a row of the mod's own under the
+     *   reply: `hidden`, its first 6 lines (`head`) or whole (`full`).
+     * - `sendRow`: a SendMessage the model calls itself draws as the mod's `SendMessage(<to>)` row with the message's
+     *   first line (`label`), or as Claude Code draws it (`engine`).
      */
-    view: { enabled: boolean; groups: "fold" | "unfold"; messages: "line" | "head" | "full" };
+    view: {
+        enabled: boolean;
+        groups: "fold" | "unfold";
+        messages: "line" | "head" | "full";
+        injected: boolean;
+        thinking: "hidden" | "head" | "full";
+        sendRow: "label" | "engine";
+    };
 }
 
 /** The keys at the top of `hooks.json`, beside the sections. */

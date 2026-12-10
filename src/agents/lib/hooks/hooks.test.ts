@@ -940,17 +940,26 @@ describe("applySetting", () => {
         const set = (key: string, value: string) => applySetting(DEFAULT_HOOKS_CONFIG, key, value).mods.view;
         const problems: string[] = [];
 
-        expect(DEFAULT_HOOKS_CONFIG.mods.view).toEqual({ enabled: true, groups: "fold", messages: "head" });
+        expect(DEFAULT_HOOKS_CONFIG.mods.view).toEqual({
+            enabled: true,
+            groups: "fold",
+            messages: "head",
+            injected: true,
+            thinking: "head",
+            sendRow: "label",
+        });
+        expect(set("mods.view.injected", "false").injected).toBe(false);
+        expect(set("mods.view.thinking", "full").thinking).toBe("full");
+        expect(set("mods.view.sendRow", "engine").sendRow).toBe("engine");
+        expect(() => set("mods.view.thinking", "shown")).toThrow("hidden, head or full");
         expect(set("mods.view.enabled", "false").enabled).toBe(false);
         expect(set("mods.view.groups", "unfold").groups).toBe("unfold");
         expect(set("mods.view.messages", "full").messages).toBe("full");
         expect(() => set("mods.view.groups", "open")).toThrow("fold or unfold");
         expect(() => set("mods.view.messages", "all")).toThrow("line, head or full");
-        expect(HOOK_CONFIG_SECTIONS.mods.merge({ view: { groups: 1, messages: "x" } }, problems).view).toEqual({
-            enabled: true,
-            groups: "fold",
-            messages: "head",
-        });
+        expect(HOOK_CONFIG_SECTIONS.mods.merge({ view: { groups: 1, messages: "x" } }, problems).view).toEqual(
+            DEFAULT_HOOKS_CONFIG.mods.view
+        );
     });
 
     it("mods.resumeGuard: off by default, bounded, and set by a named value or any number in range", () => {

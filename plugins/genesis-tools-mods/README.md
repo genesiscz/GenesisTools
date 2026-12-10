@@ -101,7 +101,13 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   sidebar lists what Claude Code hides that no mod can draw (thinking, reminders, the text behind a reply summary).
   Settings: `enabled` true (the chip), `groups` fold (`unfold`: every "Read 3 files" line draws its calls as rows,
   as ctrl+o does), `messages` head (a message another agent, teammate or session sent draws its first 20 lines
-  instead of Claude Code's one line; `line` keeps Claude Code's line, `full` draws all of it).
+  instead of Claude Code's one line; `line` keeps Claude Code's line, `full` draws all of it), `injected` true (a
+  `+ctx 43` chip and the Context sidebar, `/mod-context`: every reminder, attachment and hook context the engine stored
+  for the model with no row on screen, by kind with a token estimate, each opening to its text; a row no request carries
+  is left out), `thinking` head (the main loop's thinking as a row of the mod's own after its block, first 6 lines;
+  `full` or `hidden`), `sendRow` label (a SendMessage the model calls itself draws `⏺ SendMessage(<to>)` and the
+  message's first line; `engine` keeps Claude Code's row). The ledger and the thinking text live in the session's
+  process: after a reload of the mods the ledger starts empty and an earlier thinking row draws nothing.
 ## The resume guard (`mods.resumeGuard`)
 
 ### What it does

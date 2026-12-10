@@ -104,7 +104,16 @@ export interface ModsSettings {
      * ("Read 3 files") unfolded into its calls' rows, `messages` a message another agent, teammate or session sent
      * drawn as one line (Claude Code), its first lines (`head`) or whole (`full`).
      */
-    view: { enabled: boolean; groups: "fold" | "unfold"; messages: "line" | "head" | "full" };
+    view: {
+        enabled: boolean;
+        groups: "fold" | "unfold";
+        messages: "line" | "head" | "full";
+        /** The +ctx chip and the Context sidebar of what the engine injected (`context-ledger.tsx`). */
+        injected: boolean;
+        thinking: "hidden" | "head" | "full";
+        /** A SendMessage the model calls itself as the mod's row (`label`) or Claude Code's (`engine`). */
+        sendRow: "label" | "engine";
+    };
 }
 
 function whole(value: unknown, min: number, max: number, fallback: number): number {
@@ -336,6 +345,9 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             enabled: bool(view.enabled, d.view.enabled),
             groups: pick(view.groups, ["fold", "unfold"], d.view.groups),
             messages: pick(view.messages, ["line", "head", "full"], d.view.messages),
+            injected: bool(view.injected, d.view.injected),
+            thinking: pick(view.thinking, ["hidden", "head", "full"], d.view.thinking),
+            sendRow: pick(view.sendRow, ["label", "engine"], d.view.sendRow),
         },
     };
 }
