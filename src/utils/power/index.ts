@@ -33,7 +33,6 @@ export {
     describeHold,
     describeOrigin,
     describeVerdict,
-    type LegacyPower,
     neededSignals,
     needsPower,
     OUTER_DECISION_TTL_MS,
@@ -60,7 +59,14 @@ export {
     reportHold,
     runGated,
 } from "./gate";
-export { PAUSE_SCOPES, parseConditionText, parsePauses, parsePolicy, policyRevision } from "./policy";
+export {
+    PAUSE_SCOPES,
+    parseConditionText,
+    parsePauses,
+    parsePolicy,
+    policyRevision,
+    withSeededGates,
+} from "./policy";
 export {
     applyOpsToRaw,
     createPowerStore,

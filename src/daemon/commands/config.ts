@@ -22,6 +22,7 @@ import {
     setTaskEnabled,
     type TaskPatch,
     updateTask,
+    withLegacyMinimums,
 } from "../lib/config";
 import { formatInterval } from "../lib/interval";
 import { missedRunOf, priorityOf } from "../lib/missed-run";
@@ -49,9 +50,9 @@ export function effectiveTask(task: DaemonTask) {
     };
 }
 
-/** The power rule of a task's gate `daemon.<name>`, read only (an unmigrated `task.power` shows as its legacy rule). */
+/** The power rule of a task's gate `daemon.<name>`, read only (an unmigrated battery minimum shows as its rule). */
 export function taskPowerRule(task: DaemonTask, inputs: PowerInputs): ResolvedRule | null {
-    return resolveRule({ policy: inputs.policy, gate: daemonGateId(task.name), legacy: task.power });
+    return resolveRule({ policy: withLegacyMinimums(inputs.policy, [task]), gate: daemonGateId(task.name) });
 }
 
 /** "holds when below 50 (the rule for daemon.purge)", "off (the tooling default)"; null: no rule, runs on any power. */

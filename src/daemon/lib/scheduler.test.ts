@@ -1004,34 +1004,29 @@ describe("power rules", () => {
         expect(state.failureStreak).toBeUndefined();
     });
 
-    test("an unmigrated task.power still holds as the legacy rule, and a gate rule wins over it", async () => {
+    test("an unmigrated task.power still holds as the rule it will become, and a gate rule wins over it", async () => {
         const { decide } = await import("@genesiscz/utils/power");
-        const at = Date.parse("2026-12-04T03:00:00Z");
-        const legacyTask: DaemonTask = { ...task, power: { minBatteryPercent: 50 } };
-        const snapshot = battery({ source: "battery", percent: 40, at });
-        const none = inputsWith({});
+        const { readTickPower } = await import("./scheduler");
+        const now = new Date("2026-12-04T03:00:00Z");
+        // A task as stored before the power rules: the field is no longer in DaemonTask.
+        const legacyTask: DaemonTask = Object.assign({ ...task }, { power: { minBatteryPercent: 50 } });
+        const snapshot = battery({ source: "battery", percent: 40, at: now.getTime() });
+        const tick = (gates: Record<string, unknown>) =>
+            readTickPower({
+                tasks: [legacyTask],
+                now,
+                inputs: () => inputsWith(gates),
+                overrides: () => open,
+                readSignals: async () => snapshot,
+            });
 
-        const legacy = decide({
-            gate: "daemon.purge",
-            legacy: legacyTask.power,
-            inputs: none,
-            snapshot,
-            overrides: open,
-            now: at,
-        });
-        expect(legacy.run).toBe(false);
-        expect(legacy.run ? null : legacy.hold.rule.origin).toEqual({ kind: "legacy", minBatteryPercent: 50 });
+        const unmigrated = await tick({});
+        const held = decide({ gate: "daemon.purge", ...unmigrated, now: now.getTime() });
+        expect(held.run).toBe(false);
+        expect(held.run ? null : held.hold.rule.holdWhen).toEqual([{ batteryBelow: 50 }]);
 
-        const off = inputsWith({ "daemon.purge": { preset: "off" } });
-        const gate = decide({
-            gate: "daemon.purge",
-            legacy: legacyTask.power,
-            inputs: off,
-            snapshot,
-            overrides: open,
-            now: at,
-        });
-        expect(gate.run).toBe(true);
+        const userRule = await tick({ "daemon.purge": { preset: "off" } });
+        expect(decide({ gate: "daemon.purge", ...userRule, now: now.getTime() }).run).toBe(true);
     });
 
     test("readTickPower reads no signal when no due task has a rule, and one read for every due rule", async () => {

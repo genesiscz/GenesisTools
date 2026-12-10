@@ -5,7 +5,7 @@ import { checkGateKey, gateInfo, listGates } from "./catalog";
 import { conditionText } from "./conditions";
 import { decide, describeHold, neededSignals, OUTER_DECISION_TTL_MS } from "./decide";
 import { diffSnapshots, policyThresholds } from "./events";
-import { parseConditionText, parsePolicy, policyRevision } from "./policy";
+import { parseConditionText, parsePolicy, policyRevision, withSeededGates } from "./policy";
 import type { GateOverrides, PowerInputs, PowerPolicy } from "./types";
 
 const NOW = 1_800_000_000_000;
@@ -330,18 +330,28 @@ describe("decide", () => {
         ).toMatchObject({ why: { kind: "unknown-gate" } });
     });
 
-    test("a legacy daemon minimum applies until a gate entry exists", () => {
-        const inputs = inputsOf(undefined);
-        const legacy = { minBatteryPercent: 70 };
+    test("a seeded rule holds a gate without an entry, and never replaces an entry the user set", () => {
+        const check = checkGateKey("daemon.disk-cold-compress");
+        if (!check.ok) {
+            throw new Error(check.message);
+        }
+
+        const seeds = [{ key: check.key, rule: { holdWhen: [{ batteryBelow: 70 }] } }];
+        const seeded = (inputs: PowerInputs): PowerInputs => ({
+            ...inputs,
+            policy: withSeededGates(inputs.policy, seeds),
+        });
         const verdict = decide({
             gate: "daemon.disk-cold-compress",
-            legacy,
-            inputs,
+            inputs: seeded(inputsOf(undefined)),
             snapshot: ON_BATTERY_64,
             overrides: NO_OVERRIDES,
             now: NOW,
         });
-        expect(verdict).toMatchObject({ run: false, hold: { action: "defer", rule: { origin: { kind: "legacy" } } } });
+        expect(verdict).toMatchObject({
+            run: false,
+            hold: { action: "defer", rule: { origin: { kind: "gate", key: "daemon.disk-cold-compress" } } },
+        });
         if (!verdict.run) {
             expect(
                 describeHold(verdict, { where: "daemon task disk-cold-compress", command: "cold-compress" })
@@ -352,8 +362,7 @@ describe("decide", () => {
         expect(
             decide({
                 gate: "daemon.disk-cold-compress",
-                legacy,
-                inputs: entry,
+                inputs: seeded(entry),
                 snapshot: ON_BATTERY_64,
                 overrides: NO_OVERRIDES,
                 now: NOW,

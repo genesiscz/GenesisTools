@@ -25,16 +25,6 @@ export interface MissedRunPolicy {
     times?: string[];
 }
 
-/**
- * LEGACY: the battery minimum a task carried before the power rules. `migrateDaemonPower` moves it into the rule of
- * the task's gate `daemon.<name>` and removes the field; until then the scheduler still reads it (a gate entry wins).
- */
-export interface TaskPowerPolicy {
-    /** Defer the run while the internal battery is under this percent, on AC power as on battery. A Mac without a
-     *  battery, or a failed power read, runs it. */
-    minBatteryPercent?: number;
-}
-
 /** Why a run happened, recorded in its run log. */
 /** Why a run started: its slot came, a missed slot is caught up, a retry-at retry, or `tools daemon run` by hand. */
 export type RunReason = "scheduled" | "catch-up" | "retry" | "manual";
@@ -56,8 +46,6 @@ export interface DaemonTask {
     priority?: TaskPriority;
     /** Time-of-day tasks only: what to do when a run was missed. Default: `{ mode: "asap" }`. */
     missedRun?: MissedRunPolicy;
-    /** LEGACY battery minimum, read until `migrateDaemonPower` moves it into the power rules (`daemon.<name>`). */
-    power?: TaskPowerPolicy;
 }
 
 export interface DaemonConfig {

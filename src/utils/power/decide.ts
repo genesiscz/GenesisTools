@@ -17,14 +17,8 @@ import type {
 /** A leaked GT_POWER_DECIDED in a long-lived child stops counting after this. */
 export const OUTER_DECISION_TTL_MS = 3 * 3_600_000;
 
-export interface LegacyPower {
-    /** A daemon task's `power.minBatteryPercent`, until the migration moved it into the rules. */
-    minBatteryPercent?: number;
-}
-
 export interface DecideInput {
     gate: GateId;
-    legacy?: LegacyPower;
     inputs: PowerInputs;
     snapshot: PowerSnapshot;
     overrides: GateOverrides;
@@ -34,10 +28,10 @@ export interface DecideInput {
 export type PlanInput = Omit<DecideInput, "snapshot">;
 
 /**
- * The rule that applies to a gate: its exact entry, else the longest `<prefix>.*` entry, else a legacy daemon
- * minimum, else its domain's preset. Null: no rule, the gate runs.
+ * The rule that applies to a gate: its exact entry, else the longest `<prefix>.*` entry, else its domain's preset.
+ * Null: no rule, the gate runs.
  */
-export function resolveRule(input: { policy: PowerPolicy; gate: GateId; legacy?: LegacyPower }): ResolvedRule | null {
+export function resolveRule(input: { policy: PowerPolicy; gate: GateId }): ResolvedRule | null {
     const info = gateInfo(input.gate);
     if (!info) {
         return null;
@@ -60,11 +54,6 @@ export function resolveRule(input: { policy: PowerPolicy; gate: GateId; legacy?:
         }
 
         return fromPreset({ policy: input.policy, name: rule.preset, origin });
-    }
-
-    const min = input.legacy?.minBatteryPercent;
-    if (min !== undefined) {
-        return { preset: null, holdWhen: [{ batteryBelow: min }], origin: { kind: "legacy", minBatteryPercent: min } };
     }
 
     const domainPreset = input.policy[info.domain].preset;
@@ -125,7 +114,7 @@ function beforeReading(input: PlanInput): PreRule {
         }
     }
 
-    const rule = resolveRule({ policy: input.inputs.policy, gate, legacy: input.legacy });
+    const rule = resolveRule({ policy: input.inputs.policy, gate });
     if (rule === null) {
         return { done: true, verdict: { gate, run: true, why: { kind: "no-rule" } } };
     }
@@ -192,14 +181,10 @@ export function decide(input: DecideInput): GateVerdict {
     return { gate: input.gate, run: true, why: { kind: "clear", rule: pre.rule } };
 }
 
-/** "the rule for pre-push.*", "the dev default", "the task's battery minimum". */
+/** "the rule for pre-push.*", "the dev default". */
 export function describeOrigin(origin: RuleOrigin): string {
     if (origin.kind === "gate") {
         return `the rule for ${origin.key}`;
-    }
-
-    if (origin.kind === "legacy") {
-        return `the task's battery minimum of ${origin.minBatteryPercent}%`;
     }
 
     return `the ${origin.domain} default`;

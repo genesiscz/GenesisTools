@@ -1,5 +1,13 @@
 import { checkGateKey, createPowerStore, type GateRule } from "@genesiscz/utils/power";
-import { daemonGateId, ensureStorage, getTask, removeTask, upsertTask } from "./config";
+import {
+    daemonGateId,
+    ensureStorage,
+    getTask,
+    hasLegacyPower,
+    migrateDaemonPower,
+    removeTask,
+    upsertTask,
+} from "./config";
 import { parseInterval } from "./interval";
 import { isValidTaskName } from "./run-log-name";
 import type { DaemonTask, RunLogRetention, TaskPriority } from "./types";
@@ -49,10 +57,16 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
 
     await ensureStorage();
 
-    const existing = await getTask(opts.name);
+    let existing = await getTask(opts.name);
 
     if (existing && !opts.overwrite) {
         return false;
+    }
+
+    if (existing && hasLegacyPower(existing)) {
+        // Its battery minimum moves into the power rules first, so the rewrite below cannot drop it.
+        await migrateDaemonPower();
+        existing = await getTask(opts.name);
     }
 
     const task: DaemonTask = {
@@ -72,8 +86,6 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
               ? { priority: opts.priority }
               : {}),
         ...(existing?.missedRun ? { missedRun: existing.missedRun } : {}),
-        // A legacy minimum stays until migrateDaemonPower moves it (the daemon start does).
-        ...(existing?.power ? { power: existing.power } : {}),
     };
 
     await upsertTask(task);

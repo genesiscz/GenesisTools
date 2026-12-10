@@ -66,12 +66,16 @@ describe("validateTaskPatch battery minimum", () => {
 });
 
 describe("migrateDaemonPower", () => {
-    function task(name: string, power?: DaemonTask["power"]): DaemonTask {
-        return { name, command: "true", every: "every 1 hour", retries: 0, enabled: true, ...(power ? { power } : {}) };
+    /** A task as stored before the power rules: `power` is no longer a field of DaemonTask. */
+    function task(name: string, power?: { minBatteryPercent?: number }): DaemonTask {
+        return Object.assign(
+            { name, command: "true", every: "every 1 hour", retries: 0, enabled: true },
+            power ? { power } : {}
+        );
     }
 
     test("moves each battery minimum into its gate rule, keeps a rule the user set, removes task.power, and a second run changes nothing", async () => {
-        const { getTask, migrateDaemonPower, upsertTask } = await import("./config");
+        const { getTask, hasLegacyPower, migrateDaemonPower, upsertTask } = await import("./config");
         const { createPowerStore } = await import("@genesiscz/utils/power");
         const store = createPowerStore();
         await upsertTask(task("mig-a", { minBatteryPercent: 40 }));
@@ -87,8 +91,8 @@ describe("migrateDaemonPower", () => {
         expect(gates["daemon.mig-a"]).toEqual({ holdWhen: [{ batteryBelow: 40 }] });
         expect(gates["daemon.mig-b"]).toEqual({ preset: "off" });
         expect(gates["daemon.mig-c"]).toBeUndefined();
-        expect((await getTask("mig-a"))?.power).toBeUndefined();
-        expect((await getTask("mig-b"))?.power).toBeUndefined();
+        expect(hasLegacyPower((await getTask("mig-a")) ?? {})).toBe(false);
+        expect(hasLegacyPower((await getTask("mig-b")) ?? {})).toBe(false);
 
         const revision = store.read().revision;
         const second = await migrateDaemonPower({ store });
@@ -97,7 +101,7 @@ describe("migrateDaemonPower", () => {
     });
 
     test("a crash between the two writes repeats harmlessly: the rule stays, the field goes", async () => {
-        const { getTask, migrateDaemonPower, upsertTask } = await import("./config");
+        const { getTask, hasLegacyPower, migrateDaemonPower, upsertTask } = await import("./config");
         const { createPowerStore } = await import("@genesiscz/utils/power");
         const store = createPowerStore();
         await upsertTask(task("mig-crash", { minBatteryPercent: 25 }));
@@ -112,27 +116,25 @@ describe("migrateDaemonPower", () => {
 
         expect(result.removed).toEqual(["mig-crash"]);
         expect(store.read().revision).toBe(revision);
-        expect((await getTask("mig-crash"))?.power).toBeUndefined();
+        expect(hasLegacyPower((await getTask("mig-crash")) ?? {})).toBe(false);
     });
 });
 
 describe("updateTask battery minimum", () => {
     test("N writes the rule of daemon.<task>, off writes the off preset, and task.power goes", async () => {
-        const { getTask, updateTask, upsertTask } = await import("./config");
+        const { getTask, hasLegacyPower, updateTask, upsertTask } = await import("./config");
         const { createPowerStore } = await import("@genesiscz/utils/power");
         const store = createPowerStore();
-        await upsertTask({
-            name: "upd-power",
-            command: "true",
-            every: "every 1 hour",
-            retries: 0,
-            enabled: true,
-            power: { minBatteryPercent: 10 },
-        });
+        await upsertTask(
+            Object.assign(
+                { name: "upd-power", command: "true", every: "every 1 hour", retries: 0, enabled: true },
+                { power: { minBatteryPercent: 10 } }
+            )
+        );
 
         await updateTask("upd-power", { minBatteryPercent: 60 }, { store });
         expect(store.read().policy.tooling.gates["daemon.upd-power"]).toEqual({ holdWhen: [{ batteryBelow: 60 }] });
-        expect((await getTask("upd-power"))?.power).toBeUndefined();
+        expect(hasLegacyPower((await getTask("upd-power")) ?? {})).toBe(false);
 
         await updateTask("upd-power", { minBatteryPercent: null }, { store });
         expect(store.read().policy.tooling.gates["daemon.upd-power"]).toEqual({ preset: "off" });

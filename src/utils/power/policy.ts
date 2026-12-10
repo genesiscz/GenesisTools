@@ -238,6 +238,25 @@ export function domainOfKey(key: string): Domain | null {
     return check.ok ? check.domain : null;
 }
 
+/**
+ * The policy with each rule as its gate's entry where the gate has none: what the `seed-gates` op writes, in memory.
+ * The daemon reads a task's unmigrated battery minimum this way until `migrateDaemonPower` has moved it.
+ */
+export function withSeededGates(
+    policy: PowerPolicy,
+    rules: ReadonlyArray<{ key: GateKey; rule: GateRule }>
+): PowerPolicy {
+    const next = structuredClone(policy);
+    for (const { key, rule } of rules) {
+        const domain = domainOfKey(key);
+        if (domain !== null && !Object.hasOwn(next[domain].gates, key)) {
+            next[domain].gates[key] = rule;
+        }
+    }
+
+    return next;
+}
+
 /** Every entry of both domains, keyed as in the config. */
 export function gateEntries(policy: PowerPolicy): Array<{ key: GateKey; domain: Domain; rule: GateRule }> {
     const entries: Array<{ key: GateKey; domain: Domain; rule: GateRule }> = [];

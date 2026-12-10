@@ -172,9 +172,7 @@ export function ruleText(gate: PowerGateView): string {
             ? rule.origin.key === gate.info.id
                 ? "own rule"
                 : `from ${rule.origin.key}`
-            : rule.origin.kind === "domain"
-              ? `${rule.origin.domain} default`
-              : `task minimum ${rule.origin.minBatteryPercent}%`;
+            : `${rule.origin.domain} default`;
     const what =
         rule.preset === null
             ? rule.holdWhen.map((condition) => conditionText(condition)).join(" OR ")

@@ -7,7 +7,7 @@ import type { Dims } from "@genesiscz/utils/metrics";
 import { metrics } from "@genesiscz/utils/metrics";
 import { type GateId, gateInfo, type RunnableGateId } from "./catalog";
 import { conditionText, signalValue } from "./conditions";
-import { decide, describeHold, type LegacyPower, neededSignals } from "./decide";
+import { decide, describeHold, neededSignals } from "./decide";
 import { describeEvent, type PowerEvent } from "./events";
 import { createPowerStore, type PowerStore } from "./store";
 import type { GateCaller, GateOverrides, GateVerdict, HeldVerdict, PowerInputs } from "./types";
@@ -75,18 +75,13 @@ export function emptySnapshot(at: number): PowerSnapshot {
  * Decides one gate. Reads the rules (sync) and only the power signals the gate's rule needs; reports nothing.
  * `enforceGate` and `runGated` add the sentence, the log line and the metrics.
  */
-export async function evaluateGate(input: {
-    gate: GateId;
-    legacy?: LegacyPower;
-    runtime?: GateRuntime;
-}): Promise<GateVerdict> {
+export async function evaluateGate(input: { gate: GateId; runtime?: GateRuntime }): Promise<GateVerdict> {
     const runtime = input.runtime ?? {};
     const now = (runtime.now ?? Date.now)();
     const inputs = storeOf(runtime).read();
     warnProblemsOnce(inputs);
     const plan = {
         gate: input.gate,
-        legacy: input.legacy,
         inputs,
         overrides: runtime.overrides ?? readOverrides(),
         now,

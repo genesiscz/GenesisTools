@@ -23,7 +23,7 @@ import {
     reportHold,
 } from "@genesiscz/utils/power";
 import { wakefulSleep } from "@genesiscz/utils/wakeful";
-import { daemonGateId, loadConfig } from "./config";
+import { daemonGateId, loadConfig, withLegacyMinimums } from "./config";
 import { computeNextRunAt, parseInterval } from "./interval";
 import { listRunsForTask } from "./log-reader";
 import { latestSlotAtOrBefore, missedRunOf, PRIORITY_RANK, planAfterRun, planDueRun, priorityOf } from "./missed-run";
@@ -385,7 +385,9 @@ export async function readTickPower(input: {
     readSignals: (names: PowerSignalName[]) => Promise<PowerSnapshot>;
     timeoutMs?: number;
 }): Promise<TickPower> {
-    const inputs = input.inputs();
+    const read = input.inputs();
+    // A battery minimum the migration has not moved yet still holds, as the rule it will become.
+    const inputs = { ...read, policy: withLegacyMinimums(read.policy, input.tasks) };
     const overrides = input.overrides();
     const at = input.now.getTime();
     if (!warnedPowerProblems && inputs.problems.length > 0) {
@@ -395,7 +397,7 @@ export async function readTickPower(input: {
 
     const names = new Set<PowerSignalName>();
     for (const task of input.tasks) {
-        const plan = { gate: daemonGateId(task.name), legacy: task.power, inputs, overrides, now: at };
+        const plan = { gate: daemonGateId(task.name), inputs, overrides, now: at };
         for (const name of neededSignals(plan)) {
             names.add(name);
         }
@@ -587,11 +589,10 @@ export function dispatchDueTasks(options: {
     }
 }
 
-/** The task's gate `daemon.<name>`: its rule, else the legacy `task.power` minimum, else the tooling default. */
+/** The task's gate `daemon.<name>`: its rule (an unmigrated battery minimum included), else the tooling default. */
 function decideTask(input: { task: DaemonTask; power: TickPower; now: Date }): GateVerdict {
     const verdict = decide({
         gate: daemonGateId(input.task.name),
-        legacy: input.task.power,
         inputs: input.power.inputs,
         snapshot: input.power.snapshot,
         overrides: input.power.overrides,

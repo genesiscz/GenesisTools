@@ -8,7 +8,9 @@ import {
     type GateId,
     type GateKey,
     type GateRule,
+    type PowerPolicy,
     type PowerStore,
+    withSeededGates,
 } from "@genesiscz/utils/power";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { Storage } from "@genesiscz/utils/storage/storage";
@@ -276,9 +278,9 @@ function applyPatch(task: DaemonTask, patch: TaskPatch): void {
         }
     }
 
-    if (patch.minBatteryPercent !== undefined) {
+    if (patch.minBatteryPercent !== undefined && hasLegacyPower(task)) {
         // The rule now lives in the power rules (`updateTask` wrote it); a legacy minimum would only confuse a reader.
-        delete task.power;
+        Reflect.deleteProperty(task, "power");
     }
 
     if (patch.description !== undefined) {
@@ -357,6 +359,65 @@ export function batteryMinimumRule(percent: number): GateRule {
     return { holdWhen: [{ batteryBelow: percent }] };
 }
 
+/** A task as stored before the power rules: `power.minBatteryPercent`, a field `DaemonTask` no longer has. */
+interface LegacyPowerFields {
+    power: { minBatteryPercent?: unknown };
+}
+
+/** True while a stored task still carries the legacy `power` field that `migrateDaemonPower` moves. */
+export function hasLegacyPower<T extends object>(task: T): task is T & LegacyPowerFields {
+    return "power" in task && typeof task.power === "object" && task.power !== null;
+}
+
+function legacyMinimum(task: LegacyPowerFields): number | undefined {
+    const min = task.power.minBatteryPercent;
+    return typeof min === "number" ? min : undefined;
+}
+
+export interface LegacyPowerEntry {
+    task: string;
+    /** Undefined: the field holds no minimum, and the migration only removes it. */
+    min: number | undefined;
+    /** The rule of the task's gate the minimum stands for; null without a minimum, or for a gate never held. */
+    seed: { key: GateKey; rule: GateRule } | null;
+    /** Why a minimum has no seed: its gate is never held, so the minimum never had an effect. */
+    dropped?: string;
+}
+
+/** Every task that still carries the legacy field, with the rule its battery minimum stands for. */
+export function legacyPowerEntries(tasks: readonly DaemonTask[]): LegacyPowerEntry[] {
+    const entries: LegacyPowerEntry[] = [];
+    for (const task of tasks) {
+        if (!hasLegacyPower(task)) {
+            continue;
+        }
+
+        const min = legacyMinimum(task);
+        if (min === undefined) {
+            entries.push({ task: task.name, min, seed: null });
+            continue;
+        }
+
+        const check = checkGateKey(daemonGateId(task.name));
+        entries.push(
+            check.ok
+                ? { task: task.name, min, seed: { key: check.key, rule: batteryMinimumRule(min) } }
+                : { task: task.name, min, seed: null, dropped: check.message }
+        );
+    }
+
+    return entries;
+}
+
+/**
+ * The power rules with each unmigrated battery minimum in place, as `migrateDaemonPower` will seed it: a gate entry
+ * the user set wins. Readers use it until the migration has run (it runs at the daemon start).
+ */
+export function withLegacyMinimums(policy: PowerPolicy, tasks: readonly DaemonTask[]): PowerPolicy {
+    const seeds = legacyPowerEntries(tasks).flatMap((entry) => (entry.seed ? [entry.seed] : []));
+    return seeds.length === 0 ? policy : withSeededGates(policy, seeds);
+}
+
 export interface DaemonPowerMigration {
     /** Tasks whose battery minimum was offered to the rules (`seed-gates` keeps a rule the gate already has). */
     seeded: string[];
@@ -373,31 +434,24 @@ export interface DaemonPowerMigration {
  */
 export async function migrateDaemonPower(options: { store?: PowerStore } = {}): Promise<DaemonPowerMigration> {
     const config = await loadConfig();
-    const legacy = config.tasks.filter((task) => task.power !== undefined);
-    if (legacy.length === 0) {
+    const entries = legacyPowerEntries(config.tasks);
+    if (entries.length === 0) {
         return { seeded: [], removed: [] };
     }
 
-    const rules: Array<{ key: GateKey; rule: GateRule }> = [];
-    const seeded: string[] = [];
-    const moved = new Map<string, number | undefined>();
-    for (const task of legacy) {
-        const min = task.power?.minBatteryPercent;
-        moved.set(task.name, min);
-        if (min === undefined) {
-            continue;
-        }
-
-        const check = checkGateKey(daemonGateId(task.name));
-        if (!check.ok) {
+    for (const entry of entries) {
+        if (entry.dropped !== undefined) {
             // Such a gate is never held, so the minimum already had no effect; it is dropped with the field.
-            logger.warn({ task: task.name, min, reason: check.message }, "[daemon] battery minimum dropped");
-            continue;
+            logger.warn(
+                { task: entry.task, min: entry.min, reason: entry.dropped },
+                "[daemon] battery minimum dropped"
+            );
         }
-
-        rules.push({ key: check.key, rule: batteryMinimumRule(min) });
-        seeded.push(task.name);
     }
+
+    const rules = entries.flatMap((entry) => (entry.seed ? [entry.seed] : []));
+    const seeded = entries.filter((entry) => entry.seed !== null).map((entry) => entry.task);
+    const moved = new Map(entries.map((entry) => [entry.task, entry.min]));
 
     if (rules.length > 0) {
         await (options.store ?? createPowerStore()).apply([{ op: "seed-gates", rules }], "daemon migration");
@@ -406,12 +460,8 @@ export async function migrateDaemonPower(options: { store?: PowerStore } = {}): 
     const removed: string[] = [];
     await getStorage().atomicConfigUpdate<DaemonConfig>((raw) => {
         for (const task of Array.isArray(raw.tasks) ? raw.tasks : []) {
-            if (
-                task.power !== undefined &&
-                moved.has(task.name) &&
-                task.power.minBatteryPercent === moved.get(task.name)
-            ) {
-                delete task.power;
+            if (hasLegacyPower(task) && moved.has(task.name) && legacyMinimum(task) === moved.get(task.name)) {
+                Reflect.deleteProperty(task, "power");
                 removed.push(task.name);
             }
         }

@@ -90,13 +90,10 @@ export interface PowerInputs {
     revision: string;
 }
 
-export type RuleOrigin =
-    | { kind: "gate"; key: string; domain: Domain }
-    | { kind: "legacy"; minBatteryPercent: number }
-    | { kind: "domain"; domain: Domain };
+export type RuleOrigin = { kind: "gate"; key: string; domain: Domain } | { kind: "domain"; domain: Domain };
 
 export interface ResolvedRule {
-    /** The preset's name; null for a gate's own conditions or a legacy minimum. */
+    /** The preset's name; null for a gate's own conditions. */
     preset: string | null;
     holdWhen: readonly PowerCondition[];
     origin: RuleOrigin;
