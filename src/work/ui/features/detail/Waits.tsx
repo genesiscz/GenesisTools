@@ -88,11 +88,8 @@ function WaitBlock({ data }: { data: ShowResult }) {
     if (wait === undefined) {
         return (
             <div className="flex flex-col gap-1" data-section="wait">
-                <Hint>
-                    Not waiting for anyone. Name a person, a role or a team; a trigger can clear the wait later. Or
-                    snooze it until a day.
-                </Hint>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
+                    <span className="text-muted-foreground">Not waiting for anyone.</span>
                     <PickerField
                         label="Who it waits for"
                         shown={<span className="work-link">Set who it waits for</span>}
@@ -261,9 +258,7 @@ function TriggersBlock({ data }: { data: ShowResult }) {
 
     return (
         <div className="flex flex-col gap-2" data-section="triggers">
-            {defs.length === 0 ? (
-                <Hint>No trigger. A trigger watches an MR, a PR, an ADO work item or a day, and fires once.</Hint>
-            ) : (
+            {defs.length === 0 ? null : (
                 <ul className="m-0 flex list-none flex-col gap-2 p-0">
                     {defs.map((def) => {
                         const row = rows.get(def.id);
@@ -333,8 +328,16 @@ function TriggersBlock({ data }: { data: ShowResult }) {
             {adding ? (
                 <TriggerAdd data={data} kinds={kinds} onDone={() => setAdding(false)} />
             ) : (
-                <div>
-                    <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+                <div className="flex flex-wrap items-center gap-2">
+                    {defs.length === 0 && (
+                        <span className="text-[0.8125rem] text-muted-foreground">No trigger yet.</span>
+                    )}
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        title="A trigger watches an MR, a PR, an ADO work item or a day, and fires once."
+                        onClick={() => setAdding(true)}
+                    >
                         Add a trigger
                     </Button>
                 </div>

@@ -8,6 +8,7 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Input } from "@ui/vitrinka/atoms/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import { middleSplit } from "./model";
 
 /** The store's own words for a refused write, small enough to sit under a field. */
 export function InlineError({ error }: { error: unknown }) {
@@ -34,19 +35,33 @@ export function PropRow({ label, field, children }: { label: string; field: stri
 
 /**
  * The look of rendered markdown in the panel: lists keep their markers, a code block sits in its own box with its own
- * scroll, a long word or address wraps, and every heading stays smaller than the item's title.
+ * scroll, and a long word, address or path wraps (each wrapped line of inline code keeps its own box). The headings of
+ * the text stay at the text's own size and differ by weight alone, so every section heading of the panel stands above
+ * them and a heading inside the text never reads as a field or a part of the item.
  */
 export const MARKDOWN_CLASS = [
-    "min-w-0 max-w-full text-[0.8125rem] [overflow-wrap:anywhere]",
-    "[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_p+p]:mt-2",
-    "[&_h1]:mt-3 [&_h1]:mb-1 [&_h1]:text-[0.9375rem] [&_h1]:font-semibold",
-    "[&_h2]:mt-3 [&_h2]:mb-1 [&_h2]:text-[0.875rem] [&_h2]:font-semibold",
-    "[&_h3]:mt-2 [&_h3]:mb-1 [&_h3]:text-[0.8125rem] [&_h3]:font-semibold",
-    "[&_h4]:mt-2 [&_h4]:text-[0.8125rem] [&_h4]:font-medium [&_h5]:text-[0.8125rem] [&_h6]:text-[0.8125rem]",
+    "min-w-0 max-w-full text-[0.8125rem] leading-[1.6] [overflow-wrap:anywhere] [&>:first-child]:mt-0",
+    "[&_p]:my-0 [&_p+p]:mt-2 [&_ul]:my-1 [&_ol]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5",
+    "[&_h1]:mt-5 [&_h1]:mb-1 [&_h1]:text-[0.8125rem] [&_h1]:font-semibold",
+    "[&_h2]:mt-3 [&_h2]:mb-0.5 [&_h2]:text-[0.8125rem] [&_h2]:font-medium",
+    "[&_h3]:mt-3 [&_h3]:mb-0.5 [&_h3]:text-[0.8125rem] [&_h3]:font-medium [&_h3]:text-muted-foreground",
+    "[&_h4]:mt-2 [&_h4]:text-[0.8125rem] [&_h4]:font-medium [&_h4]:text-muted-foreground [&_h5]:text-[0.8125rem] [&_h6]:text-[0.8125rem]",
     "[&_pre]:my-2 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-[var(--work-hairline)] [&_pre]:bg-[var(--work-wash)] [&_pre]:p-2 [&_pre]:[overflow-wrap:normal]",
-    "[&_pre_code]:whitespace-pre [&_code]:font-mono [&_code]:text-xs [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-[var(--work-wash)] [&_:not(pre)>code]:px-1",
+    "[&_pre_code]:whitespace-pre [&_code]:font-mono [&_code]:text-[0.75rem] [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-[var(--work-wash-strong)] [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-px [&_:not(pre)>code]:[box-decoration-break:clone] [&_:not(pre)>code]:[-webkit-box-decoration-break:clone]",
     "[&_a]:underline [&_a]:break-all [&_img]:max-w-full [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto",
 ].join(" ");
+
+/** A long path or address on one line, cut in the middle; the whole text is its title and its accessible name. */
+export function MiddleText({ text, className }: { text: string; className?: string }) {
+    const [head, tail] = middleSplit(text);
+
+    return (
+        <span className={cn("flex min-w-0", className)} title={text}>
+            <span className="min-w-0 truncate">{head}</span>
+            {tail !== "" && <span className="flex-none whitespace-pre">{tail}</span>}
+        </span>
+    );
+}
 
 /** A quiet line for an empty part: what is missing and how to fill it. */
 export function Hint({ children }: { children: ReactNode }) {

@@ -8,7 +8,7 @@ import { X } from "lucide-react";
 import { useState } from "react";
 import { ItemPicker } from "./ItemPicker";
 import { groupRefs, LINK_KIND_LABEL, type RefLine } from "./model";
-import { Hint, InlineError, ItemLine } from "./parts";
+import { InlineError, ItemLine } from "./parts";
 
 /** "Blocked by" writes a blocks link from the other item to this one, so the blocked item can name its blocker (W2-27). */
 type AddKind = LinkKind | "blocked-by";
@@ -38,38 +38,39 @@ export function References({ data, onOpenItem }: { data: ShowResult; onOpenItem:
 
     return (
         <div className="flex flex-col gap-3" data-section="refs">
-            {groups.length === 0 ? (
-                <Hint>No references. Link a related item, a duplicate or a blocker below.</Hint>
-            ) : (
-                groups.map((group) => (
-                    <div key={group.key} className="flex flex-col" data-refs={group.key}>
-                        <p className="text-xs text-muted-foreground">{group.label}</p>
-                        {group.lines.map((line) => (
-                            <ItemLine
-                                key={`${line.from}>${line.kind}>${line.to}`}
-                                itemRef={line.other}
-                                onOpenItem={onOpenItem}
-                                trailing={
-                                    <>
-                                        {line.slot !== undefined && <span className="work-ref">{line.slot}</span>}
-                                        {line.linkKind !== undefined && (
-                                            <IconButton
-                                                size="sm"
-                                                aria-label={`Remove the link to ${line.other}`}
-                                                icon={<X className="size-3.5" />}
-                                                disabled={unlink.isPending}
-                                                onClick={() => remove(line)}
-                                            />
-                                        )}
-                                    </>
-                                }
-                            />
-                        ))}
-                    </div>
-                ))
-            )}
+            {groups.length === 0
+                ? null
+                : groups.map((group) => (
+                      <div key={group.key} className="flex flex-col" data-refs={group.key}>
+                          <p className="text-xs text-muted-foreground">{group.label}</p>
+                          {group.lines.map((line) => (
+                              <ItemLine
+                                  key={`${line.from}>${line.kind}>${line.to}`}
+                                  itemRef={line.other}
+                                  onOpenItem={onOpenItem}
+                                  trailing={
+                                      <>
+                                          {line.slot !== undefined && <span className="work-ref">{line.slot}</span>}
+                                          {line.linkKind !== undefined && (
+                                              <IconButton
+                                                  size="sm"
+                                                  aria-label={`Remove the link to ${line.other}`}
+                                                  icon={<X className="size-3.5" />}
+                                                  disabled={unlink.isPending}
+                                                  onClick={() => remove(line)}
+                                              />
+                                          )}
+                                      </>
+                                  }
+                              />
+                          ))}
+                      </div>
+                  ))}
             <InlineError error={unlink.error} />
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+                {groups.length === 0 && (
+                    <span className="text-[0.8125rem] text-muted-foreground">No references yet.</span>
+                )}
                 <Combobox
                     label="Kind of the new link"
                     trigger="quiet"

@@ -10,6 +10,7 @@ import {
     childTypes,
     fieldRows,
     groupRefs,
+    middleSplit,
     parseHours,
     pointerView,
     progressOf,
@@ -307,5 +308,20 @@ describe("waits, triggers and close checks (spec WorkWaitsTriggers P6)", () => {
             meta: "https://example.com/pr/4",
             tone: "success",
         });
+    });
+});
+
+describe("detail layout helpers", () => {
+    test("a long path keeps its file name whole and cuts the head", () => {
+        const path = "/Users/example/Projects/demo-suite/services/export/src/main/kotlin/LineFormatter.kt:118";
+        const [head, tail] = middleSplit(path);
+        expect(tail).toBe("/LineFormatter.kt:118");
+        expect(head + tail).toBe(path);
+    });
+
+    test("a short text is not cut, and a tail without a near slash keeps its last characters", () => {
+        expect(middleSplit("/src/app.ts:12")).toEqual(["/src/app.ts:12", ""]);
+        const long = "x".repeat(80);
+        expect(middleSplit(long)[1]).toHaveLength(28);
     });
 });

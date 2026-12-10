@@ -898,3 +898,17 @@ export function childTypes(parentType: string): ItemType[] {
     const containers: ItemType[] = parentType === "epic" ? [] : ["feature", "epic"];
     return [...first, ...rest, ...containers.filter((type) => !first.includes(type))];
 }
+
+/**
+ * Where a long path or address is cut in the middle: the head, which the row truncates, and the tail it always keeps
+ * whole (the file name with its line, or the last characters), so the part a person looks for stays visible.
+ */
+export function middleSplit(text: string, tailChars = 28): [string, string] {
+    if (text.length <= tailChars * 2) {
+        return [text, ""];
+    }
+
+    const slash = text.lastIndexOf("/");
+    const tail = slash > 0 && text.length - slash <= tailChars + 12 ? text.slice(slash) : text.slice(-tailChars);
+    return [text.slice(0, text.length - tail.length), tail];
+}
