@@ -313,7 +313,7 @@ export async function updateTask(
 
         const rule: GateRule =
             patch.minBatteryPercent === null ? { preset: "off" } : batteryMinimumRule(patch.minBatteryPercent);
-        await (options.store ?? createPowerStore()).apply([{ op: "set-gate", key, rule }], "tools daemon config set");
+        await (options.store ?? createPowerStore()).apply([{ op: "set-gate", key, rule }], "daemon config set");
         logger.info({ task: name, gate: key, rule }, "[daemon] task power rule set");
     }
 
@@ -400,7 +400,7 @@ export async function migrateDaemonPower(options: { store?: PowerStore } = {}): 
     }
 
     if (rules.length > 0) {
-        await (options.store ?? createPowerStore()).apply([{ op: "seed-gates", rules }], "tools daemon (migration)");
+        await (options.store ?? createPowerStore()).apply([{ op: "seed-gates", rules }], "daemon migration");
     }
 
     const removed: string[] = [];
