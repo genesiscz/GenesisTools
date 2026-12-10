@@ -986,6 +986,10 @@ describe("askHubServer and ensureHubServer", () => {
         expect(await ensureHubServer({ probe: absent, start: startOne, stampPath })).toBe("started");
         expect(await ensureHubServer({ probe: absent, start: startOne, stampPath })).toBe("started recently");
         expect(starts).toHaveLength(1);
+        // A server that drained on purpose (new code) gets its successor at once; the five minutes hold back crashes.
+        expect(await ensureHubServer({ probe: absent, start: startOne, stampPath, afterDrain: true })).toBe("started");
+        expect(starts).toHaveLength(2);
+        starts.pop();
         expect(await ensureHubServer({ probe: absent, start: startOne, stampPath, now: Date.now() + 6 * 60_000 })).toBe(
             "started"
         );
