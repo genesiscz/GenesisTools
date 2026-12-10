@@ -1,10 +1,14 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { executeHandoffActions, getHandoff, type HandoffDeps, postHandoff } from "@app/handoff/executor";
 import { byFor, freshEnv, type TestEnv } from "@app/handoff/test-utils";
+import { getConfigPath, getTask } from "@genesiscz/utils/daemon/config";
+import { unregisterTask } from "@genesiscz/utils/daemon/register";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { workMethods } from "@genesiscz/utils/work/api";
 import { changeSummary } from "@genesiscz/utils/work/changes";
 import { originFor } from "@genesiscz/utils/work/connectors/types";
@@ -52,6 +56,7 @@ import {
     trackerSettings,
     typeLabels,
 } from "./connectors/tracker";
+import { TRIGGER_TASK_NAME, triggerPort } from "./triggers";
 
 const actor: Actor = {
     kind: "agent",
@@ -1522,5 +1527,37 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
         expect((await commandOf("sprints")).flags).toEqual(
             expect.arrayContaining(["--project", "--projects", "--current"])
         );
+    });
+
+    test("triggers-install is the triggersInstall method, so it takes --dry-run and --json like every write", async () => {
+        const install = await commandOf("triggersInstall");
+        expect(install.aliases).toContain("triggers-install");
+        expect(install.args).toEqual([]);
+        expect(install.flags).toEqual(expect.arrayContaining(["--json", "--dry-run"]));
+    });
+});
+
+describe("the trigger port's daemon task (w_zm8kipdk)", () => {
+    test("install registers work-triggers in the sandbox's daemon config, and its dry run writes nothing", async () => {
+        // The test preload points GENESIS_TOOLS_HOME at a temp folder, so the install never reaches the real config.
+        expect(genesisToolsDir()).not.toBe(join(homedir(), ".genesis-tools"));
+        expect(getConfigPath().startsWith(genesisToolsDir())).toBe(true);
+        const port = triggerPort([]);
+        const named = await port.install({ dryRun: true });
+        expect(named).toMatchObject({ task: TRIGGER_TASK_NAME, every: "every 5 minutes" });
+        expect(named.command).toContain(join("work", "triggers", "daemon.ts"));
+        expect(await port.scheduled()).toBe(false);
+
+        try {
+            expect(await port.install({ dryRun: false })).toEqual(named);
+            expect(await port.scheduled()).toBe(true);
+            expect(await getTask(TRIGGER_TASK_NAME)).toMatchObject({
+                every: "every 5 minutes",
+                command: named.command,
+                notify: false,
+            });
+        } finally {
+            await unregisterTask(TRIGGER_TASK_NAME);
+        }
     });
 });

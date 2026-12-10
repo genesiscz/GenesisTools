@@ -1,12 +1,11 @@
 import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
 // lint-rules-ignore: the session to-do items are read from the question tool's decision log until P9's switch
 import { decisionFiles } from "@app/question/lib/decisions/paths";
 // lint-rules-ignore: the session to-do items are read from the question tool's decision log until P9's switch
 import { kindOf, readDecisions } from "@app/question/lib/decisions/store";
 import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
+import { isTaskRegistered, unregisterTask } from "@genesiscz/utils/daemon/register";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -15,11 +14,10 @@ import type { FormatFlags } from "@genesiscz/utils/output/formats";
 import { defineFormatter, emit, type Formatter } from "@genesiscz/utils/output/formatter";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
 import * as p from "@genesiscz/utils/prompts/p";
-import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import { WORK_CLI_POSITIONAL, type WorkMethodName, workApi, workMethods } from "@genesiscz/utils/work/api";
 import { actorLabel } from "@genesiscz/utils/work/changes";
 import { callOptionsOf } from "@genesiscz/utils/work/door";
-import { workFormatters } from "@genesiscz/utils/work/formatters";
+import { triggersTaskFormatter, workFormatters } from "@genesiscz/utils/work/formatters";
 import { type MirrorReport, mirrorSessionTodos } from "@genesiscz/utils/work/legacy/session-todos";
 import { ingestLegacyHandoff } from "@genesiscz/utils/work/legacy/shadow";
 import type { CloseCheck } from "@genesiscz/utils/work/model/item";
@@ -336,55 +334,11 @@ function cliFinishIo(): FinishIo {
     };
 }
 
-/** The daemon task runs a pass every five minutes; each trigger's own next check decides whether it reads. */
-const TRIGGERS_EVERY = "every 5 minutes";
-const TRIGGERS_DAEMON = resolve(import.meta.dir, "../triggers/daemon.ts");
-
-interface TriggersTask {
-    task: string;
-    installed: boolean;
-    every?: string;
-    command?: string;
-}
-
-const triggersTaskFormatter = defineFormatter<TriggersTask>({
-    text: (d) =>
-        d.installed
-            ? [`the daemon task ${d.task} runs the triggers ${d.every ?? ""}`, `  ${d.command ?? ""}`]
-            : [`the daemon task ${d.task} is not installed; no daemon runs the triggers`],
-});
-
-/** Explicit, as `tools hub notify install`: a store write never changes launchd (spec 2026-12-09, P4 decision 6). */
+/**
+ * Explicit, as `tools hub notify install`: a store write never changes launchd (spec 2026-12-09, P4 decision 6). The
+ * install is the triggersInstall method (`triggers-install`), so the Work screen's Install button and every door share it.
+ */
 function registerTriggerTaskCommands(program: Command): void {
-    program
-        .command("triggers-install")
-        .description(`Run the work items' triggers ${TRIGGERS_EVERY} as the daemon task ${TRIGGER_TASK_NAME}`)
-        .option("--json", "print the reply object as JSON")
-        .action(async (opts: { json?: boolean }) => {
-            const command = shellCommandLine([Bun.which("bun") ?? "bun", "run", TRIGGERS_DAEMON]);
-            await registerTask({
-                name: TRIGGER_TASK_NAME,
-                command,
-                every: TRIGGERS_EVERY,
-                priority: "low",
-                retries: 0,
-                timeoutMs: 120_000,
-                notify: false,
-                overwrite: true,
-                description: `Fire the work items' triggers (${toolCommand("work triggers-run")})`,
-            });
-            emitAs(
-                okReply("triggers-install", {
-                    task: TRIGGER_TASK_NAME,
-                    installed: true,
-                    every: TRIGGERS_EVERY,
-                    command,
-                }),
-                triggersTaskFormatter,
-                opts
-            );
-        });
-
     program
         .command("triggers-uninstall")
         .description(`Remove the daemon task ${TRIGGER_TASK_NAME}; saved triggers stay and fire again after an install`)
@@ -472,6 +426,7 @@ export function registerWorkCommands(program: Command): void {
     commands.get("machineSet")?.alias("machine-set");
     commands.get("commentDelete")?.alias("comment-delete");
     commands.get("triggersRun")?.alias("triggers-run");
+    commands.get("triggersInstall")?.alias("triggers-install");
     // Sprints (w_jdvvcrif).
     commands.get("sprintSet")?.alias("sprint-set");
     commands.get("sprintDelete")?.alias("sprint-delete");

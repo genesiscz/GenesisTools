@@ -28,6 +28,7 @@ import {
     treeResultSchema,
     triageRowSchema,
     triggerRunReportSchema,
+    triggersInstallResultSchema,
     triggersResultSchema,
     uiGetResultSchema,
     uiSetResultSchema,
@@ -892,6 +893,14 @@ export const workMethods = {
         effect: "reversible",
         reaches: ["user"],
         doc: "One pass over the due triggers: each fires at most once, clears the wait and tells the inbox. The same pass tells the reminders of due days and old waits, each once (machine.reminders). --dry-run reads the forge and the clock and writes nothing, not even the run state.",
+    }),
+    triggersInstall: defineMethod({
+        name: "triggersInstall",
+        params: z.object({}),
+        result: triggersInstallResultSchema,
+        resultName: `${reply}, data: { task, installed, every, command }`,
+        effect: "reversible",
+        doc: "Install the daemon task work-triggers on this Mac: it runs triggersRun every 5 minutes, and until then a trigger fires only on a manual run. It writes the daemon config and replaces an older task of that name; triggers-uninstall on the CLI removes it. --dry-run names the task and writes nothing.",
     }),
     machineSet: defineMethod({
         name: "machineSet",

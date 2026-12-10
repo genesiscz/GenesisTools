@@ -33,6 +33,7 @@ import {
     type PowerSource,
     type TriggerKind,
     type TriggerPort,
+    type TriggerTask,
 } from "./triggers/types";
 
 function actor(sessionId: string | null, extra: Partial<Actor> = {}): Actor {
@@ -837,7 +838,7 @@ describe("triggers (P3)", () => {
                 };
             },
         };
-        return { kinds: () => [kind], power: async () => power, scheduled: async () => true };
+        return { kinds: () => [kind], power: async () => power, scheduled: async () => true, install: noInstall };
     }
 
     let folder = "";
@@ -1204,7 +1205,7 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
                         : { ok: true, snapshot: "waiting", fired: null };
                 },
             };
-            return { kinds: () => [kind], power: async () => "ac", scheduled: async () => true };
+            return { kinds: () => [kind], power: async () => "ac", scheduled: async () => true, install: noInstall };
         }
 
         function at(now: string): WorkSession {
@@ -1365,7 +1366,12 @@ describe("followups round 2026-12-09: assignee, snooze, outside blockers, sprint
                 normalize: async (input) => ({ ok: true, target: input, label: input }),
                 observe: async () => ({ ok: true, snapshot: "waiting", fired: null }),
             };
-            return { kinds: () => [mr, ado, day], power: async () => "ac", scheduled: async () => true };
+            return {
+                kinds: () => [mr, ado, day],
+                power: async () => "ac",
+                scheduled: async () => true,
+                install: noInstall,
+            };
         }
 
         const mrUrl = "https://forge.example.com/g/p/-/merge_requests/17";
@@ -1594,7 +1600,12 @@ describe("reminders (w_q6oyrv10)", () => {
 
     function session(dryRun = false, scheduled = true): WorkSession {
         const base = ctx("s-a");
-        const port: TriggerPort = { kinds: () => [], power: async () => "ac", scheduled: async () => scheduled };
+        const port: TriggerPort = {
+            kinds: () => [],
+            power: async () => "ac",
+            scheduled: async () => scheduled,
+            install: noInstall,
+        };
         return {
             ctx: { ...base, now: () => clock, ports: { ...base.ports, triggers: port } },
             call: dryRun ? { dryRun: true } : {},
@@ -1620,6 +1631,52 @@ describe("reminders (w_q6oyrv10)", () => {
         (data(await callWork("add", { title, type: "task", due }, s)) as WriteData).items[0].id;
     const machine = (reminders: unknown) =>
         writeFileSync(join(folder, "config.json"), SafeJSON.stringify({ version: 2, machine: { reminders } }));
+
+    test("triggersInstall writes the daemon task through the port, a dry run only names it, a failure says why, and a door without trigger kinds refuses", async () => {
+        const task = { task: "work-triggers", every: "every 5 minutes", command: "bun run daemon.ts" };
+        const installs: boolean[] = [];
+        const port: TriggerPort = {
+            kinds: () => [],
+            power: async () => "ac",
+            scheduled: async () => false,
+            install: async ({ dryRun }) => {
+                installs.push(dryRun);
+                return task;
+            },
+        };
+        const at = (dryRun: boolean, triggers: TriggerPort | undefined): WorkSession => {
+            const s = session(dryRun);
+            return { ...s, ctx: { ...s.ctx, ports: { ...s.ctx.ports, triggers } } };
+        };
+        const install = (s: WorkSession) => callWork("triggersInstall", {}, s);
+
+        expect(await install(at(true, port))).toMatchObject({
+            ok: true,
+            dryRun: true,
+            data: { ...task, installed: false },
+        });
+        expect(data(await install(at(false, port)))).toEqual({ ...task, installed: true });
+        expect(installs).toEqual([true, false]);
+        const broken: TriggerPort = {
+            ...port,
+            install: async () => {
+                throw new Error("EACCES: permission denied");
+            },
+        };
+        expect(await install(at(false, broken))).toMatchObject({
+            ok: false,
+            diagnostics: [
+                {
+                    code: "TRIGGERS_INSTALL_FAILED",
+                    message: "The daemon config could not be written: EACCES: permission denied",
+                },
+            ],
+        });
+        expect(await install(at(false, undefined))).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "TRIGGERS_MISSING" }],
+        });
+    });
 
     test("a due day is told on the day and the day after, once each from the set hour; a closed item or an older day is not", async () => {
         clock = at(14, 12);
@@ -1781,3 +1838,8 @@ describe("reminders (w_q6oyrv10)", () => {
         expect(await listed(9)).toEqual([]);
     });
 });
+
+/** The install of a trigger port in a test that installs no daemon task. */
+async function noInstall(): Promise<TriggerTask> {
+    throw new Error("this test installs no daemon task");
+}

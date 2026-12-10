@@ -54,11 +54,23 @@ export interface TriggerKind {
 
 export type PowerSource = "ac" | "battery" | "unknown";
 
+/** The daemon task that runs the trigger checks: its name, how often it runs and its command line. */
+export interface TriggerTask {
+    task: string;
+    every: string;
+    command: string;
+}
+
 export interface TriggerPort {
     kinds(): readonly TriggerKind[];
     power(): Promise<PowerSource>;
     /** The daemon task "work-triggers" is registered; null when the daemon config cannot be read. */
     scheduled(): Promise<boolean | null>;
+    /**
+     * Registers the daemon task "work-triggers" in the daemon config and replaces an older one of that name. A dry run
+     * only names the task and writes nothing.
+     */
+    install(options: { dryRun: boolean }): Promise<TriggerTask>;
 }
 
 export const TRIGGER_BATTERY_MODES = ["normal", "slow", "skip"] as const;
