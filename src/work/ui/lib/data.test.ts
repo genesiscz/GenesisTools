@@ -256,21 +256,6 @@ describe("bulk tags", () => {
     });
 });
 
-/** A JSON value without its empty objects, which hold no rule. */
-function withoutEmpty(value: unknown): unknown {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-        return value;
-    }
-
-    const kept = Object.entries(value).flatMap(([key, inner]) => {
-        const next = withoutEmpty(inner);
-        return typeof next === "object" && next !== null && Object.keys(next).length === 0
-            ? []
-            : [[key, next] as const];
-    });
-    return Object.fromEntries(kept);
-}
-
 describe("notice levels on the settings page (w_5lsrxr8m)", () => {
     const config: NoticeConfig = {
         project: "demo",
@@ -359,8 +344,8 @@ describe("notice levels on the settings page (w_5lsrxr8m)", () => {
         const back = workMethods.configSet.params.parse(notifyRestoreParams(params, written));
         expect(back.restore?.every((cell) => cell.action === "due")).toBe(true);
         expect(await setWorkNotifyConfig({ configPath, ...back })).toMatchObject({ ok: true });
-        // The restore removes each cell the write added; the store keeps the emptied type objects ({}), which hold no rule.
-        expect(withoutEmpty(stored())).toEqual(before);
+        // The restore removes each cell the write added and each type object it leaves empty, so the file is exact.
+        expect(stored()).toStrictEqual(before);
         // A write that changed nothing has no undo.
         expect(notifyRestoreParams(params, { changed: [], file: configPath })).toBeUndefined();
     });
