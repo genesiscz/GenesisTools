@@ -8,6 +8,8 @@ import {
     changeLine,
     childMove,
     childTypes,
+    drawerBounds,
+    drawerWidth,
     fieldRows,
     groupRefs,
     middleSplit,
@@ -323,5 +325,17 @@ describe("detail layout helpers", () => {
         expect(middleSplit("/src/app.ts:12")).toEqual(["/src/app.ts:12", ""]);
         const long = "x".repeat(80);
         expect(middleSplit(long)[1]).toHaveLength(28);
+    });
+
+    test("the side panel's bounds leave the list room and never go under the minimum", () => {
+        expect(drawerBounds(1024)).toEqual({ min: 360, max: 544 });
+        expect(drawerBounds(1440)).toEqual({ min: 360, max: 864 });
+        expect(drawerBounds(800)).toEqual({ min: 360, max: 480 });
+    });
+
+    test("a saved width outside the window's bounds is held inside them", () => {
+        expect(drawerWidth(200, 1440)).toBe(360);
+        expect(drawerWidth(1200, 1024)).toBe(544);
+        expect(drawerWidth(612.4, 1920)).toBe(612);
     });
 });

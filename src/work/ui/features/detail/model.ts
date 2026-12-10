@@ -912,3 +912,21 @@ export function middleSplit(text: string, tailChars = 28): [string, string] {
     const tail = slash > 0 && text.length - slash <= tailChars + 12 ? text.slice(slash) : text.slice(-tailChars);
     return [text.slice(0, text.length - tail.length), tail];
 }
+
+/** The narrowest side panel: one column of fields still fits beside its labels. */
+export const DRAWER_MIN_WIDTH = 360;
+
+/**
+ * The side panel's width bounds in a window this wide (px): never under DRAWER_MIN_WIDTH, and the list beside it keeps
+ * 480 px or 40% of the window, whichever is more, as long as the panel can still be 480 px.
+ */
+export function drawerBounds(viewport: number): { min: number; max: number } {
+    const room = Math.round(Math.min(viewport * 0.6, viewport - 480));
+    return { min: DRAWER_MIN_WIDTH, max: Math.max(480, room) };
+}
+
+/** A width the grip or the settings gave, held inside the bounds of this window. */
+export function drawerWidth(raw: number, viewport: number): number {
+    const { min, max } = drawerBounds(viewport);
+    return Math.round(Math.min(max, Math.max(min, raw)));
+}

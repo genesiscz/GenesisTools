@@ -384,6 +384,16 @@ li[data-anchored] {
 }
 
 /* An item on its own page: room for the two columns the panel switches to at its own 56rem. */
+/* The side panel is as wide as its record: the width its grip saved, or 30rem or 42% of the window before the first
+   drag. */
+.work-detail:has(.work-item-record) {
+    width: auto;
+}
+
+.work-detail .work-item-record[data-mode="drawer"] {
+    width: var(--kit-record-w, min(30rem, 42vw));
+}
+
 .work-scroll.work-scroll-item {
     max-width: 82rem;
 }
@@ -444,11 +454,25 @@ li[data-anchored] {
         width: min(30rem, 92%);
         box-shadow: -12px 0 32px -12px color-mix(in oklch, var(--background) 30%, black 70%);
     }
+
+    /* Over the list the panel keeps one width, so its grip has nothing to do. */
+    .work-detail:has(.work-item-record) {
+        width: min(30rem, 92%);
+    }
+
+    .work-detail .work-item-record[data-mode="drawer"] {
+        width: 100%;
+    }
+
+    .work-detail .kit-record-grip {
+        display: none;
+    }
 }
 
 /* A phone: the detail takes the whole width. */
 @media (max-width: 719px) {
-    .work-detail {
+    .work-detail,
+    .work-detail:has(.work-item-record) {
         width: 100%;
     }
 }

@@ -18,6 +18,7 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { Term } from "@app/work/ui/lib/glossary";
 import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typesText } from "@app/work/ui/lib/layers";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -32,6 +33,7 @@ import { FileQuestion, SquareArrowOutUpRight, X } from "lucide-react";
 import {
     type MouseEvent,
     type ReactNode,
+    useCallback,
     useDeferredValue,
     useEffect,
     useRef,
@@ -41,7 +43,7 @@ import {
 import { Activity } from "./Activity";
 import { ChildActions, Children } from "./Children";
 import { revConflictOf } from "./conflict";
-import { maxSeq, type RemoteNotice, remoteNotice } from "./model";
+import { drawerBounds, drawerWidth, maxSeq, type RemoteNotice, remoteNotice } from "./model";
 import { Pairings, Pointers, ProofBlock } from "./Outside";
 import { Properties } from "./Properties";
 import { InlineText } from "./parts";
@@ -207,6 +209,58 @@ function useDialogFocus(active: boolean): void {
     }, [active]);
 }
 
+interface DrawerSizing {
+    width?: number;
+    widthBounds?: { min: number; max: number };
+    onResize?: (width: number, done: boolean) => void;
+    measure?: (card: HTMLElement | null) => void;
+}
+
+const subscribeViewport = (changed: () => void): (() => void) => {
+    window.addEventListener("resize", changed);
+    return () => window.removeEventListener("resize", changed);
+};
+
+/**
+ * The side panel's width: the one its grip saved in the settings, or, before the first drag, the width CSS gives it
+ * (measured once), held inside the bounds of the window. A page or a dialog takes nothing from here.
+ */
+function useDrawerWidth(on: boolean): DrawerSizing {
+    const [settings, setSettings] = useWorkSettings();
+    const viewport = useSyncExternalStore(
+        subscribeViewport,
+        () => window.innerWidth,
+        () => 0
+    );
+    const [live, setLive] = useState<number>();
+    const [measured, setMeasured] = useState<number>();
+    const measure = useCallback((card: HTMLElement | null) => {
+        if (card !== null) {
+            setMeasured((now) => now ?? card.offsetWidth);
+        }
+    }, []);
+
+    if (!on || viewport === 0) {
+        return {};
+    }
+
+    const raw = live ?? settings.detailWidth.drawer ?? measured;
+
+    return {
+        width: raw === undefined ? undefined : drawerWidth(raw, viewport),
+        widthBounds: drawerBounds(viewport),
+        onResize: (next, done) => {
+            const width = drawerWidth(next, viewport);
+            setLive(width);
+
+            if (done) {
+                setSettings({ detailWidth: { ...settings.detailWidth, drawer: width } });
+            }
+        },
+        measure,
+    };
+}
+
 export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps) {
     const shown = useItem(itemRef);
     const inBrowser = useInBrowser();
@@ -219,6 +273,7 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
     const label = data === undefined ? `Item ${itemRef}` : `${typeFace(data.item.type).label} · ${data.item.title}`;
     usePageKeys(host === "drawer");
     useDialogFocus(host === "modal");
+    const sizing = useDrawerWidth(host === "drawer");
 
     if (!inBrowser) {
         return <LoadingRows />;
@@ -229,6 +284,10 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
             mode={host}
             label={label}
             push={host === "drawer"}
+            ref={sizing.measure}
+            width={sizing.width}
+            widthBounds={sizing.widthBounds}
+            onResize={sizing.onResize}
             className={cn("work-item-record", host === "drawer" && "h-full")}
             stepKey={itemRef}
             onPop={close}
