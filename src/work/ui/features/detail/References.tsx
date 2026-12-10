@@ -4,7 +4,7 @@ import { LINK_KINDS, type LinkKind } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
-import { X } from "lucide-react";
+import { Link2, X } from "lucide-react";
 import { useState } from "react";
 import { ItemPicker } from "./ItemPicker";
 import { groupRefs, LINK_KIND_LABEL, type RefLine } from "./model";
@@ -82,7 +82,8 @@ export function References({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                 <ItemPicker
                     label="Link to an item"
                     trigger={
-                        <Button size="sm" variant="secondary">
+                        <Button size="sm" variant="ghost">
+                            <Link2 className="size-3.5" aria-hidden="true" />
                             Link an item
                         </Button>
                     }

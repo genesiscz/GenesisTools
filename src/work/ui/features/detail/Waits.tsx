@@ -15,11 +15,22 @@ import { Markdown } from "@ui/components/markdown";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { Section } from "@ui/vitrinka/layout/section";
-import { Moon, SquareArrowOutUpRight, X } from "lucide-react";
+import {
+    AlarmClockOff,
+    CalendarClock,
+    Moon,
+    Pencil,
+    Plus,
+    SquareArrowOutUpRight,
+    TimerOff,
+    UserRound,
+    X,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { CopyButton } from "./Outside";
 import { OutsideBlockers } from "./OutsideBlockers";
 import {
+    COMBO_CELL,
     DETAIL_LIST,
     DETAIL_ROW,
     Hint,
@@ -98,11 +109,12 @@ function WaitBlock({ data }: { data: ShowResult }) {
     if (wait === undefined) {
         return (
             <div className="flex flex-col gap-1" data-section="wait">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
-                    <span className="text-muted-foreground">Not waiting for anyone.</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem]">
+                    <span className="me-2 text-muted-foreground">Not waiting for anyone.</span>
                     <PickerField
                         label="Who it waits for"
-                        shown={<span className="work-link">Set who it waits for</span>}
+                        icon={<UserRound className="size-3.5" aria-hidden="true" />}
+                        shown="Set who it waits for"
                     >
                         {(close) => (
                             <PersonPicker
@@ -117,15 +129,15 @@ function WaitBlock({ data }: { data: ShowResult }) {
                             />
                         )}
                     </PickerField>
-                    <button
-                        type="button"
-                        className="work-link inline-flex items-center gap-1"
+                    <Button
+                        size="sm"
+                        variant="ghost"
                         onClick={() => openPower({ kind: "snooze", ref: item.id })}
                         data-e2e="work-snooze-open"
                     >
                         <Moon className="size-3.5" aria-hidden="true" />
                         Snooze until a day
-                    </button>
+                    </Button>
                 </div>
                 <InlineError error={error} />
             </div>
@@ -159,6 +171,7 @@ function WaitBlock({ data }: { data: ShowResult }) {
                     <Combobox
                         label="What it waits for"
                         trigger="quiet"
+                        className={COMBO_CELL}
                         value={wait.what}
                         options={WAIT_KIND_OPTIONS}
                         onChange={(next) => {
@@ -172,6 +185,7 @@ function WaitBlock({ data }: { data: ShowResult }) {
                 </PropRow>
                 <PropRow label="Note" field="waitingFor.note">
                     <InlineText
+                        cell
                         label="What exactly it waits for"
                         multiline
                         value={wait.note ?? ""}
@@ -212,6 +226,7 @@ function WaitBlock({ data }: { data: ShowResult }) {
             )}
             <div>
                 <Button size="sm" variant="ghost" onClick={() => pick({ waitingFor: null })}>
+                    <TimerOff className="size-3.5" aria-hidden="true" />
                     Stop waiting
                 </Button>
             </div>
@@ -238,7 +253,8 @@ function SnoozedBlock({ data, until, note }: { data: ShowResult; until: string; 
                 The list and the outline leave it out until that day; its date trigger brings it back by itself.
             </Hint>
             <div className="flex gap-2">
-                <Button size="sm" variant="secondary" onClick={() => openPower({ kind: "snooze", ref: item.id })}>
+                <Button size="sm" variant="ghost" onClick={() => openPower({ kind: "snooze", ref: item.id })}>
+                    <CalendarClock className="size-3.5" aria-hidden="true" />
                     Move the day
                 </Button>
                 <Button
@@ -247,6 +263,7 @@ function SnoozedBlock({ data, until, note }: { data: ShowResult; until: string; 
                     disabled={unsnooze.isPending}
                     onClick={() => unsnooze.mutate({ params: { ref: item.id }, call: { project: item.project } })}
                 >
+                    <AlarmClockOff className="size-3.5" aria-hidden="true" />
                     Unsnooze now
                 </Button>
             </div>
@@ -340,10 +357,11 @@ function TriggersBlock({ data }: { data: ShowResult }) {
                     )}
                     <Button
                         size="sm"
-                        variant="secondary"
+                        variant="ghost"
                         title="A trigger watches an MR, a PR, an ADO work item or a day, and fires once."
                         onClick={() => setAdding(true)}
                     >
+                        <Plus className="size-3.5" aria-hidden="true" />
                         Add a trigger
                     </Button>
                 </div>
@@ -509,10 +527,16 @@ function CloseCheckBlock({ data }: { data: ShowResult }) {
                                 label="The command that verifies it"
                                 value={check.command}
                                 placeholder="Add a shell command that verifies it"
-                                display={<span className="text-xs text-muted-foreground">Change the command</span>}
+                                display={
+                                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                                        <Pencil className="size-3.5" aria-hidden="true" />
+                                        Change the command
+                                    </span>
+                                }
                                 onSave={(command) => save({ closeCheckCommand: command.length > 0 ? command : null })}
                             />
                             <Button size="sm" variant="ghost" onClick={() => pick({ closeCheckCommand: null })}>
+                                <X className="size-3.5" aria-hidden="true" />
                                 Remove the command
                             </Button>
                         </div>

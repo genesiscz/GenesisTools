@@ -15,7 +15,7 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { htmlToMarkdown, markdownToHtml, RichTextEditor } from "@ui/arc/rich-text-editor/rich-text-editor";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Section } from "@ui/vitrinka/layout/section";
-import { Pencil } from "lucide-react";
+import { Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ConflictNote, type RevConflict, revConflictOf } from "./conflict";
 import { clearDraft, type Draft, readDraft, writeDraft } from "./drafts";
@@ -177,9 +177,11 @@ export function TextBlock({
                                 Unsaved draft from {formatDate(draft.ts, "dayTime")}.
                             </span>
                             <Button size="sm" variant="ghost" onClick={() => open(draft)}>
+                                <RotateCcw className="size-3.5" aria-hidden="true" />
                                 Restore
                             </Button>
                             <Button size="sm" variant="ghost" onClick={close}>
+                                <Trash2 className="size-3.5" aria-hidden="true" />
                                 Discard
                             </Button>
                         </div>

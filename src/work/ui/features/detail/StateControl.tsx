@@ -9,6 +9,7 @@ import { stateFace } from "@app/work/ui/lib/vocab";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
+import { Ban } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { allowedVerbs } from "./model";
 import { InlineError } from "./parts";
@@ -189,6 +190,8 @@ function VerbButton({
                     setOpen(true);
                 }}
             >
+                {/* The one quiet verb carries an icon, like every other quiet action of the panel. */}
+                {verb === "drop" && <Ban className="size-3.5" aria-hidden="true" />}
                 {verbLabel(verb, state)}
             </Button>
             {/* The same dialog the board asks with: a heading that names the item, Cancel, and Cmd Enter in every field. */}
