@@ -11,8 +11,11 @@
 import { ChecklistText } from "@app/work/ui/features/comments/ChecklistText";
 import { openPower } from "@app/work/ui/features/power/open";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { htmlToMarkdown, markdownToHtml, RichTextEditor } from "@ui/arc/rich-text-editor/rich-text-editor";
 import { Button } from "@ui/vitrinka/atoms/button";
+import { Section } from "@ui/vitrinka/layout/section";
+import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ConflictNote, type RevConflict, revConflictOf } from "./conflict";
 import { clearDraft, type Draft, readDraft, writeDraft } from "./drafts";
@@ -40,6 +43,7 @@ export function TextBlock({
     itemRef,
     rev,
     label,
+    count,
     field,
     value,
     empty,
@@ -48,7 +52,10 @@ export function TextBlock({
     itemRef: string;
     /** The item's revision now. */
     rev: number;
+    /** The section's heading; the Edit button sits on its right. */
     label: string;
+    /** The checklist count after the heading ("2/3"). */
+    count?: string;
     field: "body" | "acceptance";
     value: string | undefined;
     empty: string;
@@ -143,95 +150,122 @@ export function TextBlock({
         const long = text.length > FOLD_CHARS;
         const folded = long && !unfolded;
         return (
-            <div className="flex min-w-0 flex-col gap-1" data-field={field}>
-                {draft !== undefined && (
-                    <div
-                        className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--work-hairline)] px-2 py-1 text-xs"
-                        data-e2e="work-text-draft"
-                    >
-                        <span className="text-muted-foreground">
-                            Unsaved draft from {formatDate(draft.ts, "dayTime")}.
-                        </span>
-                        <Button size="sm" variant="ghost" onClick={() => open(draft)}>
-                            Restore
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={close}>
-                            Discard
-                        </Button>
-                    </div>
-                )}
-                {text.length > 0 ? (
-                    <div
-                        ref={shown}
-                        className={folded ? "relative max-h-[28rem] overflow-hidden" : undefined}
-                        onContextMenu={(event) => {
-                            const picked = window.getSelection();
-                            const words = picked?.toString().trim() ?? "";
-                            const inside =
-                                picked !== null &&
-                                picked.anchorNode !== null &&
-                                shown.current?.contains(picked.anchorNode) === true;
-
-                            if (words.length > 0 && inside) {
-                                event.preventDefault();
-                                setMenu({ x: event.clientX, y: event.clientY, selection: words });
-                            }
-                        }}
-                    >
-                        <ChecklistText md={text} className={MARKDOWN_CLASS} onSave={(next) => onSave(next, rev)} />
-                        {folded && (
-                            <div
-                                aria-hidden="true"
-                                className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[var(--background)] to-transparent"
-                            />
-                        )}
-                    </div>
-                ) : (
-                    <Hint>{empty}</Hint>
-                )}
-                {menu !== null && (
-                    <>
-                        <div aria-hidden="true" className="fixed inset-0 z-40" onPointerDown={() => setMenu(null)} />
-                        <div
-                            role="menu"
-                            aria-label="The selected words"
-                            className="fixed z-50 flex min-w-56 flex-col rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md"
-                            style={{ left: menu.x, top: menu.y }}
-                            data-e2e="work-text-selection-menu"
+            <Section
+                title={label}
+                count={count}
+                action={
+                    text.length > 0 ? (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => open()}
+                            aria-label={`Edit the ${label.toLowerCase()}`}
                         >
+                            <Pencil className="size-3.5" aria-hidden="true" />
+                            Edit
+                        </Button>
+                    ) : undefined
+                }
+            >
+                <div className="flex min-w-0 flex-col gap-1" data-field={field}>
+                    {draft !== undefined && (
+                        <div
+                            className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--work-hairline)] px-2 py-1 text-xs"
+                            data-e2e="work-text-draft"
+                        >
+                            <span className="text-muted-foreground">
+                                Unsaved draft from {formatDate(draft.ts, "dayTime")}.
+                            </span>
+                            <Button size="sm" variant="ghost" onClick={() => open(draft)}>
+                                Restore
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={close}>
+                                Discard
+                            </Button>
+                        </div>
+                    )}
+                    {text.length > 0 ? (
+                        <div
+                            ref={shown}
+                            className={cn("work-doc", folded && "relative max-h-[28rem] overflow-hidden")}
+                            onContextMenu={(event) => {
+                                const picked = window.getSelection();
+                                const words = picked?.toString().trim() ?? "";
+                                const inside =
+                                    picked !== null &&
+                                    picked.anchorNode !== null &&
+                                    shown.current?.contains(picked.anchorNode) === true;
+
+                                if (words.length > 0 && inside) {
+                                    event.preventDefault();
+                                    setMenu({ x: event.clientX, y: event.clientY, selection: words });
+                                }
+                            }}
+                        >
+                            <ChecklistText
+                                md={text}
+                                className={cn(MARKDOWN_CLASS, "max-w-[78ch]")}
+                                onSave={(next) => onSave(next, rev)}
+                            />
+                            {folded && (
+                                <div
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[var(--work-doc-bg)] to-transparent"
+                                />
+                            )}
+                        </div>
+                    ) : (
+                        <p className="m-0 text-[0.8125rem] text-muted-foreground">
+                            {empty}{" "}
                             <button
                                 type="button"
-                                role="menuitem"
-                                ref={action}
-                                className="rounded-sm px-2 py-1.5 text-left hover:bg-accent focus:bg-accent focus:outline-none"
-                                onClick={() => {
-                                    openPower({
-                                        kind: "split",
-                                        ref: itemRef,
-                                        selection: menu.selection,
-                                        source: field,
-                                    });
-                                    setMenu(null);
-                                }}
+                                className="work-link"
+                                onClick={() => open()}
+                                aria-label={`Write the ${label.toLowerCase()}`}
                             >
-                                Make children from the selection…
+                                Write it
                             </button>
-                        </div>
-                    </>
-                )}
-                <div className="flex items-center gap-1">
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => open()}
-                        aria-label={`Edit the ${label.toLowerCase()}`}
-                    >
-                        Edit
-                    </Button>
+                        </p>
+                    )}
+                    {menu !== null && (
+                        <>
+                            <div
+                                aria-hidden="true"
+                                className="fixed inset-0 z-40"
+                                onPointerDown={() => setMenu(null)}
+                            />
+                            <div
+                                role="menu"
+                                aria-label="The selected words"
+                                className="fixed z-50 flex min-w-56 flex-col rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md"
+                                style={{ left: menu.x, top: menu.y }}
+                                data-e2e="work-text-selection-menu"
+                            >
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    ref={action}
+                                    className="rounded-sm px-2 py-1.5 text-left hover:bg-accent focus:bg-accent focus:outline-none"
+                                    onClick={() => {
+                                        openPower({
+                                            kind: "split",
+                                            ref: itemRef,
+                                            selection: menu.selection,
+                                            source: field,
+                                        });
+                                        setMenu(null);
+                                    }}
+                                >
+                                    Make children from the selection…
+                                </button>
+                            </div>
+                        </>
+                    )}
                     {long && (
                         <Button
                             size="sm"
                             variant="ghost"
+                            className="self-start"
                             aria-expanded={unfolded}
                             onClick={() => setUnfolded(!unfolded)}
                         >
@@ -239,88 +273,92 @@ export function TextBlock({
                         </Button>
                     )}
                 </div>
-            </div>
+            </Section>
         );
     }
 
     return (
-        <div
-            className="flex min-w-0 flex-col gap-2"
-            data-field={field}
-            onKeyDown={(event) => {
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault();
-                    void save();
-                }
-            }}
-        >
-            {mode === "rich" ? (
-                <div className="min-h-24 rounded-md border border-input bg-background px-2 py-1.5 focus-within:ring-1 focus-within:ring-ring">
-                    <RichTextEditor
-                        // The editor appears because the person asked to edit, so it takes the focus.
-                        autoFocus
-                        aria-label={label}
-                        defaultMarkdown={rich.current}
-                        placeholder="Write in markdown, or type / for a block"
-                        onChange={(next) => {
-                            rich.current = next.markdown;
-                            keep(next.markdown);
-                        }}
-                    />
-                </div>
-            ) : (
-                <div className="flex flex-col gap-1">
-                    <textarea
-                        aria-label={label}
-                        rows={10}
-                        value={plain}
-                        className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
-                        onChange={(event) => {
-                            setPlain(event.target.value);
-                            keep(event.target.value);
-                        }}
-                    />
-                    {forced && (
-                        <Hint>This text holds parts the rich editor cannot keep, so it opens as plain markdown.</Hint>
+        <Section title={label} count={count}>
+            <div
+                className="flex min-w-0 flex-col gap-2"
+                data-field={field}
+                onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                        event.preventDefault();
+                        void save();
+                    }
+                }}
+            >
+                {mode === "rich" ? (
+                    <div className="min-h-24 rounded-md border border-input bg-background px-2 py-1.5 focus-within:ring-1 focus-within:ring-ring">
+                        <RichTextEditor
+                            // The editor appears because the person asked to edit, so it takes the focus.
+                            autoFocus
+                            aria-label={label}
+                            defaultMarkdown={rich.current}
+                            placeholder="Write in markdown, or type / for a block"
+                            onChange={(next) => {
+                                rich.current = next.markdown;
+                                keep(next.markdown);
+                            }}
+                        />
+                    </div>
+                ) : (
+                    <div className="flex flex-col gap-1">
+                        <textarea
+                            aria-label={label}
+                            rows={10}
+                            value={plain}
+                            className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
+                            onChange={(event) => {
+                                setPlain(event.target.value);
+                                keep(event.target.value);
+                            }}
+                        />
+                        {forced && (
+                            <Hint>
+                                This text holds parts the rich editor cannot keep, so it opens as plain markdown.
+                            </Hint>
+                        )}
+                    </div>
+                )}
+                <div className="flex items-center gap-2">
+                    <Button size="sm" variant="primary" disabled={saving} onClick={() => void save()} shortcut="⌘↵">
+                        Save
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={saving} onClick={close}>
+                        Cancel
+                    </Button>
+                    {mode === "rich" && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            className="ml-auto"
+                            onClick={() => {
+                                setPlain(rich.current);
+                                setForced(false);
+                                setMode("plain");
+                            }}
+                        >
+                            Edit as markdown
+                        </Button>
                     )}
                 </div>
-            )}
-            <div className="flex items-center gap-2">
-                <Button size="sm" variant="primary" disabled={saving} onClick={() => void save()} shortcut="⌘↵">
-                    Save
-                </Button>
-                <Button size="sm" variant="ghost" disabled={saving} onClick={close}>
-                    Cancel
-                </Button>
-                {mode === "rich" && (
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        className="ml-auto"
-                        onClick={() => {
-                            setPlain(rich.current);
-                            setForced(false);
-                            setMode("plain");
+                {conflict !== null && (
+                    <ConflictNote
+                        conflict={conflict}
+                        theirs={rev >= conflict.rev ? text : undefined}
+                        mine={current()}
+                        busy={saving}
+                        onKeepMine={() => {
+                            base.current = Math.max(conflict.rev, rev);
+                            void save(base.current);
                         }}
-                    >
-                        Edit as markdown
-                    </Button>
+                        onTakeTheirs={close}
+                    />
                 )}
+                <InlineError error={error} />
             </div>
-            {conflict !== null && (
-                <ConflictNote
-                    conflict={conflict}
-                    theirs={rev >= conflict.rev ? text : undefined}
-                    mine={current()}
-                    busy={saving}
-                    onKeepMine={() => {
-                        base.current = Math.max(conflict.rev, rev);
-                        void save(base.current);
-                    }}
-                    onTakeTheirs={close}
-                />
-            )}
-            <InlineError error={error} />
-        </div>
+        </Section>
     );
 }

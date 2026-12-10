@@ -20,7 +20,7 @@ function ItemPage() {
     const project = read?.item.project;
 
     return (
-        <div className="work-scroll">
+        <div className="work-scroll work-scroll-item">
             {/* The page's one heading; the title itself is an editable field below. */}
             <h1 className="sr-only">{read?.item.title ?? ref}</h1>
             {project !== undefined && (

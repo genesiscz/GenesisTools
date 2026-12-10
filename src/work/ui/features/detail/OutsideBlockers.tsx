@@ -9,7 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Ban, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { Hint, InlineError } from "./parts";
+import { InlineError } from "./parts";
 import { type TriggerKindView, triggerEventWords } from "./waits-model";
 
 const FIELD_CLASS =
@@ -27,11 +27,7 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
 
     return (
         <div className="flex flex-col gap-2" data-section="outside-blockers">
-            {blockers.length === 0 ? (
-                <Hint>
-                    Nothing outside blocks it. Add an MR, a PR or an ADO work item that has to merge or close first.
-                </Hint>
-            ) : (
+            {blockers.length === 0 ? null : (
                 <ul className="m-0 flex list-none flex-col gap-2 p-0">
                     {blockers.map((blocker) => {
                         const clears = blocker.triggers.flatMap((id) => {
@@ -92,8 +88,16 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
             {adding ? (
                 <BlockerAdd data={data} onDone={() => setAdding(false)} />
             ) : (
-                <div>
-                    <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+                <div className="flex flex-wrap items-center gap-2">
+                    {blockers.length === 0 && (
+                        <span className="text-[0.8125rem] text-muted-foreground">Nothing outside blocks it.</span>
+                    )}
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        title="An MR, a PR or an ADO work item that has to merge or close first."
+                        onClick={() => setAdding(true)}
+                    >
                         Add a blocker
                     </Button>
                 </div>

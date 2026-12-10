@@ -340,6 +340,58 @@ li[data-anchored] {
 
 /* A ref or a count keeps its width by default. The rule sits in a layer, so a utility on one (shrink, flex-1) still lets
    it give up room: a long path or a long worker name truncates instead of pushing the row's buttons out. */
+/* The item detail (one ItemPanel in every host). Each part's heading is the strongest line inside the panel after the
+   title: the text's own size and up, never a small grey kicker, with a hairline above it. The text and the acceptance
+   sit on a quiet document surface whose headings stay at body size, so the document never reads as the structure. */
+.work-item-detail {
+    --work-doc-bg: color-mix(in oklch, var(--background), var(--foreground) 3%);
+}
+
+.work-item-detail .work-slot > .kit-section > .kit-section-head {
+    height: auto;
+    min-height: 2rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--work-hairline);
+}
+
+.work-item-detail .work-slot > .kit-section > .kit-section-head :is(h2, h3, h4) {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    letter-spacing: normal;
+    color: var(--foreground);
+}
+
+.work-item-detail .work-slot > .kit-section > .kit-section-head .kit-section-action {
+    height: auto;
+}
+
+.work-item-detail .work-doc {
+    border: 1px solid var(--work-hairline);
+    border-radius: var(--radius-lg, 0.5rem);
+    background: var(--work-doc-bg);
+    padding: 0.75rem 1rem;
+}
+
+/* The text's own rhythm inside the document, and a quiet line elsewhere in the detail: the record's body line height
+   is for single lines. */
+.work-item-detail .work-doc :is(p, li) {
+    line-height: 1.6;
+}
+
+.work-item-detail .work-slot p {
+    line-height: 1.5;
+}
+
+/* An item on its own page: room for the two columns the panel switches to at its own 56rem. */
+.work-scroll.work-scroll-item {
+    max-width: 82rem;
+}
+
+.work-item-record[data-mode="page"] {
+    --w-read: 76rem;
+}
+
 @layer components {
     .work-ref,
     .work-count {

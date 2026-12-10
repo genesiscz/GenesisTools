@@ -29,9 +29,17 @@ import { EmptyState } from "@ui/vitrinka/layout/empty-state";
 import { RecordFlow, RecordHost, RecordHostClose, RecordTitle } from "@ui/vitrinka/layout/record-host";
 import { Section } from "@ui/vitrinka/layout/section";
 import { FileQuestion, SquareArrowOutUpRight, X } from "lucide-react";
-import { type MouseEvent, useDeferredValue, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+    type MouseEvent,
+    type ReactNode,
+    useDeferredValue,
+    useEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { Activity } from "./Activity";
-import { Children } from "./Children";
+import { ChildActions, Children } from "./Children";
 import { revConflictOf } from "./conflict";
 import { maxSeq, type RemoteNotice, remoteNotice } from "./model";
 import { Pairings, Pointers, ProofBlock } from "./Outside";
@@ -221,7 +229,7 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
             mode={host}
             label={label}
             push={host === "drawer"}
-            className={cn(host === "drawer" && "h-full")}
+            className={cn("work-item-record", host === "drawer" && "h-full")}
             stepKey={itemRef}
             onPop={close}
             onClose={close}
@@ -379,6 +387,19 @@ function NoticeBar({ notice, onDismiss }: { notice: RemoteNotice; onDismiss: () 
     );
 }
 
+/** Two columns of the detail, from the panel's own width of 56rem (a page or a dialog only). */
+const SPLIT_GRID =
+    "@min-[56rem]:grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(17rem,20rem)] @min-[56rem]:items-start @min-[56rem]:gap-x-10";
+const SPLIT_COLUMN = "@min-[56rem]:flex @min-[56rem]:min-w-0 @min-[56rem]:flex-col @min-[56rem]:gap-5";
+
+/**
+ * One part of the detail at its place. In one column the parts stand in the spec's order (`order`); in two columns
+ * each keeps its column, in the same order. A part with nothing to show takes no room.
+ */
+function Slot({ order, children }: { order: string; children: ReactNode }) {
+    return <div className={cn("work-slot min-w-0 empty:hidden", order)}>{children}</div>;
+}
+
 function ItemDetail({
     data,
     host,
@@ -478,42 +499,48 @@ function ItemDetail({
         </div>
     );
 
-    const texts = (
-        <>
-            <Section title="Text" count={checklistLabel(checklistOf(item.body))}>
-                <TextBlock
-                    key={`${item.id}:body`}
-                    itemRef={item.id}
-                    rev={item.rev}
-                    label="Text"
-                    field="body"
-                    value={item.body}
-                    empty="No text yet. Edit to write what this item is about."
-                    onSave={(body, ifRev) => save({ body }, ifRev)}
-                />
-            </Section>
+    const text = (
+        <TextBlock
+            key={`${item.id}:body`}
+            itemRef={item.id}
+            rev={item.rev}
+            label="Text"
+            count={checklistLabel(checklistOf(item.body))}
+            field="body"
+            value={item.body}
+            empty="No text yet."
+            onSave={(body, ifRev) => save({ body }, ifRev)}
+        />
+    );
 
-            <Section title="Acceptance" count={checklistLabel(checklistOf(item.acceptance))}>
-                <TextBlock
-                    key={`${item.id}:acceptance`}
-                    itemRef={item.id}
-                    rev={item.rev}
-                    label="Acceptance"
-                    field="acceptance"
-                    value={item.acceptance}
-                    empty="No acceptance yet. Edit to write what done means."
-                    onSave={(acceptance, ifRev) => save({ acceptance }, ifRev)}
-                />
-            </Section>
+    const acceptance = (
+        <TextBlock
+            key={`${item.id}:acceptance`}
+            itemRef={item.id}
+            rev={item.rev}
+            label="Acceptance"
+            count={checklistLabel(checklistOf(item.acceptance))}
+            field="acceptance"
+            value={item.acceptance}
+            empty="No acceptance yet."
+            onSave={(acceptance, ifRev) => save({ acceptance }, ifRev)}
+        />
+    );
 
-            <Section title="Children" count={data.children.length > 0 ? data.children.length : undefined}>
-                <Children data={data} onOpenItem={onOpenItem} />
-            </Section>
+    const children = (
+        <Section
+            title="Children"
+            count={data.children.length > 0 ? data.children.length : undefined}
+            action={<ChildActions data={data} />}
+        >
+            <Children data={data} onOpenItem={onOpenItem} />
+        </Section>
+    );
 
-            <Section title="References">
-                <References data={data} onOpenItem={onOpenItem} />
-            </Section>
-        </>
+    const references = (
+        <Section title="References">
+            <References data={data} onOpenItem={onOpenItem} />
+        </Section>
     );
 
     const propertiesSection = (
@@ -524,18 +551,24 @@ function ItemDetail({
 
     const outside = (
         <>
-            <Section title="Attachments">
-                <Attachments data={data} />
-            </Section>
-            {data.pointers.length > 0 && (
-                <Section title={<Term word="pointers" />} count={data.pointers.length}>
-                    <Pointers data={data} />
+            <Slot order="order-7">
+                <Section title="Attachments">
+                    <Attachments data={data} />
                 </Section>
+            </Slot>
+            {data.pointers.length > 0 && (
+                <Slot order="order-8">
+                    <Section title={<Term word="pointers" />} count={data.pointers.length}>
+                        <Pointers data={data} />
+                    </Section>
+                </Slot>
             )}
             {(data.pairings ?? []).length > 0 && (
-                <Section title={<Term word="pairings" />}>
-                    <Pairings data={data} />
-                </Section>
+                <Slot order="order-9">
+                    <Section title={<Term word="pairings" />}>
+                        <Pairings data={data} />
+                    </Section>
+                </Slot>
             )}
         </>
     );
@@ -570,36 +603,34 @@ function ItemDetail({
         </Section>
     );
 
-    // The room at the bottom keeps the last activity rows clear of a note that slides in over the corner.
-    if (host === "modal") {
-        return (
-            <RecordFlow className="flex flex-col gap-6 px-4 py-4 pb-16" data-item={item.id}>
-                {head}
-                <div className="grid grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)] items-start gap-6">
-                    <div className="flex min-w-0 flex-col gap-6">
-                        {texts}
-                        {activity}
-                    </div>
-                    <div className="flex min-w-0 flex-col gap-6">
-                        {propertiesSection}
-                        <Waits data={data} />
-                        {outside}
-                        {details}
-                    </div>
-                </div>
-            </RecordFlow>
-        );
-    }
+    // One layout for every host, laid out by the panel's own width (a container query), never the window's: one column
+    // in the order of the spec, and from 56rem on, in a page or a dialog, the document, the children and the activity on
+    // the left with the fields and the links on the right. The side panel stays one column at any width. The room at
+    // the bottom keeps the last activity rows clear of a note that slides in over the corner.
+    const split = host !== "drawer";
 
     return (
         <RecordFlow className="flex flex-col gap-6 px-4 py-4 pb-16" data-item={item.id}>
-            {head}
-            {propertiesSection}
-            <Waits data={data} />
-            {texts}
-            {outside}
-            {activity}
-            {details}
+            <div className="work-item-detail @container flex min-w-0 flex-col gap-5" data-variant={host}>
+                {head}
+                <div className={cn("flex min-w-0 flex-col gap-5", split && SPLIT_GRID)}>
+                    <div className={cn("contents", split && SPLIT_COLUMN)} data-column="main">
+                        <Slot order="order-3">{text}</Slot>
+                        <Slot order="order-4">{acceptance}</Slot>
+                        <Slot order="order-5">{children}</Slot>
+                        <Slot order="order-10">{activity}</Slot>
+                    </div>
+                    <div className={cn("contents", split && SPLIT_COLUMN)} data-column="aside">
+                        <Slot order="order-1">{propertiesSection}</Slot>
+                        <Slot order="order-2">
+                            <Waits data={data} />
+                        </Slot>
+                        <Slot order="order-6">{references}</Slot>
+                        {outside}
+                        <Slot order="order-11">{details}</Slot>
+                    </div>
+                </div>
+            </div>
         </RecordFlow>
     );
 }
