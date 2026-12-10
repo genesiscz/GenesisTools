@@ -402,6 +402,7 @@ struct WorkMain: View {
                         matchedCount: screen.results?.matchedCount ?? 0,
                         totalCount: screen.results?.totalCount ?? 0,
                         focusRequest: findRequest, clearRequest: findClearRequest, filterNotice: screen.filterNotice,
+                        snoozedCount: screen.snapshot?.snoozed.count ?? 0, sprint: screen.snapshot?.sprint,
                         onClear: { screen.filter = .default },
                         onSubmit: { if let ref = screen.filter.fullRef { screen.select(ref) } })
                 .id(screen.project)
