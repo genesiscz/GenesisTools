@@ -288,6 +288,14 @@ export const machineSetResultSchema = z.object({
     file: z.string(),
 });
 
+/** `triggersInstall`: the daemon task of the trigger checks, and whether it is registered after the call. */
+export const triggersInstallResultSchema = z.object({
+    task: z.string(),
+    installed: z.boolean(),
+    every: z.string(),
+    command: z.string(),
+});
+
 export const triggerRunReportSchema = z.object({
     at: z.string(),
     power: z.enum(["ac", "battery", "unknown"]),
