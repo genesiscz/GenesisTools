@@ -6,9 +6,8 @@ import type {
     AgentBoardSession,
     AgentsBoardDto,
 } from "@app/dev-dashboard/contract/agents";
-import { readSessionBackward } from "@genesiscz/utils/agent-sessions/session-backward";
+import { newestOwnPrompt } from "@genesiscz/utils/agent-sessions/session-backward";
 import { type FleetEntry, type FleetViewOptions, readFleetView } from "@genesiscz/utils/ai/live-sessions/fleet";
-import { ownPromptText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 import { logger } from "@genesiscz/utils/logger";
 import { clipOneLine } from "@genesiscz/utils/string";
 import { type AgentNode, type AgentParent, type AgentsTree, DEFAULT_AGENTS_LIMIT, hubAgents } from "../agents/index";
@@ -23,7 +22,6 @@ const log = logger.child({ component: "hub/board" });
 /** How long a prompt or an assistant text on the board may be, after folding it to one line. */
 export const BOARD_TEXT_CHARS = 200;
 /** How far back from the end of a transcript the newest prompt is looked for. */
-const PROMPT_MAX_BYTES = 2 * 1024 * 1024;
 
 /**
  * What the board reads. Tests pass fakes, so no process table, cmux tree or transcript of this Mac is read.
@@ -46,24 +44,11 @@ async function newestPrompt(entry: FleetEntry): Promise<string | null> {
     }
 
     try {
-        const read = await readSessionBackward({
+        const prompt = await newestOwnPrompt({
             kind: entry.transcript.provider,
             transcriptPath: entry.transcript.filePath,
-            until: (row) => row.role === "user" && ownPromptText(row.text) !== null,
-            maxBytes: PROMPT_MAX_BYTES,
         });
-
-        if (!read.found) {
-            log.debug(
-                { path: entry.transcript.filePath, maxBytes: PROMPT_MAX_BYTES },
-                "no prompt in the transcript's tail window"
-            );
-            return null;
-        }
-
-        const prompt = read.entries.find((row) => row.role === "user" && ownPromptText(row.text) !== null);
-        const words = prompt ? ownPromptText(prompt.text) : null;
-        return words ? clipOneLine(words, BOARD_TEXT_CHARS) : null;
+        return prompt ? clipOneLine(prompt.text, BOARD_TEXT_CHARS) : null;
     } catch (error) {
         log.debug({ error, path: entry.transcript.filePath }, "newest prompt unreadable");
         return null;
