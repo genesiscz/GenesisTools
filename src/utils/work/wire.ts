@@ -296,6 +296,16 @@ export const triggersInstallResultSchema = z.object({
     command: z.string(),
 });
 
+/**
+ * `triggersUninstall`: the daemon task of the trigger checks, whether it is registered after the call (a dry run: now)
+ * and whether this call removed it.
+ */
+export const triggersUninstallResultSchema = z.object({
+    task: z.string(),
+    installed: z.boolean(),
+    removed: z.boolean(),
+});
+
 export const triggerRunReportSchema = z.object({
     at: z.string(),
     power: z.enum(["ac", "battery", "unknown"]),
