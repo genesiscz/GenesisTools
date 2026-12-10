@@ -1195,8 +1195,12 @@ final class WorkScreenTests: XCTestCase {
             XCTAssertTrue(text.contains(expected), "missing \(expected) in:\n\(text)")
         }
         XCTAssertFalse(text.contains("A loose task"), text)
-        XCTAssertEqual(text.components(separatedBy: "Finish").count - 1, 3,
-                       "only the leaves of the plan tree and the reopened task carry actions: \(text)")
+        XCTAssertEqual(text.components(separatedBy: "Finish").count - 1, 0,
+                       "beside an inspector a row is one line, its verbs are in the inspector: \(text)")
+        preferences.actionsOnRows = true
+        let withActions = try render(view, name: "work-plan-tree-actions")
+        XCTAssertEqual(withActions.components(separatedBy: "Finish").count - 1, 3,
+                       "only the leaves of the plan tree and the reopened task carry actions: \(withActions)")
     }
 
     private func render<V: View>(_ view: V, name: String) throws -> String {
