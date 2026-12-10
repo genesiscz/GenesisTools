@@ -14,7 +14,7 @@ import type {
 import { atom, read, update } from "claude-code";
 import type { FlippedFiles, FoldAll, ShownCalls } from "../types";
 import { agentClock } from "./agent-clock";
-import { agentModelStep, spawnWithModel } from "./agent-model";
+import { agentModelStep, noteMode, spawnWithModel, streamTakesModel } from "./agent-model";
 import { agentsBand, agentsRow, noteTranscript, recordSpawn } from "./agents-band";
 import { askOnRow } from "./ask-row";
 import { bandTree } from "./band";
@@ -1224,7 +1224,7 @@ export const register: Register = (on) => {
             );
         }
 
-        if (settings.agentModel.enabled) {
+        if (settings.agentModel.enabled && streamTakesModel()) {
             stream = streamOf(agentModelStep(stream, settings.agentModel.format));
         }
 
@@ -1261,6 +1261,7 @@ export const register: Register = (on) => {
     });
 
     on("classic.*", async ($, e, next) => {
+        noteMode(e);
         noteTranscript(e);
         await noteStop(hostOf($), e);
         const result = await next(e);

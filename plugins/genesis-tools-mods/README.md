@@ -64,7 +64,8 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   relative (absolute), `fold` auto (always, never), `foldAt` 5, `repeatAt` 4 (0 off), `spinner` true, `hint` once (off),
   `errors` line (full), `writes` full (line), `breaks` shown (writes: only Write and Edit, none), `results` line (full), `rows` label (engine), `code` open (button, summary), `codeLines` 5 (a `more lines` button shows the rest), `codeWrap` cut (wrap: long lines continue on rows under them), `mark` dot (none). `mods.diff.scriptWrites` (until 2026-12-07) is read as `mods.codemode.writes`.
 - `idleCompact` (on): compacts an idle session 56 minutes after its last turn, before the 1-hour prompt cache expires.
-- `agentModel`: a subagent's model in front of its description on its rows.
+- `agentModel`: a subagent's model in front of its description on its rows (in auto mode only on the agents panel row
+  and the finished line, because auto mode's classifier refuses an Agent call whose streamed input a hook changed).
 - `agentRow`: the agents panel under the prompt names each subagent's model and effort beside its type.
 - `decisions`: the Decisions sidebar (`/decisions`) with every `❓ DECISION` of the session.
 - `inbox`: the Inbox sidebar (`/mod-inbox`) with what the session put in the GenesisTools inbox.

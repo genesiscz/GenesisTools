@@ -1094,7 +1094,9 @@ row of the mod's own after each main-loop thinking block (`$.ui.place`) with its
 #### The daily mods (all off by default)
 
 - `mods.agentModel` (`format` `label`, `short` or `version`): `sonnet · Pair one`, `(S) Pair one` or
-  `(S5.5) Pair one` on a subagent's rows.
+  `(S5.5) Pair one` on a subagent's rows. In auto mode the launch block and the Agent row keep the description the
+  model wrote, because auto mode's classifier refuses an Agent call whose streamed input a hook changed; the agents
+  panel row and the `Agent "…" finished` line still name the model.
 - `mods.agentRow` (`format` `version`, `label` or `short`; `effort` on): the agents panel under the prompt names each
   subagent's model and effort beside its type, `general-purpose · O5.5(xhigh)  Reading foo.ts  1m 5s · ↓ 58k tokens`
   (`label`: `opus-5-5 (xhigh)`, `short`: `O(xhigh)`; `mods.agentRow.effort false` drops the effort). No mod hook
