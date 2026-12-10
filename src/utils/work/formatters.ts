@@ -95,6 +95,26 @@ function triggerDefLine(
     return `${def.id}  ${def.kind} ${def.target}  on ${def.on}${arg} → ${def.effect}${fromWait}${blockerNote}`;
 }
 
+/** The daemon task of the trigger checks, as triggersInstall and the CLI's triggers-uninstall answer. */
+export interface TriggersTaskView {
+    task: string;
+    installed: boolean;
+    every?: string;
+    command?: string;
+}
+
+export const triggersTaskFormatter = defineFormatter<TriggersTaskView>({
+    text: (d) =>
+        d.installed
+            ? [`the daemon task ${d.task} runs the triggers ${d.every ?? ""}`, `  ${d.command ?? ""}`]
+            : d.command !== undefined
+              ? [
+                    `the daemon task ${d.task} is not installed; an install runs the triggers ${d.every ?? ""}`,
+                    `  ${d.command}`,
+                ]
+              : [`the daemon task ${d.task} is not installed; no daemon runs the triggers`],
+});
+
 function triggersText(data: TriggersResult): string[] {
     const rows = data.rows.map((row) => {
         const state = row.state;
@@ -689,6 +709,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 `set machine.${d.path} to ${d.to === null ? "its default" : String(d.to)} (was ${d.from === null ? "the default" : String(d.from)}) in ${d.file}`,
             ],
         }),
+        triggersInstall: triggersTaskFormatter,
         triggers: defineFormatter<TriggersResult>({
             text: triggersText,
             table: (d) => ({

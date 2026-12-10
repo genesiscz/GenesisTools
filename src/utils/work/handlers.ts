@@ -136,6 +136,7 @@ import type {
     TriggerRunReport,
     TriggerSettings,
     TriggersResult,
+    TriggerTask,
 } from "./triggers/types";
 import { type UiStateEntry, uiGet, uiSet } from "./ui-state";
 import { setWatch, watchedItems, watcherOf } from "./watch";
@@ -272,6 +273,7 @@ export interface WorkResults {
     sprintDelete: { sprint: SprintRow };
     triggers: TriggersResult;
     triggersRun: TriggerRunReport;
+    triggersInstall: TriggerTask & { installed: boolean };
     machineSet: {
         path: MachineSettingPath;
         from: MachineSettingValue | null;
@@ -2098,6 +2100,27 @@ export const workHandlers: WorkHandlers = {
                   dryRun ? { dryRun } : {}
               )
             : failReply("machineSet", [errorDiagnostic("CONFIG_REFUSED", result.problem, "value")]);
+    },
+
+    async triggersInstall(_p, session) {
+        const port = session.ctx.ports.triggers;
+
+        if (port === undefined) {
+            return triggersMissing("triggersInstall");
+        }
+
+        const dryRun = session.call.dryRun === true;
+
+        try {
+            const task = await port.install({ dryRun });
+            const installed = dryRun ? (await port.scheduled()) === true : true;
+            return okReply("triggersInstall", { ...task, installed }, dryRun ? { dryRun } : {});
+        } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            return failReply("triggersInstall", [
+                errorDiagnostic("TRIGGERS_INSTALL_FAILED", `The daemon config could not be written: ${reason}`),
+            ]);
+        }
     },
 
     async triggersRun(p, session) {

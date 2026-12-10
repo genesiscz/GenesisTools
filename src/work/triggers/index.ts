@@ -3,9 +3,13 @@
  * the `TriggerPort` (`WorkPorts.triggers`), and a saved trigger names its kind by the row's key.
  */
 
+import { join } from "node:path";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { batteryPower } from "@genesiscz/utils/compress/transparent-run";
-import { isTaskRegistered } from "@genesiscz/utils/daemon/register";
-import type { PowerSource, TriggerKind, TriggerPort } from "@genesiscz/utils/work/triggers/types";
+import { isTaskRegistered, registerTask } from "@genesiscz/utils/daemon/register";
+import { moduleDir } from "@genesiscz/utils/fs/module-dir";
+import { shellCommandLine } from "@genesiscz/utils/shell/quote";
+import type { PowerSource, TriggerKind, TriggerPort, TriggerTask } from "@genesiscz/utils/work/triggers/types";
 import { adoItemKind } from "./ado-item";
 import { dateKind } from "./date";
 import { githubPrKind } from "./github-pr";
@@ -13,6 +17,41 @@ import { gitlabMrKind } from "./gitlab-mr";
 
 /** The daemon task that runs the triggers (`tools work triggers-install`). */
 export const TRIGGER_TASK_NAME = "work-triggers";
+
+/** The daemon task runs a pass every five minutes; each trigger's own next check decides whether it reads. */
+const TRIGGERS_EVERY = "every 5 minutes";
+
+/** The daemon task as an install writes it: one triggers pass through daemon.ts beside this file. */
+function triggerTask(): TriggerTask {
+    const daemon = join(moduleDir(import.meta), "daemon.ts");
+    return {
+        task: TRIGGER_TASK_NAME,
+        every: TRIGGERS_EVERY,
+        command: shellCommandLine([Bun.which("bun") ?? "bun", "run", daemon]),
+    };
+}
+
+/** The triggersInstall method (`tools work triggers-install`, the Work screen's Install button): one daemon config write. */
+async function installTriggerTask({ dryRun }: { dryRun: boolean }): Promise<TriggerTask> {
+    const task = triggerTask();
+
+    if (dryRun) {
+        return task;
+    }
+
+    await registerTask({
+        name: task.task,
+        command: task.command,
+        every: task.every,
+        priority: "low",
+        retries: 0,
+        timeoutMs: 120_000,
+        notify: false,
+        overwrite: true,
+        description: `Fire the work items' triggers (${toolCommand("work triggers-run")})`,
+    });
+    return task;
+}
 
 /** The order is the order `trigger` tries `accepts` in when no --kind is given. */
 export const TRIGGER_KINDS = {
@@ -44,5 +83,6 @@ export function triggerPort(kinds: readonly TriggerKind[] = Object.values(TRIGGE
                 return null;
             }
         },
+        install: installTriggerTask,
     };
 }
