@@ -144,7 +144,7 @@ function registerWatch(sessions: Command): void {
                     { watchRunSettings, watchStreamArgv },
                     { renderEvent },
                     watchLib,
-                    { hubServerSocketPresent, hubServerStreamFirst },
+                    { hubServerStreamFirst, hubServerWanted },
                 ] = await Promise.all([
                     import("@app/ai/lib/sessions/watch/args"),
                     import("@app/ai/lib/sessions/watch/format"),
@@ -221,9 +221,10 @@ function registerWatch(sessions: Command): void {
                             });
 
                             if (!end) {
-                                // A socket with no answer is a server that drains for new code (every commit restarts
-                                // it): wait for its successor as after a restart, instead of running here for 30 min.
-                                if (afterRestart === 0 && hubServerSocketPresent()) {
+                                // No answer: a server that drains for new code (every commit restarts it), or none at
+                                // all, which the first ask just started. Wait for it as after a restart (5 tries, 2 s
+                                // apart) instead of running here for the whole watch.
+                                if (afterRestart === 0 && hubServerWanted()) {
                                     afterRestart = 1;
                                 }
 

@@ -1,10 +1,8 @@
-import { existsSync } from "node:fs";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { nativeRootsKey } from "@genesiscz/utils/providers/session-paths";
 import { isTestProcess } from "@genesiscz/utils/test-process";
 import { callHubServer, type HubServerEnd, subscribeHubServer } from "./client";
-import { hubServerSocketPath } from "./paths";
 import type { CallResult } from "./protocol";
 
 /** A server that is not running is started for the next ask, at most once per five minutes (`ensureHubServer`). */
@@ -72,7 +70,7 @@ export async function hubServerStreamFirst({
     return end;
 }
 
-/** True when the hub server's socket exists: a server runs, or one is draining and its successor is starting. */
-export function hubServerSocketPresent(): boolean {
-    return env.tools.hubServerEnabled() && existsSync(hubServerSocketPath());
+/** True when a caller should wait for the hub server: it is on, and this is no test (a test never starts one). */
+export function hubServerWanted(): boolean {
+    return env.tools.hubServerEnabled() && !isTestProcess();
 }
