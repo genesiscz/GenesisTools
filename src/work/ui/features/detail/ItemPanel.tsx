@@ -36,6 +36,7 @@ import {
     useCallback,
     useDeferredValue,
     useEffect,
+    useLayoutEffect,
     useRef,
     useState,
     useSyncExternalStore,
@@ -274,6 +275,9 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
     usePageKeys(host === "drawer");
     useDialogFocus(host === "modal");
     const sizing = useDrawerWidth(host === "drawer");
+    // The head under the bar holds the title while it is in sight; the bar takes it over once it scrolls away.
+    const [headInView, setHeadInView] = useState(false);
+    const detailShown = !shown.isPending && body !== null && body !== undefined && !shown.isError;
 
     if (!inBrowser) {
         return <LoadingRows />;
@@ -292,7 +296,15 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
             stepKey={itemRef}
             onPop={close}
             onClose={close}
-            bar={<PanelBar itemRef={itemRef} data={data} host={host} closable={onClose !== undefined} />}
+            bar={
+                <PanelBar
+                    itemRef={itemRef}
+                    data={data}
+                    host={host}
+                    closable={onClose !== undefined}
+                    titled={!(detailShown && headInView)}
+                />
+            }
             data-e2e="work-item-panel"
         >
             {shown.isPending || body === null ? (
@@ -319,7 +331,9 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
                     <ErrorNote error={shown.error} />
                 )
             ) : (
-                body !== undefined && <ItemDetail data={body} host={host} onOpenItem={onOpenItem} />
+                body !== undefined && (
+                    <ItemDetail data={body} host={host} onOpenItem={onOpenItem} onHeadInView={setHeadInView} />
+                )
             )}
         </RecordHost>
     );
@@ -330,11 +344,14 @@ function PanelBar({
     data,
     host,
     closable,
+    titled,
 }: {
     itemRef: string;
     data: ShowResult | undefined;
     host: ItemPanelProps["host"];
     closable: boolean;
+    /** The bar shows the type and the title: while the item loads, and once the head's title has scrolled away. */
+    titled: boolean;
 }) {
     const face = data === undefined ? undefined : typeFace(data.item.type);
     const Icon = face?.icon;
@@ -344,14 +361,24 @@ function PanelBar({
 
     return (
         <div className="work-bar min-w-0 flex-nowrap">
-            {Icon !== undefined && face !== undefined && (
-                <span className={cn("work-glyph flex-none", toneClass(face.tone))} title={face.label}>
-                    <Icon className="size-3.5" />
+            {/* The title comes into the bar once the head's title scrolls away, so a comment is never written to an unseen
+                item and the page never reads the title twice. A fade only, so it holds under reduced motion. */}
+            <span
+                className={cn(
+                    "flex min-w-0 flex-1 items-center gap-2 transition-opacity duration-150 motion-reduce:transition-none",
+                    !titled && "opacity-0"
+                )}
+                aria-hidden={titled ? undefined : true}
+                data-bar-title={titled ? "shown" : "hidden"}
+            >
+                {Icon !== undefined && face !== undefined && (
+                    <span className={cn("work-glyph flex-none", toneClass(face.tone))} title={face.label}>
+                        <Icon className="size-3.5" />
+                    </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data?.item.title}>
+                    {data?.item.title ?? itemRef}
                 </span>
-            )}
-            {/* The title stays in the bar while the panel scrolls, so a comment is never written to an unseen item. */}
-            <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data?.item.title}>
-                {data?.item.title ?? itemRef}
             </span>
             <span className="work-ref flex-none">{itemRef}</span>
             {data !== undefined && (
@@ -388,6 +415,46 @@ function PanelBar({
             {closable && <RecordHostClose />}
         </div>
     );
+}
+
+/**
+ * Whether the head's title is still in sight under the bar: the bar shows the title only once it is not, so a page
+ * never reads the title twice and a deep scroll still says which item a comment goes to. It follows every scroll of
+ * the page or of the panel and every resize.
+ */
+function useHeadInView(head: { current: HTMLElement | null }, onChange: ((inView: boolean) => void) | undefined): void {
+    // Measured before the first paint, so an open never fades the title out of the bar it should not have shown.
+    useLayoutEffect(() => {
+        const root = head.current;
+
+        if (onChange === undefined || root === null) {
+            return;
+        }
+
+        const title = root.querySelector<HTMLElement>('[data-e2e="work-item-title"]') ?? root;
+        const bar = root.closest('[data-e2e="work-item-panel"]')?.querySelector<HTMLElement>(".work-bar") ?? null;
+        let frame = 0;
+        const measure = (): void => {
+            frame = 0;
+            const below = bar?.getBoundingClientRect().bottom ?? 0;
+            onChange(title.getBoundingClientRect().bottom > below);
+        };
+        const schedule = (): void => {
+            if (frame === 0) {
+                frame = requestAnimationFrame(measure);
+            }
+        };
+        measure();
+        // A capture listener on the window hears the scroll of any scroller: the page, the drawer, the dialog.
+        window.addEventListener("scroll", schedule, { capture: true, passive: true });
+        window.addEventListener("resize", schedule, { passive: true });
+
+        return () => {
+            cancelAnimationFrame(frame);
+            window.removeEventListener("scroll", schedule, { capture: true });
+            window.removeEventListener("resize", schedule);
+        };
+    }, [head, onChange]);
 }
 
 /**
@@ -463,10 +530,13 @@ function ItemDetail({
     data,
     host,
     onOpenItem,
+    onHeadInView,
 }: {
     data: ShowResult;
     host: ItemPanelProps["host"];
     onOpenItem: (ref: string) => void;
+    /** Told whether the head's title is in sight under the bar, on every scroll and resize. */
+    onHeadInView?: (inView: boolean) => void;
 }) {
     const item = data.item;
     const face = typeFace(item.type);
@@ -497,9 +567,11 @@ function ItemDetail({
     }));
     const crumbs = [...above, { label: item.id }];
     const titleMoved = item.title !== titleBase.current.title;
+    const headRef = useRef<HTMLDivElement>(null);
+    useHeadInView(headRef, onHeadInView);
 
     const head = (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2" ref={headRef}>
             {data.ancestors.length > 0 && (
                 <div data-field="ancestors" className="min-w-0 text-xs">
                     <Breadcrumb items={crumbs} ariaLabel="Path above this item" />
