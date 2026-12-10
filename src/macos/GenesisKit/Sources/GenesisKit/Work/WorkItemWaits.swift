@@ -424,16 +424,38 @@ struct WorkItemWaits: View {
     let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
     let readTriggers: @MainActor () async throws -> WorkTriggers
     let externalLink: (String, URL) -> AnyView
+    /// The add forms open from the "Add" of their section's heading row.
+    @State private var addingBlocker = false
+    @State private var addingTrigger = false
 
     var body: some View {
         WorkInspectorSection(item.wait?.isSnooze == true ? "Snoozed" : "Waiting for", identifier: "work.detail.wait") {
             WorkWaitBlock(item: item, pending: pending, write: write, externalLink: externalLink)
+        } accessory: {
+            WorkWaitActions(item: item, pending: pending, write: write)
         }
         WorkInspectorSection("Outside blockers", count: item.blockers.count, identifier: "work.detail.blockers") {
-            WorkBlockersBlock(item: item, pending: pending, write: write, externalLink: externalLink)
+            WorkBlockersBlock(item: item, pending: pending, adding: $addingBlocker, write: write, externalLink: externalLink)
+        } accessory: {
+            if !addingBlocker, WorkRowValue.openStates.contains(item.state) {
+                Button { addingBlocker = true } label: { Label("Add blocker", systemImage: "plus") }
+                    .buttonStyle(.genHoverPlain())
+                    .disabled(pending)
+                    .instantTooltip("Record an MR, a PR or an ADO work item that blocks this item")
+                    .accessibilityIdentifier("work.detail.blockers.add")
+            }
         }
         WorkInspectorSection("Triggers", count: item.triggers.count, identifier: "work.detail.triggers") {
-            WorkTriggersBlock(item: item, pending: pending, write: write, read: readTriggers, externalLink: externalLink)
+            WorkTriggersBlock(item: item, pending: pending, adding: $addingTrigger, write: write, read: readTriggers,
+                              externalLink: externalLink)
+        } accessory: {
+            if !addingTrigger {
+                Button { addingTrigger = true } label: { Label("Add a trigger", systemImage: "plus") }
+                    .buttonStyle(.genHoverPlain())
+                    .disabled(pending)
+                    .instantTooltip("Watch an MR, a PR, an ADO work item or a day")
+                    .accessibilityIdentifier("work.detail.triggers.add")
+            }
         }
         WorkInspectorSection("Close check", identifier: "work.detail.close-check") {
             WorkCloseCheckBlock(item: item, pending: pending, write: write)
@@ -441,35 +463,92 @@ struct WorkItemWaits: View {
     }
 }
 
-/// A titled section of the item inspector.
-struct WorkInspectorSection<Content: View>: View {
+/// The wait's actions in the heading row of its section: snooze an item that waits for nobody, move or end a snooze,
+/// or stop a wait. Each write carries the write that takes it back.
+private struct WorkWaitActions: View {
+    let item: WorkItemDetail.Item
+    let pending: Bool
+    let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let wait = item.wait, let until = wait.until {
+                WorkSnoozeMenu(title: "Move the snooze", pending: pending, identifier: "work.detail.snooze") { day in
+                    await write(.snooze(ref: item.id, until: day), .snooze(ref: item.id, until: until))
+                }
+                Button("Unsnooze now") {
+                    Task { await write(.unsnooze(ref: item.id), .snooze(ref: item.id, until: until)) }
+                }
+                .buttonStyle(.genHoverPlain())
+                .disabled(pending)
+                .instantTooltip("Bring it back to the list now")
+                .accessibilityIdentifier("work.detail.unsnooze")
+            } else if item.wait != nil {
+                Button("Stop waiting") {
+                    let edit = WorkItemEdit(waitingFor: .clear)
+                    Task { await write(.edit(ref: item.id, edit: edit), .edit(ref: item.id, edit: edit.undoing(item))) }
+                }
+                .buttonStyle(.genHoverPlain())
+                .disabled(pending)
+                .instantTooltip("Clear the wait; a trigger that the review wait armed goes with it")
+                .accessibilityIdentifier("work.detail.wait.stop")
+            } else if WorkRowValue.openStates.contains(item.state) {
+                WorkSnoozeMenu(title: "Snooze until a day", pending: pending, identifier: "work.detail.snooze") { day in
+                    await write(.snooze(ref: item.id, until: day), .unsnooze(ref: item.id))
+                }
+            }
+        }
+        .fixedSize()
+    }
+}
+
+/// One heading style for every section of the item inspector: a hairline above, the title at 13 pt semibold (larger than
+/// any heading inside an item's own text), its count beside it, and the section's own actions at the end of the row.
+struct WorkInspectorSection<Content: View, Accessory: View>: View {
     let title: String
     var count = 0
     var identifier: String?
-    @ViewBuilder let content: Content
+    let content: Content
+    let accessory: Accessory
 
-    init(_ title: String, count: Int = 0, identifier: String? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title; self.count = count; self.identifier = identifier; self.content = content()
+    init(_ title: String, count: Int = 0, identifier: String? = nil, @ViewBuilder content: () -> Content,
+         @ViewBuilder accessory: () -> Accessory) {
+        self.title = title; self.count = count; self.identifier = identifier
+        self.content = content(); self.accessory = accessory()
     }
 
     @ViewBuilder var body: some View {
-        let stack = VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                if count > 0 {
-                    Text(verbatim: "\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+        let stack = VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(title).font(.system(size: WorkInspectorMetrics.sectionTitle, weight: .semibold))
+                    if count > 0 {
+                        Text(verbatim: "\(count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                    }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                accessory
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 12)
+        .overlay(alignment: .top) {
+            Rectangle().fill(KitPalette.hairline).frame(height: 1).accessibilityHidden(true)
+        }
         if let identifier {
             stack.accessibilityElement(children: .contain).accessibilityIdentifier(identifier)
         } else {
             stack
         }
+    }
+}
+
+extension WorkInspectorSection where Accessory == EmptyView {
+    init(_ title: String, count: Int = 0, identifier: String? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title, count: count, identifier: identifier, content: content) { EmptyView() }
     }
 }
 
@@ -501,11 +580,6 @@ private struct WorkWaitBlock: View {
                                identifier: "work.detail.wait.who", disabled: pending, required: true) { who in
                     await save(.init(waitingFor: .of(who)))
                 }
-                if WorkRowValue.openStates.contains(item.state) {
-                    WorkSnoozeMenu(title: "Snooze until a day", pending: pending, identifier: "work.detail.snooze") { day in
-                        await write(.snooze(ref: item.id, until: day), .unsnooze(ref: item.id))
-                    }
-                }
             }
         }
     }
@@ -520,18 +594,6 @@ private struct WorkWaitBlock: View {
             }
             .accessibilityIdentifier("work.detail.snoozed")
             WorkHint("It stays out of the list until that day, then it comes back by itself.")
-            HStack(spacing: 14) {
-                WorkSnoozeMenu(title: "Move the snooze", pending: pending, identifier: "work.detail.snooze") { day in
-                    await write(.snooze(ref: item.id, until: day), .snooze(ref: item.id, until: until))
-                }
-                Button("Unsnooze now") {
-                    Task { await write(.unsnooze(ref: item.id), .snooze(ref: item.id, until: until)) }
-                }
-                .buttonStyle(.genHoverPlain())
-                .disabled(pending)
-                .instantTooltip("Bring it back to the list now")
-                .accessibilityIdentifier("work.detail.unsnooze")
-            }
         }
     }
 
@@ -598,11 +660,6 @@ private struct WorkWaitBlock: View {
             if wait.what == "review", wait.link == nil {
                 WorkHint("A review wait with the MR or PR as its link arms an approved trigger by itself.")
             }
-            Button("Stop waiting") { Task { await save(.init(waitingFor: .clear)) } }
-                .buttonStyle(.genHoverPlain())
-                .disabled(pending)
-                .instantTooltip("Clear the wait; a trigger that the review wait armed goes with it")
-                .accessibilityIdentifier("work.detail.wait.stop")
         }
     }
 
@@ -618,13 +675,14 @@ private struct WorkWaitBlock: View {
 private struct WorkTriggersBlock: View {
     let item: WorkItemDetail.Item
     let pending: Bool
+    /// The add form is open; the section's heading row opens it.
+    @Binding var adding: Bool
     /// A write and the write that takes it back (the Undo of its notice), if there is one.
     let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
     let read: @MainActor () async throws -> WorkTriggers
     let externalLink: (String, URL) -> AnyView
     @State private var loaded: WorkTriggers?
     @State private var failure: String?
-    @State private var adding = false
 
     /// A read runs when the item has triggers or the add form needs the kinds, and again after every change of it.
     private var readKey: String? {
@@ -655,12 +713,6 @@ private struct WorkTriggersBlock: View {
             if adding {
                 WorkTriggerAddForm(ref: item.id, kinds: loaded?.kinds ?? [], target: item.wait?.link ?? "",
                                    pending: pending, write: write) { adding = false }
-            } else {
-                Button { adding = true } label: { Label("Add a trigger", systemImage: "plus") }
-                    .buttonStyle(.genHoverPlain())
-                    .disabled(pending)
-                    .instantTooltip("Watch an MR, a PR, an ADO work item or a day")
-                    .accessibilityIdentifier("work.detail.triggers.add")
             }
         }
         .task(id: readKey) { if readKey != nil { await load() } }
@@ -902,6 +954,8 @@ private struct WorkCloseCheckBlock: View {
 /// refused write keeps the field open with what was typed; the screen's notice says why.
 struct WorkInlineText: View {
     let value: String
+    /// The words shown at rest when they differ from the value the field edits ("session 3f4e9da4" for a session id).
+    var display: String?
     /// The words of the button while the value is empty.
     let empty: String
     /// What the value is, for the field and VoiceOver.
@@ -941,12 +995,12 @@ struct WorkInlineText: View {
     }
 
     @ViewBuilder private var shown: some View {
-        if markdown, let rendered = GenesisKit.host?.transcriptMarkdown(value, style: .sessionTranscript) {
+        if markdown, let rendered = GenesisKit.host?.transcriptMarkdown(value, style: .workDocument) {
             rendered
         } else if markdown {
             Text(.init(value)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         } else {
-            Text(verbatim: value)
+            Text(verbatim: display ?? value)
                 .font(monospaced ? .system(size: 11, design: .monospaced) : nil)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("\(identifier).value")

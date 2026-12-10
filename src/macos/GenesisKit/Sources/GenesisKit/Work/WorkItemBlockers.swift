@@ -50,10 +50,11 @@ public struct WorkBlocker: Equatable, Sendable, Decodable, Identifiable {
 struct WorkBlockersBlock: View {
     let item: WorkItemDetail.Item
     let pending: Bool
+    /// The add form is open; the section's heading row opens it.
+    @Binding var adding: Bool
     /// A write and the write that takes it back (the Undo of its notice), if there is one.
     let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
     let externalLink: (String, URL) -> AnyView
-    @State private var adding = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -71,12 +72,6 @@ struct WorkBlockersBlock: View {
             }
             if adding {
                 WorkBlockerAddForm(ref: item.id, pending: pending, write: write) { adding = false }
-            } else if WorkRowValue.openStates.contains(item.state) {
-                Button { adding = true } label: { Label("Add blocker", systemImage: "plus") }
-                    .buttonStyle(.genHoverPlain())
-                    .disabled(pending)
-                    .instantTooltip("Record an MR, a PR or an ADO work item that blocks this item")
-                    .accessibilityIdentifier("work.detail.blockers.add")
             }
         }
     }
@@ -202,12 +197,13 @@ struct WorkAssigneeBlock: View {
 
     var body: some View {
         let shown = item.assignee.map { $0.caseInsensitiveCompare(Self.owner) == .orderedSame ? "me" : $0 } ?? ""
-        VStack(alignment: .leading, spacing: 6) {
-            WorkInlineText(value: shown, empty: "Nobody assigned. Name a person, a role, a team or me",
-                           label: "Who should do it", identifier: "work.detail.assignee", disabled: pending) { who in
+        VStack(alignment: .leading, spacing: 4) {
+            WorkInlineText(value: shown, display: item.assignee.map(WorkPropertyWords.assignee),
+                           empty: "Nobody assigned", label: "Who should do it",
+                           identifier: "work.detail.assignee", disabled: pending) { who in
                 await save(.of(who))
             }
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 if shown != "me" {
                     Button("Assign to me") { Task { await save(.set("me")) } }
                         .buttonStyle(.genHoverPlain())
