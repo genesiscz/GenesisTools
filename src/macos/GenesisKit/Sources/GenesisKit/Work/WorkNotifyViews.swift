@@ -179,6 +179,12 @@ public struct WorkNotifyPane: View {
                                        serviceAvailable: serviceAvailable) { scope, type, action, level in
                         Task { await screen.setNotify(scope: scope, type: type, action: action, level: level) }
                     }
+                    if let machine = screen.machine {
+                        WorkMachineSection(machine: machine, enabled: serviceAvailable) { setting, value in
+                            Task { await screen.setMachine(setting, to: value) }
+                        }
+                        .padding(.horizontal, 10).padding(.bottom, 12)
+                    }
                     if let failure = screen.failure { retry(failure, form: .compact) }
                 }
             } else if let failure = screen.failure {

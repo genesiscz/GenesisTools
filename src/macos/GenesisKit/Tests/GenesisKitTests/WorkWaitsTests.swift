@@ -432,3 +432,45 @@ extension WorkWaitsTests {
         XCTAssertEqual(closed, 2, "a saved blocker closes the form")
     }
 }
+
+
+extension WorkWaitsTests {
+    /// The triggers read of no item carries this Mac's settings; a machineSet sends the path and the value, null for the
+    /// built-in value, and its reply names the value before.
+    @MainActor
+    func testTheMachineSettingsDecodeFromTheTriggersReadAndAWriteSendsThePathAndTheValue() throws {
+        let json = #"""
+        {"rows": [], "kinds": [], "scheduled": false,
+         "settings": {"everyMinutes": 10, "onBattery": "slow", "batteryEveryMinutes": 30},
+         "reminders": {"due": {"enabled": true, "hour": 9}, "wait": {"enabled": false, "afterDays": 7}}}
+        """#
+        let machine = try JSONDecoder().decode(WorkMachineSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(machine.settings, .init(everyMinutes: 10, onBattery: "slow", batteryEveryMinutes: 30))
+        XCTAssertEqual(machine.reminders.due, .init(enabled: true, hour: 9))
+        XCTAssertEqual(machine.scheduled, false)
+        XCTAssertEqual(machine.value(.waitAfterDays), .number(7))
+        XCTAssertEqual(machine.setting(.onBattery, to: .choice("skip")).settings.onBattery, "skip")
+        XCTAssertEqual(machine.setting(.dueHour, to: .reset), machine, "a reset waits for the read of the built-in value")
+
+        func sent(_ setting: WorkMachineSetting, _ value: WorkMachineValue) throws -> String {
+            let params = try LiveWorkSource.machineParams(setting, to: value)
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any])
+            object.removeValue(forKey: "call")
+            return String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+        }
+        XCTAssertEqual(try sent(.dueEnabled, .flag(false)), #"{"path":"reminders.due.enabled","value":false}"#)
+        XCTAssertEqual(try sent(.everyMinutes, .number(15)), #"{"path":"triggers.everyMinutes","value":15}"#)
+        XCTAssertEqual(try sent(.onBattery, .choice("skip")), #"{"path":"triggers.onBattery","value":"skip"}"#)
+        XCTAssertEqual(try sent(.waitAfterDays, .reset), #"{"path":"reminders.wait.afterDays","value":null}"#)
+        for setting in WorkMachineSetting.allCases {
+            XCTAssertNotNil(WorkMachineSetParamsPath(rawValue: setting.rawValue), "the service knows \(setting.rawValue)")
+        }
+
+        let reset = try JSONDecoder().decode(WorkMachineReply.self, from: Data(#"{"path":"reminders.due.hour","from":null,"to":9,"file":"/x"}"#.utf8))
+        XCTAssertEqual(reset.from.machine, .reset)
+        XCTAssertEqual(reset.to.machine, .number(9))
+        let flag = try JSONDecoder().decode(WorkMachineReply.self, from: Data(#"{"path":"reminders.due.enabled","from":true,"to":false,"file":"/x"}"#.utf8))
+        XCTAssertEqual(flag.from.machine, .flag(true))
+        XCTAssertEqual(flag.to.machine, .flag(false))
+    }
+}
