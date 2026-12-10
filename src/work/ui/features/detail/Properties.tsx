@@ -511,6 +511,13 @@ function ProjectField({ data }: { data: ShowResult }) {
 }
 
 /**
+ * The parent's link fills its cell. Where a mouse points, the two buttons lie over the cell's end, so the last 5 rem of
+ * the title fade out while they show; a touch screen keeps them beside the title.
+ */
+const PARENT_LINK =
+    "min-w-0 flex-1 truncate text-start hover:underline pointer-fine:group-focus-within:[mask-image:linear-gradient(to_left,transparent_3.5rem,black_5rem)] pointer-fine:group-hover:[mask-image:linear-gradient(to_left,transparent_3.5rem,black_5rem)]";
+
+/**
  * The parent: a link that opens it, with Change and Remove at the end of the cell on hover and keyboard focus; with no
  * parent, the cell itself opens the picker. Every state keeps the row as tall as the others.
  */
@@ -560,19 +567,15 @@ function ParentField({
                     </button>
                 )
             ) : (
-                <div className="group flex min-w-0 items-center gap-1">
-                    <ItemLink
-                        itemRef={parent}
-                        onOpen={onOpenItem}
-                        className="min-w-0 truncate text-start hover:underline"
-                        data-peek-ref={parent}
-                    >
+                <div className="group relative flex min-w-0 items-center gap-1">
+                    <ItemLink itemRef={parent} onOpen={onOpenItem} className={PARENT_LINK} data-peek-ref={parent}>
                         <span className="work-ref me-1">{parent}</span>
                         <span className="sr-only">, </span>
                         {parentRow?.title}
                     </ItemLink>
-                    {/* The row stays one line tall: the two buttons overlap the cell's padding and show on hover. */}
-                    <span className="-my-1 ms-auto flex flex-none items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100">
+                    {/* The two buttons lie over the end of the cell, so the title keeps the whole cell at rest; on hover or
+                        focus they show and the title fades out under them. A touch screen shows them beside the title. */}
+                    <span className="-translate-y-1/2 absolute end-0 top-1/2 flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:translate-y-0 pointer-coarse:opacity-100">
                         {picker(
                             <IconButton
                                 size="sm"
