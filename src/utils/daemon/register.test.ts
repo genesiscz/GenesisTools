@@ -134,17 +134,39 @@ describe("registerTask overwrite", () => {
 describe("registerTask power rule", () => {
     test("seeds the rule of daemon.<task> and keeps a rule the user already set", async () => {
         const { registerTask } = await import("./register");
-        const { getTask } = await import("./config");
+        const { getTask, hasLegacyPower } = await import("./config");
         const { createPowerStore } = await import("@genesiscz/utils/power");
         const store = createPowerStore();
         const rule = { holdWhen: [{ batteryBelow: 50 }] };
 
         await registerTask({ name: "reg-power", command: "true", every: "every 1 hour", overwrite: true, power: rule });
         expect(store.read().policy.tooling.gates["daemon.reg-power"]).toEqual(rule);
-        expect((await getTask("reg-power"))?.power).toBeUndefined();
+        expect(hasLegacyPower((await getTask("reg-power")) ?? {})).toBe(false);
 
         await store.apply([{ op: "set-gate", key: "daemon.reg-power", rule: { preset: "off" } }], "test");
         await registerTask({ name: "reg-power", command: "true", every: "every 1 hour", overwrite: true, power: rule });
         expect(store.read().policy.tooling.gates["daemon.reg-power"]).toEqual({ preset: "off" });
+    });
+
+    test("re-registering a task that still carries a battery minimum moves the minimum into the rules first", async () => {
+        const { registerTask } = await import("./register");
+        const { getTask, hasLegacyPower, upsertTask } = await import("./config");
+        const { createPowerStore } = await import("@genesiscz/utils/power");
+        // A task as stored before the power rules: `power` is no longer a field of DaemonTask.
+        await upsertTask(
+            Object.assign(
+                { name: "reg-legacy", command: "true", every: "every 1 hour", retries: 0, enabled: true },
+                { power: { minBatteryPercent: 35 } }
+            )
+        );
+
+        await registerTask({ name: "reg-legacy", command: "echo new", every: "every 1 hour", overwrite: true });
+
+        expect(createPowerStore().read().policy.tooling.gates["daemon.reg-legacy"]).toEqual({
+            holdWhen: [{ batteryBelow: 35 }],
+        });
+        const stored = await getTask("reg-legacy");
+        expect(stored?.command).toBe("echo new");
+        expect(hasLegacyPower(stored ?? {})).toBe(false);
     });
 });

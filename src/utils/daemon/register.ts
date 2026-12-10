@@ -1,4 +1,13 @@
-import { ensureStorage, getTask, removeTask, upsertTask } from "./config";
+import { checkGateKey, createPowerStore, type GateRule } from "@genesiscz/utils/power";
+import {
+    daemonGateId,
+    ensureStorage,
+    getTask,
+    hasLegacyPower,
+    migrateDaemonPower,
+    removeTask,
+    upsertTask,
+} from "./config";
 import { parseInterval } from "./interval";
 import { isValidTaskName } from "./run-log-name";
 import type { DaemonTask, RunLogRetention, TaskPriority } from "./types";
@@ -20,6 +29,11 @@ export interface RegisterTaskOptions {
     retention?: RunLogRetention;
     /** The task's default priority. A priority already stored (set by the user) wins on re-registration. */
     priority?: TaskPriority;
+    /**
+     * The task's default power rule, seeded into the power rules as the rule of `daemon.<name>` (for example
+     * `{ holdWhen: [{ batteryBelow: 50 }] }`). A rule the gate already has (set by the user) wins.
+     */
+    power?: GateRule;
 }
 
 function validateTaskName(name: string): void {
@@ -36,12 +50,23 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
         throw new Error(`Invalid timeoutMs "${String(opts.timeoutMs)}". Must be a finite number greater than 0.`);
     }
 
+    const powerKey = opts.power ? checkGateKey(daemonGateId(opts.name)) : null;
+    if (powerKey !== null && !powerKey.ok) {
+        throw new Error(`Task "${opts.name}" takes no power rule: ${powerKey.message}`);
+    }
+
     await ensureStorage();
 
-    const existing = await getTask(opts.name);
+    let existing = await getTask(opts.name);
 
     if (existing && !opts.overwrite) {
         return false;
+    }
+
+    if (existing && hasLegacyPower(existing)) {
+        // Its battery minimum moves into the power rules first, so the rewrite below cannot drop it.
+        await migrateDaemonPower();
+        existing = await getTask(opts.name);
     }
 
     const task: DaemonTask = {
@@ -64,6 +89,13 @@ export async function registerTask(opts: RegisterTaskOptions): Promise<boolean> 
     };
 
     await upsertTask(task);
+    if (opts.power && powerKey?.ok) {
+        await createPowerStore().apply(
+            [{ op: "seed-gates", rules: [{ key: powerKey.key, rule: opts.power }] }],
+            `registerTask ${opts.name}`
+        );
+    }
+
     return true;
 }
 
