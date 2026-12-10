@@ -169,6 +169,8 @@ public final class WorkScreenModel: ObservableObject {
     @Published public private(set) var machine: WorkMachineSettings?
     /// The machine settings whose write is on its way.
     @Published public private(set) var machinePending: Set<WorkMachineSetting> = []
+    /// The install of the daemon task that runs the trigger checks: idle, on its way, or failed with its report.
+    @Published public private(set) var triggersInstall: WorkTriggersInstallState = .idle
     @Published public private(set) var isLoading = false
     @Published public private(set) var isFirstLoad = true
     @Published public private(set) var live: WorkLiveState = .live
@@ -1504,6 +1506,29 @@ public final class WorkScreenModel: ObservableObject {
                                                   action: "Change a setting of this Mac")
             noticeStack.push(.init(text: "The previous value could not be put back", tone: .error, actions: [.details(report)]),
                              replacing: noticeID)
+        }
+    }
+
+    /// Installs the daemon task that runs the trigger checks. The button shows progress while the service works and a
+    /// second press starts nothing; a failure stays in place under it, and a success reads the settings again, so the
+    /// section shows the task installed.
+    public func installTriggers() async {
+        if case .stopped = live { return }
+        guard triggersInstall != .running else { return }
+        triggersInstall = .running
+        do {
+            let task = try await source.installTriggers()
+            if let read = await fetchMachine() {
+                machine = read
+            } else if var shown = machine {
+                shown.scheduled = true
+                machine = shown
+            }
+            triggersInstall = .idle
+            noticeStack.push(.init(text: WorkMachineWords.installed(task)))
+        } catch {
+            triggersInstall = .failed(.unexpected(error.localizedDescription, outcome: "The trigger checks could not be installed",
+                                                  action: "Install the trigger checks"))
         }
     }
 

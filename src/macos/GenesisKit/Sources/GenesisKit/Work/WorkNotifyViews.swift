@@ -180,9 +180,11 @@ public struct WorkNotifyPane: View {
                         Task { await screen.setNotify(scope: scope, type: type, action: action, level: level) }
                     }
                     if let machine = screen.machine {
-                        WorkMachineSection(machine: machine, enabled: serviceAvailable) { setting, value in
+                        WorkMachineSection(machine: machine, enabled: serviceAvailable, set: { setting, value in
                             Task { await screen.setMachine(setting, to: value) }
-                        }
+                        }, install: screen.triggersInstall, onInstall: {
+                            Task { await screen.installTriggers() }
+                        })
                         // The grid's footer (its legend and "Command line") starts 16 pt in; this section lines up with it.
                         .padding(.horizontal, 16).padding(.bottom, 12)
                     }

@@ -28,6 +28,17 @@ private final class NotifyFixtureSource: WorkSource {
         machineValue = machineValue.setting(setting, to: value)
         return change
     }
+    var installs = 0
+    var refuseInstall = false
+    var holdInstall = false
+    var heldInstall: CheckedContinuation<Void, Never>?
+    func installTriggers() async throws -> WorkTriggersInstalled {
+        installs += 1
+        if holdInstall { await withCheckedContinuation { heldInstall = $0 }; heldInstall = nil }
+        if refuseInstall { throw WorkSourceError("The daemon config could not be written: EACCES") }
+        machineValue.scheduled = true
+        return WorkTriggersInstalled(task: "work-triggers", every: "every 5 minutes")
+    }
     func projects() async throws -> [String] { ["Orchard"] }
     func changes() -> AsyncStream<WorkSourceEvent> { AsyncStream { _ in } }
     func snapshot(project: String) async throws -> WorkSnapshotValue { .init(project: project, containers: [], triage: []) }
@@ -433,6 +444,38 @@ final class WorkMachineSettingsTests: XCTestCase {
         XCTAssertTrue(screen.machinePending.isEmpty)
     }
 
+    func testInstallShowsProgressThenTheInstalledStateAndAFailureStaysInPlace() async throws {
+        let source = NotifyFixtureSource()
+        let screen = WorkScreenModel(source: source)
+        screen.pane = .notify
+        screen.activate()
+        defer { screen.deactivate() }
+        try await wait { screen.notifyLoaded && screen.machine != nil }
+        XCTAssertEqual(screen.machine?.scheduled, false)
+
+        // A refused install keeps the section as it was and says why, in place under the button.
+        source.refuseInstall = true
+        await screen.installTriggers()
+        guard case let .failed(report) = screen.triggersInstall else { return XCTFail("the failure is not shown") }
+        XCTAssertTrue(report.headline.hasPrefix("The trigger checks could not be installed"), report.headline)
+        XCTAssertEqual(screen.machine?.scheduled, false)
+
+        // Try again: the button runs while the service works, a second press starts nothing, then the task shows installed.
+        source.refuseInstall = false
+        source.holdInstall = true
+        let install = Task { await screen.installTriggers() }
+        try await wait { source.heldInstall != nil }
+        XCTAssertEqual(screen.triggersInstall, .running)
+        await screen.installTriggers()
+        XCTAssertEqual(source.installs, 2)
+        source.heldInstall?.resume()
+        await install.value
+        XCTAssertEqual(screen.triggersInstall, .idle)
+        XCTAssertEqual(screen.machine?.scheduled, true)
+        XCTAssertNil(WorkMachineWords.scheduled(screen.machine?.scheduled))
+        XCTAssertEqual(screen.noticeStack.notices.last?.text, "The daemon task runs the trigger checks every 5 minutes")
+    }
+
     func testTheWordsAreTheWebSettingsWords() {
         let machine = WorkNotifyPictureFixture.machine
         XCTAssertEqual(WorkMachineWords.summary(machine), "due-day reminder from 09:00 · no old-wait nudge · checks every 10 minutes")
@@ -479,9 +522,42 @@ final class WorkMachineSettingsTests: XCTestCase {
         let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
         for expected in ["Reminders and trigger checks on this Mac", "due-day reminder from 09:00", "Due day", "From 09:00",
                          "Old wait", "How often on power", "minutes", "On battery", "As on power", "Slower",
-                         "Wait for power", "No daemon task runs the checks yet", "triggers-install"] {
+                         "Wait for power", "No daemon task runs the checks yet", "Install", "triggers-install"] {
             XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
         }
+    }
+
+    /// A refused install shows its reason in place, under the sentence and the Install button that retries it.
+    func testAFailedInstallShowsItsReasonInPlaceUnderTheInstallButton() throws {
+        let report = FailureReport.unexpected("The daemon config could not be written: EACCES",
+                                              outcome: "The trigger checks could not be installed",
+                                              action: "Install the trigger checks", app: FailureAppFacts(name: "GenesisKitTests"))
+        let reporter = FailureReporter()
+        reporter.environment = { nil }
+        let view = WorkMachineSettingsView(machine: WorkNotifyPictureFixture.machine, enabled: true, set: { _, _ in },
+                                           install: .failed(report), failureReporter: reporter)
+            .padding(16)
+            .frame(width: 960, alignment: .topLeading)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let (window, host) = HostedShot.host(view, size: CGSize(width: 960, height: 480))
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(HostedShot.bitmap(host))
+        if let folder = ProcessInfo.processInfo.environment["WORK_SHOTS"] {
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("work-notify-machine-install-failed.png"))
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
+        let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        for expected in ["No daemon task runs the checks yet", "Install", "could not be installed", "Details"] {
+            XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
+        }
+        XCTAssertFalse(drawn.contains("Try again"), "a second retry beside Install:\n\(drawn)")
     }
 }
 
