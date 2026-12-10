@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popo
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
-import { DETAIL_LIST, DETAIL_ROW, Hint, InlineError, MARKDOWN_CLASS, When } from "./parts";
+import { DETAIL_LIST, DETAIL_ROW, Hint, InlineError, MARKDOWN_CLASS, MARKDOWN_HEADING_OFFSET, When } from "./parts";
 
 /** A copy button that says it copied: the icon turns into a tick for a moment. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
@@ -101,7 +101,7 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                     {proof.state === "fixed" ? "Fixed" : "Done"} by {proof.actor}, <When ts={proof.ts} />
                 </span>
             </div>
-            <Markdown md={proof.text} className={MARKDOWN_CLASS} />
+            <Markdown md={proof.text} className={MARKDOWN_CLASS} headingOffset={MARKDOWN_HEADING_OFFSET} />
             {commits.length > 0 && (
                 <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0" aria-label="Commits">
                     {commits.map((sha) => (

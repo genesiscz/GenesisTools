@@ -83,19 +83,27 @@ export function PropGroup({
  * The look of rendered markdown in the panel: lists keep their markers, a code block sits in its own box with its own
  * scroll, and a long word, address or path wraps (each wrapped line of inline code keeps its own box). The headings of
  * the text stay at the text's own size, so every section heading of the panel stands above them and a heading inside
- * the text never reads as a field or a part of the item. They keep two levels: h1 and h2 in the body ink and semibold
- * (an h1 also opens a part of the text with a hairline and more room above), h3 to h6 medium in the quiet ink.
+ * the text never reads as a field or a part of the item. They keep two levels: a "#" and a "##" heading in the body
+ * ink and semibold (a "#" heading also opens a part of the text with a hairline and more room above), the deeper ones
+ * medium in the quiet ink; the two strong levels keep a 2 rem line, the room they had as h1 and h2. The selectors name the
+ * tags after {@link MARKDOWN_HEADING_OFFSET}: "#" renders as an h3.
  */
 export const MARKDOWN_CLASS = [
     "min-w-0 max-w-full text-[0.8125rem] leading-[1.6] [overflow-wrap:anywhere] [&>:first-child]:mt-0",
     "[&_p]:my-0 [&_p+p]:mt-2 [&_ul]:my-1 [&_ol]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5",
-    "[&_h1]:mt-6 [&_h1]:mb-1 [&_h1]:border-t [&_h1]:border-[var(--work-hairline)] [&_h1]:pt-3 [&_h1]:text-[0.8125rem] [&_h1]:font-semibold [&_h1]:text-foreground [&>h1:first-child]:border-t-0 [&>h1:first-child]:pt-0 [&_h1+h2]:mt-2",
-    "[&_h2]:mt-4 [&_h2]:mb-0.5 [&_h2]:text-[0.8125rem] [&_h2]:font-semibold [&_h2]:text-foreground",
-    "[&_:is(h3,h4,h5,h6)]:mt-3 [&_:is(h3,h4,h5,h6)]:mb-0.5 [&_:is(h3,h4,h5,h6)]:text-[0.8125rem] [&_:is(h3,h4,h5,h6)]:font-medium [&_:is(h3,h4,h5,h6)]:text-muted-foreground",
+    "[&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:border-t [&_h3]:border-[var(--work-hairline)] [&_h3]:pt-3 [&_h3]:text-[0.8125rem] [&_h3]:leading-8 [&_h3]:font-semibold [&_h3]:text-foreground [&>h3:first-child]:border-t-0 [&>h3:first-child]:pt-0 [&_h3+h4]:mt-2",
+    "[&_h4]:mt-4 [&_h4]:mb-0.5 [&_h4]:text-[0.8125rem] [&_h4]:leading-8 [&_h4]:font-semibold [&_h4]:text-foreground",
+    "[&_:is(h5,h6)]:mt-3 [&_:is(h5,h6)]:mb-0.5 [&_:is(h5,h6)]:text-[0.8125rem] [&_:is(h5,h6)]:font-medium [&_:is(h5,h6)]:text-muted-foreground",
     "[&_pre]:my-2 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-[var(--work-hairline)] [&_pre]:bg-[var(--work-wash)] [&_pre]:p-2 [&_pre]:[overflow-wrap:normal]",
     "[&_pre_code]:whitespace-pre [&_code]:font-mono [&_code]:text-[0.75rem] [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-[var(--work-wash-strong)] [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-px [&_:not(pre)>code]:[box-decoration-break:clone] [&_:not(pre)>code]:[-webkit-box-decoration-break:clone]",
     "[&_a]:underline [&_a]:break-all [&_img]:max-w-full [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto",
 ].join(" ");
+
+/**
+ * How far rendered markdown moves its headings down: the page title is the h1 and each part of the panel an h2, so a
+ * "#" heading of the text is an h3 below them. Every markdown that wears {@link MARKDOWN_CLASS} passes it.
+ */
+export const MARKDOWN_HEADING_OFFSET = 2;
 
 /**
  * The row grammar of every list in the detail (a trigger, an outside blocker, an attachment, a pointer, a pairing): a
