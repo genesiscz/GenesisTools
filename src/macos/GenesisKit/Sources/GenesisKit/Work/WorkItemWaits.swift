@@ -13,10 +13,14 @@ public struct WorkWait: Equatable, Sendable, Decodable {
     public var link: String?
     /// When the wait started or its who or what last changed, as the store wrote it (ISO 8601).
     public var since: String
+    /// The day a snooze ends (local `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`): a wait with one is a snooze, never a real wait.
+    public var until: String?
 
-    public init(who: String, what: String, note: String? = nil, link: String? = nil, since: String) {
-        self.who = who; self.what = what; self.note = note; self.link = link; self.since = since
+    public init(who: String, what: String, note: String? = nil, link: String? = nil, since: String, until: String? = nil) {
+        self.who = who; self.what = what; self.note = note; self.link = link; self.since = since; self.until = until
     }
+
+    public var isSnooze: Bool { until != nil }
 }
 
 /// How to verify that an item can be closed: the store's `fields.closeCheck`. Only the CLI runs the command.
@@ -133,17 +137,22 @@ public struct WorkItemEdit: Equatable, Sendable {
     public var waitingLink: Text?
     public var closeCheck: Text?
     public var closeCheckCommand: Text?
+    /// Who should do it; `me` names the one who saves it.
+    public var assignee: Text?
 
     public init(waitingFor: Text? = nil, waitingWhat: String? = nil, waitingNote: Text? = nil, waitingLink: Text? = nil,
-                closeCheck: Text? = nil, closeCheckCommand: Text? = nil) {
+                closeCheck: Text? = nil, closeCheckCommand: Text? = nil, assignee: Text? = nil) {
         self.waitingFor = waitingFor; self.waitingWhat = waitingWhat; self.waitingNote = waitingNote
         self.waitingLink = waitingLink; self.closeCheck = closeCheck; self.closeCheckCommand = closeCheckCommand
+        self.assignee = assignee
     }
 
     var changesWait: Bool { waitingFor != nil || waitingWhat != nil || waitingNote != nil || waitingLink != nil }
+    var changesAssignee: Bool { assignee != nil && !changesWait && closeCheck == nil && closeCheckCommand == nil }
 
     /// The past tense for the notice after the write.
     var done: String {
+        if changesAssignee { return assignee == .clear ? "Assignee removed" : "Assignee saved" }
         if waitingFor == .clear { return "Stopped waiting" }
         if changesWait { return "Wait saved" }
         if closeCheck == .clear { return "Close check removed" }
@@ -152,7 +161,9 @@ public struct WorkItemEdit: Equatable, Sendable {
     }
 
     /// What a refused write could not do, before the item's title.
-    var verb: String { changesWait ? "change the wait of" : "change the close check of" }
+    var verb: String {
+        changesAssignee ? "change the assignee of" : changesWait ? "change the wait of" : "change the close check of"
+    }
 
     /// The edit that puts `item`'s wait or close check back as it was before this edit: the Undo of its notice.
     func undoing(_ item: WorkItemDetail.Item) -> WorkItemEdit {
@@ -175,6 +186,7 @@ public struct WorkItemEdit: Equatable, Sendable {
                 back.closeCheck = .clear
             }
         }
+        if assignee != nil { back.assignee = item.assignee.map { .set($0) } ?? .clear }
         return back
     }
 }
@@ -293,15 +305,110 @@ public enum WorkWaitWords {
 
     private static func isDay(_ iso: String) -> Bool { iso.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil }
 
-    /// A YYYY-MM-DD day at local midnight, or a timestamp with or without fractional seconds.
+    /// A YYYY-MM-DD day at local midnight, a local YYYY-MM-DDTHH:mm minute (a snooze's end), or a timestamp with or
+    /// without fractional seconds.
     static func date(_ iso: String) -> Date? {
         if isDay(iso) {
             let parts = iso.split(separator: "-").compactMap { Int($0) }
             return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
         }
+        if iso.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$"#, options: .regularExpression) != nil {
+            let parts = iso.split(whereSeparator: { $0 == "-" || $0 == "T" || $0 == ":" }).compactMap { Int($0) }
+            return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2],
+                                                              hour: parts[3], minute: parts[4]))
+        }
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+    }
+}
+
+/// The days a snooze offers, each a local day as the store takes it: tomorrow, the next Monday and a week from today.
+public enum WorkSnooze {
+    public struct Choice: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var label: String
+        public var day: String
+    }
+
+    public static func choices(now: Date = Date(), calendar: Calendar = .current) -> [Choice] {
+        let today = calendar.startOfDay(for: now)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        let week = calendar.date(byAdding: .day, value: 7, to: today) ?? today
+        func choice(_ id: String, _ words: String, _ date: Date) -> Choice {
+            let value = day(date, calendar: calendar)
+            return Choice(id: id, label: "\(words), \(WorkWaitWords.day(value, now: now))", day: value)
+        }
+        var choices = [choice("tomorrow", "Tomorrow", tomorrow)]
+        // On a Sunday the next Monday is tomorrow, and on a Monday it is a week from today: the list gives each day once.
+        if let monday = calendar.nextDate(after: today, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime),
+           !calendar.isDate(monday, inSameDayAs: tomorrow), !calendar.isDate(monday, inSameDayAs: week) {
+            choices.append(choice("monday", "Next Monday", monday))
+        }
+        choices.append(choice("week", "In a week", week))
+        return choices
+    }
+
+    /// The first day a snooze can end on.
+    public static func tomorrow(now: Date = Date(), calendar: Calendar = .current) -> Date {
+        calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+    }
+
+    /// A date as the local `YYYY-MM-DD` day the store takes.
+    public static func day(_ date: Date, calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}
+
+/// A menu of the days a snooze can end on, with a calendar for any other day. It writes nothing until a day is chosen.
+struct WorkSnoozeMenu: View {
+    let title: String
+    let pending: Bool
+    let identifier: String
+    let snooze: @MainActor (String) async -> Bool
+    @State private var picking = false
+    @State private var picked = WorkSnooze.tomorrow()
+
+    var body: some View {
+        MenuButton(items: {
+            WorkSnooze.choices().map { choice in
+                MenuButtonItem.action(choice.label, identifier: "\(identifier).\(choice.id)") {
+                    Task { _ = await snooze(choice.day) }
+                }
+            } + [.divider, .action("Pick a day…", identifier: "\(identifier).pick") {
+                picked = WorkSnooze.tomorrow()
+                picking = true
+            }]
+        }) {
+            Label(title, systemImage: "moon.zzz")
+        }
+        .disabled(pending)
+        .instantTooltip("Put it away until a day. It comes back to the list by itself.")
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(identifier)
+        .popover(isPresented: $picking, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                DatePicker("Snooze until", selection: $picked, in: WorkSnooze.tomorrow()..., displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .accessibilityIdentifier("\(identifier).calendar")
+                HStack {
+                    Button("Cancel") { picking = false }
+                        .keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Snooze until \(WorkWaitWords.day(WorkSnooze.day(picked)))") {
+                        picking = false
+                        let day = WorkSnooze.day(picked)
+                        Task { _ = await snooze(day) }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("\(identifier).confirm")
+                }
+            }
+            .padding(12)
+            .frame(width: 260)
+        }
     }
 }
 
@@ -319,8 +426,11 @@ struct WorkItemWaits: View {
     let externalLink: (String, URL) -> AnyView
 
     var body: some View {
-        WorkInspectorSection("Waiting for", identifier: "work.detail.wait") {
+        WorkInspectorSection(item.wait?.isSnooze == true ? "Snoozed" : "Waiting for", identifier: "work.detail.wait") {
             WorkWaitBlock(item: item, pending: pending, write: write, externalLink: externalLink)
+        }
+        WorkInspectorSection("Outside blockers", count: item.blockers.count, identifier: "work.detail.blockers") {
+            WorkBlockersBlock(item: item, pending: pending, write: write, externalLink: externalLink)
         }
         WorkInspectorSection("Triggers", count: item.triggers.count, identifier: "work.detail.triggers") {
             WorkTriggersBlock(item: item, pending: pending, write: write, read: readTriggers, externalLink: externalLink)
@@ -380,7 +490,9 @@ private struct WorkWaitBlock: View {
     let externalLink: (String, URL) -> AnyView
 
     var body: some View {
-        if let wait = item.wait {
+        if let wait = item.wait, let until = wait.until {
+            snoozed(until: until)
+        } else if let wait = item.wait {
             waiting(wait)
         } else {
             VStack(alignment: .leading, spacing: 6) {
@@ -389,6 +501,36 @@ private struct WorkWaitBlock: View {
                                identifier: "work.detail.wait.who", disabled: pending, required: true) { who in
                     await save(.init(waitingFor: .of(who)))
                 }
+                if WorkRowValue.openStates.contains(item.state) {
+                    WorkSnoozeMenu(title: "Snooze until a day", pending: pending, identifier: "work.detail.snooze") { day in
+                        await write(.snooze(ref: item.id, until: day), .unsnooze(ref: item.id))
+                    }
+                }
+            }
+        }
+    }
+
+    /// A snooze is a wait on the owner with its own end: it reads as the day the item comes back.
+    private func snoozed(until: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(verbatim: "Snoozed until \(WorkWaitWords.day(until, time: true))")
+            } icon: {
+                Image(systemName: "moon.zzz").foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("work.detail.snoozed")
+            WorkHint("It stays out of the list until that day, then it comes back by itself.")
+            HStack(spacing: 14) {
+                WorkSnoozeMenu(title: "Move the snooze", pending: pending, identifier: "work.detail.snooze") { day in
+                    await write(.snooze(ref: item.id, until: day), .snooze(ref: item.id, until: until))
+                }
+                Button("Unsnooze now") {
+                    Task { await write(.unsnooze(ref: item.id), .snooze(ref: item.id, until: until)) }
+                }
+                .buttonStyle(.genHoverPlain())
+                .disabled(pending)
+                .instantTooltip("Bring it back to the list now")
+                .accessibilityIdentifier("work.detail.unsnooze")
             }
         }
     }
