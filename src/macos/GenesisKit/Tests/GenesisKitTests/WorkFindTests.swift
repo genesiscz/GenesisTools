@@ -615,7 +615,9 @@ private final class WorkFindRenderInput {
 extension WorkFindTests {
     func testFindRendersTheFixtureBasketDoneAndClearRestoresTheFirstText() throws {
         let input = WorkFindRenderInput()
-        let size = CGSize(width: 1000, height: 1500)
+        // The rows are one line each beside an inspector, so 1000 pt holds the list. The accurate recognizer found no
+        // text at all in a 1500 pt picture whose lower third was empty.
+        let size = CGSize(width: 1000, height: 1000)
         let (window, rawHost) = HostedShot.host(input.view, size: size)
         defer { window.close() }
         let host = try XCTUnwrap(rawHost as? NSHostingView<AnyView>)
