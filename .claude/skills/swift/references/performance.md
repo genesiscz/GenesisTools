@@ -33,6 +33,21 @@ are in [genesistools.md](genesistools.md)). Add a new entry at the end of its se
   a first load or a mostly-changed list appears without animation.
 - **Measured:** a non-lazy list of PR threads, 1.4 s main-thread stall per open → no stall.
 
+### A starting state belongs to the first body, not to `onChange(initial:)`
+- **Symptom:** a view switch holds the main thread for about 100 ms more than its visible rows cost, and a section
+  that should start folded is drawn open for one frame and then closes. The time does not grow with the window, does
+  not change with plain-text rows, and goes to 0 with every animation off.
+- **Why:** `onChange(of:initial: true)`, `onAppear` and `.task` run after the first body. A fold set there leaves one
+  frame with the whole section: SwiftUI builds and lays out every row, and the fold that follows runs the removal
+  transition (with its fade) over all of them.
+- **Fix:** let the body compute the starting value. Keep the reader's choice in `@State` with the key it was set for
+  (the project), return the starting value from a computed property while the key does not match, and write the
+  reader's choice with the current key through a `Binding`. A reset sets the starting value for the new key.
+- **Measured:** the hub's Work mode, a project with 60 handoffs, main-thread CPU in the 0.6 s after a switch, p50 of
+  20 rounds: cold 215.6 ms → 86.4 ms, warm 201.1 ms → 65.6 ms (58eadc3d8e, `WORK_MODE_BENCH=1 bun run app:test --
+  --filter HubWorkModeBench`, 2026-12-10). The regression test `testALongHandoffsSectionIsFoldedInTheFirstFrame`
+  counts the rows built in the first frame.
+
 ## Views and layout
 
 ### A custom `Layout` must not measure what it already knows
