@@ -27,7 +27,11 @@ private final class FakeWorkSource: WorkSource {
     init(_ snapshot: WorkSnapshotValue) { snapshotValue = snapshot }
 
     func projects() async throws -> [String] { projectNames }
-    func detail(ref: String) async throws -> WorkItemDetail { throw WorkSourceError("No fixture item \(ref)") }
+    var detailValue: WorkItemDetail?
+    func detail(ref: String) async throws -> WorkItemDetail {
+        if let detailValue, detailValue.item.id == ref { return detailValue }
+        throw WorkSourceError("No fixture item \(ref)")
+    }
     func snapshot(project: String) async throws -> WorkSnapshotValue {
         reads += 1
         if readsToFail > 0 {
@@ -1244,5 +1248,29 @@ extension WorkScreenTests {
         try undoLast()
         await settle { source.performed.count == 6 }
         XCTAssertEqual(source.performed.last, snooze, "Undo of an unsnooze snoozes it to the same day again")
+    }
+}
+
+
+extension WorkScreenTests {
+    /// An item opened by its ref while it is snoozed shows in the list: the snoozed items show, and the filter stays.
+    func testOpeningASnoozedItemShowsTheSnoozedItemsAndKeepsTheFilter() async throws {
+        var snapshot = fixture()
+        snapshot.snoozed = ["w_spot0001": "2026-12-15"]
+        let source = FakeWorkSource(snapshot)
+        source.detailValue = try JSONDecoder().decode(WorkItemDetail.self, from: Data(#"""
+        {"item": {"id": "w_spot0001", "title": "Snoozed fixture", "type": "bug", "state": "spotted", "project": "App"},
+         "refs": {"out": [], "in": []}, "pointers": [], "log": []}
+        """#.utf8))
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        XCTAssertFalse(model.visibleRefs.contains("w_spot0001"))
+        model.openItem("w_spot0001")
+        await settle { model.filter.showsSnoozed }
+        XCTAssertTrue(model.visibleRefs.contains("w_spot0001"))
+        var expected = WorkFilter.default
+        expected.showsSnoozed = true
+        XCTAssertEqual(model.filter, expected, "only the snoozed items are added; nothing else of the filter changes")
     }
 }

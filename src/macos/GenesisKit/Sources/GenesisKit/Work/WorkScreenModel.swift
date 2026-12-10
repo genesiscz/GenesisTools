@@ -813,8 +813,15 @@ public final class WorkScreenModel: ObservableObject {
     private func revealRouteIfReady() {
         guard let ref = routeToReveal, ref == itemRef, let detail = itemDetail,
               let snapshot, snapshot.project == detail.item.project else { return }
-        guard let results else { return }
+        guard var results else { return }
         if results.visibleRefs.contains(ref) { routeToReveal = nil; return }
+        // A snoozed item is out of the list until its day: opening it shows the snoozed items and keeps the filter.
+        if snapshot.snoozed[ref] != nil, !filter.showsSnoozed {
+            filter.showsSnoozed = true
+            guard let shown = self.results else { return }
+            results = shown
+            if results.visibleRefs.contains(ref) { routeToReveal = nil; return }
+        }
         if let parent = results.containers.first(where: { !$0.isExpanded && $0.members.contains(where: { $0.ref == ref }) }) {
             routeToReveal = nil
             toggleContainer(parent.ref)
@@ -826,7 +833,7 @@ public final class WorkScreenModel: ObservableObject {
         let wasFiltered = routeHadFilter
         let onTree = snapshot.containers.contains { $0.ref == ref || $0.members.contains { $0.ref == ref } }
             || snapshot.spotted.contains { $0.ref == ref } || snapshot.reopened.contains { $0.ref == ref }
-        let next: WorkFilter
+        var next: WorkFilter
         if onTree {
             next = .default
         } else if detail.item.state == "done" {
@@ -836,6 +843,7 @@ public final class WorkScreenModel: ObservableObject {
         } else {
             next = WorkFilter(states: [])
         }
+        next.showsSnoozed = filter.showsSnoozed
         if let container = snapshot.containers.first(where: { $0.members.contains { $0.ref == ref } }) {
             expanded.insert(container.ref)
             collapsedMatches.remove(container.ref)
