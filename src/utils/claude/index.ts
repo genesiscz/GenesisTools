@@ -217,6 +217,16 @@ const NOT_DEFINED_EXIT = 97;
  * `exec <command>` and a shell does not expand an alias there.
  * @internal exported for tests
  */
+/**
+ * Whether a `--version` output is Claude Code's: `2.1.337 (Claude Code)`, or a patched build that renames its label
+ * (`2.1.337 Claude Code++` now, `2.1.337 (Claude Mod)` before 2026-12-10, `tools claude code patch`). On 2026-12-10 the check read only "Claude Code", so after the
+ * week-long pick cache ran out every candidate read as not Claude and `tools claude` started bare `claude`, without
+ * the `ccc` wrapper's --dangerously-skip-permissions.
+ */
+export function isClaudeVersionOutput(stdout: string): boolean {
+    return stdout.includes("Claude Code") || /\d+\.\d+\.\d+\S* \(Claude\b/.test(stdout);
+}
+
 export function probeScript(candidate: string): string {
     const defined = `case "$(command -v '${candidate}' 2>/dev/null)" in ''|alias\\ *) exit ${NOT_DEFINED_EXIT};; esac`;
     return `${defined}; '${candidate}' --version 2>&1`;
@@ -265,7 +275,7 @@ async function probeClaudeCandidate(input: {
             return "no-answer";
         }
 
-        return stdout.includes("Claude Code") ? "is-claude" : "not-claude";
+        return isClaudeVersionOutput(stdout) ? "is-claude" : "not-claude";
     } catch {
         // Timeout or spawn failure
         return "no-answer";
@@ -343,6 +353,10 @@ export async function findClaudeCommand(): Promise<string> {
     });
 
     if (!picked) {
+        logger.warn(
+            { candidates, shell },
+            "[findClaudeCommand] no candidate answered as Claude Code, so claude starts without a wrapper's flags"
+        );
         return "claude";
     }
 
