@@ -562,6 +562,10 @@ public protocol WorkSource: AnyObject {
     func tags(project: String?, query: String) async throws -> [WorkTagValue]
     /// The triggers of one item with their last check, and the kinds a new trigger may have.
     func triggers(item: String, project: String?) async throws -> WorkTriggers
+    /// How often this Mac checks the triggers, and its reminders of a due day and an old wait (the machine file).
+    func machine() async throws -> WorkMachineSettings
+    /// Writes one setting of this Mac's machine file; the change names the value before, for Undo.
+    func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
     /// Store changes from any writer and the service's connection state.
     func changes() -> AsyncStream<WorkSourceEvent>
@@ -674,6 +678,14 @@ extension WorkSource {
 
     public func triggers(item: String, project: String?) async throws -> WorkTriggers {
         throw WorkSourceError("This source cannot read the triggers.")
+    }
+
+    public func machine() async throws -> WorkMachineSettings {
+        throw WorkSourceError("This source cannot read the settings of this Mac.")
+    }
+
+    public func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange {
+        throw WorkSourceError("This source cannot change the settings of this Mac.")
     }
 }
 
@@ -1015,6 +1027,30 @@ public final class LiveWorkSource: WorkSource {
 
     public func triggers(item: String, project: String?) async throws -> WorkTriggers {
         try reply(await rpc.work.triggers(WorkTriggersParams(item: item, call: .init(project: project))))
+    }
+
+    /// The triggers read of no item: its settings and reminders are this Mac's, the same for every project.
+    public func machine() async throws -> WorkMachineSettings {
+        try reply(await rpc.work.triggers(WorkTriggersParams(call: .init())))
+    }
+
+    public func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange {
+        let answer: WorkMachineReply = try reply(await rpc.work.machineSet(try Self.machineParams(setting, to: value)))
+        return WorkMachineChange(setting: setting, from: answer.from.machine, to: answer.to.machine)
+    }
+
+    static func machineParams(_ setting: WorkMachineSetting, to value: WorkMachineValue) throws -> WorkMachineSetParams {
+        guard let path = WorkMachineSetParamsPath(rawValue: setting.rawValue) else {
+            throw WorkSourceError("The work service does not know the setting \(setting.rawValue)")
+        }
+        let sent: WorkMachineSetParamsValue
+        switch value {
+        case let .flag(on): sent = .option0(on)
+        case let .number(number): sent = .option1(Double(number))
+        case let .choice(choice): sent = .option2(choice)
+        case .reset: sent = .option3(GenesisToolsNull())
+        }
+        return WorkMachineSetParams(path: path, value: sent, call: .init())
     }
 
     private static func outcome(_ outcome: Envelope<IgnoredData>, done: String) -> WorkActionOutcome {

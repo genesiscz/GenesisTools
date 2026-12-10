@@ -157,6 +157,11 @@ public final class WorkScreenModel: ObservableObject {
     public private(set) var rowAnimation: Bool?
     @Published public private(set) var notifyRows: [WorkNotifyRow] = []
     @Published public private(set) var notifyLoaded = false
+    /// The trigger checks and reminders of this Mac, read with the notify rules; nil until read or when the service has
+    /// none.
+    @Published public private(set) var machine: WorkMachineSettings?
+    /// The machine settings whose write is on its way.
+    @Published public private(set) var machinePending: Set<WorkMachineSetting> = []
     @Published public private(set) var isLoading = false
     @Published public private(set) var isFirstLoad = true
     @Published public private(set) var live: WorkLiveState = .live
@@ -943,9 +948,13 @@ public final class WorkScreenModel: ObservableObject {
                     self.adopt(confirmed)
                     if treeChanged { self.updateResults() }
                 } else if let project {
+                    async let machineRead = self.fetchMachine()
                     let rows = try await self.source.notify(project: project)
+                    let machine = await machineRead
                     guard !Task.isCancelled, self.project == project else { return }
                     if self.notifyRows != rows { self.notifyRows = rows }
+                    // A write on its way keeps the value it shows until its own read.
+                    if let machine, self.machinePending.isEmpty, self.machine != machine { self.machine = machine }
                     if !self.notifyLoaded { self.notifyLoaded = true }
                 }
                 if self.isFirstLoad { self.isFirstLoad = false }
@@ -1436,6 +1445,58 @@ public final class WorkScreenModel: ObservableObject {
         } catch {
             showNotifyFailure(error, outcome: "The notification rules could not be saved")
         }
+    }
+
+    private func fetchMachine() async -> WorkMachineSettings? {
+        try? await source.machine()
+    }
+
+    /// Writes one setting of this Mac. The control shows the new value at once; a refused write puts the old one back,
+    /// and a saved one leaves a notice with an Undo that writes the value before.
+    public func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async {
+        if case .stopped = live { return }
+        guard let before = machine, !machinePending.contains(setting), before.value(setting) != value else { return }
+        machinePending.insert(setting)
+        let shown = before.setting(setting, to: value)
+        machine = shown
+        do {
+            let change = try await source.setMachine(setting, to: value)
+            await readMachineAfterWrite(setting)
+            let undo: [StackedNotice.Action] = change.from == change.to ? [] : [
+                .undo { [weak self] id in Task { await self?.undoMachine(change, noticeID: id) } }
+            ]
+            noticeStack.push(.init(text: WorkMachineWords.saved(change), actions: undo))
+        } catch {
+            machinePending.remove(setting)
+            if machine == shown { machine = before }
+            let outcome = "\(setting.words.prefix(1).uppercased() + setting.words.dropFirst()) could not be saved"
+            let report = FailureReport.unexpected(error.localizedDescription, outcome: outcome,
+                                                  action: "Change a setting of this Mac")
+            noticeStack.push(.init(text: outcome, tone: .error, actions: [.details(report)]))
+        }
+    }
+
+    private func undoMachine(_ change: WorkMachineChange, noticeID: StackedNotice.ID) async {
+        if case .stopped = live { return }
+        machinePending.insert(change.setting)
+        do {
+            _ = try await source.setMachine(change.setting, to: change.from)
+            await readMachineAfterWrite(change.setting)
+            noticeStack.push(.init(text: "Put back \(change.setting.words)"), replacing: noticeID)
+        } catch {
+            machinePending.remove(change.setting)
+            let report = FailureReport.unexpected(error.localizedDescription, outcome: "The previous value could not be put back",
+                                                  action: "Change a setting of this Mac")
+            noticeStack.push(.init(text: "The previous value could not be put back", tone: .error, actions: [.details(report)]),
+                             replacing: noticeID)
+        }
+    }
+
+    /// The read after a machine write: the service's values, a built-in value after a reset included.
+    private func readMachineAfterWrite(_ setting: WorkMachineSetting) async {
+        let read = await fetchMachine()
+        machinePending.remove(setting)
+        if let read, machine != read { machine = read }
     }
 
     private func undoNotify(project: String, scope: WorkNotifyScope, changes: [WorkNotifyChange],

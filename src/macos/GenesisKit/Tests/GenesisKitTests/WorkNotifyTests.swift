@@ -17,6 +17,17 @@ private final class NotifyFixtureSource: WorkSource {
     var anotherWriter = false
     var hold = false
     var held: CheckedContinuation<Void, Never>?
+    var machineValue = WorkNotifyPictureFixture.machine
+    var machineWrites: [WorkMachineChange] = []
+    var refuseMachine = false
+    func machine() async throws -> WorkMachineSettings { machineValue }
+    func setMachine(_ setting: WorkMachineSetting, to value: WorkMachineValue) async throws -> WorkMachineChange {
+        if refuseMachine { throw WorkSourceError("The value is outside the bounds") }
+        let change = WorkMachineChange(setting: setting, from: machineValue.value(setting), to: value)
+        machineWrites.append(change)
+        machineValue = machineValue.setting(setting, to: value)
+        return change
+    }
     func projects() async throws -> [String] { ["Orchard"] }
     func changes() -> AsyncStream<WorkSourceEvent> { AsyncStream { _ in } }
     func snapshot(project: String) async throws -> WorkSnapshotValue { .init(project: project, containers: [], triage: []) }
@@ -382,6 +393,98 @@ final class WorkNotifyTests: XCTestCase {
     }
 }
 
+/// The trigger checks and reminders of this Mac below the notify grid (machineSet), each write with an Undo.
+@MainActor
+final class WorkMachineSettingsTests: XCTestCase {
+    private func wait(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(condition())
+    }
+
+    func testAMachineSettingShowsAtOnceSavesAndItsUndoWritesTheValueBefore() async throws {
+        let source = NotifyFixtureSource()
+        let screen = WorkScreenModel(source: source)
+        screen.pane = .notify
+        screen.activate()
+        defer { screen.deactivate() }
+        try await wait { screen.notifyLoaded && screen.machine != nil }
+        XCTAssertEqual(screen.machine, WorkNotifyPictureFixture.machine)
+
+        await screen.setMachine(.dueEnabled, to: .flag(false))
+        XCTAssertEqual(screen.machine?.reminders.due.enabled, false)
+        XCTAssertEqual(source.machineWrites, [.init(setting: .dueEnabled, from: .flag(true), to: .flag(false))])
+        let notice = try XCTUnwrap(screen.noticeStack.notices.last)
+        XCTAssertEqual(notice.text, "The due-day reminder: off")
+        notice.actions.first { $0.label == "Undo" }?.perform(notice.id)
+        try await wait { source.machineWrites.count == 2 && screen.machine?.reminders.due.enabled == true }
+        XCTAssertEqual(source.machineWrites.last, .init(setting: .dueEnabled, from: .flag(false), to: .flag(true)))
+        XCTAssertEqual(screen.noticeStack.notices.last?.text, "Put back the due-day reminder")
+
+        // The same value again writes nothing.
+        await screen.setMachine(.everyMinutes, to: .number(10))
+        XCTAssertEqual(source.machineWrites.count, 2)
+
+        // A refused write puts the shown value back and says why.
+        source.refuseMachine = true
+        await screen.setMachine(.waitAfterDays, to: .number(400))
+        XCTAssertEqual(screen.machine?.reminders.wait.afterDays, 7)
+        XCTAssertEqual(screen.noticeStack.notices.last?.text, "The days before a wait nudge could not be saved")
+        XCTAssertTrue(screen.machinePending.isEmpty)
+    }
+
+    func testTheWordsAreTheWebSettingsWords() {
+        let machine = WorkNotifyPictureFixture.machine
+        XCTAssertEqual(WorkMachineWords.summary(machine), "due-day reminder from 09:00 · no old-wait nudge · checks every 10 minutes")
+        XCTAssertEqual(WorkMachineWords.battery(machine.settings),
+                       "On battery a forge check runs every 30 minutes; a date is checked as on power.")
+        XCTAssertEqual(WorkMachineWords.due(machine.reminders.due),
+                       "On the day an open item is due, and once more the day after while it stays open, the inbox gets one notice from 09:00. The Due column above says where it goes.")
+        XCTAssertEqual(WorkMachineWords.wait(machine.reminders.wait), "Off. No notice for a wait, however old.")
+        XCTAssertEqual(WorkMachineWords.saved(.init(setting: .everyMinutes, from: .number(10), to: .number(15))),
+                       "How often the triggers run: every 15 minutes")
+        XCTAssertEqual(WorkMachineWords.saved(.init(setting: .onBattery, from: .choice("slow"), to: .choice("skip"))),
+                       "The triggers on battery: wait for power")
+        XCTAssertEqual(WorkMachineWords.saved(.init(setting: .waitAfterDays, from: .reset, to: .number(1))),
+                       "The days before a wait nudge: 1 day")
+        XCTAssertEqual(WorkMachineWords.saved(.init(setting: .dueHour, from: .number(9), to: .reset)),
+                       "The hour of the due-day reminder: the built-in value")
+        XCTAssertNil(WorkMachineWords.scheduled(true))
+    }
+
+    /// The folded section and the open one drawn off screen and read back.
+    func testTheSectionDrawsItsSummaryAndEachSettingWithItsControl() throws {
+        let machine = WorkNotifyPictureFixture.machine
+        let view = VStack(alignment: .leading, spacing: 18) {
+            WorkMachineSection(machine: machine, enabled: true, set: { _, _ in })
+            WorkMachineSettingsView(machine: machine, enabled: true, set: { _, _ in })
+        }
+            .padding(16)
+            .frame(width: 960, alignment: .topLeading)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let (window, host) = HostedShot.host(view, size: CGSize(width: 960, height: 480))
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(HostedShot.bitmap(host))
+        if let folder = ProcessInfo.processInfo.environment["WORK_SHOTS"] {
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("work-notify-machine.png"))
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: try XCTUnwrap(bitmap.cgImage), with: request)
+        let drawn = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        for expected in ["Reminders and trigger checks on this Mac", "due-day reminder from 09:00", "Due day", "From 09:00",
+                         "Old wait", "How often on power", "minutes", "On battery", "As on power", "Slower",
+                         "Wait for power", "No daemon task runs the checks yet", "triggers-install"] {
+            XCTAssertTrue(drawn.contains(expected), "missing \(expected) in:\n\(drawn)")
+        }
+    }
+}
+
 final class WorkNotifyFixedActionTests: XCTestCase {
     func testTheGridListsTheFixedActionAfterFinished() {
         let actions = WorkNotifyWords.actions
@@ -397,6 +500,10 @@ enum WorkNotifyPictureFixture {
     static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
                           "dropped", "commented", "sync-held", "sync-failed", "triggered", "due", "wait-nudge"]
     static let types = ["bug", "task", "handoff"]
+    /// The triggers read of a Mac with no daemon task, a slower check on battery and the old-wait nudge off.
+    static let machine = WorkMachineSettings(
+        settings: .init(everyMinutes: 10, onBattery: "slow", batteryEveryMinutes: 30),
+        reminders: .init(due: .init(enabled: true, hour: 9), wait: .init(enabled: false, afterDays: 7)), scheduled: false)
     static let rows: [WorkNotifyRow] = types.enumerated().map { typeIndex, type in
         // "fixed" came after the other columns. It sits on the project layer, so every older cell keeps the layer and
         // the threshold its tests name.
