@@ -12,6 +12,7 @@ const STATE_WORDS: Record<WatchSessionView["state"], string> = {
     question: "asks a question",
     permission: "waits for a permission",
     stalled: "stalled",
+    closed: "closed during a turn",
     unknown: "state unknown",
 };
 

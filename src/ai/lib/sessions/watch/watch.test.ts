@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentParent, AgentsTree } from "@app/hub/lib/agents/types";
 import type { AgentSessionRow } from "../agent-session-rows";
-import { selectSessions } from "./active";
+import { selectSessions, withProcess } from "./active";
 import { eventLine } from "./format";
 import type { WatchSource } from "./source";
 import { emptyWatchState, type WatchAgentView, type WatchSessionView } from "./types";
@@ -231,5 +231,26 @@ describe("eventLine", () => {
 
         expect(line.includes("\n")).toBe(false);
         expect(line).toContain("turn-end: First line");
+    });
+});
+
+describe("withProcess", () => {
+    test("a running or stalled turn with no process is closed, and it raises no stalled event", () => {
+        const agentText = (a: WatchAgentView) => `result of ${a.id}`;
+        expect(withProcess("stalled", false)).toBe("closed");
+        expect(withProcess("working", false)).toBe("closed");
+        expect(withProcess("waiting-for-you", false)).toBe("waiting-for-you");
+        expect(withProcess("stalled", true)).toBe("stalled");
+
+        const first = diffTick({ state: emptyWatchState(), views: [view("s1")], now: NOW, fresh: true, agentText });
+        const next = diffTick({
+            state: first.state,
+            views: [view("s1", { live: false, state: "closed" })],
+            now: NOW + 1,
+            fresh: false,
+            agentText,
+        });
+
+        expect(next.events.map((event) => event.kind)).toEqual(["ended"]);
     });
 });

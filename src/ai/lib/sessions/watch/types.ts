@@ -9,7 +9,15 @@ export type WatchSourcePreference = (typeof WATCH_SOURCES)[number];
 export type WatchOrigin = Exclude<WatchSourcePreference, "auto">;
 
 /** What a session does now, from the turn state of its transcript. */
-export type WatchSessionState = "working" | "waiting-for-you" | "question" | "permission" | "stalled" | "unknown";
+/** "closed": the process ended while a turn ran, so the turn can neither go on nor stall. */
+export type WatchSessionState =
+    | "working"
+    | "waiting-for-you"
+    | "question"
+    | "permission"
+    | "stalled"
+    | "closed"
+    | "unknown";
 
 export interface WatchAgentView {
     id: string;

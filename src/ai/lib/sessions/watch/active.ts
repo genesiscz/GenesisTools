@@ -101,6 +101,11 @@ function stateOf(snapshot: TurnSnapshot | null): WatchSessionState {
     return snapshot.state === "STALLED" ? "stalled" : "working";
 }
 
+/** A turn needs its process: with none, a running or stalled turn was cut off (observed: a session at its usage limit kept reading "stalled" after its pane closed). */
+export function withProcess(state: WatchSessionState, live: boolean): WatchSessionState {
+    return !live && (state === "working" || state === "stalled") ? "closed" : state;
+}
+
 function agentViews(nodes: readonly AgentNode[]): WatchAgentView[] {
     return nodes.flatMap((node) => [
         {
@@ -125,7 +130,8 @@ export function sessionView(
     now: number
 ): WatchSessionView {
     const snapshot = turnStateOf(row.provider, row.filePath, now);
-    const state = stateOf(snapshot);
+    const live = parent?.open ?? false;
+    const state = withProcess(stateOf(snapshot), live);
     const asking = state === "question" || state === "permission";
 
     return {
@@ -138,7 +144,7 @@ export function sessionView(
         cwd: row.cwd,
         filePath: row.filePath,
         host: row.host?.kind ?? null,
-        live: parent?.open ?? false,
+        live,
         // A file can be touched without a new record (its mtime moved two hours after its last record on 2026-12-10).
         lastAt: snapshot?.lastEventAt ?? row.mtime,
         state,
