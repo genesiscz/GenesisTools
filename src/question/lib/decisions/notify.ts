@@ -236,7 +236,7 @@ export function telegramDecisionBody(row: DecisionRecord, max: number): string {
  * see the options. A post of more than `TELEGRAM_POST_MAX` rows sends the newest ones and one message that counts the
  * rest. A row whose project the bot already posts with its text (`postDecisionsToTelegram`) is left to the bot.
  */
-async function postTelegramMessages(waiting: DecisionRecord[], deps: DecisionNoticeDeps): Promise<number> {
+export async function postTelegramMessages(waiting: DecisionRecord[], deps: DecisionNoticeDeps = {}): Promise<number> {
     const botText = new Set(deps.botTextProjects ?? (await botTextProjects()));
     const rows = waiting.filter((row) => !(row.project && botText.has(row.project)));
     const shown = rows.slice(-TELEGRAM_POST_MAX);

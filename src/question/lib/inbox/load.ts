@@ -508,14 +508,19 @@ export interface InboxResult {
  */
 export async function loadInbox({
     hours = 72,
+    itemsInWindow = false,
     deps = realInboxDeps,
 }: {
     hours?: number;
+    /** Also drop the items asked before the window (the CLI's `--hours`); the widget lists everything still waiting. */
+    itemsInWindow?: boolean;
     deps?: InboxDeps;
 } = {}): Promise<InboxResult> {
     const started = performance.now();
     const parts = await gatherInbox(hours, deps);
-    const inbox = buildInbox({ ...parts, kinds: await deps.kinds?.(), unread: deps.unread?.() }).map((session) => ({
+    const itemsSince = itemsInWindow ? Date.now() - hours * 3_600_000 : undefined;
+    const built = buildInbox({ ...parts, kinds: await deps.kinds?.(), unread: deps.unread?.(), itemsSince });
+    const inbox = built.map((session) => ({
         ...session,
         items: session.items.map((item) =>
             item.kind === "decision" ? { ...item, refs: fillExcerpts(item.refs, session.cwd ?? undefined) } : item
