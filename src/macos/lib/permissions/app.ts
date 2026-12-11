@@ -2262,7 +2262,7 @@ async function reapStaleAppFaces({
 
     if (stale.length === 0) {
         if (reopen?.steps.length) {
-            runRelaunch(reopen, step);
+            await runRelaunch(reopen, step);
         }
 
         return;
@@ -2283,7 +2283,7 @@ async function reapStaleAppFaces({
                 const part = partForFace(face.argv[0] ?? "");
                 return part === undefined || parts.includes(part);
             };
-            runRelaunch(
+            await runRelaunch(
                 { ...reopen, steps: reopen.steps.filter(linked), unrestorable: reopen.unrestorable.filter(linked) },
                 step
             );
