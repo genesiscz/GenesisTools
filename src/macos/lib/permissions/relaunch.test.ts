@@ -27,6 +27,7 @@ import {
     readStoppedFaceRecords,
     relaunchCommands,
     relaunchPlan,
+    relayStartedSince,
     restoredEnvironment,
     unrestorableMessage,
     type WindowFace,
@@ -768,5 +769,27 @@ describe("link route", () => {
         expect(linkHolderKind(`${APP} genesis-tools://hub?session=abc`)).toBe("face");
         expect(linkHolderKind(`${APP} --link-relay`)).toBe("relay");
         expect(linkHolderKind(null)).toBe("unknown");
+    });
+});
+
+describe("relayStartedSince", () => {
+    // 2026-12-10 12:36:45Z as Swift's JSONEncoder writes it (seconds since 2001-01-01).
+    const startedAt = 818_599_005;
+    const startedMs = (startedAt + 978_307_200) * 1000;
+
+    it("names the relay that started after the build opened it", () => {
+        expect(
+            relayStartedSince({ pid: 42, startedAt, heartbeatAt: startedAt, cleanExit: false }, startedMs - 500)
+        ).toBe(42);
+    });
+
+    it("ignores the state the reaped relay left behind", () => {
+        expect(relayStartedSince({ pid: 42, startedAt, cleanExit: true }, startedMs + 60_000)).toBeNull();
+    });
+
+    it("ignores a state file of another shape", () => {
+        expect(relayStartedSince(null, 0)).toBeNull();
+        expect(relayStartedSince({ pid: "42", startedAt }, 0)).toBeNull();
+        expect(relayStartedSince({ startedAt }, 0)).toBeNull();
     });
 });
