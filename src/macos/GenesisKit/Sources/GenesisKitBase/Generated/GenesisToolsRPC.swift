@@ -41454,20 +41454,24 @@ public struct ConfigWindowsOpen: Codable, Sendable {
 public struct ConfigPersonAreaNotification: Codable, Sendable {
     public var `sound`: String?
     public var `repeatAfterMinutes`: Double?
-    public init(`sound`: String? = nil, `repeatAfterMinutes`: Double? = nil) {
+    public var `repeatTimes`: Int?
+    public init(`sound`: String? = nil, `repeatAfterMinutes`: Double? = nil, `repeatTimes`: Int? = nil) {
         self.`sound` = `sound`
         self.`repeatAfterMinutes` = `repeatAfterMinutes`
+        self.`repeatTimes` = `repeatTimes`
     }
-    private enum CodingKeys: String, CodingKey { case `sound`; case `repeatAfterMinutes` }
+    private enum CodingKeys: String, CodingKey { case `sound`; case `repeatAfterMinutes`; case `repeatTimes` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`sound` = try box.decodeIfPresent(String.self, forKey: .`sound`)
         self.`repeatAfterMinutes` = try box.decodeIfPresent(Double.self, forKey: .`repeatAfterMinutes`)
+        self.`repeatTimes` = try box.decodeIfPresent(Int.self, forKey: .`repeatTimes`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encodeIfPresent(`sound`, forKey: .`sound`)
         try box.encodeIfPresent(`repeatAfterMinutes`, forKey: .`repeatAfterMinutes`)
+        try box.encodeIfPresent(`repeatTimes`, forKey: .`repeatTimes`)
     }
 }
 

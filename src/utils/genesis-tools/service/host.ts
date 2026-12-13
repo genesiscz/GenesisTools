@@ -23,6 +23,7 @@ import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { isTestProcess } from "@genesiscz/utils/test-process";
 import { z } from "zod";
 import { personConfigSchema } from "../areas/person/deliveries";
+import { noticeRepeatDue } from "../areas/person/request";
 import { genesisToolsApi, type serviceMethods } from "./api";
 import { genesisToolsServiceDir, type ServiceDoor, serviceActionDeadlineMs } from "./clients";
 
@@ -268,8 +269,8 @@ export async function startGenesisToolsService(
 
         repeating = true;
         try {
-            const minutes = personConfigSchema.parse(config.resolve("person")).notification.repeatAfterMinutes;
-            if (minutes <= 0) {
+            const policy = personConfigSchema.parse(config.resolve("person")).notification;
+            if (policy.repeatAfterMinutes <= 0 || policy.repeatTimes <= 0) {
                 return;
             }
 
@@ -278,13 +279,7 @@ export async function startGenesisToolsService(
                     return;
                 }
 
-                const last = view.events.findLast((event) => event.type === "delivered");
-                if (
-                    view.state !== "waiting" ||
-                    last?.type !== "delivered" ||
-                    last.channel !== "notification" ||
-                    Date.now() - Date.parse(last.at) < minutes * 60_000
-                ) {
+                if (!noticeRepeatDue(view, policy, Date.now())) {
                     continue;
                 }
 

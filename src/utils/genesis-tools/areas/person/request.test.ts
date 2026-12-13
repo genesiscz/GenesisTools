@@ -41,6 +41,7 @@ import {
 import {
     type NoticeInput,
     noticeInputSchema,
+    noticeRepeatDue,
     type PersonRequest,
     presentPostedRequest,
     requestPlainText,
@@ -160,6 +161,48 @@ test("stateOf defines every prefix, including a dead runner and every terminal s
             event.type === "finished" ? "failed" : event.type
         );
     }
+});
+
+test("an unanswered notification shows again after the interval, at most repeatTimes times", () => {
+    const at = (minutes: number) => new Date(now().getTime() + minutes * 60_000).toISOString();
+    const shown = (minutes: number): RequestEvent => ({
+        type: "delivered",
+        at: at(minutes),
+        channel: "notification",
+        noticeId: input.id,
+    });
+    const view = (...events: RequestEvent[]) => {
+        const posted: RequestEvent = {
+            type: "posted",
+            at: at(0),
+            request: { ...input, createdAt: at(0) },
+            asker: null,
+        };
+        const folded = stateOf([posted, ...events], () => true);
+        if (!folded) {
+            throw new Error("fixture request did not fold");
+        }
+
+        return folded;
+    };
+    const policy = { repeatAfterMinutes: 30, repeatTimes: 2 };
+    const minute = (minutes: number) => Date.parse(at(minutes));
+
+    expect(noticeRepeatDue(view(shown(0)), policy, minute(29))).toBe(false);
+    expect(noticeRepeatDue(view(shown(0)), policy, minute(30))).toBe(true);
+    expect(noticeRepeatDue(view(shown(0), shown(30)), policy, minute(60))).toBe(true);
+    expect(noticeRepeatDue(view(shown(0), shown(30), shown(60)), policy, minute(600))).toBe(false);
+    expect(noticeRepeatDue(view(shown(0)), { ...policy, repeatTimes: 0 }, minute(600))).toBe(false);
+    expect(noticeRepeatDue(view(shown(0)), { ...policy, repeatAfterMinutes: 0 }, minute(600))).toBe(false);
+    expect(
+        noticeRepeatDue(
+            view({ type: "delivered", at: at(0), channel: "dialog", noticeId: input.id }),
+            policy,
+            minute(600)
+        )
+    ).toBe(false);
+    const declined: RequestEvent = { type: "declined", at: at(1), via: "fixture", note: "Later" };
+    expect(noticeRepeatDue(view(shown(0), declined), policy, minute(600))).toBe(false);
 });
 
 test("a caller deadline returns pending, leaves the request open, and a later answer wakes a waiter", async () => {

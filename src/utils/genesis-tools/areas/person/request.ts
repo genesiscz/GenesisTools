@@ -174,6 +174,29 @@ function wasDelivered(view: RequestView): boolean {
     return view.events.some((event) => event.type === "delivered");
 }
 
+/**
+ * Whether a waiting request that went out as a notification should show again now: its last notification is at least
+ * `repeatAfterMinutes` old and it has shown at most `repeatTimes` times beyond the first. Without the limit, a request
+ * nobody answered showed again every 30 minutes for days (16 meeting notices, 168 times each, 2026-12-09 to 12-13).
+ */
+export function noticeRepeatDue(
+    view: RequestView,
+    policy: { repeatAfterMinutes: number; repeatTimes: number },
+    nowMs: number
+): boolean {
+    if (view.state !== "waiting" || policy.repeatAfterMinutes <= 0 || policy.repeatTimes <= 0) {
+        return false;
+    }
+
+    const notifications = view.events.filter((event) => event.type === "delivered" && event.channel === "notification");
+    const last = view.events.findLast((event) => event.type === "delivered");
+    if (last?.type !== "delivered" || last.channel !== "notification" || notifications.length > policy.repeatTimes) {
+        return false;
+    }
+
+    return nowMs - Date.parse(last.at) >= policy.repeatAfterMinutes * 60_000;
+}
+
 /** The surface that took the request, from the way that ran and what it answered. */
 function deliveredChannel(
     delivery: DeliveryName,
