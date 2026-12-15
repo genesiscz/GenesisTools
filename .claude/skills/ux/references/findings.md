@@ -7,6 +7,42 @@ An entry is specific: it names the screen and the element by the words on them, 
 what the owner said, and gives the code line that drew it. An entry that could describe another app stops nobody
 from making the mistake again.
 
+- 2026-12-15 20:18 — **Work web: the first walk of the built round in a browser found 20 defects that every code check had
+  passed (five major). A second walk saw all 20 fixed on `b5589a0783`.** No one of them was hard. Each was a path
+  nobody had walked: close the panel with words in it, open a link from another page, stop the server, make the
+  window narrow. They fall into eight kinds, and each kind repeats.
+  - *Typed words died with their component.* A comment typed in the item detail was gone after the detail closed,
+    and the New item dialog threw a typed title away on Escape. Both kept the words in `useState` of a component
+    that unmounts. Fix: the words are a draft of the item in one store, shown again with a line that says from when
+    (`2736484e81`); the dialog keeps its words until Create or Cancel, or asks, by a setting (`34051db5da`).
+    Look for: every `useState` that holds text a person types, in a thing that can close.
+  - *A filter that the page did not show.* The Overview link "4 overdue" opened `/all?dueTo=…`. The page listed four
+    rows, with no chip and no way to clear the filter, because that route mounted no filter bar (`d36ad3101a`).
+    Look for: every link that carries a filter in its address, opened on every page that can receive it. Principle 20.
+  - *A count and its rows were two sets.* The board left out a feature that held no other work, so its lane counts
+    disagreed with the grid (`b9371b344c`). The grid's column "Done" counted done and dropped (`e426d9f05f`). The
+    Children heading said one number and its progress bar another (`5e0ebda1ff`). Look for: each number on screen,
+    counted by hand against the rows under it, and the word beside it against what it counts.
+  - *A failure took the screen away, or said nothing.* A click on a state button while the server was away replaced
+    the whole item with one error line (`05388e8da0`). The connection dot stayed green (`738f7e5f87`). Finish and
+    Drop greyed their button with no reason (`11c048e9ef`, `20a7b5b76c`). Look for: every screen with the server
+    stopped, before and after a click; every disabled control, for the words that say why.
+  - *A row that did not name its thing.* An activity row said what changed but not on which item
+    (`64338b80dd`, `9358591506`). Five search results titled "Update the translations" differed in nothing a
+    person could read (`963a46cfa9`, `b391d51860`). Look for: seed three items with the same title, in two
+    projects and under two parents, before you judge any list. Principles 14 and 24.
+  - *A link to a place that was not there.* "Recent" kept addresses that had not loaded (`8cd0d7ce3f`). A click on
+    "@dana" opened a page without Dana (`6834b5e95a`, finished by `01f006d657`: every item about that person).
+    Look for: each kind of link clicked once, with the question "is the thing I clicked the thing I see". Principle 17.
+  - *A narrow window hid controls with no sign.* Under 1000 px the project bar ended at "Vie" behind a sideways
+    scroll (`54bbacc5c1`), and at 720 px the calendar left 65 px for a day (`5085b94ae5`). Look for: every route at
+    1440, 1024 and 720, with `scrollWidth` against `clientWidth` on each bar. Principle 23.
+  - *Small words that broke the family.* One chart skipped week labels unevenly (`eec10cd11b`), the Due picker's
+    example read "dec 18" (`cd612c48d4`), and one field of a dialog had another arrow than its neighbours
+    (`34051db5da`). Look for: the fields of one dialog side by side, and one date written on three screens.
+  - Rule for the process: an implementer with no browser reports what a person should look at, and a walker with a
+    browser does exactly those steps ([web.md](web.md)). "Typecheck and tests pass" said nothing about any of the 20.
+
 - 2026-12-15 17:35 — **Work web: one browser process per open tab sat at 100% CPU, after a column was shown and resized
   in one tab (the owner: "THERE WAS One browser helper … per the item/... tab i had open").**
   - *A listener per render.* `workSettingsStore()` (`src/work/ui/lib/settings.ts`) added a `storage` listener to the
