@@ -118,6 +118,10 @@ export function forgetScripts(): void {
     headerHolders.clear();
     codes.clear();
     callIndex.clear();
+    callOutputs.clear();
+    resultLineCounts.clear();
+    wholeResults.clear();
+    wholeErrors.clear();
 }
 
 /**
@@ -534,6 +538,10 @@ export function noteScriptCallEnd(
 
             runOutputs.delete(old);
         }
+    }
+
+    if (!failed && output !== undefined && (typeof output === "string" || RESULT_TEXT.has(call.tool))) {
+        keepNewest(callOutputs, call.id, output, MAX_CALLS);
     }
 
     if (!facts) {
@@ -1118,6 +1126,8 @@ export async function drawScriptRow(
             </Button>
         </Box>
     );
+    // `openResult click`: the lines of an open `show` list open their call's result too.
+    const listed = plan.open ? await listedResults($, ui, { facts, segment: plan.segment, code }) : undefined;
     const block = (open: boolean) =>
         open || showCode ? (
             <Box key={`${facts.id}:${plan.segment}:${open ? "open" : "code"}`} flexDirection="column">
@@ -1131,7 +1141,7 @@ export async function drawScriptRow(
                           toggle: (isOpen) => void setCodeMore($, facts.id, isOpen),
                       })
                     : null}
-                {open ? callLines(ui, plan.facts, plan.segment, plan.part, showPath) : null}
+                {open ? callLines(ui, plan.facts, plan.segment, plan.part, showPath, listed) : null}
             </Box>
         ) : (
             head(false)
@@ -1256,14 +1266,34 @@ interface RowResult {
  * The text a click on a script call's row shows, by tool. Any other tool shows its result only when that is a string;
  * a call with no text to show draws no button.
  */
-const RESULT_TEXT: Record<string, (output: Record<string, unknown>) => string | undefined> = {
-    Bash: (output) =>
-        typeof output.stdout === "string"
-            ? [output.stdout, output.stderr].filter((part) => typeof part === "string" && part !== "").join("\n")
-            : undefined,
-    Read: (output) =>
-        isRecord(output.file) && typeof output.file.content === "string" ? output.file.content : undefined,
-};
+const RESULT_TEXT = new Map<string, (output: Record<string, unknown>) => string | undefined>([
+    [
+        "Bash",
+        (output) =>
+            typeof output.stdout === "string"
+                ? [output.stdout, output.stderr].filter((part) => typeof part === "string" && part !== "").join("\n")
+                : undefined,
+    ],
+    [
+        "Read",
+        (output) =>
+            isRecord(output.file) && typeof output.file.content === "string" ? output.file.content : undefined,
+    ],
+]);
+
+/** The text a click shows of a call's result, or undefined when there is none to show. */
+function resultText(tool: string, output: unknown): string | undefined {
+    if (typeof output === "string") {
+        return output;
+    }
+
+    const text = RESULT_TEXT.get(tool);
+
+    return text && isRecord(output) ? text(output) : undefined;
+}
+
+/** The results of a script's calls by call id, for the `show` list's lines; a row reads its own from the engine. */
+const callOutputs = new Map<string, unknown>();
 
 /** The most of a result one row draws, under the engine's 100,000 characters per drawing. */
 const RESULT_CHARS = 60_000;
@@ -1341,6 +1371,18 @@ function linesWithin(lines: readonly string[], max: number): string[] {
     return [...lines];
 }
 
+/** Which results the person opened, and which of those whole; read once per drawing. */
+interface ResultState {
+    opened: readonly string[];
+    whole: readonly string[];
+}
+
+async function resultState($: EngineInterface): Promise<ResultState> {
+    const [opened, whole] = await Promise.all([read($, resultOpen), read($, resultWhole)]);
+
+    return { opened, whole };
+}
+
 /**
  * A script call's result for a click on its row (`openResult click`, Martin, 2026-12-15): its first `resultLines`
  * lines under the row, a `more lines` button for the rest, and for an output Claude Code saved to a file
@@ -1363,14 +1405,58 @@ async function rowResult(
         return undefined;
     }
 
-    const output = props.output;
-    const raw = typeof output === "string" ? output : isRecord(output) ? RESULT_TEXT[props.tool]?.(output) : undefined;
+    const state = await resultState($);
+
+    return resultFor($, ui, { id: props.tool_use_id, tool: props.tool, output: props.output, code, state });
+}
+
+/**
+ * The results the `show` list of a script opens, by call id: the calls that ended without failing and whose result
+ * the mod kept (`callOutputs`). A reload of the mods forgets those, and their lines then draw no button.
+ */
+async function listedResults(
+    $: EngineInterface,
+    ui: ElementTable,
+    args: { facts: ScriptFacts; segment: number; code: CodeSettings }
+): Promise<Map<string, RowResult>> {
+    const results = new Map<string, RowResult>();
+
+    if (args.code.openResult !== "click") {
+        return results;
+    }
+
+    const state = await resultState($);
+
+    for (const call of args.facts.calls) {
+        const output = callOutputs.get(call.id);
+
+        if ((call.segment ?? 0) !== args.segment || !call.done || call.failed || output === undefined) {
+            continue;
+        }
+
+        const result = resultFor($, ui, { id: call.id, tool: call.tool, output, code: args.code, state });
+
+        if (result) {
+            results.set(call.id, result);
+        }
+    }
+
+    return results;
+}
+
+/** What a click on one call opens, from its output: the hint, the press, and the result's lines while open. */
+function resultFor(
+    $: EngineInterface,
+    ui: ElementTable,
+    args: { id: string; tool: string; output: unknown; code: CodeSettings; state: ResultState }
+): RowResult | undefined {
+    const { id, output, code, state } = args;
+    const raw = resultText(args.tool, output);
 
     if (raw === undefined) {
         return undefined;
     }
 
-    const id = props.tool_use_id;
     const saved = savedOutput(output);
     let count = resultLineCounts.get(id);
 
@@ -1384,14 +1470,14 @@ async function rowResult(
         return { hint: " · no output" };
     }
 
-    if (!(await read($, resultOpen)).includes(id)) {
+    if (!state.opened.includes(id)) {
         const size = saved ? sizeText(saved.bytes) : `${grouped(count)} ${count === 1 ? "line" : "lines"}`;
 
         return { hint: ` ▸ ${size}`, toggle: () => void setResultOpen($, id, true) };
     }
 
     const { Box, Button, Text } = ui;
-    const whole = (await read($, resultWhole)).includes(id);
+    const whole = state.whole.includes(id);
     const full = saved ? wholeResults.get(id) : undefined;
     const showAll = whole && (!saved || full !== undefined);
     const all = (full ?? plainText(raw)).split("\n");
@@ -1624,9 +1710,10 @@ function callLines(
     facts: ScriptFacts,
     segment: number,
     part: ScriptPart,
-    showPath: (path: string) => string
+    showPath: (path: string) => string,
+    listed?: ReadonlyMap<string, RowResult>
 ): RenderElement[] {
-    const { Box, Text } = ui;
+    const { Box, Button, Text } = ui;
     const calls = facts.calls.filter((item) => (item.segment ?? 0) === segment && !item.breaks);
     const lines: RenderElement[] = [];
     let at = 0;
@@ -1641,12 +1728,12 @@ function callLines(
 
         const count = end - at;
         const what = call.path ? showPath(call.path) : (call.label ?? "");
-        const parts: RenderElement[] = [
+        const tree = (
             <Text key="tree" dimColor>
                 {"  ⎿ "}
-            </Text>,
-            <Text key="call">{`${call.tool}(${what})`}</Text>,
-        ];
+            </Text>
+        );
+        const parts: RenderElement[] = [<Text key="call">{`${call.tool}(${what})`}</Text>];
 
         if (call.probe && call.done) {
             parts.push(
@@ -1670,11 +1757,39 @@ function callLines(
             );
         }
 
+        // A run of one call opens the last call's result: its lines are the same command.
+        const last = calls[end - 1] as ScriptCall;
+        const result = listed?.get(last.id);
+
+        if (result) {
+            parts.push(
+                <Text key="hint" dimColor>
+                    {result.hint}
+                </Text>
+            );
+        }
+
         lines.push(
             <Box key={`${call.id}:line`} flexDirection="row">
-                {parts}
+                {tree}
+                {result?.toggle ? (
+                    <Button key={`${last.id}:line-result`} plain onPress={result.toggle}>
+                        {parts}
+                    </Button>
+                ) : (
+                    parts
+                )}
             </Box>
         );
+
+        if (result?.body) {
+            lines.push(
+                <Box key={`${last.id}:line-body`} paddingLeft={4}>
+                    {result.body}
+                </Box>
+            );
+        }
+
         at = end;
     }
 

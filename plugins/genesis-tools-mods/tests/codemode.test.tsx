@@ -900,3 +900,20 @@ test("plainText drops colour and cursor escapes and keeps a line's last form aft
         "red\n100%\nlink"
     );
 });
+
+test("an open show list's line opens its call's result; a run of one call opens the last one", async ($, on) => {
+    engine(on, CODE_ON, []);
+    mock.clock(on);
+    sendScript(on, "Read env");
+    await runThroughEngine($, on);
+    const probe = { file_path: "/work/app/src/env.tsx", limit: 1 };
+    const first = await mountRow($, "repl_1", "Read", probe, { isErrored: true });
+    await first.press({ key: "toolu_s1:show" });
+    expect(await textOf(first)).toContain("×4 ▸ 1 line");
+    expect(await first.find({ key: "repl_1:line-result" })).toBeUndefined();
+
+    await first.press({ key: "repl_7:line-result" });
+    expect(await textOf(first)).toContain("12:00");
+    await first.press({ key: "repl_7:line-result" });
+    expect(await textOf(first)).not.toContain("12:00");
+});

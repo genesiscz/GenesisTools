@@ -48,7 +48,7 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   the calls before it, and the calls after it fold apart. Edits of one file one after another (`edit(path, [...])`) are one row with the whole
   run's diff and `· 7 edits`. A group line of a script's calls ("Read 1 file") unfolds into the calls' rows, and those rows still fold. A shown row of a call that
   did not fail is one line, `Read(<path>)`, with no result under it (`results line`). A click on the mod's own row of a
-  call opens its result under it (`openResult click`): its first 100 lines (`resultLines`) with a `more lines` button for
+  call, or on its line in the `show` list, opens its result under it (`openResult click`): its first 100 lines (`resultLines`) with a `more lines` button for
   the rest, and for an output Claude Code saved to a file a `whole output` button that reads the file; the terminal
   inverts the row under the pointer, and `▸ 12 lines` after the call says what a click opens. Paths are never cut. A `file().text()` (a one-line Read, then
   the Read) counts as one read. A one-line Read that a script uses to check a file draws as
