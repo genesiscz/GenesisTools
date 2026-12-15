@@ -12,6 +12,7 @@ export const grokLaunch: LaunchRecipe = {
     startPinsAccount: false,
     // `tools grok cmux` has focus and send but no open-session: the hub types the resume argv into the pane.
     cmuxOpenSession: false,
+    quitQuestion: null,
 
     resumeFlags: {
         "--agent": "value",
