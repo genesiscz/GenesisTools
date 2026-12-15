@@ -450,6 +450,10 @@ export function createWorkSettingsStore(options: {
             return started;
         },
         adopt(doc) {
+            if (SafeJSON.stringify(doc) === SafeJSON.stringify(state.doc)) {
+                return;
+            }
+
             set({ ...state, doc });
         },
         update(patch, scope, project) {
@@ -490,34 +494,52 @@ function applyDocument(doc: WebSettingsDoc, project?: string): void {
     document.documentElement.dataset.density = settings.density;
 }
 
+/** What a storage event of the tab says: the key another tab wrote, and its new text. */
+export interface StoredChange {
+    key: string | null;
+    newValue: string | null;
+}
+
+/**
+ * Another tab saved its settings: this one shows them at once. Its next write finds the newer revision on the server
+ * and puts its change on top of it. Another key, a removed key and unreadable text change nothing.
+ */
+export function adoptStoredChange(store: Pick<WorkSettingsStore, "adopt">, change: StoredChange): void {
+    if (change.key !== LOCAL_DOC_KEY || change.newValue === null) {
+        return;
+    }
+
+    try {
+        store.adopt(parseSettingsDoc(SafeJSON.parse(change.newValue, { strict: true })));
+    } catch (error) {
+        console.debug("[work] settings from another tab could not be read", error);
+    }
+}
+
 let shared: WorkSettingsStore | undefined;
 
-/** The tab's one settings store. */
+/**
+ * The tab's one settings store. Its storage listener is added with the store, once: every component that reads a
+ * setting asks for the store on each render, and a listener per ask made one saved setting redraw the page once per
+ * listener, each redraw adding more (a column width saved in one tab hung every other open tab).
+ */
 export function workSettingsStore(): WorkSettingsStore {
-    shared ??= createWorkSettingsStore({
+    if (shared !== undefined) {
+        return shared;
+    }
+
+    const store = createWorkSettingsStore({
         call: (method, params) => callWorkLoose(method, params),
         storage: browserStorage,
         onChange: (doc) => applyDocument(doc),
     });
+    shared = store;
 
-    // Another tab saved its settings: this one shows them at once. Its next write finds the newer revision on the
-    // server and puts its change on top of it.
     if (typeof window !== "undefined") {
-        const store = shared;
-        window.addEventListener("storage", (event) => {
-            if (event.key !== LOCAL_DOC_KEY || event.newValue === null) {
-                return;
-            }
-
-            try {
-                store.adopt(parseSettingsDoc(SafeJSON.parse(event.newValue, { strict: true })));
-            } catch (error) {
-                console.debug("[work] settings from another tab could not be read", error);
-            }
-        });
+        window.addEventListener("storage", (event) => adoptStoredChange(store, event));
     }
 
-    return shared;
+    return store;
 }
 
 export type SettingsWriter = (patch: Partial<WebSettings>, scope?: SettingsScope) => void;

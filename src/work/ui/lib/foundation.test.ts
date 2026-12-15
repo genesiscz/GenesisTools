@@ -6,11 +6,13 @@ import { formatDate, parseDateInput, parseDateRange } from "@app/work/ui/lib/dat
 import { editInverse } from "@app/work/ui/lib/hooks";
 import { createEscapeStack, escapeRoute } from "@app/work/ui/lib/layers";
 import {
+    adoptStoredChange,
     createWorkSettingsStore,
     LEGACY_LOCAL_KEY,
     LOCAL_DOC_KEY,
     type SettingsStorage,
     settingsFor,
+    workSettingsStore,
 } from "@app/work/ui/lib/settings";
 import { createUndoStack, type UndoEntry, type UndoNotifier } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -194,6 +196,48 @@ describe("settings on the server", () => {
         const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
         await store.start();
         expect(store.get().doc.global.detailPlacement).toBe("page");
+    });
+});
+
+describe("settings from another tab", () => {
+    test("the same document again tells no subscriber, and another key, a removed key and broken text change nothing", () => {
+        const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
+        const before = store.get().doc;
+        const density = before.global.density === "comfortable" ? "compact" : "comfortable";
+        const text = SafeJSON.stringify({ ...before, global: { ...before.global, density } });
+        let told = 0;
+        store.subscribe(() => {
+            told += 1;
+        });
+
+        adoptStoredChange(store, { key: LOCAL_DOC_KEY, newValue: text });
+        adoptStoredChange(store, { key: LOCAL_DOC_KEY, newValue: text });
+        adoptStoredChange(store, { key: "another-key", newValue: SafeJSON.stringify(before) });
+        adoptStoredChange(store, { key: LOCAL_DOC_KEY, newValue: null });
+        adoptStoredChange(store, { key: LOCAL_DOC_KEY, newValue: "{not json" });
+
+        expect(told).toBe(1);
+        expect(store.get().doc.global.density).toBe(density);
+    });
+
+    test("the tab's store adds its storage listener once, however often a render asks for the store", () => {
+        const added: string[] = [];
+        const realWindow: unknown = Reflect.get(globalThis, "window");
+        Reflect.set(globalThis, "window", { addEventListener: (type: string) => added.push(type) });
+
+        try {
+            workSettingsStore();
+            workSettingsStore();
+            workSettingsStore();
+        } finally {
+            if (realWindow === undefined) {
+                Reflect.deleteProperty(globalThis, "window");
+            } else {
+                Reflect.set(globalThis, "window", realWindow);
+            }
+        }
+
+        expect(added.filter((type) => type === "storage").length).toBeLessThanOrEqual(1);
     });
 });
 
