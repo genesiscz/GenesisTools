@@ -115,6 +115,8 @@ export const outlineNodeSchema = itemRowSchema.extend({
     updatedTs: z.string(),
     createdTs: z.string(),
     stateSinceTs: z.string(),
+    /** When it was done or dropped; absent while it is open. */
+    closedTs: z.string().optional(),
     blockedBy: z.number().int(),
     blocks: z.number().int(),
     ready: z.boolean(),
@@ -146,6 +148,8 @@ export const facetsSchema = z.object({
     waiting: counts,
     // Assignee (w_vzmvwho2): items per assignee, spelled as most items spell it.
     assignees: counts,
+    /** Items per name their comments mention now (lower case); optional, so an older server's reply still reads. */
+    mentioned: counts.optional(),
 });
 
 export const nextActionSchema = z.object({
@@ -185,9 +189,15 @@ export const changeRowSchema = z.object({
     request: z.string().optional(),
     summary: z.string(),
     data: z.unknown().optional(),
+    title: z.string().optional(),
+    toTitle: z.string().optional(),
+    session: z.string().optional(),
 });
 
 export const changesResultSchema = z.object({ changes: z.array(changeRowSchema), head: z.number().int() });
+
+/** How many items match the filters of a list (`count`, w_5spr2xrb). */
+export const countResultSchema = z.object({ count: z.number().int().nonnegative() });
 
 export const uiGetResultSchema = z.object({
     values: z.record(z.string(), z.object({ value: z.unknown(), rev: z.number().int() }).nullable()),
@@ -413,3 +423,19 @@ export const configResultSchema = z.object({
         })
     ),
 });
+
+/** One agent session by name (`sessions`, work UX round 4): see `sessions.ts`. */
+export const sessionRowSchema = z.object({
+    sessionId: z.string(),
+    harness: z.string(),
+    harnessLabel: z.string().nullable(),
+    title: z.string().nullable(),
+    project: z.string().nullable(),
+    model: z.string().nullable(),
+    lastAt: z.string(),
+    live: z.boolean().nullable(),
+    items: z.number().int(),
+    projects: z.array(z.string()),
+});
+
+export const sessionsResultSchema = z.object({ sessions: z.array(sessionRowSchema), truncated: z.boolean() });

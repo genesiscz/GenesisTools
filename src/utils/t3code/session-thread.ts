@@ -1,9 +1,15 @@
 import { loadPins } from "@genesiscz/utils/agent-sessions/pins";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
-import { t3SessionThreads, t3ThreadHolding } from "./session-threads";
+import { t3SessionThreads, t3ThreadsOfSessions } from "./session-threads";
 import { t3Home } from "./thread-env";
-import { openT3DesktopLink, readT3ThreadPlace, t3EnvironmentId, t3ThreadDesktopLink } from "./thread-place";
+import {
+    openT3DesktopLink,
+    readT3ThreadPlace,
+    readT3ThreadPlaces,
+    t3EnvironmentId,
+    t3ThreadDesktopLink,
+} from "./thread-place";
 
 const { log } = logger.scoped("t3code:thread");
 
@@ -22,14 +28,46 @@ export async function t3ThreadOfSession({
     sessionId: string;
     homeDir?: string;
 }): Promise<string | undefined> {
-    const pin = (await loadPins({ readOnly: true })).get(sessionId);
-    const held = t3ThreadHolding({ thread: t3SessionThreads(homeDir).get(sessionId), pin });
+    const pins = await loadPins({ readOnly: true });
+    return t3ThreadsOfSessions({ sessionIds: [sessionId], threads: t3SessionThreads(homeDir), pins }).get(sessionId);
+}
 
-    if (held) {
-        return held.threadId;
+/**
+ * The title of the T3 Code thread each asked session runs in, by session id, from T3 Code's local state: one read of
+ * the threads, one of the pins and one of the places for all of them. A session no T3 thread runs, or a thread with
+ * no title, is absent.
+ */
+export async function t3ThreadTitles(
+    sessionIds: readonly string[],
+    homeDir: string = t3Home(env.getProcessEnv())
+): Promise<Map<string, string>> {
+    const titles = new Map<string, string>();
+
+    if (sessionIds.length === 0) {
+        return titles;
     }
 
-    return pin?.host?.kind === "t3" && pin.host.id ? pin.host.id : undefined;
+    const holding = t3ThreadsOfSessions({
+        sessionIds,
+        threads: t3SessionThreads(homeDir),
+        pins: await loadPins({ readOnly: true }),
+    });
+
+    if (holding.size === 0) {
+        return titles;
+    }
+
+    const places = readT3ThreadPlaces([...new Set(holding.values())], homeDir);
+
+    for (const [sessionId, threadId] of holding) {
+        const title = places.get(threadId)?.title?.trim();
+
+        if (title) {
+            titles.set(sessionId, title);
+        }
+    }
+
+    return titles;
 }
 
 export type T3ThreadOpen = { opened: true; title: string; link: string } | { opened: false; reason: string };

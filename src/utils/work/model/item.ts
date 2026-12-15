@@ -98,6 +98,9 @@ export interface ItemFields {
     blockers?: OutsideBlocker[];
 }
 
+/** The plan of an item: the days it starts and is due, and its hours. */
+export type ItemPlan = Pick<ItemFields, "start" | "due" | "estimate">;
+
 /** A patch of the field bag; `null` clears a field. */
 export type ItemFieldsPatch = { [K in keyof ItemFields]?: ItemFields[K] | null };
 

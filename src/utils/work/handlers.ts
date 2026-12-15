@@ -16,10 +16,11 @@ import {
     type ReplyReceipt,
     warningDiagnostic,
 } from "@genesiscz/utils/output/reply";
+import { t3ThreadTitles } from "@genesiscz/utils/t3code/session-thread";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import { dropAttachment, isStoredAttachment } from "./attachments";
 import { type ChangesResult, changesFeed } from "./changes";
-import { commentAndTell } from "./comment";
+import { type AssignData, commentAndTell, tellAssignee } from "./comment";
 import {
     noteStandingDrift,
     type PullReport,
@@ -38,7 +39,8 @@ import {
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
-import { type Actor, type Item, waitingRowOf } from "./model/item";
+import { OWNER_NAMES } from "./mentions";
+import { type Actor, type Item, type ItemPlan, waitingRowOf } from "./model/item";
 import {
     ITEM_TYPES,
     type ItemType,
@@ -51,6 +53,7 @@ import {
 import { defaultNotify, type ResolvedNotify, resolveNotify } from "./notify";
 import { pairingsForRows, type RowPairings } from "./pairing-rows";
 import {
+    countListItems,
     type ItemRow,
     type ListQuery,
     type Liveness,
@@ -83,6 +86,7 @@ import { setMachineSetting } from "./rules/machine";
 import type { Resolved } from "./rules/resolve";
 import type { RoleAsk } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
+import { historySessionIndex, namedSessions, type SessionIndex, type SessionsResult, sessionHarness } from "./sessions";
 import { isCalendarDay, isSnoozeUntil, localMinute } from "./snooze";
 import {
     findSprint,
@@ -116,6 +120,7 @@ import {
     tagKey,
 } from "./tags";
 import { findTemplate, parseTemplates, templatedAdd, WORK_TEMPLATES_KEY } from "./templates";
+import { textLinksOf } from "./text-links";
 import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
 import { reminderSubjectCount, resolveReminderSettings, runRemindersOnce } from "./triggers/reminders";
 import {
@@ -158,6 +163,10 @@ export interface WorkSession {
     loadRules?: LoadProjectRules;
     /** The machine file this session edits; tests supply a temporary file. */
     configPath?: string;
+    /** The machine's agent sessions for the `sessions` read; tests supply their own. Default: the history index. */
+    sessionIndex?: SessionIndex;
+    /** The titles of the T3 Code threads that run sessions; tests supply their own. Default: T3 Code's local state. */
+    threadTitles?: (sessionIds: readonly string[]) => Promise<ReadonlyMap<string, string>>;
     /** Compatibility lookup for a ledger row that has yet to be imported. */
     legacySessionTodo?(ref: string): SessionTodoRow | undefined;
     /** The preflight context; the door builds it (git, the forge, T3 state). */
@@ -216,19 +225,21 @@ export type ListResult = ((ItemRow & RowPairings) | Record<string, unknown>)[];
 
 export interface WorkResults {
     list: ListResult;
+    count: { count: number };
     projects: string[];
     changes: ChangesResult;
     show: ShowResult;
     tree: TreeResult;
     outline: OutlineResult;
     facets: Facets;
+    sessions: SessionsResult;
     triage: (TriageRow & RowPairings)[];
     context: ContextResult;
     config: ConfigResult;
     configSet: { changed: NotifyConfigChange[]; file: string };
     spot: WriteData;
-    add: WriteData;
-    edit: WriteData;
+    add: AssignData;
+    edit: AssignData;
     move: WriteData;
     link: WriteData;
     unlink: WriteData;
@@ -242,6 +253,7 @@ export interface WorkResults {
     comment: WriteData;
     commentEdit: WriteData;
     commentDelete: WriteData;
+    proofEdit: WriteData;
     point: WriteData;
     unpoint: WriteData;
     watch: { item: string; watching: boolean };
@@ -446,6 +458,17 @@ function assigneeFilter(values: string | string[] | undefined, actor: Actor): As
     });
 }
 
+/** The about filter (w_o3zg6wel): names as typed; `me` is the caller, the owner by the words a mention names it with. */
+function aboutFilter(values: string | string[] | undefined, actor: Actor): string[] | undefined {
+    return listOf(values)?.flatMap((value) => {
+        if (value.toLowerCase() !== "me") {
+            return [value];
+        }
+
+        return actor.kind === "owner" ? [...OWNER_NAMES] : [selfAssignee(actor) ?? "-"];
+    });
+}
+
 /**
  * The assignee an add or an edit stores: "me" is the caller (the owner, or this session), `null` clears it. `any` and
  * `none` are words of the filter, so they are refused as a name.
@@ -499,8 +522,8 @@ function assigneeOf(
 // Snooze (w_5ijkz4x5).
 /** The note of a default list that left snoozed items out: how many, and how to list them; none when it left none. */
 function snoozedHidden(db: WorkContext["db"], query: ListQuery): Diagnostic[] {
-    const hidden = listItems(db, { ...query, snoozed: "only", after: undefined, limit: 5000 });
-    const count = hidden.ok ? hidden.rows.length : 0;
+    const hidden = countListItems(db, { ...query, snoozed: "only" });
+    const count = hidden.ok ? hidden.count : 0;
     return count > 0
         ? [
               infoDiagnostic(
@@ -584,6 +607,7 @@ function readFilterOf(
         waitingFor?: string | string[];
         waitingWhat?: WaitKind[];
         assignee?: string | string[];
+        about?: string | string[];
         snoozed?: "hide" | "show" | "only";
         waitingDays?: number;
     },
@@ -603,6 +627,7 @@ function readFilterOf(
         waiting: waitingFilter(p.waitingFor),
         waitingWhat: p.waitingWhat,
         assignees: assigneeFilter(p.assignee, actor),
+        about: aboutFilter(p.about, actor),
         // Snooze (w_5ijkz4x5): list and outline leave out a snoozed item unless asked.
         snoozed: p.snoozed ?? "hide",
         // Old waits (w_uaw57n2p): the cutoff is the caller's clock less the days.
@@ -625,6 +650,26 @@ function readFilterOf(
 }
 
 const LIST_ORDER = { created: undefined, updated: "updated", rank: "manual", due: "due" } as const;
+
+/** The store query of the filters list and count share (w_5spr2xrb), so a count counts the rows a list gives. */
+function listQueryOf(p: WorkParams<"count">, session: WorkSession): ListQuery {
+    return strip({
+        project: p.project,
+        under: p.under,
+        spottedIn: p.spottedIn,
+        states: p.state,
+        types: p.type,
+        severities: p.severity,
+        ...readFilterOf(p, session.ctx.actor, nowOf(session)),
+        pairingStates: p.pairing,
+        due: p.due,
+        start: p.start,
+        deep: p.deep,
+        top: p.top,
+        q: p.q,
+        localNow: localMinute(new Date(nowOf(session))),
+    });
+}
 
 function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly string[]): Record<string, unknown>[] {
     const refs = rows.map((row) => row.ref);
@@ -656,6 +701,52 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
 function isDay(value: string): boolean {
     // Strict since the followups round (2026-12-09): Date.parse took 2027-02-30 as a day.
     return isCalendarDay(value);
+}
+
+/**
+ * After an add or an edit that gave the item to an agent session, that session is told once (w_avqbr4be), unless the
+ * call says tell false or it is a dry run. A name no session of this machine carries (a person, a team) tells nobody.
+ */
+async function toldAssignee(
+    session: WorkSession,
+    reply: Reply<WriteData>,
+    given: { assignee: string | null | undefined; before: string | undefined; tell: boolean | undefined }
+): Promise<Reply<AssignData>> {
+    if (!reply.ok || given.tell === false || session.call.dryRun === true) {
+        return reply;
+    }
+
+    const { assignee } = given;
+    const item = reply.data.items[0];
+    const seq = reply.data.changes.at(-1);
+
+    if (typeof assignee !== "string" || assignee === given.before || item === undefined || seq === undefined) {
+        return reply;
+    }
+
+    const harness = sessionHarness(session.ctx.db, session.sessionIndex ?? historySessionIndex(), assignee);
+
+    if (harness === null) {
+        return reply;
+    }
+
+    const told = await tellAssignee(callContext(session), { item, seq, sessionId: assignee, harness });
+
+    if (told === null) {
+        return reply;
+    }
+
+    return {
+        ...reply,
+        data: { ...reply.data, told: told.told },
+        diagnostics: [...reply.diagnostics, ...told.diagnostics],
+    };
+}
+
+/** The start, due day and estimate a call gives, or undefined when it gives none. */
+function planOf(p: { start?: string; due?: string; estimate?: number }): ItemPlan | undefined {
+    const plan = strip({ start: p.start, due: p.due, estimate: p.estimate });
+    return Object.keys(plan).length > 0 ? plan : undefined;
 }
 
 /** A planning date must be a real day. The check is here and not in the schema, so the reply names the flag. */
@@ -1014,24 +1105,14 @@ export const workHandlers: WorkHandlers = {
             ]);
         }
 
-        const localNow = localMinute(new Date(nowOf(session)));
-        const query = strip({
-            project: p.project,
-            under: p.under,
-            spottedIn: p.spottedIn,
-            states: p.state,
-            types: p.type,
-            severities: p.severity,
-            ...readFilterOf(p, session.ctx.actor, nowOf(session)),
-            pairingStates: p.pairing,
-            limit: p.limit,
-            after: p.after,
-            order: p.order === undefined ? undefined : LIST_ORDER[p.order],
-            deep: p.deep,
-            top: p.top,
-            q: p.q,
-            localNow,
-        });
+        const query = {
+            ...listQueryOf(p, session),
+            ...strip({
+                limit: p.limit,
+                after: p.after,
+                order: p.order === undefined ? undefined : LIST_ORDER[p.order],
+            }),
+        };
         const result = listItems(session.ctx.db, query);
 
         if (!result.ok) {
@@ -1064,6 +1145,19 @@ export const workHandlers: WorkHandlers = {
             }),
             { diagnostics: notes }
         );
+    },
+
+    async count(p, session) {
+        const query = listQueryOf(p, session);
+        const result = countListItems(session.ctx.db, query);
+
+        if (!result.ok) {
+            return failReply("count", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
+        }
+
+        // The same note as list: the default leaves snoozed items out and says how many.
+        const notes = p.snoozed === undefined ? snoozedHidden(session.ctx.db, query) : [];
+        return okReply("count", { count: result.count }, { diagnostics: notes });
     },
 
     async projects(_p, session) {
@@ -1110,7 +1204,13 @@ export const workHandlers: WorkHandlers = {
 
         // The pairings ride the read, so a detail view shows each outside copy with its state.
         const { pairings } = (await pairingsForRows(session.ctx, [shown.item.id]))({ ref: shown.item.id });
-        return okReply("show", pairings === undefined ? shown : { ...shown, pairings });
+        // So do the pages of the bare references its proofs and comments name, so a reader can link them.
+        const links = await textLinksOf(db, shown);
+        return okReply("show", {
+            ...shown,
+            ...(pairings === undefined ? {} : { pairings }),
+            ...(links === undefined ? {} : { links }),
+        });
     },
 
     async tree(p, session) {
@@ -1187,6 +1287,20 @@ export const workHandlers: WorkHandlers = {
         return "missing" in result
             ? failReply("facets", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)])
             : okReply("facets", result);
+    },
+
+    async sessions(p, session) {
+        return okReply(
+            "sessions",
+            await namedSessions({
+                db: session.ctx.db,
+                alive: session.alive,
+                index: session.sessionIndex ?? historySessionIndex(),
+                threadTitles: session.threadTitles ?? t3ThreadTitles,
+                now: Date.parse(nowOf(session)),
+                ...strip({ project: p.project, q: p.q, live: p.live, hours: p.hours, limit: p.limit }),
+            })
+        );
     },
 
     async changes(p, session) {
@@ -1277,6 +1391,12 @@ export const workHandlers: WorkHandlers = {
     },
 
     async spot(p, session) {
+        const refused = planRefusal("spot", p);
+
+        if (refused !== null) {
+            return refused;
+        }
+
         let ctx = session.ctx;
 
         if (p.during === undefined) {
@@ -1292,17 +1412,18 @@ export const workHandlers: WorkHandlers = {
             };
         }
 
-        return run(
+        const reply = await run(
             { ...session, ctx },
             strip({
                 verb: "spot" as const,
                 title: p.title,
                 type: p.type,
-                fields: fieldsOf(p),
+                fields: { ...fieldsOf(p), ...strip({ start: p.start, due: p.due, estimate: p.estimate }) },
                 severity: p.severity,
                 during: p.during,
             })
         );
+        return withWarnings(reply, planWarnings(p));
     },
 
     async add(given, session) {
@@ -1355,7 +1476,8 @@ export const workHandlers: WorkHandlers = {
                 reviewTarget,
             })
         );
-        return withWarnings(reply, warnings);
+        const told = await toldAssignee(session, reply, { assignee: assignee.value, before: undefined, tell: p.tell });
+        return withWarnings(told, warnings);
     },
 
     async edit(p, session) {
@@ -1411,7 +1533,12 @@ export const workHandlers: WorkHandlers = {
                 ifRev: p.ifRev,
             })
         );
-        return withWarnings(reply, warnings);
+        const told = await toldAssignee(session, reply, {
+            assignee: assignee.value,
+            before: current?.fields.assignee,
+            tell: p.tell,
+        });
+        return withWarnings(told, warnings);
     },
 
     async move(p, session) {
@@ -1470,7 +1597,8 @@ export const workHandlers: WorkHandlers = {
     },
 
     async confirm(p, session) {
-        return run(session, strip({ verb: "confirm" as const, refs: p.refs, ifRev: p.ifRev }));
+        const note = p.note !== undefined && p.note.trim().length > 0 ? p.note : undefined;
+        return run(session, strip({ verb: "confirm" as const, refs: p.refs, note, ifRev: p.ifRev }));
     },
 
     async drop(p, session) {
@@ -1496,6 +1624,10 @@ export const workHandlers: WorkHandlers = {
 
     async commentDelete(p, session) {
         return run(session, { verb: "comment-delete", ref: p.ref, comment: p.comment });
+    },
+
+    async proofEdit(p, session) {
+        return run(session, strip({ verb: "proof-edit" as const, ref: p.ref, text: p.text, ifRev: p.ifRev }));
     },
 
     async point(p, session) {
@@ -1577,7 +1709,14 @@ export const workHandlers: WorkHandlers = {
     async handoff(p, session) {
         return run(
             session,
-            strip({ verb: "handoff" as const, title: p.title, from: p.from, target: p.target, body: p.body })
+            strip({
+                verb: "handoff" as const,
+                title: p.title,
+                from: p.from,
+                target: p.target,
+                body: p.body,
+                plan: planOf(p),
+            })
         );
     },
 

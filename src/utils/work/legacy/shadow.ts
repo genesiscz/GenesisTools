@@ -29,6 +29,10 @@ export interface LegacyTaskInput {
     id?: string;
     text: string;
     acceptanceCriteria?: string;
+    /** The task's plan (w_otrhv5dg); a new item keeps it. */
+    start?: string;
+    due?: string;
+    estimate?: number;
     /** The id of an existing work item this task is a copy of (`handoff --from`, `add --under`). */
     item?: string;
 }
@@ -211,7 +215,11 @@ class Ingest {
                     project: projectOf(this.handoff),
                     title: input.text,
                     tags: [],
-                    fields: {},
+                    fields: {
+                        ...(input.start !== undefined ? { start: input.start } : {}),
+                        ...(input.due !== undefined ? { due: input.due } : {}),
+                        ...(input.estimate !== undefined ? { estimate: input.estimate } : {}),
+                    },
                     ...(input.acceptanceCriteria !== undefined ? { acceptance: input.acceptanceCriteria } : {}),
                 };
                 this.write({ ts, item: itemId, actor, kind: "created", payload, origin });

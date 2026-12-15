@@ -41,6 +41,8 @@ export interface MovedPayload {
     from: ItemState;
     to: ItemState;
     why?: string;
+    /** What the owner checked at a confirm (w_fqri4tt1). */
+    note?: string;
     proof?: { text: string; commits?: string[] };
     reconcile?: boolean;
 }
@@ -67,6 +69,13 @@ export interface CommentEditedPayload {
 
 export interface CommentDeletedPayload {
     comment: number;
+    previous: string;
+}
+
+/** `finish` is the seq of the `moved` change whose proof changed: the item's newest finish. */
+export interface ProofEditedPayload {
+    finish: number;
+    text: string;
     previous: string;
 }
 
