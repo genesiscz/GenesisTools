@@ -255,7 +255,11 @@ export function classifyPerfLine(
 
 /** A link-relay.log line as an event: only what says the relay is not doing its job. */
 export function classifyRelayLine(line: string): DevEvent | null {
-    if (!/FAILED|without a clean exit|older than the running relay|no relay runs|not running after/.test(line)) {
+    if (
+        !/FAILED|without a clean exit|older than the running relay|no relay runs|not running after|not in front|stays in this instance/.test(
+            line
+        )
+    ) {
         return null;
     }
 

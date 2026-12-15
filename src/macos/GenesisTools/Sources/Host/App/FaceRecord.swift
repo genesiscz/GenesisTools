@@ -46,6 +46,15 @@ package enum FaceRecord {
         }
     }
 
+    /// The argv a running window face recorded at its launch; nil for a process with no record (no window face).
+    static func recordedArguments(of pid: Int32) -> [String]? {
+        struct Stored: Decodable {
+            let argv: [String]
+        }
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("\(pid).json")) else { return nil }
+        return (try? JSONDecoder().decode(Stored.self, from: data))?.argv
+    }
+
     /// Call once at launch with the arguments after the executable.
     static func write(_ argv: [String]) {
         guard isWindowFace(argv), let data = encode(pid: getpid(), argv: argv) else { return }

@@ -101,6 +101,28 @@ final class LinkRelayTests: XCTestCase {
         XCTAssertTrue(LinkRelay.mayRunAgain(["--window"]))
         XCTAssertFalse(LinkRelay.mayRunAgain([]))
         XCTAssertFalse(LinkRelay.mayRunAgain(["-psn_0_12345"]))
+        XCTAssertTrue(LinkRelay.mayRunAgain(["--widget", "--ensure-running"]), "a widget that started a relay must not stay older than it")
+        XCTAssertTrue(LinkRelay.mayRunAgain(["--features", "--no-activate"]))
+        XCTAssertTrue(LinkRelay.mayRunAgain(["--meetings"]))
+        XCTAssertTrue(LinkRelay.mayRunAgain(["--requests"]))
+        XCTAssertFalse(LinkRelay.mayRunAgain(["--hub", "--snapshot", "/tmp/x.png"]))
+        XCTAssertFalse(LinkRelay.mayRunAgain(["--recorder", "--no-activate"]), "no window face: it forwards a link it gets instead")
+        XCTAssertFalse(LinkRelay.mayRunAgain(["https://example.org/"]))
+    }
+
+    /// 2026-12-15: a widget that Launch Services started half a second before the relay took every link for an hour.
+    func testTheRelayNamesTheInstancesThatCheckedInBeforeIt() {
+        let relayStart = Date(timeIntervalSince1970: 1_000)
+        let instances: [(pid: pid_t, launched: Date?)] = [
+            (pid: 52291, launched: relayStart),
+            (pid: 52272, launched: relayStart.addingTimeInterval(-0.5)),
+            (pid: 52347, launched: relayStart.addingTimeInterval(1)),
+            (pid: 45165, launched: nil),
+            (pid: 40000, launched: relayStart.addingTimeInterval(-60)),
+        ]
+        XCTAssertEqual(LinkRelay.olderInstances(than: 52291, among: instances), [40000, 52272])
+        XCTAssertEqual(LinkRelay.olderInstances(than: 40000, among: instances), [])
+        XCTAssertEqual(LinkRelay.olderInstances(than: 1, among: instances), [], "an instance Launch Services does not list has no place in the order")
     }
 
     func testTheNextRelayNamesACrashButNotACleanEndOrALiveRelay() {

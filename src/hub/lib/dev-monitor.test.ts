@@ -211,6 +211,16 @@ describe("classifyRelayLine", () => {
             )
         ).toMatchObject({ kind: "relay", time: "00:07:30" });
         expect(classifyRelayLine("2026-10-08T00:07:58.890+02:00 pid=5518 relay focus back to cmux")).toBeNull();
+        expect(
+            classifyRelayLine(
+                "2026-12-15T21:54:06.306+01:00 pid=52291 relay not in front: pid 52272 (--widget --ensure-running) checked in before this relay, and macOS hands every link to the oldest one"
+            )
+        ).toMatchObject({ kind: "relay", time: "21:54:06" });
+        expect(
+            classifyRelayLine(
+                "2026-12-15T22:10:00.000+01:00 pid=52291 relay in front again: no older instance of the app runs"
+            )
+        ).toBeNull();
     });
 });
 

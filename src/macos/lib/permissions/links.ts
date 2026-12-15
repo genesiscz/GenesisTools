@@ -314,5 +314,14 @@ export async function checkBuildLinks(bundlePath: string): Promise<BuildLinkChec
     }
 
     const route = currentLinkRoute();
-    return { launcherChecksIn: checksIn, route: describeLinkRoute(route), problem: linkRouteProblem(route) };
+    const problem = linkRouteProblem(route);
+
+    if (problem !== null) {
+        logger.warn(
+            { target: route.target, relay: route.relay?.pid ?? null, olderThanRelay: route.olderThanRelay },
+            "links: after the build macOS hands links to a process that is not the relay"
+        );
+    }
+
+    return { launcherChecksIn: checksIn, route: describeLinkRoute(route), problem };
 }

@@ -25,19 +25,27 @@ package enum FaceLifecycle {
     static let terminatingSignals: [Int32] = [SIGTERM, SIGINT, SIGHUP]
     static let crashSignals: [Int32] = [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE]
 
-    /// The faces that get a lifecycle: the window faces a rebuild reopens, every part face (the recorder included) and
-    /// the link relay. `--rpc`, `--mic` and the permission probes start many times a minute and end on their own.
+    /// The faces that get a lifecycle: the window faces a rebuild reopens, every part face (the recorder included), the
+    /// link relay, and a hub that a hub link started (it starts the widget like any window face, and on 2026-12-15 no
+    /// line said which process had started the widget that took the links). `--rpc`, `--mic` and the permission probes
+    /// start many times a minute and end on their own.
     static func isLogged(_ argv: [String]) -> Bool {
         if argv.contains("--snapshot") || argv.contains("--bench") {
             return false
         }
         let first = argv.first ?? ""
         return FaceRecord.isWindowFace(argv) || AppParts.partOfFace[first] != nil || first == LinkRelay.argument
+            || first.hasPrefix(hubLinkPrefix)
     }
+
+    private static let hubLinkPrefix = "genesis-tools://hub"
 
     /// The face's name in the log: its first argument, and `--window` for a bare launch (Finder, a notification click).
     static func faceName(_ argv: [String]) -> String {
         let first = argv.first ?? ""
+        if first.hasPrefix(hubLinkPrefix) {
+            return "hub-link"
+        }
         return first.isEmpty || first.hasPrefix("-psn_") ? "--window" : first
     }
 

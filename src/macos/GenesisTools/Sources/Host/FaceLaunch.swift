@@ -36,14 +36,14 @@ package enum FaceLaunch {
 
     /// For a face that has no NSApplication yet and exits right after: waits up to `timeout` for Launch Services.
     /// Returns the new instance's pid (0 outside a bundle, where it runs as a child), or the error.
-    package static func startAndWait(_ arguments: [String], timeout: TimeInterval) -> Result<pid_t, Error> {
+    package static func startAndWait(_ arguments: [String], activates: Bool? = nil, timeout: TimeInterval) -> Result<pid_t, Error> {
         guard inBundle else {
             return Result { try startChild(arguments) }
         }
         let answer = LaunchAnswer()
         let done = DispatchSemaphore(value: 0)
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL,
-                                           configuration: configuration(arguments, activates: nil)) { app, error in
+                                           configuration: configuration(arguments, activates: activates)) { app, error in
             answer.set(error.map { .failure($0) } ?? .success(app?.processIdentifier ?? 0))
             done.signal()
         }
