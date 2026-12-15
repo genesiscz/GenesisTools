@@ -640,7 +640,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         model.load()
         model.startWatching()
         if focus {
-            NSApp.setActivationPolicy(.regular)
+            NSApp.setActivationPolicy(DockTile.policy(for: .window))
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         } else {
@@ -677,6 +677,7 @@ enum RecorderActivation {
     static func windowClosed(_ closing: NSWindow?) {
         guard !NSApp.windows.contains(where: { $0 !== closing && $0.isVisible && $0.styleMask.contains(.titled) }) else { return }
         NSApp.setActivationPolicy(.accessory)
+        DockTile.giveBack()
         if NSApp.isActive {
             HubPerf.log("recorder: the last window closed; the front goes back to the app before")
             NSApp.deactivate()
