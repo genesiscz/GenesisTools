@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { calleeName, declarationsIn, importsIn, parseSource, unwrap, walk } from "@genesiscz/utils/ts/source/parse";
 import { resolveSpecifier } from "@genesiscz/utils/ts/source/resolve";
+import { testTitles } from "@genesiscz/utils/ts/source/test-titles";
 import ts from "typescript";
 
 describe("parseSource", () => {
@@ -181,8 +182,133 @@ describe("resolveSpecifier", () => {
     });
 });
 
+function titles(lines: string[], path = "src/Form.test.tsx"): string[] {
+    return testTitles(path, lines.join("\n")).map((found) =>
+        found.state === "runs" ? found.title : `${found.title} [${found.state}]`
+    );
+}
+
+describe("testTitles", () => {
+    test("it and test titles carry the describe blocks around them, in file order", () => {
+        expect(
+            titles([
+                'import { render } from "@testing-library/react";',
+                "",
+                'describe("Form", () => {',
+                '    it("shows the field", () => {',
+                "        render(<Form />);",
+                "    });",
+                "",
+                '    describe("when the method is a card", () => {',
+                "        test('hides the field', async () => {});",
+                "    });",
+                "",
+                '    it("submits", () => {});',
+                "});",
+                "",
+                'test("a test outside every describe", () => {});',
+            ])
+        ).toEqual([
+            "Form › shows the field",
+            "Form › when the method is a card › hides the field",
+            "Form › submits",
+            "a test outside every describe",
+        ]);
+    });
+
+    test("an each table gives one title: the array form, the template form and describe.each", () => {
+        expect(
+            titles([
+                "it.each([",
+                '    ["a", 1],',
+                '    ["b", 2],',
+                '])("maps %s to %d", (key, value) => {});',
+                "",
+                "test.each`",
+                "    method  | shown",
+                "    ${'card'} | ${false}",
+                '`("the field is shown for $method: $shown", ({ method, shown }) => {});',
+                "",
+                'describe.each(["web", "mobile"])("on %s", (platform) => {',
+                '    it("renders", () => {});',
+                "});",
+            ])
+        ).toEqual(["maps %s to %d", "the field is shown for $method: $shown", "on %s › renders"]);
+    });
+
+    test("a skipped or todo case is marked, and so is every case inside a skipped describe", () => {
+        expect(
+            titles([
+                'it.skip("is off", () => {});',
+                'xit("is off too", () => {});',
+                'it.todo("is not written");',
+                'it.only("runs alone", () => {});',
+                'describe.skip("a suite that is off", () => {',
+                '    it("never runs", () => {});',
+                '    it.todo("still a todo");',
+                "});",
+            ])
+        ).toEqual([
+            "is off [skipped]",
+            "is off too [skipped]",
+            "is not written [todo]",
+            "runs alone",
+            "a suite that is off › never runs [skipped]",
+            "a suite that is off › still a todo [todo]",
+        ]);
+    });
+
+    test("a template title keeps its text, and a title that is no literal is shown as computed", () => {
+        expect(
+            titles([
+                "describe(Form.name, () => {",
+                "    it(`renders ${count} rows`, () => {});",
+                "    it(`plain template`, () => {});",
+                "    it(titleOf(row), () => {});",
+                "});",
+            ])
+        ).toEqual([
+            "(computed: Form.name) › renders ${count} rows",
+            "(computed: Form.name) › plain template",
+            "(computed: Form.name) › (computed: titleOf(row))",
+        ]);
+    });
+
+    test("Playwright: test.describe is a suite; a hook, a step, an expect and a conditional skip are no tests", () => {
+        expect(
+            titles(
+                [
+                    'test.describe("checkout", () => {',
+                    "    test.beforeEach(async ({ page }) => {});",
+                    '    test("pays by card", async ({ page, browserName }) => {',
+                    '        test.skip(browserName === "webkit", "not on WebKit");',
+                    '        await test.step("open the cart", async () => {});',
+                    "        expect(regex.test(value)).toBe(true);",
+                    "    });",
+                    '    test.fixme("pays by transfer", async () => {});',
+                    "});",
+                ],
+                "e2e/checkout.spec.ts"
+            )
+        ).toEqual(["checkout › pays by card", "checkout › pays by transfer [skipped]"]);
+    });
+
+    test("cases made in a loop are found, and a file with a syntax error still gives the titles before it", () => {
+        expect(
+            titles([
+                "for (const method of Methods) {",
+                '    it("accepts a method", () => {});',
+                "}",
+                "",
+                "const broken = {;",
+            ])
+        ).toEqual(["accepts a method"]);
+        expect(titles(["const answer = 42;"], "src/answer.ts")).toEqual([]);
+    });
+});
+
 describe("package surface", () => {
-    test("`@genesiscz/utils/ts/source` is a package export, and its barrel serves everything parse and resolve export", async () => {
+    test("`@genesiscz/utils/ts/source` is a package export, and its barrel serves everything parse, resolve and test-titles export", async () => {
         const manifest: unknown = SafeJSON.parse(
             readFileSync(join(import.meta.dir, "..", "..", "package.json"), "utf8")
         );
@@ -191,7 +317,11 @@ describe("package surface", () => {
         expect(manifest).toMatchObject({ exports: { "./ts/source": { bun: entry, types: entry, default: entry } } });
 
         const barrel = Object.keys(await import("./index"));
-        const parts = [...Object.keys(await import("./parse")), ...Object.keys(await import("./resolve"))];
+        const parts = [
+            ...Object.keys(await import("./parse")),
+            ...Object.keys(await import("./resolve")),
+            ...Object.keys(await import("./test-titles")),
+        ];
 
         expect(barrel.sort()).toEqual(parts.sort());
     });

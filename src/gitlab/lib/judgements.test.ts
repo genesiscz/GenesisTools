@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { hypothesesWarnings } from "./hypotheses";
 import { judgementsToJson, parseAnchor, parseJudgements, parseJudgementsFile, reportPathFor } from "./judgements";
 import { type CheckInput, checkJudgements, checkLines, type KnownItem, skeletonText } from "./judgements-check";
 import { parseUnifiedDiff } from "./pr-review";
@@ -606,5 +607,89 @@ describe("a judgements file edited by hand", () => {
             "⚠  N01 (line 7): unknown field",
             "✗  file (line 1): the JSON needs an `items` array",
         ]);
+    });
+});
+
+function diffOf(...paths: string[]) {
+    return parseUnifiedDiff(
+        paths
+            .flatMap((path) => [
+                `diff --git a/${path} b/${path}`,
+                `--- a/${path}`,
+                `+++ b/${path}`,
+                "@@ -1,1 +1,2 @@",
+                " const a = 1;",
+                "+const b = 2;",
+            ])
+            .join("\n")
+    );
+}
+
+const GIVE_HEADER = ["# MR !42 · give · head 0123456789", "- Overall: Approve", ""];
+const hypothesisMessages = (lines: string[], ...paths: string[]) =>
+    hypothesesWarnings(parseJudgements([...GIVE_HEADER, ...lines].join("\n")), diffOf(...paths)).map(
+        (warning) => `${warning.id}: ${warning.message}`
+    );
+const NO_HYPOTHESIS = "write one bullet per hypothesis with its result, or one line that says why there is none";
+
+describe("the Hypotheses section of a give-mode judgements file", () => {
+    const skeleton = { iid: 42, headSha: "0123456789abcdef", items: [] };
+
+    test("the give skeleton carries the empty section before the gates when it is asked for, the receive skeleton never", () => {
+        const give = skeletonText({ ...skeleton, mode: "give", hypotheses: true });
+
+        expect(give).toContain("# Hypotheses\n\n- \n\n# Gates\n\n| Gate | Exit code |");
+        expect(skeletonText({ ...skeleton, mode: "receive", hypotheses: true })).not.toContain("# Hypotheses");
+        expect(skeletonText({ ...skeleton, mode: "give" })).not.toContain("# Hypotheses");
+    });
+
+    test("an untouched skeleton warns that the section is empty when the MR changes a source file", () => {
+        const text = skeletonText({ ...skeleton, mode: "give", hypotheses: true });
+
+        expect(
+            hypothesesWarnings(parseJudgements(text), diffOf("src/lock.ts", "src/lock.test.ts", "README.md"))
+        ).toEqual([
+            {
+                id: "file",
+                line: 0,
+                message: `\`# Hypotheses\` is empty, and the MR changes 1 source file(s): ${NO_HYPOTHESIS}`,
+            },
+        ]);
+    });
+
+    test("a file without the section warns that it is missing", () => {
+        expect(
+            hypothesisMessages(["# Checked and fine", "", "- src/lock.ts: read."], "src/lock.ts", "src/form.tsx")
+        ).toEqual([`file: \`# Hypotheses\` is missing, and the MR changes 2 source file(s): ${NO_HYPOTHESIS}`]);
+    });
+
+    test("one hypothesis, or one line that says why there is none, ends the warning", () => {
+        const named = ["# Hypotheses", "", "- H1 a late answer replaces the newer one: holds, the request is aborted"];
+        const none = ["# Hypotheses", "", "None: the MR moves a file and changes no behaviour."];
+
+        expect(hypothesisMessages(named, "src/lock.ts")).toEqual([]);
+        expect(hypothesisMessages(none, "src/lock.ts")).toEqual([]);
+        expect(hypothesisMessages(["# Hypotheses", "", "-", "*  ", "1. "], "src/lock.ts")).toHaveLength(1);
+    });
+
+    test("nothing warns when the MR changes no source file, or in receive mode, where there is no diff", () => {
+        expect(hypothesisMessages([], "src/lock.test.ts", "docs/notes.md", "package.json", "src/types.d.ts")).toEqual(
+            []
+        );
+        expect(hypothesesWarnings(parseJudgements(GIVE_HEADER.join("\n")), null)).toEqual([]);
+    });
+
+    test("the check adds the warning only when it is asked to", () => {
+        const input: CheckInput = {
+            judgements: parseJudgements(GIVE_HEADER.join("\n")),
+            known: [],
+            files: diffOf("src/lock.ts"),
+            rules: RULES,
+        };
+        const named = (result: { warnings: Array<{ message: string }> }) =>
+            result.warnings.filter((warning) => warning.message.includes("# Hypotheses"));
+
+        expect(named(checkJudgements(input))).toEqual([]);
+        expect(named(checkJudgements({ ...input, hypotheses: true }))).toHaveLength(1);
     });
 });

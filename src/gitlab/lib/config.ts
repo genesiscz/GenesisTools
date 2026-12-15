@@ -85,6 +85,14 @@ export const IMPACT_SOURCES = ["api", "git"] as const;
 /** `api`: one diffs request per other MR, capped. `git`: fetch every open branch and diff locally, no cap. */
 export type ImpactSource = (typeof IMPACT_SOURCES)[number];
 
+/**
+ * `warn`: the give skeleton carries an empty `# Hypotheses` section (what the reviewer suspected the change breaks),
+ * and `review check` and `review render` warn while it is empty and the MR changes a source file.
+ */
+export const HYPOTHESES_RULES = ["off", "warn"] as const;
+
+export type HypothesesRule = (typeof HYPOTHESES_RULES)[number];
+
 export const FETCH_FORMATS = ["json", "md", "both"] as const;
 export type FetchFormat = (typeof FETCH_FORMATS)[number];
 
@@ -106,6 +114,8 @@ export interface ReviewConfig {
     worktreeHint: string | null;
     /** Rules `review check` applies to text that goes to the MR (drafts, replies, answers). */
     draftRules: DraftRules;
+    /** Whether a give-mode judgements file must name hypotheses; see `HYPOTHESES_RULES`. */
+    hypotheses: HypothesesRule;
 }
 
 /** House rules for review text; all empty upstream, a fork sets its team's. */
@@ -157,6 +167,7 @@ export const NEUTRAL_CONFIG: GitLabToolConfig = {
         impactSource: "api",
         worktreeHint: null,
         draftRules: { bannedWords: [], forbidDashes: false, ownThreadForbidden: [] },
+        hypotheses: "off",
     },
 };
 
@@ -314,6 +325,14 @@ export function mergeConfig(raw: unknown, base: GitLabToolConfig = DEFAULT_CONFI
         );
     }
 
+    const hypotheses = review.hypotheses ?? d.review.hypotheses;
+
+    if (!HYPOTHESES_RULES.includes(hypotheses as HypothesesRule)) {
+        throw new Error(
+            `gitlab config: review.hypotheses must be one of ${HYPOTHESES_RULES.join(", ")}, got ${String(hypotheses)}`
+        );
+    }
+
     const contextLines = fetch.contextLines ?? d.review.fetch.contextLines;
 
     if (typeof contextLines !== "number" || !Number.isInteger(contextLines) || contextLines < 0) {
@@ -336,6 +355,7 @@ export function mergeConfig(raw: unknown, base: GitLabToolConfig = DEFAULT_CONFI
             impactSource: impactSource as ImpactSource,
             worktreeHint: stringOrNull(review.worktreeHint, "review.worktreeHint", d.review.worktreeHint),
             draftRules: parseDraftRules(review.draftRules, d.review.draftRules),
+            hypotheses: hypotheses as HypothesesRule,
         },
     };
 }
