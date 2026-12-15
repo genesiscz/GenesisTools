@@ -29,6 +29,7 @@ import { claudeResumeModel } from "@genesiscz/utils/agent-sessions/readers/claud
 import { accountEnvVar } from "@genesiscz/utils/ai/account-env";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
+import { takePlannedQuit } from "@genesiscz/utils/ai/live-sessions/planned-quit";
 import type { AccountUsage } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/api";
 import { accountFromPinJournal } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/statusline";
 import { findClaudeCommand } from "@genesiscz/utils/claude";
@@ -1523,11 +1524,20 @@ async function offerAccountSwitch(input: {
         return null;
     }
 
-    const [usage, launched] = await Promise.all([
-        usageAtExit(input.accountName),
-        input.launchTag ? sessionOfLaunch(input.launchTag.id) : Promise.resolve(null),
-    ]);
+    const launched = input.launchTag ? await sessionOfLaunch(input.launchTag.id) : null;
     const sessionId = launched ?? resumedSessionIdOf([...input.resumeArgs, ...input.passthrough]);
+
+    // A tool quit this session on purpose and resumes it itself (`tools cmux agents restart`): a question here would
+    // hold the tab its resume command is typed into.
+    if (sessionId && takePlannedQuit("claude", sessionId)) {
+        logger.info(
+            { account: input.accountName, sessionId },
+            "[start] the quit was planned by a tool; no account question"
+        );
+        return null;
+    }
+
+    const usage = await usageAtExit(input.accountName);
     const model = (sessionId ? resumeModelOf(["--resume", sessionId]) : null) ?? input.modelId;
     const hit = lowQuotaHit({ usage, modelFamily: model ? modelFamilyOf(model) : undefined, setting });
 
