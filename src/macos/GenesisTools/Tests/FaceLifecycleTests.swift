@@ -53,6 +53,9 @@ final class FaceLifecycleTests: XCTestCase {
         XCTAssertFalse(FaceLifecycle.isLogged(["--rpc", "{}"]))
         XCTAssertFalse(FaceLifecycle.isLogged(["--mic"]))
         XCTAssertFalse(FaceLifecycle.isLogged(["--hub", "--snapshot", "/tmp/x.png"]))
+        XCTAssertTrue(FaceLifecycle.isLogged(["genesis-tools://hub?session=1"]), "a hub started by a link starts the widget too")
+        XCTAssertFalse(FaceLifecycle.isLogged(["https://example.org/"]))
+        XCTAssertEqual(FaceLifecycle.faceName(["genesis-tools://hub?session=1"]), "hub-link")
     }
 
     func testABareLaunchIsNamedAsTheWindowFace() {

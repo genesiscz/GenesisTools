@@ -23,6 +23,7 @@ func installBrowserURLHandler() {
 /// ("the mail link opens the hub", 2026-09-24). `handleBrowserLink` hides this process's windows and
 /// quits it when its toast ends, so the link is routed in a fresh process instead (argv, no shell).
 package func installBrowserURLForwarder() {
+    BrowserURLForwarder.installed = true
     BrowserURLForwarder.shared.trackOtherApps()
     NSAppleEventManager.shared().setEventHandler(
         BrowserURLForwarder.shared,
@@ -32,8 +33,45 @@ package func installBrowserURLForwarder() {
     )
 }
 
+/// Every long-lived face forwards a link that macOS hands to it. Launch Services gives a link to the oldest running
+/// instance, which is the relay only while the relay started first. A widget that started while a rebuild had the
+/// relay stopped was the oldest instance for an hour on 2026-12-15 (the recorder and the widget from 2026-12-10 to
+/// 12-11): neither had a handler, so every link ended there with no line in any log. The hub, a review and the
+/// settings window install the forwarder themselves and keep it; every other face gets a handler after its launch
+/// that brings the forwarder in with the first link. Until then such a face pays nothing: the forwarder reads the
+/// window stack on every app switch (`trackOtherApps`).
+package enum LinkFallback {
+    nonisolated(unsafe) private static var observer: NSObjectProtocol?
+
+    package static func install() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main
+        ) { _ in
+            guard !BrowserURLForwarder.installed else { return }
+            NSAppleEventManager.shared().setEventHandler(
+                LinkFallbackHandler.shared,
+                andSelector: #selector(LinkFallbackHandler.handle(_:reply:)),
+                forEventClass: AEEventClass(kInternetEventClass),
+                andEventID: AEEventID(kAEGetURL)
+            )
+        }
+    }
+}
+
+private final class LinkFallbackHandler: NSObject {
+    static let shared = LinkFallbackHandler()
+
+    @objc func handle(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        installBrowserURLForwarder()
+        BrowserURLForwarder.shared.handle(event, reply: reply)
+    }
+}
+
 package final class BrowserURLForwarder: NSObject {
     package static let shared = BrowserURLForwarder()
+    /// Set by `installBrowserURLForwarder`, on the main thread: this process takes links with the forwarder.
+    package nonisolated(unsafe) static var installed = false
     /// The app that was active before macOS activated this face to deliver a link: the one the link
     /// was clicked in. `deactivate()` alone is not enough: when the router's toast process quits,
     /// macOS brings back the most recently active app, which is this face again.

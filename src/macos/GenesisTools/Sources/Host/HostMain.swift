@@ -74,6 +74,9 @@ package func runHost() -> Never {
         if !NativePreview.enabled { FaceRecord.write(arguments) }
         // Every long-lived face logs how it starts and ends, so the next unexplained stop names its cause (App/FaceLifecycle.swift).
         FaceLifecycle.install(arguments: arguments)
+        // A face that macOS hands a link to, because it is older than the relay or no relay runs, forwards the link
+        // and writes a line to link-relay.log instead of dropping it (LinkFallback in BrowserURL.swift).
+        if !NativePreview.enabled, windowFace { LinkFallback.install() }
         // Quitting the hub with "Quit All" quits the widget too: the next hub or settings window starts it again while
         // "Show the widget" is on (WidgetLaunch.swift).
         if !NativePreview.enabled, windowFace, WidgetLaunch.bootsWidget(arguments: arguments) {
