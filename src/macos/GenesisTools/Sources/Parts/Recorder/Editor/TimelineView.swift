@@ -440,7 +440,7 @@ func speedLabel(_ speed: Double) -> String {
 }
 
 /// The tiles of one clip, side by side at the lane's height, each the frame nearest its source time.
-private struct FilmstripCanvas: View {
+struct FilmstripCanvas: View {
     let filmstrip: Filmstrip
     let clip: EditProject.Clip
     let width: CGFloat
@@ -448,7 +448,7 @@ private struct FilmstripCanvas: View {
     var body: some View {
         Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(RecorderPalette.lane))
-            let tileWidth = size.height * 16 / 10
+            let tileWidth = Self.tileWidth(height: size.height, frame: filmstrip.tiles.first.map { CGSize(width: $0.image.width, height: $0.image.height) })
             let count = max(1, Int((size.width / tileWidth).rounded(.up)))
             for index in 0..<count {
                 let x = CGFloat(index) * tileWidth
@@ -459,6 +459,13 @@ private struct FilmstripCanvas: View {
                 context.draw(image, in: CGRect(x: x, y: 0, width: tileWidth, height: size.height))
             }
         }
+    }
+
+    /// A tile is as wide as the movie's frame at the lane's height, so a portrait phone recording keeps its shape
+    /// instead of being stretched into a 16:10 tile. Before any tile exists, 16:10.
+    static func tileWidth(height: CGFloat, frame: CGSize?) -> CGFloat {
+        guard let frame, frame.width > 0, frame.height > 0 else { return height * 16 / 10 }
+        return max(4, height * frame.width / frame.height)
     }
 }
 
