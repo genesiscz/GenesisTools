@@ -23,8 +23,28 @@ you report that something is missing. What they do (2026-10-24):
 - Preferences: a constant may already be a setting. Search `WidgetPreferences` (GenesisKit
   `Widgets/WidgetWireModels.swift`), `src/utils/widget/types.ts` and the settings pages before "not configurable".
 
+In a web dashboard the shared pieces are these (the work web, `src/work/ui`, 2026-12-15). The list goes stale:
+`tools ts skeleton src/work/ui/components src/work/ui/features/blocks src/utils/ui/components --exported --top-level`
+prints today's.
+
+- `WorkerName`, `WorkerFaceView` (`components/WorkerName.tsx`): a session or a person by its title, with the
+  harness, the model, a live mark, a link to the Workers page filtered to it, and a copy control for the id.
+- `LabelChip`, `LabelField`, `LabelIcon`, `LabelLookLink` (`components/LabelChip.tsx`, `lib/labels.ts`): a type, a
+  severity or a project with its look from the settings, or a generated one.
+- `TimeCell` (`components/TimeCell.tsx`) over `timeVerdict`, `timeText`, `timeTip` (`lib/time-tone.ts`): the text
+  by the time setting, the tone with its words, the exact time in the tooltip.
+- `ReadingColumn`, `ResizeGrip` (`src/utils/ui/components/reading-column.tsx`): the grip that resizes a column,
+  with a double click for the default width.
+- `BLOCKS`, `BlockFrame`, `BlockItemRow` (`features/blocks/`): a section with its title, count, empty text and a
+  way to all of it.
+- `PersonPicker`, `TagPicker`, `ItemPicker` (`components/pickers/`): choices from what exists, searchable.
+- `UnplannedList` (`features/views/UnplannedList.tsx`): a list with search, filters, a sort, a count and more rows.
+
+A finding that says "no name", "no label", "no tone" or "no filter" first names which of these the view does not use.
+
 An absence claim ("no Esc", "no undo", "never announced", "no hover") needs a search across the whole package, not
-only the file in front of you: `rg -n '<what>' src/macos --type swift`. Put the command and its count in the finding.
+only the file in front of you: `rg -n '<what>' src/macos --type swift` (a web surface: `rg -n '<what>' src/<tool>/ui src/utils/ui -g '*.ts' -g '*.tsx'`).
+Put the command and its count in the finding.
 
 ## 1. Map the surface
 
@@ -46,6 +66,14 @@ A line in its output is a candidate, not a finding. Open each one in context, ch
 the user meets. Walk every section of the output: a section with candidates you did not open is a pass you skipped.
 The scanner cannot see everything (a count that adds two kinds of thing, a verb that differs between two strings, a
 failure written into a panel that closes): the questions of each pass still apply.
+
+For a web surface the scanner is `web-scan.ts` in the same folder. It reads `.ts` and `.tsx` (no tests, no generated
+files) and prints the candidates of the web passes below, plus facts (how often the shared name, label and time
+pieces are used, listeners added and never removed, route files that keep sections to themselves):
+
+```bash
+bun .claude/skills/ux/scripts/web-scan.ts src/work/ui/features src/work/ui/components src/work/ui/routes src/work/ui/lib
+```
 
 Before you judge anything, also list with line numbers:
 
@@ -224,15 +252,98 @@ Each pass names the questions, the recipes and the checklist section that holds 
   `preventsApplicationTerminationWhenModal = false`; a popover that holds a `TextEditor` or a send button;
   `setActivationPolicy` outside `DockTile`; an `NSPanel` that hides on deactivate or uses a shielding level.
 
+### Web and any surface: names, words and labels ([checklist](checklist.md#any-surface-native-or-web-2026-12-15))
+- For every id, hash or worker string that reaches the screen: what would a person call this thing, and is that name
+  first? Recipe: `rg -n '\{[\w.?]*(sessionId|workerId|agentId|\.worker)\}' <dir> -g '*.tsx'`. Each hit that is not
+  inside the shared name component is a candidate.
+- For every label, chip text and column title: a word of the user, or a word of the schema? Recipe:
+  `rg -n '>(Text|Body|Ref|Kind|Value|Data|Source)<|label: "(Text|Body|Ref|Kind|Value|Source)"' <dir>`, then read the
+  tables that map data to words (a `vocab` or `labels` file) line by line.
+- Category values (a type, a severity, a project, a tag) drawn by hand: `rg -n 'rounded-full|<Badge' <dir> -g '*.tsx'`
+  beside `rg -c '<LabelChip|<LabelField' <dir>`. A face with the first and none of the second did not adopt the label.
+- After a change that adds a shared piece: search for the OLD drawing (the old component name, the old class) and
+  list every face that still has it. "Adopted on four of nine faces" is a finding for each of the five.
+
+### Web and any surface: links, lists and lenses
+- Where does each link land? Recipe: `rg -n 'hash=\{|(to|href)="[^"]*#' <dir> -g '*.tsx'` for links into a
+  list, and `rg -n 'onClick=\{[^}]*navigate' <dir> -g '*.tsx'` for clicks that are not links. Open the target route
+  and ask what the first screen shows.
+- Does the target list show the filter it was opened with, with a way to clear it? Read the route's search schema
+  and the list's toolbar together.
+- Every cap: `rg -n 'slice\(0, ?\w+\)|limit: ?\d+' <dir>`. For each: where is the count, where is "more", what does a
+  person with 500 rows see? A side panel copy of a list is a list too.
+- Every view that places rows by a date or a field (a calendar, a chart, a board, a timeline): which field, is it
+  named on screen, can they switch it, what happens to a row with no value?
+
+### Web and any surface: empty states, times, family
+- Every empty text: `rg -n '>(No|Nothing|None) |empty\w*=' <dir> -g '*.tsx'`. Does it carry a control? When it names
+  a value to add ("give items an estimate"), search every door for that field:
+  `rg -n '<field>' src/<tool>/commands src/<tool>/mcp src/utils/<tool>/api.ts src/handoff`. A door without it is a
+  finding against the hint and a work item for the door.
+- A start screen (search with no query, a new project, the overview of an empty store): what is on it before they
+  type?
+- Every time: `rg -n 'toLocaleTimeString|timeStyle|hour:|RelativeTimeFormat|formatDate\(' <dir>`. Is the day beside a
+  clock time, the exact time behind a relative one? Late rules outside the shared verdict:
+  `rg -n '\b(overdue|late)\b ?(=|&&|\?)' <dir> -g '*.tsx'`.
+- The detail of a thing in a tree: does it show the path above and the children? Do a heading's count and its
+  progress bar count the same set?
+
+### Web: hosts, room and typed text ([checklist](checklist.md#web-dashboards-2026-12-15))
+- List the hosts of each detail and list (page, dialog, drawer, peek, side panel) and read the layout of each:
+  `rg -n 'grid-cols-\[|\b(w|min-w|max-w)-\[|h-screen|100vh|overflow-' <files>`. Which element scrolls in each host?
+  Which side gets the spare room? A grip in one host and a fixed width in the next is a finding for the next.
+- Typed text: `rg -n 'useState(<string>)?\(""\)' <dir> -g '*.tsx'` beside the close paths
+  (`rg -n 'onOpenChange|onEscapeKeyDown|onPointerDownOutside' <dir>`). For each input: where does its text live while
+  the panel is closed, and after a reload?
+- Failures: `rg -n 'isError|\.error\b' <dir> -g '*.tsx'`. Does an error branch replace the view? Does it show the
+  error's own words? Is there a Retry? Does a mark that says "connected" read the same failure?
+- Disabled controls: `rg -n 'disabled=\{' <dir> -g '*.tsx'`. Does each say why?
+
+### Web: many copies ([web.md](web.md#the-many-copies-pass))
+- Everything registered on something global:
+  `rg -n 'addEventListener\(|new (EventSource|WebSocket|BroadcastChannel)\(|setInterval\(|\.subscribe\(' <dir>`. For each:
+  which function holds it, and does a render call that function? A store factory called from a hook must return one
+  shared store; read it.
+- What does a copy do when another copy writes (a `storage` event, a server event)? Applying the change must not
+  write or announce it again. Look for a write inside the handler of a read.
+- What does a hidden copy do? `rg -n 'visibilityState|visibilitychange' <dir>`. Zero hits means it works like a
+  visible one.
+- The code pass only names suspects. The proof is the live pass with five tabs in [web.md](web.md).
+
+### Reuse and blocks ([genesiscz.md](genesiscz.md) 7 and 27)
+- `tools ts duplicates <ui dir>` and `tools ts refactors <changed paths> src/utils/ui --include shadowed,duplicates`:
+  a private copy of something that is already exported.
+- Sections declared inside a route file (`rg -n '^function [A-Z]' src/<tool>/ui/routes`): a section no other screen
+  can use. Which of them answers a question another screen also asks?
+- Settings controls written again in each feature's settings file (a row, a choice, a group): one shared set.
+
 ## 3. Report
 
 One block per finding:
 
-- **Where:** path:line.
-- **What the user meets:** the experience in one or two sentences, not the code.
-- **Rule:** the checklist section or SKILL.md line.
-- **Evidence:** the code line, quoted; for an absence, the search and its count.
-- **Fix:** one sentence.
+- **Where:** path:line, and the screen and the element by the words on them ("the Worker row of an item's
+  Properties", not "the detail").
+- **What the user meets:** the experience in one or two sentences, not the code. The state and the data that show
+  it ("an item whose assignee is a session"), what the screen says now, quoted, and what it should say, written out
+  ("now: `claude-code-1a2b3c4d`; should be: the session's title, its project and model, and a copy control for the
+  id").
+- **Rule:** the checklist section, the principle of genesiscz.md or the SKILL.md line.
+- **Evidence:** the code line, quoted; for an absence, the search and its count; a picture when it was found live.
+- **Also at:** every other view with the same defect, each as its own path:line (the search that found them and its
+  count). An example the owner gave is a sample of a kind, and the audit's job is the rest of the kind.
+- **Fix:** one sentence that names the shared component, block or engine to use.
+
+**A finding is specific, or it is not a finding.** The test: a sentence that could be pasted into a report about
+another app ("improve the empty states", "labels are inconsistent", "consider adding filters", "times could be
+clearer") names no screen, no element and no words, so nobody can check it or fix it. Write it again until it could
+only be about this screen:
+
+- Vague: "The calendar's side list could use better navigation."
+- Specific: "Calendar, the side list headed 'No due day': it shows the first 60 cards and then the text 'and 143
+  more', which is not a control (`CalendarPage.tsx:202`, `slice(0, SIDE_CARDS)`). There is no search and no sort. A
+  person with 203 unplanned items cannot reach 143 of them from here. Also at: the Peek's link list
+  (`Peek.tsx:115`, 'and N more'). Fix: the shared list with search, the filters, a sort, the count and 'Show 50
+  more'."
 
 Order by harm: lost work, a blocked task and keyboard or VoiceOver exclusion first; confusion and waits next; polish
 last. Before you write a finding, check section 0 again: if a shared component already covers it, drop it. One

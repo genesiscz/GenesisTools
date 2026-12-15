@@ -1,9 +1,9 @@
 ---
 name: ux
-description: UX polish, audits and verification for GenesisTools' native macOS surfaces — the notch/side widget, Clicky, the Settings window, the hub, the recording picker, the permission and approval dialogs and the review window (src/macos/GenesisKit, src/macos/GenesisTools). Use it whenever you design, change, review, audit or test anything a user sees or touches there, even if the request only says "polish this", "review this view", "what would you change", "it jumps", "padding looks off", "can't click it", "make it shippable", "test every setting", "the animation is janky", "keyboard does nothing", "VoiceOver", "the error is unreadable", "the permission error is hidden" or "check the widget". It routes to a pass-by-pass code audit, the shippable checklist (pointer, hit targets, keyboard, VoiceOver, feedback, errors, undo, empty states, Reduce Motion, attention, counts and words, settings), live-testing recipes for the real app, motion verification and the ledger of things that were wrong on the first try. Pair it with the swift skill (performance) and the design skills it names.
+description: UX polish, audits and verification for everything a user sees in GenesisTools — the native macOS surfaces (the notch/side widget, Clicky, the Settings window, the hub, the recording picker, the permission and approval dialogs, the review window; src/macos/GenesisKit, src/macos/GenesisTools) and the web dashboards (src/*/ui: the work web, the dev dashboard). Use it whenever you design, change, review, audit or test anything a user sees or touches there, even if the request only says "find the UX bugs", "what is this label", "this list has no filter", "the tabs burn CPU", "polish this", "review this view", "what would you change", "it jumps", "padding looks off", "can't click it", "make it shippable", "test every setting", "the animation is janky", "keyboard does nothing", "VoiceOver", "the error is unreadable", "the permission error is hidden" or "check the widget". It routes to a pass-by-pass code audit with a scanner for Swift and one for TSX, the maintainer's principles, a walk guide for web dashboards, the shippable checklist (pointer, hit targets, keyboard, VoiceOver, feedback, errors, undo, empty states, Reduce Motion, attention, counts and words, settings), live-testing recipes for the real app, motion verification and the ledger of things that were wrong on the first try. Pair it with the swift skill (performance) and the design skills it names.
 ---
 
-# Native UX for GenesisTools
+# UX for GenesisTools: the native app and the web dashboards
 
 ## Accessibility scope
 
@@ -31,12 +31,19 @@ starts with what the shared components already do, so that no finding claims a d
 is `bun .claude/skills/ux/scripts/ux-scan.ts <files>`, which prints the candidates of every pass at once. Report what
 the user meets, not code style.
 
+A web dashboard (`src/*/ui`) has its own scanner (`bun .claude/skills/ux/scripts/web-scan.ts <folders>`), its own
+passes in the same file and a live walk in [references/web.md](references/web.md). On either kind of surface a
+finding names the screen, the element by the words on it, what it shows and what it should show; the report
+section of audit.md has the test for "specific".
+
 ## The loop
 
 1. **Read the ledger first** ([references/findings.md](references/findings.md)): each entry is a mistake made
    once, with how to see it and the fix. Do not repeat one.
 2. **Run the real surface, not a mental model.** The real GenesisTools.app with its real grants, driven in the
    background so the user's pointer and windows are never touched: [references/live-testing.md](references/live-testing.md).
+   A web dashboard runs on a sandbox store, on its own port, in the harness's own browser:
+   [references/web.md](references/web.md).
 3. **Walk the checklist** for every view you touch: [references/checklist.md](references/checklist.md), with the
    passes of [references/audit.md](references/audit.md) over your own diff.
    The checklist covers the views of the requested change. A defect you see in another view is not yours to fix
@@ -55,7 +62,11 @@ the user meets, not code style.
 The general principles behind these lines, with the questions to ask of any view, are in
 [references/genesiscz.md](references/genesiscz.md): one engine per concept, nothing moves under the eye, every
 reference is live, show the moment, structured questions, answer in place, one component per concept, settings near
-the surface, say what an action also changes. Read it before an audit or a redesign.
+the surface, say what an action also changes. Since the work web (2026-12-15) also: a name before an id, words that explain
+themselves, edit where it shows, a link lands on the thing, a list has a way to all of it, an empty state does the
+next step, a view names its lens, a time reads whole and urgency has a colour, their text apart from the app's, one
+component with a variant per host, a thing shows its family, a category is a label, an action's note shows where a
+reader looks, blocks instead of screens, many copies cost nothing. Read it before an audit or a redesign.
 
 Read this before a widget, hub or settings change, and do these without being asked. Each line is a request he had
 to make by screenshot.
@@ -87,6 +98,23 @@ to make by screenshot.
   control) as the question did. `references/genesiscz.md` 6 and 9.
 - **Different states look different**: suggested vs confirmed vs rejected differ in hue and glyph, never only in
   shade (`references/genesiscz.md` 12a).
+
+## Web dashboards (`src/*/ui`)
+
+The same bar on another kind of surface. What differs there:
+
+- **Everything is an address.** A row that opens something is a real link (Cmd-click works), the state of the view
+  is in the address, and a link lands on the thing it names, never on a whole list with a fragment.
+- **Reuse is the design.** One name component, one label, one time cell, one list with search and filters, one
+  grip, and sections as blocks in a registry. A new shared piece is adopted by every face in the same change;
+  `scripts/web-scan.ts` counts the faces that did not.
+- **Many tabs stay open for days.** Test with five copies and a hidden one
+  ([references/web.md](references/web.md)), never with one tab.
+- **Typed text survives** Escape, a close and a reload.
+- **Walk it on a sandbox store** with more rows than any cap. Never write through the live dashboard, and never
+  drive the owner's browser.
+
+The lines to check are the last two sections of [references/checklist.md](references/checklist.md).
 
 ## Design authorities (load before a judgment call)
 
