@@ -476,13 +476,11 @@ export function createWorkSettingsStore(options: {
             return started;
         },
         adopt(doc) {
-            const next = replay(doc);
-
-            if (SafeJSON.stringify(next) === SafeJSON.stringify(state.doc)) {
+            if (SafeJSON.stringify(doc) === SafeJSON.stringify(state.doc)) {
                 return;
             }
 
-            set({ ...state, doc: next });
+            set({ ...state, doc });
         },
         update(patch, scope, project) {
             const change: SettingsChange = { patch, scope, project };
@@ -564,7 +562,7 @@ let shared: WorkSettingsStore | undefined;
 /**
  * The tab's one settings store. Its storage listener is added with the store, once: every component that reads a
  * setting asks for the store on each render, and a listener per ask made one saved setting redraw the page once per
- * listener.
+ * listener, each redraw adding more (a column width saved in one tab hung every other open tab).
  */
 export function workSettingsStore(): WorkSettingsStore {
     if (shared !== undefined) {
