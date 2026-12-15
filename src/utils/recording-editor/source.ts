@@ -70,8 +70,8 @@ export type LoadedSource =
     | { kind: "frames"; path: string; frames: SourceFrame[]; durationUs: number; displays: number[] };
 
 const IMAGE = /\.(png|jpe?g|webp)$/i;
-/** The meetings recorder's frame names: `HH-MM-SS-mmm[-d<display>].jpg`. */
-const MEETING_FRAME = /^(\d{2})-(\d{2})-(\d{2})-(\d{3})(?:-d(\d+))?\.(?:jpe?g|png)$/i;
+/** The meetings recorder's frame names: `HH-MM-SS-mmm[-d<display>].jpg`, or `.webp` once the meeting's frame pass ran. */
+const MEETING_FRAME = /^(\d{2})-(\d{2})-(\d{2})-(\d{3})(?:-d(\d+))?\.(?:jpe?g|png|webp)$/i;
 
 function folderFingerprint(path: string): LocatedSource["fingerprint"] {
     let size = 0;

@@ -17,6 +17,24 @@ const { log } = logger.scoped("meetings-frame-index");
 
 export const FRAME_INDEX_FILE = "frames.jsonl";
 export const OCR_FILE = "ocr.jsonl";
+/** What a recorder writes: a JPEG (`capture.jpegQuality`) or its own PNG. A WebP is a frame the frame pass made. */
+export const SOURCE_FRAME_FILE = /\.(jpe?g|png)$/i;
+const WEBP_FRAME_FILE = /\.webp$/i;
+
+/**
+ * The frames among the file names of a `frames/` folder. While the frame pass runs, and after one that died, a WebP
+ * stands beside its JPEG or PNG and the rows still name the original: only the original is the frame then.
+ */
+export function frameFiles(names: readonly string[]): string[] {
+    const originals = new Set(
+        names.filter((name) => SOURCE_FRAME_FILE.test(name)).map((name) => name.replace(SOURCE_FRAME_FILE, ""))
+    );
+    return names.filter(
+        (name) =>
+            SOURCE_FRAME_FILE.test(name) ||
+            (WEBP_FRAME_FILE.test(name) && !originals.has(name.replace(WEBP_FRAME_FILE, "")))
+    );
+}
 
 export const frameIndexRowSchema = z.object({
     /** Relative to the meeting folder: `frames/<name>`. */
