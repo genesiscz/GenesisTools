@@ -29,7 +29,8 @@ export const grokHarness: HarnessDriver<"grok"> = {
     parts: {
         locate: deferredLocator("grok-locate", "grokLocate"),
         parse: () => import("@genesiscz/utils/agent-sessions/readers/grok-parse").then((m) => m.grokParse),
-        turnState: { read: grokTurnState },
+        // Grok's chat history holds only the records of its turns.
+        turnState: { read: grokTurnState, holdsTurn: (records) => records.length > 0 },
         launch: grokLaunch,
         transcript: {
             recordsTerminalEvent: true,
@@ -76,6 +77,10 @@ export const grokHarness: HarnessDriver<"grok"> = {
             headless: { flags: ["-p", "--prompt", "--prompt-file"], subcommands: [] },
         },
         worker: grokWorker,
+        prompt: {
+            supported: false,
+            reason: "how the Grok TUI shows a draft in its prompt, and the keys that empty it, were not measured yet; a draft there is not taken out",
+        },
         dialog: {
             supported: false,
             reason: "the keys of the Grok ask_user_question dialog were not measured live yet; answer it in the terminal",
