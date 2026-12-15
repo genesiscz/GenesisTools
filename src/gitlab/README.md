@@ -140,6 +140,11 @@ tools gitlab pr 57 review --give --mine-only --threads --md  # critique your own
   recently updated first (`--impact-limit <n>` changes that), and warns when the result is partial.
   `--impact-source git` needs a checkout: it fetches every open MR branch into `refs/remotes/origin/*` and
   diffs locally, with no cap and no diff that GitLab collapsed. `--no-impact` skips the scan.
+- **Covered cases.** After the gates, the report lists the `it` and `test` titles of each changed test file and
+  of the test next to a changed source file, each with its `describe` chain, skipped and todo cases marked, then
+  the changed source files with no test next to them (TypeScript and JavaScript files). The titles are read from
+  the worktree, and only when it is at the MR head; else the section says "Not read". The facts JSON holds the
+  section as `testCases`. The `--llm` view does not carry it.
 - **Gates.** The `review.gates` of the config (see [Configuration](#configuration)). With none configured
   there is no gates section. `review.runner: "parallel"` prints one block that starts every gate as a
   background `tools task` session and then prints each exit code. It uses shell arrays, so it needs bash or
@@ -599,6 +604,9 @@ Top level:
 - `draftRules` (default: none): what `review check` enforces in text that goes to the MR. `bannedWords`
   (`[{ "word", "instead" }]`), `forbidDashes`, and `ownThreadForbidden` (empty by default: phrases that address
   nobody in a thread you started; a hit only warns, it never blocks).
+- `hypotheses` (default `off`): with `warn`, the `--give` skeleton carries an empty `# Hypotheses` section before
+  `# Gates` (what the reviewer suspected the change breaks, one bullet for each with its result), and
+  `review check` and `review render` warn while the section is empty and the MR changes a source file.
 
 The file is read once per process and checked strictly: a wrong type, an invalid regular expression, or a
 section that is not an object (`"stale": false`) is an error, never silently ignored.

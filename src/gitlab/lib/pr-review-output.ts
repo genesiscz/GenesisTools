@@ -23,6 +23,7 @@ import {
     threadSections,
     threadSectionsOf,
 } from "@app/gitlab/lib/review-render";
+import { testCaseBlocks } from "@app/gitlab/lib/test-cases";
 import { detectGenesisTools } from "@genesiscz/utils/cli/genesis-tools";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type BlockInput, json2md } from "@genesiscz/utils/json2md";
@@ -469,6 +470,7 @@ export function prReviewBlocks(facts: PrReviewFacts, extras: ReportExtras = {}):
         { h2: "Open MRs this one affects" },
         impactBlocks(facts),
         gateBlocks(facts),
+        testCaseBlocks(facts.testCases, (path) => anchor(facts, path, null)),
         { h2: "Files" },
         "Numbers are new-side lines (draft with side `additions`). Removed lines carry no number; their old-side line is in the JSON (`oldLine`, side `deletions`).",
         facts.files.map((file, i) => fileBlocks(facts, file, i)),

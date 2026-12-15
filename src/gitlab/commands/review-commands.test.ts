@@ -1579,8 +1579,6 @@ describe("pr <iid> review --give: the command line", () => {
     test("a wrong flag stops before any GitLab request: two outputs, an unknown --format, a --receive flag, a bad number, --repo with --cwd", async () => {
         const fake = giveFake(98);
         const errors = spyOn(out.log, "error").mockImplementation(() => undefined);
-        // The refusal of an enumerated value is pickEnumFlag's, on stderr through out.printlnErr.
-        const refused = spyOn(out, "printlnErr").mockImplementation(() => undefined);
 
         try {
             const both = await runGitlab(fake, "pr", "98", "review", "--give", "--md", "--llm", ...TARGET);
@@ -1594,10 +1592,10 @@ describe("pr <iid> review --give: the command line", () => {
 
             expect(unknown.stdout).toBe("");
             expect(process.exitCode).toBe(1);
-            expect(String(refused.mock.calls.at(-1)?.[0])).toContain("json, md, llm, summary");
+            // The refusal of an enumerated value is pickEnumFlag's, on stderr through out.printlnErr.
+            expect(unknown.stderr).toContain("json, md, llm, summary");
         } finally {
             errors.mockRestore();
-            refused.mockRestore();
         }
 
         await expect(runGitlab(fake, "pr", "98", "review", "--give", "--no-anchors", ...TARGET)).rejects.toThrow(
@@ -1610,5 +1608,96 @@ describe("pr <iid> review --give: the command line", () => {
             runGitlab(fake, "pr", "98", "review", "--give", "--repo", dir, "--cwd", dir, ...TARGET)
         ).rejects.toThrow("--cwd is another name for --repo; give one of them.");
         expect(fake.requests).toEqual([]);
+    });
+});
+
+describe("give review: hypotheses and covered cases", () => {
+    test("with review.hypotheses warn, review check and review render warn while a give file names no hypothesis, and a receive file never warns", async () => {
+        const { fake } = reviewFake(96);
+        const empty = join(dir, "empty.md");
+        const named = join(dir, "named.md");
+        const received = join(dir, "received.md");
+        writeFileSync(empty, filled(GIVE_FILE, 96));
+        writeFileSync(
+            named,
+            `${filled(GIVE_FILE, 96)}# Hypotheses\n\n- H1 a late answer replaces the newer one: holds\n`
+        );
+        writeFileSync(received, filled(RECEIVE_FILE, 96));
+        const warning = "⚠  file: `# Hypotheses` is missing, and the MR changes 1 source file(s)";
+
+        const off = await run(fake, "review", "check", "96", "--give", "--file", empty, ...TARGET);
+        fakeConfig.current = mergeConfig({ review: { hypotheses: "warn" } }, NEUTRAL_CONFIG);
+
+        const warned = await run(fake, "review", "check", "96", "--give", "--file", empty, ...TARGET);
+        const quiet = await run(fake, "review", "check", "96", "--give", "--file", named, ...TARGET);
+        const receive = await run(fake, "review", "check", "96", "--receive", "--file", received, ...TARGET);
+        const rendered = await run(fake, "review", "render", "96", "--give", "--file", empty, "--repo", dir, ...TARGET);
+        const renderedReceive = await run(
+            fake,
+            "review",
+            "render",
+            "96",
+            "--receive",
+            "--file",
+            received,
+            "--repo",
+            dir,
+            ...TARGET
+        );
+
+        expect(off.stdout).not.toContain("Hypotheses");
+        expect(warned.stdout).toContain(warning);
+        expect(warned.stdout).toContain("is ready to render and post");
+        expect(quiet.stdout).not.toContain("Hypotheses");
+        expect(receive.stdout).not.toContain("Hypotheses");
+        expect(rendered.stderr).toContain(warning);
+        expect(renderedReceive.stderr).not.toContain("Hypotheses");
+    });
+
+    test("the facts list the titles of the test next to a changed file when a worktree is at the MR head, and say so when none is", async () => {
+        const git = (...args: string[]): string =>
+            Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@invalid", ...args], {
+                cwd: dir,
+                env: process.env,
+            })
+                .stdout.toString()
+                .trim();
+        await Bun.write(join(dir, "src/a.ts"), "line one\nadded line two\nline three\n");
+        await Bun.write(
+            join(dir, "src/a.test.ts"),
+            'describe("a", () => {\n    it("keeps line one", () => {});\n    it.todo("adds line two");\n});\n'
+        );
+        git("init", "--quiet");
+        git("checkout", "--quiet", "-b", "feature/102");
+        git("add", ".");
+        git("commit", "--quiet", "-m", "the MR head");
+        const head = git("rev-parse", "HEAD");
+        const refs = (head_sha: string) => ({ base_sha: "b".repeat(40), start_sha: "s".repeat(40), head_sha });
+        const flags = ["--give", ...TARGET, "--no-impact", "--repo", dir, "--md"];
+
+        const atHead = await runGitlab(
+            reviewFake(102, { mr: { diff_refs: refs(head) } }).fake,
+            "pr",
+            "102",
+            "review",
+            ...flags,
+            "--out",
+            join(dir, "at-head.md")
+        );
+        const behind = await runGitlab(
+            reviewFake(102, { mr: { diff_refs: refs("h".repeat(40)) } }).fake,
+            "pr",
+            "102",
+            "review",
+            ...flags,
+            "--out",
+            join(dir, "behind.md")
+        );
+
+        expect(head).toMatch(/^[0-9a-f]{40}$/);
+        expect(atHead.stdout).toContain("### `src/a.test.ts` · not changed · 2 case(s)");
+        expect(atHead.stdout).toContain("```text\na › keeps line one\na › adds line two (todo)\n```");
+        expect(atHead.stdout.indexOf("## Covered cases")).toBeLessThan(atHead.stdout.indexOf("## Files"));
+        expect(behind.stdout).toContain("## Covered cases\n\nNot read: the test titles come from a worktree");
     });
 });

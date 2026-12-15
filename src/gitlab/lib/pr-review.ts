@@ -22,6 +22,7 @@ import {
     fetchDiscussions,
     fetchDrafts,
 } from "@app/gitlab/lib/review-drafts";
+import { checkoutReader, collectTestCases, type TestCasesFacts } from "@app/gitlab/lib/test-cases";
 import { parseWorktreeList } from "@genesiscz/utils/git/porcelain";
 import { logger } from "@genesiscz/utils/logger";
 
@@ -134,6 +135,8 @@ export interface PrReviewFacts {
     worktreeHint?: string | null;
     /** Changed test files plus the test next to each changed source file (found only with a checkout). */
     testPaths: string[];
+    /** The `it` and `test` titles of `testPaths`; null without a worktree at the MR head, absent in facts saved before this field. */
+    testCases?: TestCasesFacts | null;
     /** Partial failures: the facts are real, a part is missing. */
     warnings: string[];
 }
@@ -915,6 +918,7 @@ export async function collectPrReviewFacts(options: CollectOptions): Promise<PrR
         }
     }
 
+    const testPaths = testCandidates(files, exists);
     const facts: PrReviewFacts = {
         provider: "gitlab",
         host: api.host,
@@ -941,7 +945,12 @@ export async function collectPrReviewFacts(options: CollectOptions): Promise<PrR
         gates: selectGates(options.gates ?? [], files, exists),
         gateRunner: options.gateRunner ?? "list",
         worktreeHint: options.worktreeHint ?? null,
-        testPaths: testCandidates(files, exists),
+        testPaths,
+        // The titles are read from the worktree's files: only a worktree at the MR head holds the MR's tests.
+        testCases:
+            worktree && worktreeHead === headSha
+                ? await collectTestCases({ files, testPaths }, checkoutReader(worktree))
+                : null,
         warnings,
     };
     log.debug(
