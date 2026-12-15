@@ -16,6 +16,8 @@ import { registerShowCommand } from "@app/ms-teams/commands/show";
 import { registerSyncCommand } from "@app/ms-teams/commands/sync";
 import { registerTranscriptsCommand } from "@app/ms-teams/commands/transcripts";
 import { enhanceHelp, isInteractive, runTool } from "@genesiscz/utils/cli";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { registerRichCopyCommand } from "@genesiscz/utils/markdown/rich/cli";
 import { Command } from "commander";
 
 const program = new Command();
@@ -40,6 +42,7 @@ registerMeetingsCommand(program);
 registerMentionsCommand(program);
 registerTranscriptsCommand(program);
 registerMcpCommand(program);
+registerRichCopyCommand(program, { tool: toolCommand("ms-teams"), profile: "teams" });
 
 program.action(() => {
     if (!isInteractive()) {

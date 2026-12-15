@@ -21,6 +21,8 @@ tools ms-teams search "look at it today" --with "Alice" # full-text search over 
 tools ms-teams show "conversation with Alice Example from 2026-08-06 to 2026-08-06"
 # one chat as an HTML file
 tools ms-teams show "Weekly planning" --format html --out ~/Projects/app/planning.html
+# a markdown note as rich text, ready to paste into a chat
+tools ms-teams copy Note.md --section "Message"
 ```
 
 The reading commands read the SQLite store, not the live Teams cache. Only inline images and the live call log come
@@ -133,6 +135,13 @@ except `quit` at another `MSTeams` folder.
 `--tmp <dir>`, the backup parent (default `/tmp`). Without `--yes` or `--dry-run` these three exit 1 and move
 nothing. With `--yes` they refuse to run while Teams is up. The workflow is in
 [Repair vanished chats](#repair-vanished-chats).
+
+### Paste a note into a chat
+
+- `copy [file]`: puts a markdown note (or stdin) on the clipboard as rich text that survives a paste into Teams:
+  list numbers as text, code blocks out of lists, headings as bold lines. It is `tools markdown copy --for teams`;
+  the flags (`--section`, `--exclude-section`, `--out`, `--json`) are in the
+  [markdown README](../markdown/README.md).
 
 ### MCP server
 

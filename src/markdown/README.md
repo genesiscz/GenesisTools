@@ -13,6 +13,7 @@ tools markdown resolve Note.md --new-only         # only the bare tokens; old bl
 tools markdown resolve Note.md --dry-run          # proposal and patch in the run folder; the note untouched
 tools markdown resolve Note.md --convert-links    # first, a {{lines}} token under every link to source lines
 tools markdown resolve a.md b.md --cwd ~/Projects/app   # several notes; relative paths from one folder
+tools markdown copy Note.md --for teams --section "Message"   # one section as rich text, ready to paste into Teams
 ```
 
 A token on its own line in `Note.md`:
@@ -59,6 +60,39 @@ has no suffix), and `=value` shows a default.
 | `--json` | An array of `{ name, params, description, supported, why }` on stdout |
 
 The tool also takes `-v, --verbose` (debug lines on the console) and `--readme` (prints this page).
+
+### `copy [file]`
+
+Puts markdown on the clipboard as rich text, so a paste into an app shows bold text, links, lists and code blocks
+instead of raw `**` and fences. The clipboard gets the HTML and the markdown together: an app that reads HTML (Teams,
+Outlook, Apple Mail, Google Docs) pastes the formatted text, and any other app pastes the markdown.
+`tools ms-teams copy` is the same command with `--for teams`.
+
+| Flag | What it does |
+|---|---|
+| `[file]` | The markdown file; `-` or none reads stdin |
+| `--for [app]` | The app you paste into: `teams`, `email` or `html` (default `html`). Bare in a terminal, it asks |
+| `--section <heading>` | Keep only the body under this heading, up to the next heading of the same or a higher level |
+| `--exclude-section <heading>` | Drop this heading and its body; repeatable |
+| `--out <file>` | Write the HTML to this file instead of the clipboard |
+| `--json` | Print the profile, the sizes and the clipboard types after the copy |
+
+A heading matches without its emphasis, case or extra spaces, so `--section "4. free"` finds `## ~~4. Free~~`.
+A missing heading prints every heading of the file and exits 1. The frontmatter never reaches the copy.
+
+Each app keeps a different part of pasted HTML, so each `--for` value is a profile with its own rewrites:
+
+| Profile | Rewrites | Confirmed by a paste |
+|---|---|---|
+| `teams` | List numbers as text, code blocks out of lists and without a language class, headings as bold lines | The numbers, in Teams on macOS (2026-12-15): Teams ignored `<ol start="5">` and counted on |
+| `email` | Inline CSS on code, quotes and tables, because a mail client drops `<style>` and classes | Not yet |
+| `html` | None | Not needed |
+
+Every profile turns an Obsidian callout (`> [!note] Title`) into a quote that starts with the title in bold, and drops
+HTML comments. A profile that no paste confirmed prints a warning, so check the result before you send it.
+A new app is one file in `src/utils/markdown/rich/profiles/` and one row in its `index.ts`.
+
+Copying rich text needs macOS for now (it writes the clipboard through `osascript`). `--out` works everywhere.
 
 ## Writing tokens
 
