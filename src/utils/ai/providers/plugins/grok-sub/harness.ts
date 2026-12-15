@@ -77,6 +77,10 @@ export const grokHarness: HarnessDriver<"grok"> = {
             headless: { flags: ["-p", "--prompt", "--prompt-file"], subcommands: [] },
         },
         worker: grokWorker,
+        prompt: {
+            supported: false,
+            reason: "how the Grok TUI shows a draft in its prompt, and the keys that empty it, were not measured yet; a draft there is not taken out",
+        },
         dialog: {
             supported: false,
             reason: "the keys of the Grok ask_user_question dialog were not measured live yet; answer it in the terminal",

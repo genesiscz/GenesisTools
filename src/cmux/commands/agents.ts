@@ -4,13 +4,14 @@ import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 
-import { suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { isInteractive, parseVariadic, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { journalCoverageWarning } from "@genesiscz/utils/cmux/journal-coverage";
 import { formatDateTime } from "@genesiscz/utils/date";
 import { logger, out } from "@genesiscz/utils/logger";
+import * as p from "@genesiscz/utils/prompts/p";
 import { formatTable } from "@genesiscz/utils/table";
 
 import type { Command } from "commander";
@@ -34,7 +35,14 @@ import {
     type SessionNewResult,
     startDevSession,
 } from "../lib/session-new";
-import { type RestartReport, restartSession } from "../lib/session-restart";
+import {
+    confirmedPlans,
+    inspectRestart,
+    namesSession,
+    type RestartPlan,
+    type RestartReport,
+    restartSession,
+} from "../lib/session-restart";
 import { liveSessionRestartIO } from "../lib/session-restart-live";
 import { fileSessionStore, openSessions, type SessionProviderBlocks, type SessionStore } from "../lib/session-store";
 
@@ -305,20 +313,127 @@ interface RestartFlags {
     then?: string;
     force?: boolean;
     grace?: string;
-    dryRun?: boolean;
+    confirm?: boolean;
+    onlySessions?: string[];
+    excludeSessions?: string[];
     json?: boolean;
 }
 
 /** How long a resumed agent may take to show up in its tab: the launcher's account checks, then the agent's start. */
 const RESTART_RESUME_MS = 60_000;
 
-function restartLine(report: RestartReport): string {
-    const accounts =
-        report.account && report.fromAccount !== report.account
-            ? `${report.fromAccount ?? "no account"} -> ${report.account}`
-            : (report.account ?? "");
+function restartLabel(plan: Pick<RestartPlan, "title" | "session" | "sessionId">): string {
+    const id = plan.sessionId?.slice(0, 8);
 
-    return `${report.outcome}  ${report.session}  ${report.surface ?? ""}  ${accounts}${report.reason ? `  (${report.reason})` : ""}`;
+    return plan.title ? `${plan.title}${id ? ` · ${id}` : ""}` : plan.session;
+}
+
+function restartAccounts(plan: Pick<RestartPlan, "fromAccount" | "account">): string {
+    return plan.account && plan.fromAccount !== plan.account
+        ? `${plan.fromAccount ?? "no account"} -> ${plan.account}`
+        : (plan.account ?? "");
+}
+
+function restartState(plan: RestartPlan): string {
+    if (plan.verdict === "refused") {
+        return `refused (${plan.reason ?? "unknown"})`;
+    }
+
+    return plan.verdict === "ready" ? "ready" : plan.warnings.join(", ");
+}
+
+/** What a restart of this session would cost, as lines under its row: the draft as it stands, each running command, the notes. */
+function restartDetails(plan: Pick<RestartPlan, "draft" | "running" | "notes">, now = Date.now()): string[] {
+    const lines = plan.notes.map((note) => `  ${note}`);
+
+    if (plan.draft !== null) {
+        lines.push("  the draft:", ...plan.draft.split("\n").map((line) => `    | ${line}`));
+    }
+
+    for (const item of plan.running) {
+        const age = item.startedAt === null ? "" : `  running ${Math.round((now - item.startedAt) / 60_000)} min`;
+        lines.push(`    pid ${item.pid}${age}  ${item.command}`);
+    }
+
+    return lines;
+}
+
+/** The sessions whose turn had not ended, with the command that tells each one to go on, and one command for all. */
+function continueLines(plans: readonly Pick<RestartPlan, "title" | "session" | "sessionId">[], lead: string): string[] {
+    const ids = plans.flatMap((plan) => plan.sessionId ?? []);
+
+    if (ids.length === 0) {
+        return [];
+    }
+
+    const send = `${toolCommand("cmux", "agents", "send")} continue`;
+
+    return [
+        lead,
+        ...plans.flatMap((plan) =>
+            plan.sessionId
+                ? [`  ${plan.sessionId}  ${plan.title ?? plan.session}`, `    ${send} ${plan.sessionId}`]
+                : []
+        ),
+        ...(ids.length > 1 ? [`  all ${ids.length}: ${send} ${ids.join(" ")}`] : []),
+    ];
+}
+
+/** A terminal: pick the sessions from the plan, look at each one that costs something, then confirm once. */
+async function pickRestarts(plans: readonly RestartPlan[]): Promise<RestartPlan[]> {
+    const able = plans.filter((plan) => plan.verdict !== "refused");
+
+    if (able.length === 0) {
+        return [];
+    }
+
+    const keyOf = (plan: RestartPlan) => plan.sessionId ?? plan.query;
+    const picked = await p.multiselect({
+        message: "Which sessions to restart? (space picks, enter goes on; one with a warning asks again)",
+        options: able.map((plan) => ({
+            value: keyOf(plan),
+            label: restartLabel(plan),
+            hint: `${restartState(plan)}  ${restartAccounts(plan)}`,
+        })),
+        initialValues: able.filter((plan) => plan.verdict === "ready").map(keyOf),
+        required: false,
+        cancel: "back",
+    });
+
+    if (p.isCancel(picked)) {
+        return [];
+    }
+
+    const chosen: RestartPlan[] = [];
+
+    for (const plan of able.filter((entry) => picked.includes(keyOf(entry)))) {
+        if (plan.verdict === "needs-ok") {
+            p.note(restartDetails(plan).join("\n"), `${restartLabel(plan)}: ${plan.warnings.join(", ")}`);
+            const ok = await p.confirm({
+                message: `Restart ${restartLabel(plan)} anyway?`,
+                initialValue: false,
+                cancel: "back",
+            });
+
+            if (p.isCancel(ok) || !ok) {
+                continue;
+            }
+        }
+
+        chosen.push(plan);
+    }
+
+    if (chosen.length === 0) {
+        return [];
+    }
+
+    const go = await p.confirm({
+        message: `Restart ${chosen.length} ${chosen.length === 1 ? "session" : "sessions"} now?`,
+        initialValue: true,
+        cancel: "back",
+    });
+
+    return p.isCancel(go) || !go ? [] : chosen;
 }
 
 async function runSessionRestart(queries: string[], options: RestartFlags): Promise<void> {
@@ -332,6 +447,8 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
 
     const io = liveSessionRestartIO(fileSessionStore());
     const from = blank(options.fromAccount);
+    const only = parseVariadic(options.onlySessions);
+    const exclude = parseVariadic(options.excludeSessions);
     const targets = [...queries];
 
     if (from) {
@@ -360,17 +477,74 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
         return;
     }
 
+    const inspected: RestartPlan[] = [];
+
+    for (const query of unique) {
+        inspected.push((await inspectRestart(query, { account: blank(options.account) }, io)).plan);
+    }
+
+    const plans = inspected.filter(
+        (plan) =>
+            (only.length === 0 || only.some((word) => namesSession(word, plan))) &&
+            !exclude.some((word) => namesSession(word, plan))
+    );
+    // A session the person named is one they looked at: its warnings are accepted with --confirm.
+    const named = (plan: RestartPlan) =>
+        queries.some((word) => namesSession(word, plan)) || only.some((word) => namesSession(word, plan));
+    const unfinished = (plan: Pick<RestartPlan, "warnings">) => plan.warnings.includes("turn-unfinished");
+
+    if (!options.json) {
+        for (const plan of plans) {
+            out.println(
+                `${restartState(plan)}  ${restartLabel(plan)}  ${plan.surface ?? ""}  ${restartAccounts(plan)}`
+            );
+
+            for (const line of restartDetails(plan)) {
+                out.println(line);
+            }
+        }
+
+        for (const line of continueLines(
+            plans.filter(unfinished),
+            "A turn has not ended in these; after a restart, tell each one to go on:"
+        )) {
+            out.println(line);
+        }
+    }
+
+    let chosen: RestartPlan[];
+    let held: RestartPlan[] = [];
+
+    if (options.confirm) {
+        ({ chosen, held } = confirmedPlans(plans, { force: options.force, named }));
+    } else if (isInteractive() && !options.json) {
+        chosen = await pickRestarts(plans);
+    } else {
+        // The plan alone: nothing quits until the person confirms.
+        if (options.json) {
+            out.result({ plans, reports: [] });
+        } else {
+            out.println("");
+            out.println(
+                `Nothing was restarted. To restart the ready sessions: ${suggestCommand("tools cmux", { add: ["--confirm"] })}`
+            );
+            out.println("A session with a warning also needs its id in --only-sessions, or --force for all of them.");
+        }
+
+        await out.flush();
+        return;
+    }
+
     const reports: RestartReport[] = [];
 
     // One after another: each restart types into a tab and waits for it, and a failure should not hide in a crowd.
-    for (const query of unique) {
+    for (const plan of chosen) {
         const report = await restartSession(
-            query,
+            plan.query,
             {
                 account: blank(options.account),
                 message: blank(options.then),
-                force: options.force,
-                dryRun: options.dryRun,
+                accept: new Set(plan.warnings),
                 graceMs: grace * 1000,
                 resumeMs: RESTART_RESUME_MS,
             },
@@ -379,7 +553,9 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
         reports.push(report);
 
         if (!options.json) {
-            out.println(restartLine(report));
+            out.println(
+                `${report.outcome}${report.reason ? ` (${report.reason})` : ""}  ${restartLabel(report)}  ${report.surface ?? ""}  ${restartAccounts(report)}`
+            );
 
             for (const note of report.notes) {
                 out.println(`  ${note}`);
@@ -388,10 +564,59 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
     }
 
     if (options.json) {
-        out.result(reports);
+        out.result({ plans, reports });
+    } else {
+        for (const plan of held) {
+            out.println(
+                `held (${plan.warnings.join(", ")})  ${restartLabel(plan)}: add --only-sessions ${plan.sessionId ?? plan.query}, or --force`
+            );
+        }
+
+        if (chosen.length === 0) {
+            out.println("Nothing was restarted.");
+        }
+
+        const cut = reports.filter(
+            (report) => report.outcome === "restarted" && unfinished(report) && !report.steps.messageSent
+        );
+
+        for (const line of continueLines(
+            cut,
+            "These were restarted in the middle of a turn; tell each one to go on:"
+        )) {
+            out.println(line);
+        }
     }
 
-    if (reports.some((report) => report.outcome === "refused" || report.outcome === "partial")) {
+    if (reports.some((report) => report.outcome !== "restarted")) {
+        process.exitCode = 1;
+    }
+
+    await out.flush();
+}
+
+/** `agents send`: one message to each named session, through the guarded session input. */
+async function runSessionSend(text: string, sessions: string[], options: { json?: boolean }): Promise<void> {
+    const io = liveSessionRestartIO(fileSessionStore());
+    const results: { session: string; sent: boolean; reason: string | null }[] = [];
+
+    for (const query of sessions) {
+        const subject = await io.adopt?.(query.trim());
+        const said = subject
+            ? await io.say(subject, text)
+            : { sent: false as const, reason: "no live agent session matches it" };
+        results.push({ session: query, sent: said.sent, reason: said.sent ? null : said.reason });
+
+        if (!options.json) {
+            out.println(`${said.sent ? "sent" : "not sent"}  ${query}${said.sent ? "" : `  (${said.reason})`}`);
+        }
+    }
+
+    if (options.json) {
+        out.result(results);
+    }
+
+    if (results.some((result) => !result.sent)) {
         process.exitCode = 1;
     }
 
@@ -576,7 +801,7 @@ async function guarded(run: () => Promise<void>): Promise<void> {
 export function registerAgentsCommand(program: Command): void {
     const agents = program
         .command("agents")
-        .description("Start, list, restart and close Claude, Grok or Codex sessions in cmux workspaces");
+        .description("Start, list, restart, message and close Claude, Grok or Codex sessions in cmux workspaces");
 
     addNewOptions(
         agents
@@ -639,16 +864,34 @@ export function registerAgentsCommand(program: Command): void {
     agents
         .command("restart [sessions...]")
         .description(
-            "Quit the agent and resume the same session in the same tab, on --account when given (a session id, surface or workspace ref; or every session of --from-account). The model of its last turn is kept"
+            "Show what a restart of each session would do and cost, and restart nothing; --confirm (or the picker in a terminal) quits the agent and resumes the same session in the same tab, on --account when given. The model of its last turn is kept"
         )
         .option("--account <name>", "The account to resume on (default: the account the session runs on now)")
-        .option("--from-account <name>", "Restart every agent session in another tab that runs on this account now")
-        .option("--then <text>", "A message to send to the session once it runs again, such as continue")
-        .option("--force", "Also quit an agent in the middle of a turn, or one whose turn state cannot be read")
+        .option("--from-account <name>", "Every agent session in another tab that runs on this account now")
+        .option(
+            "--only-sessions <sessions...>",
+            "Of the selected sessions, only these (ids, titles or surfaces; commas or spaces). Naming one accepts its warnings"
+        )
+        .option("--exclude-sessions <sessions...>", "Of the selected sessions, not these")
+        .option("--confirm", "Restart the ready sessions, and a session with a warning only when it is named")
+        .option(
+            "--force",
+            "With --confirm: also restart every session with a warning (a draft, an unfinished turn, running commands)"
+        )
+        .option("--then <text>", "A message to send to each session once it runs again, such as continue")
         .option("--grace <seconds>", "How long to wait for the agent to quit", "10")
-        .option("--dry-run", "Print the checks and the resume command, quit nothing")
-        .option("--json", "Print the reports as JSON")
+        .option("--json", "Print the plans and the reports as JSON; never asks")
         .action(async (queries: string[], options: RestartFlags) => {
             await guarded(() => runSessionRestart(queries, options));
+        });
+
+    agents
+        .command("send <text> <sessions...>")
+        .description(
+            "Send one message to each named agent session (a session id, surface or workspace ref), such as continue"
+        )
+        .option("--json", "Print the results as JSON")
+        .action(async (text: string, sessions: string[], options: { json?: boolean }) => {
+            await guarded(() => runSessionSend(text, sessions, options));
         });
 }

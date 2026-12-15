@@ -76,6 +76,10 @@ export const codexHarness: HarnessDriver<"codex"> = {
             headless: { flags: [], subcommands: ["exec", "e", "app-server", "mcp-server", "mcp", "proto"] },
         },
         worker: codexWorker,
+        prompt: {
+            supported: false,
+            reason: "how the Codex TUI shows a draft in its prompt, and the keys that empty it, were not measured yet; a draft there is not taken out",
+        },
         dialog: {
             supported: false,
             reason: "the keys of the Codex request_user_input dialog were not measured live yet; answer it in the terminal",

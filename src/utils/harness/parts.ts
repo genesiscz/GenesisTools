@@ -140,6 +140,12 @@ export interface LaunchRecipe {
         readonly subcommand: boolean;
         render(sessionId: string): string;
     };
+    /**
+     * The question the launcher of `startArgv` and `resumeArgv` shows in the terminal after the agent quit, as a
+     * plain-text screen reads, and the key that declines it; null when the launcher asks nothing. A tool that quits
+     * the agent to type its own next command (`tools cmux agents restart`) declines it.
+     */
+    readonly quitQuestion: { readonly shows: RegExp; readonly decline: string } | null;
 }
 
 /** D, F, T: static facts about the shape of a harness's transcript, which readers and renderers branch on. */
@@ -170,6 +176,21 @@ export interface TranscriptFacts {
      */
     readonly keepsLiveRegistry: boolean;
 }
+
+/**
+ * The harness's prompt in a terminal pane, for a tool that must not lose what a person typed there: how a draft reads
+ * off the screen and the keys that empty the prompt; or `supported: false` with the reason, and a draft of such a
+ * harness is never taken out of its prompt.
+ */
+export type PromptPane =
+    | {
+          readonly supported: true;
+          /** The prompt's text on a plain-text screen ("" for an empty prompt); null when the screen shows no prompt. */
+          read(screen: string): { text: string } | null;
+          /** The keys that empty the prompt and send nothing. */
+          readonly clearKeys: readonly string[];
+      }
+    | { readonly supported: false; readonly reason: string };
 
 /** H: the slash command that ends an interactive session. */
 export interface ExitCommand {
@@ -402,6 +423,8 @@ export interface EagerPartContracts {
      * approvals), or `supported: false` with the reason, so the phone shows such a call read only.
      */
     approval: ApprovalKeyMap;
+    /** The harness's prompt in a terminal pane (`PromptPane`): a tool that quits the agent keeps a typed draft with it. */
+    prompt: PromptPane;
     /**
      * C: synchronous, because `resolveTranscriptsWith` is; a driver holds a `deferredLocator` (`deferred.ts`) that loads
      * its finders on the first call, so the finders cost the hook path nothing.

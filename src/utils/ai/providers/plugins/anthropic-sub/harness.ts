@@ -7,6 +7,7 @@ import { claudeApproval } from "./harness-approval";
 import { claudeDialog } from "./harness-dialog";
 import { claudeHooks } from "./harness-hooks";
 import { claudeLaunch } from "./harness-launch";
+import { claudePrompt } from "./harness-prompt";
 
 import { claudeWorker } from "./harness-worker";
 
@@ -81,5 +82,6 @@ export const claudeHarness: HarnessDriver<"claude"> = {
         worker: claudeWorker,
         dialog: claudeDialog,
         approval: claudeApproval,
+        prompt: claudePrompt,
     },
 };
