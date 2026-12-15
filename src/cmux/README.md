@@ -570,6 +570,8 @@ session was left behind). The transcript always stays.
 state, title, surface and accounts, then what a restart would cost:
 
 - `ready`: nothing is lost.
+- `ready, its last turn failed`: an error such as a usage limit ended its newest turn. Nothing is lost, and the
+  session needs a `continue` after.
 - `prompt-drafted`: the prompt holds text that was not sent. The plan prints the text. A restart takes it out
   (Ctrl+C in Claude) and types it back, not sent, after the resume.
 - `turn-unfinished`: the turn is running or stalled, or its state cannot be read. A restart cuts it, and the
@@ -603,7 +605,8 @@ the end it checks that the agent runs in the tab on the wanted account, read fro
 not come back on that account). The report carries the resume command for those cases. The command exits 1 when a
 chosen session was not restarted.
 
-Before the restarts, the command names each session whose turn has not ended: its id, its title, the line that
+Before the restarts, the command names each session whose turn did not finish (it still runs, or an error such as
+a usage limit ended it): its id, its title, the line that
 tells it to go on, and one line for all of them (`tools cmux agents send continue <id> [<id>...]`). After the
 restarts it names them again, unless `--then` already sent a message. `agents send <text> <sessions...>` sends one
 message to each named session, and exits 1 when one was not sent.

@@ -339,7 +339,11 @@ function restartState(plan: RestartPlan): string {
         return `refused (${plan.reason ?? "unknown"})`;
     }
 
-    return plan.verdict === "ready" ? "ready" : plan.warnings.join(", ");
+    if (plan.verdict === "ready") {
+        return plan.turnError === null ? "ready" : "ready, its last turn failed";
+    }
+
+    return plan.warnings.join(", ");
 }
 
 /** What a restart of this session would cost, as lines under its row: the draft as it stands, each running command, the notes. */
@@ -491,7 +495,9 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
     // A session the person named is one they looked at: its warnings are accepted with --confirm.
     const named = (plan: RestartPlan) =>
         queries.some((word) => namesSession(word, plan)) || only.some((word) => namesSession(word, plan));
-    const unfinished = (plan: Pick<RestartPlan, "warnings">) => plan.warnings.includes("turn-unfinished");
+    // A turn a restart cuts, or one an error (a usage limit) ended before it: either way the work waits for a "continue".
+    const unfinished = (plan: Pick<RestartPlan, "warnings" | "turnError">) =>
+        plan.warnings.includes("turn-unfinished") || plan.turnError !== null;
 
     if (!options.json) {
         for (const plan of plans) {
@@ -506,7 +512,7 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
 
         for (const line of continueLines(
             plans.filter(unfinished),
-            "A turn has not ended in these; after a restart, tell each one to go on:"
+            "A turn did not finish in these (it still runs, or an error such as a usage limit ended it); after a restart, tell each one to go on:"
         )) {
             out.println(line);
         }
@@ -582,7 +588,7 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
 
         for (const line of continueLines(
             cut,
-            "These were restarted in the middle of a turn; tell each one to go on:"
+            "These were restarted with a turn that did not finish; tell each one to go on:"
         )) {
             out.println(line);
         }

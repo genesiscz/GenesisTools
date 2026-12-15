@@ -58,6 +58,21 @@ function claudeAssistant(
 }
 
 describe("claudeTurnState", () => {
+    it("reads a request the API refused (a usage limit) as an ended turn with its error, not as a stall", () => {
+        const refused = {
+            ...claudeAssistant(5, [{ type: "text", text: "You've hit your 5-hour limit" }], "stop_sequence"),
+            isApiErrorMessage: true,
+            error: "rate_limit",
+        };
+        const snap = claudeTurnState(input([claudeUser(0), refused], 3600));
+
+        expect(snap.state).toBe("AWAITING-INPUT");
+        expect(snap.turnEnded).toBe(true);
+        expect(snap.turnError).toBe("rate_limit: You've hit your 5-hour limit");
+        // The control: a reply that finished carries no error.
+        expect(claudeTurnState(input([claudeUser(0), claudeAssistant(5, [], "end_turn")], 3600)).turnError).toBeNull();
+    });
+
     it("is RUNNING while the last record is a tool call", () => {
         const snap = claudeTurnState(
             input([claudeUser(0), claudeAssistant(5, [{ type: "tool_use", name: "Bash", input: {} }], "tool_use")], 10)

@@ -311,7 +311,8 @@ export interface SessionCloseIO {
 }
 
 export type TurnLookup =
-    | { kind: "read"; sessionId: string; state: string }
+    /** `error`: what the newest turn ended with instead of its work (a usage limit), else null. */
+    | { kind: "read"; sessionId: string; state: string; error: string | null }
     | { kind: "unreadable"; sessionId: string | null; detail: string };
 
 /**
@@ -322,7 +323,7 @@ export async function readTurnLookup<Agent extends string>(input: {
     sessionId: string;
     agent: Agent;
     transcriptOf: (sessionId: string, agent: Agent) => Promise<{ filePath: string }>;
-    stateOf: (agent: Agent, filePath: string) => { state: string } | null;
+    stateOf: (agent: Agent, filePath: string) => { state: string; turnError: string | null } | null;
 }): Promise<TurnLookup> {
     const { sessionId, agent } = input;
     let filePath: string;
@@ -336,7 +337,7 @@ export async function readTurnLookup<Agent extends string>(input: {
     try {
         const snapshot = input.stateOf(agent, filePath);
         return snapshot
-            ? { kind: "read", sessionId, state: snapshot.state }
+            ? { kind: "read", sessionId, state: snapshot.state, error: snapshot.turnError }
             : { kind: "unreadable", sessionId, detail: `the transcript ${filePath} gives no turn state` };
     } catch (error) {
         return {

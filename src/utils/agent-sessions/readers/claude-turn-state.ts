@@ -45,6 +45,11 @@ function asksUser(record: JsonRecord): boolean {
         return true;
     }
 
+    // A request the API refused (a usage limit) ends the turn too: the session is back at its prompt.
+    if (record.isApiErrorMessage === true) {
+        return true;
+    }
+
     // A completed turn means the session sits at its prompt, waiting for the user.
     return message?.stop_reason === "end_turn";
 }
@@ -312,6 +317,23 @@ function claudeCalls(records: ReadonlyArray<JsonRecord>): TurnCalls {
     return calls;
 }
 
+/**
+ * The error Claude Code wrote in place of a reply, else null. A request the API refused (a usage limit, an overload
+ * after its retries) is an assistant record marked `isApiErrorMessage`, whose text is the notice the person saw. The
+ * turn is over and the session waits at its prompt, with the work not done (2026-12-15: a session that hit its 5-hour
+ * limit read as a stall).
+ */
+function claudeApiError(record: JsonRecord | undefined): string | null {
+    if (record?.type !== "assistant" || record.isApiErrorMessage !== true) {
+        return null;
+    }
+
+    const code = typeof record.error === "string" ? record.error : "";
+    const text = claudeTextBlocks(record).join(" ").trim();
+
+    return [code, text].filter((part) => part !== "").join(": ") || "the request failed";
+}
+
 export function claudeTurnState(input: TurnStateInput): TurnSnapshot {
     const interrupted = claudeInterrupted(input.records);
     const raw = claudeRecordsToEvents(input.records);
@@ -329,6 +351,7 @@ export function claudeTurnState(input: TurnStateInput): TurnSnapshot {
         questionCall: final.questionCall,
         endedTurn: interrupted || last?.kind === "question" || last?.kind === "exit",
         interrupted,
+        turnError: claudeApiError(input.records.findLast(isConversation)),
         turnStartedAt: claudeTurnStartedAt(input.records),
         calls: claudeCalls(input.records),
     });

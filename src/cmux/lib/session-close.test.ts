@@ -131,7 +131,9 @@ function fake(input: {
         },
         callerWorkspaceId: () => input.caller,
         turnState: async () =>
-            input.turn === undefined ? { kind: "read", sessionId: "s-1", state: "AWAITING-INPUT" } : input.turn,
+            input.turn === undefined
+                ? { kind: "read", sessionId: "s-1", state: "AWAITING-INPUT", error: null }
+                : input.turn,
         sendExit: async (_record, text) => {
             calls.push(`exit ${text}`);
             forbid("the exit command");
@@ -202,13 +204,13 @@ test("no record, the caller's own workspace, a moved ref and a running turn are 
     await closeSession("codex-app-ab12cd", { graceMs: 1_000 }, moved.io);
     expect(moved.calls.filter((call) => call.startsWith("close "))).toEqual([]);
 
-    const busy = fake({ turn: { kind: "read", sessionId: "s-1", state: "RUNNING" } });
+    const busy = fake({ turn: { kind: "read", sessionId: "s-1", state: "RUNNING", error: null } });
     const busyReport = await closeSession("codex-app-ab12cd", { graceMs: 0 }, busy.io);
     expect(busyReport.reason).toBe("turn-running");
     expect(busyReport.notes[0]).toContain("tools codex wait s-1");
     expect(busy.calls).toEqual([]);
 
-    const stalled = fake({ turn: { kind: "read", sessionId: "s-1", state: "STALLED" } });
+    const stalled = fake({ turn: { kind: "read", sessionId: "s-1", state: "STALLED", error: null } });
     const stalledReport = await closeSession("codex-app-ab12cd", { graceMs: 0 }, stalled.io);
     expect(stalledReport.reason).toBe("turn-running");
     expect(stalledReport.notes[0]).toContain("stalled");
@@ -622,13 +624,13 @@ test("a tmux kill that fails leaves the close partial and the record open; one t
 test("a known session whose transcript cannot be resolved, read, or gives no state is unreadable, not unknown", async () => {
     const lookup = (input: {
         transcriptOf?: (id: string) => Promise<{ filePath: string }>;
-        stateOf?: () => { state: string } | null;
+        stateOf?: () => { state: string; turnError: string | null } | null;
     }) =>
         readTurnLookup({
             sessionId: "s-1",
             agent: "codex",
             transcriptOf: input.transcriptOf ?? (async () => ({ filePath: "/t/s-1.jsonl" })),
-            stateOf: input.stateOf ?? (() => ({ state: "AWAITING-INPUT" })),
+            stateOf: input.stateOf ?? (() => ({ state: "AWAITING-INPUT", turnError: null })),
         });
 
     expect(
@@ -647,7 +649,7 @@ test("a known session whose transcript cannot be resolved, read, or gives no sta
         })
     ).toMatchObject({ kind: "unreadable" });
     // The control: a readable transcript gives its state.
-    expect(await lookup({})).toEqual({ kind: "read", sessionId: "s-1", state: "AWAITING-INPUT" });
+    expect(await lookup({})).toEqual({ kind: "read", sessionId: "s-1", state: "AWAITING-INPUT", error: null });
 });
 
 test("an unreadable known session gets no exit and no close without --force", async () => {
@@ -979,7 +981,7 @@ test("a plan says what a restart would do and cost, and changes nothing", async 
     const costly = restartFake({
         running: [true],
         accounts: ["work"],
-        turn: { kind: "read", sessionId: "s-1", state: "RUNNING" },
+        turn: { kind: "read", sessionId: "s-1", state: "RUNNING", error: null },
         prompts: [{ text: "  also check the links\n  and the relay " }],
         items: [{ pid: 77, command: "bun seek-monitor.ts", startedAt: 1_000 }],
         forbidIrreversible: true,
@@ -994,6 +996,18 @@ test("a plan says what a restart would do and cost, and changes nothing", async 
         running: [{ pid: 77, command: "bun seek-monitor.ts" }],
     });
     expect(acted(costly.calls)).toEqual([]);
+
+    // A turn the API refused (a usage limit) is over: nothing is lost, and the plan names the session for a "continue".
+    const cut = restartFake({
+        running: [true],
+        accounts: ["work"],
+        turn: { kind: "read", sessionId: "s-1", state: "AWAITING-INPUT", error: "rate_limit: the 5-hour limit" },
+        forbidIrreversible: true,
+    });
+    const failed = (await inspectRestart("0199cc33", { account: "side" }, cut.io)).plan;
+
+    expect(failed).toMatchObject({ verdict: "ready", warnings: [], turnError: "rate_limit: the 5-hour limit" });
+    expect(failed.notes.join(" ")).toContain("ended with an error (rate_limit: the 5-hour limit)");
 });
 
 test("a plan refuses what cannot be restarted: an unknown account, no account at all, tmux, no session", async () => {
@@ -1060,7 +1074,11 @@ test("a warning nobody accepted refuses the restart before anything is sent, als
     const warned: Parameters<typeof restartFake>[0][] = [
         { running: [true], accounts: ["work"], prompts: [{ text: "half a thought" }] },
         { running: [true], accounts: ["work"], items: [{ pid: 9, command: "bun watch.ts", startedAt: null }] },
-        { running: [true], accounts: ["work"], turn: { kind: "read", sessionId: "s-1", state: "STALLED" } },
+        {
+            running: [true],
+            accounts: ["work"],
+            turn: { kind: "read", sessionId: "s-1", state: "STALLED", error: null },
+        },
     ];
 
     for (const input of warned) {
@@ -1117,7 +1135,7 @@ test("an accepted unfinished turn is quit, and the message goes out once the ses
     const { io, calls } = restartFake({
         running: QUITS_AND_RESUMES,
         accounts: ["work"],
-        turn: { kind: "read", sessionId: "s-1", state: "RUNNING" },
+        turn: { kind: "read", sessionId: "s-1", state: "RUNNING", error: null },
         said: [{ sent: false, reason: "session 0199cc33 has no live cmux surface" }, { sent: true }],
     });
     const report = await restartSession(
@@ -1206,6 +1224,7 @@ test("--confirm restarts the ready sessions, and one with a warning only when it
         account: "side",
         command: "cd",
         turnState: null,
+        turnError: null,
         draft: null,
         running: [],
         warnings: verdict === "needs-ok" ? ["prompt-drafted"] : [],

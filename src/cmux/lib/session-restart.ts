@@ -47,6 +47,8 @@ export interface RestartPlan {
     /** The shell line that resumes the session in its tab. */
     command: string | null;
     turnState: string | null;
+    /** What its newest turn ended with instead of its work (a usage limit), else null: it needs a `continue` after. */
+    turnError: string | null;
     /** The text in the agent's prompt that was not sent, as the tab shows it. */
     draft: string | null;
     running: RunningItem[];
@@ -154,6 +156,7 @@ export async function inspectRestart(
         account: null,
         command: null,
         turnState: null,
+        turnError: null,
         draft: null,
         running: [],
         warnings: [],
@@ -208,6 +211,7 @@ export async function inspectRestart(
 
     const turn = await io.turnState(subject);
     plan.turnState = turn ? (turn.kind === "read" ? turn.state : "UNREADABLE") : null;
+    plan.turnError = turn?.kind === "read" ? turn.error : null;
 
     // STALLED is an unfinished turn that wrote nothing for a while: a long tool call looks the same.
     if (
@@ -219,6 +223,12 @@ export async function inspectRestart(
             turn.kind === "unreadable"
                 ? `its turn state could not be read (${turn.detail}), so a running turn cannot be ruled out`
                 : `its turn has not ended (${turn.state}); a restart cuts it, and the session needs a "continue" after`
+        );
+    }
+
+    if (plan.turnError !== null) {
+        plan.notes.push(
+            `its last turn ended with an error (${plan.turnError}), so its work is not done; after the restart it needs a "continue"`
         );
     }
 
