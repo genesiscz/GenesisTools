@@ -263,33 +263,42 @@ export async function runMonitor(opts: MonitorOpts): Promise<MonitorResult> {
             }
         }
 
-        if (snap.status !== lastRunStatus) {
-            lastRunStatus = snap.status;
-            emit({ event: "run", ts: new Date().toISOString(), status: snap.status });
+        // wfapi answers NOT_EXECUTED both for a run whose first stage has not started yet and for
+        // one that ended NOT_BUILT, so the build API decides. Until it answers, the run has no status.
+        const awaitsFirstStage = snap.status === "NOT_EXECUTED";
+        let state: Awaited<ReturnType<typeof getBuildState>> | null = null;
+        let runStatus: RunStatus | null = snap.status;
+
+        if (awaitsFirstStage) {
+            state = await getBuildState(client, jobPath, build);
+            runStatus = state?.building ? "IN_PROGRESS" : null;
         }
 
-        if (isTerminalRun(snap.status)) {
+        if (runStatus && runStatus !== lastRunStatus) {
+            lastRunStatus = runStatus;
+            emit({ event: "run", ts: new Date().toISOString(), status: runStatus });
+        }
+
+        if (runStatus && isTerminalRun(runStatus)) {
             emit({
                 event: "end",
                 ts: new Date().toISOString(),
-                result: snap.status,
+                result: runStatus,
                 durationMillis: snap.durationMillis,
                 via: "wfapi",
             });
             notifyTransition(ctx, {
                 subtitle: "Build finished",
-                body: `${statusBody(snap.status)}  ${formatDuration(snap.durationMillis)}`,
-                sound: snap.status === "SUCCESS" ? "Glass" : "Basso",
+                body: `${statusBody(runStatus)}  ${formatDuration(snap.durationMillis)}`,
+                sound: runStatus === "SUCCESS" ? "Glass" : "Basso",
                 openUrl: buildHref,
             });
-            return { result: snap.status, durationMs: snap.durationMillis, timedOut: false };
+            return { result: runStatus, durationMs: snap.durationMillis, timedOut: false };
         }
 
         pollsWithoutDelta = stageDelta ? 0 : pollsWithoutDelta + 1;
 
-        if (pollsWithoutDelta >= STALE_POLLS_BEFORE_API_FALLBACK) {
-            let state: Awaited<ReturnType<typeof getBuildState>> | null = null;
-
+        if (!awaitsFirstStage && pollsWithoutDelta >= STALE_POLLS_BEFORE_API_FALLBACK) {
             try {
                 state = await getBuildState(client, jobPath, build);
             } catch (error) {
@@ -297,30 +306,30 @@ export async function runMonitor(opts: MonitorOpts): Promise<MonitorResult> {
                     `[runMonitor] api-json fallback failed: ${error instanceof Error ? error.message : error}`
                 );
             }
+        }
 
-            if (state && !state.building && state.result) {
-                const final = mapJenkinsResult(state.result);
-                const duration = state.duration ?? snap.durationMillis ?? 0;
+        if (state && !state.building && state.result) {
+            const final = mapJenkinsResult(state.result);
+            const duration = state.duration ?? snap.durationMillis ?? 0;
 
-                if (final === "FAILED") {
-                    await emitErrorsForFailedStages(opts, snap, reportedErrors);
-                }
-
-                emit({
-                    event: "end",
-                    ts: new Date().toISOString(),
-                    result: final,
-                    durationMillis: duration,
-                    via: "api-json",
-                });
-                notifyTransition(ctx, {
-                    subtitle: "Build finished",
-                    body: `${statusBody(final)}  ${formatDuration(duration)}`,
-                    sound: final === "SUCCESS" ? "Glass" : "Basso",
-                    openUrl: buildHref,
-                });
-                return { result: final, durationMs: duration, timedOut: false };
+            if (final === "FAILED") {
+                await emitErrorsForFailedStages(opts, snap, reportedErrors);
             }
+
+            emit({
+                event: "end",
+                ts: new Date().toISOString(),
+                result: final,
+                durationMillis: duration,
+                via: "api-json",
+            });
+            notifyTransition(ctx, {
+                subtitle: "Build finished",
+                body: `${statusBody(final)}  ${formatDuration(duration)}`,
+                sound: final === "SUCCESS" ? "Glass" : "Basso",
+                openUrl: buildHref,
+            });
+            return { result: final, durationMs: duration, timedOut: false };
         }
 
         await sleep(pollMs);

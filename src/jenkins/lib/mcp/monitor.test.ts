@@ -206,6 +206,68 @@ describe("runMonitor", () => {
         expect(runStatuses).toEqual(["IN_PROGRESS", "SUCCESS"]);
     });
 
+    describe("a wfapi run status of NOT_EXECUTED", () => {
+        const notStarted = { name: "build", status: "NOT_EXECUTED", startTimeMillis: 0, durationMillis: 0, stages: [] };
+        const monitor = (routes: Parameters<typeof urlAwareClient>[0], lines: string[], timeoutMs = 5_000) =>
+            runMonitor({
+                client: urlAwareClient(routes),
+                jobPath: "job/X",
+                build: "1",
+                baseUrl: "https://j.example",
+                timeoutMs,
+                pollMs: 1,
+                out: (line) => lines.push(line.trim()),
+            });
+        const eventsOf = (lines: string[]) =>
+            lines.map(
+                (line) => SafeJSON.parse(line) as { event: string; status?: string; result?: string; via?: string }
+            );
+
+        it("keeps monitoring while the build API says the build runs", async () => {
+            const lines: string[] = [];
+            const result = await monitor(
+                {
+                    snapshots: [notStarted, { ...notStarted, status: "SUCCESS", durationMillis: 10_000 }],
+                    buildStates: [{ building: true, result: null, duration: 0 }],
+                },
+                lines
+            );
+
+            expect(result).toEqual({ result: "SUCCESS", durationMs: 10_000, timedOut: false });
+            const events = eventsOf(lines);
+            expect(events.filter((event) => event.event === "run").map((event) => event.status)).toEqual([
+                "IN_PROGRESS",
+                "SUCCESS",
+            ]);
+            expect(events.filter((event) => event.event === "end").map((event) => event.result)).toEqual(["SUCCESS"]);
+        });
+
+        it("ends on the first poll with the result the build API confirms", async () => {
+            const lines: string[] = [];
+            const result = await monitor(
+                { snapshots: [notStarted], buildStates: [{ building: false, result: "NOT_BUILT", duration: 2_000 }] },
+                lines
+            );
+
+            expect(result).toEqual({ result: "NOT_EXECUTED", durationMs: 2_000, timedOut: false });
+            const events = eventsOf(lines);
+            expect(events.filter((event) => event.event === "run")).toEqual([]);
+            expect(events.filter((event) => event.event === "end").map((event) => event.via)).toEqual(["api-json"]);
+        });
+
+        it("reports no run status while the build API confirms neither a running build nor a result", async () => {
+            const lines: string[] = [];
+            const result = await monitor(
+                { snapshots: [notStarted], buildStates: [{ building: false, result: null, duration: 0 }] },
+                lines,
+                40
+            );
+
+            expect(result).toEqual({ result: "ABORTED", durationMs: 40, timedOut: true });
+            expect(eventsOf(lines).filter((event) => event.event === "run")).toEqual([]);
+        });
+    });
+
     it("falls back to /api/json when wfapi stays IN_PROGRESS after stage deltas stop", async () => {
         const lines: string[] = [];
         const out = (l: string) => lines.push(l.trim());
