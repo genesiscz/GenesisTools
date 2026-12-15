@@ -42,6 +42,7 @@ export const MEETINGS_REGISTRARS: LazyRegistrar[] = [
     { names: ["record", "screen"], load: async () => (await import("./commands/record")).registerRecordCommands },
     { names: ["screen-note"], load: async () => (await import("./commands/screen-note")).registerScreenNoteCommand },
     { names: ["ocr"], load: async () => (await import("./commands/ocr")).registerOcrCommand },
+    { names: ["frames"], load: async () => (await import("./commands/frames")).registerFramesCommand },
     { names: ["play"], load: async () => (await import("./commands/play")).registerPlayCommand },
     { names: ["comments"], load: async () => (await import("./commands/comments")).registerCommentsCommand },
     { names: ["listen"], load: async () => (await import("./commands/listen")).registerListenCommand },

@@ -49,6 +49,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen <meeting> --at 1:23:50 [--window 30s]` | The OCR text of each recorded screen around a transcript time |
 | `screen <meeting> [--at <time>] --boxes [--match <text>] [--level block\|line] --out <dir>` | The OCR boxes of those frames in frame pixels: the ones holding `--match`, or without it the ones that changed since the display's frame before, drawn numbered on each frame (`<frame>.boxes.png`) with a PNG crop of each (`<frame>.<n>.png`). `--match` without `--at` searches every frame (`--limit 5`). REPL: `meetings.open(id).screen({ at, match, boxes: { outDir } })`, and `editorProject()` makes the recording an editor project (`tools recorder proxy <meeting>` does the same) |
 | `ocr <meeting> [--follow] [--retry-failed] [--reread-empty-since <time>] [--json]` | Read the screen text of the meeting's kept frames that have no `ocr.jsonl` row yet (the recorder starts it with `--follow`, and the watcher starts it again for a recent meeting with frames left). `--retry-failed` reads the rows marked `failed` again, `--reread-empty-since 15:56` (local time of the meeting's day, or a full date) the rows with no text from then on; both rewrite `ocr.jsonl` in place, in its order |
+| `frames compress [meetings...] [--due] [--all] [--dry-run] [--jobs <n>] [--background] [--json]` | Encode the JPEG frames of meetings as WebP of at most `capture.frameCompression.maxKb` (200), each at its own size in pixels, point the rows of `frames.jsonl`, `ocr.jsonl` and `recording.json` at them, and remove the JPEGs. A meeting is taken only once its recorder stopped and every kept frame has its OCR row; `--due` also waits `capture.frameCompression.afterMinutes` (60), `--all` does not. `--dry-run` lists each meeting's frames and why one waits. The watcher starts this by itself with `--due --background`. REPL: `meetings.frames.compress({ meetings, due, dryRun })` |
 | `screen-note <meeting> [--out <note.md>]` | Write the screen OCR as a note: one section per frame whose text changed on its display, with its picture and its text (default `<meeting folder>/<id>.ScreenOCR.md`). Each picture is an APFS clone in `<note name>.frames/` beside the note (no extra disk space; a plain copy where the volume cannot clone, and the log says so), linked by a relative path, so Genesis Markdown shows it in a vault note. A second run adds nothing, and an `--out` that is another note is refused |
 | `autostart on\|off\|status` | Record the screen whenever Wispr Flow records a meeting (default off) |
 | `watch [--once]` | The watcher behind autostart and "ask each time"; the daemon starts it at login when autostart is on or a project question waits |
@@ -476,6 +477,21 @@ main display and says so); `all` records every connected display at once, one ca
 or a screen index. One display costs one capture; `all` costs one for each display (`record cost` prints both). Each piece reads the display list again by id, so a display that is connected joins at
 the next piece and one that is removed leaves without an error. When an asked index is not connected, the main
 display stands in and the warning says since when.
+
+Kept frames are JPEG while a meeting records. Every 10 minutes the watcher looks for meetings whose recorder stopped,
+whose every kept frame has its OCR row and whose capture is `capture.frameCompression.afterMinutes` (60) old, and starts
+one background pass (`frames compress --due --background`, on wall power only) that encodes their frames as WebP of at
+most `capture.frameCompression.maxKb` (200 KB) with `cwebp` (`brew install webp`), starting at quality
+`capture.frameCompression.quality` (80). A frame keeps its size in pixels, because the OCR boxes are counted in them;
+only the quality drops. The pass writes each WebP whole beside its JPEG, then points the rows of `frames.jsonl`,
+`ocr.jsonl` and `recording.json` at the WebPs, then removes the JPEGs, so a pass that dies is finished by the next
+one. The files keep their times, so retention counts the same days. Identical frames of copied meetings share one WebP
+(an APFS clone) when one pass takes them together. Measured 2026-12-15 on one meeting (763 frames, 2880 px wide): 520 MB
+became 145 MB, and an OCR read of the WebP gave 84% of the words that a read of the JPEG gave (91% for the frames that
+fit at quality 80, 78% for the dense ones at quality 25 to 39; the same JPEG read twice gave 100%; text preset, method 6
+and a top quality of 95 changed this by 1 point at most). That is why the pass waits for the OCR, and why
+`ocr --retry-failed` after it reads a weaker picture. Turn it off with
+`tools meetings config set global.capture.frameCompression.enabled false`.
 
 Frames stay on this Mac and never go into an export. Once a day the watcher moves the `frames/`, `frames.jsonl`,
 `ocr.jsonl`, `audio/` and `audio.jsonl` of each meeting whose newest capture file (a frame, an OCR line or a sound track) is older

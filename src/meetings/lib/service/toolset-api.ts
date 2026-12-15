@@ -732,6 +732,22 @@ export const quitCaptureBlockersMethod = defineMethod({
     effect: "reversible",
     doc: `Quits the never-capture apps of the allow list (capture.recorders.native.neverCapture.quitApps) now; an app outside it is never quit and comes back in outside, with configKey naming the list. CLI twin: ${toolCommand("meetings", "record", "blockers", "--quit")}.`,
 });
+export const framesCompressMethod = defineMethod({
+    name: "frames.compress",
+    params: z
+        .object({
+            meetings: z.array(z.string().min(1)).min(1).optional(),
+            due: z.boolean().optional(),
+            dryRun: z.boolean().optional(),
+            jobs: z.number().int().min(1).max(32).optional(),
+        })
+        .strict(),
+    result: z.unknown(),
+    resultName:
+        "{ busy?, dryRun, meetings: { meetingId, skip?, frames, encoded, cloned, finished, over, failed, bytesBefore, bytesAfter, rows }[], plans: { meetingId, frames, bytes, skip? }[] }",
+    effect: "destructive",
+    doc: `Encode the JPEG frames of meetings as WebP of at most capture.frameCompression.maxKb, each at its own size in pixels, point the rows of frames.jsonl, ocr.jsonl and recording.json at them, and remove the JPEGs. A meeting is taken only once its recorder stopped and every kept frame has its OCR row; skip says why one waits (no-frames, recording, ocr-running, ocr-pending, recent). meetings: ids or references (absent: every meeting); due: only meetings whose capture is capture.frameCompression.afterMinutes old; dryRun: plans only, nothing written. Needs cwebp (brew install webp). A JPEG that is gone does not come back. CLI twin: ${toolCommand("meetings", "frames", "compress")} [meetings...] [--due] [--all] [--dry-run].`,
+});
 export const screenTimelineMethod = defineMethod({
     name: "screenTimeline",
     params: z.object({ all: z.boolean().optional() }).strict(),
@@ -1199,6 +1215,7 @@ export const meetingsToolsetApi = defineApi({
         captureCostMethod,
         captureBlockersMethod,
         quitCaptureBlockersMethod,
+        framesCompressMethod,
         recordStart,
         autostartMethod,
         watchOnceMethod,
