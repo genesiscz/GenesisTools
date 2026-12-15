@@ -40,6 +40,10 @@ const READERS: Record<string, (value: unknown) => unknown> = {
     "web.favorites": listReader("items"),
     "web.recents": listReader("items"),
     "work.templates": listReader("templates"),
+    /** The looks of the labels, `{ v: 1, kinds }` nested by kind and then value; a bare object is the kinds map. */
+    "web.labels": (value) => (hasVersion(value) ? value : { v: 1, kinds: isRecord(value) ? value : {} }),
+    /** The recent searches of the web, newest first, `{ v: 1, items: [{ q, ts }] }`; a bare list is the items. */
+    "web.searches": listReader("items"),
 };
 
 export function isUiStateKey(key: string): boolean {

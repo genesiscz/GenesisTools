@@ -10,6 +10,7 @@ import type { Actor } from "./model/item";
 import type { ShowResult } from "./read";
 import { resolveWorkRules } from "./rules/resolve";
 import { type WorkContext, type WriteData, write } from "./service";
+import type { IndexedSession, SessionIndex } from "./sessions";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
 import type { WorkCommand } from "./store/decide";
@@ -73,6 +74,8 @@ function sessionOf(ctx: WorkContext): WorkSession {
         ctx,
         call: {},
         alive: async () => null,
+        // No test reads this Mac's T3 Code state.
+        threadTitles: async () => new Map(),
         context: async () => {
             throw new Error("A read of the store should not need session context");
         },
@@ -306,6 +309,41 @@ describe("the wire schemas of the read methods match what the handlers return", 
         }
     });
 
+    test("list keeps the items without a due or a start day when asked, with the words and the limit", async () => {
+        const db = openWorkDb(":memory:");
+        try {
+            const c = ctx(db);
+            const session = sessionOf(c);
+            const create = async (title: string) =>
+                data(await write(c, { verb: "spot", title, type: "bug", fields: {} })).items[0].id;
+            const planned = await create("planned login fix");
+            const started = await create("started login fix");
+            const loose = await create("loose login fix");
+            const other = await create("loose search fix");
+            db.run("UPDATE items SET fields = json_set(fields, '$.due', ?) WHERE id = ?", ["2026-02-01", planned]);
+            db.run("UPDATE items SET fields = json_set(fields, '$.start', ?) WHERE id = ?", ["2026-01-20", started]);
+
+            const refs = async (params: { due?: "none" | "any"; start?: "none" | "any"; q?: string; limit?: number }) =>
+                workMethods.list.result.parse(data(await callWork("list", params, session))).map((row) => row.ref);
+            expect(await refs({ due: "none" })).toEqual([started, loose, other]);
+            expect(await refs({ due: "any" })).toEqual([planned]);
+            expect(await refs({ start: "none" })).toEqual([planned, loose, other]);
+            expect(await refs({ start: "any" })).toEqual([started]);
+            expect(await refs({ due: "none", q: "login" })).toEqual([started, loose]);
+            expect(await refs({ due: "none", start: "none", limit: 1 })).toEqual([loose]);
+
+            // count (w_5spr2xrb) answers how many rows a list with the same filters gives, with no page.
+            const count = async (params: { due?: "none" | "any"; start?: "none" | "any"; q?: string }) =>
+                workMethods.count.result.parse(data(await callWork("count", params, session))).count;
+            expect(await count({ due: "none" })).toBe(3);
+            expect(await count({ due: "none", q: "login" })).toBe(2);
+            expect(await count({ due: "none", start: "none" })).toBe(2);
+            expect(await count({ q: "nothing like this" })).toBe(0);
+        } finally {
+            db.close();
+        }
+    });
+
     test("worker me is this session for an agent, and every item an owner worked last for an owner at a surface", async () => {
         const db = openWorkDb(":memory:");
         try {
@@ -408,6 +446,170 @@ describe("waits and close checks through the method table (WorkWaitsTriggers P2)
             data(await callWork("edit", { ref, waitingFor: null }, session));
             expect((await list({ ready: true })).map((row) => row.ref)).toContain(ref);
             expect(await list({ waitingFor: "any" })).toEqual([]);
+        } finally {
+            db.close();
+        }
+    });
+});
+
+describe("sessions names the sessions of the store and of the machine (work UX round 4, point 12)", () => {
+    const NOW = "2026-12-15T12:00:00.000Z";
+    const at = (offsetMs: number) => Date.parse(NOW) + offsetMs;
+
+    function agentAt(
+        db: ReturnType<typeof openWorkDb>,
+        sessionId: string,
+        title: string | null,
+        now = NOW
+    ): WorkContext {
+        const base = ctx(db);
+        return {
+            ...base,
+            actor: {
+                ...base.actor,
+                harness: "claude-code",
+                sessionId,
+                sessionTitle: title,
+                model: title ? "model-a" : null,
+            },
+            now: () => now,
+        };
+    }
+
+    function indexOf(rows: IndexedSession[]): SessionIndex {
+        return {
+            recent: ({ since, limit }) => rows.filter((row) => row.lastAt >= since).slice(0, limit),
+            named: (sessions) =>
+                new Map(
+                    rows
+                        .filter((row) => sessions.some((session) => session.sessionId === row.sessionId))
+                        .map((row) => [row.sessionId, row])
+                ),
+        };
+    }
+
+    const sessionsOf = async (params: Record<string, unknown>, session: WorkSession) =>
+        workMethods.sessions.result.parse(data(await callWork("sessions", params, session)));
+
+    const INDEX: IndexedSession[] = [
+        {
+            sessionId: "s-titled",
+            harness: "claude-code",
+            title: "a title the index keeps",
+            project: "atlas-web",
+            lastAt: at(-60_000),
+        },
+        {
+            sessionId: "s-plain",
+            harness: "claude-code",
+            title: "billing cleanup",
+            project: "atlas-web",
+            lastAt: at(-60_000),
+        },
+        {
+            sessionId: "s-machine",
+            harness: "codex",
+            title: "nightly sweep",
+            project: "atlas-web",
+            lastAt: at(-120_000),
+        },
+        { sessionId: "s-old", harness: "codex", title: "an old run", project: null, lastAt: at(-48 * 3_600_000) },
+    ];
+
+    test("the stamp's title wins, the index names a stamp without one, and a session nobody runs is not live", async () => {
+        const db = openWorkDb(":memory:");
+
+        try {
+            const titled = agentAt(db, "s-titled", "atlas-web fixes");
+            const plain = agentAt(db, "s-plain", null);
+            const gone = agentAt(db, "s-gone", null);
+            const claimed = async (c: WorkContext, title: string) => {
+                const id = data(await write(c, { verb: "add", title, type: "task" })).items[0].id;
+                data(await write(c, { verb: "claim", ref: id }));
+                return id;
+            };
+            await claimed(titled, "first");
+            await claimed(plain, "second");
+            const third = await claimed(gone, "third");
+            data(await callWork("edit", { ref: third, assignee: "s-titled" }, sessionOf(gone)));
+            const probed: string[] = [];
+            const session: WorkSession = {
+                ...sessionOf(titled),
+                alive: async (sessionId) => {
+                    probed.push(sessionId);
+                    return sessionId !== "s-gone";
+                },
+                sessionIndex: indexOf(INDEX),
+                // T3 Code runs the machine's Codex session in a thread of its own name (w_kyrht81c).
+                threadTitles: async (ids) =>
+                    new Map(ids.filter((id) => id === "s-machine").map((id) => [id, "Nightly sweep thread"])),
+            };
+
+            const all = await sessionsOf({}, session);
+            const row = (id: string) => all.sessions.find((entry) => entry.sessionId === id);
+            expect(row("s-titled")).toMatchObject({
+                title: "atlas-web fixes",
+                model: "model-a",
+                live: true,
+                items: 2,
+                projects: ["App"],
+            });
+            expect(row("s-plain")).toMatchObject({
+                title: "billing cleanup",
+                project: "atlas-web",
+                live: true,
+                items: 1,
+            });
+            expect(row("s-gone")).toMatchObject({ title: null, live: false, items: 1 });
+            expect(row("s-machine")).toMatchObject({
+                title: "Nightly sweep thread",
+                harness: "codex",
+                live: true,
+                items: 0,
+            });
+            expect(row("s-titled")?.harnessLabel).toBeTruthy();
+            expect(row("s-old")).toBeUndefined();
+            expect(all.sessions.at(-1)?.sessionId).toBe("s-gone");
+            expect([...probed].sort()).toEqual(["s-gone", "s-machine", "s-plain", "s-titled"]);
+            expect(all.truncated).toBe(false);
+
+            const live = await sessionsOf({ live: true }, session);
+            expect(live.sessions.map((entry) => entry.sessionId)).not.toContain("s-gone");
+            expect((await sessionsOf({ q: "BILLING" }, session)).sessions.map((entry) => entry.sessionId)).toEqual([
+                "s-plain",
+            ]);
+            expect(await sessionsOf({ limit: 2 }, session)).toMatchObject({ truncated: true });
+        } finally {
+            db.close();
+        }
+    });
+
+    test("a session the store names outside the window is named but never probed, and a broken index is not fatal", async () => {
+        const db = openWorkDb(":memory:");
+
+        try {
+            const old = agentAt(db, "s-weeks", "an old fix", "2026-11-20T09:00:00.000Z");
+            data(await write(old, { verb: "add", title: "old work", type: "task" }));
+            const probed: string[] = [];
+            const session: WorkSession = {
+                ...sessionOf(agentAt(db, "s-now", null)),
+                alive: async (sessionId) => {
+                    probed.push(sessionId);
+                    return true;
+                },
+                sessionIndex: {
+                    recent: () => {
+                        throw new Error("the index is locked");
+                    },
+                    named: () => new Map(),
+                },
+            };
+
+            const reply = await sessionsOf({}, session);
+            expect(reply.sessions).toEqual([
+                expect.objectContaining({ sessionId: "s-weeks", title: "an old fix", live: null, items: 1 }),
+            ]);
+            expect(probed).toEqual([]);
         } finally {
             db.close();
         }

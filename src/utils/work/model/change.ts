@@ -12,6 +12,8 @@ export type ChangeKind =
     | "comment-edited"
     /** A comment was taken back; the payload keeps the text it had, and `show` no longer shows it. */
     | "comment-deleted"
+    /** The proof of a finish changed (ProofEditedPayload); the payload keeps the text it had. */
+    | "proof-edited"
     | "linked"
     | "unlinked"
     | "pointed"

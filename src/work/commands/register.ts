@@ -401,6 +401,7 @@ export function registerWorkCommands(program: Command): void {
     commands.get("commentEdit")?.alias("comment-edit");
     commands.get("machineSet")?.alias("machine-set");
     commands.get("commentDelete")?.alias("comment-delete");
+    commands.get("proofEdit")?.alias("proof-edit");
     commands.get("triggersRun")?.alias("triggers-run");
     // Explicit, as `tools hub notify install`: a store write never changes launchd (spec 2026-12-09, P4 decision 6). Both are
     // methods, so the Work screen's Install and Uninstall buttons and every door share one writer each.

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { AgentRuntimeContext } from "@genesiscz/utils/agent/runtime";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { isCalendarDay } from "@genesiscz/utils/work/snooze";
 import { attachmentFilePath, ingestAttachmentBytes, ingestAttachmentFromPath } from "./attachments";
 import { applyHandoffEvent, targetMatchesSession } from "./fold";
 import { generateEditId, generateEventUid, generateHandoffId, normalizeEditId, normalizeHandoffId } from "./ids";
@@ -205,6 +206,12 @@ export function postHandoff(input: PostHandoffInput, deps: HandoffDeps = {}): Po
         throw new Error(
             'handoff_post needs title and ≥1 task with text — e.g. { title: "Fix e2e Active-filter semantics", tasks: [{ text: "Make the Active filter exclude archived rows", acceptanceCriteria: "e2e filters.spec green" }] }.'
         );
+    }
+
+    const badPlan = tasks.map((task, index) => taskPlanProblem(task, index)).find((problem) => problem !== undefined);
+
+    if (badPlan !== undefined) {
+        throw new Error(`handoff_post: ${badPlan}`);
     }
 
     const named = input.project !== undefined ? resolveHandoffProject(input.project) : null;
@@ -480,6 +487,40 @@ interface PendingAction {
     preEvents?: HandoffEvent[];
     shapeInfo?: string[];
     attachmentId?: string;
+}
+
+/**
+ * What is wrong with a task's plan (w_otrhv5dg): start and due take a real day, estimate takes hours of 0 or more.
+ * Undefined when it is right or absent. `index` counts from 0; the words count from 1.
+ */
+function taskPlanProblem(
+    task: { start?: unknown; due?: unknown; estimate?: unknown },
+    index: number
+): string | undefined {
+    for (const key of ["start", "due"] as const) {
+        const value = task[key];
+
+        if (value !== undefined && (typeof value !== "string" || !isCalendarDay(value))) {
+            return `task ${index + 1}: ${key} takes a day as YYYY-MM-DD, not ${SafeJSON.stringify(value)} — e.g. { text: "Update the README", due: "2026-12-20", estimate: 2 }.`;
+        }
+    }
+
+    const hours = task.estimate;
+
+    if (hours !== undefined && (typeof hours !== "number" || !Number.isFinite(hours) || hours < 0)) {
+        return `task ${index + 1}: estimate takes hours as a number of 0 or more, not ${SafeJSON.stringify(hours)}.`;
+    }
+
+    return undefined;
+}
+
+/** The plan fields a task names, checked by `taskPlanProblem` first. */
+function taskPlanOf(task: Record<string, unknown>): Pick<HandoffTaskInput, "start" | "due" | "estimate"> {
+    return {
+        ...(typeof task.start === "string" ? { start: task.start } : {}),
+        ...(typeof task.due === "string" ? { due: task.due } : {}),
+        ...(typeof task.estimate === "number" ? { estimate: task.estimate } : {}),
+    };
 }
 
 function shapeFail(index: number, action: string, error: string): PendingAction {
@@ -978,6 +1019,13 @@ function parseAction(
                         task.item = item.item;
                     }
 
+                    const badPlan = taskPlanProblem(item, tasks.length);
+
+                    if (badPlan !== undefined) {
+                        return shapeFail(index, verb, `add_tasks: ${badPlan}`);
+                    }
+
+                    Object.assign(task, taskPlanOf(item));
                     tasks.push(task);
                 }
             }

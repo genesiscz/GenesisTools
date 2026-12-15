@@ -8,9 +8,41 @@ mock.module("@genesiscz/utils/process/bounded-command", () => ({
 }));
 
 const { sendT3ThreadMessage } = await import("./thread-cli");
+const { t3ThreadsOfSessions } = await import("./session-threads");
 
 afterAll(() => {
     mock.restore();
+});
+
+describe("t3ThreadsOfSessions: which T3 Code thread runs each session (w_kyrht81c)", () => {
+    test("T3 Code's record holds a session, a newer pin with no host takes it out, and a T3 pin holds one the record lacks", () => {
+        const held = t3ThreadsOfSessions({
+            sessionIds: ["in-t3", "left", "pinned-only", "nowhere"],
+            threads: new Map([
+                ["in-t3", { threadId: "th-1", parent: null }],
+                ["left", { threadId: "th-2", parent: null, lastRunAt: 100 }],
+            ]),
+            pins: new Map([
+                ["left", { at: 200 }],
+                ["pinned-only", { host: { kind: "t3", id: "th-3" } }],
+            ]),
+        });
+
+        expect([...held]).toEqual([
+            ["in-t3", "th-1"],
+            ["pinned-only", "th-3"],
+        ]);
+    });
+
+    test("a run T3 Code asked for after the pin wins over a terminal pin", () => {
+        const held = t3ThreadsOfSessions({
+            sessionIds: ["resumed"],
+            threads: new Map([["resumed", { threadId: "th-4", parent: null, lastRunAt: 300 }]]),
+            pins: new Map([["resumed", { at: 200 }]]),
+        });
+
+        expect(held.get("resumed")).toBe("th-4");
+    });
 });
 
 describe("sendT3ThreadMessage outcome of a cut-short send", () => {

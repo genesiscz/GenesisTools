@@ -218,6 +218,51 @@ describe("one store (P6)", () => {
         expect(parity()).toEqual([]);
     });
 
+    test("a posted or added task keeps its plan on its item; a wrong day or hours is refused (w_otrhv5dg)", () => {
+        const posted = postHandoff(
+            { title: "planned", tasks: [{ text: "one", due: "2026-12-20", estimate: 2 }, { text: "two" }] },
+            deps
+        );
+        const id = posted.handoff.id;
+        expect(showItem(db, `${id}:t1`)?.item.fields).toMatchObject({ due: "2026-12-20", estimate: 2 });
+        expect(showItem(db, `${id}:t2`)?.item.fields.due).toBeUndefined();
+
+        executeHandoffActions(
+            { id, actions: [{ action: "add_tasks", tasks: [{ text: "three", start: "2026-12-18" }] }] },
+            deps
+        );
+        expect(showItem(db, `${id}:t3`)?.item.fields.start).toBe("2026-12-18");
+
+        const refused = executeHandoffActions(
+            { id, actions: [{ action: "add_tasks", tasks: [{ text: "four", due: "2026-02-30" }] }] },
+            deps
+        );
+        expect(refused.results[0]).toMatchObject({ ok: false });
+        expect(refused.results[0].error).toContain("due takes a day as YYYY-MM-DD");
+        expect(() => postHandoff({ title: "bad", tasks: [{ text: "x", estimate: -1 }] }, deps)).toThrow(
+            /estimate takes hours/
+        );
+        expect(parity()).toEqual([]);
+    });
+
+    test("handoff --from gives each task the plan it lacks and says which kept their own (w_otrhv5dg)", async () => {
+        const a = await spot("first");
+        const b = await spot("second");
+        await write(ctx(), { verb: "edit", ref: b, fields: { due: "2026-12-18" } });
+        const reply = await write(ctx(), {
+            verb: "handoff",
+            title: "planned follow-up",
+            from: [a, b],
+            plan: { due: "2026-12-20", estimate: 3 },
+        });
+        expect(reply.ok).toBe(true);
+        expect(showItem(db, a)?.item.fields).toMatchObject({ due: "2026-12-20", estimate: 3 });
+        expect(showItem(db, b)?.item.fields).toMatchObject({ due: "2026-12-18", estimate: 3 });
+        expect(reply.diagnostics.map((d) => `${d.code} ${d.message}`)).toEqual([
+            `PLAN_KEPT ${b} keeps its own due day 2026-12-18.`,
+        ]);
+    });
+
     test("finish and reopen of a member go through the old log and come back through the hook", async () => {
         const a = await spot("member");
         const made = await write(ctx(), { verb: "handoff", title: "h", from: [a] });
@@ -252,11 +297,15 @@ describe("doors", () => {
             "work_changes",
             "work_config",
             "work_context",
+            // w_5spr2xrb: how many items match the filters of list, a read and so its own tool.
+            "work_count",
             "work_facets",
             "work_list",
             "work_outline",
             "work_projects",
             "work_reopen",
+            // Round 4 (point 12): the sessions by name, a read and so its own tool.
+            "work_sessions",
             "work_show",
             "work_spot",
             // Sprints (w_jdvvcrif): a read method is its own tool.
@@ -449,6 +498,26 @@ describe("write params and guards (UX round P2)", () => {
         return (await call<{ items: Item[] }>("add", { type: "task", ...params })).items[0];
     }
 
+    test("spot takes a start, a due day and an estimate as add does, and refuses a day that is not one (w_otrhv5dg)", async () => {
+        // A spot with --during reads no session context, which this test has none of.
+        const seenIn = await add({ title: "the task it was seen in" });
+        const made = (
+            await call<{ items: Item[] }>("spot", {
+                title: "planned spot",
+                type: "bug",
+                start: "2026-12-16",
+                due: "2026-12-20",
+                estimate: 1.5,
+                during: seenIn.id,
+            })
+        ).items[0];
+        expect(made.fields).toMatchObject({ start: "2026-12-16", due: "2026-12-20", estimate: 1.5 });
+
+        const refused = await callWork("spot", { title: "bad day", type: "bug", due: "2026-02-30" }, session());
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostics[0]?.code).toBe("INVALID_DATE");
+    });
+
     test("add takes the severity, the tags and the spotted fields; edit clears one with null", async () => {
         const made = await add({
             title: "spotted fields",
@@ -621,6 +690,53 @@ describe("comments and watches (UX round P5)", () => {
         expect(await callWork("commentEdit", { ref, comment, text: "again" }, session())).toMatchObject({
             ok: false,
             diagnostics: [{ code: "COMMENT_DELETED" }],
+        });
+    });
+
+    test("the finisher edits its proof: show gives the new text, the journal keeps the old, another session is refused", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "proved" })).items[0];
+        await call("finish", { ref: made.id, proof: "bun run test, Mac, abc1234" });
+
+        const refused = await callWork("proofEdit", { ref: made.id, text: "not mine" }, session(other));
+        expect(refused).toMatchObject({ ok: false, diagnostics: [{ code: "NOT_YOUR_PROOF" }] });
+
+        await call("proofEdit", { ref: made.id, text: "bun run test, the Mac checkout, **abc1234**" });
+        const shown = await call<ShowResult>("show", { ref: made.id });
+        // The correction is a row of the history with who, when, and the text before and after (V-09).
+        const corrected = shown.log.find((change) => change.kind === "proof-edited");
+        expect(corrected?.payload).toMatchObject({
+            text: "bun run test, the Mac checkout, **abc1234**",
+            previous: "bun run test, Mac, abc1234",
+        });
+        expect(corrected === undefined ? "" : changeSummary(corrected)).toBe(
+            "  corrected the proof: bun run test, the Mac checkout, **abc1234** (was: bun run test, Mac, abc1234)"
+        );
+        // A row written before the change kept the old text still reads.
+        if (corrected !== undefined) {
+            const old = { ...corrected, payload: { finish: 1, text: "the new words" } };
+            expect(changeSummary(old)).toBe("  corrected the proof: the new words");
+        }
+        const kept = db.query<{ payload: string }, []>("SELECT payload FROM changes WHERE kind = 'proof-edited'").get();
+        expect(SafeJSON.parse(kept?.payload ?? "null")).toMatchObject({
+            text: "bun run test, the Mac checkout, **abc1234**",
+            previous: "bun run test, Mac, abc1234",
+        });
+        expect(shown.log.findLast((change) => change.kind === "moved")?.payload).toMatchObject({
+            proof: { text: "bun run test, the Mac checkout, **abc1234**", edited: expect.any(String) },
+        });
+
+        await call("proofEdit", { ref: made.id, text: "the owner's words" }, owner);
+        const again = await call<ShowResult>("show", { ref: made.id });
+        expect(again.log.findLast((change) => change.kind === "moved")?.payload).toMatchObject({
+            proof: { text: "the owner's words" },
+        });
+    });
+
+    test("an item nobody finished has no proof to edit", async () => {
+        const made = (await call<{ items: Item[] }>("add", { type: "task", title: "unproved" })).items[0];
+        expect(await callWork("proofEdit", { ref: made.id, text: "words" }, session())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "NO_PROOF" }],
         });
     });
 

@@ -14,6 +14,7 @@ import {
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { clipOneLine, escapeTerminalControls } from "@genesiscz/utils/string";
 import { type ChangesResult, changeSummary } from "./changes";
+import type { AssignData } from "./comment";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
@@ -22,6 +23,7 @@ import type { RowPairings } from "./pairing-rows";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
 import type { WriteData } from "./service";
+import type { SessionRow, SessionsResult } from "./sessions";
 import type { SprintRow } from "./sprints";
 import type { Facets, OutlineResult } from "./tree";
 import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
@@ -231,6 +233,24 @@ const writeFormatter = defineFormatter<WriteData>({
     },
 });
 
+/** An add or an edit: the items, then whom it told when it gave the item to a session (w_avqbr4be). */
+const assignFormatter = defineFormatter<AssignData>({
+    text(data, ctx) {
+        const lines = writeFormatter.text(data, ctx);
+        const told = data.told;
+
+        if (told !== undefined) {
+            const r = told.receipt;
+            lines.push(
+                `told the assignee: ${r.outcome} to ${told.worker.harness} ${told.worker.sessionId ?? "?"}${r.route ? ` via ${r.route}` : ""}${r.target ? ` (${r.target})` : ""}`
+            );
+        }
+
+        return lines;
+    },
+    table: (data) => writeFormatter.table?.(data) ?? { columns: [], rows: [] },
+});
+
 /** The reason and the rule of a role override the change carries, for the end of its log line. */
 function overrideNote(change: ShowResult["log"][number]): string {
     const facts = change.stamp?.facts ?? [];
@@ -398,6 +418,24 @@ function roleText(value: "anyone" | readonly string[]): string {
     return value === "anyone" ? "anyone" : value.length === 0 ? "nobody" : value.join(", ");
 }
 
+function liveWord(live: boolean | null): string {
+    return live === null ? "?" : live ? "live" : "gone";
+}
+
+/** "live  nabidky-2.0  Claude Code a1523c66  atlas-web  2026-12-15 17:40  3 items"; no title shows as such. */
+function sessionLine(row: SessionRow): string {
+    return [
+        liveWord(row.live).padEnd(4),
+        row.title !== null ? clipOneLine(escapeTerminalControls(row.title), 60) : "(no title)",
+        `${row.harnessLabel ?? row.harness} ${row.sessionId.slice(0, 8)}`,
+        row.project ?? "",
+        minuteOf(row.lastAt),
+        row.items > 0 ? `${row.items} ${row.items === 1 ? "item" : "items"}` : "",
+    ]
+        .filter((part) => part.length > 0)
+        .join("  ");
+}
+
 /** Options a door passes to a formatter that has views (`show --section`, `context --explain`, `config --explain`). */
 export interface ViewOptions {
     section?: string;
@@ -463,6 +501,9 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 rows: rows.map((row) => pickedRow({ ...row })),
             }),
         }),
+        count: defineFormatter<WorkResults["count"]>({
+            text: (d) => [`${d.count} ${d.count === 1 ? "item" : "items"}`],
+        }),
         projects: defineFormatter<string[]>({ text: (projects) => projects }),
         changes: defineFormatter<ChangesResult>({
             text: (d) =>
@@ -517,7 +558,37 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 `tags: ${data.tags.map((row) => `${row.tag} ${row.count}`).join(", ") || "-"}`,
                 `workers: ${data.workers.map((row) => `${row.worker} ${row.count}`).join(", ") || "-"}`,
                 `assignees: ${countsLine(data.assignees)}`,
+                `mentioned: ${countsLine(data.mentioned)}`,
             ],
+        }),
+        sessions: defineFormatter<SessionsResult>({
+            text: (data) =>
+                data.sessions.length === 0
+                    ? ["(no sessions)"]
+                    : [
+                          ...data.sessions.map(sessionLine),
+                          ...(data.truncated ? ["(more sessions; raise --limit)"] : []),
+                      ],
+            table: (data) => ({
+                columns: [
+                    { key: "live", title: "Live" },
+                    { key: "title", title: "Title", max: 60 },
+                    { key: "harness", title: "Harness" },
+                    { key: "session", title: "Session" },
+                    { key: "project", title: "Project" },
+                    { key: "lastAt", title: "Last active" },
+                    { key: "items", title: "Items" },
+                ],
+                rows: data.sessions.map((row) => ({
+                    live: liveWord(row.live),
+                    title: row.title ?? "",
+                    harness: row.harnessLabel ?? row.harness,
+                    session: row.sessionId,
+                    project: row.project ?? "",
+                    lastAt: minuteOf(row.lastAt),
+                    items: row.items,
+                })),
+            }),
         }),
         triage: defineFormatter<TriageRow[]>({
             text: triageText,
@@ -601,8 +672,8 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             ],
         }),
         spot: writeFormatter,
-        add: writeFormatter,
-        edit: writeFormatter,
+        add: assignFormatter,
+        edit: assignFormatter,
         move: writeFormatter,
         link: writeFormatter,
         unlink: writeFormatter,
@@ -616,6 +687,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         comment: writeFormatter,
         commentEdit: writeFormatter,
         commentDelete: writeFormatter,
+        proofEdit: writeFormatter,
         point: writeFormatter,
         unpoint: writeFormatter,
         watch: defineFormatter<WorkResults["watch"]>({
