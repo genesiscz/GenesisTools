@@ -32,6 +32,7 @@ export const HARNESS_PART_LOADING = {
     transcript: "eager",
     dialog: "eager",
     approval: "eager",
+    prompt: "eager",
 } as const satisfies {
     readonly [P in keyof HarnessPartContracts]: P extends keyof LazyPartContracts ? "lazy" : "eager";
 };

@@ -14,6 +14,12 @@ export const claudeLaunch: LaunchRecipe = {
     ],
     startPinsAccount: true,
     cmuxOpenSession: true,
+    // `tools claude run` asks to switch accounts when the account is nearly out of quota (`offerAccountSwitch`), and
+    // its account picker follows a yes.
+    quitQuestion: {
+        shows: /Do you want to switch to another account\?[^\n]*\n[^\n]*Yes \/ [●○] No|Launch Claude Code as which account\?/,
+        decline: "escape",
+    },
 
     resumeFlags: {
         "--add-dir": "value",
