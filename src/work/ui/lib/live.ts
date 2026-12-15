@@ -1,7 +1,7 @@
 /**
  * The live link of a tab to the store. The server reports every change of the journal on one event stream; the tab
  * marks the queries stale that the changed items can touch, and drops the report of a write it made itself, because
- * that write already refreshed its own queries.
+ * that write already refreshed its own queries. A hidden tab only notes what changed and reads when it shows again.
  */
 import { isOwnRequest } from "@app/work/ui/lib/api";
 import { workKeys } from "@app/work/ui/lib/hooks";
@@ -91,14 +91,40 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         let seq: number | null = null;
         let stream: FeedStatus = "connecting";
         let waiting = new Set<string>();
+        let missed = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
 
         const flush = () => {
             timer = undefined;
+
+            // A tab that nobody looks at keeps what changed and reads once when it shows again. Agents write to the
+            // journal all the time, and each change made every open tab read all its queries again: a hidden tab sent
+            // 168 requests and read 8.9 MB in 30 s, and two tabs left open for 30 minutes ended at 100% CPU and
+            // 11 GB each (2026-12-15).
+            if (document.visibilityState === "hidden") {
+                return;
+            }
+
+            if (missed) {
+                missed = false;
+                waiting = new Set();
+                void client.invalidateQueries({ queryKey: workKeys.all });
+                return;
+            }
+
             const items = [...waiting];
             waiting = new Set();
             invalidateWork(client, items);
         };
+
+        const onShown = () => {
+            if (document.visibilityState !== "hidden" && (missed || waiting.size > 0)) {
+                clearTimeout(timer);
+                flush();
+            }
+        };
+
+        document.addEventListener("visibilitychange", onShown);
 
         const show = () => {
             if (!navigator.onLine) {
@@ -123,7 +149,8 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
 
             // A hello after a gap (or from a new tab that took the stream over): changes were missed meanwhile.
             if (seq !== null && hello.seq !== seq) {
-                void client.invalidateQueries({ queryKey: workKeys.all });
+                missed = true;
+                timer ??= setTimeout(flush, LIVE_SETTLE_MS);
             }
 
             seq = hello.seq;
@@ -164,6 +191,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         return () => {
             close();
             clearTimeout(timer);
+            document.removeEventListener("visibilitychange", onShown);
             window.removeEventListener("offline", show);
             window.removeEventListener("online", show);
         };
