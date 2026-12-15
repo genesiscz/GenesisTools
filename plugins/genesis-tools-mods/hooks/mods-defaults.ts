@@ -44,6 +44,7 @@ export const MODS_DEFAULTS: ModsSettings = {
         code: "open",
         codeLines: 5,
         codeWrap: "cut",
+        codeColors: "mod",
         mark: "dot",
     },
     cacheBand: { enabled: false, warnMinutes: 10, cautionMinutes: 20, others: true },
