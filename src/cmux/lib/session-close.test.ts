@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { notePlannedQuit, PLANNED_QUIT_TTL_MS, takePlannedQuit } from "@genesiscz/utils/ai/live-sessions/planned-quit";
 import type { SessionCmuxRefs } from "@genesiscz/utils/cmux/session-refs";
 import type { TmuxListing, TmuxPaneInfo } from "@genesiscz/utils/tmux/sessions";
 import {
@@ -13,6 +14,7 @@ import {
     type TurnLookup,
     tmuxExitTarget,
 } from "./session-close";
+import { type RestartIO, type RestartReason, restartSession } from "./session-restart";
 import { openSessions, type SessionCreatedRecord, SessionNameBusyError, type SessionRecordLine } from "./session-store";
 
 function created(overrides: Partial<SessionCreatedRecord> = {}): SessionCreatedRecord {
@@ -855,4 +857,241 @@ test("the caller's own workspace is never closed, whatever case its UUID is prin
     // The control: another workspace's caller closes normally.
     const other = fake({ caller: "W-OTHER", runningChecks: 1 });
     expect((await closeSession("codex-app-ab12cd", { graceMs: 1_000 }, other.io)).outcome).toBe("closed");
+});
+
+function adoptedClaude(): AdoptedSession {
+    return {
+        ...adoptedGrok(),
+        name: "0199cc33-0000-7000-8000-000000000003",
+        agent: "claude",
+        sessionId: "0199cc33-0000-7000-8000-000000000003",
+    };
+}
+
+/** A restart's edges over the close fake: each list is answered in order, and its last answer repeats. */
+function restartFake(input: {
+    running: boolean[];
+    accounts: (string | null)[];
+    questions?: (string | null)[];
+    said?: ({ sent: true } | { sent: false; reason: string })[];
+    turn?: TurnLookup | null;
+    subject?: AdoptedSession | null;
+    forbidIrreversible?: boolean;
+}): { io: RestartIO; calls: string[] } {
+    const subject = input.subject === undefined ? adoptedClaude() : input.subject;
+    const base = fake({ adoptable: subject, turn: input.turn, forbidIrreversible: input.forbidIrreversible });
+    const next = <T>(list: T[], fallback: T): (() => T) => {
+        const left = [...list];
+        let last = fallback;
+
+        return () => {
+            const value = left.shift();
+            last = value === undefined ? last : value;
+            return last;
+        };
+    };
+    const running = next(input.running, false);
+    const account = next(input.accounts, null);
+    const question = next(input.questions ?? [], null);
+    const said = next<{ sent: true } | { sent: false; reason: string }>(input.said ?? [], { sent: true });
+    const io: RestartIO = {
+        ...base.io,
+        agentRunning: async () => running(),
+        accountNamed: async (_agent, requested) => {
+            if (requested === "nobody") {
+                throw new Error('no claude account matches "nobody" (known: work, side)');
+            }
+
+            return requested;
+        },
+        liveAccount: async () => account(),
+        launcherQuestion: async () => question(),
+        pressKey: async (_subject, key) => {
+            base.calls.push(`key ${key}`);
+        },
+        typeLine: async (_subject, line) => {
+            base.calls.push(`type ${line}`);
+        },
+        notePlannedQuit: () => {
+            base.calls.push("note");
+        },
+        say: async (_subject, text) => {
+            base.calls.push(`say ${text}`);
+            return said();
+        },
+    };
+
+    return { io, calls: base.calls };
+}
+
+const RESTART = { graceMs: 2_000, resumeMs: 10_000 };
+const RESUME_SIDE =
+    "type cd -- '/repo/app' && 'tools' 'claude' 'start' 'side' '--' '--resume' '0199cc33-0000-7000-8000-000000000003'";
+
+test("a restart quits the agent, types the harness's resume command for the account into the same tab, and checks the account", async () => {
+    // Running before the exit, gone after it, and running again once the resume command ran.
+    const { io, calls } = restartFake({ running: [true, false, false, false, true], accounts: ["work", "side"] });
+    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, io);
+
+    expect(report).toMatchObject({
+        outcome: "restarted",
+        reason: null,
+        fromAccount: "work",
+        account: "side",
+        steps: { exitSent: true, agentExited: true, questionDeclined: false, resumeTyped: true, resumed: true },
+    });
+    expect(calls.filter((call) => !call.startsWith("adopt"))).toEqual(["note", "exit /exit", RESUME_SIDE]);
+    expect(calls).not.toContain("close-surface S21");
+});
+
+test("a restart with no account resumes on the account the session runs on, and sends the message once it is taken", async () => {
+    const { io, calls } = restartFake({
+        running: [true, false, false, false, true],
+        accounts: ["work"],
+        said: [{ sent: false, reason: "session 0199cc33 has no live cmux surface" }, { sent: true }],
+    });
+    const report = await restartSession("0199cc33", { ...RESTART, message: "continue" }, io);
+
+    expect(report).toMatchObject({
+        outcome: "restarted",
+        account: "work",
+        steps: { resumed: true, messageSent: true },
+    });
+    expect(calls.filter((call) => call.startsWith("say"))).toEqual(["say continue", "say continue"]);
+    expect(report.command).toContain("'start' 'work' '--' '--resume'");
+});
+
+test("a launcher that still holds the tab with its question gets the decline key before anything is typed", async () => {
+    // The launcher outlives the agent (running stays true through the grace), asks once, then ends.
+    const { io, calls } = restartFake({
+        running: [true, true, true, true, true, true, true, false, false, true],
+        accounts: ["work", "side"],
+        questions: ["escape", null],
+    });
+    const report = await restartSession("0199cc33", { graceMs: 1_000, resumeMs: 10_000, account: "side" }, io);
+
+    expect(report).toMatchObject({ outcome: "restarted", steps: { questionDeclined: true, resumed: true } });
+    expect(calls.indexOf("key escape")).toBeGreaterThan(calls.indexOf("exit /exit"));
+    expect(calls.indexOf(RESUME_SIDE)).toBeGreaterThan(calls.indexOf("key escape"));
+    expect(report.notes).toEqual([]);
+});
+
+test("a tab that never returns to its shell gets no resume command", async () => {
+    const { io, calls } = restartFake({ running: [true], accounts: ["work"] });
+    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, io);
+
+    expect(report).toMatchObject({
+        outcome: "partial",
+        reason: "tab-busy",
+        steps: { exitSent: true, resumeTyped: false },
+    });
+    expect(calls.some((call) => call.startsWith("type"))).toBe(false);
+    expect(report.notes.join(" ")).toContain("'start' 'side'");
+});
+
+test("a restart refuses before any exit: a running turn, an unknown account, no account at all, tmux, no session", async () => {
+    const cases: { label: string; fake: Parameters<typeof restartFake>[0]; account?: string; reason: RestartReason }[] =
+        [
+            {
+                label: "running turn",
+                fake: {
+                    running: [true],
+                    accounts: ["work"],
+                    turn: { kind: "read", sessionId: "s-1", state: "RUNNING" },
+                },
+                account: "side",
+                reason: "turn-running",
+            },
+            {
+                label: "unknown account",
+                fake: { running: [true], accounts: ["work"] },
+                account: "nobody",
+                reason: "no-account",
+            },
+            {
+                label: "keychain login, no --account",
+                fake: { running: [true], accounts: [null] },
+                reason: "no-account",
+            },
+            {
+                label: "tmux",
+                fake: {
+                    running: [true],
+                    accounts: ["work"],
+                    subject: { ...adoptedClaude(), tmuxSession: "work-claude" },
+                },
+                account: "side",
+                reason: "tmux",
+            },
+            {
+                label: "no session",
+                fake: { running: [true], accounts: ["work"], subject: null },
+                account: "side",
+                reason: "not-found",
+            },
+        ];
+
+    for (const entry of cases) {
+        const { io, calls } = restartFake({ ...entry.fake, forbidIrreversible: true });
+        const report = await restartSession("0199cc33", { ...RESTART, account: entry.account }, io);
+
+        expect({ label: entry.label, outcome: report.outcome, reason: report.reason }).toEqual({
+            label: entry.label,
+            outcome: "refused",
+            reason: entry.reason,
+        });
+        expect(calls.some((call) => call.startsWith("type") || call.startsWith("key"))).toBe(false);
+    }
+});
+
+test("a draft in the tab refuses the restart with cmux's own word, and a failed quit says how to resume", async () => {
+    const draft = restartFake({ running: [true], accounts: ["work"] });
+    draft.io.sendExit = async () => {
+        throw new Error(
+            "cmux paste failed (1): the agent prompt in surface:21 holds text someone is typing, so nothing was sent"
+        );
+    };
+    const refused = await restartSession("0199cc33", { ...RESTART, account: "side" }, draft.io);
+
+    expect(refused).toMatchObject({ outcome: "refused", reason: "draft-present", steps: { resumeTyped: false } });
+
+    const broken = restartFake({ running: [true], accounts: ["work"] });
+    broken.io.sendExit = async () => {
+        throw new Error("cmux paste timed out");
+    };
+    const failed = await restartSession("0199cc33", { ...RESTART, account: "side" }, broken.io);
+
+    expect(failed).toMatchObject({ outcome: "partial", reason: "quit-failed" });
+    expect(failed.notes.join(" ")).toContain("'start' 'side' '--' '--resume'");
+    expect(broken.calls.some((call) => call.startsWith("type"))).toBe(false);
+});
+
+test("a restart dry run names the resume command and quits nothing; a wrong account after the resume is partial", async () => {
+    const planned = restartFake({ running: [true], accounts: ["work"], forbidIrreversible: true });
+    const plan = await restartSession("0199cc33", { ...RESTART, account: "side", dryRun: true }, planned.io);
+
+    expect(plan).toMatchObject({ outcome: "planned", dryRun: true, steps: { exitSent: false } });
+    expect(plan.notes.join(" ")).toContain("'start' 'side' '--' '--resume'");
+    expect(planned.calls).not.toContain("note");
+
+    const wrong = restartFake({ running: [true, false, false, false, true], accounts: ["work", "work"] });
+    const report = await restartSession("0199cc33", { ...RESTART, account: "side" }, wrong.io);
+
+    expect(report).toMatchObject({
+        outcome: "partial",
+        reason: "not-resumed",
+        steps: { resumeTyped: true, resumed: false },
+    });
+});
+
+test("a planned quit note is taken once, within its time", () => {
+    const id = `0199dd44-0000-7000-8000-${String(Date.now()).padStart(12, "0")}`;
+
+    expect(takePlannedQuit("claude", id, 1_000)).toBe(false);
+    notePlannedQuit("claude", id, 1_000);
+    expect(takePlannedQuit("codex", id, 2_000)).toBe(false);
+    expect(takePlannedQuit("claude", id, 2_000)).toBe(true);
+    expect(takePlannedQuit("claude", id, 2_500)).toBe(false);
+    notePlannedQuit("claude", id, 10_000);
+    expect(takePlannedQuit("claude", id, 10_000 + PLANNED_QUIT_TTL_MS)).toBe(false);
 });

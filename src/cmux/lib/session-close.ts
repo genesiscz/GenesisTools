@@ -35,7 +35,8 @@ export interface CloseReport {
     tmuxSession: string | null;
     dryRun: boolean;
     steps: CloseSteps;
-    outcome: "closed" | "refused" | "partial" | "planned";
+    /** `quit`: the agent was asked to quit and its tab stays open (`keepOpen`, a restart). */
+    outcome: "closed" | "refused" | "partial" | "planned" | "quit";
     reason: CloseReason | null;
     /** Text for a human: why it refused, or what stays behind (a tmux session). */
     notes: string[];
@@ -352,6 +353,8 @@ function errorText(error: unknown): string {
 
 export interface CloseOptions {
     force?: boolean;
+    /** Quit the agent and leave its workspace and surface open: `agents restart` resumes the session in that tab. */
+    keepOpen?: boolean;
     killTmux?: boolean;
     dryRun?: boolean;
     graceMs: number;
@@ -683,11 +686,13 @@ async function closeTarget(input: {
     if (options.dryRun) {
         report.outcome = "planned";
         report.notes.push(
-            adopted && record
-                ? `would quit the agent and close its surface ${record.surface} (the workspace stays)`
-                : listed
-                  ? `would quit the agent and close ${report.workspace}`
-                  : `${report.workspace} is already gone`
+            options.keepOpen && record
+                ? `would quit the agent in ${record.surface} and leave the tab open`
+                : adopted && record
+                  ? `would quit the agent and close its surface ${record.surface} (the workspace stays)`
+                  : listed
+                    ? `would quit the agent and close ${report.workspace}`
+                    : `${report.workspace} is already gone`
         );
         return report;
     }
@@ -721,6 +726,12 @@ async function closeTarget(input: {
         }
     } else if (record) {
         report.steps.agentExited = true;
+    }
+
+    // A restart stops here: the agent quit, or under --force was asked to, and nothing is closed.
+    if (options.keepOpen) {
+        report.outcome = "quit";
+        return report;
     }
 
     if ((adopted && record) || listed) {

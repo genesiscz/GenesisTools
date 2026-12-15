@@ -34,6 +34,8 @@ import {
     type SessionNewResult,
     startDevSession,
 } from "../lib/session-new";
+import { type RestartReport, restartSession } from "../lib/session-restart";
+import { liveSessionRestartIO } from "../lib/session-restart-live";
 import { fileSessionStore, openSessions, type SessionProviderBlocks, type SessionStore } from "../lib/session-store";
 
 const { log } = logger.scoped("cmux-session");
@@ -297,6 +299,105 @@ async function runSessionClose(query: string, options: CloseFlags): Promise<void
     await out.flush();
 }
 
+interface RestartFlags {
+    account?: string;
+    fromAccount?: string;
+    then?: string;
+    force?: boolean;
+    grace?: string;
+    dryRun?: boolean;
+    json?: boolean;
+}
+
+/** How long a resumed agent may take to show up in its tab: the launcher's account checks, then the agent's start. */
+const RESTART_RESUME_MS = 60_000;
+
+function restartLine(report: RestartReport): string {
+    const accounts =
+        report.account && report.fromAccount !== report.account
+            ? `${report.fromAccount ?? "no account"} -> ${report.account}`
+            : (report.account ?? "");
+
+    return `${report.outcome}  ${report.session}  ${report.surface ?? ""}  ${accounts}${report.reason ? `  (${report.reason})` : ""}`;
+}
+
+async function runSessionRestart(queries: string[], options: RestartFlags): Promise<void> {
+    const grace = options.grace === undefined ? 10 : Number(options.grace);
+
+    if (!Number.isFinite(grace) || grace < 0) {
+        out.error(`--grace must be a non-negative number of seconds (got ${options.grace})`);
+        process.exitCode = 2;
+        return;
+    }
+
+    const io = liveSessionRestartIO(fileSessionStore());
+    const from = blank(options.fromAccount);
+    const targets = [...queries];
+
+    if (from) {
+        // Every agent session that runs on that account now, read from each agent's own process. The tab this command
+        // runs in is never one of them: `adopt` leaves it out.
+        const inventory = await sessionInventory({ readScreen: false });
+
+        for (const session of [...inventory.recorded, ...inventory.adoptable]) {
+            const subject = session.sessionId ? await io.adopt?.(session.sessionId) : null;
+
+            if (subject && (await io.liveAccount(subject)) === from) {
+                targets.push(subject.sessionId);
+            }
+        }
+    }
+
+    const unique = [...new Set(targets)];
+
+    if (unique.length === 0) {
+        out.error(
+            from
+                ? `no agent session in another tab runs on account ${from}`
+                : `name a session, or every session of an account: ${toolCommand("cmux", "agents", "restart")} --from-account <name> --account <name>`
+        );
+        process.exitCode = 1;
+        return;
+    }
+
+    const reports: RestartReport[] = [];
+
+    // One after another: each restart types into a tab and waits for it, and a failure should not hide in a crowd.
+    for (const query of unique) {
+        const report = await restartSession(
+            query,
+            {
+                account: blank(options.account),
+                message: blank(options.then),
+                force: options.force,
+                dryRun: options.dryRun,
+                graceMs: grace * 1000,
+                resumeMs: RESTART_RESUME_MS,
+            },
+            io
+        );
+        reports.push(report);
+
+        if (!options.json) {
+            out.println(restartLine(report));
+
+            for (const note of report.notes) {
+                out.println(`  ${note}`);
+            }
+        }
+    }
+
+    if (options.json) {
+        out.result(reports);
+    }
+
+    if (reports.some((report) => report.outcome === "refused" || report.outcome === "partial")) {
+        process.exitCode = 1;
+    }
+
+    await out.flush();
+}
+
 /** `--agent`: one of SESSION_AGENT_IDS, undefined when absent, null when refused (a typo used to list nothing). */
 function agentFlag(given: string | boolean | undefined, subcommand: string) {
     return pickEnumFlag({
@@ -475,7 +576,7 @@ async function guarded(run: () => Promise<void>): Promise<void> {
 export function registerAgentsCommand(program: Command): void {
     const agents = program
         .command("agents")
-        .description("Start, list and close Claude, Grok or Codex sessions in cmux workspaces");
+        .description("Start, list, restart and close Claude, Grok or Codex sessions in cmux workspaces");
 
     addNewOptions(
         agents
@@ -534,4 +635,20 @@ export function registerAgentsCommand(program: Command): void {
     ).action(async (query: string, options: CloseFlags) => {
         await guarded(() => runSessionClose(query, options));
     });
+
+    agents
+        .command("restart [sessions...]")
+        .description(
+            "Quit the agent and resume the same session in the same tab, on --account when given (a session id, surface or workspace ref; or every session of --from-account). The model of its last turn is kept"
+        )
+        .option("--account <name>", "The account to resume on (default: the account the session runs on now)")
+        .option("--from-account <name>", "Restart every agent session in another tab that runs on this account now")
+        .option("--then <text>", "A message to send to the session once it runs again, such as continue")
+        .option("--force", "Also quit an agent in the middle of a turn, or one whose turn state cannot be read")
+        .option("--grace <seconds>", "How long to wait for the agent to quit", "10")
+        .option("--dry-run", "Print the checks and the resume command, quit nothing")
+        .option("--json", "Print the reports as JSON")
+        .action(async (queries: string[], options: RestartFlags) => {
+            await guarded(() => runSessionRestart(queries, options));
+        });
 }

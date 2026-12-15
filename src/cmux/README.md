@@ -152,6 +152,7 @@ each pane's command and drift, and touch nothing). It saves its capture as profi
 | `agents new <agent>` | Start `claude`, `codex` or `grok` in a background workspace |
 | `agents list` | Sessions `agents new` opened that are not closed yet |
 | `agents status` | Every agent session's title, state, last activity and last assistant message |
+| `agents restart [sessions...]` | Quit the agent and resume the same session in the same tab, on another account when asked |
 | `agents close <session>` | Quit the agent, then close its workspace (an adopted session: its surface) |
 | `launch [claudeArgs...]` | Print the command that starts Claude in a new surface; `--open` runs it |
 
@@ -162,6 +163,8 @@ tools cmux agents new claude --repo ~/Projects/app --account work --name fix-log
 tools cmux agents new codex --repo ~/Projects/app --account work --prompt-file ./task.md
 tools cmux agents list --all
 tools cmux agents status
+tools cmux agents restart 0199cc33 --account side --dry-run   # the checks and the resume command, nothing quits
+tools cmux agents restart --from-account work --account side   # every session of one account, onto another
 tools cmux agents close fix-login --dry-run
 ```
 
@@ -183,6 +186,18 @@ tools cmux agents close fix-login --dry-run
 
 `agents list` takes `--agent <id>` (one agent only), `--all` (also every agent session `agents new` did not open,
 which `close` can adopt) and `--json`. `agents status` takes `--agent <id>` and `--json`.
+
+`agents restart [sessions...]` takes session ids, surfaces or workspace refs, and these flags:
+
+| Flag | Meaning |
+|------|---------|
+| `--account <name>` | The account to resume on (default: the account the session runs on now) |
+| `--from-account <name>` | Restart every agent session in another tab that runs on this account now |
+| `--then <text>` | A message to send to the session once it runs again, such as `continue` |
+| `--force` | Also quit an agent in the middle of a turn, or one whose turn state cannot be read |
+| `--grace <seconds>` | How long to wait for the agent to quit (default `10`) |
+| `--dry-run` | Print the checks and the resume command; quit nothing |
+| `--json` | Print the reports as JSON |
 
 `agents close <session>` takes a session name, a session id, a surface or a workspace ref, and these flags:
 
@@ -542,6 +557,21 @@ that now runs another agent, a session another `agents` command is starting or c
 to be a different one, and an adopted session whose surface is gone or is now another surface. The report's
 outcome is `closed`, `planned` (a dry run), `refused`, or `partial` (the agent did not quit in time, or a tmux
 session was left behind). The transcript always stays.
+
+`agents restart` quits the agent with the same checks as `close` (a running turn is refused without `--force`) and
+leaves the tab open. It waits for the tab's shell and types the harness's own resume command there:
+`cd -- <session folder> && tools <agent> start <account> -- --resume <id>`. It names no model, because the launcher
+keeps the model of the session's last turn. `--account` names the account to resume on, and it is checked against
+the configured accounts before anything quits. `--from-account <name>` selects every agent session in another tab
+whose agent process runs on that account now. `tools claude run` asks "Do you want to switch to another account?"
+after Claude quits on an account that is nearly out of quota. A restart notes its quit first, under
+`~/.genesis-tools/<agent>/planned-quits/`, so the launcher asks nothing; a launcher that started before that note
+existed still asks, and the restart answers it with Escape. Nothing is typed while the tab is not at its shell. At
+the end it checks that the agent runs in the tab on the wanted account, read from the agent's own process, and
+`--then <text>` sends a message once the session takes input. It never restarts the tab it runs in, and it refuses
+a session inside tmux. The report's outcome is `restarted`, `planned` (a dry run), `refused`, or `partial`:
+`tab-busy` (the tab did not return to its shell, so nothing was typed) or `not-resumed` (the agent did not come back
+on that account). The report carries the resume command for those cases.
 
 `launch` builds one quoted command line:
 `cd <cwd> && tools claude run <account> [-r <query>] [-m <model>] [run-args] -- [-n <name>] [claude-args] <prompt>`.
