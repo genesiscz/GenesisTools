@@ -163,6 +163,10 @@ package func runRecorder(_ args: [String]) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         HangWatch.start()
+        // The editor and library windows join the GenesisTools window cycle (⌘` / ⌥⇥) and the Cmd+Tab hand-off, as the
+        // review and settings windows do: without it no other face knew an editor window had focus, so Cmd+Tab back
+        // to GenesisTools showed the hub or the window before it, never the editor.
+        WindowCycle.install()
         recorderInstance.serve { forwarded in
             let next = RecorderRequest.parse(forwarded)
             MainActor.assumeIsolated {
@@ -273,7 +277,8 @@ final class EditorWindows: NSObject, NSWindowDelegate {
             self.writeOpenState(front: window.isKeyWindow ? window : nil)
         }
         if wanted {
-            NSApp.setActivationPolicy(.regular)
+            // One Dock tile for the app (DockTile): .regular only while no hub runs and this face holds the tile.
+            NSApp.setActivationPolicy(DockTile.policy(for: .window))
             focus(window)
         } else {
             window.orderBack(nil)
@@ -378,8 +383,7 @@ final class EditorWindows: NSObject, NSWindowDelegate {
     }
 
     private func focus(_ window: NSWindow) {
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        EditorFront.bring(window)
     }
 
     static func makeWindow(model: EditorModel, size: NSSize) -> NSWindow {
