@@ -156,7 +156,7 @@ export function AppSidebar({
                                                         {item.title}
                                                     </span>
                                                     {item.accessoryLabel && (
-                                                        <span className="ml-auto shrink-0 text-[10px] font-mono text-amber-500/70">
+                                                        <span className="ml-auto shrink-0 text-[10px] font-mono text-sidebar-foreground/70">
                                                             {item.accessoryLabel}
                                                         </span>
                                                     )}

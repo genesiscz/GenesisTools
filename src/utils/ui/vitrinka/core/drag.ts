@@ -17,7 +17,7 @@
 // DESIGN.md § Motion, reorder, regroup, drag siblings). LAZY-ONLY: @dnd-kit is not on the PM first
 // paint, so only a lazy module (Kanban, a lane's view) imports this file.
 import { useMemo } from "react";
-import { KeyboardSensor, PointerSensor, TouchSensor, defaultAnnouncements, pointerWithin, useSensor, useSensors, type Announcements, type Collision, type CollisionDetection, type DragEndEvent, type DropAnimation, type DroppableContainer, type KeyboardCoordinateGetter, type Over, type SensorDescriptor, type SensorOptions } from "@dnd-kit/core";
+import { KeyboardSensor, PointerSensor, TouchSensor, defaultAnnouncements, pointerWithin, useSensor, useSensors, type Announcements, type Collision, type CollisionDetection, type DragEndEvent, type DropAnimation, type DroppableContainer, type KeyboardCoordinateGetter, type Over, type SensorDescriptor, type SensorOptions, type UniqueIdentifier } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { motionOff, token, tokenMs } from "./motion";
 
@@ -127,8 +127,9 @@ export function dragEndOver(e: Pick<DragEndEvent, "activatorEvent" | "collisions
  *  which holds it for the words: dnd-kit calls the DndContext's onDragEnd
  *  before its live region's monitor, in the same batch. The words read it
  *  once; an end no handler placed says dnd-kit's own. */
-export function dropWords(): { end: (e: Pick<DragEndEvent, "activatorEvent" | "collisions" | "over">) => Over | null; announcements: Announcements } {
+export function dropWords(names?: DragNames): { end: (e: Pick<DragEndEvent, "activatorEvent" | "collisions" | "over">) => Over | null; announcements: Announcements } {
   let placed: { over: Over | null } | null = null;
+  const words = names ? namedAnnouncements(names) : defaultAnnouncements;
   return {
     end: (e) => {
       const over = dragEndOver(e);
@@ -136,20 +137,57 @@ export function dropWords(): { end: (e: Pick<DragEndEvent, "activatorEvent" | "c
       return over;
     },
     announcements: {
-      ...defaultAnnouncements,
+      ...words,
       onDragEnd: ({ active, over }) => {
         const at = placed ? placed.over : over;
         placed = null;
-        return defaultAnnouncements.onDragEnd({ active, over: at });
+        return words.onDragEnd({ active, over: at });
       },
     },
   };
 }
 
 /** dropWords for one DndContext: `end` in its onDragEnd, `announcements`
- *  in its `accessibility`; the same pair every render. */
-export function useDropWords(): ReturnType<typeof dropWords> {
-  return useMemo(dropWords, []);
+ *  in its `accessibility`; the same pair while `names` keeps its identity
+ *  (a host builds it with useMemo). */
+export function useDropWords(names?: DragNames): ReturnType<typeof dropWords> {
+  return useMemo(() => dropWords(names), [names]);
+}
+
+/** What a drag's words name, in a person's words. dnd-kit says a row by its
+ *  id, which on a tree is a key path ("w_a>w_b"): a screen reader heard
+ *  "Draggable item w_a>w_b was dropped." (w_ay1a5sjb). */
+export interface DragNames {
+  /** The moved thing, or the droppable under it: its title. Undefined says
+   *  the id, as dnd-kit would. */
+  item: (id: UniqueIdentifier) => string | undefined;
+  /** Where a drop lands now, completing "… is" and "… was dropped"
+   *  ("into Payment step", "before Coupon field", "at the top"). Read at each
+   *  announcement, so a surface whose places are not droppables (the row
+   *  under the pointer) says its own; null or undefined falls back to the
+   *  droppable dnd-kit names, or to nothing. */
+  place?: (over: Over | null) => string | null | undefined;
+}
+
+/** dnd-kit's announcements, with the moved thing and where it lands by name. */
+export function namedAnnouncements(names: DragNames): Announcements {
+  const said = (id: UniqueIdentifier) => {
+    const name = names.item(id);
+    return name ? `"${name}"` : `item ${String(id)}`;
+  };
+  const where = (over: Over | null) => names.place?.(over) ?? (over ? `over ${said(over.id)}` : null);
+  return {
+    onDragStart: ({ active }) => `Picked up ${said(active.id)}.`,
+    onDragOver: ({ active, over }) => {
+      const at = where(over);
+      return at ? `${said(active.id)} is ${at}.` : `${said(active.id)} is no longer over a place to drop it.`;
+    },
+    onDragEnd: ({ active, over }) => {
+      const at = where(over);
+      return at ? `${said(active.id)} was dropped ${at}.` : `${said(active.id)} was dropped.`;
+    },
+    onDragCancel: ({ active }) => `Dragging was cancelled. ${said(active.id)} went back to its place.`,
+  };
 }
 
 /** The `over` the last rendered move implies: its first collision, as
