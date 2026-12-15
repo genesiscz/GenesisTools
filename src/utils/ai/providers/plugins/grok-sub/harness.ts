@@ -29,7 +29,8 @@ export const grokHarness: HarnessDriver<"grok"> = {
     parts: {
         locate: deferredLocator("grok-locate", "grokLocate"),
         parse: () => import("@genesiscz/utils/agent-sessions/readers/grok-parse").then((m) => m.grokParse),
-        turnState: { read: grokTurnState },
+        // Grok's chat history holds only the records of its turns.
+        turnState: { read: grokTurnState, holdsTurn: (records) => records.length > 0 },
         launch: grokLaunch,
         transcript: {
             recordsTerminalEvent: true,

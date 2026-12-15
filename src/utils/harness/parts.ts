@@ -11,7 +11,7 @@ import type {
     TranscriptSource,
 } from "@genesiscz/utils/ai/transcripts/resolve";
 import type { TitledSession, TitleSearch } from "@genesiscz/utils/ai/transcripts/session-title";
-import type { TurnSnapshot, TurnStateInput } from "@genesiscz/utils/ai/transcripts/turn-state-types";
+import type { JsonRecord, TurnSnapshot, TurnStateInput } from "@genesiscz/utils/ai/transcripts/turn-state-types";
 import type { TranscriptTurn } from "@genesiscz/utils/ai/transcripts/types";
 import type { WorkerCapabilities } from "@genesiscz/utils/worker/capabilities";
 
@@ -88,6 +88,12 @@ export interface TranscriptParser {
 /** E: the state of the newest turn, read from a bounded tail of the transcript. */
 export interface TurnStateReader {
     read(input: TurnStateInput): TurnSnapshot;
+    /**
+     * Whether these tail records hold a record of the conversation. A tail of bookkeeping alone says nothing about the
+     * last turn (a Claude session idle for days, while every plugin reload appends a notice), so `readTurnState`
+     * reads a longer tail then. A harness whose log holds only turn records answers for any record at all.
+     */
+    holdsTurn(records: ReadonlyArray<JsonRecord>): boolean;
     /** How many tail bytes the reader needs; `TURN_TAIL_BYTES` when absent. */
     readonly tailBytes?: number;
 }

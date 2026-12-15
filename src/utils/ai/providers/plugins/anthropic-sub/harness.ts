@@ -1,5 +1,5 @@
 import { isClaude, resolveClaudeContext } from "@genesiscz/utils/agent/hosts/claude";
-import { claudeTurnState } from "@genesiscz/utils/agent-sessions/readers/claude-turn-state";
+import { claudeHoldsTurn, claudeTurnState } from "@genesiscz/utils/agent-sessions/readers/claude-turn-state";
 import { deferredLocator, deferredPeerSession } from "@genesiscz/utils/harness/deferred";
 import { interpreterScriptIndex } from "@genesiscz/utils/harness/interpreter-entry";
 import type { HarnessDriver } from "@genesiscz/utils/harness/types";
@@ -37,7 +37,7 @@ export const claudeHarness: HarnessDriver<"claude"> = {
     parts: {
         locate: deferredLocator("claude-locate", "claudeLocate"),
         parse: () => import("@genesiscz/utils/agent-sessions/readers/claude-parse").then((m) => m.claudeParse),
-        turnState: { read: claudeTurnState },
+        turnState: { read: claudeTurnState, holdsTurn: claudeHoldsTurn },
         launch: claudeLaunch,
         transcript: {
             recordsTerminalEvent: false,

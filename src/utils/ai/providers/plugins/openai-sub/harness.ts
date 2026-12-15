@@ -30,7 +30,8 @@ export const codexHarness: HarnessDriver<"codex"> = {
     parts: {
         locate: deferredLocator("codex-locate", "codexLocate"),
         parse: () => import("@genesiscz/utils/agent-sessions/readers/codex-parse").then((m) => m.codexParse),
-        turnState: { read: codexTurnState },
+        // A rollout holds only the records of its turns.
+        turnState: { read: codexTurnState, holdsTurn: (records) => records.length > 0 },
         launch: codexLaunch,
         transcript: {
             recordsTerminalEvent: true,

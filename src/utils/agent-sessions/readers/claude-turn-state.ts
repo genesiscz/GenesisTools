@@ -58,6 +58,11 @@ function isConversation(record: JsonRecord): boolean {
     return typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type) && record.isCompactSummary !== true;
 }
 
+/** Whether a tail holds a record of the conversation, and not only the bookkeeping Claude Code writes after a turn. */
+export function claudeHoldsTurn(records: ReadonlyArray<JsonRecord>): boolean {
+    return records.some(isConversation);
+}
+
 /**
  * Claude transcript records, oldest first, as events.
  *

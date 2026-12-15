@@ -382,6 +382,22 @@ describe("readTurnState", () => {
         expect(readTurnState("claude", join(dir, "missing.jsonl"), { stallTimeoutMs: 900_000 })).toBeNull();
     });
 
+    it("a finished turn under more bookkeeping than one tail holds still reads as finished", () => {
+        const dir = mkdtempSync(join(tmpdir(), "turn-state-"));
+        const file = join(dir, "idle.jsonl");
+        const turn = [claudeUser(0), claudeAssistant(5, [{ type: "text", text: "done" }], "end_turn")];
+        // What a session idle for days collects after its last reply: a notice per plugin reload.
+        const notice = { type: "system", subtype: "informational", timestamp: iso(60), content: "x".repeat(1000) };
+        const notices = Array.from({ length: 320 }, () => notice);
+        writeFileSync(file, `${[...turn, ...notices].map((line) => SafeJSON.stringify(line)).join("\n")}\n`);
+
+        const snap = readTurnState("claude", file, { stallTimeoutMs: 900_000 });
+
+        expect(snap?.state).toBe("AWAITING-INPUT");
+        expect(snap?.turnEnded).toBe(true);
+        expect(snap?.lastText).toBe("done");
+    });
+
     it("gives a Grok turn the byte offset its opening record starts at, so a repeated prompt in one second is told apart", () => {
         const dir = mkdtempSync(join(tmpdir(), "turn-state-"));
         const file = join(dir, "grok.jsonl");
