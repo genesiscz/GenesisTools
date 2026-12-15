@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { faceTooltip, personRows, workerFace, workerText } from "@app/work/ui/components/worker-face";
 import {
     type ChangeRow,
     changeActorLabel,
     changeBucket,
+    changeWho,
     digestOf,
+    moveWords,
     parseSeen,
+    pointedTitles,
 } from "@app/work/ui/features/activity/activity-model";
+import type { SessionRow } from "@genesiscz/utils/work/sessions";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { attentionLines, myWork, projectStats, sortProjectStats, workerCards, workerLastSeen } from "./needs-model";
 import {
@@ -24,6 +29,7 @@ import {
 } from "./overview-model";
 import { moveProject, orderProjects, projectCounts, titleCount } from "./sidebar-projects";
 import { workerAnchor } from "./WorkerLink";
+import { actorOf, cardPasses, parseWorkersSearch, sessionPasses } from "./workers-filter";
 
 function triageRow(ref: string, group: TriageRow["group"], extra: Partial<TriageRow> = {}): TriageRow {
     return {
@@ -356,18 +362,49 @@ describe("activity", () => {
         expect(changeActorLabel({ actor: "fix the login" })).toBe("fix the login");
     });
 
-    test("the digest counts the others' changes per bucket and leaves the owner's out", () => {
+    test("the digest counts the others' changes per bucket, the items per project, and leaves the owner's out", () => {
         const digest = digestOf([
             change(1, { kind: "moved", data: { to: "fixed" } }),
             change(2, { kind: "moved", data: { to: "fixed" }, item: "w_1" }),
             change(3, { kind: "created", data: { state: "spotted" }, project: "api" }),
             change(4, { actor: "owner", surface: "web" }),
         ]);
-        expect(digest).toMatchObject({ total: 3, items: 2, own: 1, projects: { web: 2, api: 1 } });
+        // Two changes on one item of web: the project line counts the item once, as the head's "2 items" does.
+        expect(digest).toMatchObject({ total: 3, items: 2, own: 1, projects: { web: 1, api: 1 } });
         expect(digest.lines).toEqual([
             { bucket: "fixed", count: 2, items: 1 },
             { bucket: "spotted", count: 1, items: 1 },
         ]);
+    });
+
+    test("a move reads in the digest's words, and a line names the item it points to and who wrote it", () => {
+        expect(moveWords("open", "done")).toBe("finished it");
+        expect(moveWords("active", "dropped")).toBe("dropped it");
+        expect(moveWords("spotted", "open")).toBe("accepted it");
+        expect(moveWords("fixed", "spotted")).toBe("moved it from fixed to spotted");
+        expect(pointedTitles({ data: { kind: "parent", to: "w_p" }, toTitle: "Checkout redesign" })).toEqual(
+            new Map([["w_p", "Checkout redesign"]])
+        );
+        expect(pointedTitles({ data: { set: { parent: "w_q" } }, toTitle: "Payment step" }).get("w_q")).toBe(
+            "Payment step"
+        );
+        expect(pointedTitles({ data: { from: "open", to: "done" } }).size).toBe(0);
+        expect(changeWho({ actor: "owner", surface: "web" })).toMatchObject({ kind: "owner", harness: "web" });
+        expect(
+            changeWho({
+                actor: "billing cleanup",
+                surface: "claude-code",
+                session: "a1523c66-1111-4222-8333-944445555666",
+            })
+        ).toMatchObject({
+            kind: "agent",
+            sessionId: "a1523c66-1111-4222-8333-944445555666",
+            sessionTitle: "billing cleanup",
+        });
+        expect(changeWho(change(1, {}))).toMatchObject({
+            sessionId: "3f4e9da4-89b7-462b-a99f-f730998b02a0",
+            sessionTitle: null,
+        });
     });
 
     test("the stored last look reads back, and junk reads as none", () => {
@@ -431,5 +468,202 @@ describe("the workers page", () => {
         expect(workerLastSeen(changes, "Owner · cli")).toBeUndefined();
         expect(workerLastSeen(changes, "grok 0000aaaa")).toBeUndefined();
         expect(workerAnchor("Owner · web")).toBe("worker-owner-web");
+    });
+});
+
+describe("one face for a worker, and the groups of the person picker (UX round 4, point 12)", () => {
+    const ROWS: SessionRow[] = [
+        {
+            sessionId: "a1523c66-1111-4222-8333-944445555666",
+            harness: "claude-code",
+            harnessLabel: "Claude Code",
+            title: "billing cleanup",
+            project: "atlas-web",
+            model: "model-a",
+            lastAt: "2026-12-15T11:58:00.000Z",
+            live: true,
+            items: 3,
+            projects: ["atlas-web"],
+        },
+        {
+            sessionId: "485b5586-1111-4222-8333-944445555666",
+            harness: "claude-code",
+            harnessLabel: "Claude Code",
+            title: null,
+            project: null,
+            model: null,
+            lastAt: "2026-12-14T09:00:00.000Z",
+            live: false,
+            items: 1,
+            projects: ["atlas-web"],
+        },
+        {
+            sessionId: "01a1c884-1111-4222-8333-944445555666",
+            harness: "codex",
+            harnessLabel: "Codex",
+            title: "nightly sweep",
+            project: "orchard",
+            model: null,
+            lastAt: "2026-12-15T11:00:00.000Z",
+            live: true,
+            items: 0,
+            projects: [],
+        },
+    ];
+
+    test("a label, a whole id and a stamp find the title; an unknown session keeps its short id and invents nothing", () => {
+        expect(workerFace("claude-code a1523c66", ROWS)).toMatchObject({
+            kind: "session",
+            title: "billing cleanup",
+            sessionId: ROWS[0].sessionId,
+            shortId: "a1523c66",
+            label: "claude-code a1523c66",
+            live: true,
+        });
+        expect(workerFace(ROWS[2].sessionId, ROWS)).toMatchObject({ title: "nightly sweep", label: "codex 01a1c884" });
+        expect(
+            workerFace(
+                {
+                    kind: "agent",
+                    harness: "claude-code",
+                    sessionId: ROWS[1].sessionId,
+                    sessionTitle: "from the stamp",
+                    model: "model-b",
+                },
+                ROWS
+            )
+        ).toMatchObject({ title: "from the stamp", model: "model-b", sessionId: ROWS[1].sessionId });
+        expect(workerFace("claude-code 7399934a", ROWS)).toMatchObject({
+            kind: "session",
+            title: null,
+            sessionId: null,
+        });
+        expect(workerFace("claude-code 7399934a", null).label).toBe("claude-code 7399934a");
+        expect(workerFace("Owner · web", ROWS)).toMatchObject({ kind: "owner", text: "Owner · web" });
+        // The store stamps an owner's claim "web ?": the face says the owner's words and keeps the stamp for the link.
+        expect(workerFace("web ?", ROWS)).toMatchObject({ kind: "owner", text: "Owner · web", label: "web ?" });
+        expect(workerText("web ?")).toBe("Owner · web");
+        expect(workerText("claude-code 7399934a")).toBe("claude-code 7399934a");
+        expect(workerFace("alice", ROWS)).toMatchObject({ kind: "name", text: "alice" });
+        expect(faceTooltip(workerFace("claude-code a1523c66", ROWS))).toContain(ROWS[0].sessionId);
+    });
+
+    test("the picker lists live sessions first, then who worked here, then the words; typing finds an id or a project", () => {
+        const base = {
+            sessions: ROWS,
+            workers: ["claude-code 485b5586", "Owner · web"],
+            names: ["alice"],
+            project: "atlas-web",
+            needle: "",
+            sessionAs: "label" as const,
+            sessionsOnly: false,
+        };
+
+        expect(personRows(base).map((row) => [row.group, row.value])).toEqual([
+            ["live", "claude-code a1523c66"],
+            ["live", "codex 01a1c884"],
+            ["before", "claude-code 485b5586"],
+            ["before", "Owner · web"],
+            ["before", "alice"],
+            ["words", "owner"],
+            ["words", "lead"],
+            ["words", "worker"],
+            ["words", "poster"],
+        ]);
+        expect(personRows({ ...base, needle: "485b" }).map((row) => row.value)).toEqual(["claude-code 485b5586"]);
+        expect(
+            personRows({ ...base, needle: "orchard", sessionAs: "id", sessionsOnly: true }).map((row) => row.value)
+        ).toEqual([ROWS[2].sessionId]);
+        expect(personRows({ ...base, sessionsOnly: true }).some((row) => row.face.kind !== "session")).toBe(false);
+    });
+});
+
+describe("the Workers page filter (UX round 4, point 6)", () => {
+    const session: SessionRow = {
+        sessionId: "a1523c66-1111-4222-8333-944445555666",
+        harness: "claude-code",
+        harnessLabel: "Claude Code",
+        title: "billing cleanup",
+        project: "atlas-web",
+        model: null,
+        lastAt: "2026-12-15T11:58:00.000Z",
+        live: true,
+        items: 1,
+        projects: ["atlas-web"],
+    };
+    const card = (worker: string, goneClaims = 0) => ({
+        worker,
+        claims: [
+            {
+                ref: "w_aaaa0001",
+                project: "atlas-web",
+                title: "a claim",
+                type: "task",
+                since: "2026-12-15T10:00:00.000Z",
+                updated: "2026-12-15T10:00:00.000Z",
+            },
+        ],
+        oldest: "2026-12-15T10:00:00.000Z",
+        lastChange: "2026-12-15T10:00:00.000Z",
+        gone: goneClaims > 0,
+        goneClaims,
+    });
+    const all = { q: "", show: "all" as const };
+
+    test("the address keeps only the filters it knows, so an old or a hand-made link still opens", () => {
+        expect(
+            parseWorkersSearch({ q: "claude-code a1523c66", show: "live", harness: "codex", project: "atlas-web" })
+        ).toEqual({
+            q: "claude-code a1523c66",
+            show: "live",
+            harness: "codex",
+            project: "atlas-web",
+        });
+        expect(parseWorkersSearch({ q: "  ", show: "everything", extra: 1 })).toEqual({});
+    });
+
+    test("a worker passes by its label, its title or its id; live keeps the owner and live sessions; gone keeps gone claims", () => {
+        const named = card("claude-code a1523c66");
+        const face = workerFace(named.worker, [session]);
+        const unknown = card("codex 01a1c884", 1);
+        const unknownFace = workerFace(unknown.worker, [session]);
+        const owner = card("Owner · web");
+        const ownerFace = workerFace(owner.worker, [session]);
+
+        expect(cardPasses(named, face, { ...all, q: "claude-code a1523c66" })).toBe(true);
+        expect(cardPasses(named, face, { ...all, q: "BILLING" })).toBe(true);
+        expect(cardPasses(named, face, { ...all, q: "a1523c66-1111" })).toBe(true);
+        expect(cardPasses(unknown, unknownFace, { ...all, q: "billing" })).toBe(false);
+        expect(cardPasses(owner, ownerFace, { ...all, show: "live" })).toBe(true);
+        expect(cardPasses(unknown, unknownFace, { ...all, show: "live" })).toBe(false);
+        expect(cardPasses(unknown, unknownFace, { ...all, show: "gone" })).toBe(true);
+        expect(cardPasses(named, face, { ...all, show: "gone" })).toBe(false);
+        expect(cardPasses(named, face, { ...all, harness: "codex" })).toBe(false);
+        expect(cardPasses(owner, ownerFace, { ...all, harness: "owner" })).toBe(true);
+        expect(cardPasses(named, face, { ...all, project: "orchard" })).toBe(false);
+    });
+
+    test("Who names one worker by its label, its whole session id or owner, the parameter the Activity page takes", () => {
+        expect(parseWorkersSearch({ actor: "claude-code a1523c66" })).toEqual({ actor: "claude-code a1523c66" });
+        const named = card("claude-code a1523c66");
+        const face = workerFace(named.worker, [session]);
+        const owner = card("Owner · web");
+        const ownerFace = workerFace(owner.worker, [session]);
+        expect(cardPasses(named, face, { ...all, actor: "claude-code a1523c66" })).toBe(true);
+        expect(cardPasses(named, face, { ...all, actor: session.sessionId })).toBe(true);
+        expect(cardPasses(owner, ownerFace, { ...all, actor: "claude-code a1523c66" })).toBe(false);
+        expect(cardPasses(owner, ownerFace, { ...all, actor: "owner" })).toBe(true);
+        expect(sessionPasses(session, { ...all, actor: "claude-code a1523c66" })).toBe(true);
+        expect(sessionPasses(session, { ...all, actor: "codex 01a1c884" })).toBe(false);
+        expect(actorOf(named, face)).toBe(session.sessionId);
+        expect(actorOf(owner, ownerFace)).toBe("owner");
+    });
+
+    test("a session that holds nothing passes by its words, harness, project and life, and never in the gone view", () => {
+        expect(sessionPasses(session, { ...all, q: "claude-code a1523c66" })).toBe(true);
+        expect(sessionPasses(session, { ...all, show: "live", project: "atlas-web" })).toBe(true);
+        expect(sessionPasses({ ...session, live: null }, { ...all, show: "live" })).toBe(false);
+        expect(sessionPasses(session, { ...all, show: "gone" })).toBe(false);
+        expect(sessionPasses(session, { ...all, harness: "codex" })).toBe(false);
     });
 });

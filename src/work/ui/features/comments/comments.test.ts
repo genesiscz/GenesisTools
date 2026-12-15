@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ChangeRow } from "@app/work/ui/features/activity/activity-model";
+import type { Change } from "@genesiscz/utils/work/model/change";
+import type { ItemId } from "@genesiscz/utils/work/model/item";
 import {
     attachmentComment,
     attachmentsIn,
@@ -7,11 +9,13 @@ import {
     carriesFile,
     filesOf,
     isPicture,
+    placeWords,
     pointerOf,
     storedFileUrl,
     typedAttachment,
 } from "./attachment-model";
 import { checklistLabel, checklistOf, setTask } from "./checklist";
+import { closeNoteOf, closeNotesOf, metaWithoutNote } from "./close-notes";
 import {
     itemRefsOf,
     linkMentions,
@@ -75,7 +79,9 @@ describe("mentions", () => {
         expect(linked).toContain("`w_zzzz9999` stays");
         expect(linked).toContain("\n@codex\n");
         expect(linkMentions("[w_abcd1234](/item/w_abcd1234)")).toBe("[w_abcd1234](/item/w_abcd1234)");
-        expect(linkMentions("ask @claude-code.")).toBe("ask [@claude-code](/workers).");
+        expect(linkMentions("ask @claude-code.")).toBe("ask [@claude-code](/all?about=claude-code).");
+        expect(linkMentions("ask @dana")).toBe("ask [@dana](/all?about=dana)");
+        expect(linkMentions("ask @claude-code-3f4e9da4")).toBe("ask [@claude-code-3f4e9da4](/workers?q=3f4e9da4)");
     });
 
     test("reads who and what a text names", () => {
@@ -100,7 +106,7 @@ describe("attachments", () => {
     test("reads links and paths, each once", () => {
         const list = attachmentsIn(
             "PR https://example.com/pr/1. Log at /tmp/run.log:12 and ~/notes/a.md, again https://example.com/pr/1",
-            "Text"
+            { kind: "body" }
         );
         expect(list.map((entry) => `${entry.kind}:${entry.target}`)).toEqual([
             "link:https://example.com/pr/1",
@@ -114,12 +120,24 @@ describe("attachments", () => {
             body: "see /src/a.ts",
             acceptance: "https://example.com/spec",
             log: [
-                { kind: "commented", payload: { text: "shot at ./out/shot.png" } },
+                { kind: "commented", seq: 7, payload: { text: "shot at ./out/shot.png" } },
                 { kind: "edited", payload: { set: { title: "https://example.com/no" } } },
             ],
             writerOf: () => "codex",
         });
-        expect(list.map((entry) => entry.from)).toEqual(["Text", "Acceptance", "Comment by codex"]);
+        expect(list.map((entry) => entry.from)).toEqual(["In the text", "In the acceptance", "In a comment by codex"]);
+        expect(list.map((entry) => entry.place)).toEqual([
+            { kind: "body" },
+            { kind: "acceptance" },
+            { kind: "comment", line: "7", writer: "codex" },
+        ]);
+    });
+
+    test("a place reads in full words", () => {
+        expect(placeWords({ kind: "body" })).toBe("In the text");
+        expect(placeWords({ kind: "acceptance" })).toBe("In the acceptance");
+        expect(placeWords({ kind: "comment", line: "3", writer: "alice" })).toBe("In a comment by alice");
+        expect(placeWords({ kind: "comment", line: "3" })).toBe("In a comment");
     });
 
     test("a typed attachment is a web address or a path, never a picture", () => {
@@ -198,5 +216,74 @@ describe("notices", () => {
         expect(watchedRootOf("w_task0001", ["w_epic0001"], above)).toBe("w_epic0001");
         expect(watchedRootOf("w_task0001", ["w_feat0001", "w_epic0001"], above)).toBe("w_feat0001");
         expect(watchedRootOf("w_nope0001", ["w_epic0001"], above)).toBeUndefined();
+    });
+});
+
+describe("close notes", () => {
+    function moved(seq: number, payload: Record<string, unknown>, kind: Change["kind"] = "moved"): Change {
+        return {
+            seq,
+            v: 1,
+            ts: "2026-12-15T12:00:00.000Z",
+            item: "w_a" as ItemId,
+            actor: {
+                kind: "agent",
+                harness: "claude-code",
+                sessionId: "sess-a",
+                sessionTitle: null,
+                model: null,
+                host: null,
+                subagentId: null,
+                project: "atlas-web",
+                repoRoot: null,
+                branch: null,
+                commitSha: null,
+            },
+            kind,
+            payload,
+            origin: { via: "local" },
+        };
+    }
+
+    test("a finish, a drop and a reopen carry a note, marked by what closed the item; other changes carry none", () => {
+        const log = [
+            moved(1, { from: "open", to: "done", proof: { text: "bun run test, Mac, abc1234" } }),
+            moved(2, { from: "done", to: "reopened", why: "Login still takes 4 s" }),
+            moved(3, { from: "reopened", to: "dropped", why: "nobody needs it" }),
+            moved(4, {
+                from: "open",
+                to: "fixed",
+                proof: { text: "fixed in !12", edited: "2026-12-15T13:00:00.000Z" },
+            }),
+            moved(5, { from: "fixed", to: "done" }),
+            moved(6, { text: "a comment" }, "commented"),
+            moved(7, { from: "open", to: "active", why: "   " }),
+            moved(8, { from: "fixed", to: "done", note: "Logged in on a second Mac; the badge counts 3" }),
+        ];
+        const notes = closeNotesOf(log);
+
+        expect([...notes.keys()]).toEqual(["1", "2", "3", "4", "8"]);
+        expect(notes.get("8")).toEqual({
+            id: "8",
+            text: "Logged in on a second Mac; the badge counts 3",
+            label: "What was checked at the confirm",
+        });
+        expect(notes.get("1")).toEqual({ id: "1", text: "bun run test, Mac, abc1234", label: "Proof of the finish" });
+        expect(notes.get("2")?.label).toBe("Why it was reopened");
+        expect(notes.get("3")?.label).toBe("Why it was dropped");
+        expect(notes.get("4")).toEqual({
+            id: "4",
+            text: "fixed in !12",
+            label: "Proof of the fix, waiting for your confirm",
+            edited: "2026-12-15T13:00:00.000Z",
+        });
+        expect(closeNoteOf(log[4])).toBeNull();
+    });
+
+    test("the meta line keeps its origin and loses the note, which the row draws as its body", () => {
+        const note = { id: "1", text: "nobody needs it", label: "Why it was dropped" };
+        expect(metaWithoutNote("nobody needs it", note)).toBeUndefined();
+        expect(metaWithoutNote("from the old store · nobody needs it", note)).toBe("from the old store");
+        expect(metaWithoutNote(undefined, note)).toBeUndefined();
     });
 });

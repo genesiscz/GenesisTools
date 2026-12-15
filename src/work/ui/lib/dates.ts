@@ -10,6 +10,11 @@ const DAY_MS = 86_400_000;
 
 export type DateStyle = "day" | "dayTime" | "relative";
 
+/** How far a time is from now, in the unit a person counts it in; undefined past two weeks, where a day reads better. */
+type Distance =
+    | { word: "now" | "today" | "yesterday" | "tomorrow" }
+    | { count: number; unit: "min" | "h" | "d"; future: boolean };
+
 /** A YYYY-MM-DD day as a local date at midnight; a timestamp as itself; undefined when it is not a date. */
 function dateOf(iso: string): Date | undefined {
     const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
@@ -50,6 +55,84 @@ function daysBetween(now: Date, date: Date): number {
     return Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / DAY_MS);
 }
 
+function distanceOf(date: Date, now: Date, isDay: boolean): Distance | undefined {
+    const days = daysBetween(now, date);
+
+    if (!isDay && days === 0) {
+        const minutes = Math.round((now.getTime() - date.getTime()) / 60_000);
+
+        if (Math.abs(minutes) < 1) {
+            return { word: "now" };
+        }
+
+        if (Math.abs(minutes) < 60) {
+            return { count: Math.abs(minutes), unit: "min", future: minutes < 0 };
+        }
+
+        const hours = Math.round(minutes / 60);
+        return { count: Math.abs(hours), unit: "h", future: hours < 0 };
+    }
+
+    if (days === 0) {
+        return { word: "today" };
+    }
+
+    if (days === -1) {
+        return { word: "yesterday" };
+    }
+
+    if (days === 1) {
+        return { word: "tomorrow" };
+    }
+
+    return Math.abs(days) <= 14 ? { count: Math.abs(days), unit: "d", future: days > 0 } : undefined;
+}
+
+/** Half a year either side: a day that near reads without its year in a cell. */
+const NEAR_DAYS = 182;
+
+/**
+ * A day for a narrow cell, never longer than eight characters: "Dec 18" within half a year either side (a due day in
+ * January seen in December keeps its day), else its month and year ("Mar 2028"). The exact day is in the tooltip.
+ */
+export function cellDay(iso: string, now: Date = new Date()): string {
+    const date = dateOf(iso);
+
+    if (date === undefined) {
+        return iso;
+    }
+
+    return Math.abs(daysBetween(now, date)) <= NEAR_DAYS
+        ? `${MONTHS[date.getMonth()]} ${date.getDate()}`
+        : `${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+/**
+ * A relative time for a narrow cell, the short form of "relative": "now", "5 m", "3 h", "2 d", "in 3 d", "today";
+ * yesterday and tomorrow count as "1 d" and "in 1 d", and past two weeks it is the cell's day. A time never ends in
+ * an ellipsis, so a cell holds the longest of these whole ("in 14 d").
+ */
+export function cellAge(iso: string, now: Date = new Date()): string {
+    const date = dateOf(iso);
+
+    if (date === undefined) {
+        return iso;
+    }
+
+    const distance = distanceOf(date, now, /^\d{4}-\d{2}-\d{2}$/.test(iso));
+
+    if (distance === undefined) {
+        return cellDay(iso, now);
+    }
+
+    if ("word" in distance) {
+        return distance.word === "yesterday" ? "1 d" : distance.word === "tomorrow" ? "in 1 d" : distance.word;
+    }
+
+    const unit = distance.unit === "min" ? "m" : distance.unit;
+    return distance.future ? `in ${distance.count} ${unit}` : `${distance.count} ${unit}`;
+}
+
 /**
  * "Dec 18" (with the year when it is another year), "Dec 18, 20:26", or relative: "now", "5 min ago", "3 h ago",
  * "yesterday", "4 d ago", "tomorrow", "in 3 d"; a relative date further than two weeks away is a day. Text that is
@@ -74,40 +157,17 @@ export function formatDate(iso: string, style: DateStyle, now: Date = new Date()
             : `${dayLabel(date, now)}, ${pad(date.getHours())}:${pad(date.getMinutes())}`;
     }
 
-    const days = daysBetween(now, date);
+    const distance = distanceOf(date, now, isDay);
 
-    if (!isDay && days === 0) {
-        const minutes = Math.round((now.getTime() - date.getTime()) / 60_000);
-
-        if (Math.abs(minutes) < 1) {
-            return "now";
-        }
-
-        if (Math.abs(minutes) < 60) {
-            return minutes > 0 ? `${minutes} min ago` : `in ${-minutes} min`;
-        }
-
-        const hours = Math.round(minutes / 60);
-        return hours > 0 ? `${hours} h ago` : `in ${-hours} h`;
+    if (distance === undefined) {
+        return dayLabel(date, now);
     }
 
-    if (days === 0) {
-        return "today";
+    if ("word" in distance) {
+        return distance.word;
     }
 
-    if (days === -1) {
-        return "yesterday";
-    }
-
-    if (days === 1) {
-        return "tomorrow";
-    }
-
-    if (Math.abs(days) <= 14) {
-        return days < 0 ? `${-days} d ago` : `in ${days} d`;
-    }
-
-    return dayLabel(date, now);
+    return distance.future ? `in ${distance.count} ${distance.unit}` : `${distance.count} ${distance.unit} ago`;
 }
 
 function monthIndex(word: string): number {
@@ -265,4 +325,61 @@ export function rangeValue(range: { start: string; due: string }): string {
 export function rangeOf(value: string | undefined): { start: string; due: string } | undefined {
     const [start, due] = (value ?? "").split("/");
     return start && due ? { start, due } : undefined;
+}
+
+/** Whole calendar days from `now` to a day, a local minute or a timestamp (negative in the past); undefined when it is not a date. */
+export function daysFrom(iso: string, now: Date = new Date()): number | undefined {
+    const date = dateOf(iso);
+    return date === undefined ? undefined : daysBetween(now, date);
+}
+
+/** "9. 12.", and "23. 10. 2025" in another year than `now`: the short day beside a day's name or a row's time. */
+export function shortDay(date: Date, now: Date = new Date()): string {
+    const day = `${date.getDate()}. ${date.getMonth() + 1}.`;
+    return date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear()}`;
+}
+
+/** How a row of an item's activity shows its time: with its day ("9. 12. 17:48"), or alone ("17:48"). */
+export type ActivityTime = "dayTime" | "time";
+
+/** A row's time in an item's activity, in the setting's style. */
+export function activityTime(time: number, style: ActivityTime, now: Date = new Date()): string {
+    const date = new Date(time);
+    const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    return style === "time" ? clock : `${shortDay(date, now)} ${clock}`;
+}
+
+/** The setting "Times in the activity": a row's day and time, the time alone under a day's heading, or how long ago today. */
+export type ActivityTimeSetting = ActivityTime | "relative";
+
+/** How many hours back a row of today reads how long ago, under "relative". */
+const ACTIVITY_RELATIVE_HOURS = 12;
+
+/**
+ * A moment of the activity (an item's feed, the activity page) as its setting reads it. "relative" reads a row of today
+ * from the last 12 hours how long ago ("54 min ago") and any other row its day and time; "time" reads the clock alone
+ * only under a day's heading (`underHeading`), so a row with no heading above it keeps its day.
+ */
+export function activityMoment(
+    time: number,
+    setting: ActivityTimeSetting,
+    now: Date = new Date(),
+    underHeading = false
+): string {
+    const date = new Date(time);
+
+    if (
+        setting === "relative" &&
+        dayKey(date) === dayKey(now) &&
+        now.getTime() - time < ACTIVITY_RELATIVE_HOURS * 3_600_000
+    ) {
+        return formatDate(date.toISOString(), "relative", now);
+    }
+
+    return activityTime(time, setting === "time" && underHeading ? "time" : "dayTime", now);
+}
+
+/** A day's heading in an item's activity with its short day: "Wednesday 9 December (9. 12.)", "Today (15. 12.)". */
+export function activityDay(label: string, time: number, now: Date = new Date()): string {
+    return `${label} (${shortDay(new Date(time), now)})`;
 }

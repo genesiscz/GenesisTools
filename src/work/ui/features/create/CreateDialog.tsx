@@ -4,9 +4,21 @@
  * tokens with a live preview; the fields follow the type and the project's field rules; a dry run of `add` checks
  * the item as it is typed, so the button never promises what the store will refuse.
  */
-import { DateField, ItemPickerPopover, TagPicker } from "@app/work/ui/components/pickers";
-import { usePeople } from "@app/work/ui/components/pickers/data";
+
+import { DraftLine } from "@app/work/ui/components/DraftLine";
+import { failureWords } from "@app/work/ui/components/Failure";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import {
+    DateField,
+    FieldTrigger,
+    ItemPickerPopover,
+    PersonPicker,
+    PickField,
+    TagPicker,
+} from "@app/work/ui/components/pickers";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { isManyLines, openPower, SimilarItems, TemplateMenu } from "@app/work/ui/features/power";
+import { type FieldRule, recordOf, rulesOf } from "@app/work/ui/features/power/replies";
 import { callWork, WorkCallError } from "@app/work/ui/lib/api";
 import type { CreatePrefill } from "@app/work/ui/lib/create";
 import { dayKey, formatDate } from "@app/work/ui/lib/dates";
@@ -22,9 +34,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
 import { Input } from "@ui/arc/input/input";
-import { Select } from "@ui/arc/select/select";
 import { Textarea } from "@ui/arc/textarea/textarea";
 import { Button } from "@ui/vitrinka/atoms/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
+import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
 import { ChevronDown, X } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -32,12 +45,16 @@ import { toast } from "sonner";
 import {
     addParams,
     type CreateDraft,
+    hasTypedWords,
     initialDraft,
     isItemType,
     isSeverity,
+    KEPT_CREATE_KEY,
+    type KeptCreate,
     LAST_USED_KEY,
     looksLikeRef,
     mergeQuick,
+    parseKeptCreate,
     parseLastUsed,
     previewWords,
     rememberCreate,
@@ -49,6 +66,8 @@ import {
 import { parseQuickAdd, type QuickToken, withoutToken } from "./quick-add";
 
 const DRY_RUN_DELAY_MS = 350;
+/** The code of a check that never reached the server: the button says so instead of "the store refuses it". */
+const UNREACHABLE = "unreachable";
 /** The id of the undo stack's note (lib/undo.ts), so the create note replaces it instead of stacking. */
 const UNDO_NOTE_ID = "work-undo";
 const NO_SEVERITY = "none";
@@ -93,8 +112,27 @@ function writeLast(value: ReturnType<typeof parseLastUsed>): void {
     }
 }
 
-function recordOf(value: unknown): Record<string, unknown> {
-    return typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value)) : {};
+/** The dialog closed with typed words in it, in this tab (W-02); null when none waits. */
+function readKept(base: CreateDraft): KeptCreate | null {
+    try {
+        return parseKeptCreate(sessionStorage.getItem(KEPT_CREATE_KEY), base);
+    } catch (error) {
+        console.debug("[work] no kept new item", error);
+        return null;
+    }
+}
+
+/** Keeps the typed draft for the next New, or forgets it (null): after Create, on Cancel, or with no words left. */
+function writeKept(draft: CreateDraft | null): void {
+    try {
+        if (draft === null) {
+            sessionStorage.removeItem(KEPT_CREATE_KEY);
+        } else {
+            sessionStorage.setItem(KEPT_CREATE_KEY, SafeJSON.stringify({ v: 1, ts: new Date().toISOString(), draft }));
+        }
+    } catch (error) {
+        console.debug("[work] the new item was not kept", error);
+    }
 }
 
 /** The ref of the first item of an add reply. */
@@ -108,34 +146,6 @@ function createdRef(data: unknown): string | undefined {
 function firstRef(data: unknown): string | undefined {
     const first = Array.isArray(data) ? recordOf(data[0]) : {};
     return typeof first.ref === "string" ? first.ref : undefined;
-}
-
-interface FieldRule {
-    field: string;
-    level: string;
-    measure?: string;
-}
-
-/** The recommended and required fields of the type, from the project's rules (`config`). */
-function rulesOf(data: unknown): FieldRule[] {
-    const rows = recordOf(data).rows;
-    const fields = Array.isArray(rows) ? recordOf(rows[0]).fields : undefined;
-
-    if (!Array.isArray(fields)) {
-        return [];
-    }
-
-    return fields.flatMap((entry): FieldRule[] => {
-        const row = recordOf(entry);
-        const value = recordOf(recordOf(row.resolved).value);
-        const level = typeof value.level === "string" ? value.level : undefined;
-
-        if (typeof row.field !== "string" || level === undefined || level === "off") {
-            return [];
-        }
-
-        return [{ field: row.field, level, measure: typeof value.measure === "string" ? value.measure : undefined }];
-    });
 }
 
 interface Check {
@@ -170,7 +180,13 @@ function useDryRun(project: string, params: Record<string, unknown>, enabled: bo
                         const diagnostics =
                             error instanceof WorkCallError
                                 ? error.diagnostics
-                                : [{ code: "unreachable", severity: "error" as const, message: String(error) }];
+                                : [
+                                      {
+                                          code: UNREACHABLE,
+                                          severity: "error" as const,
+                                          message: error instanceof Error ? error.message : String(error),
+                                      },
+                                  ];
                         setCheck({ pending: false, diagnostics, ok: false });
                     }
                 });
@@ -220,25 +236,38 @@ export interface CreateDialogProps {
 }
 
 export function CreateDialog({ prefill, project: pageProject, onClose }: CreateDialogProps) {
-    const [draft, setDraft] = useState<CreateDraft>(() => initialDraft(prefill, readLast(), pageProject));
+    // The words typed before an Escape or a click outside come back, with a line that says so (W-02).
+    const [kept] = useState(() => readKept(initialDraft(prefill, readLast(), pageProject)));
+    const [restored, setRestored] = useState(kept);
+    const [draft, setDraft] = useState<CreateDraft>(
+        () => kept?.draft ?? initialDraft(prefill, readLast(), pageProject)
+    );
+    const [asking, setAsking] = useState(false);
+    const [forOpen, setForOpen] = useState(false);
     const [another, setAnother] = useState(false);
     const [more, setMore] = useState(false);
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<Diagnostic[]>([]);
     const [template, setTemplate] = useState<string>();
     const titleRef = useRef<HTMLInputElement>(null);
-    const projectRef = useRef<HTMLInputElement>(null);
+    const projectRef = useRef<HTMLButtonElement>(null);
+    // Create was pressed with no project: the Project field says so until one is picked.
+    const [askProject, setAskProject] = useState(false);
     const ids = useId();
     const navigate = useNavigate();
     const pathname = useRouterState({ select: (state) => state.location.pathname });
     const projects = useQuery(workQuery("projects", {}));
     const { settings } = useWorkSettings();
-    const people = usePeople(draft.project === "" ? undefined : draft.project);
     const add = useWorkWrite("add");
     const claim = useStateVerb("claim", draft.project);
     const move = useWorkWrite("move");
 
     const set = (patch: Partial<CreateDraft>): void => setDraft((old) => ({ ...old, ...patch }));
+
+    // Typed words stay for the next New until Create or Cancel (W-02): Escape and a click outside keep them.
+    useEffect(() => {
+        writeKept(hasTypedWords(draft) ? draft : null);
+    }, [draft]);
     const quick = useMemo(() => parseQuickAdd(draft.text), [draft.text]);
     const merged = useMemo(() => mergeQuick(draft, quick), [draft, quick]);
 
@@ -284,20 +313,75 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     const onField = (field: string): Diagnostic[] => all.filter((diagnostic) => diagnostic.field === field);
     const general = all.filter((diagnostic) => diagnostic.field === undefined || !SHOWN_FIELDS.has(diagnostic.field));
     const blocked = !titled || draft.project === "" || !check.ok || busy || parentMissing;
+    // The words a person reads on the Create button while it cannot run.
+    const blockReason = busy
+        ? "Creating the item…"
+        : !titled
+          ? "Type a title first"
+          : draft.project === ""
+            ? undefined
+            : parentMissing
+              ? `No item matches “${parentQuery}”: pick a parent, or take “>${parentQuery}” out of the title`
+              : !check.ok
+                ? check.pending
+                    ? "Checking the item…"
+                    : check.diagnostics.some((diagnostic) => diagnostic.code === UNREACHABLE)
+                      ? "The dashboard server cannot be reached; the words stay here until it is back"
+                      : "The store refuses the item as it is: the lines in red say why"
+                : undefined;
+    /** Why a field is locked: a token of the title sets it. */
+    const setByToken = (kind: QuickToken["kind"]): string | undefined => {
+        const token = quick.tokens.find((entry) => entry.kind === kind)?.token;
+        return token === undefined
+            ? undefined
+            : `Set by “${token}” in the title; take it out of the title to pick here.`;
+    };
 
-    // The title takes the focus when the place is known; on a page with no project the project field does.
-    const startProject = useRef(draft.project);
+    /** Escape and a click outside: the typed words stay for the next New, or the dialog asks first (a setting). */
+    const requestClose = (): void => {
+        if (busy) {
+            return;
+        }
+
+        if (settings.createClose === "ask" && hasTypedWords(draft)) {
+            setAsking(true);
+            return;
+        }
+
+        onClose();
+    };
+
+    /** Cancel: the person throws the typed item away. */
+    const cancel = (): void => {
+        writeKept(null);
+        onClose();
+    };
+
+    // The title takes the focus on every page, so typed words land in it; a missing project is asked for at Create (X-02).
     useEffect(() => {
-        const timer = setTimeout(() => (startProject.current === "" ? projectRef : titleRef).current?.focus(), 0);
+        const timer = setTimeout(() => titleRef.current?.focus(), 0);
         return () => clearTimeout(timer);
     }, []);
 
-    const typeOptions = ITEM_TYPES.map((type) => ({ value: type, label: typeFace(type).label }));
+    const typeOptions = ITEM_TYPES.map((type) => ({
+        value: type,
+        label: typeFace(type).label,
+        lead: <LabelIcon kind="type" value={type} />,
+    }));
     const severityOptions = [
         { value: NO_SEVERITY, label: "Not judged" },
-        ...SEVERITIES.map((severity) => ({ value: severity, label: severityFace(severity)?.label ?? severity })),
+        ...SEVERITIES.map((severity) => ({
+            value: severity,
+            label: severityFace(severity)?.label ?? severity,
+            lead: <LabelIcon kind="severity" value={severity} />,
+        })),
     ];
     const projectNames = projects.data ?? [];
+    const projectOptions = projectNames.map((name) => ({
+        value: name,
+        label: name,
+        lead: <LabelIcon kind="project" value={name} />,
+    }));
 
     // The same placement as an open from the command menu: beside the view, or its own page.
     const openItem = (ref: string, project: string): void => {
@@ -315,6 +399,13 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     };
 
     async function create(keepOpen: boolean): Promise<void> {
+        if (titled && draft.project === "" && !busy) {
+            // The place is asked for here: the field says so and takes the focus, and the typed words stay (X-02).
+            setAskProject(true);
+            projectRef.current?.focus();
+            return;
+        }
+
         if (blocked) {
             return;
         }
@@ -345,18 +436,21 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                 cancel: ref === undefined ? undefined : { label: "Undo", onClick: () => void workUndo.undo() },
             });
 
+            setRestored(null);
+
             if (keepOpen) {
                 // The place and the kind stay; the words go, so the next item starts from the same spot.
                 set({ text: "", body: "", acceptance: "", where: "", why: "", userSees: "", cost: "", measured: "" });
                 titleRef.current?.focus();
             } else {
+                writeKept(null);
                 onClose();
             }
         } catch (error) {
             setFailure(
                 error instanceof WorkCallError
                     ? error.diagnostics
-                    : [{ code: "failed", severity: "error", message: String(error) }]
+                    : [{ code: "failed", severity: "error", message: failureWords(error) }]
             );
         } finally {
             setBusy(false);
@@ -423,6 +517,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                 label="Estimate"
                 placeholder="3, 90m, 2d"
                 value={quick.estimate !== undefined ? String(quick.estimate) : draft.estimate}
+                description={setByToken("estimate")}
                 disabled={busy || quick.estimate !== undefined}
                 error={onField("estimate").find((diagnostic) => diagnostic.severity === "error")?.message}
                 onChange={(event) => set({ estimate: event.target.value })}
@@ -454,8 +549,8 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
             open
             size="md"
             onOpenChange={(open) => {
-                if (!open && !busy) {
-                    onClose();
+                if (!open) {
+                    requestClose();
                 }
             }}
             title="New item"
@@ -464,6 +559,38 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
         >
             <form onSubmit={submit} onKeyDown={onKeyDown} className="flex min-h-0 flex-col" data-create-form="">
                 <ModalBody>
+                    {asking && (
+                        <div
+                            role="group"
+                            aria-label="Close the new item?"
+                            className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--work-hairline)] px-2 py-1.5 text-xs"
+                            data-e2e="work-create-ask-close"
+                        >
+                            <span className="work-tone-warn">You typed a new item. Close the dialog?</span>
+                            <Button size="sm" variant="secondary" onClick={onClose}>
+                                Close and keep it for the next New
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={cancel}>
+                                Throw it away
+                            </Button>
+                            <Button size="sm" variant="ghost" autoFocus onClick={() => setAsking(false)}>
+                                Keep editing
+                            </Button>
+                        </div>
+                    )}
+                    {restored !== null && (
+                        <DraftLine
+                            words="Not created yet: your item from"
+                            ts={restored.ts}
+                            onDiscard={() => {
+                                setRestored(null);
+                                setTemplate(undefined);
+                                setDraft(initialDraft(prefill, readLast(), pageProject));
+                            }}
+                            discardTitle="Throw the kept words away and start from where this dialog was opened"
+                            e2e="work-create-draft"
+                        />
+                    )}
                     <div className="flex flex-col gap-1.5">
                         <label htmlFor={`${ids}-title`} className="text-xs font-medium text-muted-foreground">
                             Title
@@ -543,7 +670,16 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                             )}
                         </p>
                         {parentMissing && (
-                            <p className={`m-0 text-xs ${toneClass("warn")}`}>No item matches "{parentQuery}".</p>
+                            <p className={`m-0 flex flex-wrap items-baseline gap-x-2 text-xs ${toneClass("warn")}`}>
+                                No item matches "{parentQuery}".
+                                <button
+                                    type="button"
+                                    className="work-link px-0 py-0"
+                                    onClick={() => set({ text: withoutToken(draft.text, `>${parentQuery}`) })}
+                                >
+                                    Take "&gt;{parentQuery}" out of the title
+                                </button>
+                            </p>
                         )}
                         <FieldNote diagnostics={onField("title")} />
                         <SimilarItems project={draft.project} title={merged.title} />
@@ -559,66 +695,120 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                         }}
                     />
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <Input
-                            ref={projectRef}
+                    {/* items-start: a note under one field never stretches or drops the field beside it (X-06). */}
+                    <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+                        <PickField
                             label="Project"
-                            list={`${ids}-projects`}
-                            value={draft.project}
-                            placeholder="Pick or name a project"
-                            description={
-                                draft.project !== "" &&
-                                projects.data !== undefined &&
-                                !projectNames.includes(draft.project)
-                                    ? "A new project starts with this item."
-                                    : undefined
+                            note={
+                                askProject && draft.project === "" ? (
+                                    <span className={toneClass("warn")} role="alert">
+                                        Pick or name a project for the new item, then press Create again.
+                                    </span>
+                                ) : draft.project !== "" &&
+                                  projects.data !== undefined &&
+                                  !projectNames.includes(draft.project) ? (
+                                    "A new project starts with this item."
+                                ) : undefined
                             }
-                            disabled={busy}
-                            onChange={(event) =>
-                                set({ project: event.target.value.trim(), parent: undefined, after: undefined })
-                            }
-                        />
-                        <datalist id={`${ids}-projects`}>
-                            {projectNames.map((name) => (
-                                <option key={name} value={name} />
-                            ))}
-                        </datalist>
-                        <Select
-                            label="Type"
-                            value={merged.type}
-                            options={typeOptions}
-                            disabled={quick.type !== undefined}
-                            onValueChange={(value) => {
-                                if (isItemType(value)) {
-                                    set({ type: value });
-                                }
-                            }}
-                        />
+                        >
+                            {(labelId) => (
+                                <Combobox
+                                    label="Project"
+                                    value={draft.project}
+                                    options={projectOptions}
+                                    allowCustom
+                                    customWords="New project:"
+                                    searchPlaceholder="Find or name a project"
+                                    onChange={(value) =>
+                                        set({ project: value.trim(), parent: undefined, after: undefined })
+                                    }
+                                >
+                                    <FieldTrigger ref={projectRef} aria-labelledby={labelId} disabled={busy}>
+                                        {draft.project === "" ? (
+                                            <span className="text-[var(--arc-text-muted)]">Pick or name a project</span>
+                                        ) : (
+                                            <LabelChip kind="project" value={draft.project} />
+                                        )}
+                                    </FieldTrigger>
+                                </Combobox>
+                            )}
+                        </PickField>
+                        <PickField label="Type" note={setByToken("type")}>
+                            {(labelId) => (
+                                <Combobox
+                                    label="Type"
+                                    value={merged.type}
+                                    options={typeOptions}
+                                    searchPlaceholder="Find a type"
+                                    onChange={(value) => {
+                                        if (isItemType(value)) {
+                                            set({ type: value });
+                                        }
+                                    }}
+                                >
+                                    <FieldTrigger aria-labelledby={labelId} disabled={quick.type !== undefined}>
+                                        <LabelChip kind="type" value={merged.type} />
+                                    </FieldTrigger>
+                                </Combobox>
+                            )}
+                        </PickField>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <Select
-                            label="Severity"
-                            value={merged.severity ?? NO_SEVERITY}
-                            options={severityOptions}
-                            disabled={quick.severity !== undefined}
-                            onValueChange={(value) => set({ severity: isSeverity(value) ? value : undefined })}
-                        />
-                        <Input
-                            label="For"
-                            list={`${ids}-people`}
-                            value={merged.for ?? ""}
-                            placeholder="Nobody"
-                            disabled={busy || quick.for !== undefined}
-                            onChange={(event) =>
-                                set({ for: event.target.value.trim() === "" ? undefined : event.target.value })
-                            }
-                        />
-                        <datalist id={`${ids}-people`}>
-                            {(people.data ?? []).map((name) => (
-                                <option key={name} value={name} />
-                            ))}
-                        </datalist>
+                    <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+                        <PickField label="Severity" note={setByToken("severity")}>
+                            {(labelId) => (
+                                <Combobox
+                                    label="Severity"
+                                    value={merged.severity ?? NO_SEVERITY}
+                                    options={severityOptions}
+                                    searchPlaceholder="Find a severity"
+                                    onChange={(value) => set({ severity: isSeverity(value) ? value : undefined })}
+                                >
+                                    <FieldTrigger aria-labelledby={labelId} disabled={quick.severity !== undefined}>
+                                        {merged.severity === undefined ? (
+                                            <span className="text-[var(--arc-text-muted)]">Not judged</span>
+                                        ) : (
+                                            <LabelChip kind="severity" value={merged.severity} />
+                                        )}
+                                    </FieldTrigger>
+                                </Combobox>
+                            )}
+                        </PickField>
+                        <PickField label="For" note={setByToken("for")}>
+                            {(labelId) => (
+                                <Popover open={forOpen} onOpenChange={setForOpen}>
+                                    <PopoverTrigger asChild>
+                                        <FieldTrigger
+                                            aria-labelledby={labelId}
+                                            aria-expanded={forOpen}
+                                            disabled={busy || quick.for !== undefined}
+                                        >
+                                            {merged.for === undefined ? (
+                                                <span className="text-[var(--arc-text-muted)]">Nobody</span>
+                                            ) : (
+                                                <WorkerName who={merged.for} />
+                                            )}
+                                        </FieldTrigger>
+                                    </PopoverTrigger>
+                                    <PopoverContent
+                                        align="start"
+                                        className="flex w-80 flex-col p-2"
+                                        aria-label="For whom"
+                                    >
+                                        {forOpen && (
+                                            <PersonPicker
+                                                project={draft.project === "" ? undefined : draft.project}
+                                                value={merged.for}
+                                                onChange={(next) => {
+                                                    set({ for: next ?? undefined });
+                                                    setForOpen(false);
+                                                }}
+                                            />
+                                        )}
+                                    </PopoverContent>
+                                </Popover>
+                            )}
+                        </PickField>
                     </div>
 
                     <div className="flex flex-col gap-1.5">
@@ -641,6 +831,11 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                             locked={parentQuery !== undefined}
                             onPick={(ref) => set({ parent: ref })}
                         />
+                        {parentQuery !== undefined && (
+                            <span className="text-[length:var(--arc-text-xs)] text-[var(--arc-text-muted)]">
+                                {setByToken("parent")}
+                            </span>
+                        )}
                         <FieldNote diagnostics={onField("parent")} />
                     </div>
 
@@ -711,10 +906,19 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                         />
                     }
                 >
-                    <Button variant="ghost" onClick={onClose} disabled={busy}>
+                    <Button
+                        variant="ghost"
+                        onClick={cancel}
+                        reason={busy ? "Creating the item…" : undefined}
+                        title={
+                            settings.createClose === "ask"
+                                ? "Close and throw the typed item away. Escape asks first."
+                                : "Close and throw the typed item away. Escape closes and keeps the words for the next New."
+                        }
+                    >
                         Cancel
                     </Button>
-                    <Button type="submit" variant="primary" disabled={blocked} shortcut="⌘↵">
+                    <Button type="submit" variant="primary" reason={blockReason} shortcut="⌘↵">
                         {busy ? "Creating…" : draft.state === "active" ? "Create and claim" : "Create"}
                     </Button>
                 </ModalFooter>
@@ -743,21 +947,16 @@ function ParentField({
             project={project === "" ? undefined : project}
             ready
             trigger={
-                <button
-                    type="button"
-                    disabled={locked}
-                    className="flex h-8 w-full items-center gap-2 rounded-md border border-input bg-background px-2.5 text-start text-sm disabled:opacity-60"
-                >
+                <FieldTrigger disabled={locked} aria-label="Parent">
                     {value === undefined ? (
-                        <span className="text-muted-foreground">Top level</span>
+                        <span className="text-[var(--arc-text-muted)]">Top level</span>
                     ) : (
                         <>
-                            <span className="work-ref flex-none">{value}</span>
                             <span className="min-w-0 truncate">{title ?? ""}</span>
+                            <span className="work-ref flex-none">{value}</span>
                         </>
                     )}
-                    <ChevronDown aria-hidden="true" className="ms-auto size-3.5 flex-none text-muted-foreground" />
-                </button>
+                </FieldTrigger>
             }
             onPick={async (ref) => onPick(ref)}
         />

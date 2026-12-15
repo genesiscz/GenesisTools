@@ -8,18 +8,20 @@
  * since, the store refuses and the panel shows both versions.
  */
 
+import { DraftLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
 import { ChecklistText } from "@app/work/ui/features/comments/ChecklistText";
 import { openPower } from "@app/work/ui/features/power/open";
-import { formatDate } from "@app/work/ui/lib/dates";
+import { clearDraft, type Draft, differs, keepDraft, readDraft } from "@app/work/ui/lib/drafts";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { htmlToMarkdown, markdownToHtml, RichTextEditor } from "@ui/arc/rich-text-editor/rich-text-editor";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Section } from "@ui/vitrinka/layout/section";
-import { Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ConflictNote, type RevConflict, revConflictOf } from "./conflict";
-import { clearDraft, type Draft, readDraft, writeDraft } from "./drafts";
-import { Hint, InlineError, MARKDOWN_CLASS } from "./parts";
+import { revealText, useEditAnswer, withEditor } from "./edit-place";
+import { Hint, MARKDOWN_CLASS } from "./parts";
 
 /** A text longer than this folds after a few screens, so the sections below it stay in reach. */
 const FOLD_CHARS = 2400;
@@ -75,6 +77,8 @@ export function TextBlock({
     const [menu, setMenu] = useState<{ x: number; y: number; selection: string } | null>(null);
     const shown = useRef<HTMLDivElement>(null);
     const action = useRef<HTMLButtonElement>(null);
+    // The block in either mode: an attachment's pen opens the editor here with its link in view.
+    const block = useRef<HTMLDivElement>(null);
     const rich = useRef(value ?? "");
 
     useEffect(() => {
@@ -99,9 +103,11 @@ export function TextBlock({
     }, [menu]);
     const base = useRef(rev);
     const text = value ?? "";
+    // A draft is words that differ from the saved text (V-13); one equal to it, left by an older build, is not shown.
+    const waiting = draft !== undefined && differs(draft.text, text) ? draft : undefined;
 
     const keep = (next: string): void => {
-        writeDraft(itemRef, field, { text: next, rev: base.current });
+        keepDraft(itemRef, field, next, text, base.current);
     };
 
     const open = (from?: Draft): void => {
@@ -123,6 +129,29 @@ export function TextBlock({
         setError(null);
         setMode("view");
     };
+
+    /** Escape leaves the editor (V-13): changed words wait as the draft with Restore, unchanged ones leave none. */
+    const leave = (): void => {
+        keep(current());
+        setDraft(readDraft(itemRef, field));
+        setConflict(null);
+        setError(null);
+        setMode("view");
+    };
+
+    useEditAnswer((ask) => {
+        if (ask.place.kind !== field) {
+            return false;
+        }
+
+        // A draft that waits opens with the editor, so the pen never opens the saved text over unsaved words.
+        if (mode === "view") {
+            open(waiting);
+        }
+
+        revealText(() => withEditor(block.current), ask.target);
+        return true;
+    });
 
     const current = (): string => (mode === "rich" ? rich.current : plain).trim();
 
@@ -167,24 +196,16 @@ export function TextBlock({
                     ) : undefined
                 }
             >
-                <div className="flex min-w-0 flex-col gap-1" data-field={field}>
-                    {draft !== undefined && (
-                        <div
-                            className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--work-hairline)] px-2 py-1 text-xs"
-                            data-e2e="work-text-draft"
-                        >
-                            <span className="text-muted-foreground">
-                                Unsaved draft from {formatDate(draft.ts, "dayTime")}.
-                            </span>
-                            <Button size="sm" variant="ghost" onClick={() => open(draft)}>
-                                <RotateCcw className="size-3.5" aria-hidden="true" />
-                                Restore
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={close}>
-                                <Trash2 className="size-3.5" aria-hidden="true" />
-                                Discard
-                            </Button>
-                        </div>
+                <div className="flex min-w-0 flex-col gap-1" data-field={field} ref={block}>
+                    {waiting !== undefined && (
+                        <DraftLine
+                            words="Not saved yet: your edit from"
+                            ts={waiting.ts}
+                            onRestore={() => open(waiting)}
+                            onDiscard={close}
+                            discardTitle={`Throw the draft away; the ${label.toLowerCase()} stays as it is`}
+                            e2e="work-text-draft"
+                        />
                     )}
                     {text.length > 0 ? (
                         <div
@@ -284,10 +305,18 @@ export function TextBlock({
             <div
                 className="flex min-w-0 flex-col gap-2"
                 data-field={field}
+                ref={block}
                 onKeyDown={(event) => {
                     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                         event.preventDefault();
                         void save();
+                        return;
+                    }
+
+                    // The editor's own menus take their Escape first; a plain one leaves the editor.
+                    if (event.key === "Escape" && !event.defaultPrevented && !saving) {
+                        event.preventDefault();
+                        leave();
                     }
                 }}
             >
@@ -325,10 +354,22 @@ export function TextBlock({
                     </div>
                 )}
                 <div className="flex items-center gap-2">
-                    <Button size="sm" variant="primary" disabled={saving} onClick={() => void save()} shortcut="⌘↵">
+                    <Button
+                        size="sm"
+                        variant="primary"
+                        reason={saving ? "Saving…" : undefined}
+                        onClick={() => void save()}
+                        shortcut="⌘↵"
+                    >
                         Save
                     </Button>
-                    <Button size="sm" variant="ghost" disabled={saving} onClick={close}>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        reason={saving ? "Saving…" : undefined}
+                        title="Close the editor and throw the draft away"
+                        onClick={close}
+                    >
                         Cancel
                     </Button>
                     {mode === "rich" && (
@@ -359,7 +400,7 @@ export function TextBlock({
                         onTakeTheirs={close}
                     />
                 )}
-                <InlineError error={error} />
+                <InlineError error={error} onRetry={saving ? undefined : () => void save()} />
             </div>
         </Section>
     );

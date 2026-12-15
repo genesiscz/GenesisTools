@@ -11,6 +11,9 @@ export function getRouter() {
                 staleTime: 30_000,
                 retry: 1,
                 refetchOnWindowFocus: false,
+                // A hidden tab reads nothing when the network comes back: the events stream says what it missed, and
+                // the tab reads that once when it shows again (lib/live.ts). A visible one reads its stale queries.
+                refetchOnReconnect: () => typeof document === "undefined" || document.visibilityState !== "hidden",
             },
             // A write while the network is gone fails at once with its error under the field, instead of waiting
             // paused and being sent later without a word (W3-11).

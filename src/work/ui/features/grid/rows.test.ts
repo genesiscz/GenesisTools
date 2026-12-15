@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { pathSteps } from "@app/work/ui/components/item-path";
 import { batchDone, bulkApplies, callsByProject, planEdits, stateInverse } from "@app/work/ui/features/filters/bulk";
 import {
     columnStates,
     dropMove,
+    dueBucket,
     expandedOf,
     filterKey,
     type GridItem,
-    isStale,
     listItems,
     movedColumns,
     nextOverrides,
@@ -238,6 +239,12 @@ describe("sort and columns", () => {
         ]);
     });
 
+    test("the time columns sort: closed newest first, a wait oldest first, and the address keeps them", () => {
+        expect(nextSort(undefined, "closed")).toBe("-closed");
+        expect(nextSort(undefined, "waitingSince")).toBe("waitingSince");
+        expect(sortingOf("-snoozedUntil")).toEqual([{ id: "snoozedUntil", desc: true }]);
+    });
+
     test("columns show, hide and move, and the title stays", () => {
         expect(toggledColumns(["ref", "title"], "title", false)).toEqual(["ref", "title"]);
         expect(toggledColumns(["ref", "title"], "ref", false)).toEqual(["title"]);
@@ -370,14 +377,31 @@ describe("bulk edits", () => {
     });
 });
 
-describe("stale rows", () => {
-    const now = new Date("2026-12-10T12:00:00Z");
+describe("due groups", () => {
+    test("late and due today come from the shared verdict; a closed item's gone day is past", () => {
+        const now = new Date(2026, 11, 15, 12, 0);
 
-    test("the settings' days decide when a state goes stale", () => {
-        const node = { state: "active" as const, stateSinceTs: "2026-12-08T11:00:00Z" };
+        expect(dueBucket("2026-12-10", "open", now)).toBe("overdue");
+        expect(dueBucket("2026-12-10", "done", now)).toBe("past");
+        expect(dueBucket("2026-12-15", "active", now)).toBe("today");
+        expect(dueBucket("2026-12-18", "open", now)).toBe("week");
+        expect(dueBucket("2027-01-20", "open", now)).toBe("later");
+        expect(dueBucket(undefined, "open", now)).toBe("");
+    });
+});
 
-        expect(isStale(node, now)).toBe(false);
-        expect(isStale(node, now, { active: 1 })).toBe(true);
-        expect(isStale({ ...node, state: "open" as const }, now, { active: 1 })).toBe(false);
+describe("where a row hangs", () => {
+    test("the path names the parents from the top, stops at the root the view is under, and is empty at the top", () => {
+        const all = nodes();
+        const byRef = new Map(all.map((entry) => [entry.ref, entry]));
+        const deep = all.find((entry) => entry.ref === "w_a1x");
+        const top = all.find((entry) => entry.ref === "w_c");
+
+        const refs = (node: OutlineNode, root?: string): string[] =>
+            pathSteps(node, byRef, root).map((step) => step.ref);
+
+        expect(deep === undefined ? [] : refs(deep)).toEqual(["w_e", "w_a", "w_a1"]);
+        expect(deep === undefined ? [] : refs(deep, "w_e")).toEqual(["w_a", "w_a1"]);
+        expect(top === undefined ? ["?"] : refs(top)).toEqual([]);
     });
 });

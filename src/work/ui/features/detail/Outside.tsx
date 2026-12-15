@@ -3,18 +3,28 @@
  * with their state. A pairing that differs here and outside offers the store's resolve: keep this side or take theirs.
  */
 
+import { DraftLine } from "@app/work/ui/components/DraftLine";
+import { InlineError, retryOf } from "@app/work/ui/components/Failure";
+import { usePeople } from "@app/work/ui/components/pickers/data";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { ATTACHMENT_KINDS } from "@app/work/ui/features/comments/attachment-model";
+import { CommentComposer } from "@app/work/ui/features/comments/CommentComposer";
+import { MentionMarkdown } from "@app/work/ui/features/comments/MentionMarkdown";
+import { formatDate } from "@app/work/ui/lib/dates";
 import { Term } from "@app/work/ui/lib/glossary";
-import { useWorkWrite } from "@app/work/ui/lib/hooks";
+import { useWorkWrite, writeWork } from "@app/work/ui/lib/hooks";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
+import { pushUndo } from "@app/work/ui/lib/undo";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ShowResult } from "@genesiscz/utils/work/read";
-import { Markdown } from "@ui/components/markdown";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Pencil } from "lucide-react";
 import { useState } from "react";
+import { clearDraft, useDraft } from "./drafts";
 import { pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
-import { DETAIL_LIST, DETAIL_ROW, Hint, InlineError, MARKDOWN_CLASS, MARKDOWN_HEADING_OFFSET, When } from "./parts";
+import { DETAIL_LIST, DETAIL_ROW, MARKDOWN_CLASS, When } from "./parts";
 
 /** A copy button that says it copied: the icon turns into a tick for a moment. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
@@ -72,16 +82,43 @@ function CommitLine({ sha, href }: { sha: string; href?: string }) {
     );
 }
 
+/** When the proof of the newest finish got its newest text; `show` folds the edits into the finish (proofEdit). */
+function proofEditedAt(data: ShowResult): string | undefined {
+    const finish = data.log.findLast((change) => {
+        const proof =
+            typeof change.payload === "object" && change.payload !== null ? Reflect.get(change.payload, "proof") : null;
+        return change.kind === "moved" && typeof proof === "object" && proof !== null;
+    });
+    const proof = finish === undefined ? undefined : Reflect.get(Object(finish.payload), "proof");
+    const edited = typeof proof === "object" && proof !== null ? Reflect.get(proof, "edited") : undefined;
+    return typeof edited === "string" ? edited : undefined;
+}
+
 /**
  * The proof of a finished item at the top of the panel, where the owner who confirms it looks first: the words of
  * the check (the command, where it ran, the commit), who finished it and when, and its commits with copy buttons.
+ * Edit gives the proof a new text; the journal keeps the old one, and Undo puts it back.
  */
 export function ProofBlock({ data }: { data: ShowResult }) {
     const proof = proofOf(data.log);
+    const client = useQueryClient();
+    const people = usePeople(data.item.project);
+    const [settings] = useWorkSettings(data.item.project);
+    const [editing, setEditing] = useState(false);
+    // An edit of the proof left by Escape, a close or a reload waits until it is saved or thrown away (W-01).
+    const proofDraft = useDraft(data.item.id, "proof");
 
     if (proof === null) {
         return null;
     }
+
+    const edited = proofEditedAt(data);
+    const saveProof = (text: string) =>
+        writeWork(client, "proofEdit", {
+            params: { ref: data.item.id, text },
+            call: { project: data.item.project },
+            undo: false,
+        });
 
     const pointed = data.pointers.filter((pointer) => pointer.kind === "commit").map((pointer) => pointer.target);
     const commits = [...new Set([...proof.commits, ...pointed])];
@@ -97,11 +134,78 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                 <span className="font-medium text-foreground">
                     <Term word="proof" />
                 </span>
-                <span>
-                    {proof.state === "fixed" ? "Fixed" : "Done"} by {proof.actor}, <When ts={proof.ts} />
+                <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-1">
+                    {proof.state === "fixed" ? "Fixed" : "Done"} by{" "}
+                    {/* The comma holds on to the name: a flex gap before it read "Owner · web , Dec 15" (X-17). */}
+                    <span className="inline-flex min-w-0 items-baseline">
+                        <WorkerName who={proof.actor} link copy />,
+                    </span>
+                    <When ts={proof.ts} />
                 </span>
+                {edited !== undefined && (
+                    <span title={`Edited ${formatDate(edited, "dayTime")}`} data-proof-edited="">
+                        edited {formatDate(edited, "relative")}
+                    </span>
+                )}
+                {!editing && (
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        className="ml-auto"
+                        onClick={() => setEditing(true)}
+                        aria-label="Edit the proof"
+                    >
+                        <Pencil className="size-3.5" aria-hidden="true" />
+                        Edit
+                    </Button>
+                )}
             </div>
-            <Markdown md={proof.text} className={MARKDOWN_CLASS} headingOffset={MARKDOWN_HEADING_OFFSET} />
+            {!editing && proofDraft !== undefined && (
+                <DraftLine
+                    words="Not saved yet: your edit of the proof from"
+                    ts={proofDraft.ts}
+                    onRestore={() => setEditing(true)}
+                    onDiscard={() => clearDraft(data.item.id, "proof")}
+                    discardTitle="Throw the edit away; the proof stays as it is"
+                    e2e="work-proof-draft"
+                />
+            )}
+            {editing ? (
+                <CommentComposer
+                    key={data.item.id}
+                    project={data.item.project}
+                    people={people.data ?? []}
+                    initial={proof.text}
+                    keep={{ itemRef: data.item.id, field: "proof" }}
+                    label="Edit the proof"
+                    submitLabel="Save"
+                    autoFocus
+                    onCancel={() => setEditing(false)}
+                    onSubmit={async (text) => {
+                        if (text !== proof.text.trim()) {
+                            const before = proof.text;
+                            await saveProof(text);
+                            pushUndo({
+                                label: `Corrected the proof of "${data.item.title}"`,
+                                undo: async () => {
+                                    await saveProof(before);
+                                },
+                                redo: async () => {
+                                    await saveProof(text);
+                                },
+                            });
+                        }
+
+                        setEditing(false);
+                    }}
+                />
+            ) : (
+                <MentionMarkdown
+                    md={proof.text}
+                    className={MARKDOWN_CLASS}
+                    links={settings.texts.linkRefs ? data.links : undefined}
+                />
+            )}
             {commits.length > 0 && (
                 <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0" aria-label="Commits">
                     {commits.map((sha) => (
@@ -137,12 +241,18 @@ export function ProofBlock({ data }: { data: ShowResult }) {
     );
 }
 
+/** The pointers the Pointers section lists: commits, merge requests and the rest. Links and files are attachments. */
+export function outsidePointers(data: Pick<ShowResult, "pointers">): ShowResult["pointers"] {
+    return data.pointers.filter((pointer) => !ATTACHMENT_KINDS.includes(pointer.kind));
+}
+
 export function Pointers({ data }: { data: ShowResult }) {
-    // Links and files are attachments: the Attachments section lists them with a remove button.
-    const pointers = data.pointers.filter((pointer) => !ATTACHMENT_KINDS.includes(pointer.kind));
+    // The Attachments section lists links and files with a remove button; the panel shows this section only when there
+    // is a pointer of another kind, so its count and its rows count one set.
+    const pointers = outsidePointers(data);
 
     if (pointers.length === 0) {
-        return <Hint>No pointers. A finish with commits, or a worker's pointer, adds one.</Hint>;
+        return null;
     }
 
     return (
@@ -262,7 +372,7 @@ function Resolve({ itemRef, connector }: { itemRef: string; connector: string })
                     onConfirm={() => sync.mutateAsync({ params: { resolve: itemRef, take: "theirs" } })}
                 />
             </div>
-            <InlineError error={sync.error} />
+            <InlineError error={sync.error} onRetry={retryOf(sync)} />
         </div>
     );
 }
@@ -296,7 +406,7 @@ function ResolveButton({
                     <Button
                         size="sm"
                         variant="primary"
-                        disabled={busy}
+                        reason={busy ? "Saving…" : undefined}
                         onClick={() => {
                             // The question closes either way: a refusal shows in place under the two buttons, where
                             // the open question would cover it.

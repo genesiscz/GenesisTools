@@ -4,8 +4,13 @@
  * A second snooze moves the day; Unsnooze brings it back now. An item that waits for somebody else is not snoozed here,
  * because the snooze would replace that wait: the dialog says so and offers nothing to press.
  */
+
+import { KeptLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { snoozeDay } from "@app/work/ui/features/detail/waits-model";
 import { formatDate, parseDateInput } from "@app/work/ui/lib/dates";
+import { useKeptFields } from "@app/work/ui/lib/drafts";
 import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { toneClass } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -30,7 +35,9 @@ export function SnoozeDialog({ itemRef, onClose }: { itemRef: string; onClose: (
     const snooze = useWorkWrite("snooze");
     const unsnooze = useWorkWrite("unsnooze");
     const [picked, setPicked] = useState<string>();
-    const [typed, setTyped] = useState("");
+    // A typed day survives Escape, a click outside, Cancel and a reload; a snooze or an unsnooze clears it.
+    const kept = useKeptFields(`snooze:${itemRef}`, { typed: "" });
+    const typed = kept.values.typed;
     const [note, setNote] = useState<string>();
     const [failure, setFailure] = useState<string>();
     const busy = snooze.isPending || unsnooze.isPending;
@@ -73,6 +80,7 @@ export function SnoozeDialog({ itemRef, onClose }: { itemRef: string; onClose: (
 
         try {
             await write();
+            kept.clear();
             onClose();
         } catch (error) {
             setFailure(reasonsOf(error));
@@ -97,16 +105,22 @@ export function SnoozeDialog({ itemRef, onClose }: { itemRef: string; onClose: (
             onOpenChange={close}
             title={`Snooze "${item.title}"`}
             description={
-                other !== undefined
-                    ? `It waits for ${other}. A snooze would replace that wait, so stop the wait first.`
-                    : until !== undefined
-                      ? `Snoozed until ${snoozeDay(until)}. Pick another day to move it, or bring it back now.`
-                      : "It leaves the list and the outline until that day, then comes back by itself."
+                other !== undefined ? (
+                    <>
+                        It waits for <WorkerName who={other} />. A snooze would replace that wait, so stop the wait
+                        first.
+                    </>
+                ) : until !== undefined ? (
+                    `Snoozed until ${snoozeDay(until)}. Pick another day to move it, or bring it back now.`
+                ) : (
+                    "It leaves the list and the outline until that day, then comes back by itself."
+                )
             }
             data-e2e="work-power-snooze"
         >
             {other === undefined && (
                 <ModalBody>
+                    <KeptLine field={kept} words="Not snoozed yet: the day you typed on" />
                     <div role="group" aria-label="Snooze until" className="grid grid-cols-2 gap-2">
                         {SNOOZE_PRESETS.map((preset) => {
                             const value = parseDateInput(preset.words);
@@ -129,7 +143,7 @@ export function SnoozeDialog({ itemRef, onClose }: { itemRef: string; onClose: (
                                     )}
                                     onClick={() => {
                                         setPicked(on ? undefined : value);
-                                        setTyped("");
+                                        kept.set({ typed: "" });
                                     }}
                                     data-snooze-preset={preset.words}
                                 >
@@ -146,7 +160,7 @@ export function SnoozeDialog({ itemRef, onClose }: { itemRef: string; onClose: (
                             value={typed}
                             placeholder="fri, +3d, dec 20"
                             onChange={(changed) => {
-                                setTyped(changed.currentTarget.value);
+                                kept.set({ typed: changed.currentTarget.value });
                                 setPicked(undefined);
                             }}
                             onKeyDown={(pressed) => {
@@ -171,11 +185,7 @@ export function SnoozeDialog({ itemRef, onClose }: { itemRef: string; onClose: (
                             onChange={(changed) => setNote(changed.currentTarget.value)}
                         />
                     </label>
-                    {failure !== undefined && (
-                        <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
-                            {failure}
-                        </p>
-                    )}
+                    {failure !== undefined && <InlineError error={failure} className="m-0" />}
                 </ModalBody>
             )}
             <ModalFooter>

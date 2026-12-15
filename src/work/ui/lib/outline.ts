@@ -76,6 +76,10 @@ export function outlineParams(project: string, search: WorkSearch): WorkInput<"o
         params.assignee = search.assignee;
     }
 
+    if (search.about !== undefined) {
+        params.about = search.about;
+    }
+
     if (search.snoozed !== undefined) {
         params.snoozed = search.snoozed;
     }

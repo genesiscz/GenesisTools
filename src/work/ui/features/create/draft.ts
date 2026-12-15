@@ -181,6 +181,102 @@ export function initialDraft(prefill: CreatePrefill, last: LastUsed, fallbackPro
     };
 }
 
+/** The words a person types into the dialog. A draft with none of them is not worth keeping (W-02). */
+const TYPED_FIELDS = [
+    "text",
+    "body",
+    "acceptance",
+    "where",
+    "why",
+    "userSees",
+    "cost",
+    "measured",
+    "estimate",
+] as const;
+
+/** True when the dialog holds words the person typed, so a close keeps them or asks first. */
+export function hasTypedWords(draft: CreateDraft): boolean {
+    return TYPED_FIELDS.some((field) => draft[field].trim().length > 0);
+}
+
+/** The tab's session storage key of the dialog that was closed with typed words in it. */
+export const KEPT_CREATE_KEY = "gt-work-create-draft:v1";
+
+export interface KeptCreate {
+    v: 1;
+    /** When it was kept last (ISO). */
+    ts: string;
+    draft: CreateDraft;
+}
+
+function textOf(value: unknown): string | undefined {
+    return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * The kept dialog from its stored text, on top of `base` (the draft the request would open with): a field of another
+ * shape keeps the base's value, and another version or no typed words read as nothing.
+ */
+export function parseKeptCreate(raw: string | null, base: CreateDraft): KeptCreate | null {
+    if (raw === null) {
+        return null;
+    }
+
+    let stored: unknown;
+
+    try {
+        stored = SafeJSON.parse(raw);
+    } catch (error) {
+        console.debug("[work create] the kept dialog cannot be read", error);
+        return null;
+    }
+
+    if (typeof stored !== "object" || stored === null || Reflect.get(stored, "v") !== 1) {
+        return null;
+    }
+
+    const ts = textOf(Reflect.get(stored, "ts"));
+    const kept: unknown = Reflect.get(stored, "draft");
+
+    if (ts === undefined || typeof kept !== "object" || kept === null) {
+        return null;
+    }
+
+    const field = (name: string): unknown => Reflect.get(kept, name);
+    const words = (name: (typeof TYPED_FIELDS)[number] | "project"): string => textOf(field(name)) ?? base[name];
+    const optional = (name: "parent" | "for" | "start" | "due" | "state" | "after"): string | undefined =>
+        textOf(field(name)) ?? base[name];
+    const type = field("type");
+    const severity = field("severity");
+    const tags = field("tags");
+    const production = field("production");
+    const draft: CreateDraft = {
+        ...base,
+        project: words("project"),
+        type: isItemType(type) ? type : base.type,
+        text: words("text"),
+        parent: optional("parent"),
+        severity: isSeverity(severity) ? severity : base.severity,
+        tags: Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string") : base.tags,
+        for: optional("for"),
+        start: optional("start"),
+        due: optional("due"),
+        estimate: words("estimate"),
+        body: words("body"),
+        acceptance: words("acceptance"),
+        where: words("where"),
+        why: words("why"),
+        userSees: words("userSees"),
+        cost: words("cost"),
+        measured: words("measured"),
+        production: typeof production === "boolean" ? production : base.production,
+        state: optional("state"),
+        after: optional("after"),
+    };
+
+    return hasTypedWords(draft) ? { v: 1, ts, draft } : null;
+}
+
 /** The fields the draft and its quick-add tokens set together: a token wins over the field it names. */
 export interface MergedDraft {
     title: string;

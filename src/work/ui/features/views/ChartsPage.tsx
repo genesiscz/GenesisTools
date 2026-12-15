@@ -3,7 +3,8 @@
  * from their claim (cycle time) and from their creation (lead time). The page reads the `changes` feed back to the
  * first shown week, 500 changes per read, at most 20 reads.
  */
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { ReadError } from "@app/work/ui/components/Failure";
+import { LoadingRows } from "@app/work/ui/components/notes";
 import { callWork, unwrapWork } from "@app/work/ui/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@genesiscz/utils/ui/components/card";
 import { useQuery } from "@tanstack/react-query";
@@ -24,7 +25,7 @@ import {
     XAxis,
     YAxis,
 } from "@ui/graphs";
-import { CHART_WEEKS, daysLabel, FLOW_KINDS, flowWeeks, type JournalRow } from "./charts-model";
+import { axisStep, CHART_WEEKS, daysLabel, FLOW_KINDS, flowWeeks, type JournalRow } from "./charts-model";
 import { addDays, localDay, shortDay, weekOf } from "./days";
 import { ProjectSelect } from "./parts";
 import { weekColumns } from "./workload-model";
@@ -84,6 +85,8 @@ export function ChartsPage({
     });
     const result = flow.data === undefined ? undefined : flowWeeks(flow.data.rows, weeks);
     const data = (result?.weeks ?? []).map((week) => ({ ...week, label: shortDay(week.week) }));
+    // Both charts print a label every step-th week from the first, so no week label goes missing by chance (W-17).
+    const labelEvery = axisStep(count) - 1;
 
     return (
         <div className="work-page">
@@ -112,12 +115,23 @@ export function ChartsPage({
                 )}
             </div>
             <div className="work-main">
-                {flow.error !== null ? (
-                    <ErrorNote error={flow.error} />
-                ) : result === undefined ? (
-                    <LoadingRows />
+                {result === undefined ? (
+                    flow.error !== null ? (
+                        <ReadError what="The charts" error={flow.error} onRetry={() => void flow.refetch()} />
+                    ) : (
+                        <LoadingRows />
+                    )
                 ) : (
                     <div className="flex flex-col gap-4 px-[var(--work-pad-x)] py-3" data-charts="">
+                        {flow.error !== null && (
+                            <ReadError
+                                what="The charts"
+                                error={flow.error}
+                                onRetry={() => void flow.refetch()}
+                                kept
+                                className="px-0"
+                            />
+                        )}
                         <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                             <Figure label="Made" value={String(result.summary.created)} />
                             <Figure label="Finished" value={String(result.summary.finished)} />
@@ -135,7 +149,7 @@ export function ChartsPage({
                                 <ResponsiveContainer width="100%" height="100%">
                                     <BarChart data={data}>
                                         <CartesianGrid {...chartGridProps} />
-                                        <XAxis dataKey="label" {...chartAxisProps} />
+                                        <XAxis dataKey="label" {...chartAxisProps} interval={labelEvery} />
                                         <YAxis allowDecimals={false} {...chartAxisProps} width={32} />
                                         <Tooltip contentStyle={chartTooltipStyle} />
                                         <Legend wrapperStyle={{ fontSize: 12 }} />
@@ -175,7 +189,7 @@ export function ChartsPage({
                                     <ResponsiveContainer width="100%" height="100%">
                                         <LineChart data={data}>
                                             <CartesianGrid {...chartGridProps} />
-                                            <XAxis dataKey="label" {...chartAxisProps} />
+                                            <XAxis dataKey="label" {...chartAxisProps} interval={labelEvery} />
                                             <YAxis {...chartAxisProps} width={32} />
                                             <Tooltip contentStyle={chartTooltipStyle} />
                                             <Legend wrapperStyle={{ fontSize: 12 }} />

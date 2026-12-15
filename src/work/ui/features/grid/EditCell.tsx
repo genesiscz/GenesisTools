@@ -3,17 +3,19 @@
  * `edit` of the store, shown in the row at once where the cached outline can show it, and taken back with Cmd Z.
  * The face of the value is the same as the read-only cell; an empty cell still takes a press.
  */
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
-import { snoozeDay, waitAge, waitSaid, waitShort } from "@app/work/ui/features/detail/waits-model";
+import { TimeCell } from "@app/work/ui/components/TimeCell";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { snoozeDay, WAIT_KIND_LABEL, waitSaid } from "@app/work/ui/features/detail/waits-model";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import { RegistryTagChip } from "@app/work/ui/features/tags/colors";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
-import { assigneeText, type OutlinePatch, patchOutline } from "@app/work/ui/lib/outline";
-import { severityFace, toneClass } from "@app/work/ui/lib/vocab";
+import { type OutlinePatch, patchOutline } from "@app/work/ui/lib/outline";
+import { severityFace } from "@app/work/ui/lib/vocab";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
-import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { isOpenState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Check, Moon, Pencil } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -33,24 +35,26 @@ const FIELD_NAME: Record<EditField, string> = {
 const MENU_ITEM =
     "flex h-7 w-full items-center gap-2 rounded px-2 text-start text-sm hover:bg-[var(--work-wash)] focus-visible:bg-[var(--work-wash)] focus-visible:outline-none";
 
-function today(): string {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+/** The due day with its tone (overdue, today, soon), as the time settings say. */
+function DueFace({ node }: { node: OutlineNode }) {
+    const { time } = useGridContext();
+    return <TimeCell at={node.due} kind="due" state={node.state} options={time} />;
 }
 
 /** The read-only face of a value. */
 function Face({ field, node }: { field: EditField; node: OutlineNode }): ReactNode {
+    const { time } = useGridContext();
+
     if (field === "severity") {
         const face = severityFace(node.severity);
 
-        if (face === undefined) {
+        if (face === undefined || node.severity === undefined) {
             return null;
         }
 
-        const Icon = face.icon;
         return (
             <span className="inline-flex min-w-0 items-center gap-1.5">
-                <Icon className={cn("size-3.5 shrink-0", toneClass(face.tone))} />
+                <LabelIcon kind="severity" value={node.severity} className="size-3.5 shrink-0" />
                 <span className="truncate">{face.label}</span>
             </span>
         );
@@ -61,11 +65,8 @@ function Face({ field, node }: { field: EditField; node: OutlineNode }): ReactNo
     }
 
     if (field === "assignee") {
-        return node.assignee === undefined ? null : (
-            <span className="min-w-0 truncate" title={node.assignee}>
-                {assigneeText(node.assignee)}
-            </span>
-        );
+        // A person or a session by the shared name (w_uj1byvlr); the cell is the editor's button, so no link here.
+        return node.assignee === undefined ? null : <WorkerName who={node.assignee} />;
     }
 
     if (field === "waiting") {
@@ -74,15 +75,26 @@ function Face({ field, node }: { field: EditField; node: OutlineNode }): ReactNo
             return (
                 <span className="flex min-w-0 items-center gap-1.5">
                     <Moon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="min-w-0 truncate">Snoozed until {snoozeDay(node.waiting.until)}</span>
+                    <span className="shrink-0">Snoozed until</span>
+                    <TimeCell at={node.waiting.until} kind="snoozedUntil" state={node.state} options={time} />
                 </span>
             );
         }
 
         return node.waiting === undefined ? null : (
+            // Whom by the shared name, what in words, and since when with the shared tone of a long wait.
             <span className="flex min-w-0 items-center gap-1.5">
-                <span className="min-w-0 truncate">{waitShort(node.waiting)}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">{waitAge(node.waiting.since)}</span>
+                <WorkerName who={node.waiting.who} className="shrink" />
+                <span className="min-w-0 shrink-[2] truncate text-muted-foreground">
+                    {WAIT_KIND_LABEL[node.waiting.what].toLowerCase()}
+                </span>
+                <TimeCell
+                    at={node.waiting.since}
+                    kind="waitingSince"
+                    state={node.state}
+                    options={time}
+                    className="shrink-0"
+                />
             </span>
         );
     }
@@ -98,16 +110,7 @@ function Face({ field, node }: { field: EditField; node: OutlineNode }): ReactNo
     }
 
     if (field === "due") {
-        if (node.due === undefined) {
-            return null;
-        }
-
-        const late = node.due < today() && isOpenState(node.state);
-        return (
-            <time dateTime={node.due} className={cn(late && "work-tone-warn")}>
-                {formatDate(node.due, "day")}
-            </time>
-        );
+        return <DueFace node={node} />;
     }
 
     return node.estimate === undefined ? null : <span className="tabular-nums">{node.estimate} h</span>;
@@ -254,7 +257,6 @@ function Editor({ field, node, onDone }: { field: EditField; node: OutlineNode; 
             <ul aria-label="Severity">
                 {SEVERITIES.map((severity) => {
                     const face = severityFace(severity);
-                    const Icon = face?.icon;
                     return (
                         <li key={severity}>
                             <button
@@ -263,9 +265,7 @@ function Editor({ field, node, onDone }: { field: EditField; node: OutlineNode; 
                                 aria-pressed={node.severity === severity}
                                 onClick={() => save({ severity }, { severity })}
                             >
-                                {Icon !== undefined && face !== undefined && (
-                                    <Icon className={cn("size-3.5", toneClass(face.tone))} />
-                                )}
+                                <LabelIcon kind="severity" value={severity} />
                                 <span className="flex-1">{face?.label ?? severity}</span>
                                 {node.severity === severity && <Check aria-hidden="true" className="size-3.5" />}
                             </button>

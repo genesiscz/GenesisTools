@@ -1,22 +1,70 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createViewsStore } from "@app/work/ui/features/filters/views-store";
+import {
+    buildSettingsFile,
+    importNote,
+    joinWords,
+    readSettingsFile,
+} from "@app/work/ui/features/settings/settings-file";
+import { createUiDocStore } from "@app/work/ui/features/views/ui-doc";
 import { callWorkLoose } from "@app/work/ui/lib/api";
 import { currentCommands, registerCommands, runCommand } from "@app/work/ui/lib/commands";
 import { onCreateRequest, openCreate } from "@app/work/ui/lib/create";
-import { formatDate, parseDateInput, parseDateRange } from "@app/work/ui/lib/dates";
+import {
+    activityDay,
+    activityTime,
+    cellAge,
+    cellDay,
+    formatDate,
+    parseDateInput,
+    parseDateRange,
+    shortDay,
+} from "@app/work/ui/lib/dates";
+import {
+    type DraftStorage,
+    draftScope,
+    formField,
+    keepDraft,
+    keepForm,
+    readDraft,
+    readKeptForm,
+    verbField,
+} from "@app/work/ui/lib/drafts";
 import { editInverse } from "@app/work/ui/lib/hooks";
+import {
+    emptyLabelsDoc,
+    generatedLabelStyle,
+    LABEL_FILLS,
+    labelAnchor,
+    labelChipStyle,
+    labelLetters,
+    nameHash,
+    parseLabelsDoc,
+    putLabelOverride,
+    resolveLabelStyle,
+    savedLabel,
+    setLabelOverride,
+} from "@app/work/ui/lib/labels";
 import { createEscapeStack, escapeRoute } from "@app/work/ui/lib/layers";
+import { createOtherTabs, type StoredText } from "@app/work/ui/lib/other-tabs";
 import {
     adoptStoredChange,
     createWorkSettingsStore,
     LEGACY_LOCAL_KEY,
     LOCAL_DOC_KEY,
+    parseSettings,
+    parseSettingsDoc,
     type SettingsStorage,
     settingsFor,
+    type WebSettings,
+    WORK_SETTINGS_DEFAULTS,
     workSettingsStore,
 } from "@app/work/ui/lib/settings";
+import { TIME_DEFAULTS, type TimeKind, timeMark, timeText, timeTip, timeVerdict } from "@app/work/ui/lib/time-tone";
 import { createUndoStack, type UndoEntry, type UndoNotifier } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
+import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 
 describe("escape layers", () => {
     test("the top layer takes Escape, then the one under it, then the page", () => {
@@ -239,6 +287,183 @@ describe("settings from another tab", () => {
 
         expect(added.filter((type) => type === "storage").length).toBeLessThanOrEqual(1);
     });
+
+    test("a UI document from another tab (label looks, pins) shows at once, tells nobody when equal, writes nothing back", () => {
+        const storage = memoryStorage();
+        const store = createUiDocStore<{ v: 1; items: string[] }>({
+            key: "web.test-doc",
+            localKey: "gt-work-test-doc",
+            parse: (raw) =>
+                typeof raw === "object" && raw !== null && "items" in raw && Array.isArray(raw.items)
+                    ? { v: 1, items: raw.items.filter((item): item is string => typeof item === "string") }
+                    : { v: 1, items: [] },
+            call: (m, p) => callWorkLoose(m, p),
+            storage,
+        });
+        let told = 0;
+        store.subscribe(() => {
+            told += 1;
+        });
+        const text = SafeJSON.stringify({ v: 1, items: ["w_atlas01"] });
+
+        store.adopt(text);
+        store.adopt(text);
+        store.adopt("{not json");
+
+        expect(told).toBe(1);
+        expect(store.get().value.items).toEqual(["w_atlas01"]);
+        expect(storage.data["gt-work-test-doc"]).toBeUndefined();
+    });
+
+    test("saved views from another tab show at once, and the same views again tell nobody", () => {
+        const storage = memoryStorage();
+        const store = createViewsStore({ call: (m, p) => callWorkLoose(m, p), storage, legacy: () => [] });
+        let told = 0;
+        store.subscribe(() => {
+            told += 1;
+        });
+        const text = SafeJSON.stringify({
+            v: 1,
+            views: [{ id: "v1", name: "Late bugs", scope: "atlas-web", search: "severity=high" }],
+        });
+
+        store.adopt(text);
+        store.adopt(text);
+
+        expect(told).toBe(1);
+        expect(store.get().views.map((view) => view.name)).toEqual(["Late bugs"]);
+        expect(storage.data["gt-work-web-views"]).toBeUndefined();
+    });
+
+    test("ten stores and ten asks add one storage listener, and a hidden tab takes only the newest text when it shows", () => {
+        const added: string[] = [];
+        let hidden = false;
+        let shown: (() => void) | undefined;
+        let heard: ((event: StoredText) => void) | undefined;
+        const tabs = createOtherTabs(() => ({
+            addEventListener: (type, listener) => {
+                added.push(type);
+                heard = listener;
+            },
+            hidden: () => hidden,
+            onShown: (listener) => {
+                shown = listener;
+            },
+        }));
+        const taken: string[] = [];
+
+        for (let i = 0; i < 10; i++) {
+            tabs.take("gt-work-web-labels", (text) => taken.push(text));
+        }
+
+        heard?.({ key: "gt-work-web-labels", newValue: "a" });
+        heard?.({ key: "another-key", newValue: "x" });
+        heard?.({ key: "gt-work-web-labels", newValue: null });
+        hidden = true;
+        heard?.({ key: "gt-work-web-labels", newValue: "b" });
+        heard?.({ key: "gt-work-web-labels", newValue: "c" });
+        expect(taken).toEqual(["a"]);
+
+        hidden = false;
+        shown?.();
+        shown?.();
+
+        expect(added).toEqual(["storage"]);
+        expect(taken).toEqual(["a", "c"]);
+    });
+
+    test("each setting of the round 4 rows reaches another tab at once and reads the same after a reload", () => {
+        const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
+        const before = store.get().doc;
+        const global: WebSettings = {
+            ...before.global,
+            activityTime: "time",
+            detailWidth: { drawer: 520, page: 1180, modal: 900 },
+            detailAside: { page: 320, modal: 280 },
+            people: { sessionHours: 72, workersShow: "live" },
+            calendar: { showBy: "created", listSort: "created" },
+            blocks: { ...before.global.blocks, search: [], rows: 8 },
+            workload: { view: "unplanned" },
+            labels: { fill: "solid" },
+            time: { text: "relative", tones: false, soonDays: 5, staleDays: 21 },
+            texts: { linkRefs: false, closeNotesInComments: false },
+        };
+        const text = SafeJSON.stringify({ ...before, global });
+
+        adoptStoredChange(store, { key: LOCAL_DOC_KEY, newValue: text });
+        const shown = store.get().doc.global;
+        const reloaded = parseSettingsDoc(SafeJSON.parse(text)).global;
+        const keys = [
+            "activityTime",
+            "detailWidth",
+            "detailAside",
+            "people",
+            "calendar",
+            "blocks",
+            "workload",
+            "labels",
+            "time",
+            "texts",
+        ] as const;
+
+        for (const key of keys) {
+            expect(shown[key]).toEqual(global[key]);
+            expect(reloaded[key]).toEqual(global[key]);
+        }
+    });
+});
+
+describe("the settings file", () => {
+    const known = ["web.settings", "web.labels", "web.views", "work.templates", "work.notify"];
+
+    test("a version 2 file carries each document under its key, and a key this dashboard does not know is named", () => {
+        const doc = { v: 1, global: { density: "comfortable" }, projects: {} };
+        const file = buildSettingsFile(
+            { "web.settings": doc, "web.labels": { v: 1, kinds: {} }, "web.future": { a: 1 } },
+            "2026-12-15T10:00:00.000Z"
+        );
+        const read = readSettingsFile(SafeJSON.parse(SafeJSON.stringify(file)), known);
+
+        expect(read.version).toBe(2);
+        expect(Object.keys(read.documents)).toEqual(["web.settings", "web.labels"]);
+        expect(read.documents["web.settings"]).toEqual(doc);
+        expect(read.unknown).toEqual(["web.future"]);
+    });
+
+    test("an export of version 1 still reads, as the settings alone", () => {
+        const doc = { v: 1, global: { density: "comfortable" }, projects: {} };
+
+        expect(readSettingsFile({ key: "web.settings", value: doc }, known)).toEqual({
+            version: 1,
+            documents: { "web.settings": doc },
+            unknown: [],
+        });
+        expect(readSettingsFile(doc, known).documents["web.settings"]).toEqual(doc);
+    });
+
+    test("a file that holds no settings is refused", () => {
+        for (const raw of [null, [], "text", { name: "atlas-web" }]) {
+            expect(() => readSettingsFile(raw, known)).toThrow();
+        }
+    });
+
+    test("the note of an import says what came in, what stayed and why", () => {
+        const lines = importNote({
+            file: "old.json",
+            version: 1,
+            brought: ["the settings"],
+            missing: ["the label looks", "the saved views"],
+            unknown: [],
+            failed: [],
+        });
+
+        expect(lines[0]).toBe("Read from old.json: the settings.");
+        expect(lines[1]).toBe(
+            "An older export. Not in the file, so yours stay as they are: the label looks and the saved views."
+        );
+        expect(lines.at(-1)).toContain("Triggers and reminders");
+        expect(joinWords(["a", "b", "c"])).toBe("a, b and c");
+    });
 });
 
 describe("dates", () => {
@@ -252,6 +477,38 @@ describe("dates", () => {
         expect(formatDate("2026-12-07", "relative", now)).toBe("yesterday");
         expect(formatDate("2026-12-11", "relative", now)).toBe("in 3 d");
         expect(formatDate("not a date", "day", now)).toBe("not a date");
+    });
+
+    test("a cell reads the short forms, never longer than a cell of 4 rem holds (X-08)", () => {
+        expect(cellAge(new Date(2026, 11, 8, 20, 53).toISOString(), now)).toBe("7 m");
+        expect(cellAge(new Date(2026, 11, 8, 21, 40).toISOString(), now)).toBe("in 40 m");
+        expect(cellAge(new Date(2026, 11, 8, 9, 0).toISOString(), now)).toBe("12 h");
+        expect(cellAge(new Date(2026, 11, 8, 20, 59, 50).toISOString(), now)).toBe("now");
+        expect(cellAge("2026-12-08", now)).toBe("today");
+        expect(cellAge("2026-12-07", now)).toBe("1 d");
+        expect(cellAge("2026-12-09", now)).toBe("in 1 d");
+        expect(cellAge("2026-12-22", now)).toBe("in 14 d");
+        expect(cellAge("2026-11-20", now)).toBe("Nov 20");
+        // A day near enough reads without its year, also across New Year; a far one reads its month and year.
+        expect(cellDay("2027-01-15", now)).toBe("Jan 15");
+        expect(cellDay("2028-03-01", now)).toBe("Mar 2028");
+        expect(cellDay("2025-01-15", now)).toBe("Jan 2025");
+        for (const at of ["2026-12-22", "2026-12-01", "2027-03-01", "2029-12-01"]) {
+            expect(cellAge(at, now).length).toBeLessThanOrEqual(8);
+            expect(cellDay(at, now).length).toBeLessThanOrEqual(8);
+        }
+    });
+
+    test("the activity names a row's day with its time, and a heading's short day", () => {
+        const evening = new Date(2026, 11, 9, 17, 48).getTime();
+        const lastYear = new Date(2025, 9, 23, 8, 5).getTime();
+        expect(shortDay(new Date(evening), now)).toBe("9. 12.");
+        expect(shortDay(new Date(lastYear), now)).toBe("23. 10. 2025");
+        expect(activityTime(evening, "dayTime", now)).toBe("9. 12. 17:48");
+        expect(activityTime(evening, "time", now)).toBe("17:48");
+        expect(activityTime(lastYear, "dayTime", now)).toBe("23. 10. 2025 08:05");
+        expect(activityDay("Wednesday 9 December", evening, now)).toBe("Wednesday 9 December (9. 12.)");
+        expect(activityDay("Today", now.getTime(), now)).toBe("Today (8. 12.)");
     });
 
     test("parseDateInput reads words, offsets and days", () => {
@@ -269,6 +526,114 @@ describe("dates", () => {
         expect(parseDateInput("", now)).toBeNull();
         expect(parseDateInput("soon", now)).toBeUndefined();
         expect(parseDateRange("dec 22 - dec 18", now)).toEqual({ start: "2026-12-18", due: "2026-12-22" });
+    });
+});
+
+describe("time tones", () => {
+    // Tuesday 2026-12-08, 21:00 local; due soon is 3 days, stale is 14 days.
+    const now = new Date(2026, 11, 8, 21, 0);
+    const judge = (kind: TimeKind, at: string, state: "open" | "active" | "done" | "dropped" = "open", tones = true) =>
+        timeVerdict({ kind, at, state, options: { ...TIME_DEFAULTS, tones }, now });
+    const daysAgo = (days: number): string => new Date(2026, 11, 8 - days, 21, 0).toISOString();
+
+    test("a due day: the day before is overdue, the day is today, the day after and N days are soon, N + 1 is later", () => {
+        expect(judge("due", "2026-12-07")).toEqual({ status: "overdue", tone: "danger", words: "1 day overdue" });
+        expect(judge("due", "2026-11-28")).toEqual({ status: "overdue", tone: "danger", words: "10 days overdue" });
+        expect(judge("due", "2026-12-08")).toEqual({ status: "today", tone: "warn", words: "due today" });
+        expect(judge("due", "2026-12-09")).toEqual({ status: "soon", tone: "info", words: "due tomorrow" });
+        expect(judge("due", "2026-12-11")).toEqual({ status: "soon", tone: "info", words: "due in 3 days" });
+        expect(judge("due", "2026-12-12")).toEqual({ status: "later" });
+    });
+
+    test("a closed item's plan reads quiet, and with the tones off the words stay and the tone goes", () => {
+        expect(judge("due", "2026-12-07", "done")).toEqual({ status: "done", tone: "muted" });
+        expect(judge("start", "2026-12-01", "dropped")).toEqual({ status: "done", tone: "muted" });
+        expect(judge("due", "2026-12-07", "open", false)).toEqual({ status: "overdue", words: "1 day overdue" });
+        expect(judge("due", "2026-12-07", "done", false)).toEqual({ status: "done" });
+    });
+
+    test("a start day is late only before the work started, and today says so", () => {
+        expect(judge("start", "2026-12-07")).toEqual({
+            status: "overdue",
+            tone: "warn",
+            words: "not started, 1 day late",
+        });
+        expect(judge("start", "2026-12-08")).toEqual({ status: "today", tone: "info", words: "starts today" });
+        expect(judge("start", "2026-12-09")).toEqual({ status: "later" });
+        expect(judge("start", "2026-12-07", "active")).toEqual({ status: "plain" });
+    });
+
+    test("a change or a wait is stale only after N days, and only on an open item", () => {
+        expect(judge("updated", daysAgo(13))).toEqual({ status: "plain" });
+        expect(judge("updated", daysAgo(14))).toEqual({ status: "plain" });
+        expect(judge("updated", daysAgo(15))).toEqual({ status: "stale", tone: "warn", words: "no change in 15 days" });
+        expect(judge("updated", daysAgo(30), "done")).toEqual({ status: "plain" });
+        expect(judge("waitingSince", daysAgo(15))).toEqual({ status: "stale", tone: "warn", words: "waiting 15 days" });
+        expect(judge("created", daysAgo(300))).toEqual({ status: "plain" });
+        expect(judge("closed", daysAgo(1), "done")).toEqual({ status: "plain" });
+    });
+
+    test("an item in its state past that state's days is stale, from the settings' days, and only while open", () => {
+        expect(judge("stateSince", daysAgo(3), "active")).toEqual({ status: "plain" });
+        expect(judge("stateSince", daysAgo(4), "active")).toEqual({
+            status: "stale",
+            tone: "warn",
+            words: "active for 4 days, longer than the 3 days it may",
+        });
+        expect(judge("stateSince", daysAgo(40), "open")).toEqual({ status: "plain" });
+        const limits = { kind: "stateSince" as const, at: daysAgo(2), state: "active" as const, now };
+        expect(timeVerdict({ ...limits, options: TIME_DEFAULTS, stateDays: { active: 1 } }).status).toBe("stale");
+        expect(timeVerdict({ ...limits, options: TIME_DEFAULTS, stateDays: { active: 5 } }).status).toBe("plain");
+    });
+
+    test("a toned time has short words on screen beside it, so the colour is not the only cue", () => {
+        const mark = (kind: TimeKind, at: string, state: "open" | "active" = "open", tones = true) =>
+            timeMark({ at, verdict: judge(kind, at, state, tones), now });
+        expect(mark("due", "2026-12-05")).toBe("3 d late");
+        expect(mark("due", "2026-12-08")).toBe("today");
+        expect(mark("due", "2026-12-09")).toBe("tomorrow");
+        expect(mark("due", "2026-12-11")).toBe("in 3 d");
+        expect(mark("stateSince", daysAgo(9), "active")).toBe("stale");
+        expect(mark("due", "2026-12-20")).toBeUndefined();
+        expect(mark("due", "2026-12-05", "open", false)).toBeUndefined();
+    });
+
+    test("a snooze that ends today says so, by its day or its minute", () => {
+        expect(judge("snoozedUntil", "2026-12-08")).toEqual({
+            status: "today",
+            tone: "info",
+            words: "comes back today",
+        });
+        expect(judge("snoozedUntil", "2026-12-08T09:00")).toEqual({
+            status: "today",
+            tone: "info",
+            words: "comes back today",
+        });
+        expect(judge("snoozedUntil", "2026-12-09")).toEqual({ status: "later" });
+        expect(judge("due", "not a date")).toEqual({ status: "plain" });
+    });
+
+    test("the text: as fits reads a day as a date and a moment in a cell as relative; the tooltip is exact", () => {
+        const fiveMinutes = new Date(2026, 11, 8, 20, 55).toISOString();
+        expect(timeText({ kind: "due", at: "2026-12-11", text: "auto", now })).toBe("Dec 11");
+        expect(timeText({ kind: "due", at: "2026-12-11", text: "relative", now })).toBe("in 3 d");
+        expect(timeText({ kind: "updated", at: fiveMinutes, text: "auto", now })).toBe("5 m");
+        expect(timeText({ kind: "updated", at: fiveMinutes, text: "relative", room: "row", now })).toBe("5 min ago");
+        expect(timeText({ kind: "due", at: "2027-01-15", text: "auto", now })).toBe("Jan 15");
+        expect(timeText({ kind: "due", at: "2027-01-15", text: "auto", room: "row", now })).toBe("Jan 15, 2027");
+        expect(timeText({ kind: "updated", at: fiveMinutes, text: "absolute", now })).toBe("20:55");
+        expect(timeText({ kind: "updated", at: daysAgo(2), text: "absolute", now })).toBe("Dec 6");
+        expect(timeText({ kind: "updated", at: fiveMinutes, text: "auto", room: "row", now })).toBe("Dec 8, 20:55");
+        const verdict = judge("due", "2026-12-07");
+        expect(timeTip({ kind: "due", at: "2026-12-07", verdict, now })).toBe("Due Dec 7 (1 day overdue)");
+    });
+
+    test("the time settings fall back field by field", () => {
+        expect(parseSettings({}).time).toEqual(TIME_DEFAULTS);
+        expect(parseSettings({ time: { text: "sideways", tones: false, soonDays: 0 } }).time).toEqual({
+            ...TIME_DEFAULTS,
+            tones: false,
+        });
     });
 });
 
@@ -344,5 +709,165 @@ describe("undo of an edit", () => {
         });
         expect(editInverse(shown, { ref: "w_a", waitingFor: "alice" })).toEqual({ waitingFor: null });
         expect(editInverse(shown, { ref: "w_a", closeCheck: "Check it" })).toEqual({ closeCheck: null });
+    });
+});
+
+describe("labels", () => {
+    const empty = emptyLabelsDoc();
+    const key = (style: { color: string; icon: string }): string => `${style.color}/${style.icon}`;
+
+    test("a type and a severity look as today's faces, every glyph is in the label set, and no two look alike", () => {
+        const types = ITEM_TYPES.map((type) => generatedLabelStyle("type", type, "soft"));
+        const severities = SEVERITIES.map((severity) => generatedLabelStyle("severity", severity, "soft"));
+
+        expect(generatedLabelStyle("type", "bug", "soft")).toEqual({ color: "chart-4", icon: "bug", fill: "soft" });
+        expect(generatedLabelStyle("severity", "critical", "plain")).toEqual({
+            color: "chart-4",
+            icon: "chevrons-up",
+            fill: "plain",
+        });
+        // A generated look never takes the hue of late or failed (principle 25); a saved one may.
+        const alarms = new Set(["danger", "warn", "chart-1", "chart-5"]);
+        expect([...types, ...severities].filter((style) => alarms.has(style.color))).toEqual([]);
+        expect([...types, ...severities].filter((style) => style.icon === "dot")).toEqual([]);
+        expect(new Set(types.map(key)).size).toBe(types.length);
+        expect(new Set(severities.map(key)).size).toBe(severities.length);
+    });
+
+    test("a project's generated look is stable, the same without case or outer spaces, and spread over the palette", () => {
+        const names = ["atlas-web", "beacon-api", "comet", "delta-ops", "ember", "fjord-app", "GenesisTools", "harbor"];
+        const looks = names.map((name) => generatedLabelStyle("project", name, "soft"));
+
+        expect(generatedLabelStyle("project", "atlas-web", "soft")).toEqual(looks[0]);
+        expect(generatedLabelStyle("project", " Atlas-Web ", "soft").color).toBe(looks[0].color);
+        expect(looks.every((look) => look.icon === "letters" && look.color.startsWith("chart-"))).toBe(true);
+        expect(new Set(looks.map((look) => look.color)).size).toBe(3);
+        expect(looks.filter((look) => look.color === "chart-1" || look.color === "chart-5")).toEqual([]);
+        expect(names.map(labelLetters)).toEqual(["AW", "BA", "C", "DO", "E", "FA", "GT", "H"]);
+        expect(nameHash("comet")).toBe(nameHash("comet"));
+    });
+
+    test("a saved look wins field by field, and going back to the generated one drops it", () => {
+        const saved = setLabelOverride(empty, "type", "bug", { color: "chart-4" });
+        const both = setLabelOverride(saved, "type", "bug", { fill: "solid" });
+
+        expect(resolveLabelStyle(saved, "type", "bug", "soft")).toEqual({
+            color: "chart-4",
+            icon: "bug",
+            fill: "soft",
+        });
+        expect(resolveLabelStyle(both, "type", "bug", "outline")).toEqual({
+            color: "chart-4",
+            icon: "bug",
+            fill: "solid",
+        });
+        expect(resolveLabelStyle(both, "type", "task", "soft")).toEqual(generatedLabelStyle("type", "task", "soft"));
+        expect(savedLabel(empty, "type", "bug")).toBeUndefined();
+
+        const back = putLabelOverride(both, "type", "bug", undefined);
+        expect(back.kinds.type).toEqual({});
+        expect(resolveLabelStyle(back, "type", "bug", "soft")).toEqual(generatedLabelStyle("type", "bug", "soft"));
+        expect(putLabelOverride(back, "type", "bug", { color: "chart-4", fill: "solid" })).toEqual(both);
+    });
+
+    test("a stored document is read field by field: an unknown colour, icon, fill or kind falls back to the generated look", () => {
+        const doc = parseLabelsDoc({
+            v: 1,
+            kinds: {
+                type: { bug: { color: "#ff0000", icon: "bug", fill: "glow" }, idea: { color: "chart-2" }, task: "x" },
+                project: { "atlas-web": { icon: "letters", fill: "outline" } },
+                state: { done: { color: "success" } },
+            },
+        });
+
+        expect(doc).toEqual({
+            v: 1,
+            kinds: {
+                type: { bug: { icon: "bug" }, idea: { color: "chart-2" } },
+                severity: {},
+                project: { "atlas-web": { icon: "letters", fill: "outline" } },
+            },
+        });
+        expect(parseLabelsDoc({ severity: { low: { icon: "zap" } } }).kinds.severity).toEqual({ low: { icon: "zap" } });
+        expect(parseLabelsDoc(undefined)).toEqual(empty);
+        expect(parseLabelsDoc("broken")).toEqual(empty);
+    });
+
+    test("a chip's colours are theme tokens, a new label is tinted by default, and its anchor names the kind and value", () => {
+        for (const fill of LABEL_FILLS) {
+            const { box, mark } = labelChipStyle({ color: "chart-2", icon: "bug", fill });
+            const text = [mark, ...Object.values(box)].join(" ");
+            expect(text).not.toMatch(/#[0-9a-f]{3}|rgb\(/i);
+        }
+
+        expect(labelChipStyle({ color: "danger", icon: "bug", fill: "solid" }).box.background).toBe(
+            "var(--work-tone-danger)"
+        );
+        expect(WORK_SETTINGS_DEFAULTS.labels.fill).toBe("soft");
+        expect(labelAnchor("project", "Atlas Web")).toBe("label-project-atlas-web");
+    });
+});
+
+describe("drafts", () => {
+    function memoryDrafts(): DraftStorage & { data: Map<string, string> } {
+        const data = new Map<string, string>();
+        return {
+            data,
+            getItem: (key) => data.get(key) ?? null,
+            setItem: (key, value) => {
+                data.set(key, value);
+            },
+            removeItem: (key) => {
+                data.delete(key);
+            },
+        };
+    }
+
+    test("a draft exists only while the words differ from where the field started (V-13)", () => {
+        const store = memoryDrafts();
+        const field = verbField("finish");
+
+        keepDraft("w_atlas01", field, "bun run test on the Mac", "", 0, store);
+        expect(readDraft("w_atlas01", field, store)?.text).toBe("bun run test on the Mac");
+
+        keepDraft("w_atlas01", field, "   ", "", 0, store);
+        expect(readDraft("w_atlas01", field, store)).toBeUndefined();
+
+        keepDraft("w_atlas01", "body", "The saved text\n", "The saved text", 3, store);
+        expect(readDraft("w_atlas01", "body", store)).toBeUndefined();
+
+        keepDraft("w_atlas01", "body", "The saved text, changed", "The saved text", 3, store);
+        expect(readDraft("w_atlas01", "body", store)?.rev).toBe(3);
+    });
+
+    test("words about one item are that item's draft, about several the page's", () => {
+        expect(draftScope(["w_atlas01"], "bulk:atlas-web")).toBe("w_atlas01");
+        expect(draftScope(["w_atlas01", "w_atlas02"], "bulk:atlas-web")).toBe("bulk:atlas-web");
+        expect(draftScope([], "triage:atlas-web")).toBe("triage:atlas-web");
+    });
+
+    test("a power dialog keeps each field in the one store, and an old record of the second store comes back once", () => {
+        const store = memoryDrafts();
+        const starts = { title: "", body: "" };
+        store.setItem(
+            "gt-work-power-draft:v1:handoff:w_atlas01",
+            SafeJSON.stringify({ title: "Ship the export", body: "" })
+        );
+
+        const first = readKeptForm("handoff:w_atlas01", starts, false, store);
+        expect(first.values).toEqual({ title: "Ship the export", body: "" });
+        expect(first.kept?.text).toBe("Ship the export");
+        expect(store.data.has("gt-work-power-draft:v1:handoff:w_atlas01")).toBe(false);
+        expect(readDraft("handoff:w_atlas01", formField("title"), store)?.text).toBe("Ship the export");
+
+        keepForm("handoff:w_atlas01", { title: "Ship the export", body: "Notes for alice@example.com" }, starts, store);
+        expect(readKeptForm("handoff:w_atlas01", starts, false, store).values.body).toBe("Notes for alice@example.com");
+
+        // A dialog opened with words of its own shows none of the waiting drafts.
+        expect(readKeptForm("handoff:w_atlas01", starts, true, store).kept).toBeUndefined();
+
+        keepForm("handoff:w_atlas01", starts, starts, store);
+        expect(readKeptForm("handoff:w_atlas01", starts, false, store).kept).toBeUndefined();
+        expect(store.data.size).toBe(0);
     });
 });

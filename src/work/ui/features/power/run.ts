@@ -73,14 +73,8 @@ export function failedCall(diagnostics: readonly Diagnostic[]): number | undefin
     return undefined;
 }
 
-/** The store's reasons as one line, the "batch stopped" line first. */
-export function reasonsOf(error: unknown): string {
-    if (error instanceof WorkCallError) {
-        return error.diagnostics.map((diagnostic) => diagnostic.message).join(" ");
-    }
-
-    return String(error);
-}
+/** The store's reasons as one line, the "batch stopped" line first: the failure family's words of a refusal. */
+export { refusalWords as reasonsOf } from "@app/work/ui/components/Failure";
 
 /** Opens an item where the person reads items: beside the view, or on its own page (the create dialog's rule). */
 export function useOpenItem(): (ref: string, project: string) => void {

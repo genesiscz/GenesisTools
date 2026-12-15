@@ -14,7 +14,7 @@ interface DueRangeProps {
 
 /**
  * The due filter in one place (W2-41 to W2-43): the common ranges as buttons, one calendar where the first click is
- * the first day and the second click the last, and a field that takes words ("dec 18 - dec 22"). The popover closes
+ * the first day and the second click the last, and a field that takes words ("Dec 18 to Dec 22"). The popover closes
  * once a range is whole, so it never stays behind while the bar moves.
  */
 export function DueRange({ search, onSearchChange }: DueRangeProps) {

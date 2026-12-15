@@ -3,14 +3,17 @@
  * item beside or under the source, and leave the source in the same batch. Undo drops the new items and puts the
  * source's text back.
  */
+
+import { KeptLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { LabelSelect, TYPES_TO_MAKE } from "@app/work/ui/components/LabelSelect";
+import { ChoiceField } from "@app/work/ui/components/pickers/ChoiceField";
+import { useKeptFields } from "@app/work/ui/lib/drafts";
 import { useItem, workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
-import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
 import { Input } from "@ui/arc/input/input";
-import { Select } from "@ui/arc/select/select";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
 import { useState } from "react";
@@ -41,13 +44,18 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
     );
     const [mode, setMode] = useState<SplitPlan["mode"]>("children");
     const [childType, setChildType] = useState("task");
-    const [title, setTitle] = useState(`${source.title} (part 2)`);
+    const kept = useKeptFields(`split:${source.id}`, { title: `${source.title} (part 2)` });
+    const { title } = kept.values;
     const [place, setPlace] = useState<SplitPlan["place"]>("sibling");
     const [removeMoved, setRemoveMoved] = useState(true);
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<string>();
     const parent = data.ancestors.at(-1)?.ref;
     const blocked = busy || picked.size === 0 || (mode === "one" && title.trim() === "");
+    const whyOff =
+        !busy && picked.size > 0 && mode === "one" && title.trim() === ""
+            ? "Write the title of the new item first."
+            : undefined;
 
     const toggle = (id: string, on: boolean): void => {
         const next = new Set(picked);
@@ -90,6 +98,7 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
                     ? undefined
                     : () => openItem(mode === "children" ? source.id : first, source.project)
             );
+            kept.clear();
             onClose();
         } catch (error) {
             setFailure(reasonsOf(error));
@@ -112,6 +121,11 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
             data-e2e="work-power-split"
         >
             <ModalBody>
+                <KeptLine
+                    field={kept}
+                    words="Not split yet: your title of the new part from"
+                    discardTitle="Take the suggested title back"
+                />
                 {lines.length === 0 ? (
                     <p className="m-0 text-[0.8125rem] text-muted-foreground">
                         This item has no acceptance or text lines to split.{" "}
@@ -145,40 +159,38 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
                         })}
                     </fieldset>
                 )}
-                <Select
+                <ChoiceField
                     label="The picked lines become"
                     value={mode}
                     options={[
                         { value: "children", label: "One child each" },
                         { value: "one", label: "One new item" },
                     ]}
-                    onValueChange={(value) => setMode(value === "one" ? "one" : "children")}
+                    onChange={setMode}
                 />
                 {mode === "children" ? (
-                    <Select
+                    <LabelSelect
+                        kind="type"
                         label="Type of each child"
                         value={childType}
-                        options={ITEM_TYPES.filter((entry) => entry !== "handoff").map((entry) => ({
-                            value: entry,
-                            label: typeFace(entry).label,
-                        }))}
-                        onValueChange={setChildType}
+                        values={TYPES_TO_MAKE}
+                        onChange={setChildType}
                     />
                 ) : (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <Input
                             label="Title of the new item"
                             value={title}
-                            onChange={(event) => setTitle(event.target.value)}
+                            onChange={(event) => kept.set({ title: event.target.value })}
                         />
-                        <Select
+                        <ChoiceField
                             label="Place"
                             value={place}
                             options={[
                                 { value: "sibling", label: "Beside it" },
                                 { value: "child", label: "Under it" },
                             ]}
-                            onValueChange={(value) => setPlace(value === "child" ? "child" : "sibling")}
+                            onChange={setPlace}
                         />
                     </div>
                 )}
@@ -187,20 +199,18 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
                     checked={removeMoved}
                     onCheckedChange={(next) => setRemoveMoved(next === true)}
                 />
-                {failure !== undefined && (
-                    <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
-                        {failure}
-                    </p>
-                )}
+                {failure !== undefined && <InlineError error={failure} className="m-0" />}
             </ModalBody>
             <ModalFooter
                 hint={
                     <span className="text-xs text-muted-foreground">
-                        {picked.size === 0
-                            ? "No line picked."
-                            : mode === "children"
-                              ? `${picked.size} ${picked.size === 1 ? "child" : "children"}`
-                              : `1 item from ${picked.size} lines`}
+                        {whyOff !== undefined
+                            ? whyOff
+                            : picked.size === 0
+                              ? "No line picked; pick the lines that leave this item."
+                              : mode === "children"
+                                ? `${picked.size} ${picked.size === 1 ? "child" : "children"}`
+                                : `1 item from ${picked.size} lines`}
                     </span>
                 }
             >

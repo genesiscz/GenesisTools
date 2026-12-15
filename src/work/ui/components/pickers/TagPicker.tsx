@@ -8,7 +8,7 @@ import { TagChip } from "@app/work/ui/components/pickers/TagChip";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { cn } from "@ui/vitrinka/core/cn";
 import { X } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
 export interface TagPickerProps {
     project?: string;
@@ -49,6 +49,17 @@ export function TagPicker({ project, value, onChange, autoFocus }: TagPickerProp
         ...(word !== "" && !known && !word.includes(",") ? [{ kind: "create", name: word } as const] : []),
     ];
     const current = Math.min(active, Math.max(choices.length - 1, 0));
+    const field = useRef<HTMLInputElement>(null);
+    const list = useRef<HTMLUListElement>(null);
+    const shownKey = choices.map((choice) => (choice.kind === "tag" ? choice.tag.name : `+${choice.name}`)).join("|");
+
+    // The list opens under the field; in a dialog whose footer covers its foot (the New item dialog), the body scrolls
+    // just enough to show it while the person types (X-16).
+    useEffect(() => {
+        if (shownKey !== "" && document.activeElement === field.current) {
+            list.current?.scrollIntoView({ block: "nearest" });
+        }
+    }, [shownKey]);
 
     const add = (name: string): void => {
         const spelled = rows.find((tag) => sameTag(tag.name, name))?.name ?? name.trim();
@@ -103,6 +114,7 @@ export function TagPicker({ project, value, onChange, autoFocus }: TagPickerProp
                     </TagChip>
                 ))}
                 <input
+                    ref={field}
                     autoFocus={autoFocus}
                     value={typed}
                     role="combobox"
@@ -119,7 +131,13 @@ export function TagPicker({ project, value, onChange, autoFocus }: TagPickerProp
                     onKeyDown={onKeyDown}
                 />
             </div>
-            <ul id={listId} role="listbox" aria-label="Tags" className="flex max-h-64 flex-col overflow-y-auto">
+            <ul
+                ref={list}
+                id={listId}
+                role="listbox"
+                aria-label="Tags"
+                className="flex max-h-64 scroll-mb-16 flex-col overflow-y-auto"
+            >
                 {choices.map((choice, index) => (
                     <li
                         key={choice.kind === "tag" ? choice.tag.name : `create:${choice.name}`}
@@ -142,8 +160,15 @@ export function TagPicker({ project, value, onChange, autoFocus }: TagPickerProp
                                     style={{ background: choice.tag.color ?? "var(--muted-foreground)" }}
                                 />
                                 <span className="min-w-0 flex-1 truncate">{choice.tag.name}</span>
-                                {!choice.tag.saved && <span className="text-xs text-muted-foreground">ad hoc</span>}
-                                <span className="work-count">{choice.tag.usages}</span>
+                                {/* On the picked row the words take the row's own ink, never the tint on the tint. */}
+                                {!choice.tag.saved && (
+                                    <span className={cn("text-xs", index === current ? "" : "text-muted-foreground")}>
+                                        ad hoc
+                                    </span>
+                                )}
+                                <span className={index === current ? "text-xs tabular-nums" : "work-count"}>
+                                    {choice.tag.usages}
+                                </span>
                             </>
                         ) : (
                             <span className="min-w-0 flex-1 truncate">

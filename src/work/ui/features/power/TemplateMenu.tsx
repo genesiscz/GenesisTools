@@ -2,8 +2,8 @@
  * The Template menu of the create dialog (M1-15): Blank, then the templates of the project. A pick fills the draft;
  * the place and the words already typed stay.
  */
+import { ChoiceField } from "@app/work/ui/components/pickers/ChoiceField";
 import type { CreateDraft } from "@app/work/ui/features/create/draft";
-import { Select } from "@ui/arc/select/select";
 import { useEffect, useRef } from "react";
 import { applyTemplate, templatesFor } from "./templates";
 import { useTemplates } from "./use-templates";
@@ -45,14 +45,14 @@ export function TemplateMenu({
     });
 
     return (
-        <Select
+        <ChoiceField
             label="Template"
             value={value ?? BLANK}
             options={[
                 { value: BLANK, label: "Blank" },
                 ...templates.map((template) => ({ value: template.id, label: template.name })),
             ]}
-            onValueChange={(id) => {
+            onChange={(id) => {
                 const template = templates.find((entry) => entry.id === id);
                 onApply(template === undefined ? draft : applyTemplate(draft, template), template?.id);
             }}

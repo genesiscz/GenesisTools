@@ -2,8 +2,9 @@
  * A text with a task list ("- [ ] keyboard"): its boxes tick in place (M1-16, M3-31). A tick rewrites that one line
  * and saves it with the revision the text was read at, so a change made elsewhere since is refused, not lost.
  */
+import { InlineError } from "@app/work/ui/components/Failure";
 import { revConflictOf } from "@app/work/ui/features/detail/conflict";
-import { InlineError, MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
+import { MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
 import { Markdown } from "@ui/components/markdown";
 import { type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { checklistOf, setTask } from "./checklist";

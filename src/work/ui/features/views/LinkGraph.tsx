@@ -187,6 +187,12 @@ export function LinkGraph({ members, titles }: { members: readonly string[]; tit
                     </span>
                 ))}
                 <span>Arrows point at the item a link names. A dashed box is outside this epic.</span>
+                {members.length > MAX_MEMBERS && (
+                    <span data-link-graph-cut="">
+                        The graph reads the links of the first {MAX_MEMBERS} of {members.length} items; the list of
+                        children has all of them.
+                    </span>
+                )}
             </figcaption>
         </figure>
     );

@@ -2,6 +2,7 @@
  * The blockers behind a "Blocked" badge (M3-4): a click on the badge, or a pointer resting on it when the peek's hover
  * is on, lists the items that block this one with their state. Each line opens its item.
  */
+import { ReadError } from "@app/work/ui/components/Failure";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { useItem } from "@app/work/ui/lib/hooks";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
@@ -94,7 +95,14 @@ function BlockerList({ itemRef }: { itemRef: string }) {
     }
 
     if (shown.isError) {
-        return <p className="px-1 py-0.5 text-xs work-tone-danger">The blockers are not readable.</p>;
+        return (
+            <ReadError
+                what="The blockers"
+                error={shown.error}
+                onRetry={() => void shown.refetch()}
+                className="px-1 py-0.5 text-xs"
+            />
+        );
     }
 
     const blockers = shown.data.refs.in.filter((ref) => ref.kind === "blocks").map((ref) => ref.from);

@@ -1,3 +1,5 @@
+import { LabelChip } from "@app/work/ui/components/LabelChip";
+import { FilterValue } from "@app/work/ui/features/filters/FilterValue";
 import {
     filterChips,
     parseViewSearch,
@@ -11,7 +13,7 @@ import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@ui/arc/button/button";
 import { Input } from "@ui/arc/input/input";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 /** The words of a view's filter, for a list: "Severity · High, Tag · perf", or "no filter". */
 export function viewSummary(view: WebView): string {
@@ -23,6 +25,29 @@ export function viewSummary(view: WebView): string {
     }
 
     return words.length === 0 ? "no filter" : words.join(", ");
+}
+
+/** The same summary drawn: a type, a severity or a project as its label (w_r87d4sl5), every other value as words. */
+function ViewSummary({ view }: { view: WebView }) {
+    const search = parseViewSearch(view.search);
+    const chips = filterChips(search);
+    const lead = search.q === undefined ? [] : [`"${search.q}"`];
+
+    if (chips.length === 0 && lead.length === 0) {
+        return <>no filter</>;
+    }
+
+    return (
+        <>
+            {lead}
+            {chips.map((chip, index) => (
+                <Fragment key={chip.id}>
+                    {index > 0 || lead.length > 0 ? ", " : ""}
+                    {chip.label} · {chip.faces === undefined ? chip.value : <FilterValue faces={chip.faces} />}
+                </Fragment>
+            ))}
+        </>
+    );
 }
 
 /**
@@ -104,12 +129,17 @@ export function SavedViewsManager() {
                         <button
                             type="button"
                             className="work-link min-w-0 truncate text-start font-medium"
+                            title={view.name}
                             onClick={() => open(view)}
                         >
                             {view.name}
                         </button>
-                        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
-                            {viewSummary(view)} · {view.scope === "all" ? "Every project" : view.scope}
+                        <span
+                            className="min-w-0 flex-1 truncate text-muted-foreground text-xs"
+                            title={`${viewSummary(view)} · ${view.scope === "all" ? "Every project" : view.scope}`}
+                        >
+                            <ViewSummary view={view} /> ·{" "}
+                            {view.scope === "all" ? "Every project" : <LabelChip kind="project" value={view.scope} />}
                         </span>
                         <Button
                             variant="ghost"

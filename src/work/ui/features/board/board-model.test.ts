@@ -7,7 +7,6 @@ import {
     columnCount,
     columnIds,
     estimateOf,
-    isLate,
     NO_VALUE,
     progressOf,
     rankForSlot,
@@ -15,6 +14,7 @@ import {
     storeSlot,
     withRank,
 } from "./board-model";
+import { fieldMoveWords, noWayWords, refusedMoveWords, unchangedMoveWords } from "./refusal-words";
 
 function node(ref: string, extra: Partial<OutlineNode> = {}): OutlineNode {
     return {
@@ -84,9 +84,9 @@ describe("buildBoard", () => {
     test("gives each card the titles above it, without the root", () => {
         const board = buildBoard(sample, { group: "state", lanes: "none", root: "w_epic" });
         const active = board.columns[2].cards[0];
-        expect(active.path).toEqual(["Title w_feat"]);
+        expect(active.path.map((step) => step.title)).toEqual(["Title w_feat"]);
         const all = buildBoard(sample, { group: "state", lanes: "none" });
-        expect(all.columns[2].cards[0].path).toEqual(["Title w_epic", "Title w_feat"]);
+        expect(all.columns[2].cards[0].path.map((step) => step.title)).toEqual(["Title w_epic", "Title w_feat"]);
     });
 
     test("bands by top-level parent; an item under nothing goes to the last band", () => {
@@ -113,7 +113,7 @@ describe("buildBoard", () => {
             { group: "state", lanes: "none" }
         );
         expect(board.count).toBe(1);
-        expect(board.columns[1].cards[0].path).toEqual(["Title w_epic"]);
+        expect(board.columns[1].cards[0].path.map((step) => step.title)).toEqual(["Title w_epic"]);
     });
 
     test("groups by severity with the column of no severity last", () => {
@@ -207,12 +207,6 @@ describe("card facts", () => {
         });
         expect(progressOf(node("x"))).toBeNull();
     });
-
-    test("a due day gone by is late only while the item is open", () => {
-        expect(isLate(node("x", { due: "2026-12-01" }), "2026-12-07")).toBe(true);
-        expect(isLate(node("x", { due: "2026-12-01", state: "done" }), "2026-12-07")).toBe(false);
-        expect(isLate(node("x", { due: "2026-12-09" }), "2026-12-07")).toBe(false);
-    });
 });
 
 describe("containers and column words", () => {
@@ -222,9 +216,22 @@ describe("containers and column words", () => {
         expect(refs.sort()).toEqual(["w_loose", "w_one", "w_two"]);
         expect(board.hidden).toBe(3);
         const one = board.columns.flatMap((column) => column.cards).find((card) => card.node.ref === "w_one");
-        expect(one?.path).toEqual(["Title w_epic", "Title w_feat"]);
+        expect(one?.path.map((step) => step.title)).toEqual(["Title w_epic", "Title w_feat"]);
         expect(board.bands?.map((band) => band.id)).toEqual(["w_epic"]);
+        expect(board.hiddenIn.get("open")).toBe(3);
         expect(buildBoard(sample, { group: "state", lanes: "none" }).hidden).toBe(0);
+    });
+
+    test("a feature with nothing under it is work: it stands in its lane, so the lane counts what the list counts", () => {
+        const lone = node("w_lone", { type: "feature", state: "active" });
+        const board = buildBoard(outline([...sample.nodes, lone]), {
+            group: "state",
+            lanes: "none",
+            hideContainers: true,
+        });
+        const active = board.columns.find((column) => column.id === "active");
+        expect(active?.cards.map((card) => card.node.ref).sort()).toEqual(["w_lone", "w_one"]);
+        expect(board.hidden).toBe(3);
     });
 
     test("estimateOf sums the cards' own estimates; columnCount names the limit, the hours and the hidden", () => {
@@ -268,5 +275,63 @@ describe("swimlanes by a field and the due columns", () => {
         });
 
         expect(board.columns.map((column) => column.id)).toEqual(["overdue", NO_VALUE]);
+    });
+});
+
+describe("refusal words (V-11)", () => {
+    const title = "Postcode lookup returns the wrong street";
+    const plain = (lines: string[]) => {
+        const text = lines.join(" ");
+        expect(text).toContain(`"${title}"`);
+        expect(text).not.toMatch(/\bverb\b|\bstore\b|w_[a-z0-9]{8}/);
+        return text;
+    };
+
+    test("a drop on a column no action leads into says why and what to do instead", () => {
+        expect(plain(noWayWords(title, "spotted"))).toContain("cannot go back to Spotted");
+        expect(plain(noWayWords(title, "fixed"))).toContain("drag it to Done");
+    });
+
+    test("the store's refusals read as the board's own words", () => {
+        const reopen = {
+            ref: "w_vjvm1xvq",
+            title,
+            from: "open",
+            to: "reopened",
+            said: ["w_vjvm1xvq is open; only a done, dropped or fixed item reopens."],
+        };
+        expect(plain(refusedMoveWords(reopen))).toContain("nothing to reopen");
+        const claim = {
+            ref: "w_vjvm1xvq",
+            title,
+            from: "done",
+            to: "active",
+            said: ["w_vjvm1xvq is done; only an open or reopened item is claimed."],
+        };
+        expect(plain(refusedMoveWords(claim))).toContain("Drag it to Reopened first");
+    });
+
+    test("an unknown refusal keeps the reason and names the item by its title", () => {
+        const text = plain(
+            refusedMoveWords({
+                ref: "w_vjvm1xvq",
+                title,
+                from: "open",
+                to: "done",
+                said: ["Finish of w_vjvm1xvq needs the owner."],
+            })
+        );
+        expect(text).toContain("Open it and click Finish");
+    });
+
+    test("a give-back that changed nothing names who holds the claim", () => {
+        const base = { ref: "w_vjvm1xvq", title, from: "active", to: "open", said: [] };
+        expect(plain(unchangedMoveWords(base))).toContain("Nobody has claimed");
+        expect(plain(unchangedMoveWords({ ...base, claimedBy: "Alice" }))).toContain("claimed by Alice");
+    });
+
+    test("a field the board cannot write by a drop says where to change it", () => {
+        expect(plain(fieldMoveWords(title, "worker"))).toContain("Give it to a session");
+        expect(plain(fieldMoveWords(title, "due"))).toContain("set its due day");
     });
 });

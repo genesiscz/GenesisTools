@@ -12,14 +12,6 @@ export function FeatureStub({ name, item }: { name: string; item: string }) {
     );
 }
 
-export function ErrorNote({ error }: { error: unknown }) {
-    return (
-        <p className="work-note work-tone-danger" role="alert">
-            {error instanceof Error ? error.message : String(error)}
-        </p>
-    );
-}
-
 const SKELETON_ROWS = [
     { id: "a", width: "60%" },
     { id: "b", width: "42%" },

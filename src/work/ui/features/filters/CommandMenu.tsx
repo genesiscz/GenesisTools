@@ -1,3 +1,4 @@
+import { InlineError } from "@app/work/ui/components/Failure";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { BULK_VERB_LABEL, BULK_VERBS, requestBulk, useBulkReady } from "@app/work/ui/features/filters/bulk";
 import {
@@ -320,11 +321,32 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
                 data-e2e="work-command-input"
             />
             <CommandList className="max-h-[min(60vh,28rem)]">
-                <CommandEmpty>Nothing matches. Type a part of a title, a ref or a command.</CommandEmpty>
+                <CommandEmpty>
+                    {request.only === "Projects" ? (
+                        <span className="flex flex-col items-center gap-2">
+                            No project has these words.
+                            <button
+                                type="button"
+                                className="work-link"
+                                onClick={() => {
+                                    void navigate({ to: "/all" });
+                                    onDone();
+                                }}
+                            >
+                                Show every project
+                            </button>
+                        </span>
+                    ) : (
+                        "Nothing matches. Type a part of a title, a ref or a command."
+                    )}
+                </CommandEmpty>
                 {searching && items.isError && (
-                    <p role="alert" className="work-tone-danger px-4 py-2 text-xs">
-                        {items.error.message}
-                    </p>
+                    <InlineError
+                        error={items.error}
+                        verb="read"
+                        onRetry={() => void items.refetch()}
+                        className="m-0 px-4 py-2"
+                    />
                 )}
                 {searching && items.isPending && (
                     <p className="px-4 py-2 text-muted-foreground text-xs">Searching items…</p>
@@ -378,6 +400,22 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
                             ))}
                     </CommandGroup>
                 ))}
+                {/* Typed words always have a next step: the search page, with every project and the text (round 4). */}
+                {request.only === undefined && query.trim() !== "" && (
+                    <CommandGroup heading="Search">
+                        <CommandItem
+                            className={ITEM_CLASS}
+                            value="search-page"
+                            data-command="search-page"
+                            onSelect={() => {
+                                void navigate({ to: "/search", search: { q: query.trim() } });
+                                onDone();
+                            }}
+                        >
+                            <span className="work-row-title">Search every project for “{query.trim()}”</span>
+                        </CommandItem>
+                    </CommandGroup>
+                )}
             </CommandList>
         </Command>
     );

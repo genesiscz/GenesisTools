@@ -2,6 +2,9 @@
  * "Mark as duplicates" (M3-17, bulk): of the selected items one stays; each other one points to it as a duplicate and
  * is dropped with that reason, in one batch. Undo opens them again and takes the references back.
  */
+
+import { InlineError } from "@app/work/ui/components/Failure";
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { nodesFromCache } from "@app/work/ui/features/filters/BulkActions";
 import { callWork } from "@app/work/ui/lib/api";
 import { workKeys } from "@app/work/ui/lib/hooks";
@@ -14,6 +17,7 @@ import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
 import { useMemo, useState } from "react";
 import type { BatchCall } from "./replies";
 import { reasonsOf } from "./run";
+import { WhyOff } from "./WhyOff";
 
 /** The batch that marks every other item a duplicate of the kept one and drops it. */
 export function mergeCalls(keep: string, others: readonly string[], keepTitle: string): BatchCall[] {
@@ -37,6 +41,13 @@ export function MergeDialog({ refs, onClose }: { refs: readonly string[]; onClos
     const others = nodes.filter((node) => node.ref !== keep).map((node) => node.ref);
     const project = projects.size === 1 ? [...projects][0] : undefined;
     const blocked = busy || kept === undefined || others.length === 0 || project === undefined;
+    const whyOff = busy
+        ? undefined
+        : projects.size > 1
+          ? "The items are in several projects; see above."
+          : others.length === 0
+            ? "Select two or more items: one to keep, the others to mark."
+            : undefined;
 
     const merge = async (): Promise<void> => {
         if (blocked || kept === undefined || project === undefined) {
@@ -111,20 +122,19 @@ export function MergeDialog({ refs, onClose }: { refs: readonly string[]; onClos
                                     checked={keep === node.ref}
                                     onChange={() => setKeep(node.ref)}
                                 />
-                                <span className="min-w-0 flex-1 truncate">{node.title}</span>
+                                <LabelIcon kind="type" value={node.type} className="size-3.5 flex-none" />
+                                <span className="min-w-0 flex-1 truncate" title={node.title}>
+                                    {node.title}
+                                </span>
                                 <span className="text-xs text-muted-foreground">{stateFace(node.state).label}</span>
                                 <span className="work-ref">{node.ref}</span>
                             </label>
                         ))}
                     </fieldset>
                 )}
-                {failure !== undefined && (
-                    <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
-                        {failure}
-                    </p>
-                )}
+                {failure !== undefined && <InlineError error={failure} className="m-0" />}
             </ModalBody>
-            <ModalFooter>
+            <ModalFooter hint={<WhyOff why={whyOff} />}>
                 <Button variant="ghost" onClick={onClose} disabled={busy}>
                     Cancel
                 </Button>
