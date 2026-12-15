@@ -1,4 +1,5 @@
 import { logger } from "@genesiscz/utils/logger";
+import { findProcesses } from "@genesiscz/utils/process/processes";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
 import { RPC_ERRORS } from "@genesiscz/utils/screen-recorder/control";
@@ -184,12 +185,40 @@ function message(error: unknown): string {
 
 /** The editor window on an edit, through the host. */
 export async function hostOpenEditor(path: string, place: EditorPlace = {}): Promise<HostResult<"window.open">> {
-    return recorderHost().call("window.open", {
+    const answer = await recorderHost().call("window.open", {
         path,
         ...(place.focus !== undefined ? { focus: place.focus } : {}),
         ...(place.atSeconds !== undefined ? { atSeconds: place.atSeconds } : {}),
         ...(place.tab ? { tab: place.tab } : {}),
     });
+
+    // A service from before `pid` was in the answer drops it; the recorder face is single-instance, so find it.
+    const pid = answer.pid ?? findProcesses({ command: RECORDER_FACE })[0]?.pid;
+
+    if (place.focus !== false && pid) {
+        await bringFaceToFront(pid);
+    }
+
+    return answer;
+}
+
+/**
+ * Makes the recorder face the front app. The face gets the open request from the recorder service while a terminal is
+ * active, and since macOS 14 an app comes forward only when the active app yields to it, so its own activation is
+ * refused and the window opened behind the terminal. This process runs under the active terminal, so its request to
+ * System Events is honoured (measured 2026-12-15: the face's own request through System Events was refused, the same
+ * call from the terminal brought it forward). A failure only leaves the window where it was.
+ */
+const RECORDER_FACE = /MacOS\/GenesisTools --recorder(\s|$)/;
+
+async function bringFaceToFront(pid: number): Promise<void> {
+    const script = `tell application id "com.apple.systemevents" to set frontmost of (first process whose unix id is ${pid}) to true`;
+    const child = Bun.spawn(["osascript", "-e", script], { stdout: "ignore", stderr: "pipe" });
+    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+
+    if (code !== 0) {
+        log.debug({ pid, code, stderr: stderr.trim() }, "the editor did not come to the front");
+    }
 }
 
 /**

@@ -217,8 +217,8 @@ export const hostApi = defineApi({
                 atSeconds: z.number().nonnegative().optional(),
                 tab: z.enum(EDITOR_TABS).optional(),
             }),
-            result: z.object({ opened: z.literal(true), window: z.number().int() }),
-            doc: "Opens (or brings back) the editor window of an edit; window is its window number.",
+            result: z.object({ opened: z.literal(true), window: z.number().int(), pid: z.number().int().optional() }),
+            doc: "Opens (or brings back) the editor window of an edit; window is its window number, pid the face that shows it.",
             effect: "read",
         }),
         defineMethod({
