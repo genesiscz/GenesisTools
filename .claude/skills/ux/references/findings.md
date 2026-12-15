@@ -7,6 +7,51 @@ An entry is specific: it names the screen and the element by the words on them, 
 what the owner said, and gives the code line that drew it. An entry that could describe another app stops nobody
 from making the mistake again.
 
+- 2026-12-15 22:23 — **Work web: the verifier, the second walk and the third check of the same round found 19, 18 and 17
+  defects, and the last check found 6 (none major).** Each check ran after a fix round, on the fixes of the round
+  before. For three checks the count did not fall, because each fix round added surface; only the severity fell (major
+  defects per check: 5, 3, 4, 2, 0). The fixes are inside `1a80ef0a75` and `97f7436196` on the unified branch. The
+  round landed as a few squashed commits, so the single commits that the entry below names exist no more. The kinds
+  that are new beside the eight below:
+  - *A fix took something else away.* The undo of a reorder in the tree put the item out of its parent, because the
+    undo read a field that a tree node does not carry. New item, opened from a page without a project, dropped the
+    typed title. A new line with an item's path took the room of the title in the list. A merge request in a proof
+    was no link any more. Look for: after each fix, its neighbours: the undo of the action, the same dialog opened
+    from every page, the row with its longest title, every link the text had before.
+  - *The wrong part gave way.* In Properties the Worker row cut the session's name to one letter and kept its id
+    whole. "In the tree" cut seven of eleven titles and kept every ref. A relative time was cut in a narrow cell, and
+    a board card's last line was cut into fragments. Look for: for every row, write down which part gives way first
+    (the model, the id, the path, and the name last), then test the longest real title at the narrowest width.
+  - *One concept, several drawings.* A changed label look did not reach the board card, the filter chip, the peek and
+    the Overview. One session was drawn four ways. Two different lines said that typed words were kept. The Drop
+    dialog said the same thing three ways, and its button had three names ("Drop", "Drop item", "Drop 1 item"). Look
+    for: once a shared piece exists, search every screen for a second drawing of the same thing, and read the same
+    dialog on every screen that opens it.
+  - *A failure line that lied, and then one that repeated.* With the server away the tree said "The screen keeps what
+    it read last" over an empty list: the component branched on `isError`, which is also true when a second read
+    fails while the rows of the first are still there. A page not opened since the load became the browser's error
+    page, because its code was a chunk of its own. After the fix every list kept its rows under a line of its own:
+    19 identical lines and 18 Retry buttons on the Overview. Now one line speaks for a page, and its Retry reads
+    all of them. Look for: every page with the server stopped, once after a first read and once before it; count the
+    failure lines, and read each one against the rows under it.
+  - *Sentences made from parts.* "178 of the 178 items here … holds most of them", "1 hours", "Not saved" twice in
+    one line, a promise to keep typed words after a drag, a space before a colon, an announcement that starts with a
+    ref. Look for: each sentence with one, with all and with none; each sentence that two helpers build, read whole.
+  - *A generated colour met a meaning.* Late, today and soon were told by colour alone. Generated labels took the
+    alarm hues. Two of three projects wore the purple of Critical. After that fix a project still wore the green that
+    a person had given to Bug, because the generator knew only the generated looks. Look for: every generated look
+    beside every look a person can choose, in each theme, by computed colour.
+  - *A thing that acted without the person.* A peek opened by itself over rows that appeared under a resting pointer.
+    "Change the look" landed with its row under the top bar. The Unpin cross of a pinned row sat under the sidebar's
+    rail, so a click hid the sidebar: a CSS rule outside a layer beat the utility classes. The grip between two
+    columns never drew, because a child's layout effect read a ref that the parent had not set yet. Look for:
+    `elementFromPoint` at the centre of every small control; a landing measured 0.3 s, 1 s and 3 s after the click;
+    a hover surface with the pointer at rest while the list under it changes.
+  - Rule for the process: one browser check after every fix round, until a check finds no major defect. A check gets
+    the implementers' "For the browser pass" lists and a counted limit of tool calls (the third check used 743 calls
+    against a limit of 200; the fourth, told to count, used 235). A walker never gives an item to a live session,
+    and takes pictures of findings only.
+
 - 2026-12-15 20:18 — **Work web: the first walk of the built round in a browser found 20 defects that every code check had
   passed (five major). A second walk saw all 20 fixed on `b5589a0783`.** No one of them was hard. Each was a path
   nobody had walked: close the panel with words in it, open a link from another page, stop the server, make the
