@@ -255,6 +255,22 @@ final class EditorWindows: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The open editor windows, oldest first, for the menu bar item's window list.
+    func windows() -> [(number: Int, title: String, isKey: Bool)] {
+        open.values.map { ($0.0.windowNumber, $0.0.title.isEmpty ? $0.1.title : $0.0.title, $0.0.isKeyWindow) }
+            .sorted { $0.number < $1.number }
+    }
+
+    /// Brings the editor window `number` to the front (a miniaturized one comes back first); false when none is open.
+    @discardableResult
+    func bringForward(windowNumber number: Int) -> Bool {
+        guard let window = open.values.first(where: { $0.0.windowNumber == number })?.0 else { return false }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.setActivationPolicy(DockTile.policy(for: .window))
+        focus(window)
+        return true
+    }
+
     /// The model of the editor in front (the key window, else the main one), for the menu bar's commands.
     func frontModel() -> EditorModel? {
         for window in [NSApp.keyWindow, NSApp.mainWindow].compactMap({ $0 }) {
