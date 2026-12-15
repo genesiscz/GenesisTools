@@ -51,6 +51,9 @@ Counted as the strongest source of a gap or partial rule in the two gap notes.
 - "Prefer a default over a setting" (steve-jobs-design-review): rejected; the repo rule is that an opinionated
   behaviour ships as a setting. Fewer switches come from folding per-event toggles into one choice.
 - Tooltip delay of one second: rejected; the app's instant tooltips are a deliberate choice.
+- "Colour means state, never identity" against labels with a look of their own (the maintainer, 2026-12-15). Here: a
+  label's colour stays inside its chip and a generated look never takes the alarm hue; the tones for late and failed
+  keep their meaning on the row.
 
 ## Not used
 

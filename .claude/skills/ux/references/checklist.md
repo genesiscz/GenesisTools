@@ -9,6 +9,9 @@ Walk it for every view you change. Each line exists because it was missed at lea
 skills distilled on 2026-10-24 states it and the app broke it ([sources.md](sources.md)). [audit.md](audit.md) says
 how to find a violation in code.
 
+Most sections are about the Swift app. The last two also cover the web dashboards (`src/*/ui`): walk them for every
+web view you change, with [web.md](web.md) for the live part.
+
 Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overlays-martin-2026-10-14) ·
 [Layout](#layout) · [Widget and panel controls](#widget-and-panel-controls-martin-2026-10-23-1440) ·
 [Hit targets](#hit-targets) · [Keyboard](#keyboard) · [VoiceOver](#voiceover) · [Feedback](#feedback) ·
@@ -16,7 +19,9 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 [Empty and loading states](#empty-and-loading-states) · [Motion and Reduce Motion](#motion-and-reduce-motion) ·
 [Attention and notifications](#attention-and-notifications) · [Counts, words and text](#counts-words-and-text) ·
 [Settings](#settings) · [Real time and state](#real-time-and-state) ·
-[Loading, swaps and diffs](#loading-swaps-and-diffs-martin-2026-10-13-1722)
+[Loading, swaps and diffs](#loading-swaps-and-diffs-martin-2026-10-13-1722) ·
+[Dragged edges](#dragged-edges-and-resizable-panels-any-window-2026-10-29) ·
+[Any surface, native or web](#any-surface-native-or-web-2026-12-15) · [Web dashboards](#web-dashboards-2026-12-15)
 
 ## Affordance
 - Every clickable thing shows the pointer cursor on hover and has a hover state. The hand comes from the shared styles
@@ -327,7 +332,7 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
 - No em dash or en dash in a visible string: use a period, a comma, a colon or parentheses.
 - An icon only where a standard glyph exists, in one symbol style and weight; an icon on every row is noise.
 - Each state has one colour from one palette, the same on the rail, the inbox and the hub. Colour means state, never
-  identity. Numbers that change in place use `.monospacedDigit()`.
+  identity (a label's own look is the one exception, and it stays inside its chip: see "Any surface, native or web"). Numbers that change in place use `.monospacedDigit()`.
 - Labels: sentence case, no ALL-CAPS titles (tiny kickers excepted), no instructions to run commands that
   do not exist, no hand-edit-this-JSON advice where a control belongs.
 - Text the user must read is at least 11 pt and keeps 4.5:1 contrast against its real background. Faint 9 pt text
@@ -400,4 +405,84 @@ Sections: [Affordance](#affordance) · [Windows and overlays](#windows-and-overl
   the mode's loads before it measures (the swift skill's `scripts/resize/`).
 - The dev monitor stays quiet through a normal drag; a watcher that fires on normal use gets ignored, so its rule
   names the defect's shape (a see-saw), not a rate.
+
+## Any surface, native or web (2026-12-15)
+
+The short form of principles 14 to 28 in [genesiscz.md](genesiscz.md). Each line was a screenshot from the maintainer
+about the work web; each holds for a native window too.
+
+- **A name before an id.** Every person, session, agent, project and item shows a name first, with what tells two of
+  them apart. The id is behind a copy control. No two rows differ only by an id or a hash.
+- **Words of the user.** No label is a word of the schema ("Text", "body", "ref", a raw kind or state). A label that
+  names an origin says the origin of what, and a click goes there.
+- **Edit where it shows.** Every value that can change has its control on it (a pen, a click on the cell, a picker
+  on the chip). A picker lists what exists, is searchable, shows what tells the choices apart, and takes a new value.
+- **A cut value has its whole behind a hover**, and an address or an id also behind a copy control.
+- **A link lands on the thing**, or on the list filtered to it with the filter shown as a chip that clears it. No
+  link opens a whole list and leaves the row to be found.
+- **One filter bar per family of lists**: the same controls, words and address parameters on each.
+- **A list has a way to all of it**: the count shown and the count that exists, search, filters, a sort, more rows.
+  No silent cap, and no "and 12 more" that is not a control. Look-alike rows carry what tells them apart.
+- **An empty state does the next step** with a control, and names no step that a door (the CLI, the MCP tools, a
+  handoff, the form, the native window) cannot do. Where a value is missing, the rows that lack it are listed with
+  the control to give it.
+- **A start screen is not empty**: last opened, newly added, changed lately and earlier searches are there before
+  they type.
+- **A view names its lens** (which date, which field) in words, lets them switch it, and says what the other lens
+  cannot do and where the rows with no value went.
+- **A time reads whole**: day and clock time together, a long day name with the short date, the exact time behind a
+  relative one. Every time a thing has can be a column, shown and sorted.
+- **Late, soon and stale have a tone and a second cue** (a glyph or words), from one shared rule, with the limits as
+  settings. No view has a late rule of its own.
+- **Their text is set apart from the app's words**: a body, a comment and a proof sit in their own container and
+  scale, so a heading of theirs is never read as a section of the view.
+- **One component, a variant per host.** Each host (page, dialog, side panel, peek) was looked at, at its real
+  widths, and scrolls to its own last line.
+- **Room follows content**: a column of fixed labels is as wide as its longest label, values get the rest. A grip
+  resizes the whole and the width is kept per host; an inner grip moves only the split. The shared grip, not a new
+  one.
+- **A thing shows its family** in its own detail: the path above, its children folded with their count, each a link.
+  A count beside them counts the same set as the rows under them.
+- **A category value is a label** with one look on every face, from one component; the look is set in one settings
+  place reached from the label, and generated (stable, never the alarm hue) when unset.
+- **The note of an action** (a proof, a reason) shows in the thing's story with who and when, is markdown, links
+  what it names, and can be corrected. A missing note is said, not left blank.
+- **Sections are blocks**: a section that could help on a second screen is a component with its own data, count,
+  empty text and "all" link, in the registry, and a setting picks the blocks of a screen.
+- **Adopted everywhere.** A new shared piece (a name, a label, a time cell, a block) is used by every face that
+  draws that thing, in the same change. Search for the old drawing and count what is left.
+- **Many copies cost nothing**: with five copies open, one saved setting leaves one listener of each kind in each
+  copy and no CPU a second later. A hidden copy does only what its title shows.
+
+## Web dashboards (2026-12-15)
+
+For `src/*/ui` (the work web, the dev dashboard). [web.md](web.md) says how to walk one on a sandbox store;
+`scripts/web-scan.ts` lists the candidates in code.
+
+- **Real links.** Everything that opens something is an anchor with an address (the router's `Link`): Cmd-click and
+  middle click open a new tab, and "Copy link address" gives the address. A `div` or a button that navigates on click
+  is a defect.
+- **The view's state is its address**: the view, the filter, the sort, the lens, the open item. A reload and a pasted
+  address give the same screen, and Back closes what the last click opened.
+- **New is in reach.** Every list of things a person makes has a way to make one in it, with the context filled in
+  (the project, the parent, the column, the day).
+- **Typed text survives.** A comment draft, a title in a dialog, an edit of a field is still there after Escape, a
+  click outside, a close of the panel and a reload, or the app asks before it throws it away. Type, close, open
+  again: every input, every close path.
+- **A failed write keeps the view.** With the server away, an action keeps the screen and the typed text, says what
+  failed, and offers Retry. It never replaces the item with one red line, and the connection mark is not green.
+- **A disabled button says why** (a tooltip or a line), and a refused action names the rule that refused it.
+- **The console is clean** on every route: no error, no warning from the app's own code, no failed request.
+- **Widths**: 1440, 1024, 720 and the narrow side panel. Nothing they need is cut, the page has no sideways scroll,
+  a toolbar that does not fit folds into a menu (a sideways scroll with no sign hides controls).
+- **A switch of view shows rows at once** from what is already loaded, and the list does not jump when fresh data
+  arrives.
+- **Counts side by side count one set**: a lane header and the board's total, "5/29" and the rows, a heading and its
+  progress bar. A number carries its unit ("3 h", "5 items", "12 changes").
+- **Remembered places exist**: a recent, a pinned or a saved address that no longer leads anywhere is removed or
+  marked, never a dead row.
+- **A hidden tab** keeps the count in its title true within the paced interval and sends no other request.
+- **Every setting of the change** has a control on the settings page, acts at once in every open tab, and survives
+  a reload. Each look (theme) was opened once.
+- **Tokens only**: no raw hue, no pixel font size, no text in capitals.
 

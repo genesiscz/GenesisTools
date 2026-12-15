@@ -3,6 +3,202 @@
 Newest first. Each entry: date, symptom as the user saw it, cause, fix, commit. Generic lessons go to
 checklist.md or motion.md as well.
 
+An entry is specific: it names the screen and the element by the words on them, quotes what the screen showed and
+what the owner said, and gives the code line that drew it. An entry that could describe another app stops nobody
+from making the mistake again.
+
+- 2026-12-15 22:23 — **Work web: the verifier, the second walk and the third check of the same round found 19, 18 and 17
+  defects, and the last check found 6 (none major).** Each check ran after a fix round, on the fixes of the round
+  before. For three checks the count did not fall, because each fix round added surface; only the severity fell (major
+  defects per check: 5, 3, 4, 2, 0). The fixes are inside `1a80ef0a75` and `97f7436196` on the unified branch. The
+  round landed as a few squashed commits, so the single commits that the entry below names exist no more. The kinds
+  that are new beside the eight below:
+  - *A fix took something else away.* The undo of a reorder in the tree put the item out of its parent, because the
+    undo read a field that a tree node does not carry. New item, opened from a page without a project, dropped the
+    typed title. A new line with an item's path took the room of the title in the list. A merge request in a proof
+    was no link any more. Look for: after each fix, its neighbours: the undo of the action, the same dialog opened
+    from every page, the row with its longest title, every link the text had before.
+  - *The wrong part gave way.* In Properties the Worker row cut the session's name to one letter and kept its id
+    whole. "In the tree" cut seven of eleven titles and kept every ref. A relative time was cut in a narrow cell, and
+    a board card's last line was cut into fragments. Look for: for every row, write down which part gives way first
+    (the model, the id, the path, and the name last), then test the longest real title at the narrowest width.
+  - *One concept, several drawings.* A changed label look did not reach the board card, the filter chip, the peek and
+    the Overview. One session was drawn four ways. Two different lines said that typed words were kept. The Drop
+    dialog said the same thing three ways, and its button had three names ("Drop", "Drop item", "Drop 1 item"). Look
+    for: once a shared piece exists, search every screen for a second drawing of the same thing, and read the same
+    dialog on every screen that opens it.
+  - *A failure line that lied, and then one that repeated.* With the server away the tree said "The screen keeps what
+    it read last" over an empty list: the component branched on `isError`, which is also true when a second read
+    fails while the rows of the first are still there. A page not opened since the load became the browser's error
+    page, because its code was a chunk of its own. After the fix every list kept its rows under a line of its own:
+    19 identical lines and 18 Retry buttons on the Overview. Now one line speaks for a page, and its Retry reads
+    all of them. Look for: every page with the server stopped, once after a first read and once before it; count the
+    failure lines, and read each one against the rows under it.
+  - *Sentences made from parts.* "178 of the 178 items here … holds most of them", "1 hours", "Not saved" twice in
+    one line, a promise to keep typed words after a drag, a space before a colon, an announcement that starts with a
+    ref. Look for: each sentence with one, with all and with none; each sentence that two helpers build, read whole.
+  - *A generated colour met a meaning.* Late, today and soon were told by colour alone. Generated labels took the
+    alarm hues. Two of three projects wore the purple of Critical. After that fix a project still wore the green that
+    a person had given to Bug, because the generator knew only the generated looks. Look for: every generated look
+    beside every look a person can choose, in each theme, by computed colour.
+  - *A thing that acted without the person.* A peek opened by itself over rows that appeared under a resting pointer.
+    "Change the look" landed with its row under the top bar. The Unpin cross of a pinned row sat under the sidebar's
+    rail, so a click hid the sidebar: a CSS rule outside a layer beat the utility classes. The grip between two
+    columns never drew, because a child's layout effect read a ref that the parent had not set yet. Look for:
+    `elementFromPoint` at the centre of every small control; a landing measured 0.3 s, 1 s and 3 s after the click;
+    a hover surface with the pointer at rest while the list under it changes.
+  - Rule for the process: one browser check after every fix round, until a check finds no major defect. A check gets
+    the implementers' "For the browser pass" lists and a counted limit of tool calls (the third check used 743 calls
+    against a limit of 200; the fourth, told to count, used 235). A walker never gives an item to a live session,
+    and takes pictures of findings only.
+
+- 2026-12-15 20:18 — **Work web: the first walk of the built round in a browser found 20 defects that every code check had
+  passed (five major). A second walk saw all 20 fixed on `b5589a0783`.** No one of them was hard. Each was a path
+  nobody had walked: close the panel with words in it, open a link from another page, stop the server, make the
+  window narrow. They fall into eight kinds, and each kind repeats.
+  - *Typed words died with their component.* A comment typed in the item detail was gone after the detail closed,
+    and the New item dialog threw a typed title away on Escape. Both kept the words in `useState` of a component
+    that unmounts. Fix: the words are a draft of the item in one store, shown again with a line that says from when
+    (`2736484e81`); the dialog keeps its words until Create or Cancel, or asks, by a setting (`34051db5da`).
+    Look for: every `useState` that holds text a person types, in a thing that can close.
+  - *A filter that the page did not show.* The Overview link "4 overdue" opened `/all?dueTo=…`. The page listed four
+    rows, with no chip and no way to clear the filter, because that route mounted no filter bar (`d36ad3101a`).
+    Look for: every link that carries a filter in its address, opened on every page that can receive it. Principle 20.
+  - *A count and its rows were two sets.* The board left out a feature that held no other work, so its lane counts
+    disagreed with the grid (`b9371b344c`). The grid's column "Done" counted done and dropped (`e426d9f05f`). The
+    Children heading said one number and its progress bar another (`5e0ebda1ff`). Look for: each number on screen,
+    counted by hand against the rows under it, and the word beside it against what it counts.
+  - *A failure took the screen away, or said nothing.* A click on a state button while the server was away replaced
+    the whole item with one error line (`05388e8da0`). The connection dot stayed green (`738f7e5f87`). Finish and
+    Drop greyed their button with no reason (`11c048e9ef`, `20a7b5b76c`). Look for: every screen with the server
+    stopped, before and after a click; every disabled control, for the words that say why.
+  - *A row that did not name its thing.* An activity row said what changed but not on which item
+    (`64338b80dd`, `9358591506`). Five search results titled "Update the translations" differed in nothing a
+    person could read (`963a46cfa9`, `b391d51860`). Look for: seed three items with the same title, in two
+    projects and under two parents, before you judge any list. Principles 14 and 24.
+  - *A link to a place that was not there.* "Recent" kept addresses that had not loaded (`8cd0d7ce3f`). A click on
+    "@dana" opened a page without Dana (`6834b5e95a`, finished by `01f006d657`: every item about that person).
+    Look for: each kind of link clicked once, with the question "is the thing I clicked the thing I see". Principle 17.
+  - *A narrow window hid controls with no sign.* Under 1000 px the project bar ended at "Vie" behind a sideways
+    scroll (`54bbacc5c1`), and at 720 px the calendar left 65 px for a day (`5085b94ae5`). Look for: every route at
+    1440, 1024 and 720, with `scrollWidth` against `clientWidth` on each bar. Principle 23.
+  - *Small words that broke the family.* One chart skipped week labels unevenly (`eec10cd11b`), the Due picker's
+    example read "dec 18" (`cd612c48d4`), and one field of a dialog had another arrow than its neighbours
+    (`34051db5da`). Look for: the fields of one dialog side by side, and one date written on three screens.
+  - Rule for the process: an implementer with no browser reports what a person should look at, and a walker with a
+    browser does exactly those steps ([web.md](web.md)). "Typecheck and tests pass" said nothing about any of the 20.
+
+- 2026-12-15 17:35 — **Work web: one browser process per open tab sat at 100% CPU, after a column was shown and resized
+  in one tab (the owner: "THERE WAS One browser helper … per the item/... tab i had open").**
+  - *A listener per render.* `workSettingsStore()` (`src/work/ui/lib/settings.ts`) added a `storage` listener to the
+    window each time it was called, and the settings hook calls it on every render. One saved setting then fired
+    every listener in every other tab; each listener took the document in, which set state, which rendered, which
+    added listeners. Tabs held millions of listeners and stopped answering. Fix: one shared store, the listener
+    added once, and taking in a document equal to the one already held tells no subscriber (`e291050cd6`; tests: the
+    same document tells nobody, ten calls add one listener). Seen after the fix on the owner's four open tabs:
+    `storage: 1` in each.
+  - *The first tool gave no answer.* `Runtime.evaluate` never returns on a busy main thread. `Debugger.pause` stopped
+    it and showed the same frames in every sample (the store's `adopt`, `set`, the subscribers). Both are now
+    `scripts/web-tabs.ts` (`listeners`, `pause`).
+  - *A hidden tab worked as hard as a visible one.* Behind the first defect: every change of the journal made every
+    open tab read all of its queries (one hidden tab: 168 requests and 8.9 MB in 30 s). A hidden tab now notes the
+    change and reads once when it shows again (`714eda9c55`). That left the count in a hidden tab's title at its old
+    value, so the hidden tab does one paced read of only the query its title shows (`6710fff1ab`).
+  - Rule: [genesiscz.md](genesiscz.md) 28. Nothing global is registered in a path a render runs; a received change
+    is never announced again; test with five copies and a hidden one ([web.md](web.md)), never with one tab.
+
+- 2026-12-15 17:35 — **Work web, the owner's review by screenshot: thirteen things the first build got wrong on the item
+  detail, the calendar, the workload, the search and the Workers page.** The fixes are on the branch
+  `feat/2026-12-15-tools-work-ux4`. Each one is a kind that repeats, so each names its principle in
+  [genesiscz.md](genesiscz.md).
+  - *A clock time with no day.* An activity row of an item said "17:48" under a day heading far above it. The owner:
+    "you can also include the date in the time. the date can also have (23. 10.) format next to the title". The
+    shared timeline formatted a row with a clock-only format and a heading with a long day name
+    (`src/utils/ui/arc/timeline/timeline.tsx:269`), and the caller asked for nothing else. Fix: "9. 12. 17:48" on the
+    row, the short date beside the day name, the row format as a setting (`6389cad619`). Principle 21.
+  - *A word of the schema as a label.* An attachment row ended in the word "Text". The owner: 'what is "Text"? Can
+    you place a pen icon there so i can edit it? … on hover i should see a tooltip with the whole link'. The row
+    printed the name of the field the link was found in (`attachmentsIn(input.body, "Text")`,
+    `features/comments/attachment-model.ts:60`), with no control and a cut address. Fix: "In the text", "In the
+    acceptance", "In a comment by …", a pen that opens that text in its editor, a copy control and the whole address
+    in a tooltip (`9b07af856c`). Principles 15 and 16.
+  - *A detail without the item's family.* References listed only the links (blocks, related). The owner: "maybe we
+    should see a parent (tree?) / children (maybe folded) here too?". The section drew `groupRefs(data.refs)` and
+    never read the parent or the children (`features/detail/References.tsx:32`). Fix: an "In the tree" block with
+    the path above, the item, and its children folded behind their count (`177add2c9a`). Principle 24.
+  - *A grip in one host, a fixed width in the others.* The item as a page and as a dialog had `max-width: 82rem` and
+    a side column of 17 to 20 rem (`styles.css:405`, `ItemPanel.tsx:518`); only the drawer could be dragged. The
+    owner: "I should be able to resize the whole detail component? see how dev-dashboard does it with the markdown
+    viewer - you can use the same component … and also resize the right panel / left panel (which doesnt resize the
+    container just takes the width from the opposite part)". Fix: the dev dashboard's reading column moved to
+    `src/utils/ui/components/reading-column.tsx` and holds the detail on the page and in the dialog; a second grip
+    between the two columns moves only the split (`3a5983409f`). Principle 23. Rule: what one host got, check on
+    every host.
+  - *Room given to the side that never changes.* In Properties, labels such as "Type" and "Due" stood in a column of
+    8.5 rem and the values were cut. The owner: "the value column can be just wider because left is static".
+    `grid-cols-[8.5rem_minmax(0,1fr)]` (`features/detail/parts.tsx:43`) was sized for a long label nobody has. Fix: a
+    label column of 6 rem (`1a198da413`). Principle 23.
+  - *A value with no control, and a link to a whole list.* The Worker row showed a name nobody could change, and its
+    link was `/workers#worker-claude-code-<id>`. The owner: "it would be nice to be able to select a worker here
+    (maybe just give a list of sessions from ai agents / t3 thread etc so i can assign it). Also clicking that worker
+    just opens … but that shows the whole list. there should be the similar filter like we have in the activity".
+    `WorkerLink` was `to="/workers" hash={workerAnchor(worker)}` (`features/overview/WorkerLink.tsx:33`), and nothing
+    listed sessions. Fix: a `sessions` read on every door, "Give it to a session" on the row, and a Workers page that
+    takes the filter the link sets (`a910fdd13b`, `94ba3d8e00`, `f2db5b0396`). Principles 16 and 17.
+  - *A capped list with no tools.* The calendar's side list "No due day" showed 60 cards and then the text "and N
+    more". The owner: "maybe there should be a filter / search / autocomplete in this list? Now its just plain list
+    and i can't even load more...". `unscheduled.slice(0, SIDE_CARDS)` (`features/views/CalendarPage.tsx:202`) cut
+    in the browser what it had filtered from the whole tree. Fix: the store answers `list --due none`, and one list
+    component has search, the filters of the other lists, a sort, the count and "Show 50 more" (`d0a4d071af`,
+    `c3fec7564d`). Principle 18.
+  - *A view with one lens and no name for it.* The calendar placed items by due day only. The owner: "i guess
+    creation date isnt the same as due date and maybe i just want to see all that were created today etc? but make it
+    somehow smart so it doesnt confuse me". The model keyed its entries on `node.due` and `node.start`
+    (`calendar-model.ts:71`). Fix: "Show by" due, start, created, changed or closed day, a line that says which, and
+    a drop only where it can write (due and start), with the reason on the others (`264d9ba2ae`). Principle 20.
+  - *An empty state that gave an order no door could follow.* The workload page said: "No open item has an estimate
+    yet. Give items an estimate (and a start or due day) to see who holds how many hours." The owner: "does the
+    surfaces / doors of where the agents are doing this even have field for that? Also i guess you should then be
+    able to see lists / tree of those which have no estimate". The page built rows only from items with an estimate
+    and fell back to a sentence (`WorkloadPage.tsx:180`); nobody had checked the doors, and the handoff doors took no
+    estimate, start or due day. Fix: the views Hours, Items, Not estimated and Not planned, with the estimate and
+    the due day changed in the row (`a9e93de551`). Principle 19.
+  - *A start screen of one sentence.* Search with no query showed a grey paragraph about operators
+    (`SearchPage.tsx:114`). The owner: 'empty "welcome" screen of search should probably give me some "probably
+    searching for this" / "last open" / "newly added" … again this is a bunch of building blocks such as the "last
+    open" which can be also shown somewhere on another screen'. Fix: eight blocks in one registry
+    (`features/blocks/`), the page is made of them, and a setting picks which and how many rows (`6b5ac79c74`).
+    Principles 19 and 27.
+  - *Categories as plain words.* Type, Severity and Project in Properties were quiet text. The owner: 'probably
+    should be a "labelS" that i can like change color / icon / background of that label etc somewhere in the
+    settings and they should be auto-generated for those which dont have it already'. The quiet combobox prints the
+    option's word, and no label component existed. Fix: a label chip with a look per value, from the settings or
+    generated (`61807789ca`). Principle 25.
+  - *Ids where names belong.* The person picker and the Workers page listed "claude-code 1a2b3c4d". The owner: "I
+    have no … clue who is what, it is missing a name; it is missing a copy session id". Both drew the store's worker
+    string as it was (`components/pickers/data.ts:77`, `PersonPicker.tsx:33`). Fix: one worker name component (the
+    session's title, harness, model, a live mark, a copy control for the id), and picker groups "Live sessions" and
+    "Worked here before" (`94ba3d8e00`, `f2db5b0396`). Principle 14.
+  - *Times with no columns and one tone.* The tree and the list printed plain dates; only a past due day had a
+    warning tone, and a close time had no column. The owner: "i am kinda missing time columns ... and on several
+    places there could be various colorization based on the time remaining / overdue etc". The cells printed
+    `formatDate(day)` (`features/grid/columns.tsx:260`), and a tree node carried no close time. Fix: the close time
+    on every node, the columns Closed, Waiting since and Snoozed until, and one time cell with one verdict (late,
+    today, soon, stale) as a tone with words, its limits as settings (`13327b5493`, `345ec3a39a`). Principle 21.
+  - *A proof that did not read as one* (asked in another session of the owner, the same day). Finished items looked
+    closed "without any note / proof": the proof was text in a block of the detail (`features/detail/Outside.tsx:104`),
+    a merge request number and a commit id in it were bare words, it could not be corrected, and the Comments filter
+    kept only lines with a comment text (`Activity.tsx:207`), so a close note was not there. The owner: "did you
+    link it correctly? … You should be able to do normal markdown there … maybe that should automatically become a
+    comment when closing with a message". Fix: `proof-edit` on every door with its own change in the history, bare
+    references linked to the item's forge, and close notes shown and counted under Comments (`d72f015cb2`,
+    `e085958905`, `2bd1ab5b64`). Principle 26.
+  - *What the thirteen share.* Each was built to its own acceptance line and checked alone: on one host, on one
+    face, on a seeded store of a few rows, in one tab. The checks that find this kind are generic and are now in
+    [checklist.md](checklist.md#any-surface-native-or-web-2026-12-15): a second host, a list past its cap, an id
+    where a name belongs, a hint against every door, five tabs. And a new shared piece that only some faces adopt is
+    the next review's first screenshot: `scripts/web-scan.ts` counts the faces that still draw the old way.
+
 - 2026-12-07 22:57 — **A row click left the arrow keys with no target.** In the hub's Work list, Up, Down, Left and Right
   did nothing after a click on a row, while Cmd F reached the window. The list is `.focusable()` and `select` sets
   its `@FocusState`, but on macOS the default focus interaction counts as `.activate`, and an activate focus exists

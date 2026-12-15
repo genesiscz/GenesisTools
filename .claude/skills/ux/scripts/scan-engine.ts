@@ -1,10 +1,11 @@
 /**
- * The engine behind the skills' code scanners (ux/scripts/ux-scan.ts, swift/scripts/swift-scan.ts): it runs a list of
- * line checks over Swift files and prints the candidate lines grouped by pass, then facts over the whole set. A line
- * is a candidate, not a finding. It only reads files.
+ * The engine behind the skills' code scanners (ux/scripts/ux-scan.ts, ux/scripts/web-scan.ts,
+ * swift/scripts/swift-scan.ts): it runs a list of line checks over source files and prints the candidate lines grouped
+ * by pass, then facts over the whole set. A set says which files it reads (Swift when it says nothing). A line is a
+ * candidate, not a finding. It only reads files.
  */
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 
 export interface Check {
     pass: string;
@@ -35,11 +36,39 @@ export interface FileFact {
     test: (text: string, lines: string[]) => string | undefined;
 }
 
+/** Which files a scan reads, and what a comment line looks like there. */
+export interface SourceKind {
+    /** The word in the report's first line ("Swift", "TypeScript"). */
+    name: string;
+    accepts: (fileName: string) => boolean;
+    /** An entry of a folder (a file or a folder) the walk leaves out. */
+    skips: (entryName: string) => boolean;
+    isComment: (trimmedLine: string) => boolean;
+}
+
+export const SWIFT_SOURCE: SourceKind = {
+    name: "Swift",
+    accepts: (fileName) => fileName.endsWith(".swift"),
+    skips: (entryName) => entryName === ".build" || entryName === "Tests" || entryName.startsWith("."),
+    isComment: (trimmedLine) => trimmedLine.startsWith("//"),
+};
+
+/** The web dashboards: TypeScript and TSX, without tests, generated files and declarations. */
+export const WEB_SOURCE: SourceKind = {
+    name: "TypeScript",
+    accepts: (fileName) => /\.tsx?$/.test(fileName) && !/\.(test|gen|d)\.tsx?$/.test(fileName),
+    skips: (entryName) => entryName === "node_modules" || entryName === "dist" || entryName.startsWith("."),
+    isComment: (trimmedLine) =>
+        trimmedLine.startsWith("//") || trimmedLine.startsWith("*") || trimmedLine.startsWith("/*"),
+};
+
 export interface ScanSet {
     title: string;
     checks: Check[];
     counts: CountFact[];
     fileFacts: FileFact[];
+    /** Absent: Swift sources. */
+    source?: SourceKind;
 }
 
 interface Hit {
@@ -49,9 +78,13 @@ interface Hit {
 }
 
 export function swiftFiles(target: string, out: string[]): void {
+    sourceFiles(target, out, SWIFT_SOURCE);
+}
+
+export function sourceFiles(target: string, out: string[], kind: SourceKind): void {
     const info = lstatSync(target);
     if (info.isFile()) {
-        if (target.endsWith(".swift")) {
+        if (kind.accepts(basename(target))) {
             out.push(target);
         }
 
@@ -64,11 +97,11 @@ export function swiftFiles(target: string, out: string[]): void {
     }
 
     for (const entry of readdirSync(target)) {
-        if (entry === ".build" || entry === "Tests" || entry.startsWith(".")) {
+        if (kind.skips(entry)) {
             continue;
         }
 
-        swiftFiles(join(target, entry), out);
+        sourceFiles(join(target, entry), out, kind);
     }
 }
 
@@ -77,6 +110,7 @@ export function scan(set: ScanSet, files: string[], max: number): string {
     const counts = new Map<string, number>();
     const fileFacts = new Map<string, string[]>();
     const cwd = process.cwd();
+    const source = set.source ?? SWIFT_SOURCE;
 
     for (const file of files) {
         const text = readFileSync(file, "utf8");
@@ -90,7 +124,7 @@ export function scan(set: ScanSet, files: string[], max: number): string {
 
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];
-                if (line.trimStart().startsWith("//") || !check.pattern.test(line)) {
+                if (source.isComment(line.trimStart()) || !check.pattern.test(line)) {
                     continue;
                 }
 
@@ -123,7 +157,7 @@ export function scan(set: ScanSet, files: string[], max: number): string {
         }
     }
 
-    const out: string[] = [`# ${set.title}: ${files.length} Swift files (candidates, not findings)`, ""];
+    const out: string[] = [`# ${set.title}: ${files.length} ${source.name} files (candidates, not findings)`, ""];
     let pass = "";
     for (const check of set.checks) {
         const list = hits.get(check) ?? [];
@@ -183,7 +217,7 @@ export function runCli(set: ScanSet, argv: string[], usage: string): void {
 
     const files: string[] = [];
     for (const target of targets) {
-        swiftFiles(target, files);
+        sourceFiles(target, files, set.source ?? SWIFT_SOURCE);
     }
 
     console.log(scan(set, files, Number.isFinite(max) && max > 0 ? max : 60));
