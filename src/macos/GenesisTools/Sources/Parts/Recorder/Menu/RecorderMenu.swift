@@ -232,6 +232,21 @@ final class RecorderMenu: NSObject, NSMenuDelegate {
         settings.toolTip = "Every recorder option in one place: recording, camera, shortcuts, the menu bar and the editor"
         menu.addItem(settings)
         menu.addItem(.separator())
+        // The open editor windows: the editor face has no Dock tile of its own, so this is the sure way back to one.
+        let editors = EditorWindows.shared.windows()
+        if !editors.isEmpty {
+            let header = NSMenuItem(title: "Editor Windows", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            for editor in editors {
+                let item = row(editor.title, symbol: "macwindow", action: #selector(bringEditor(_:)), key: "")
+                item.representedObject = editor.number
+                item.state = editor.isKey ? .on : .off
+                item.toolTip = "Brings this editor window to the front"
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+        }
         let recentMenu = NSMenu(title: "Recent")
         recentMenu.autoenablesItems = false
         let recentRow = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
@@ -565,6 +580,11 @@ final class RecorderMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func openLibrary() { run(.library) }
+
+    @objc private func bringEditor(_ sender: NSMenuItem) {
+        guard let number = sender.representedObject as? Int else { return }
+        EditorWindows.shared.bringForward(windowNumber: number)
+    }
 
     /// Put Back from the Recent list: the same move the library's strip makes, of the recording the row names. A
     /// recording trashed while the menu stayed open does not take its place.
