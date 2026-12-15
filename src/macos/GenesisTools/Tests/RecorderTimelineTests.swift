@@ -1013,3 +1013,13 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertTrue(to > 10 && to <= 12.05, "the switch moves toward the release point and never past it, got \(to)")
     }
 }
+
+extension RecorderTimelineTests {
+    /// A portrait phone recording's filmstrip tiles keep its shape: 1320×2868 at a 40 pt lane is about 18 pt wide,
+    /// not the 64 pt of a 16:10 tile that stretched it.
+    func testFilmstripTileKeepsTheFrameShape() {
+        XCTAssertEqual(FilmstripCanvas.tileWidth(height: 40, frame: CGSize(width: 69, height: 150)), 40 * 69 / 150, accuracy: 0.001)
+        XCTAssertEqual(FilmstripCanvas.tileWidth(height: 40, frame: CGSize(width: 240, height: 135)), 40 * 240 / 135, accuracy: 0.001)
+        XCTAssertEqual(FilmstripCanvas.tileWidth(height: 40, frame: nil), 64, accuracy: 0.001)
+    }
+}
