@@ -102,8 +102,11 @@ export interface Host {
     openUrl: (url: string) => Promise<unknown>;
     /** A short notice that fades by itself. */
     toast: (text: string) => void;
-    /** Draws this plugin's `ui.render` hooks again, so a band or pane shows the state just changed. */
-    /** Draws this plugin's `ui.render` hooks again; `why` names the feature in the `mods.render` redraw counts. */
+    /**
+     * Draws this plugin's `ui.render` hooks again; `why` names the feature in the `mods.render` redraw counts. A reason
+     * that only the band shows (`cache-band`, `tmp-usage`, `spinner`), and any reason while the transcript is scrolled
+     * back, draws the band, the panes and the spinner alone: the rows wait until the transcript is at its foot.
+     */
     redraw: (why?: string) => void;
 }
 

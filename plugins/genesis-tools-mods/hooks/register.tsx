@@ -451,6 +451,16 @@ function fileKey(row: string, section: CallSection): string {
 const foldAll = atom({ plugin: "genesis-tools-mods", key: "foldAll" } as const, null as FoldAll);
 
 /** The git-sync calls whose hidden diff the person opened, as `<row>|<call>`; the newest 500. */
+/** Counts the redraws that leave the transcript's rows alone: the band, the panes and the spinner read it as they draw. */
+const bandTick = atom({ plugin: "genesis-tools-mods", key: "bandTick" } as const, 0);
+/** The reasons of a redraw that only the band, a pane or the spinner shows: never a reason to draw the rows again. */
+const BAND_ONLY = new Set(["cache-band", "tmp-usage", "spinner"]);
+/** The reasons that draw the rows at once, also while the transcript is scrolled back: the person pressed a switch. */
+const ROWS_NOW = new Set(["view"]);
+/** Whether the transcript is scrolled back, as the band's last drawing said, and whether its rows wait for a redraw. */
+let isScrolledBack = false;
+let rowsAreStale = false;
+
 const shownCalls = atom({ plugin: "genesis-tools-mods", key: "shown" } as const, [] as ShownCalls);
 
 /**
@@ -932,6 +942,19 @@ function hostOf($: EngineInterface): Host {
         toast: (text) => $.ui.toast(text),
         redraw: (why) => {
             noteRedraw(why);
+
+            // An invalidate runs every `ui.render` hook of the plugin again, each transcript row too, and a row that
+            // draws again while the person scrolls moves the transcript (anthropics/claude-code#102893). So a change
+            // that only the band shows, and any change while the person reads further up, draws the band alone; the
+            // rows that waited draw once when the transcript is back at its foot.
+            if (why !== undefined && (BAND_ONLY.has(why) || (isScrolledBack && !ROWS_NOW.has(why)))) {
+                rowsAreStale ||= !BAND_ONLY.has(why);
+                noteRedraw("band-only");
+                // A state write is refused while a hook draws: then the old way.
+                void update($, bandTick, (count) => count + 1).catch(() => $.ui.invalidate("ui.render"));
+                return;
+            }
+
             $.ui.invalidate("ui.render");
         },
     };
@@ -1361,6 +1384,19 @@ export const register: Register = (on) => {
 
                 docksPanes = e.viewport?.isFullscreen ?? docksPanes;
                 terminalRows = e.viewport?.rows ?? terminalRows;
+                // The band draws again as the transcript leaves or reaches its foot (`view.isScrolledBack`): at the
+                // foot, the rows that waited while the person read further up draw once.
+                const scrolledBack = e.props.view?.isScrolledBack === true;
+
+                if (isScrolledBack && !scrolledBack && rowsAreStale) {
+                    rowsAreStale = false;
+                    noteRedraw("scroll.foot");
+                    $.ui.invalidate("ui.render");
+                }
+
+                isScrolledBack = scrolledBack;
+                // The read makes this band draw again on a band-only redraw (`Host.redraw`).
+                await read($, bandTick);
                 // The panes a press reads later; this drawing does not wait for them.
                 void notePanes($);
                 const host = hostOf($);
@@ -1456,6 +1492,7 @@ export const register: Register = (on) => {
 
                 const host = hostOf($);
                 await notePanes($);
+                await read($, bandTick);
                 const kit = {
                     ui: $.ui.resolve(e),
                     columns: Math.max(1, e.props.bodyColumns - (e.props.placement === "dock" ? 1 : 0)),
@@ -1501,6 +1538,8 @@ export const register: Register = (on) => {
                 if (!(await settingsOf(hostOf($))).spinner.enabled) {
                     return next(e);
                 }
+
+                await read($, bandTick);
 
                 return next({ ...e, props: { ...e.props, suffix: progressSuffix(e.props.suffix, Date.now()) } });
             },

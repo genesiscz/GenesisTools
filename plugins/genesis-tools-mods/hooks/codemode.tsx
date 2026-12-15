@@ -62,6 +62,8 @@ export const resultWhole = atom({ plugin: "genesis-tools-mods", key: "resultWhol
 
 /** Each script's code by script id, the newest MAX_SCRIPTS, for the `code` button; empty after a reload. */
 const codes = new Map<string, { description: string; code: string }>();
+/** The last revision written for a script's facts (`codeRev`); it starts at the load time, so a reload repeats none. */
+let revision = Date.now();
 
 /** Each script's lead row (script id to call id), the newest 200. */
 export const leadRows = atom({ plugin: "genesis-tools-mods", key: "leadRows" }, {} as Record<string, string>);
@@ -118,6 +120,7 @@ export function forgetScripts(): void {
     headerHolders.clear();
     codes.clear();
     callIndex.clear();
+    cwdHeld = undefined;
     callOutputs.clear();
     resultLineCounts.clear();
     wholeResults.clear();
@@ -375,7 +378,13 @@ export function noteContext($: EngineInterface, host: Host, settings: ModsSettin
         settings,
         setCall: (callId, scriptId) =>
             $.state.set({ plugin: "genesis-tools-mods", key: "codeCall", id: callId }, scriptId),
-        setScript: (facts) => $.state.set({ plugin: "genesis-tools-mods", key: "codeScript", id: facts.id }, facts),
+        setScript: async (facts) => {
+            await $.state.set({ plugin: "genesis-tools-mods", key: "codeScript", id: facts.id }, facts);
+            revision += 1;
+
+            // What a row of the script reads while the mod holds its facts (`planRow`): a number, not the facts.
+            return $.state.set({ plugin: "genesis-tools-mods", key: "codeRev", id: facts.id }, revision);
+        },
         append: async (text, agentId) => {
             const result = await $.session.append({
                 message: { type: "user", content: [{ type: "text", text }] },
@@ -902,8 +911,16 @@ async function leadRow(
 ): Promise<string | undefined> {
     // Each part of a script has its own lead: `<script id>#<part>`.
     const key = `${facts.id}#${segment}`;
-    const held = (await read($, leadRows))[key];
-    const current = leads.get(key) ?? held;
+    // The lead in memory is the newest; the session state's is read once, after a reload of the mod.
+    let current = leads.get(key);
+
+    if (current === undefined) {
+        current = (await read($, leadRows))[key];
+
+        if (current !== undefined) {
+            leads.set(key, current);
+        }
+    }
 
     if (!claim || openedByPerson(props)) {
         return current;
@@ -934,6 +951,20 @@ async function leadRow(
     return props.tool_use_id;
 }
 
+/** Takes a script read from session state into the mod's memory (after a reload), so its rows read the state once. */
+function recall(held: ScriptFacts): ScriptFacts {
+    // The state's value is not the mod's to change, and a later call of the script changes the facts in memory.
+    const facts = scripts.get(held.id) ?? structuredClone(held);
+    remember(facts);
+
+    for (const call of facts.calls) {
+        callIndex.set(call.id, facts.id);
+        callPart.set(call.id, call.segment ?? 0);
+    }
+
+    return facts;
+}
+
 /** Reads the script of a row from session state; the read makes the row redraw when the script changes. */
 export async function planRow(
     $: EngineInterface,
@@ -941,24 +972,36 @@ export async function planRow(
     code: CodeSettings,
     options: { claim?: boolean } = {}
 ): Promise<RowPlan | undefined> {
-    // The state reads make the row redraw when its script changes; the facts in memory are newer while they last,
-    // and the state's survive a reload of the mod.
-    const link = await $.state
-        .get({ plugin: "genesis-tools-mods", key: "codeCall", id: props.tool_use_id })
-        .catch(() => undefined);
-    const [linkedScript, linkedPart] = typeof link?.value === "string" ? link.value.split("#") : [];
-    const scriptId = callIndex.get(props.tool_use_id) ?? linkedScript;
+    const id = props.tool_use_id;
+    let scriptId = callIndex.get(id);
+    let linkedPart: string | undefined;
+
+    if (scriptId === undefined) {
+        // After a reload of the mod its memory is empty, and the session state still links the call to its script.
+        const link = await $.state.get({ plugin: "genesis-tools-mods", key: "codeCall", id }).catch(() => undefined);
+        [scriptId, linkedPart] = typeof link?.value === "string" ? link.value.split("#") : [];
+    }
 
     if (!scriptId) {
         return undefined;
     }
 
-    const held = await $.state
-        .get({ plugin: "genesis-tools-mods", key: "codeScript", id: scriptId })
-        .catch(() => undefined);
-    const facts = scripts.get(scriptId) ?? held?.value;
+    // A read of session state makes the row draw again when its script changes. While the mod holds the script the
+    // row reads only its revision, a number: the facts carry up to 64 KB of code, and every row of a script read
+    // them on every draw (the plan was 62% of a row's draw time, measured over 3 hours on 2026-12-15). A script the
+    // mod no longer holds is read from the state once and kept, so its other rows find it in memory.
+    let facts = scripts.get(scriptId);
 
-    if (!facts || typeof facts !== "object") {
+    if (facts) {
+        await $.state.get({ plugin: "genesis-tools-mods", key: "codeRev", id: scriptId }).catch(() => undefined);
+    } else {
+        const held = await $.state
+            .get({ plugin: "genesis-tools-mods", key: "codeScript", id: scriptId })
+            .catch(() => undefined);
+        facts = held?.value && typeof held.value === "object" ? recall(held.value) : undefined;
+    }
+
+    if (!facts) {
         return undefined;
     }
 
@@ -1099,7 +1142,7 @@ export async function drawScriptRow(
             ? drawn
             : askOnRow(host, ui, drawn, { id: props.tool_use_id, isRunning: props.isRunning, calls: quote, time });
 
-    const cwd = code.paths === "relative" ? await $.session.cwd().catch(() => undefined) : undefined;
+    const cwd = code.paths === "relative" ? await sessionCwd($) : undefined;
     const showPath = (path: string) => (code.paths === "relative" ? shownPath(path, cwd) : path);
     const name = facts.description ? `${cut(facts.description, 80)} · ` : "";
     // One look for the summary, folded or open: only the button changes (Martin, 2026-12-07). The code and its button
@@ -1206,6 +1249,26 @@ export async function drawScriptRow(
     }
 
     return withResult(await side(row, plan.first));
+}
+
+/** The session folder as last asked, for 5 seconds: every row of a script asked the engine for it on every draw. */
+let cwdHeld: { at: number; value: Promise<string | undefined> } | undefined;
+
+function sessionCwd($: EngineInterface): Promise<string | undefined> {
+    const now = Date.now();
+
+    if (!cwdHeld || now - cwdHeld.at > 5_000) {
+        const value = $.session.cwd().catch(() => undefined);
+        cwdHeld = { at: now, value };
+        // A call that failed (the engine aborts the calls of a draw that a newer one replaced) is asked again.
+        void value.then((cwd) => {
+            if (cwd === undefined && cwdHeld?.value === value) {
+                cwdHeld = undefined;
+            }
+        });
+    }
+
+    return cwdHeld.value;
 }
 
 /**
@@ -1405,9 +1468,17 @@ async function rowResult(
         return undefined;
     }
 
-    const state = await resultState($);
+    // The second list is read only for a result that is open: one state read for a closed row, not two.
+    const opened = await read($, resultOpen);
+    const whole = opened.includes(props.tool_use_id) ? await read($, resultWhole) : [];
 
-    return resultFor($, ui, { id: props.tool_use_id, tool: props.tool, output: props.output, code, state });
+    return resultFor($, ui, {
+        id: props.tool_use_id,
+        tool: props.tool,
+        output: props.output,
+        code,
+        state: { opened, whole },
+    });
 }
 
 /**

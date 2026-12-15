@@ -917,3 +917,25 @@ test("an open show list's line opens its call's result; a run of one call opens 
     await first.press({ key: "repl_7:line-result" });
     expect(await textOf(first)).not.toContain("12:00");
 });
+
+test("a row of a script the mod holds reads the script's revision from session state, not its facts", async ($, on) => {
+    engine(on, { codemode: { enabled: true, fold: "never" } }, []);
+    mock.clock(on);
+    const keys: string[] = [];
+    on("state.get", { plugin: "genesis-tools-mods" }, async (_$, e, next) => {
+        keys.push((e as { key: string }).key);
+
+        return next(e);
+    });
+    sendScript(on, "Read env");
+    await runThroughEngine($, on, new Set());
+    // The script's first drawn row takes the lead, which reads and writes the leads; a later row reads none of it.
+    await mountRow($, "repl_4", "Bash", { command: "date +%H:%M" });
+    keys.length = 0;
+    const row = await mountRow($, "repl_5", "Bash", { command: "date +%H:%M" });
+    expect(await textOf(row)).toContain("Bash(date +%H:%M)");
+    expect(keys).toContain("codeRev");
+    expect(keys).not.toContain("codeScript");
+    expect(keys).not.toContain("codeCall");
+    expect(keys).not.toContain("leadRows");
+});

@@ -244,6 +244,10 @@ declare module "claude-code" {
             callAt: import("claude-code").StateFamily<CallStartedAt>;
             codeScript: import("claude-code").StateFamily<ScriptFacts>;
             codeCall: import("claude-code").StateFamily<string>;
+            /** A script's revision: each write of its facts sets a new one, so a row that reads it draws again. */
+            codeRev: import("claude-code").StateFamily<number>;
+            /** Counts the redraws that leave the transcript's rows alone: the band, the panes and the spinner read it. */
+            bandTick: number;
             openScripts: OpenScripts;
             /** The script ids whose code the person opened with the `code` button; the newest 200. */
             codeOpen: OpenScripts;
