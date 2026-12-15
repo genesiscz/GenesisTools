@@ -5,6 +5,8 @@ import { createFileRoute, Link, useCanGoBack, useRouter } from "@tanstack/react-
 import { ArrowLeft } from "lucide-react";
 
 export const Route = createFileRoute("/item/$ref")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     component: ItemPage,
 });
 

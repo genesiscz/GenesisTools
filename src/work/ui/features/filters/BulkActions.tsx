@@ -2,7 +2,7 @@ import { KeptLine } from "@app/work/ui/components/DraftLine";
 import { refusalWords } from "@app/work/ui/components/Failure";
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { DateField, ItemPicker, PersonPicker } from "@app/work/ui/components/pickers";
-import { VERB_MISSING, verbKept } from "@app/work/ui/components/verb-words";
+import { VERB_MISSING, verbConfirm, verbEffect, verbHeading, verbKept } from "@app/work/ui/components/verb-words";
 import {
     BULK_VERB_DETAIL,
     BULK_VERB_LABEL,
@@ -21,12 +21,13 @@ import {
 } from "@app/work/ui/features/filters/bulk";
 import { openPower } from "@app/work/ui/features/power/open";
 import { WorkCallError } from "@app/work/ui/lib/api";
-import { clearDraft, draftScope, useKeptField, verbField } from "@app/work/ui/lib/drafts";
+import { clearDraft, draftScope, formField, useKeptField, useKeptText, verbField } from "@app/work/ui/lib/drafts";
 import { useFacets, useStateVerb, useWorkWrite, workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { retag, type TagMode, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { severityFace, type Tone, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { formatCount } from "@genesiscz/utils/format";
 import {
     Dialog,
     DialogContent,
@@ -92,10 +93,6 @@ export function nodesFromCache(client: QueryClient, refs: Iterable<string>): Map
     return found;
 }
 
-function items(count: number): string {
-    return count === 1 ? "1 item" : `${count} items`;
-}
-
 /** "Severity high", "Due Dec 20", the change in words, for the result note and the undo note. */
 function editWords(edit: FieldEdit): string {
     switch (edit.field) {
@@ -140,6 +137,8 @@ export function BulkActions({ project }: { project: string }) {
     // The selected items as the grid shows them, to know what each verb can act on.
     const nodes = useMemo(() => [...nodesFromCache(client, selected).values()], [client, selected]);
     const applies = (verb: BulkVerb): OutlineNode[] => nodes.filter((node) => bulkApplies(verb, node));
+    // The items a verb that asks for words acts on: its dialog names the one by its title (Y-10).
+    const acting = asking === undefined ? [] : applies(asking);
     // Words typed for one selected item are that item's draft; for several, the bulk bar's draft of this project.
     const wordsRef = draftScope([...selected], `bulk:${project}`);
 
@@ -154,7 +153,7 @@ export function BulkActions({ project }: { project: string }) {
         const notes: string[] = [];
         const says: string[] = [];
         const slow = setTimeout(
-            () => setProgress(`${BULK_VERB_LABEL[verb]}: ${items(refs.length)}…`),
+            () => setProgress(`${BULK_VERB_LABEL[verb]}: ${formatCount(refs.length, "item")}…`),
             PROGRESS_AFTER_MS
         );
 
@@ -279,7 +278,7 @@ export function BulkActions({ project }: { project: string }) {
                     return back === undefined ? [] : [{ project: call.project, ...back }];
                 });
 
-                undoBatch(`${BULK_VERB_LABEL[verb]}: ${items(done.length)}`, inverse, done);
+                undoBatch(`${BULK_VERB_LABEL[verb]}: ${formatCount(done.length, "item")}`, inverse, done);
 
                 if (error !== undefined) {
                     throw error;
@@ -287,7 +286,9 @@ export function BulkActions({ project }: { project: string }) {
             }
 
             if (left > 0) {
-                say(`${BULK_VERB_LABEL[verb]}: ${items(fit.length)} done, ${items(left)} left as they were.`);
+                say(
+                    `${BULK_VERB_LABEL[verb]}: ${formatCount(fit.length, "item")} done, ${formatCount(left, "item")} left as ${left === 1 ? "it was" : "they were"}.`
+                );
             }
         });
 
@@ -311,7 +312,7 @@ export function BulkActions({ project }: { project: string }) {
             // Each item gets its own old value back.
             const inverse = done.map((call) => ({ ...call, params: steps[calls.indexOf(call)]?.inverse ?? {} }));
 
-            undoBatch(`${words} on ${items(done.length)}`, inverse, done);
+            undoBatch(`${words} on ${formatCount(done.length, "item")}`, inverse, done);
 
             if (error !== undefined) {
                 throw error;
@@ -320,7 +321,9 @@ export function BulkActions({ project }: { project: string }) {
             const same = refs.length - steps.length;
 
             if (same > 0) {
-                say(`${words} on ${items(done.length)}; ${items(same)} had it already or could not take it.`);
+                say(
+                    `${words} on ${formatCount(done.length, "item")}; ${formatCount(same, "item")} had it already or could not take it.`
+                );
             }
         });
 
@@ -351,7 +354,7 @@ export function BulkActions({ project }: { project: string }) {
             const { done, error } = await runBatch(calls, { keep, say });
             const back = done.flatMap((call) => inverse[calls.indexOf(call)] ?? []);
 
-            undoBatch(`Tags on ${items(done.length)}`, back, done);
+            undoBatch(`Tags on ${formatCount(done.length, "item")}`, back, done);
 
             if (error !== undefined) {
                 throw error;
@@ -377,7 +380,7 @@ export function BulkActions({ project }: { project: string }) {
             const { done, error } = await runBatch(calls, { keep, say });
             const inverse = done.map((call) => ({ ...call, method: "unlink" }));
 
-            undoBatch(`Link ${LINK_WORDS[kind]} ${to}: ${items(done.length)}`, inverse, done);
+            undoBatch(`Link ${LINK_WORDS[kind]} ${to}: ${formatCount(done.length, "item")}`, inverse, done);
 
             if (error !== undefined) {
                 throw error;
@@ -404,7 +407,7 @@ export function BulkActions({ project }: { project: string }) {
         const why = off
             ? `${BULK_VERB_DETAIL[verb]} None of the selected items is in a state it starts from.`
             : fit < selected.size && fit > 0
-              ? `${BULK_VERB_DETAIL[verb]} It acts on ${items(fit)} of the ${selected.size}; the rest stay as they are.`
+              ? `${BULK_VERB_DETAIL[verb]} It acts on ${formatCount(fit, "item")} of the ${selected.size}; the rest stay as they are.`
               : BULK_VERB_DETAIL[verb];
 
         return (
@@ -519,7 +522,8 @@ export function BulkActions({ project }: { project: string }) {
             </BulkBar>
             <WordsDialog
                 verb={asking === "drop" || asking === "finish" || asking === "reopen" ? asking : undefined}
-                count={asking === undefined ? 0 : applies(asking).length || selected.size}
+                count={acting.length || selected.size}
+                title={(acting.length === 1 ? acting[0] : acting.length === 0 ? nodes[0] : undefined)?.title}
                 draftRef={wordsRef}
                 onClose={() => setAsking(undefined)}
                 onRun={(verb, words) => {
@@ -536,10 +540,11 @@ export function BulkActions({ project }: { project: string }) {
                 open={asking === "tag"}
                 count={selected.size}
                 project={project}
+                draftRef={wordsRef}
                 onOpenChange={(open) => setAsking(open ? "tag" : undefined)}
                 onTag={(tags, mode) => {
                     setAsking(undefined);
-                    void tag(tags, mode);
+                    return tag(tags, mode);
                 }}
             />
             <LinkDialog
@@ -572,30 +577,21 @@ export function BulkActions({ project }: { project: string }) {
     );
 }
 
-const WORDS: Record<
-    "drop" | "finish" | "reopen",
-    { title: string; detail: string; label: string; placeholder: string; run: string }
-> = {
+const WORDS: Record<"drop" | "finish" | "reopen", { title: string; label: string; placeholder: string }> = {
     drop: {
         title: "Drop",
-        detail: "Nobody will do them. The reason goes into the log of each item.",
         label: "Why",
         placeholder: "Done another way",
-        run: "Drop",
     },
     finish: {
         title: "Finish",
-        detail: "They close as done. The proof goes into the log of each item.",
         label: "Proof: the command, where it ran, the commit",
         placeholder: "bun run test on the Mac, commit 1a2b3c",
-        run: "Finish",
     },
     reopen: {
         title: "Reopen",
-        detail: "They open again. The reason goes into the log of each item.",
         label: "What is still wrong",
         placeholder: "The fix does not cover the narrow screen",
-        run: "Reopen",
     },
 };
 
@@ -608,12 +604,15 @@ type WordsVerb = "drop" | "finish" | "reopen";
 function WordsDialog({
     verb,
     count,
+    title,
     draftRef,
     onClose,
     onRun,
 }: {
     verb: WordsVerb | undefined;
     count: number;
+    /** The one item's title, when the verb acts on one. */
+    title: string | undefined;
     draftRef: string;
     onClose: () => void;
     onRun: (verb: WordsVerb, words: string) => void;
@@ -633,6 +632,7 @@ function WordsDialog({
                         key={`${draftRef}:${verb}`}
                         verb={verb}
                         count={count}
+                        title={title}
                         draftRef={draftRef}
                         onClose={onClose}
                         onRun={onRun}
@@ -646,12 +646,14 @@ function WordsDialog({
 function WordsForm({
     verb,
     count,
+    title,
     draftRef,
     onClose,
     onRun,
 }: {
     verb: WordsVerb;
     count: number;
+    title: string | undefined;
     draftRef: string;
     onClose: () => void;
     onRun: (verb: WordsVerb, words: string) => void;
@@ -672,10 +674,8 @@ function WordsForm({
             }}
         >
             <DialogHeader>
-                <DialogTitle>
-                    {face.title} {items(count)}
-                </DialogTitle>
-                <DialogDescription>{face.detail}</DialogDescription>
+                <DialogTitle>{verbHeading(face.title, count, title)}</DialogTitle>
+                <DialogDescription>{verbEffect(verb, count)}</DialogDescription>
             </DialogHeader>
             <KeptLine field={kept} words={verbKept(verb)} e2e="work-bulk-draft" />
             <Input
@@ -705,7 +705,7 @@ function WordsForm({
                     disabled={text.length === 0}
                     title={text.length === 0 ? VERB_MISSING[verb] : undefined}
                 >
-                    {face.run}
+                    {verbConfirm(face.title, count)}
                 </Button>
             </DialogFooter>
         </form>
@@ -738,10 +738,11 @@ function SetDialog({
 
     const steps = change === undefined ? [] : planEdits(change, nodes);
     const unknown = count - nodes.length;
+    const had = count - steps.length - unknown;
     const preview =
         change === undefined
             ? undefined
-            : `It changes ${items(steps.length)} of the ${count}${count - steps.length - unknown > 0 ? `; ${items(count - steps.length - unknown)} have it already` : ""}${unknown > 0 ? `; ${items(unknown)} are not on screen and are left out` : ""}.`;
+            : `It changes ${formatCount(steps.length, "item")} of the ${count}${had > 0 ? `; ${formatCount(had, "item")} ${had === 1 ? "has" : "have"} it already` : ""}${unknown > 0 ? `; ${formatCount(unknown, "item")} ${unknown === 1 ? "is" : "are"} not on screen and ${unknown === 1 ? "is" : "are"} left out` : ""}.`;
 
     const body = (): ReactNode => {
         switch (verb) {
@@ -870,7 +871,7 @@ function SetDialog({
                     >
                         <DialogHeader>
                             <DialogTitle>
-                                {BULK_VERB_LABEL[verb]}: {items(count)}
+                                {BULK_VERB_LABEL[verb]}: {formatCount(count, "item")}
                             </DialogTitle>
                             <DialogDescription>{BULK_VERB_DETAIL[verb]} Cmd Z takes it back.</DialogDescription>
                         </DialogHeader>
@@ -892,7 +893,7 @@ function SetDialog({
                                 disabled={change === undefined || steps.length === 0}
                                 data-e2e="work-bulk-set"
                             >
-                                {change === undefined ? "Apply" : `Apply to ${items(steps.length)}`}
+                                {change === undefined ? "Apply" : `Apply to ${formatCount(steps.length, "item")}`}
                             </Button>
                         </DialogFooter>
                     </form>
@@ -951,7 +952,7 @@ function LinkDialog({
                 >
                     <DialogHeader>
                         <DialogTitle>
-                            {BULK_VERB_LABEL.link}: {items(count)}
+                            {BULK_VERB_LABEL.link}: {formatCount(count, "item")}
                         </DialogTitle>
                         <DialogDescription>{BULK_VERB_DETAIL.link} Cmd Z takes it back.</DialogDescription>
                     </DialogHeader>
@@ -993,7 +994,7 @@ function LinkDialog({
                             Cancel
                         </Button>
                         <Button type="submit" disabled={to === undefined} data-e2e="work-bulk-link">
-                            {to === undefined ? "Link" : `Link ${items(count)}`}
+                            {to === undefined ? "Link" : `Link ${formatCount(count, "item")}`}
                         </Button>
                     </DialogFooter>
                 </form>
@@ -1006,25 +1007,34 @@ interface TagDialogProps {
     open: boolean;
     count: number;
     project: string;
+    /** Where the typed tags wait: the one selected item, or the bulk bar of this project. */
+    draftRef: string;
     onOpenChange: (open: boolean) => void;
-    onTag: (tags: string[], mode: TagMode) => void;
+    /** Runs the change; true when the store took it, and only then are the typed tags thrown away. */
+    onTag: (tags: string[], mode: TagMode) => Promise<boolean>;
 }
 
+/** The typed tags of the bulk Tag dialog, kept like the words of a bulk state move. */
+const BULK_TAGS_FIELD = formField("bulk-tags");
+
 /** Tags to add to the selection or to take from it. The project's own tags are one click away. */
-function TagDialog({ open, count, project, onOpenChange, onTag }: TagDialogProps) {
-    const [typed, setTyped] = useState("");
+function TagDialog({ open, count, project, draftRef, onOpenChange, onTag }: TagDialogProps) {
+    // Escape and a click outside keep the typed tags for the next time; Cancel throws them away, and so does a change
+    // the store took.
+    const [typed, setTyped, clearTyped] = useKeptText(draftRef, BULK_TAGS_FIELD);
     const facets = useFacets(project);
     const tags = typedTags(typed);
     const known = (facets.data?.tags ?? [])
         .map((entry) => entry.tag)
         .filter((name) => !tags.includes(name))
         .slice(0, TAG_SUGGESTIONS);
-
-    useEffect(() => {
-        if (open) {
-            setTyped("");
-        }
-    }, [open]);
+    const run = (mode: TagMode): void => {
+        void onTag(tags, mode).then((done) => {
+            if (done) {
+                clearTyped();
+            }
+        });
+    };
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1042,7 +1052,7 @@ function TagDialog({ open, count, project, onOpenChange, onTag }: TagDialogProps
                         event.preventDefault();
 
                         if (tags.length > 0) {
-                            onTag(tags, "add");
+                            run("add");
                         }
                     }}
                 >
@@ -1076,7 +1086,15 @@ function TagDialog({ open, count, project, onOpenChange, onTag }: TagDialogProps
                         </fieldset>
                     )}
                     <DialogFooter>
-                        <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            title="Close and throw the typed tags away. Escape or a click outside keeps them for the next time."
+                            onClick={() => {
+                                clearTyped();
+                                onOpenChange(false);
+                            }}
+                        >
                             Cancel
                         </Button>
                         <Button
@@ -1084,7 +1102,7 @@ function TagDialog({ open, count, project, onOpenChange, onTag }: TagDialogProps
                             variant="ghost"
                             disabled={tags.length === 0}
                             data-e2e="work-tag-remove"
-                            onClick={() => onTag(tags, "remove")}
+                            onClick={() => run("remove")}
                         >
                             Remove
                         </Button>

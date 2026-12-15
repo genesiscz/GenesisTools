@@ -44,7 +44,10 @@ export function ProjectGlance({ project, onOpenItem }: { project: string; onOpen
                         )}
                     />
                     <span className="flex-none font-medium">At a glance</span>
-                    <span className="min-w-0 truncate text-[0.75rem] text-muted-foreground">
+                    <span
+                        className="min-w-0 truncate text-[0.75rem] text-muted-foreground"
+                        title={ids.map((id) => BLOCK_LABEL[id]).join(", ")}
+                    >
                         {ids.map((id) => BLOCK_LABEL[id]).join(" · ")}
                     </span>
                 </button>

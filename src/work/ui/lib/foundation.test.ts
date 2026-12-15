@@ -32,6 +32,7 @@ import {
 } from "@app/work/ui/lib/drafts";
 import { editInverse } from "@app/work/ui/lib/hooks";
 import {
+    colorsOfKinds,
     emptyLabelsDoc,
     generatedLabelStyle,
     LABEL_FILLS,
@@ -40,9 +41,11 @@ import {
     labelLetters,
     nameHash,
     parseLabelsDoc,
+    projectColors,
     putLabelOverride,
     resolveLabelStyle,
     savedLabel,
+    setKnownProjects,
     setLabelOverride,
 } from "@app/work/ui/lib/labels";
 import { createEscapeStack, escapeRoute } from "@app/work/ui/lib/layers";
@@ -714,6 +717,7 @@ describe("undo of an edit", () => {
 
 describe("labels", () => {
     const empty = emptyLabelsDoc();
+    const PROJECT_LOOK_COLORS = new Set(["chart-3", "mix-1", "mix-2"]);
     const key = (style: { color: string; icon: string }): string => `${style.color}/${style.icon}`;
 
     test("a type and a severity look as today's faces, every glyph is in the label set, and no two look alike", () => {
@@ -740,11 +744,52 @@ describe("labels", () => {
 
         expect(generatedLabelStyle("project", "atlas-web", "soft")).toEqual(looks[0]);
         expect(generatedLabelStyle("project", " Atlas-Web ", "soft").color).toBe(looks[0].color);
-        expect(looks.every((look) => look.icon === "letters" && look.color.startsWith("chart-"))).toBe(true);
+        expect(looks.every((look) => look.icon === "letters" && PROJECT_LOOK_COLORS.has(look.color))).toBe(true);
         expect(new Set(looks.map((look) => look.color)).size).toBe(3);
         expect(looks.filter((look) => look.color === "chart-1" || look.color === "chart-5")).toEqual([]);
         expect(names.map(labelLetters)).toEqual(["AW", "BA", "C", "DO", "E", "FA", "GT", "H"]);
         expect(nameHash("comet")).toBe(nameHash("comet"));
+    });
+
+    test("projects take the free colours of their set before one repeats, and never a type's or a severity's (Y-13)", () => {
+        const table = projectColors(["infra", "atlas-web", "atlas-api"]);
+        expect(new Set(table.values()).size).toBe(3);
+        expect(projectColors(["atlas-api", " Infra ", "atlas-web"])).toEqual(table);
+        expect(new Set(projectColors(["infra", "atlas-web", "atlas-api", "beacon"]).values()).size).toBe(3);
+
+        // The work styles paint the info tone with the second chart slot and success with the third (native look).
+        const same: Record<string, string> = { info: "chart-2", success: "chart-3" };
+        const paint = (color: string): string => same[color] ?? color;
+        const kinds = new Set(
+            [
+                ...ITEM_TYPES.map((type) => generatedLabelStyle("type", type, "soft")),
+                ...SEVERITIES.map((severity) => generatedLabelStyle("severity", severity, "soft")),
+            ].map((style) => paint(style.color))
+        );
+        const names = ["atlas-web", "atlas-api", "infra", "beacon", "comet", "delta-ops", "ember", "fjord-app"];
+        expect(names.filter((name) => kinds.has(paint(generatedLabelStyle("project", name, "soft").color)))).toEqual(
+            []
+        );
+
+        // A colour a person gave a type or a severity is no project's, and a tone that paints like one counts (Z-03).
+        const bugGreen = setLabelOverride(empty, "type", "bug", { color: "chart-3" });
+        const free = projectColors(["infra", "atlas-web", "atlas-api"], colorsOfKinds(bugGreen));
+        expect([...free.values()]).not.toContain("chart-3");
+        expect(new Set(free.values()).size).toBe(2);
+        expect(colorsOfKinds(setLabelOverride(empty, "severity", "high", { color: "success" })).has("chart-3")).toBe(
+            true
+        );
+        setKnownProjects(["infra", "atlas-web", "atlas-api"], bugGreen);
+        expect(generatedLabelStyle("project", "atlas-web", "soft").color).not.toBe("chart-3");
+        expect(generatedLabelStyle("project", "a project nobody listed", "soft").color).not.toBe("chart-3");
+
+        setKnownProjects(["infra", "atlas-web", "atlas-api"]);
+        expect(table.get("atlas-web")).toBe(generatedLabelStyle("project", "atlas-web", "soft").color);
+        expect(table.get("infra")).toBe(generatedLabelStyle("project", "infra", "soft").color);
+        // A look a person saved stays.
+        const saved = setLabelOverride(empty, "project", "atlas-web", { color: "chart-4" });
+        expect(resolveLabelStyle(saved, "project", "atlas-web", "soft").color).toBe("chart-4");
+        setKnownProjects([]);
     });
 
     test("a saved look wins field by field, and going back to the generated one drops it", () => {

@@ -5,7 +5,7 @@
  */
 
 import { ReadError } from "@app/work/ui/components/Failure";
-import { LabelChipView, labelsStore, useLabelsDoc } from "@app/work/ui/components/LabelChip";
+import { LabelChipView, labelsStore, useKnownProjects, useLabelsDoc } from "@app/work/ui/components/LabelChip";
 import {
     Choice,
     matchesSearch,
@@ -57,6 +57,8 @@ function valuesOf(known: readonly string[], doc: LabelsDoc, kind: LabelKind): st
 export function LabelsSettings() {
     const { settings, updateSettings } = useWorkSettings();
     const doc = useLabelsDoc();
+    // The rows show the colour a project wears on every other screen, also once the project list arrives (Z-02).
+    useKnownProjects();
     const projects = useQuery(workQuery("projects", {}));
     const words = useSettingsSearch();
     // A label's link ("change the look") lands on its row once the rows are drawn (the projects come later).
@@ -95,12 +97,7 @@ export function LabelsSettings() {
                             {labelKindTitle(kind)}
                         </h3>
                         {kind === "project" && projects.isError && (
-                            <ReadError
-                                what="The projects"
-                                error={projects.error}
-                                onRetry={() => void projects.refetch()}
-                                className="px-[var(--work-pad-x)] py-2"
-                            />
+                            <ReadError what="The projects" read={projects} className="px-[var(--work-pad-x)] py-2" />
                         )}
                         {kind === "project" && projects.isPending && (
                             <p className="m-0 px-[var(--work-pad-x)] py-2 text-[0.75rem] text-muted-foreground">

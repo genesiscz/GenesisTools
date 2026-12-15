@@ -8,6 +8,7 @@ import { CHANGE_BUCKET_FACE, CHANGE_BUCKETS, digestOf } from "@app/work/ui/featu
 import { useSeenCursor } from "@app/work/ui/features/activity/seen";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { workQuery } from "@app/work/ui/lib/hooks";
+import { formatCount } from "@genesiscz/utils/format";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
@@ -15,10 +16,6 @@ import { BlockFrame, type BlockProps, MORE_CLASS } from "./BlockFrame";
 
 /** The most changes one digest reads; a fuller journal is counted from its newest lines, and says so. */
 const DIGEST_LIMIT = 500;
-
-function items(count: number): string {
-    return `${count} ${count === 1 ? "item" : "items"}`;
-}
 
 export function SinceLastLookBlock({ project }: BlockProps) {
     const { cursor, since, markSeen } = useSeenCursor();
@@ -62,10 +59,12 @@ export function SinceLastLookBlock({ project }: BlockProps) {
                             ? (CHANGE_BUCKET_FACE[line.bucket].one ?? CHANGE_BUCKET_FACE[line.bucket].label)
                             : CHANGE_BUCKET_FACE[line.bucket].label}
                     </span>
-                    {line.items !== line.count && <span className="work-count flex-none">on {items(line.items)}</span>}
+                    {line.items !== line.count && (
+                        <span className="work-count flex-none">on {formatCount(line.items, "item")}</span>
+                    )}
                 </Link>
             )}
-            countText={digest === undefined ? undefined : items(digest.items)}
+            countText={digest === undefined ? undefined : formatCount(digest.items, "item")}
             more={
                 <Link to="/activity" search={scope} className={MORE_CLASS}>
                     All changes
@@ -85,9 +84,10 @@ export function SinceLastLookBlock({ project }: BlockProps) {
                         data-digest-since
                     >
                         <span>
-                            {digest.total === 0 ? "Nothing changed" : `${items(digest.items)} changed`} since{" "}
-                            {sinceLabel}
-                            {digest.own > 0 && `; ${digest.own} changes of your own are not counted`}
+                            {digest.total === 0 ? "Nothing changed" : `${formatCount(digest.items, "item")} changed`}{" "}
+                            since {sinceLabel}
+                            {digest.own > 0 &&
+                                `; ${formatCount(digest.own, "change")} of your own ${digest.own === 1 ? "is" : "are"} not counted`}
                             {cut && `; counted from the newest ${DIGEST_LIMIT} changes only`}
                         </span>
                         {project === undefined &&
@@ -101,7 +101,7 @@ export function SinceLastLookBlock({ project }: BlockProps) {
                                     data-digest-project={name}
                                 >
                                     <LabelChip kind="project" value={name} />
-                                    <span className="work-count text-foreground">{items(count)}</span>
+                                    <span className="work-count text-foreground">{formatCount(count, "item")}</span>
                                 </Link>
                             ))}
                     </div>

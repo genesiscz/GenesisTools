@@ -376,7 +376,7 @@ function Resolve({ itemRef, connector, name }: { itemRef: string; connector: str
                     onConfirm={() => sync.mutateAsync({ params: { resolve: itemRef, take: "theirs", connector } })}
                 />
             </div>
-            <InlineError error={sync.error} onRetry={retryOf(sync)} />
+            <InlineError error={sync.error} onRetry={retryOf(sync)} typed={false} />
         </div>
     );
 }

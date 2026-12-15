@@ -1224,7 +1224,7 @@ function MachineSwitch({ path, stored, label }: { path: MachineSettingPath; stor
     return (
         <span className="flex flex-col items-end gap-1">
             <Switch aria-label={label} checked={setting.shown} onCheckedChange={setting.set} data-machine={path} />
-            <InlineError error={setting.error} />
+            <InlineError error={setting.error} typed={false} />
         </span>
     );
 }
@@ -1258,7 +1258,7 @@ function MachineNumber({
                 disabled={disabled}
                 onCommit={setting.set}
             />
-            <InlineError error={setting.error} />
+            <InlineError error={setting.error} typed={false} />
         </span>
     );
 }
@@ -1291,7 +1291,7 @@ function HourSelect({ stored, disabled }: { stored: number; disabled: boolean })
                     ))}
                 </select>
             </label>
-            <InlineError error={setting.error} />
+            <InlineError error={setting.error} typed={false} />
         </span>
     );
 }
@@ -1314,7 +1314,7 @@ function BatteryChoice({ stored }: { stored: TriggerBatteryMode }) {
                 value={setting.shown}
                 onChange={setting.set}
             />
-            <InlineError error={setting.error} />
+            <InlineError error={setting.error} typed={false} />
         </span>
     );
 }
@@ -1426,7 +1426,7 @@ function NoticePicker({
                         ))}
                     </div>
                 )}
-                <InlineError error={write.error} />
+                <InlineError error={write.error} typed={false} />
             </div>
         </div>
     );
@@ -1445,21 +1445,18 @@ function ReminderSettings() {
         return <LoadingRows />;
     }
 
-    if (read.isError) {
-        return (
-            <ReadError
-                what="This machine's settings"
-                error={read.error}
-                onRetry={() => void read.refetch()}
-                className="px-[var(--work-pad-x)] py-2.5"
-            />
-        );
+    // A read that fails again keeps the settings it read last, under a line that says so (Y-01).
+    if (read.data === undefined) {
+        return <ReadError what="This machine's settings" read={read} className="px-[var(--work-pad-x)] py-2.5" />;
     }
 
     const { due, wait } = read.data.reminders;
 
     return (
         <>
+            {read.isError && (
+                <ReadError what="This machine's settings" read={read} className="px-[var(--work-pad-x)] py-2.5" />
+            )}
             <Setting
                 name="reminders"
                 label="Due day"
@@ -1501,10 +1498,11 @@ function ReminderSettings() {
                 detail="Where each reminder's notice goes, for every item type or per type. It is a global rule; a project's own rule still wins in that project."
                 wide
             >
-                {config.isError ? (
-                    <ReadError error={config.error} onRetry={() => void config.refetch()} />
+                {config.isError && config.data === undefined ? (
+                    <ReadError read={config} />
                 ) : (
                     <div className="flex flex-col gap-3">
+                        {config.isError && <ReadError read={config} className="px-0" />}
                         <NoticePicker action="due" label="Due day" config={config.data} />
                         <NoticePicker action="wait-nudge" label="Old wait" config={config.data} />
                     </div>
@@ -1541,21 +1539,18 @@ function TriggerSettings() {
         return <LoadingRows />;
     }
 
-    if (read.isError) {
-        return (
-            <ReadError
-                what="This machine's settings"
-                error={read.error}
-                onRetry={() => void read.refetch()}
-                className="px-[var(--work-pad-x)] py-2.5"
-            />
-        );
+    // A read that fails again keeps the settings it read last, under a line that says so (Y-01).
+    if (read.data === undefined) {
+        return <ReadError what="This machine's settings" read={read} className="px-[var(--work-pad-x)] py-2.5" />;
     }
 
     const { scheduled, settings } = read.data;
 
     return (
         <>
+            {read.isError && (
+                <ReadError what="This machine's settings" read={read} className="px-[var(--work-pad-x)] py-2.5" />
+            )}
             <Setting
                 name="triggers"
                 label="Who runs the checks"
@@ -1609,10 +1604,13 @@ function TriggerSettings() {
                 detail="It clears the item's wait, or only notes it, and sends a notice at this level. It is a global rule; a project's own rule still wins in that project."
                 wide
             >
-                {config.isError ? (
-                    <ReadError error={config.error} onRetry={() => void config.refetch()} />
+                {config.isError && config.data === undefined ? (
+                    <ReadError read={config} />
                 ) : (
-                    <NoticePicker action="triggered" label="Notice" config={config.data} />
+                    <>
+                        {config.isError && <ReadError read={config} className="px-0" />}
+                        <NoticePicker action="triggered" label="Notice" config={config.data} />
+                    </>
                 )}
             </Setting>
         </>
@@ -1672,7 +1670,7 @@ function TriggerInstall({ focus, onDone }: TriggerTaskProps) {
                 </Button>
                 <CommandLine command={toolCommand("work", "triggers-install")} />
             </div>
-            <InlineError error={install.error} />
+            <InlineError error={install.error} typed={false} />
         </div>
     );
 }

@@ -368,20 +368,27 @@ export function ItemLine({
     const state = known?.state ?? read.data?.item.state;
     const title = known?.title ?? read.data?.item.title;
 
+    const name = title ?? (read.isError ? "Not readable" : undefined);
+
     return (
         <div className="work-row gap-2 px-0" data-ref={itemRef} aria-current={current ? "true" : undefined}>
             {state !== undefined ? <StateGlyph state={state} /> : <span className="work-glyph" />}
-            <ItemLink
-                itemRef={itemRef}
-                onOpen={onOpenItem}
-                className="work-row-title text-start hover:underline"
-                data-peek-ref={itemRef}
-            >
-                {/* The name first (principle 14); the ref stands in for it only while the title loads. */}
-                {title === undefined && !read.isError && <span className="work-ref">{itemRef}</span>}
-                {title ?? (read.isError ? "Not readable" : "")}
-            </ItemLink>
-            {(title !== undefined || read.isError) && <span className="work-ref flex-none">{itemRef}</span>}
+            {/* One clipped line: the title keeps the room, and the ref, which does not fit beside it, wraps onto the
+                hidden second line whole (Y-06). The title is cut only when it alone is wider than the row; the whole
+                title and the ref are in the tooltip, and the row's peek (hover or Space) copies the ref. */}
+            <span className="inline-flex h-[1lh] min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-clip">
+                <ItemLink
+                    itemRef={itemRef}
+                    onOpen={onOpenItem}
+                    className="min-w-0 max-w-full truncate text-start hover:underline"
+                    title={name === undefined ? itemRef : `${name}\n${itemRef}`}
+                    data-peek-ref={itemRef}
+                >
+                    {/* The name first (principle 14); the ref stands in for it only while the title loads. */}
+                    {name ?? <span className="work-ref">{itemRef}</span>}
+                </ItemLink>
+                {name !== undefined && <span className="work-ref flex-none">{itemRef}</span>}
+            </span>
             {trailing}
         </div>
     );

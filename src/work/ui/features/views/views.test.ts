@@ -863,8 +863,13 @@ describe("the lists beside the calendar (V-08, V-15)", () => {
             entriesByKind({ nodes: [...many, node("w_x", { due: "2026-12-16" })], days, mode: "week", kind: "due" })
         );
         expect(crowd).toEqual({ day: "2026-12-15", count: 20, total: 21 });
-        expect(crowd === undefined ? "" : crowdWords("created", crowd)).toBe(
-            "20 of the 21 items here were created on Tue 15 Dec, so that one day holds most of them."
+        expect(crowd === undefined ? "" : crowdWords("created", crowd, "week")).toBe(
+            "20 of the 21 items of this week were created on Tue 15 Dec, so that one day holds most of them."
+        );
+        // When the day holds every shown item, the line says all of them, not "most" (Y-11).
+        const all = crowdedDay(entriesByKind({ nodes: many, days, mode: "week", kind: "due" }));
+        expect(all === undefined ? "" : crowdWords("created", all, "month")).toBe(
+            "All 20 items of this month were created on Tue 15 Dec."
         );
         const spread = days.flatMap((day) =>
             Array.from({ length: 3 }, (_, index) => node(`w_${day}_${index}`, { due: day }))

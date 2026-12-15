@@ -11,6 +11,7 @@ import {
     workCall,
 } from "@app/work/ui/features/views/ui-doc";
 import {
+    knownProjectsSnapshot,
     type LabelKind,
     type LabelStyle,
     type LabelsDoc,
@@ -22,13 +23,14 @@ import {
     labelWords,
     parseLabelsDoc,
     resolveLabelStyle,
+    subscribeKnownProjects,
     WEB_LABELS_KEY,
 } from "@app/work/ui/lib/labels";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { Link } from "@tanstack/react-router";
 import { cn } from "@ui/vitrinka/core/cn";
 import { Palette } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 
 /** This browser's copy, for the first paint and a store without uiGet. */
 const LOCAL_LABELS_KEY = "gt-work-web-labels";
@@ -55,7 +57,16 @@ export function useLabelsDoc(): LabelsDoc {
 export function useLabelStyle(kind: LabelKind, value: string): LabelStyle {
     const doc = useLabelsDoc();
     const { settings } = useWorkSettings();
+    useKnownProjects();
     return resolveLabelStyle(doc, kind, value, settings.labels.fill);
+}
+
+/**
+ * Draws its caller again when the known projects or the free project colours change: a project's generated colour is
+ * its place among them (Y-13). Every face that resolves a label's look by itself calls it (Z-02).
+ */
+export function useKnownProjects(): void {
+    useSyncExternalStore(subscribeKnownProjects, knownProjectsSnapshot, knownProjectsSnapshot);
 }
 
 /** The icon of a look: a glyph, the value's first letters or a dot; with `fallback`, "No icon" draws the dot. */

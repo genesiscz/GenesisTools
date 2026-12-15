@@ -3,6 +3,7 @@
  * `edit` of the store, shown in the row at once where the cached outline can show it, and taken back with Cmd Z.
  * The face of the value is the same as the read-only cell; an empty cell still takes a press.
  */
+
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { DateField, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
@@ -14,6 +15,7 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite } from "@app/work/ui/lib/hooks";
 import { type OutlinePatch, patchOutline } from "@app/work/ui/lib/outline";
 import { severityFace } from "@app/work/ui/lib/vocab";
+import { formatCount } from "@genesiscz/utils/format";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
 import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -136,7 +138,7 @@ function said(field: EditField, node: OutlineNode): string {
         case "due":
             return node.due === undefined ? "No due day" : formatDate(node.due, "day");
         default:
-            return node.estimate === undefined ? "No estimate" : `${node.estimate} hours`;
+            return node.estimate === undefined ? "No estimate" : formatCount(node.estimate, "hour");
     }
 }
 

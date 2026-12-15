@@ -229,7 +229,11 @@ function PathStep({
                     : onPath}
                 {!all && others > 0 && (
                     <li style={{ paddingInlineStart: `${(at + 1) * STEP_REM}rem` }}>
-                        <button type="button" className="work-link ms-13 text-xs" onClick={() => setAll(true)}>
+                        <button
+                            type="button"
+                            className="work-link ms-13 text-start text-xs"
+                            onClick={() => setAll(true)}
+                        >
                             {others === 1 ? "1 more child" : `${others} more children`} of {step.title}
                         </button>
                     </li>
@@ -318,7 +322,7 @@ export function References({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                           ))}
                       </div>
                   ))}
-            <InlineError error={unlink.error} onRetry={retryOf(unlink)} />
+            <InlineError error={unlink.error} onRetry={retryOf(unlink)} typed={false} />
             {groups.length === 0 && <Hint>No links to other items yet.</Hint>}
             <div className="flex flex-wrap items-center gap-2">
                 <Combobox
@@ -350,7 +354,7 @@ export function References({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                     }
                 />
             </div>
-            <InlineError error={link.error} onRetry={retryOf(link)} />
+            <InlineError error={link.error} onRetry={retryOf(link)} typed={false} />
         </div>
     );
 }

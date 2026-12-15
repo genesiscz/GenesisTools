@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { faceTooltip, faceWords, pickerNames, workerFace } from "@app/work/ui/components/worker-face";
+import { faceTooltip, faceWords, personRows, pickerNames, workerFace } from "@app/work/ui/components/worker-face";
 import { workerWords } from "@app/work/ui/components/worker-words";
 import { activityMoment } from "@app/work/ui/lib/dates";
 import { parseSettings } from "@app/work/ui/lib/settings";
@@ -245,6 +245,25 @@ describe("item detail model", () => {
         expect(childTypes("epic")).not.toContain("epic");
         expect(childTypes("task")[0]).toBe("task");
         expect(childTypes("task")).toContain("epic");
+    });
+});
+
+describe("the person picker (Y-15)", () => {
+    test("lists a name once without regard to case, in its most used form", () => {
+        const rows = personRows({
+            sessions: [],
+            workers: ["dana", "alice@example.com", "Dana"],
+            names: ["DANA", "bob"],
+            needle: "",
+            sessionAs: "label",
+            sessionsOnly: false,
+        });
+
+        expect(rows.filter((row) => row.group === "before").map((row) => row.face.text)).toEqual([
+            "dana",
+            "alice@example.com",
+            "bob",
+        ]);
     });
 });
 

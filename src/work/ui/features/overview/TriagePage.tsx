@@ -5,7 +5,7 @@ import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
-import { verbKept } from "@app/work/ui/components/verb-words";
+import { verbConfirm, verbEffect, verbHeading, verbKept } from "@app/work/ui/components/verb-words";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { isItemType, isSeverity } from "@app/work/ui/features/create/draft";
@@ -17,6 +17,7 @@ import { labelWords } from "@app/work/ui/lib/labels";
 import { selection, useIsSelected, useSelection } from "@app/work/ui/lib/selection";
 import { pushUndo, workUndo } from "@app/work/ui/lib/undo";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { formatCount } from "@genesiscz/utils/format";
 import { Checkbox } from "@genesiscz/utils/ui/arc/checkbox/checkbox";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
@@ -58,10 +59,6 @@ const NOTHING: ReadonlySet<string> = new Set();
 const NONE_TAKEN: TakenRows = { readAt: 0, refs: NOTHING };
 const UNCHANGED: Receipt = { text: "The store changed nothing.", changedNothing: true };
 const NOT_JUDGED = "none";
-
-function count(n: number, one: string, many: string): string {
-    return `${n} ${n === 1 ? one : many}`;
-}
 
 const TYPE_OPTIONS = ITEM_TYPES.filter((type) => type !== "handoff").map((type) => ({
     value: type,
@@ -174,7 +171,7 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
         const first = refs.length === 1 && refs[0] !== undefined ? byRef.get(refs[0]) : undefined;
         return first !== undefined
             ? { text: `${verb}`, item: { ref: first.ref, title: first.title } }
-            : { text: `${verb} ${count(refs.length, "item", "items")}.` };
+            : { text: `${verb} ${formatCount(refs.length, "item")}.` };
     };
 
     const onConfirm = (refs: string[]): void =>
@@ -324,7 +321,7 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                             closes it with a reason. A click on a title opens it beside the list.
                         </p>
                     </header>
-                    {triage.isError && <ReadError error={triage.error} onRetry={() => void triage.refetch()} />}
+                    {triage.isError && <ReadError error={triage.error} onRetry={() => void triage.refetch()} kept />}
                     {failure !== null && dropRefs === null && acceptRefs === null && (
                         <InlineError error={failure} className="m-0 px-[var(--work-pad-x)] py-2" />
                     )}
@@ -494,8 +491,12 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                                 setDropRefs(null);
                             }
                         }}
-                        title={`Drop ${count(dropRefs?.length ?? 0, "item", "items")}?`}
-                        description="Drop closes each item. The reason stays in its log."
+                        title={verbHeading(
+                            "Drop",
+                            dropRefs?.length ?? 0,
+                            dropRefs?.length === 1 ? byRef.get(dropRefs[0] ?? "")?.title : undefined
+                        )}
+                        description={verbEffect("drop", dropRefs?.length ?? 0)}
                     >
                         <form
                             onSubmit={(event) => {
@@ -538,9 +539,7 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                                     aria-busy={drop.isPending || undefined}
                                     data-drop-confirm
                                 >
-                                    {drop.isPending
-                                        ? "Dropping"
-                                        : `Drop ${count(dropRefs?.length ?? 0, "item", "items")}`}
+                                    {drop.isPending ? "Dropping" : verbConfirm("Drop", dropRefs?.length ?? 0)}
                                 </Button>
                             </ModalFooter>
                         </form>
@@ -598,7 +597,7 @@ function AcceptDialog({ project, rows, busy, failure, onCancel, onAccept }: Acce
                     onCancel();
                 }
             }}
-            title={rows.length === 1 ? "Accept this item?" : `Accept ${count(rows.length, "item", "items")}?`}
+            title={rows.length === 1 ? "Accept this item?" : `Accept ${formatCount(rows.length, "item")}?`}
             description="Accept turns spotted items into open work. Set what the owner judged now; you can edit it later."
         >
             <form

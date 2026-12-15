@@ -1338,12 +1338,13 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         move.mutate(wanted, { onError: (error) => setWriteError(error) });
     };
 
-    if (outline.isPending) {
-        return <LoadingRows />;
-    }
-
-    if (outline.isError) {
-        return <ReadError what="The items" error={outline.error} onRetry={() => void outline.refetch()} />;
+    // Only a first read that failed shows the failure alone; a failed read again keeps the rows of the last one (Y-01).
+    if (outline.data === undefined) {
+        return outline.isError ? (
+            <ReadError what="The items" error={outline.error} onRetry={() => void outline.refetch()} />
+        ) : (
+            <LoadingRows />
+        );
     }
 
     const someTicked = orderedRefs.some((ref) => selected.has(ref));
@@ -1435,6 +1436,15 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                             <X className="size-3.5" />
                         </button>
                     </div>
+                )}
+                {outline.error !== null && (
+                    <ReadError
+                        what="The items"
+                        error={outline.error}
+                        onRetry={() => void outline.refetch()}
+                        kept
+                        className="flex-none border-b border-[var(--work-hairline)]"
+                    />
                 )}
                 {entries.length === 0 ? (
                     <GridEmpty

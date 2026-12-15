@@ -52,7 +52,7 @@ export const BULK_VERB_DETAIL: Record<BulkVerb, string> = {
     confirm: "Close an item an agent fixed and you checked: it becomes done.",
     finish: "Close the items as done, with one proof for all of them.",
     reopen: "Open closed items again, with the reason.",
-    drop: "Nobody will do them. The reason goes into each item's log.",
+    drop: "Close the items nobody will do, with one reason for all of them.",
     tag: "Add tags to the items, or take tags off them.",
     severity: "Give every item one severity, or clear it.",
     type: "Give every item one type.",

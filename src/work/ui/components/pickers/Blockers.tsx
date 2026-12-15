@@ -94,15 +94,9 @@ function BlockerList({ itemRef }: { itemRef: string }) {
         return <p className="px-1 py-0.5 text-xs text-muted-foreground">Reading the blockers…</p>;
     }
 
-    if (shown.isError) {
-        return (
-            <ReadError
-                what="The blockers"
-                error={shown.error}
-                onRetry={() => void shown.refetch()}
-                className="px-1 py-0.5 text-xs"
-            />
-        );
+    // A read that fails again keeps the blockers it read last, under a line that says so (Y-01).
+    if (shown.data === undefined) {
+        return <ReadError what="The blockers" read={shown} className="px-1 py-0.5 text-xs" />;
     }
 
     const blockers = shown.data.refs.in.filter((ref) => ref.kind === "blocks").map((ref) => ref.from);
@@ -110,6 +104,7 @@ function BlockerList({ itemRef }: { itemRef: string }) {
     return (
         <div className="flex flex-col gap-0.5" data-blockers={itemRef}>
             <p className="px-1 pb-1 text-xs text-muted-foreground">Blocked by</p>
+            {shown.isError && <ReadError what="The blockers" read={shown} className="px-1 py-0.5 text-xs" />}
             {blockers.map((ref) => (
                 <BlockerLine key={ref} blocker={ref} />
             ))}

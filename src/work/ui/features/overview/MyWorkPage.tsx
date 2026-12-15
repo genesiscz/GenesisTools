@@ -1,4 +1,4 @@
-import { ReadError } from "@app/work/ui/components/Failure";
+import { failedReads, ReadError } from "@app/work/ui/components/Failure";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
@@ -38,6 +38,8 @@ export interface MyWorkPageProps {
 export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
     const outline = useQuery(workQuery("outline", { all: true, depth: 32, limit: OUTLINE_LIMIT }));
     const created = useQuery(workQuery("changes", { actor: "owner", kinds: ["created"], limit: CREATED_LIMIT }));
+    // One line for the page's two reads (Z-01).
+    const pageRead = failedReads([outline, created]);
     const mine = useMemo(() => {
         const all = new Set<string>();
         const spotted = new Set<string>();
@@ -81,10 +83,11 @@ export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
                     }))}
                 />
             </header>
-            {outline.isError && <ReadError error={outline.error} onRetry={() => void outline.refetch()} />}
-            {created.isError && <ReadError error={created.error} onRetry={() => void created.refetch()} />}
+            {pageRead !== undefined && <ReadError what="My work" read={pageRead} />}
             {tabs === undefined ? (
-                <LoadingRows />
+                outline.isError ? null : (
+                    <LoadingRows />
+                )
             ) : tabs[tab].length === 0 ? (
                 <EmptyState
                     className="py-12"

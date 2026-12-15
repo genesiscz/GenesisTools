@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { verbConfirm, verbEffect, verbHeading } from "@app/work/ui/components/verb-words";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     boardGroupOf,
@@ -336,5 +337,23 @@ describe("refusal words (V-11)", () => {
     test("a field the board cannot write by a drop says where to change it", () => {
         expect(plain(fieldMoveWords(title, "worker"))).toContain("Give it to a session");
         expect(plain(fieldMoveWords(title, "due"))).toContain("set its due day");
+    });
+});
+
+describe("the words of a verb dialog (Y-10)", () => {
+    test("one item is named by its title, in the singular", () => {
+        expect(verbHeading("Drop", 1, "Payment step")).toBe('Drop "Payment step"');
+        expect(verbEffect("drop", 1)).toBe("Nobody will do it. The reason goes into its log.");
+    });
+
+    test("several items are counted, in the plural", () => {
+        expect(verbHeading("Drop", 3, undefined)).toBe("Drop 3 items");
+        // The button that runs it reads the same in the bulk bar, on the board and in triage (Z-05).
+        expect([verbConfirm("Drop", 1), verbConfirm("Drop", 3)]).toEqual(["Drop item", "Drop 3 items"]);
+        expect(verbEffect("drop", 3)).toBe("Nobody will do them. The reason goes into the log of each item.");
+    });
+
+    test("one item whose title is not known is counted", () => {
+        expect(verbHeading("Finish", 1, undefined)).toBe("Finish 1 item");
     });
 });

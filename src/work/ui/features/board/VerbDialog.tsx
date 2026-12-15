@@ -6,7 +6,7 @@
  * Cancel throws them away.
  */
 import { KeptLine } from "@app/work/ui/components/DraftLine";
-import { verbKept, verbMissing } from "@app/work/ui/components/verb-words";
+import { verbConfirm, verbEffect, verbHeading, verbKept, verbMissing } from "@app/work/ui/components/verb-words";
 import { checklistOf } from "@app/work/ui/features/comments/checklist";
 import { clearDraft, FINISH_COMMITS_FIELD, useKeptField, verbField } from "@app/work/ui/lib/drafts";
 import { useItem } from "@app/work/ui/lib/hooks";
@@ -40,25 +40,25 @@ interface VerbCopy {
 const COPY: Record<DialogVerb, VerbCopy> = {
     finish: {
         heading: "Finish",
-        description: "The store keeps the proof with the item.",
+        description: verbEffect("finish", 1),
         label: "Proof: the command, where it ran, the commit",
-        confirm: "Finish item",
+        confirm: verbConfirm("Finish", 1),
         pending: "Finishing…",
         destructive: false,
     },
     drop: {
         heading: "Drop",
-        description: "Nobody will do it. Its worker reads the reason.",
+        description: verbEffect("drop", 1),
         label: "Why nobody will do it",
-        confirm: "Drop item",
+        confirm: verbConfirm("Drop", 1),
         pending: "Dropping…",
         destructive: true,
     },
     reopen: {
         heading: "Reopen",
-        description: "Its worker is told, with the reason.",
+        description: verbEffect("reopen", 1),
         label: "What is still wrong, with the evidence",
-        confirm: "Reopen item",
+        confirm: verbConfirm("Reopen", 1),
         pending: "Reopening…",
         destructive: false,
     },
@@ -66,7 +66,7 @@ const COPY: Record<DialogVerb, VerbCopy> = {
         heading: "Confirm",
         description: "It becomes done and keeps the agent's proof. Your note shows in its activity, with your name.",
         label: "What did you check? (optional)",
-        confirm: "Confirm item",
+        confirm: verbConfirm("Confirm", 1),
         pending: "Confirming…",
         destructive: false,
         optional: true,
@@ -82,9 +82,6 @@ export interface VerbDialogProps {
     /** `commits` is empty for every verb but a finish that names some. */
     onSubmit: (text: string, commits: string[]) => void;
 }
-
-/** A heading names the item by its title, cut so it stays one line. */
-const TITLE_CHARS = 60;
 
 /** Commit ids as a person types them: with commas or spaces between them. */
 function typedCommits(typed: string): string[] {
@@ -153,7 +150,7 @@ function VerbForm({ ask, busy, error, onCancel, onSubmit }: VerbDialogProps & { 
                     onCancel();
                 }
             }}
-            title={`${copy.heading} ${ask.title.length > TITLE_CHARS ? `${ask.title.slice(0, TITLE_CHARS - 1)}…` : ask.title}`}
+            title={verbHeading(copy.heading, 1, ask.title)}
             description={copy.description}
         >
             <form

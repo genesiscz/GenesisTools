@@ -197,7 +197,8 @@ export function NoticeBell() {
                                             </span>
                                         </span>
                                         <span className="flex min-w-0 gap-2 text-[0.75rem] text-muted-foreground">
-                                            <span className="flex min-w-0 items-baseline gap-1">
+                                            {/* No gap: the colon sits right after the name (Y-12). */}
+                                            <span className="flex min-w-0 items-baseline">
                                                 <WorkerName who={notice.who} className="flex-none" />
                                                 <span className="min-w-0 truncate">: {notice.what}</span>
                                             </span>

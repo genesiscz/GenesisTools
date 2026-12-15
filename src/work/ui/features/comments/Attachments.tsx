@@ -332,6 +332,7 @@ export function Attachments({ data }: { data: ShowResult }) {
             )}
             {unsent !== null && (
                 <InlineError
+                    typed={false}
                     error={unsent.error}
                     onRetry={() => {
                         void upload(unsent.files);
@@ -339,6 +340,7 @@ export function Attachments({ data }: { data: ShowResult }) {
                 />
             )}
             <InlineError
+                typed={false}
                 error={point.error ?? unpoint.error}
                 onRetry={point.error !== null ? retryOf(point) : retryOf(unpoint)}
             />

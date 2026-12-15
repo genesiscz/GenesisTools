@@ -15,6 +15,7 @@ import {
     withParentScope,
 } from "@app/work/ui/features/filters/filters";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
+import { formField, useKeptText } from "@app/work/ui/lib/drafts";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, type WebSettings } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
@@ -79,12 +80,16 @@ export function removeWithUndo(
     });
 }
 
+/** The name a person types for a new saved view. */
+const VIEW_NAME_FIELD = formField("view-name");
+
 /** The built-in views and the saved views of this store. Applying one replaces the filter in the URL. */
 export function SavedViews({ project, search, onSearchChange }: SavedViewsProps) {
     const [settings, setSettings] = useWorkSettings(project);
     const { views, source, update } = useWebViews();
     const [open, setOpen] = useState(false);
-    const [name, setName] = useState("");
+    // The name typed for a new view waits as a draft of this page, so a reload or another page does not lose it.
+    const [name, setName, clearName] = useKeptText(`views:${project === "" ? "all" : project}`, VIEW_NAME_FIELD);
     const [onlyHere, setOnlyHere] = useState(false);
     const [replacing, setReplacing] = useState<WebView | undefined>();
     const [renaming, setRenaming] = useState<{ id: string; name: string } | undefined>();
@@ -121,8 +126,8 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
             columns: visible,
             sort: settings.sort,
         };
-        void update((list) => upsertView(list, withParentScope(view, project)));
-        setName("");
+        void update((list) => upsertView(list, view));
+        clearName();
         setReplacing(undefined);
     };
 
