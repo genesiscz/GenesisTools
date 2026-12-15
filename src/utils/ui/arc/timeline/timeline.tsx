@@ -15,6 +15,12 @@ export interface TimelineEvent {
   at: string | number;
   /** Who did it, shown first in the foreground color. */
   actor?: string;
+  /**
+   * The actor drawn as a node (a name with its own link and copy control) where `actor` would show as text. `actor`
+   * stays its words: the row's name for a screen reader and the live announcement. On a row with detail the node sits
+   * beside the expand button, never inside it, so its own controls stay controls.
+   */
+  actorView?: ReactNode;
   /** What happened, completing the actor: "merged Checkout redesign into main". */
   title: string;
   /** Short context under the title, such as a pull request or a build. */
@@ -55,10 +61,16 @@ export interface TimelineProps {
   /** Heading level for the day labels. */
   headingLevel?: 2 | 3 | 4 | 5 | 6;
   className?: string;
+  /** A row's time where the feed shows no relative label; by default the time of day. */
+  formatTime?: (time: number) => string;
+  /** Today's rows of the last 12 hours read relative ("54m"); false gives them `formatTime` like every other row. The exact time stays in the tooltip either way. Default true. */
+  relativeToday?: boolean;
+  /** A day's heading from the one the feed would show ("Today", "Wednesday 9 December") and the day's first time. */
+  formatDay?: (label: string, time: number) => string;
 }
 
 type Row = TimelineEvent & { time: number; day: string };
-type Group = { day: string; label: string; rows: Row[] };
+type Group = { day: string; label: string; heading: string; rows: Row[] };
 
 const HOUR = 3_600_000;
 const enter = [...motionTokens.ease.enter] as [number, number, number, number];
@@ -142,6 +154,22 @@ function TimelineRow({ row, last, expanded, onToggle, timeLabel, timeFull }: { r
   const draw: Transition = reduced ? { duration: 0 } : { ...motionTokens.spring.smooth, delay: delay + .1 };
   const tone = row.avatar ? undefined : row.tone ?? "neutral";
   const Trigger = row.detail ? "button" : "div";
+  const actor = row.actorView !== undefined
+    ? <span className={`${styles.actor} ${styles.actorView}`}>{row.actorView}</span>
+    : row.actor ? <span className={styles.actor}>{row.actor}</span> : null;
+  const words = <span className={styles.text}>
+    <span className={styles.title}>{actor}{actor ? " " : ""}{row.title}</span>
+    {row.meta && <span className={styles.meta}>{row.meta}</span>}
+  </span>;
+  const time = <time className={styles.time} dateTime={new Date(row.time).toISOString()} title={timeFull}><RiseText text={timeLabel} reduced={reduced} /><span className={styles.srOnly}>{timeFull}</span></time>;
+  const chevron = row.detail && <motion.span className={styles.chevron} aria-hidden="true" initial={false} animate={{ rotate: expanded ? 180 : 0 }} transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}><ChevronDown size={16} strokeWidth={1.75} /></motion.span>;
+  const toggle = { type: "button" as const, "data-timeline-trigger": "", "aria-expanded": expanded, "aria-controls": expanded ? detailId : undefined, onClick: onToggle };
+  // A node with controls of its own cannot sit inside the expand button: the button holds the chevron, stretches over
+  // the row behind the node, and takes the row's words as its name.
+  const rowName = `${[row.actor, row.title].filter(Boolean).join(" ")}${row.meta ? `, ${row.meta}` : ""}, ${timeFull}`;
+  const head = row.detail && row.actorView !== undefined
+    ? <div className={`${styles.trigger} ${styles.stretched}`}>{words}{time}<button {...toggle} className={styles.stretch} aria-label={rowName}>{chevron}</button></div>
+    : <Trigger className={styles.trigger} {...(row.detail ? toggle : {})}>{words}{time}{chevron}</Trigger>;
 
   return <motion.li className={styles.item} data-entering={entering || undefined}
     initial={fresh ? { height: 0 } : false} animate={{ height: "auto" }} exit={{ height: 0, opacity: 0, transition: reduced ? { duration: motionTokens.duration.instant } : { height: motionTokens.spring.smooth, opacity: { duration: motionTokens.duration.instant } } }}
@@ -154,14 +182,7 @@ function TimelineRow({ row, last, expanded, onToggle, timeLabel, timeFull }: { r
     {!last && <motion.span className={styles.segment} aria-hidden="true" initial={{ scaleY: 0 }} animate={shown ? { scaleY: 1 } : undefined} transition={draw} />}
     <motion.div className={styles.content} initial={fresh ? (reduced ? { opacity: 0 } : { opacity: 0, y: -10, filter: `blur(${motionTokens.blur.soft}px)` }) : false} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
       transition={reduced ? { duration: motionTokens.duration.fast } : { y: motionTokens.spring.smooth, opacity: { duration: motionTokens.duration.standard, ease: enter, delay: .05 }, filter: { duration: motionTokens.duration.standard, ease: enter, delay: .05 } }}>
-      <Trigger className={styles.trigger} {...(row.detail ? { type: "button" as const, "data-timeline-trigger": "", "aria-expanded": expanded, "aria-controls": expanded ? detailId : undefined, onClick: onToggle } : {})}>
-        <span className={styles.text}>
-          <span className={styles.title}>{row.actor && <span className={styles.actor}>{row.actor}</span>}{row.actor ? " " : ""}{row.title}</span>
-          {row.meta && <span className={styles.meta}>{row.meta}</span>}
-        </span>
-        <time className={styles.time} dateTime={new Date(row.time).toISOString()} title={timeFull}><RiseText text={timeLabel} reduced={reduced} /><span className={styles.srOnly}>{timeFull}</span></time>
-        {row.detail && <motion.span className={styles.chevron} aria-hidden="true" initial={false} animate={{ rotate: expanded ? 180 : 0 }} transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}><ChevronDown size={16} strokeWidth={1.75} /></motion.span>}
-      </Trigger>
+      {head}
       <AnimatePresence initial={false}>
         {expanded && row.detail && <motion.div key="detail" id={detailId} className={styles.detail}
           initial={{ height: 0 }} animate={{ height: "auto" }} exit={{ height: 0, transition: reduced ? { duration: 0 } : { ...motionTokens.spring.smooth, visualDuration: .28 } }}
@@ -174,7 +195,7 @@ function TimelineRow({ row, last, expanded, onToggle, timeLabel, timeFull }: { r
   </motion.li>;
 }
 
-export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US", maxHeight, scrollToNew = true, defaultExpanded = [], headingLevel = 3, className }: TimelineProps) {
+export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US", maxHeight, scrollToNew = true, defaultExpanded = [], headingLevel = 3, className, formatTime, formatDay, relativeToday = true }: TimelineProps) {
   const reduced = useReducedMotionSafe();
   const id = useId();
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -219,8 +240,11 @@ export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US
       const day = dayKey(event.time, timeZone);
       byDay.set(day, [...(byDay.get(day) ?? []), { ...event, day }]);
     });
-    return [...byDay].map(([day, rows]) => ({ day, rows, label: day === today ? "Today" : day === yesterday ? "Yesterday" : heading.format(new Date(rows[0]!.time)) }));
-  }, [events, now, timeZone, locale]);
+    return [...byDay].map(([day, rows]) => {
+      const label = day === today ? "Today" : day === yesterday ? "Yesterday" : heading.format(new Date(rows[0]!.time));
+      return { day, rows, label, heading: formatDay ? formatDay(label, rows[0]!.time) : label };
+    });
+  }, [events, now, timeZone, locale, formatDay]);
   const formats = useMemo(() => ({
     clock: new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }),
     full: new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }),
@@ -258,17 +282,18 @@ export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US
           {groups.map(group => <DaySection key={group.day} id={`${id}-${group.day}`} fresh={!initialDays.has(group.day)} reduced={reduced}>
             <div className={styles.day} role="heading" aria-level={headingLevel} id={`${id}-${group.day}`}>
               {/* One reading for the eye and the ear: "Today, 4 updates". The comma is read, the gap is seen. */}
-              <span>{group.label}<span className={styles.srOnly}>,</span></span>
+              <span>{group.heading}<span className={styles.srOnly}>,</span></span>
               <span className={styles.count} aria-hidden="true"><RollingCount value={group.rows.length} reduced={reduced} /> {group.rows.length === 1 ? "update" : "updates"}</span>
               <span className={styles.srOnly}>{`${group.rows.length} ${group.rows.length === 1 ? "update" : "updates"}`}</span>
             </div>
             <ol className={styles.list}>
               <AnimatePresence>
                 {group.rows.map((row, index) => {
-                  const today = group.label === "Today" && now - row.time < 12 * HOUR;
-                  const time = today ? relative(row.time, now) : { short: formats.clock.format(new Date(row.time)), long: "" };
+                  const ago = group.label === "Today" && now - row.time < 12 * HOUR ? relative(row.time, now) : null;
+                  const full = formats.full.format(new Date(row.time));
+                  const short = ago !== null && relativeToday ? ago.short : formatTime ? formatTime(row.time) : formats.clock.format(new Date(row.time));
                   return <TimelineRow key={row.id} row={row} last={index === group.rows.length - 1} expanded={expanded.has(row.id)} onToggle={() => toggle(row.id)}
-                    timeLabel={time.short} timeFull={today ? `${time.long}, ${formats.full.format(new Date(row.time))}` : formats.full.format(new Date(row.time))} />;
+                    timeLabel={short} timeFull={ago !== null ? `${ago.long}, ${full}` : full} />;
                 })}
               </AnimatePresence>
             </ol>
