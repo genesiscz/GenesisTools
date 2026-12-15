@@ -10,7 +10,16 @@ import { isOneOf } from "@genesiscz/utils/work/model/vocab";
 import { useLocation } from "@tanstack/react-router";
 import { cn } from "@ui/vitrinka/core/cn";
 import { Search } from "lucide-react";
-import { createContext, type ReactNode, type RefObject, useContext, useEffect, useState } from "react";
+import {
+    createContext,
+    type ReactNode,
+    type RefObject,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react";
 
 /**
  * What a row sets: a key of the settings document, a key with its field ("time.soonDays"), or a row of the machine
@@ -114,20 +123,21 @@ export function Setting({ name, id, label, detail, keywords, wide = false, off, 
             className={
                 wide
                     ? "flex flex-col gap-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-3"
-                    : "flex items-center gap-6 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-2.5"
+                    : "flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-2.5"
             }
             id={id}
             data-setting={name}
             data-setting-off={off === undefined ? undefined : ""}
         >
-            <div className={cn("min-w-0 flex-1", off !== undefined && "text-muted-foreground")}>
+            {/* The words keep a readable width; a control that does not fit beside them goes under them (Y-08). */}
+            <div className={cn("min-w-[min(100%,16rem)] flex-1", off !== undefined && "text-muted-foreground")}>
                 <p className="text-[0.8125rem] leading-5 font-medium">{label}</p>
                 <p className="text-[0.75rem] leading-4 text-muted-foreground">
                     {detail}
                     {off !== undefined && <span className="work-tone-warn"> Off now: {off}.</span>}
                 </p>
             </div>
-            <div className={wide ? "min-w-0" : "flex-none"}>{children}</div>
+            <div className={wide ? "min-w-0" : "max-w-full flex-none"}>{children}</div>
         </div>
     );
 }
@@ -145,19 +155,71 @@ interface ChoiceProps<T extends string> {
  * One exclusive choice: Arc's segmented control, narrowed back to the setting's own values. The kit's Segmented
  * needs vitrinka's `vt-seg` rules, which the kit snapshot does not carry.
  */
-export function Choice<T extends string>({ label, list, labels, value, onChange }: ChoiceProps<T>) {
+export function Choice<T extends string>(props: ChoiceProps<T>) {
+    const { label, list, labels, value, onChange } = props;
+    const fits = useChoiceFits();
+
+    if (!fits.fits) {
+        return <ListChoice {...props} />;
+    }
+
     return (
-        <SegmentedControl
-            label={label}
-            options={list.map((option) => ({ value: option, label: labels?.[option] ?? option }))}
-            value={value ?? ""}
-            onValueChange={(next) => {
-                if (isOneOf(list, next)) {
-                    onChange(next);
-                }
-            }}
-        />
+        <span ref={fits.slot} className="block max-w-full">
+            <span ref={fits.whole} className="inline-block w-max">
+                <SegmentedControl
+                    label={label}
+                    options={list.map((option) => ({ value: option, label: labels?.[option] ?? option }))}
+                    value={value ?? ""}
+                    onValueChange={(next) => {
+                        if (isOneOf(list, next)) {
+                            onChange(next);
+                        }
+                    }}
+                />
+            </span>
+        </span>
     );
+}
+
+/**
+ * Whether a segmented choice fits its settings row (Y-08): its whole width, measured while it shows, against the
+ * width inside the row. One that does not fit is a list choice instead, so no row scrolls the page sideways (five
+ * "Day it …" choices made the page 693 px wide in a 480 px window); it comes back when the row is wide enough again.
+ */
+function useChoiceFits(): {
+    fits: boolean;
+    slot: RefObject<HTMLSpanElement | null>;
+    whole: RefObject<HTMLSpanElement | null>;
+} {
+    const slot = useRef<HTMLSpanElement | null>(null);
+    const whole = useRef<HTMLSpanElement | null>(null);
+    const natural = useRef(0);
+    const [fits, setFits] = useState(true);
+
+    useLayoutEffect(() => {
+        const row = slot.current?.closest<HTMLElement>("[data-setting]") ?? slot.current?.parentElement;
+
+        if (row === null || row === undefined || typeof ResizeObserver === "undefined") {
+            return;
+        }
+
+        const check = () => {
+            if (whole.current !== null) {
+                natural.current = whole.current.offsetWidth;
+            }
+
+            const style = getComputedStyle(row);
+            const room = row.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+            setFits(natural.current <= room);
+        };
+
+        check();
+        const observer = new ResizeObserver(check);
+        observer.observe(row);
+        return () => observer.disconnect();
+    }, []);
+
+    return { fits, slot, whole };
 }
 
 /** The look of a field of a settings row: a number, a list. */

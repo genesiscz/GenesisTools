@@ -603,3 +603,30 @@ body[data-grip-resizing] .work-item-record {
     flex-shrink: 1;
     min-width: 0;
 }
+
+/* Project labels (Y-13): two calm hues mixed from each look's chart slots, beside the third slot, so three projects get
+   three colours that no generated type or severity takes (info, the danger's calm fourth slot, the progress primary)
+   and that are no alarm. Native and cyberpunk: magenta between the purple and the red, lime between the green and
+   the amber. Gold bento has its own two below. */
+:root,
+.light,
+.cyberpunk {
+    --work-label-mix-1: color-mix(in oklch, var(--chart-4) 60%, var(--chart-5));
+    --work-label-mix-2: color-mix(in oklch, var(--chart-3) 45%, var(--chart-1));
+}
+
+/* Gold bento: lilac between its periwinkle and its pink, and peach between its pink and its sand. Each is a mix, so
+   neither equals a chart slot that a person can give a type or a severity (Z-03). */
+.gold-bento {
+    --work-label-mix-1: color-mix(in oklch, var(--chart-5) 55%, var(--chart-3));
+    --work-label-mix-2: color-mix(in oklch, var(--chart-3) 50%, var(--chart-1));
+}
+
+/* The sidebar's pinned rows (Y-02): the link shares its row with the Unpin cross. `.work-row` gives a row the whole
+   width and no shrink, which pushed the cross past the row's end and under the sidebar's rail, so a click on the
+   cross hid the sidebar. The link takes the room the cross leaves. */
+.work-side-pin > .work-row {
+    width: auto;
+    flex: 1 1 0%;
+    min-width: 0;
+}

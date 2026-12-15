@@ -100,6 +100,8 @@ export interface SideListProps {
     busy: boolean;
     /** What the list says when it is empty and nothing narrows it. */
     empty: string;
+    /** The next step from that empty list: a control beside its words. */
+    emptyAction?: ReactNode;
     /** More rows than show: how many show, and how many the button adds. */
     more?: { shown: number; next: number; onMore: () => void };
     /** The rows can be dragged onto a day. */
@@ -121,6 +123,7 @@ export function SideList({
     onRetry,
     busy,
     empty,
+    emptyAction,
     more,
     draggable,
     onOpen,
@@ -291,14 +294,23 @@ export function SideList({
                 </div>
             )}
             {hint !== undefined && <p className="m-0 text-xs text-muted-foreground">{hint}</p>}
-            {error !== null ? (
-                <ReadError error={error} onRetry={onRetry} />
-            ) : rows === undefined ? (
-                <LoadingRows />
+            {/* A failed read again keeps the rows of the last one under the failure; only a first read shows it alone (Y-01). */}
+            {error !== null && rows !== undefined && (
+                <ReadError error={error} onRetry={onRetry} kept className="px-0" />
+            )}
+            {rows === undefined ? (
+                error !== null ? (
+                    <ReadError error={error} onRetry={onRetry} />
+                ) : (
+                    <LoadingRows />
+                )
             ) : rows.length === 0 ? (
-                <p className="m-0 text-xs text-muted-foreground">
-                    {narrowed ? "Nothing here matches the search and the filters." : empty}
-                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <p className="m-0 text-xs text-muted-foreground">
+                        {narrowed ? "Nothing here matches the search and the filters." : empty}
+                    </p>
+                    {!narrowed && emptyAction}
+                </div>
             ) : (
                 <div className={cn("flex flex-col gap-1", busy && "opacity-60")} aria-busy={busy}>
                     {rows.map((row) => (

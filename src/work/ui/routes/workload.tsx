@@ -39,6 +39,8 @@ function parse(raw: Record<string, unknown>): WorkloadSearch {
 
 /** Estimated hours per person per week (M2-17, M3-25), open items per person, and the open work with no plan (round 4). */
 export const Route = createFileRoute("/workload")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parse,
     component: Page,
 });

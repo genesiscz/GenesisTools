@@ -7,6 +7,7 @@
  */
 import { severityFace, type Tone, typeFace } from "@app/work/ui/lib/vocab";
 import { isObject } from "@genesiscz/utils/object";
+import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import {
     ArrowRightLeft,
     BookOpen,
@@ -56,8 +57,8 @@ export const WEB_LABELS_KEY = "web.labels";
 
 /** The colours a label may take: the tones the views already use, then the theme's chart slots of the tag palette. */
 export const LABEL_COLORS = [
-    { id: "neutral", label: "Text", css: "var(--foreground)" },
-    { id: "muted", label: "Muted", css: "var(--muted-foreground)" },
+    { id: "neutral", label: "Text colour", css: "var(--foreground)" },
+    { id: "muted", label: "Muted text colour", css: "var(--muted-foreground)" },
     { id: "info", label: "Info", css: "var(--work-tone-info)" },
     { id: "progress", label: "Progress", css: "var(--work-tone-progress)" },
     { id: "success", label: "Success", css: "var(--work-tone-success)" },
@@ -68,14 +69,25 @@ export const LABEL_COLORS = [
     { id: "chart-3", label: "Colour 3", css: "var(--chart-3)" },
     { id: "chart-4", label: "Colour 4", css: "var(--chart-4)" },
     { id: "chart-5", label: "Colour 5", css: "var(--chart-5)" },
+    // Two calm hues mixed from each look's chart slots (styles.css), for the projects' generated looks (Y-13).
+    { id: "mix-1", label: "Colour 6", css: "var(--work-label-mix-1)" },
+    { id: "mix-2", label: "Colour 7", css: "var(--work-label-mix-2)" },
 ] as const satisfies readonly { id: string; label: string; css: string }[];
 export type LabelColor = (typeof LABEL_COLORS)[number]["id"];
 
 /**
- * A project's generated colour: the chart colours that are no alarm in any theme. The first chart slot is the amber the
- * warning tone mixes from, and the fifth is red in the default theme, so neither is generated (principle 25).
+ * A project's generated colours (Y-13): calm hues that are no alarm in any look (the first chart slot is the amber the
+ * warning tone mixes from, the fifth is red in the default look) and that no generated type or severity look takes
+ * (the info tone, which the work styles paint with the second chart slot, the danger's calm purple of the fourth, and
+ * the progress primary). So "AW atlas-web" never wears the colour of "Critical", and three projects get three colours.
  */
-const PROJECT_COLORS: readonly LabelColor[] = ["chart-2", "chart-3", "chart-4"];
+const PROJECT_COLORS: readonly LabelColor[] = ["chart-3", "mix-1", "mix-2"];
+
+/**
+ * Colours that paint alike in the default looks: the work styles draw the info tone with the second chart slot and the
+ * success tone with the third. A type that wears one of a pair takes the other from the projects too (Z-03).
+ */
+const SAME_PAINT: Partial<Record<LabelColor, LabelColor>> = { info: "chart-2", success: "chart-3" };
 
 /**
  * A generated look never takes the hue of late or failed: a type or severity whose vocabulary tone is the danger or the
@@ -193,7 +205,12 @@ const KINDS: Record<LabelKind, KindSpec> = {
     project: {
         title: "Projects",
         words: (value) => value,
-        generated: (value) => ({ color: PROJECT_COLORS[nameHash(value) % PROJECT_COLORS.length], icon: "letters" }),
+        generated: (value) => ({
+            color:
+                knownProjectColors.get(projectKey(value)) ??
+                knownProjectPool[nameHash(value) % knownProjectPool.length],
+            icon: "letters",
+        }),
     },
 };
 
@@ -211,6 +228,112 @@ export function isLabelIcon(value: unknown): value is LabelIcon {
 
 export function isLabelFill(value: unknown): value is LabelFill {
     return LABEL_FILLS.some((fill) => fill === value);
+}
+
+function projectKey(name: string): string {
+    return name.trim().toLowerCase();
+}
+
+/**
+ * Each project's generated colour (Y-13). In the order of the names, a project takes the colour its name hashes to when
+ * that one is free, else the next free one, so the colours repeat only once every one is taken. The same names give
+ * the same colours in every browser, in any order.
+ */
+export function projectColors(
+    names: readonly string[],
+    worn: ReadonlySet<LabelColor> = new Set()
+): ReadonlyMap<string, LabelColor> {
+    const pool = projectPool(worn);
+    const keys = [...new Set(names.map(projectKey))].filter((key) => key.length > 0).sort();
+    const colors = new Map<string, LabelColor>();
+    let taken = new Set<number>();
+
+    for (const key of keys) {
+        if (taken.size === pool.length) {
+            taken = new Set();
+        }
+
+        let slot = nameHash(key) % pool.length;
+
+        while (taken.has(slot)) {
+            slot = (slot + 1) % pool.length;
+        }
+
+        taken.add(slot);
+        colors.set(key, pool[slot]);
+    }
+
+    return colors;
+}
+
+/** The project colours that no type and no severity wears now; all of them when every one is worn. */
+function projectPool(worn: ReadonlySet<LabelColor>): readonly LabelColor[] {
+    const free = PROJECT_COLORS.filter((color) => !worn.has(color));
+    return free.length > 0 ? free : PROJECT_COLORS;
+}
+
+/**
+ * The colours the types and the severities wear now: a generated look, or the look a person gave one (Z-03). A
+ * project's generated colour leaves them alone, so "AW atlas-web" never reads like the green a person gave "Bug".
+ */
+export function colorsOfKinds(doc: LabelsDoc): ReadonlySet<LabelColor> {
+    const worn = new Set<LabelColor>();
+    const known = { type: ITEM_TYPES, severity: SEVERITIES } as const;
+
+    for (const kind of ["type", "severity"] as const) {
+        for (const value of new Set<string>([...known[kind], ...Object.keys(doc.kinds[kind])])) {
+            const color = savedLabel(doc, kind, value)?.color ?? KINDS[kind].generated(value).color;
+            const same = SAME_PAINT[color];
+            worn.add(color);
+
+            if (same !== undefined) {
+                worn.add(same);
+            }
+        }
+    }
+
+    return worn;
+}
+
+// The projects of the store and the colours the other kinds wear, as the shell last read them: a project's generated
+// colour is its place among the projects, in the colours that are free.
+let knownProjectColors: ReadonlyMap<string, LabelColor> = new Map();
+let knownProjectPool: readonly LabelColor[] = PROJECT_COLORS;
+let knownProjectWorld = `\n\n${PROJECT_COLORS.join(",")}`;
+const knownProjectListeners = new Set<() => void>();
+
+/**
+ * Tells every label the projects of the store and the saved looks (the shell, on each read of either); the same
+ * projects with the same free colours tell nobody.
+ */
+export function setKnownProjects(names: readonly string[], doc: LabelsDoc = emptyLabelsDoc()): void {
+    const worn = colorsOfKinds(doc);
+    const pool = projectPool(worn);
+    const world = `${[...new Set(names.map(projectKey))].sort().join("\n")}\n\n${pool.join(",")}`;
+
+    if (world === knownProjectWorld) {
+        return;
+    }
+
+    knownProjectWorld = world;
+    knownProjectPool = pool;
+    knownProjectColors = projectColors(names, worn);
+
+    for (const listener of knownProjectListeners) {
+        listener();
+    }
+}
+
+export function subscribeKnownProjects(listener: () => void): () => void {
+    knownProjectListeners.add(listener);
+    return () => {
+        knownProjectListeners.delete(listener);
+    };
+}
+
+/** The colours of the known projects; a new map after each change, for `useSyncExternalStore`. */
+export function knownProjectsSnapshot(): ReadonlyMap<string, LabelColor> {
+    return knownProjectColors;
 }
 
 /** FNV-1a over the name without case or outer spaces: the same name gets the same colour in every browser. */

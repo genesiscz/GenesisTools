@@ -84,7 +84,7 @@ export function ChecklistText({
             data-checklist={list.total > 0 ? `${list.done}/${list.total}` : undefined}
         >
             <Markdown md={shown} className={className} headingOffset={MARKDOWN_HEADING_OFFSET} />
-            <InlineError error={error} />
+            <InlineError error={error} typed={false} />
         </div>
     );
 }

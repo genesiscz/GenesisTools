@@ -167,7 +167,7 @@ export function Children({ data, onOpenItem }: { data: ShowResult; onOpenItem: (
                     ))}
                 </ul>
             )}
-            <InlineError error={move.error} onRetry={retryOf(move)} />
+            <InlineError error={move.error} onRetry={retryOf(move)} typed={false} />
             {members.length > 0 && (
                 <div className="flex flex-col" data-field="members">
                     <p className="text-xs text-muted-foreground">

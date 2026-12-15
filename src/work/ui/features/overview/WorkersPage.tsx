@@ -277,10 +277,20 @@ export function WorkersPage({ search, onSearchChange }: WorkersPageProps) {
                     </span>
                 )}
             </FilterChips>
-            {projects.isError && <ReadError error={projects.error} onRetry={() => void projects.refetch()} />}
-            {outline.isError && <ReadError error={outline.error} onRetry={() => void outline.refetch()} />}
+            {projects.isError && (
+                <ReadError
+                    error={projects.error}
+                    onRetry={() => void projects.refetch()}
+                    kept={projects.data !== undefined}
+                />
+            )}
+            {outline.isError && (
+                <ReadError error={outline.error} onRetry={() => void outline.refetch()} kept={cards !== undefined} />
+            )}
             {cards === undefined ? (
-                <LoadingRows />
+                outline.isError ? null : (
+                    <LoadingRows />
+                )
             ) : shown.length === 0 && idle.length === 0 ? (
                 <EmptyState
                     className="py-12"

@@ -1,29 +1,20 @@
+import { PageError } from "@app/work/ui/components/Failure";
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
+import { workQueryClient } from "@app/work/ui/lib/hooks";
 import { routeTree } from "@app/work/ui/routeTree.gen";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
 export function getRouter() {
-    const queryClient = new QueryClient({
-        defaultOptions: {
-            queries: {
-                // The events stream marks a query stale when its items change, so a read can stay fresh for a while.
-                staleTime: 30_000,
-                retry: 1,
-                refetchOnWindowFocus: false,
-                // A hidden tab reads nothing when the network comes back: the events stream says what it missed, and
-                // the tab reads that once when it shows again (lib/live.ts). A visible one reads its stale queries.
-                refetchOnReconnect: () => typeof document === "undefined" || document.visibilityState !== "hidden",
-            },
-            // A write while the network is gone fails at once with its error under the field, instead of waiting
-            // paused and being sent later without a word (W3-11).
-            mutations: { networkMode: "always" },
-        },
-    });
+    const queryClient = workQueryClient();
 
     const router = createRouter({
         routeTree,
         defaultPreload: "intent",
+        // A page that fails (its code or its data out of reach) says so in the page area, under the shell (Y-03). The
+        // pages are not split into chunks (`codeSplitGroupings: []` in each route file): a chunk fetched on the first
+        // click failed while the server was away, and the router then reloaded the tab into the browser's error page.
+        defaultErrorComponent: PageError,
         // Plain repeated params (W2-36): "?severity=critical&severity=high", not JSON.
         parseSearch: parseWorkUrl,
         stringifySearch: stringifyWorkUrl,

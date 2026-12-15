@@ -230,18 +230,37 @@ export function PeekHost() {
             return;
         }
 
+        // A card opens only after the pointer moved onto a title and stayed there (Y-07). Rows that appear or move under
+        // a resting pointer ("6 more children", a list that grows, a scroll) fire `pointerover` with no move, so the
+        // host follows `pointermove`, and a move to the point it already had (sent after a layout change) is no move.
+        let over: Element | null = null;
+        let at: { x: number; y: number } | null = null;
         const stop = () => window.clearTimeout(timer.current);
-        const onOver = (event: PointerEvent) => {
+        const onMove = (event: PointerEvent) => {
             if (event.pointerType === "touch" || !(event.target instanceof Element)) {
                 return;
             }
 
+            if (at !== null && at.x === event.clientX && at.y === event.clientY) {
+                return;
+            }
+
+            at = { x: event.clientX, y: event.clientY };
+
             if (card.current?.contains(event.target)) {
+                over = card.current;
                 stop();
                 return;
             }
 
             const anchor = event.target.closest<HTMLElement>(HOVER_TARGET);
+
+            // Still on the same title, or still off every title: the timer that runs goes on.
+            if (anchor === over) {
+                return;
+            }
+
+            over = anchor;
             const ref = anchor === null ? undefined : refOf(anchor);
             stop();
 
@@ -264,10 +283,10 @@ export function PeekHost() {
             }, delay);
         };
 
-        document.addEventListener("pointerover", onOver);
+        document.addEventListener("pointermove", onMove, { passive: true });
         return () => {
             stop();
-            document.removeEventListener("pointerover", onOver);
+            document.removeEventListener("pointermove", onMove);
         };
     }, [hover, delay]);
 

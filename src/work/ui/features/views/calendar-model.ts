@@ -491,7 +491,16 @@ const CROWD_VERB: Record<CalendarDayKind, string> = {
     closed: "were closed on",
 };
 
-/** The line's words for a crowded day: "148 of the 152 items here were created on Mon 15 Dec". */
-export function crowdWords(kind: CalendarDayKind, crowd: CrowdedDay): string {
-    return `${crowd.count} of the ${crowd.total} items here ${CROWD_VERB[kind]} ${dayWords(crowd.day)}, so that one day holds most of them.`;
+/**
+ * The line's words for a crowded day, naming the items it counts (Y-11): "148 of the 152 items of this month were
+ * created on Mon 15 Dec, so that one day holds most of them", and "All 178 items of this month …" when it is all.
+ */
+export function crowdWords(kind: CalendarDayKind, crowd: CrowdedDay, mode: CalendarMode): string {
+    const shown = `items of this ${mode}`;
+
+    if (crowd.count >= crowd.total) {
+        return `All ${crowd.total} ${shown} ${CROWD_VERB[kind]} ${dayWords(crowd.day)}.`;
+    }
+
+    return `${crowd.count} of the ${crowd.total} ${shown} ${CROWD_VERB[kind]} ${dayWords(crowd.day)}, so that one day holds most of them.`;
 }

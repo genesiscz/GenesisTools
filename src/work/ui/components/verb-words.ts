@@ -1,3 +1,6 @@
+import { quotedTitle } from "@app/work/ui/lib/refusal";
+import { formatCount } from "@genesiscz/utils/format";
+
 /**
  * What the button of a verb that needs words waits for while its field is empty (W-16): a finish needs its proof, a
  * drop and a reopen their reason. The board's dialog, the grid's state menu, the item keys and the bulk bar say it
@@ -35,4 +38,39 @@ function hasKept(verb: string): verb is keyof typeof VERB_KEPT {
 
 export function verbKept(verb: string): string {
     return hasKept(verb) ? VERB_KEPT[verb] : "Not sent yet: your words from";
+}
+
+/**
+ * What a verb that takes words does, for one item or for several (Y-10): the board's dialog, the bulk bar and triage
+ * say the same sentence, in the singular for one item.
+ */
+const VERB_EFFECT = {
+    finish: {
+        one: "It closes as done. The proof goes into its log.",
+        many: "They close as done. The proof goes into the log of each item.",
+    },
+    drop: {
+        one: "Nobody will do it. The reason goes into its log.",
+        many: "Nobody will do them. The reason goes into the log of each item.",
+    },
+    reopen: {
+        one: "It opens again, and its worker is told. The reason goes into its log.",
+        many: "They open again, and each worker is told. The reason goes into the log of each item.",
+    },
+} as const satisfies Record<keyof typeof VERB_MISSING, { one: string; many: string }>;
+
+export function verbEffect(verb: keyof typeof VERB_EFFECT, count: number): string {
+    return count === 1 ? VERB_EFFECT[verb].one : VERB_EFFECT[verb].many;
+}
+
+/** The button that runs a verb: "Drop item" for one, "Drop 3 items" for several, the same in every dialog (Z-05). */
+export function verbConfirm(verb: string, count: number): string {
+    return count === 1 ? `${verb} item` : `${verb} ${formatCount(count, "item")}`;
+}
+
+/** The heading of a verb's dialog: one item by its title ('Drop "Payment step"'), several by their count ("Drop 3 items"). */
+export function verbHeading(verb: string, count: number, title: string | undefined): string {
+    return count === 1 && title !== undefined
+        ? `${verb} ${quotedTitle(title)}`
+        : `${verb} ${formatCount(count, "item")}`;
 }

@@ -299,8 +299,10 @@ export function personRows(input: {
     const sessions = input.sessions ?? [];
     const rows: PersonRow[] = [];
     const listed = new Set<string>();
+    // One row per person: a name without regard to case ("dana" and "Dana" are one person), in the first form met,
+    // which is the most used one (the workers and the names come most active first) (Y-15).
     const add = (row: PersonRow): void => {
-        const key = row.face.sessionId ?? row.face.label;
+        const key = row.face.sessionId ?? row.face.label.toLowerCase();
 
         if (!listed.has(key)) {
             listed.add(key);

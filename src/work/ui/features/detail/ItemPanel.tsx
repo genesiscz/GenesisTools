@@ -5,7 +5,7 @@
  * and pairings, one feed of activity, and the internals under "Details". The modal is wide, so it puts the
  * properties in a second column beside the text.
  */
-import { InlineError } from "@app/work/ui/components/Failure";
+import { InlineError, ReadFailureScope } from "@app/work/ui/components/Failure";
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
@@ -330,54 +330,61 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
             data-e2e="work-item-panel"
         >
             <HostColumn host={host} card={card} width={dialogWidth}>
-                {shown.isPending || body === null ? (
-                    <LoadingRows />
-                ) : missing || (shown.isError && body === undefined) ? (
-                    missing ? (
-                        <EmptyState
-                            glyph={<FileQuestion className="size-6" />}
-                            title={`No item ${itemRef}`}
-                            hint="It was removed, or the link names an item of another store."
-                            action={
-                                onClose !== undefined ? (
-                                    <Button size="sm" variant="secondary" onClick={onClose}>
-                                        Close
-                                    </Button>
-                                ) : (
-                                    <Link to="/" className="work-link">
-                                        Go to the overview
-                                    </Link>
-                                )
-                            }
-                        />
-                    ) : (
-                        <div className="px-4 py-4">
-                            <InlineError
-                                error={shown.error}
-                                verb="read"
-                                onRetry={shown.isFetching ? undefined : () => void shown.refetch()}
+                <ReadFailureScope>
+                    {shown.isPending || body === null ? (
+                        <LoadingRows />
+                    ) : missing || (shown.isError && body === undefined) ? (
+                        missing ? (
+                            <EmptyState
+                                glyph={<FileQuestion className="size-6" />}
+                                title={`No item ${itemRef}`}
+                                hint="It was removed, or the link names an item of another store."
+                                action={
+                                    onClose !== undefined ? (
+                                        <Button size="sm" variant="secondary" onClick={onClose}>
+                                            Close
+                                        </Button>
+                                    ) : (
+                                        <Link to="/" className="work-link">
+                                            Go to the overview
+                                        </Link>
+                                    )
+                                }
                             />
-                        </div>
-                    )
-                ) : (
-                    body !== undefined && (
-                        <>
-                            {shown.isError && (
-                                <div
-                                    className="mx-4 mt-3 rounded-md border border-[var(--work-hairline)] px-2 pb-1"
-                                    data-e2e="work-item-stale"
-                                >
-                                    <InlineError
-                                        error={shown.error}
-                                        verb="read"
-                                        onRetry={shown.isFetching ? undefined : () => void shown.refetch()}
-                                    />
-                                </div>
-                            )}
-                            <ItemDetail data={body} host={host} onOpenItem={onOpenItem} onHeadInView={setHeadInView} />
-                        </>
-                    )
-                )}
+                        ) : (
+                            <div className="px-4 py-4">
+                                <InlineError
+                                    error={shown.error}
+                                    verb="read"
+                                    onRetry={shown.isFetching ? undefined : () => void shown.refetch()}
+                                />
+                            </div>
+                        )
+                    ) : (
+                        body !== undefined && (
+                            <>
+                                {shown.isError && (
+                                    <div
+                                        className="mx-4 mt-3 rounded-md border border-[var(--work-hairline)] px-2 pb-1"
+                                        data-e2e="work-item-stale"
+                                    >
+                                        <InlineError
+                                            error={shown.error}
+                                            verb="read"
+                                            onRetry={shown.isFetching ? undefined : () => void shown.refetch()}
+                                        />
+                                    </div>
+                                )}
+                                <ItemDetail
+                                    data={body}
+                                    host={host}
+                                    onOpenItem={onOpenItem}
+                                    onHeadInView={setHeadInView}
+                                />
+                            </>
+                        )
+                    )}
+                </ReadFailureScope>
             </HostColumn>
         </RecordHost>
     );

@@ -16,6 +16,8 @@ import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
  * the project page's: a filter in the address (an Overview link such as "4 overdue") shows as a chip with its x.
  */
 export const Route = createFileRoute("/all")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parseWorkSearch,
     component: AllProjects,
 });

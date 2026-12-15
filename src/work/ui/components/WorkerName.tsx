@@ -102,8 +102,9 @@ export function WorkerFaceView({
             ) : (
                 <span className={NAME_LINE}>{name}</span>
             )}
+            {/* The model is context: it gives way before any part of the name does (Y-05). */}
             {model && face.model !== null && (
-                <span className="min-w-0 truncate text-muted-foreground">· {face.model}</span>
+                <span className="min-w-0 shrink-[100] truncate text-muted-foreground">· {face.model}</span>
             )}
             {copy && face.sessionId !== null && (
                 <span className="flex-none">

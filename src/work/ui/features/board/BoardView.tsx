@@ -5,10 +5,10 @@
  * card stays where it was.
  */
 
-import { InlineError, ReadError } from "@app/work/ui/components/Failure";
+import { InlineError, ReadError, refusalWords } from "@app/work/ui/components/Failure";
 import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { parentOf } from "@app/work/ui/components/item-path";
-import { LabelChip, useLabelsDoc } from "@app/work/ui/components/LabelChip";
+import { LabelChip, useKnownProjects, useLabelsDoc } from "@app/work/ui/components/LabelChip";
 import { useSessions } from "@app/work/ui/components/pickers/data";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { faceWords, workerFace } from "@app/work/ui/components/worker-face";
@@ -26,6 +26,7 @@ import { namedByTitle, quotedTitle } from "@app/work/ui/lib/refusal";
 import type { BoardLane, WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { formatCount } from "@genesiscz/utils/format";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { useQueryClient } from "@tanstack/react-query";
 import { IconButton } from "@ui/vitrinka/atoms/button";
@@ -65,7 +66,8 @@ import { type VerbAsk, VerbDialog } from "./VerbDialog";
 export type BoardViewProps = WorkViewProps;
 
 const itemId = (card: BoardCard): string => card.node.ref;
-const itemLabel = (card: BoardCard): string => `${card.node.ref} ${card.node.title}`;
+/** A card in the screen reader's drag words: its title, the ref left out, as the grid's drag says a row (Y-17). */
+const itemLabel = (card: BoardCard): string => quotedTitle(card.node.title);
 
 /** The lead dot of a state column: hollow for work that has not started, filled once it moved. */
 const STATE_DOT: Partial<Record<string, string>> = {
@@ -139,8 +141,8 @@ function linesOf(error: unknown, node: OutlineNode, to?: string): string[] {
     }
 
     // A failure that is not a refusal (the server away, a lost connection): the card is back, and Retry sends it again.
-    const reason = error instanceof Error ? error.message : String(error);
-    return [`${quotedTitle(node.title)} did not move, and its card is back where it was. ${reason}`];
+    // The reason alone: the line already says what did not happen (Z-04).
+    return [`${quotedTitle(node.title)} did not move, and its card is back where it was. ${refusalWords(error)}`];
 }
 
 /** A no of the store or of the board: words to read, never a second try. */
@@ -295,6 +297,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     // w_iuxbgqtw).
     const sessions = useSessions();
     const labels = useLabelsDoc();
+    useKnownProjects();
     const labelFill = settings.labels.fill;
     const workerWords = useCallback(
         (id: string): string => {
@@ -683,7 +686,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                             <span
                                 role="img"
                                 aria-label={`Over the limit of ${limit}`}
-                                title={`${column.cards.length} items, the limit is ${limit}`}
+                                title={`${formatCount(column.cards.length, "item")}, the limit is ${limit}`}
                                 className={`inline-flex ${toneClass("warn")}`}
                                 data-wip-over=""
                             >

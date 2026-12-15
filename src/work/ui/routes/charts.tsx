@@ -20,6 +20,8 @@ function parse(raw: Record<string, unknown>): ChartsSearch {
 
 /** Throughput and cycle time from the journal (M3-28). */
 export const Route = createFileRoute("/charts")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parse,
     component: Page,
 });

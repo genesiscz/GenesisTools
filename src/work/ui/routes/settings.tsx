@@ -12,6 +12,8 @@ function parse(raw: Record<string, unknown>): SettingsSearch {
 }
 
 export const Route = createFileRoute("/settings")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parse,
     component: Page,
 });

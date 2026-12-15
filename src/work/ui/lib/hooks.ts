@@ -27,7 +27,7 @@ import type { SessionRow } from "@genesiscz/utils/work/sessions";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     keepPreviousData,
-    type QueryClient,
+    QueryClient,
     type QueryKey,
     queryOptions,
     useMutation,
@@ -42,6 +42,29 @@ export const workKeys = {
     of: (method: WorkMethodName) => ["work", method] as const,
     method: <M extends WorkMethodName>(method: M, params: WorkInput<M>) => ["work", method, params] as const,
 };
+
+/**
+ * The query client of a tab, with the dashboard's defaults. A read that fails keeps the data of its last good read
+ * (nothing here removes, resets or empties a query), so a list keeps its rows under the line of its ReadError (Y-01).
+ */
+export function workQueryClient(): QueryClient {
+    return new QueryClient({
+        defaultOptions: {
+            queries: {
+                // The events stream marks a query stale when its items change, so a read can stay fresh for a while.
+                staleTime: 30_000,
+                retry: 1,
+                refetchOnWindowFocus: false,
+                // A hidden tab reads nothing when the network comes back: the events stream says what it missed, and
+                // the tab reads that once when it shows again (lib/live.ts). A visible one reads its stale queries.
+                refetchOnReconnect: () => typeof document === "undefined" || document.visibilityState !== "hidden",
+            },
+            // A write while the network is gone fails at once with its error under the field, instead of waiting
+            // paused and being sent later without a word (W3-11).
+            mutations: { networkMode: "always" },
+        },
+    });
+}
 
 /** The query of one read method. Its key starts with "work" and the method, so an event can mark it stale. */
 export function workQuery<M extends WorkMethodName>(method: M, params: WorkInput<M>, call?: WorkCallOptions) {

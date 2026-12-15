@@ -20,6 +20,8 @@ function parse(raw: Record<string, unknown>): SearchPageSearch {
 
 /** Search every project with snippets and highlights (M2-20). */
 export const Route = createFileRoute("/search")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parse,
     component: Page,
 });

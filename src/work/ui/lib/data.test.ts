@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/components/Failure";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
-import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
-import { notifyRestoreParams, planUndo, workKeys, writeWork } from "@app/work/ui/lib/hooks";
+import { isOwnRequest, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
+import { formatDate } from "@app/work/ui/lib/dates";
+import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, writeWork } from "@app/work/ui/lib/hooks";
 import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { retag, typedTags } from "@app/work/ui/lib/tags";
@@ -279,6 +281,85 @@ describe("a write through the web door", () => {
         expect(client.getQueryState(key)?.isInvalidated).toBe(true);
         expect(client.getQueryState(shown)?.isInvalidated).toBe(true);
         expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+    });
+});
+
+describe("a read that fails again (Y-01)", () => {
+    const realFetch = globalThis.fetch;
+
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+    });
+
+    test("keeps the rows of its last read, and its line says from when without claiming more", async () => {
+        const client = workQueryClient();
+        const query = workQuery("outline", { project: "demo" });
+        const key = workKeys.method("outline", { project: "demo" });
+        client.setQueryData(key, sample());
+        const readAt = client.getQueryState(key)?.dataUpdatedAt ?? 0;
+        globalThis.fetch = Object.assign(
+            async () => {
+                throw new TypeError("Failed to fetch");
+            },
+            { preconnect: realFetch.preconnect }
+        );
+
+        await expect(client.fetchQuery({ ...query, staleTime: 0, retry: false })).rejects.toBeInstanceOf(
+            WorkOfflineError
+        );
+
+        const state = client.getQueryState(key);
+        expect(state?.status).toBe("error");
+        expect(client.getQueryData<OutlineResult>(key)).toEqual(sample());
+        expect(state?.dataUpdatedAt).toBe(readAt);
+        expect(readErrorWords({ what: "The items", error: state?.error, kept: true, keptAt: readAt })).toEqual({
+            lead: `The items could not be read again; this is from ${formatDate(new Date(readAt).toISOString(), "dayTime")}.`,
+            detail: "The dashboard server cannot be reached.",
+        });
+        // With nothing read yet, no line says that the screen kept anything.
+        expect(readErrorWords({ what: "The items", error: state?.error })).toEqual({
+            lead: "The items could not be read.",
+            detail: "The dashboard server cannot be reached.",
+        });
+        expect(readErrorWords({ error: state?.error }).lead).toBe("Not read: the dashboard server cannot be reached.");
+        expect(readErrorWords({ error: state?.error, kept: true })).toEqual({
+            lead: "Not read again; this is from the last read.",
+            detail: "The dashboard server cannot be reached.",
+        });
+    });
+});
+
+describe("the words of a failed write (Y-04)", () => {
+    test("say Not saved once, and promise kept words only where something was typed", () => {
+        const offline = new WorkOfflineError("edit", "write", new TypeError("Failed to fetch"));
+        const dropped = `Not saved: "Backup restore drill" keeps its due day. ${refusalWords(offline)}`;
+
+        expect(dropped).toBe(
+            'Not saved: "Backup restore drill" keeps its due day. The dashboard server cannot be reached.'
+        );
+        expect(failureWords(offline)).toBe(
+            "Not saved: the dashboard server cannot be reached. What you typed stays here; try again when it is back."
+        );
+        expect(failureWords(offline, "saved", false)).toBe(
+            "Not saved: the dashboard server cannot be reached. Try again when it is back."
+        );
+        expect(
+            refusalWords(new WorkCallError("edit", [{ code: "x", severity: "error", message: "It is closed." }]))
+        ).toBe("It is closed.");
+    });
+});
+
+describe("pages and the shell (Y-03)", () => {
+    test("no page is split into a chunk that the first click fetches from the server", () => {
+        const routes = join(import.meta.dir, "..", "routes");
+        const split = readdirSync(routes)
+            .filter((name) => name.endsWith(".tsx"))
+            .filter((name) => {
+                const text = readFileSync(join(routes, name), "utf8");
+                return text.includes("createFileRoute(") && !text.includes("codeSplitGroupings: []");
+            });
+
+        expect(split).toEqual([]);
     });
 });
 

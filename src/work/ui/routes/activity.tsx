@@ -44,6 +44,8 @@ function parseActivitySearch(search: Record<string, unknown>): ActivitySearch {
 
 /** The changes feed with filters (M3-9). */
 export const Route = createFileRoute("/activity")({
+    // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
+    codeSplitGroupings: [],
     validateSearch: parseActivitySearch,
     component: Activity,
 });
