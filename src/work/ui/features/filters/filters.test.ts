@@ -61,14 +61,21 @@ describe("filter chips", () => {
 
         expect(filterChips(search, { under: "Web door" })).toEqual([
             { id: "state", label: "State", value: "Open, Active" },
-            { id: "type", label: "Type", value: "Bug" },
-            { id: "severity", label: "Severity", value: "High" },
+            { id: "type", label: "Type", value: "Bug", faces: [{ kind: "type", value: "bug" }] },
+            { id: "severity", label: "Severity", value: "High", faces: [{ kind: "severity", value: "high" }] },
             { id: "tag", label: "Tags", value: "ui and perf" },
             { id: "notTag", label: "Not tag", value: "docs" },
             { id: "worker", label: "Worker", value: "Me, Nobody" },
             { id: "under", label: "Parent", value: "Web door" },
             { id: "due", label: "Due", value: "Dec 7 to Dec 13" },
             { id: "closed", label: "Closed items", value: "Shown" },
+        ]);
+    });
+
+    test("a type, a severity and a project are drawn as labels; a severity nobody judged stays words", () => {
+        expect(filterChips({ severity: ["none", "critical"] })[0]?.faces).toEqual([
+            { words: "Not judged" },
+            { kind: "severity", value: "critical" },
         ]);
     });
 

@@ -3,7 +3,10 @@
  * the open set kept per project); `list` shows the matches flat, sorted and grouped. Rows are windowed with the
  * kit, drawn with the kit's row face, and a drop on a row is one `move` of the store.
  */
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { ReadError } from "@app/work/ui/components/Failure";
+import { type PathStep, pathSteps } from "@app/work/ui/components/item-path";
+import { LoadingRows } from "@app/work/ui/components/notes";
+import { CreateAction } from "@app/work/ui/features/create";
 import { clearChips, toggleIn } from "@app/work/ui/features/filters/filters";
 import {
     CELL_WIDTH,
@@ -57,20 +60,20 @@ import { ViewShareMenu } from "@app/work/ui/features/share/CopyMenus";
 import { queryWords } from "@app/work/ui/features/views/search-model";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { openCreate } from "@app/work/ui/lib/create";
-import { useMove, useWorkWrite } from "@app/work/ui/lib/hooks";
+import { useMove, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { useWorkKeys } from "@app/work/ui/lib/keys";
 import { patchOutline } from "@app/work/ui/lib/outline";
 import { WORK_GROUPS, type WorkGroup } from "@app/work/ui/lib/search";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, workSettingsStore } from "@app/work/ui/lib/settings";
 import { DndContext, type DragEndEvent, type DragMoveEvent, DragOverlay } from "@dnd-kit/core";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { type ItemType, isOpenState, levelOf } from "@genesiscz/utils/work/model/vocab";
+import { type ItemType, levelOf } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { useQuery } from "@tanstack/react-query";
 import { type ExpandedState, functionalUpdate, type Row, useTable } from "@tanstack/react-table";
 import { EmptyState } from "@ui/arc/empty-state/empty-state";
-import { dropAnimation, useDragSensors } from "@ui/vitrinka/core/drag";
+import { type DragNames, dropAnimation, useDragSensors, useDropWords } from "@ui/vitrinka/core/drag";
 import { useVirtualRows } from "@ui/vitrinka/core/virtual-rows";
 import { type TaskColumn, TaskList } from "@ui/vitrinka/domain/task-row";
 import { X } from "lucide-react";
@@ -116,6 +119,16 @@ const SCROLL_KEY = "gt-work-grid-scroll";
 /** How many frames a restored scroll place waits for the rows to grow tall enough (about half a second). */
 const RESTORE_FRAMES = 30;
 const BASE_KEY = "gt-work-grid-base";
+
+/** The floor of the title track, 10 rem (the rule in grid.module.css), in pixels of this page. */
+function titleFloorPx(): number {
+    if (typeof document === "undefined") {
+        return 160;
+    }
+
+    const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return 10 * (Number.isFinite(root) && root > 0 ? root : 16);
+}
 
 function sessionRead(key: string): string | null {
     try {
@@ -206,7 +219,9 @@ type ToolbarActions = Pick<
     | "onGroupChange"
     | "onClearSort"
     | "onHideContainersChange"
+    | "onListPathChange"
     | "onColumnsChange"
+    | "onTimeTextChange"
     | "onAdd"
 > & { onProjectsChange: (picked: string[]) => void };
 
@@ -215,6 +230,118 @@ function snoozedWords(count: number): string {
     return count === 1
         ? "One snoozed item is hidden until its day."
         : `${count} snoozed items are hidden until their day.`;
+}
+
+/** Done and dropped: what a project holds when it has no open item. */
+const CLOSED_STATES = ["done", "dropped"] as const;
+
+/**
+ * The grid's empty states (principle 19), each named for what it is, with the next step as a control: the filters
+ * hide every row (clear them), only done or dropped items exist (show them, or make a new one), or nothing exists yet
+ * (make the first one here, the project filled in). A snoozed item hidden until its day is said, with "Show them".
+ */
+function GridEmpty({
+    project,
+    allProjects,
+    pageName,
+    search,
+    snoozedHidden,
+    onSearchChange,
+}: {
+    project: string;
+    allProjects: boolean;
+    pageName: string;
+    search: WorkViewProps["search"];
+    snoozedHidden: number;
+    onSearchChange: WorkViewProps["onSearchChange"];
+}) {
+    // Showing closed or snoozed items narrows nothing, so it does not count as a filter here.
+    const narrowed =
+        filterKey({ ...search, closed: undefined, snoozed: search.snoozed === "only" ? "only" : undefined }) !==
+        undefined;
+    const closedShown = search.closed === true;
+    const closed = useQuery({
+        ...workQuery("count", { ...(allProjects ? {} : { project }), state: [...CLOSED_STATES] }),
+        enabled: !narrowed && !closedShown,
+    });
+    const closedCount = closed.data?.count;
+    const newItem = <CreateAction label="New item" prefill={allProjects ? {} : { project }} />;
+    const snoozed =
+        snoozedHidden > 0 ? (
+            <span
+                className="flex items-center gap-1 text-[0.8125rem] text-muted-foreground"
+                data-snoozed-hidden={snoozedHidden}
+            >
+                {snoozedWords(snoozedHidden)}
+                <button type="button" className="work-link" onClick={() => onSearchChange({ snoozed: "show" })}>
+                    Show them
+                </button>
+            </span>
+        ) : null;
+
+    if (narrowed) {
+        return (
+            <EmptyState
+                title="Nothing matches the filters"
+                description={`The filters hide every item of ${pageName}.`}
+                action={
+                    <span className="flex flex-col items-center gap-2">
+                        <button
+                            type="button"
+                            className="work-link"
+                            data-e2e="work-grid-clear-filter"
+                            onClick={() => onSearchChange({ ...clearChips(), q: undefined })}
+                        >
+                            Clear the filters
+                        </button>
+                        {snoozed}
+                    </span>
+                }
+            />
+        );
+    }
+
+    if (!closedShown && closedCount !== undefined && closedCount > 0) {
+        return (
+            <EmptyState
+                title={`Every item of ${pageName} is done or dropped`}
+                description={
+                    closedCount === 1
+                        ? "One done or dropped item is hidden."
+                        : `${closedCount} done or dropped items are hidden.`
+                }
+                action={
+                    <span className="flex flex-col items-center gap-2">
+                        <span className="flex flex-wrap items-center justify-center gap-2">
+                            <button
+                                type="button"
+                                className="work-link"
+                                onClick={() => onSearchChange({ closed: true })}
+                            >
+                                Show done and dropped
+                            </button>
+                            {newItem}
+                        </span>
+                        {snoozed}
+                    </span>
+                }
+            />
+        );
+    }
+
+    return (
+        <EmptyState
+            title={closedShown || closedCount === 0 ? `No items in ${pageName} yet` : `No open items in ${pageName}`}
+            description={snoozedHidden > 0 ? "Only snoozed items are here." : "Make the first one here."}
+            action={
+                <span className="flex flex-col items-center gap-2">
+                    {newItem}
+                    {!allProjects && <TemplateStarts project={project} />}
+                    {snoozed}
+                </span>
+            }
+        />
+    );
 }
 
 export function GridView({ project, search, mode, onSearchChange, onOpenItem, allProjects = false }: GridViewProps) {
@@ -309,7 +436,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         const first = grouping[0];
         const bucketOf =
             first === "due"
-                ? (item: GridItem) => dueBucket(item.node.due, isOpenState(item.node.state))
+                ? (item: GridItem) => dueBucket(item.node.due, item.node.state)
                 : first === "updated"
                   ? (item: GridItem) => updatedBucket(item.node.updatedTs)
                   : first === "estimate"
@@ -509,7 +636,9 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             onGroupChange: (first, second) => toolbarLatest.current?.onGroupChange(first, second),
             onClearSort: () => toolbarLatest.current?.onClearSort(),
             onHideContainersChange: (hide) => toolbarLatest.current?.onHideContainersChange(hide),
+            onListPathChange: (show) => toolbarLatest.current?.onListPathChange(show),
             onColumnsChange: (states) => toolbarLatest.current?.onColumnsChange(states),
+            onTimeTextChange: (text) => toolbarLatest.current?.onTimeTextChange(text),
             onAdd: () => toolbarLatest.current?.onAdd(),
             onProjectsChange: (picked) => toolbarLatest.current?.onProjectsChange(picked),
         }),
@@ -527,28 +656,51 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     // column is hidden, beside the title.
     const waitFiltered = search.waiting?.some((value) => value.toLowerCase() !== "none") === true;
     const waitBadge = waitFiltered && !states.some((column) => column.id === "waiting" && column.visible);
+    // The list names where each row hangs, so rows with the same title differ (W-13); the tree shows it by its levels.
+    const listPath = mode === "list" && settings.listPath;
+    const under = search.under;
+    const pathOf = useMemo(() => {
+        if (!listPath) {
+            return undefined;
+        }
+
+        const byRef = new Map<string, OutlineNode>();
+
+        for (const node of nodes) {
+            if (!byRef.has(node.ref)) {
+                byRef.set(node.ref, node);
+            }
+        }
+
+        // Across projects the row puts its project first: two rows of one title often differ only by it.
+        return (node: OutlineNode): readonly PathStep[] => pathSteps(node, byRef, under);
+    }, [listPath, nodes, under]);
     const context = useMemo<GridContextValue>(
         () => ({
             project,
             allProjects,
             titles,
             staleDays: settings.staleDays,
+            time: settings.time,
             reportError: (error) => setWriteError(error),
             words,
             ...(settings.changes.mark && settings.changes.seen !== null ? { seenTs: settings.changes.seen.ts } : {}),
             ...(settings.tagClick === "filter" ? { onTagFilter: filterByTag } : {}),
             ...(waitBadge ? { waitBadge } : {}),
+            ...(pathOf !== undefined ? { pathOf } : {}),
         }),
         [
             project,
             allProjects,
             titles,
             settings.staleDays,
+            settings.time,
             words,
             settings.changes,
             settings.tagClick,
             filterByTag,
             waitBadge,
+            pathOf,
         ]
     );
 
@@ -599,7 +751,9 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         return () => observer.disconnect();
     });
     const ownTitle = states.find((column) => column.id === "title")?.width;
-    const titlePx = ownTitle ?? Math.max(TITLE_MIN_PX, base - ROW_CHROME_PX - refPx - cellsPx);
+    // The title track never narrows past 10 rem (grid.module.css); the model, the drag and the saved width agree with it.
+    const titleFloor = titleFloorPx();
+    const titlePx = Math.max(titleFloor, ownTitle ?? Math.max(TITLE_MIN_PX, base - ROW_CHROME_PX - refPx - cellsPx));
     const rowMinWidth = `${ROW_CHROME_PX + refPx + cellsPx + titlePx}px`;
     const widthVars = useMemo(() => {
         const vars: Record<string, string> = { "--grid-col-title": `${titlePx}px` };
@@ -619,15 +773,17 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const resize = (name: GridColumn, width: number | undefined, done: boolean): void => {
         const variable = CELL_WIDTH[name];
 
+        const least = name === "title" ? titleFloor : 40;
+
         if (!done) {
             if (variable !== undefined && width !== undefined) {
-                rootRef.current?.style.setProperty(variable, `${Math.max(40, Math.round(width))}px`);
+                rootRef.current?.style.setProperty(variable, `${Math.max(least, Math.round(width))}px`);
             }
 
             return;
         }
 
-        saveColumns(withWidth(states, name, width));
+        saveColumns(withWidth(states, name, name === "title" && width !== undefined ? Math.max(least, width) : width));
     };
 
     // The grid's scroll comes back after a reload, with the open row in view (W3-7).
@@ -815,14 +971,17 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         });
     }
 
-    const submitAdd = (title: string, type: ItemType): void => {
+    const submitAdd = (title: string, type: ItemType, onFailed: () => void): void => {
         const parent = adding?.parent;
         const target = adding?.project ?? project;
         setWriteError(undefined);
         add.mutate(
             { params: parent === undefined ? { title, type } : { title, type, parent }, call: { project: target } },
             {
-                onError: (error) => setWriteError(error),
+                onError: (error) => {
+                    setWriteError(error);
+                    onFailed();
+                },
                 onSuccess: (reply) => {
                     const made = (reply.data as { items?: { id?: string }[] } | undefined)?.items?.[0]?.id;
                     pendingFocus.current = made;
@@ -1062,6 +1221,36 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
     const rowByKey = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
 
+    // What a screen reader hears of a drag: the moved item and where it lands by title, never the row's key path.
+    // The rows are no droppables, so the place is the row and zone under the pointer, kept here by the handlers.
+    const landing = useRef<"top" | { key: string; zone: DropZone } | undefined>(undefined);
+    const dragNames = useMemo<DragNames>(
+        () => ({
+            item: (id) => rowByKey.get(String(id))?.original.node.title,
+            place: () => {
+                const at = landing.current;
+
+                if (at === undefined) {
+                    return null;
+                }
+
+                if (at === "top") {
+                    return "at the top level";
+                }
+
+                const title = rowByKey.get(at.key)?.original.node.title;
+
+                if (title === undefined) {
+                    return null;
+                }
+
+                return at.zone === "into" ? `into "${title}"` : `${at.zone} "${title}"`;
+            },
+        }),
+        [rowByKey]
+    );
+    const dragWords = useDropWords(dragNames);
+
     /**
      * The row and zone under the pointer, read from the screen now. The rows are no droppables of dnd-kit: a
      * droppable registers through the drag context, and each one that a scroll mounts would render every row again.
@@ -1092,6 +1281,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
     const onDragMove = (event: DragMoveEvent): void => {
         const at = dropAt(event);
+        landing.current = at;
         setDrag((current) => {
             if (current === undefined) {
                 return current;
@@ -1111,6 +1301,8 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
     const onDragEnd = (event: DragEndEvent): void => {
         const at = dropAt(event);
+        // The words of the end name a place only when the drop moves the item there.
+        landing.current = undefined;
         setDrag(undefined);
         const from = rowByKey.get(String(event.active.id));
 
@@ -1120,6 +1312,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
         if (at === "top") {
             if (from.original.node.via !== "root") {
+                landing.current = at;
                 moveTo(from.original, null);
             }
 
@@ -1133,6 +1326,8 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         if (wanted === undefined || onto === undefined) {
             return;
         }
+
+        landing.current = at;
 
         if (at.zone === "into" && mode === "tree") {
             // The new child shows at once: the row it went into opens, as if the person had opened it.
@@ -1148,7 +1343,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     }
 
     if (outline.isError) {
-        return <ErrorNote error={outline.error} />;
+        return <ReadError what="The items" error={outline.error} onRetry={() => void outline.refetch()} />;
     }
 
     const someTicked = orderedRefs.some((ref) => selected.has(ref));
@@ -1169,7 +1364,10 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         },
         onClearSort: () => onSearchChange({ sort: settings.sort.length > 0 ? "manual" : undefined }),
         onHideContainersChange: (hide) => writeSettings({ hideContainers: hide }, allProjects ? "project" : "global"),
+        onListPathChange: (show) => writeSettings({ listPath: show }, allProjects ? "project" : "global"),
         onColumnsChange: saveColumns,
+        onTimeTextChange: (text) =>
+            writeSettings({ time: { ...settings.time, text } }, allProjects ? "project" : "global"),
         onAdd: () => {
             if (allProjects) {
                 openCreate({});
@@ -1196,6 +1394,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                 mode === "tree" ? nodes : table.getSortedRowModel().rows.map((row) => row.original.node)
                             }
                             columns={states.filter((state) => state.visible).map((state) => state.id)}
+                            titles={titles}
                             scope={allProjects ? "all-projects" : project}
                         />
                     }
@@ -1206,6 +1405,8 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                     sorting={sorting}
                     states={states}
                     hideContainers={settings.hideContainers}
+                    listPath={settings.listPath}
+                    timeText={settings.time.text}
                     projects={
                         allProjects
                             ? {
@@ -1236,44 +1437,28 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                     </div>
                 )}
                 {entries.length === 0 ? (
-                    <EmptyState
-                        title={filter === undefined ? `No open items in ${pageName}` : "Nothing matches this filter"}
-                        description={`${
-                            filter === undefined
-                                ? `Add the first one here, or with ${toolCommand("work add")} in a terminal. Done and dropped items stay hidden unless you show them.`
-                                : "Change or clear the filter above to see more items."
-                        }${snoozedHidden > 0 ? ` ${snoozedWords(snoozedHidden)}` : ""}`}
-                        action={
-                            filter === undefined && search.closed !== true ? (
-                                <span className="flex flex-col items-center gap-2">
-                                    <button
-                                        type="button"
-                                        className="work-link"
-                                        onClick={() => onSearchChange({ closed: true })}
-                                    >
-                                        Show done and dropped items
-                                    </button>
-                                    {!allProjects && <TemplateStarts project={project} />}
-                                </span>
-                            ) : filter !== undefined ? (
-                                <button
-                                    type="button"
-                                    className="work-link"
-                                    data-e2e="work-grid-clear-filter"
-                                    onClick={() => onSearchChange({ ...clearChips(), q: undefined })}
-                                >
-                                    Clear the filter
-                                </button>
-                            ) : undefined
-                        }
+                    <GridEmpty
+                        project={project}
+                        allProjects={allProjects}
+                        pageName={pageName}
+                        search={search}
+                        snoozedHidden={snoozedHidden}
+                        onSearchChange={onSearchChange}
                     />
                 ) : (
                     <DndContext
                         sensors={sensors}
-                        onDragStart={(event) => setDrag({ key: String(event.active.id) })}
+                        accessibility={{ announcements: dragWords.announcements }}
+                        onDragStart={(event) => {
+                            landing.current = undefined;
+                            setDrag({ key: String(event.active.id) });
+                        }}
                         onDragMove={onDragMove}
                         onDragEnd={onDragEnd}
-                        onDragCancel={() => setDrag(undefined)}
+                        onDragCancel={() => {
+                            landing.current = undefined;
+                            setDrag(undefined);
+                        }}
                     >
                         <div
                             ref={scrollerRef}
@@ -1358,6 +1543,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                                         label={adding?.label ?? "Add an item"}
                                                         pending={add.isPending}
                                                         measure={measure}
+                                                        draftScope={`add:${adding?.project ?? (project === "" ? "all" : project)}`}
                                                         onSubmit={submitAdd}
                                                         onCancel={() => setAdding(undefined)}
                                                         place={adding?.after}

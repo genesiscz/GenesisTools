@@ -190,10 +190,6 @@
     z-index: 7;
 }
 
-.date[data-late] {
-    color: var(--work-tone-danger);
-}
-
 .date[data-conflict] {
     color: var(--work-tone-warn);
     text-decoration: underline dotted;

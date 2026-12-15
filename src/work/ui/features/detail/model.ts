@@ -2,6 +2,8 @@
  * The pure part of the item detail: which verbs a state allows, how one change of the log reads, how the references
  * group, and where a dragged child lands. The panel draws these; nothing here reads the store.
  */
+import { moveWords } from "@app/work/ui/features/activity/activity-model";
+import { formatDate } from "@app/work/ui/lib/dates";
 import { typedTags } from "@app/work/ui/lib/tags";
 import { MENTION_KEY_PREFIX } from "@genesiscz/utils/work/mentions";
 import type { Change } from "@genesiscz/utils/work/model/change";
@@ -165,11 +167,13 @@ function joined(...parts: (string | undefined)[]): string | undefined {
     return kept.length > 0 ? kept.join(" · ") : undefined;
 }
 
-type Described = Omit<ChangeLine, "id" | "at" | "kind" | "actor" | "own" | "initials" | "actorTitle">;
+export type Described = Omit<ChangeLine, "id" | "at" | "kind" | "actor" | "own" | "initials" | "actorTitle">;
 
 /** What a line knows beyond its own change: the titles of other items, and each field's value before the change. */
 export interface LineContext {
     titles?: ReadonlyMap<string, string>;
+    /** A person or a session in words (its title, else its harness, with the short id); else the stored value. */
+    names?: (who: string) => string;
     /** The value of each key this change set, as it was before; absent when the log does not hold it. */
     before?: Readonly<Record<string, unknown>>;
 }
@@ -183,7 +187,31 @@ function named(ref: string, titles: ReadonlyMap<string, string> | undefined): st
     return title === undefined ? ref : title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS - 1)}…` : title;
 }
 
+/**
+ * An edit's keys as a person names them: the fields an edit set inside `fields` (the assignee, a due day) stand on their
+ * own, so the line reads "changed assignee", not "changed fields". The triggers keep their own words (editMeta).
+ */
+function editEntries(set: Record<string, unknown>): [string, unknown][] {
+    return Object.entries(set).flatMap(([key, value]): [string, unknown][] => {
+        const inner = record(value);
+        return key === "fields" && !Array.isArray(inner.triggers) && Object.keys(inner).length > 0
+            ? Object.entries(inner)
+            : [[key, value]];
+    });
+}
+
+/** The fields that hold a person or a session. */
+const PERSON_KEYS = new Set(["assignee", "for", "worker"]);
+
 function editMeta(key: string, value: unknown, context: LineContext): string {
+    if (PERSON_KEYS.has(key) && typeof value === "string" && value.length > 0) {
+        return `${fieldWord(key)}: ${context.names?.(value) ?? value}`;
+    }
+
+    if ((key === "start" || key === "due") && typeof value === "string") {
+        return `${fieldWord(key)}: ${formatDate(value, "day")}`;
+    }
+
     if (TEXT_KEYS.has(key)) {
         const before = context.before !== undefined && key in context.before ? context.before[key] : undefined;
         return `${fieldWord(key)}: ${textChangeWords(typeof before === "string" ? before : undefined, value)}`;
@@ -211,7 +239,11 @@ function triggerWords(def: unknown): string {
     return `${text(p.kind) ?? "?"} ${text(p.target) ?? "?"} · ${text(p.on) ?? "?"}`;
 }
 
-function describe(change: Change, context: LineContext): Described {
+/**
+ * One change in words: the one table the item's activity, the activity page and the watched list read, so a move
+ * reads "finished it" and a new child "put it under <its parent's title>" on every screen.
+ */
+export function describeChange(change: { kind: string; payload: unknown }, context: LineContext = {}): Described {
     const p = record(change.payload);
     const to = text(p.to) ?? "?";
     const toName = named(to, context.titles);
@@ -223,12 +255,14 @@ function describe(change: Change, context: LineContext): Described {
         case "edited": {
             const set = record(p.set);
             const keys = Object.keys(set);
+            const entries = editEntries(set);
             const diffKey = keys.find((key) => TEXT_KEYS.has(key));
             const before = diffKey === undefined ? undefined : context.before?.[diffKey];
             const after = diffKey === undefined ? undefined : set[diffKey];
             return {
-                title: keys.length > 0 ? `changed ${keys.map(fieldWord).join(", ")}` : "edited it",
-                meta: joined(...keys.map((key) => editMeta(key, set[key], context))),
+                title:
+                    entries.length > 0 ? `changed ${entries.map(([key]) => fieldWord(key)).join(", ")}` : "edited it",
+                meta: joined(...entries.map(([key, value]) => editMeta(key, value, context))),
                 ...(diffKey !== undefined && typeof before === "string"
                     ? { diff: textDiff(before, typeof after === "string" ? after : "") }
                     : {}),
@@ -237,7 +271,7 @@ function describe(change: Change, context: LineContext): Described {
         }
         case "moved":
             return {
-                title: `moved it from ${text(p.from) ?? "?"} to ${to}`,
+                title: moveWords(text(p.from), to),
                 meta: joined(text(p.why), text(record(p.proof).text)),
                 tone: to === "done" ? "success" : to === "dropped" ? "danger" : undefined,
             };
@@ -245,6 +279,21 @@ function describe(change: Change, context: LineContext): Described {
             return { title: "claimed it" };
         case "released":
             return { title: "released it" };
+        case "comment-edited":
+            return { title: "edited a comment" };
+        case "comment-deleted":
+            return { title: "deleted a comment" };
+        case "proof-edited": {
+            // The text it replaced is one click away (the row opens to the change); an old row without it reads too.
+            const after = typeof p.text === "string" ? p.text : "";
+            return typeof p.previous === "string"
+                ? {
+                      title: "corrected the proof",
+                      meta: textChangeWords(p.previous, after),
+                      diff: textDiff(p.previous, after),
+                  }
+                : { title: "corrected the proof" };
+        }
         case "commented": {
             const said = text(p.text) ?? "";
             return { title: "commented", meta: said.length > 140 ? `${said.slice(0, 139)}…` : said, text: said };
@@ -314,7 +363,7 @@ function describe(change: Change, context: LineContext): Described {
 }
 
 export function changeLine(change: Change, context: LineContext = {}): ChangeLine {
-    const line = describe(change, context);
+    const line = describeChange(change, context);
     const title = actorTitle(change.actor);
     return {
         id: String(change.seq),
@@ -929,4 +978,47 @@ export function drawerBounds(viewport: number): { min: number; max: number } {
 export function drawerWidth(raw: number, viewport: number): number {
     const { min, max } = drawerBounds(viewport);
     return Math.round(Math.min(max, Math.max(min, raw)));
+}
+
+/** The narrowest the whole detail gets on its own page and in the dialog. */
+export const READING_MIN_WIDTH = 480;
+/** The detail's width on its own page before the first drag: its 76rem column and the page's gutters. */
+export const PAGE_READING_WIDTH = 1280;
+/** The room between the dialog and the window's edge: the kit's --sp-6. */
+const DIALOG_INSET = 24;
+
+/** The widest the dialog's column gets: the window, less the dialog's insets and its own padding and border. */
+export function dialogReadingMax(layer: number, chrome: number): number {
+    return Math.max(READING_MIN_WIDTH, Math.round(layer - 2 * DIALOG_INSET - chrome));
+}
+
+/** The narrowest side column of the two columns of a page or a dialog. */
+export const ASIDE_MIN_WIDTH = 224;
+/** The main column keeps 24rem beside the side column, and the 2.5rem gap between them stays. */
+const MAIN_MIN_WIDTH = 384;
+const SPLIT_GAP = 40;
+
+/** The side column's width bounds in two columns this wide (px). */
+export function asideBounds(container: number): { min: number; max: number } {
+    return { min: ASIDE_MIN_WIDTH, max: Math.max(ASIDE_MIN_WIDTH, Math.round(container - SPLIT_GAP - MAIN_MIN_WIDTH)) };
+}
+
+/** The side column's width before the first drag: its 20rem (styles.css, `.work-item-split`). */
+export const ASIDE_DEFAULT_WIDTH = 320;
+
+/**
+ * What the grip between the two columns says and lets move: the side column as measured, within the bounds of the
+ * two columns' width. Before the columns are measured (the first paint), or while they stand as one column (the side
+ * column measures 0), it is the saved width or the default, with no room to move.
+ */
+export function splitGripModel(
+    measured: { aside: number; container: number } | null,
+    saved: number | null
+): { value: number; min: number; max: number } {
+    if (measured === null || measured.aside === 0) {
+        const value = saved ?? ASIDE_DEFAULT_WIDTH;
+        return { value, min: Math.min(ASIDE_MIN_WIDTH, value), max: Math.max(ASIDE_MIN_WIDTH, value) };
+    }
+
+    return { value: measured.aside, ...asideBounds(measured.container) };
 }

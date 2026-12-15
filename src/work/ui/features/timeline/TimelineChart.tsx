@@ -7,11 +7,14 @@
 
 import gantt from "@app/work/ui/arc-pro/blocks/gantt-timeline/gantt-timeline.module.css";
 import { ItemLink, openInNewTab } from "@app/work/ui/components/ItemLink";
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
+import { TimeCell } from "@app/work/ui/components/TimeCell";
+import { type TimeOptions, timeText } from "@app/work/ui/lib/time-tone";
 import { stateFace, type Tone } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, TriangleAlert } from "lucide-react";
 import {
     type CSSProperties,
     type KeyboardEvent,
@@ -33,9 +36,11 @@ import {
     type DependencyLink,
     type DragMode,
     dayLabel,
+    dayOf,
     dragSpan,
     drawnSpan,
     edgeId,
+    isoOf,
     markSpan,
     type RowWindow,
     rowWindow,
@@ -133,6 +138,8 @@ export interface TimelineChartProps {
     onCommit: (row: TimelineRow, span: DaySpan) => void;
     /** The sprint that holds today, shaded behind the bars (w_jdvvcrif). */
     sprint?: SprintBand;
+    /** How a time reads and takes its tone: the date at the end of each row is the shared time cell. */
+    time: TimeOptions;
 }
 
 export function TimelineChart({
@@ -151,6 +158,7 @@ export function TimelineChart({
     onToggle,
     onCommit,
     sprint,
+    time,
 }: TimelineChartProps) {
     const keysId = useId();
     const arrowId = `gt-arrow-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
@@ -478,6 +486,7 @@ export function TimelineChart({
                                 row={row}
                                 index={index}
                                 selected={row.node.ref === selected}
+                                time={time}
                                 onOpen={onOpen}
                                 onToggle={onToggle}
                             />
@@ -763,14 +772,19 @@ interface NameRowProps {
     row: TimelineRow;
     index: number;
     selected: boolean;
+    time: TimeOptions;
     onOpen: (ref: string) => void;
     onToggle: (key: string) => void;
 }
 
-function NameRow({ row, index, selected, onOpen, onToggle }: NameRowProps) {
+function NameRow({ row, index, selected, time, onOpen, onToggle }: NameRowProps) {
     const { node, mark } = row;
     const date = mark.kind === "bar" ? mark.end : mark.kind === "marker" ? mark.day : undefined;
     const notes = dateNotes(row);
+    const derived = mark.kind === "bar" && mark.derived === true;
+    // The row's own due day is a time of the item, so the shared cell draws it with its tone and tooltip; a parent's
+    // dates from the items below are no time of its own, so they read as plain text with the note why.
+    const ownDue = !derived && node.due !== undefined && dayOf(node.due) === date;
     // A head row: a project of the all-projects outline, or a worker when the rows are grouped by worker.
     const head = node.type === "project";
     const projectHead = head && !node.ref.startsWith("worker:");
@@ -797,6 +811,7 @@ function NameRow({ row, index, selected, onOpen, onToggle }: NameRowProps) {
                 <span className={styles.spacer} aria-hidden="true" />
             )}
             {head ? null : <StateGlyph state={node.state} />}
+            {projectHead && <LabelIcon kind="project" value={node.project} className="size-3.5" />}
             {projectHead ? (
                 <Link
                     to="/p/$project"
@@ -826,12 +841,20 @@ function NameRow({ row, index, selected, onOpen, onToggle }: NameRowProps) {
             {date !== undefined && (
                 <span
                     className={styles.date}
-                    data-late={row.late || undefined}
                     data-conflict={row.conflict !== undefined || undefined}
-                    data-derived={(mark.kind === "bar" && mark.derived) || undefined}
-                    title={notes.length > 0 ? `${dayLabel(date)}: ${notes.join("; ")}` : undefined}
+                    data-derived={derived || undefined}
+                    title={!ownDue && notes.length > 0 ? `${dayLabel(date)}: ${notes.join("; ")}` : undefined}
                 >
-                    {dayLabel(date)}
+                    {ownDue ? (
+                        <TimeCell at={node.due} kind="due" state={node.state} options={time} />
+                    ) : (
+                        timeText({ kind: "due", at: isoOf(date), text: time.text })
+                    )}
+                    {ownDue && row.conflict !== undefined && (
+                        <span role="img" aria-label={row.conflict} title={row.conflict} className="ml-1 inline-flex">
+                            <TriangleAlert aria-hidden="true" className="size-3" />
+                        </span>
+                    )}
                 </span>
             )}
         </div>

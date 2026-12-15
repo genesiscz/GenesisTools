@@ -4,7 +4,12 @@
  * because the store has no place for a file (decision 3); a link or a path pastes as text.
  */
 
-import { InlineError } from "@app/work/ui/features/detail/parts";
+import { DraftLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { usePickerPeople, useSessions } from "@app/work/ui/components/pickers/data";
+import { WorkerFaceView } from "@app/work/ui/components/WorkerName";
+import { personRows, type WorkerFace } from "@app/work/ui/components/worker-face";
+import { clearDraft, type Draft, type DraftField, readDraft, writeDraft } from "@app/work/ui/features/detail/drafts";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -26,10 +31,12 @@ import {
     useState,
 } from "react";
 import { carriesFile, NO_FILES_NOTE } from "./attachment-model";
-import { type MentionQuery, mentionAt, peopleMatching, replyText } from "./mentions";
+import { type MentionQuery, mentionAt, mentionName, replyText } from "./mentions";
 
 const SEARCH_DELAY_MS = 150;
 const ITEMS_SHOWN = 8;
+/** The people the @ list shows at once; typing narrows them. */
+const PEOPLE_SHOWN = 10;
 
 export interface CommentComposerHandle {
     focus(): void;
@@ -46,6 +53,24 @@ interface Option {
     value: string;
     label: string;
     hint?: string;
+    /** A person or a session of the @ list, drawn by its name (WorkerFaceView). */
+    face?: WorkerFace;
+    live?: boolean;
+}
+
+/** One row per mention word: the first row that writes a word wins. */
+function uniqueOptions(options: Option[]): Option[] {
+    const seen = new Set<string>();
+    return options.filter((option) => {
+        const key = option.value.toLowerCase();
+
+        if (seen.has(key)) {
+            return false;
+        }
+
+        seen.add(key);
+        return true;
+    });
 }
 
 /** The rich editor opens only for a text it gives back the same; any other text is edited as plain markdown. */
@@ -115,18 +140,40 @@ export interface CommentComposerProps {
     /** Up in an empty field. */
     onEditLast?: () => void;
     autoFocus?: boolean;
+    /**
+     * Keeps what is typed as a draft of the item (W-01): closing the detail, opening another item and a reload bring it
+     * back, and a line says so. Sending throws it away; so does Cancel of an edit, while Escape keeps it.
+     */
+    keep?: { itemRef: string; field: DraftField };
 }
 
 export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposerProps>(function CommentComposer(
-    { project, people, initial, label = "Comment", submitLabel = "Comment", onSubmit, onCancel, onEditLast, autoFocus },
+    {
+        project,
+        people,
+        initial,
+        label = "Comment",
+        submitLabel = "Comment",
+        onSubmit,
+        onCancel,
+        onEditLast,
+        autoFocus,
+        keep,
+    },
     ref
 ) {
     const editor = useRef<RichTextEditorHandle>(null);
     const wrap = useRef<HTMLDivElement>(null);
-    const [rich] = useState(() => richHolds(initial ?? ""));
-    const value = useRef(initial ?? "");
-    const [empty, setEmpty] = useState((initial ?? "").trim().length === 0);
-    const [plain, setPlain] = useState(initial ?? "");
+    // The draft kept from before fills the field in place of the start text, and a line says so (W-01).
+    const [kept] = useState<Draft | undefined>(() =>
+        keep === undefined ? undefined : readDraft(keep.itemRef, keep.field)
+    );
+    const [restored, setRestored] = useState(kept);
+    const [first] = useState(() => kept?.text ?? initial ?? "");
+    const [rich] = useState(() => richHolds(first));
+    const value = useRef(first);
+    const [empty, setEmpty] = useState(first.trim().length === 0);
+    const [plain, setPlain] = useState(first);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<unknown>(null);
     const [note, setNote] = useState<string | null>(null);
@@ -145,17 +192,67 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
         ...workQuery("list", q === "" ? { project, limit: ITEMS_SHOWN } : { q, limit: ITEMS_SHOWN }),
         enabled: itemQuery !== null,
     });
+    // "@" offers the live sessions, the people named on this item and in the project (assignees, waits, workers,
+    // earlier mentions) and the roles, each by its name (W-10).
+    const picker = usePickerPeople(project);
+    const sessions = useSessions();
     const options: Option[] =
         menu === null
             ? []
             : menu.trigger === "#"
               ? listOptions(found.data)
-              : peopleMatching(people, menu.query).map((name) => ({
-                    value: name,
-                    label: `@${name}`,
-                    ...(name === "owner" ? { hint: "you" } : {}),
-                }));
+              : uniqueOptions(
+                    personRows({
+                        sessions: sessions.data,
+                        workers: picker.data?.workers ?? [],
+                        names: [...people, ...(picker.data?.names ?? [])],
+                        project,
+                        needle: menu.query.toLowerCase(),
+                        sessionAs: "label",
+                        sessionsOnly: false,
+                    }).map((row) => ({
+                        value: mentionName(row.face.kind === "session" ? row.face.label : row.value),
+                        label: row.face.text,
+                        face: row.face,
+                        live: row.group === "live",
+                        ...(row.hint !== undefined ? { hint: row.hint } : {}),
+                    }))
+                ).slice(0, PEOPLE_SHOWN);
     const shownActive = Math.min(active, Math.max(0, options.length - 1));
+
+    /** Keeps the typed text as the item's draft, or drops the draft once the field is back where it started. */
+    const remember = (text: string): void => {
+        if (keep === undefined) {
+            return;
+        }
+
+        if (text.trim().length === 0 || text.trim() === (initial ?? "").trim()) {
+            clearDraft(keep.itemRef, keep.field);
+        } else {
+            writeDraft(keep.itemRef, keep.field, { text, rev: 0 });
+        }
+    };
+
+    /** Throws the kept draft away: an empty box for a new comment, the saved text for an edit. */
+    const discard = (): void => {
+        const back = initial ?? "";
+
+        if (keep !== undefined) {
+            clearDraft(keep.itemRef, keep.field);
+        }
+
+        setRestored(undefined);
+
+        if (back.length === 0) {
+            editor.current?.clear();
+        } else {
+            editor.current?.setMarkdown(back);
+        }
+
+        value.current = back;
+        setPlain(back);
+        setEmpty(back.trim().length === 0);
+    };
 
     useImperativeHandle(ref, () => ({
         focus: () => editor.current?.focus(),
@@ -163,6 +260,7 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
             const start = replyText(text, writer);
             editor.current?.setMarkdown(start);
             value.current = start;
+            remember(start);
             setEmpty(false);
             editor.current?.focus();
             caretToEnd(editor.current?.element ?? null);
@@ -238,6 +336,11 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
         try {
             await onSubmit(text);
             setNote(null);
+            setRestored(undefined);
+
+            if (keep !== undefined) {
+                clearDraft(keep.itemRef, keep.field);
+            }
 
             if (initial === undefined) {
                 editor.current?.clear();
@@ -336,7 +439,7 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
                     <RichTextEditor
                         ref={editor}
                         aria-label={label}
-                        defaultMarkdown={initial}
+                        defaultMarkdown={first}
                         autoFocus={autoFocus}
                         placeholder="Write a comment. # finds an item, @ names a person."
                         blockHint="Type / for blocks"
@@ -344,6 +447,7 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
                         onChange={(next) => {
                             value.current = next.markdown;
                             setEmpty(next.empty);
+                            remember(next.markdown);
                         }}
                     />
                 ) : (
@@ -356,6 +460,7 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
                         onChange={(event) => {
                             setPlain(event.target.value);
                             setEmpty(event.target.value.trim().length === 0);
+                            remember(event.target.value);
                         }}
                     />
                 )}
@@ -395,7 +500,11 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
                                             choose(option);
                                         }}
                                     >
-                                        <span className="truncate">{option.label}</span>
+                                        {option.face !== undefined ? (
+                                            <WorkerFaceView face={option.face} live={option.live} />
+                                        ) : (
+                                            <span className="truncate">{option.label}</span>
+                                        )}
                                         {option.hint !== undefined && (
                                             <span className="truncate text-[0.6875rem] text-muted-foreground">
                                                 {option.hint}
@@ -413,9 +522,34 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
                     {note}
                 </p>
             )}
+            {restored !== undefined && (
+                <DraftLine
+                    words={initial === undefined ? "Not sent yet: your comment from" : "Not saved yet: your edit from"}
+                    ts={restored.ts}
+                    onDiscard={discard}
+                    discardTitle={initial === undefined ? "Empty the comment box" : "Go back to the saved text"}
+                    e2e="work-comment-draft"
+                />
+            )}
             <div className="flex items-center justify-end gap-2">
                 {onCancel !== undefined && (
-                    <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        reason={busy ? "Saving…" : undefined}
+                        title={
+                            keep === undefined
+                                ? undefined
+                                : "Close the editor and throw the changes away. Escape closes it and keeps them."
+                        }
+                        onClick={() => {
+                            if (keep !== undefined) {
+                                clearDraft(keep.itemRef, keep.field);
+                            }
+
+                            onCancel();
+                        }}
+                    >
                         Cancel
                     </Button>
                 )}
@@ -423,13 +557,21 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
                     size="sm"
                     variant="primary"
                     shortcut="⌘↵"
-                    disabled={busy || empty}
+                    reason={
+                        busy
+                            ? initial === undefined
+                                ? "Sending the comment…"
+                                : "Saving…"
+                            : empty
+                              ? "Write the text first"
+                              : undefined
+                    }
                     onClick={() => void submit()}
                 >
                     {submitLabel}
                 </Button>
             </div>
-            <InlineError error={error} />
+            <InlineError error={error} onRetry={busy ? undefined : () => void submit()} />
         </div>
     );
 });

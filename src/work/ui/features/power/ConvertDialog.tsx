@@ -2,19 +2,22 @@
  * "Convert to…" (M1-17): the new type, what changes because of it (from the field rules, the parent and the children),
  * a dry run of the edit for the store's own refusal, then one edit that the undo stack can take back.
  */
+
+import { InlineError } from "@app/work/ui/components/Failure";
+import { LabelSelect } from "@app/work/ui/components/LabelSelect";
 import { callWork } from "@app/work/ui/lib/api";
 import { useItem, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
-import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { typeFace } from "@app/work/ui/lib/vocab";
 import { ITEM_TYPES, type ItemType } from "@genesiscz/utils/work/model/vocab";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery } from "@tanstack/react-query";
-import { Select } from "@ui/arc/select/select";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
 import { useState } from "react";
 import { convertNotes, defaultConvertTarget, withArticle } from "./convert";
 import { rulesOf } from "./replies";
 import { reasonsOf } from "./run";
+import { WhyOff } from "./WhyOff";
 
 export function ConvertDialog({ itemRef, to, onClose }: { itemRef: string; to?: string; onClose: () => void }) {
     const item = useItem(itemRef);
@@ -67,6 +70,13 @@ function ConvertForm({ data, to: start, onClose }: { data: ShowResult; to?: stri
         filled: filledOf(data),
     });
     const blocked = edit.isPending || refused.length > 0 || dry.isPending;
+    const whyOff = edit.isPending
+        ? undefined
+        : dry.isPending
+          ? "Checking what the change does…"
+          : refused.length > 0
+            ? "The store refuses this change; the reason is above."
+            : undefined;
 
     const convert = async (): Promise<void> => {
         setFailure(undefined);
@@ -96,11 +106,12 @@ function ConvertForm({ data, to: start, onClose }: { data: ShowResult; to?: stri
             data-e2e="work-power-convert"
         >
             <ModalBody>
-                <Select
+                <LabelSelect
+                    kind="type"
                     label="New type"
                     value={to}
-                    options={choices.map((type) => ({ value: type, label: typeFace(type).label }))}
-                    onValueChange={(value) => setTo(asItemType(value) ?? to)}
+                    values={choices}
+                    onChange={(value) => setTo(asItemType(value) ?? to)}
                 />
                 <ul
                     className="m-0 flex list-disc flex-col gap-1 ps-5 text-[0.8125rem]"
@@ -112,17 +123,11 @@ function ConvertForm({ data, to: start, onClose }: { data: ShowResult; to?: stri
                     ))}
                 </ul>
                 {refused.length > 0 && (
-                    <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
-                        {refused.map((diagnostic) => diagnostic.message).join(" ")}
-                    </p>
+                    <InlineError error={refused.map((diagnostic) => diagnostic.message).join(" ")} className="m-0" />
                 )}
-                {failure !== undefined && (
-                    <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
-                        {failure}
-                    </p>
-                )}
+                {failure !== undefined && <InlineError error={failure} className="m-0" />}
             </ModalBody>
-            <ModalFooter>
+            <ModalFooter hint={<WhyOff why={whyOff} />}>
                 <Button variant="ghost" onClick={onClose} disabled={edit.isPending}>
                     Cancel
                 </Button>

@@ -2,6 +2,8 @@
  * The pure part of the activity page and the overview's "since you last looked" digest: what each journal line means
  * for the owner (a bucket), who wrote it in a few words, the digest counts and the cursor of the last look.
  */
+import type { WorkerStampLike } from "@app/work/ui/components/worker-face";
+import { stateFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 
@@ -96,6 +98,55 @@ export function changeBucket(change: Pick<ChangeRow, "kind" | "data">): ChangeBu
     }
 }
 
+/**
+ * What a state move did, in the words the digest, the activity page and the item's own activity share: "finished
+ * it", never the store's "moved". A move these words do not name reads with the states' own labels.
+ */
+const MOVE_DID: Readonly<Record<string, string>> = {
+    done: "finished it",
+    dropped: "dropped it",
+    fixed: "marked it fixed",
+    reopened: "reopened it",
+    active: "claimed it",
+};
+
+export function moveWords(from: string | undefined, to: string): string {
+    if (Object.hasOwn(MOVE_DID, to)) {
+        return MOVE_DID[to];
+    }
+
+    if (to === "open" && from === "spotted") {
+        return "accepted it";
+    }
+
+    if (to === "open" && from === "active") {
+        return "released it";
+    }
+
+    const word = (state: string | undefined): string =>
+        state === undefined ? "?" : stateFace(state).label.toLowerCase();
+    return `moved it from ${word(from)} to ${word(to)}`;
+}
+
+/** The titles a line can name: the item the change points to (a parent, the other end of a link), when the feed knows it. */
+export function pointedTitles(change: Pick<ChangeRow, "data" | "toTitle">): Map<string, string> {
+    const to = field(change.data, "to") ?? field(Reflect.get(Object(change.data), "set"), "parent");
+    return to !== undefined && change.toTitle !== undefined ? new Map([[to, change.toTitle]]) : new Map();
+}
+
+/** Who wrote a change, as the shared worker name reads it: the owner at a surface, or a session by its title and id. */
+export function changeWho(change: Pick<ChangeRow, "actor" | "surface" | "session">): WorkerStampLike {
+    const harness = change.surface ?? "";
+
+    if (change.actor === "owner") {
+        return { kind: "owner", harness, sessionId: null, sessionTitle: null, model: null };
+    }
+
+    const sessionId = change.session ?? (SESSION_ID.test(change.actor) ? change.actor : null);
+    const titled = change.actor !== sessionId && change.actor !== harness;
+    return { kind: "agent", harness, sessionId, sessionTitle: titled ? change.actor : null, model: null };
+}
+
 /** A bucket named in a URL, or undefined. */
 export function parseBucket(value: unknown): ChangeBucket | undefined {
     return CHANGE_BUCKETS.find((bucket) => bucket === value);
@@ -143,7 +194,7 @@ export interface Digest {
     lines: DigestLine[];
     /** Lines the owner wrote; not counted, because the owner saw them happen. */
     own: number;
-    /** Counted lines per project. */
+    /** Distinct items the counted lines touched, per project: the same unit as `items`. */
     projects: Record<string, number>;
 }
 
@@ -151,7 +202,7 @@ export interface Digest {
 export function digestOf(changes: readonly ChangeRow[]): Digest {
     const byBucket = new Map<ChangeBucket, { count: number; items: Set<string> }>();
     const items = new Set<string>();
-    const projects: Record<string, number> = {};
+    const byProject = new Map<string, Set<string>>();
     let own = 0;
     let total = 0;
 
@@ -163,7 +214,7 @@ export function digestOf(changes: readonly ChangeRow[]): Digest {
 
         total++;
         items.add(change.item);
-        projects[change.project] = (projects[change.project] ?? 0) + 1;
+        byProject.set(change.project, (byProject.get(change.project) ?? new Set<string>()).add(change.item));
         const bucket = changeBucket(change);
         const entry = byBucket.get(bucket) ?? { count: 0, items: new Set<string>() };
         entry.count++;
@@ -176,6 +227,7 @@ export function digestOf(changes: readonly ChangeRow[]): Digest {
         return entry === undefined ? [] : [{ bucket, count: entry.count, items: entry.items.size }];
     });
 
+    const projects = Object.fromEntries([...byProject].map(([project, touched]) => [project, touched.size]));
     return { total, items: items.size, lines, own, projects };
 }
 

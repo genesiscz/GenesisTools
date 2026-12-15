@@ -5,8 +5,11 @@
  * and pairings, one feed of activity, and the internals under "Details". The modal is wide, so it puts the
  * properties in a second column beside the text.
  */
+import { InlineError } from "@app/work/ui/components/Failure";
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { LoadingRows } from "@app/work/ui/components/notes";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { Attachments } from "@app/work/ui/features/comments/Attachments";
 import { checklistLabel, checklistOf } from "@app/work/ui/features/comments/checklist";
 import { WatchButton } from "@app/work/ui/features/comments/WatchButton";
@@ -19,7 +22,7 @@ import { Term } from "@app/work/ui/lib/glossary";
 import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typesText } from "@app/work/ui/lib/layers";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import { typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ShowResult } from "@genesiscz/utils/work/read";
@@ -29,10 +32,11 @@ import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { EmptyState } from "@ui/vitrinka/layout/empty-state";
 import { RecordFlow, RecordHost, RecordHostClose, RecordTitle } from "@ui/vitrinka/layout/record-host";
 import { Section } from "@ui/vitrinka/layout/section";
-import { FileQuestion, SquareArrowOutUpRight, X } from "lucide-react";
+import { FileQuestion, MessageSquareDashed, SquareArrowOutUpRight, X } from "lucide-react";
 import {
     type MouseEvent,
     type ReactNode,
+    type RefObject,
     useCallback,
     useDeferredValue,
     useEffect,
@@ -44,12 +48,15 @@ import {
 import { Activity } from "./Activity";
 import { ChildActions, Children } from "./Children";
 import { revConflictOf } from "./conflict";
+import { useDraft } from "./drafts";
+import { EditPlacesProvider } from "./edit-place";
 import { drawerBounds, drawerWidth, maxSeq, type RemoteNotice, remoteNotice } from "./model";
-import { Pairings, Pointers, ProofBlock } from "./Outside";
+import { outsidePointers, Pairings, Pointers, ProofBlock } from "./Outside";
 import { Properties } from "./Properties";
 import { InlineText } from "./parts";
 import { References } from "./References";
 import { StateControl } from "./StateControl";
+import { asideStyle, DialogReadingColumn, type SavedWidth, SplitGrip, useAsideWidth, useReadingWidth } from "./sizing";
 import { TextBlock } from "./TextBlock";
 import { Waits } from "./Waits";
 
@@ -275,9 +282,24 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
     usePageKeys(host === "drawer");
     useDialogFocus(host === "modal");
     const sizing = useDrawerWidth(host === "drawer");
+    const dialogWidth = useReadingWidth("modal");
+    // The card: the side panel measures it once, and the dialog's reading column sizes it while a grip drags.
+    const card = useRef<HTMLElement | null>(null);
+    const measure = sizing.measure;
+    const cardRef = useCallback(
+        (element: HTMLElement | null) => {
+            card.current = element;
+            measure?.(element);
+        },
+        [measure]
+    );
     // The head under the bar holds the title while it is in sight; the bar takes it over once it scrolls away.
     const [headInView, setHeadInView] = useState(false);
-    const detailShown = !shown.isPending && body !== null && body !== undefined && !shown.isError;
+    // A read that fails while the item is on screen keeps the item as it was last read (W-05): the detail, what was typed
+    // in it, and the failure in words with Retry above it. Only an item the store no longer has, or one never read, is
+    // replaced.
+    const missing = shown.isError && isMissing(shown.error);
+    const detailShown = !shown.isPending && body !== null && body !== undefined && !missing;
 
     if (!inBrowser) {
         return <LoadingRows />;
@@ -288,8 +310,8 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
             mode={host}
             label={label}
             push={host === "drawer"}
-            ref={sizing.measure}
-            width={sizing.width}
+            ref={cardRef}
+            width={host === "modal" ? (dialogWidth.saved ?? undefined) : sizing.width}
             widthBounds={sizing.widthBounds}
             onResize={sizing.onResize}
             className={cn("work-item-record", host === "drawer" && "h-full")}
@@ -307,35 +329,83 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
             }
             data-e2e="work-item-panel"
         >
-            {shown.isPending || body === null ? (
-                <LoadingRows />
-            ) : shown.isError ? (
-                isMissing(shown.error) ? (
-                    <EmptyState
-                        glyph={<FileQuestion className="size-6" />}
-                        title={`No item ${itemRef}`}
-                        hint="It was removed, or the link names an item of another store."
-                        action={
-                            onClose !== undefined ? (
-                                <Button size="sm" variant="secondary" onClick={onClose}>
-                                    Close
-                                </Button>
-                            ) : (
-                                <Link to="/" className="work-link">
-                                    Go to the overview
-                                </Link>
-                            )
-                        }
-                    />
+            <HostColumn host={host} card={card} width={dialogWidth}>
+                {shown.isPending || body === null ? (
+                    <LoadingRows />
+                ) : missing || (shown.isError && body === undefined) ? (
+                    missing ? (
+                        <EmptyState
+                            glyph={<FileQuestion className="size-6" />}
+                            title={`No item ${itemRef}`}
+                            hint="It was removed, or the link names an item of another store."
+                            action={
+                                onClose !== undefined ? (
+                                    <Button size="sm" variant="secondary" onClick={onClose}>
+                                        Close
+                                    </Button>
+                                ) : (
+                                    <Link to="/" className="work-link">
+                                        Go to the overview
+                                    </Link>
+                                )
+                            }
+                        />
+                    ) : (
+                        <div className="px-4 py-4">
+                            <InlineError
+                                error={shown.error}
+                                verb="read"
+                                onRetry={shown.isFetching ? undefined : () => void shown.refetch()}
+                            />
+                        </div>
+                    )
                 ) : (
-                    <ErrorNote error={shown.error} />
-                )
-            ) : (
-                body !== undefined && (
-                    <ItemDetail data={body} host={host} onOpenItem={onOpenItem} onHeadInView={setHeadInView} />
-                )
-            )}
+                    body !== undefined && (
+                        <>
+                            {shown.isError && (
+                                <div
+                                    className="mx-4 mt-3 rounded-md border border-[var(--work-hairline)] px-2 pb-1"
+                                    data-e2e="work-item-stale"
+                                >
+                                    <InlineError
+                                        error={shown.error}
+                                        verb="read"
+                                        onRetry={shown.isFetching ? undefined : () => void shown.refetch()}
+                                    />
+                                </div>
+                            )}
+                            <ItemDetail data={body} host={host} onOpenItem={onOpenItem} onHeadInView={setHeadInView} />
+                        </>
+                    )
+                )}
+            </HostColumn>
         </RecordHost>
+    );
+}
+
+/**
+ * The dialog holds the detail in a reading column with a grip on each edge; the side panel keeps its own grip, and the
+ * page's column is the route's (PageReadingColumn).
+ */
+function HostColumn({
+    host,
+    card,
+    width,
+    children,
+}: {
+    host: ItemPanelProps["host"];
+    card: RefObject<HTMLElement | null>;
+    width: SavedWidth;
+    children: ReactNode;
+}) {
+    if (host !== "modal") {
+        return children;
+    }
+
+    return (
+        <DialogReadingColumn card={card} width={width}>
+            {children}
+        </DialogReadingColumn>
     );
 }
 
@@ -354,7 +424,6 @@ function PanelBar({
     titled: boolean;
 }) {
     const face = data === undefined ? undefined : typeFace(data.item.type);
-    const Icon = face?.icon;
     const routeProject = useRouteProject();
     const project = data?.item.project;
     const elsewhere = project !== undefined && routeProject !== undefined && project !== routeProject;
@@ -371,9 +440,9 @@ function PanelBar({
                 aria-hidden={titled ? undefined : true}
                 data-bar-title={titled ? "shown" : "hidden"}
             >
-                {Icon !== undefined && face !== undefined && (
-                    <span className={cn("work-glyph flex-none", toneClass(face.tone))} title={face.label}>
-                        <Icon className="size-3.5" />
+                {data !== undefined && face !== undefined && (
+                    <span className="work-glyph flex-none" title={face.label}>
+                        <LabelIcon kind="type" value={data.item.type} />
                     </span>
                 )}
                 <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data?.item.title}>
@@ -392,13 +461,13 @@ function PanelBar({
                     to="/p/$project"
                     params={{ project }}
                     className={cn(
-                        "max-w-28 flex-none truncate rounded px-1.5 text-xs",
+                        "inline-flex max-w-36 flex-none items-center rounded px-1 text-xs",
                         elsewhere ? "bg-[var(--work-wash-strong)] text-foreground" : "text-muted-foreground"
                     )}
                     title={elsewhere ? `This item belongs to ${project}, not to ${routeProject}` : `Project ${project}`}
                     data-e2e="work-item-project"
                 >
-                    {project}
+                    <LabelChip kind="project" value={project} />
                 </Link>
             )}
             {host !== "page" && (
@@ -498,12 +567,12 @@ function NoticeBar({ notice, onDismiss }: { notice: RemoteNotice; onDismiss: () 
             <p className="m-0 min-w-0 flex-1">
                 {notice.dropped !== undefined ? (
                     <>
-                        Dropped elsewhere by {notice.actor}
+                        Dropped elsewhere by <WorkerName who={notice.actor} />
                         {notice.dropped.why !== undefined ? `: ${notice.dropped.why}` : "."}
                     </>
                 ) : (
                     <>
-                        Changed elsewhere by {notice.actor}: {notice.what.join(", ")}.
+                        Changed elsewhere by <WorkerName who={notice.actor} />: {notice.what.join(", ")}.
                     </>
                 )}{" "}
                 <span className="text-muted-foreground">{formatDate(notice.ts, "dayTime")}</span>
@@ -513,9 +582,43 @@ function NoticeBar({ notice, onDismiss }: { notice: RemoteNotice; onDismiss: () 
     );
 }
 
-/** Two columns of the detail, from the panel's own width of 56rem (a page or a dialog only). */
+/**
+ * The mark of a comment that was typed on this item and not sent (W-01): it waits in the comment box, and a click goes
+ * there with the caret in it.
+ */
+function UnsentComment({ itemRef, head }: { itemRef: string; head: RefObject<HTMLElement | null> }) {
+    const draft = useDraft(itemRef, "comment");
+
+    if (draft === undefined) {
+        return null;
+    }
+
+    return (
+        <button
+            type="button"
+            className="work-link inline-flex items-center gap-1 text-xs"
+            title={`You wrote a comment here on ${formatDate(draft.ts, "dayTime")} and did not send it. It waits in the comment box.`}
+            data-e2e="work-unsent-comment"
+            onClick={() => {
+                const box = head.current
+                    ?.closest("[data-item]")
+                    ?.querySelector<HTMLElement>('[data-section="activity"] [data-e2e="work-comment-composer"]');
+                box?.scrollIntoView({ block: "center" });
+                box?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus({ preventScroll: true });
+            }}
+        >
+            <MessageSquareDashed className="size-3.5" aria-hidden="true" />
+            Unsent comment
+        </button>
+    );
+}
+
+/**
+ * Two columns of the detail, from the panel's own width of 56rem (a page or a dialog only); the side column is as wide
+ * as the grip between them left it (`--work-aside`, styles.css).
+ */
 const SPLIT_GRID =
-    "@min-[56rem]:grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(17rem,20rem)] @min-[56rem]:items-start @min-[56rem]:gap-x-10";
+    "@min-[56rem]:grid @min-[56rem]:grid-cols-[minmax(0,1fr)_var(--work-aside)] @min-[56rem]:items-start @min-[56rem]:gap-x-10";
 const SPLIT_COLUMN = "@min-[56rem]:flex @min-[56rem]:min-w-0 @min-[56rem]:flex-col @min-[56rem]:gap-5";
 
 /**
@@ -539,8 +642,6 @@ function ItemDetail({
     onHeadInView?: (inView: boolean) => void;
 }) {
     const item = data.item;
-    const face = typeFace(item.type);
-    const Icon = face.icon;
     const edit = useWorkWrite("edit");
     const [notice, dismiss] = useRemoteNotice(data);
     // The revision and the title the title edit started from: a save names it, and a change since shows here.
@@ -577,12 +678,18 @@ function ItemDetail({
                     <Breadcrumb items={crumbs} ariaLabel="Path above this item" />
                 </div>
             )}
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className={cn("inline-flex items-center gap-1", toneClass(face.tone))} data-field="type-head">
-                    <Icon className="size-3.5" />
-                    {face.label}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {/* The type and the severity as their labels, in the look the settings give them (w_iuxbgqtw). */}
+                <span className="inline-flex items-center" data-field="type-head">
+                    <LabelChip kind="type" value={item.type} />
                 </span>
+                {item.severity !== undefined && (
+                    <span className="inline-flex items-center" data-field="severity-head">
+                        <LabelChip kind="severity" value={item.severity} />
+                    </span>
+                )}
                 <span className="work-ref">{item.id}</span>
+                <UnsentComment itemRef={item.id} head={headRef} />
             </div>
             <RecordTitle data-e2e="work-item-title">
                 <InlineText
@@ -680,6 +787,9 @@ function ItemDetail({
         </Section>
     );
 
+    // Links and files are attachments; the Pointers count counts the rows under it (a section of attachments only
+    // read "Pointers 2" over "No pointers").
+    const pointerCount = outsidePointers(data).length;
     const outside = (
         <>
             <Slot order="order-7">
@@ -687,9 +797,9 @@ function ItemDetail({
                     <Attachments data={data} />
                 </Section>
             </Slot>
-            {data.pointers.length > 0 && (
+            {pointerCount > 0 && (
                 <Slot order="order-8">
-                    <Section title={<Term word="pointers" />} count={data.pointers.length}>
+                    <Section title={<Term word="pointers" />} count={pointerCount}>
                         <Pointers data={data} />
                     </Section>
                 </Slot>
@@ -739,29 +849,39 @@ function ItemDetail({
     // the left with the fields and the links on the right. The side panel stays one column at any width. The room at
     // the bottom keeps the last activity rows clear of a note that slides in over the corner.
     const split = host !== "drawer";
+    const aside = useAsideWidth(host);
+    // The element, not a ref object: the grip measures it once it exists (SplitGrip).
+    const [splitBox, setSplitBox] = useState<HTMLDivElement | null>(null);
 
     return (
         <RecordFlow className="flex flex-col gap-6 px-4 py-4 pb-16" data-item={item.id}>
-            <div className="work-item-detail @container flex min-w-0 flex-col gap-5" data-variant={host}>
-                {head}
-                <div className={cn("flex min-w-0 flex-col gap-5", split && SPLIT_GRID)}>
-                    <div className={cn("contents", split && SPLIT_COLUMN)} data-column="main">
-                        <Slot order="order-3">{text}</Slot>
-                        <Slot order="order-4">{acceptance}</Slot>
-                        <Slot order="order-5">{children}</Slot>
-                        <Slot order="order-10">{activity}</Slot>
-                    </div>
-                    <div className={cn("contents", split && SPLIT_COLUMN)} data-column="aside">
-                        <Slot order="order-1">{propertiesSection}</Slot>
-                        <Slot order="order-2">
-                            <Waits data={data} />
-                        </Slot>
-                        <Slot order="order-6">{references}</Slot>
-                        {outside}
-                        <Slot order="order-11">{details}</Slot>
+            <EditPlacesProvider>
+                <div className="work-item-detail @container flex min-w-0 flex-col gap-5" data-variant={host}>
+                    {head}
+                    <div
+                        ref={setSplitBox}
+                        className={cn("flex min-w-0 flex-col gap-5", split && SPLIT_GRID, split && "work-item-split")}
+                        style={split ? asideStyle(aside.saved) : undefined}
+                    >
+                        {split && <SplitGrip container={splitBox} width={aside} />}
+                        <div className={cn("contents", split && SPLIT_COLUMN)} data-column="main">
+                            <Slot order="order-3">{text}</Slot>
+                            <Slot order="order-4">{acceptance}</Slot>
+                            <Slot order="order-5">{children}</Slot>
+                            <Slot order="order-10">{activity}</Slot>
+                        </div>
+                        <div className={cn("contents", split && SPLIT_COLUMN)} data-column="aside">
+                            <Slot order="order-1">{propertiesSection}</Slot>
+                            <Slot order="order-2">
+                                <Waits data={data} />
+                            </Slot>
+                            <Slot order="order-6">{references}</Slot>
+                            {outside}
+                            <Slot order="order-11">{details}</Slot>
+                        </div>
                     </div>
                 </div>
-            </div>
+            </EditPlacesProvider>
         </RecordFlow>
     );
 }

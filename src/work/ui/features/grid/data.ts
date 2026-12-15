@@ -4,7 +4,7 @@
  */
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { outlineParams, refineOutline } from "@app/work/ui/lib/outline";
-import type { WorkSearch } from "@app/work/ui/lib/search";
+import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
@@ -17,11 +17,25 @@ export function allOutlineParams(search: WorkSearch) {
         : { ...rest, all: true };
 }
 
+/**
+ * The outline a page reads: one project, or every project when `allProjects` (the page across projects names no
+ * project, so its filter bar, quick views and keys pass `project === ""`). The grid, the filter bar and the quick
+ * views read through it, so their counts are counted from the same rows.
+ */
 export function useGridOutline(project: string, search: WorkSearch, allProjects: boolean) {
     const { for: forWhom, dueFrom, dueTo } = search;
+    // "Not judged" is no store severity, so a severity filter that holds it is applied here; joined, so a new array of
+    // the same values keeps the select.
+    const severities = search.severity?.includes("none") ? search.severity.join(",") : undefined;
     const select = useCallback(
-        (data: OutlineResult) => refineOutline(data, { for: forWhom, dueFrom, dueTo }),
-        [forWhom, dueFrom, dueTo]
+        (data: OutlineResult) =>
+            refineOutline(data, {
+                for: forWhom,
+                dueFrom,
+                dueTo,
+                severity: severities === undefined ? undefined : parseWorkSearch({ severity: severities }).severity,
+            }),
+        [forWhom, dueFrom, dueTo, severities]
     );
     const query = allProjects
         ? workQuery("outline", allOutlineParams(search))

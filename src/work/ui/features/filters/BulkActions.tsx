@@ -1,4 +1,8 @@
+import { KeptLine } from "@app/work/ui/components/DraftLine";
+import { refusalWords } from "@app/work/ui/components/Failure";
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { DateField, ItemPicker, PersonPicker } from "@app/work/ui/components/pickers";
+import { VERB_MISSING, verbKept } from "@app/work/ui/components/verb-words";
 import {
     BULK_VERB_DETAIL,
     BULK_VERB_LABEL,
@@ -16,6 +20,7 @@ import {
 } from "@app/work/ui/features/filters/bulk";
 import { openPower } from "@app/work/ui/features/power/open";
 import { WorkCallError } from "@app/work/ui/lib/api";
+import { clearDraft, draftScope, useKeptField, verbField } from "@app/work/ui/lib/drafts";
 import { useFacets, useStateVerb, useWorkWrite, workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { retag, type TagMode, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
@@ -69,15 +74,6 @@ const PROGRESS_AFTER_MS = 300;
 
 /** The field verbs, in the order of the "Set" menu. */
 const SET_VERBS = ["severity", "type", "due", "shift", "estimate", "for", "move"] as const;
-
-/** The store's own words for a refused write; never text of ours. */
-export function refusalText(error: unknown): string {
-    if (error instanceof WorkCallError && error.diagnostics.length > 0) {
-        return error.diagnostics.map((diagnostic) => diagnostic.message).join(" ");
-    }
-
-    return error instanceof Error ? error.message : String(error);
-}
 
 /** The selected items as the cached outlines hold them, by ref. A ref no outline holds is left out. */
 export function nodesFromCache(client: QueryClient, refs: Iterable<string>): Map<string, OutlineNode> {
@@ -143,12 +139,15 @@ export function BulkActions({ project }: { project: string }) {
     // The selected items as the grid shows them, to know what each verb can act on.
     const nodes = useMemo(() => [...nodesFromCache(client, selected).values()], [client, selected]);
     const applies = (verb: BulkVerb): OutlineNode[] => nodes.filter((node) => bulkApplies(verb, node));
+    // Words typed for one selected item are that item's draft; for several, the bulk bar's draft of this project.
+    const wordsRef = draftScope([...selected], `bulk:${project}`);
 
-    const attempt = async (verb: BulkVerb, work: (bulk: BulkWork) => Promise<void>): Promise<void> => {
+    /** Runs one bulk action; true when the store refused none of it. */
+    const attempt = async (verb: BulkVerb, work: (bulk: BulkWork) => Promise<void>): Promise<boolean> => {
         const refs = [...selection.get()];
 
         if (refs.length === 0) {
-            return;
+            return false;
         }
 
         const notes: string[] = [];
@@ -179,9 +178,12 @@ export function BulkActions({ project }: { project: string }) {
             } else {
                 setNote({ about: selection.get(), text: [...says, ...notes].join(" "), tone: "muted" });
             }
+
+            return true;
         } catch (error) {
             console.debug(`[work] the store refused a bulk ${verb}`, error);
-            setNote({ about: selection.get(), text: [...says, refusalText(error)].join(" "), tone: "danger" });
+            setNote({ about: selection.get(), text: [...says, refusalWords(error)].join(" "), tone: "danger" });
+            return false;
         } finally {
             clearTimeout(slow);
             setProgress(undefined);
@@ -234,7 +236,7 @@ export function BulkActions({ project }: { project: string }) {
         pushUndo({ label, undo: () => send(inverse), redo: () => send(redo) });
     };
 
-    const runState = (verb: StateBulkVerb, words = ""): Promise<void> =>
+    const runState = (verb: StateBulkVerb, words = ""): Promise<boolean> =>
         attempt(verb, async ({ refs, keep, say }) => {
             const known = nodesFromCache(client, refs);
             // An item the grid does not hold is sent anyway: the store judges it.
@@ -283,7 +285,7 @@ export function BulkActions({ project }: { project: string }) {
             }
         });
 
-    const runEdit = (verb: BulkVerb, change: FieldEdit): Promise<void> =>
+    const runEdit = (verb: BulkVerb, change: FieldEdit): Promise<boolean> =>
         attempt(verb, async ({ refs, keep, say }) => {
             const known = nodesFromCache(client, refs);
             const steps = planEdits(change, [...known.values()]);
@@ -316,7 +318,7 @@ export function BulkActions({ project }: { project: string }) {
             }
         });
 
-    const tag = (tags: string[], mode: TagMode): Promise<void> =>
+    const tag = (tags: string[], mode: TagMode): Promise<boolean> =>
         attempt("tag", async ({ refs, keep, say }) => {
             const now = await tagsOfRefs(refs, project);
             const known = nodesFromCache(client, refs);
@@ -351,7 +353,7 @@ export function BulkActions({ project }: { project: string }) {
         });
 
     /** Every selected item gets one link to the same item (M3-13); the undo takes each link away again. */
-    const runLink = (kind: LinkKind, to: string): Promise<void> =>
+    const runLink = (kind: LinkKind, to: string): Promise<boolean> =>
         attempt("link", async ({ refs, keep, say }) => {
             const known = nodesFromCache(client, refs);
             const from = refs.filter((ref) => ref !== to);
@@ -424,7 +426,11 @@ export function BulkActions({ project }: { project: string }) {
                 data-e2e="work-bulk-bar"
                 verbs={
                     shownNote !== undefined ? (
-                        <span role="alert" className={cn("line-clamp-2 max-w-96 text-xs", toneClass(shownNote.tone))}>
+                        <span
+                            role="alert"
+                            className={cn("line-clamp-2 max-w-96 text-xs", toneClass(shownNote.tone))}
+                            title={shownNote.text}
+                        >
                             {shownNote.text}
                         </span>
                     ) : progress !== undefined ? (
@@ -508,10 +514,16 @@ export function BulkActions({ project }: { project: string }) {
             <WordsDialog
                 verb={asking === "drop" || asking === "finish" || asking === "reopen" ? asking : undefined}
                 count={asking === undefined ? 0 : applies(asking).length || selected.size}
+                draftRef={wordsRef}
                 onClose={() => setAsking(undefined)}
                 onRun={(verb, words) => {
                     setAsking(undefined);
-                    void runState(verb, words);
+                    // The words stay kept until the store took the move: a refusal leaves them for the next try.
+                    void runState(verb, words).then((done) => {
+                        if (done) {
+                            clearDraft(wordsRef, verbField(verb));
+                        }
+                    });
                 }}
             />
             <TagDialog
@@ -581,28 +593,25 @@ const WORDS: Record<
     },
 };
 
-/** A verb that needs words: a drop asks why, a finish asks for the proof, a reopen asks what is still wrong. */
+type WordsVerb = "drop" | "finish" | "reopen";
+
+/**
+ * A verb that needs words: a drop asks why, a finish asks for the proof, a reopen asks what is still wrong. The words
+ * are kept as a draft (`draftRef`): Escape, a click outside and a reload keep them, Cancel throws them away.
+ */
 function WordsDialog({
     verb,
     count,
+    draftRef,
     onClose,
     onRun,
 }: {
-    verb: "drop" | "finish" | "reopen" | undefined;
+    verb: WordsVerb | undefined;
     count: number;
+    draftRef: string;
     onClose: () => void;
-    onRun: (verb: "drop" | "finish" | "reopen", words: string) => void;
+    onRun: (verb: WordsVerb, words: string) => void;
 }) {
-    const [words, setWords] = useState("");
-    const text = words.trim();
-    const face = verb === undefined ? undefined : WORDS[verb];
-
-    useEffect(() => {
-        if (verb !== undefined) {
-            setWords("");
-        }
-    }, [verb]);
-
     return (
         <Dialog open={verb !== undefined} onOpenChange={(open) => !open && onClose()}>
             <DialogContent
@@ -613,47 +622,87 @@ function WordsDialog({
                     onClose();
                 }}
             >
-                {face !== undefined && verb !== undefined && (
-                    <form
-                        className="flex flex-col gap-4"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-
-                            if (text.length > 0) {
-                                onRun(verb, text);
-                            }
-                        }}
-                    >
-                        <DialogHeader>
-                            <DialogTitle>
-                                {face.title} {items(count)}
-                            </DialogTitle>
-                            <DialogDescription>{face.detail}</DialogDescription>
-                        </DialogHeader>
-                        <Input
-                            label={face.label}
-                            value={words}
-                            onChange={(event) => setWords(event.target.value)}
-                            placeholder={face.placeholder}
-                            autoFocus
-                            data-e2e={`work-${verb}-words`}
-                        />
-                        <DialogFooter>
-                            <Button type="button" variant="ghost" onClick={onClose}>
-                                Cancel
-                            </Button>
-                            <Button
-                                type="submit"
-                                variant={verb === "drop" ? "danger" : undefined}
-                                disabled={text.length === 0}
-                            >
-                                {face.run}
-                            </Button>
-                        </DialogFooter>
-                    </form>
+                {verb !== undefined && (
+                    <WordsForm
+                        key={`${draftRef}:${verb}`}
+                        verb={verb}
+                        count={count}
+                        draftRef={draftRef}
+                        onClose={onClose}
+                        onRun={onRun}
+                    />
                 )}
             </DialogContent>
         </Dialog>
+    );
+}
+
+function WordsForm({
+    verb,
+    count,
+    draftRef,
+    onClose,
+    onRun,
+}: {
+    verb: WordsVerb;
+    count: number;
+    draftRef: string;
+    onClose: () => void;
+    onRun: (verb: WordsVerb, words: string) => void;
+}) {
+    const kept = useKeptField(draftRef, verbField(verb));
+    const text = kept.text.trim();
+    const face = WORDS[verb];
+
+    return (
+        <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+
+                if (text.length > 0) {
+                    onRun(verb, text);
+                }
+            }}
+        >
+            <DialogHeader>
+                <DialogTitle>
+                    {face.title} {items(count)}
+                </DialogTitle>
+                <DialogDescription>{face.detail}</DialogDescription>
+            </DialogHeader>
+            <KeptLine field={kept} words={verbKept(verb)} e2e="work-bulk-draft" />
+            <Input
+                label={face.label}
+                value={kept.text}
+                onChange={(event) => kept.set(event.target.value)}
+                placeholder={face.placeholder}
+                autoFocus
+                description={text.length === 0 ? VERB_MISSING[verb] : undefined}
+                data-e2e={`work-${verb}-words`}
+            />
+            <DialogFooter>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    title="Close and throw the typed words away. Escape or a click outside keeps them for the next time."
+                    onClick={() => {
+                        kept.clear();
+                        onClose();
+                    }}
+                >
+                    Cancel
+                </Button>
+                <Button
+                    type="submit"
+                    variant={verb === "drop" ? "danger" : undefined}
+                    disabled={text.length === 0}
+                    title={text.length === 0 ? VERB_MISSING[verb] : undefined}
+                >
+                    {face.run}
+                </Button>
+            </DialogFooter>
+        </form>
     );
 }
 
@@ -706,6 +755,7 @@ function SetDialog({
                                 )}
                                 onClick={() => setChange({ field: "severity", value })}
                             >
+                                {value !== null && <LabelIcon kind="severity" value={value} />}
                                 {value === null ? "No severity" : (severityFace(value)?.label ?? value)}
                             </button>
                         ))}
@@ -725,6 +775,7 @@ function SetDialog({
                                 )}
                                 onClick={() => setChange({ field: "type", value })}
                             >
+                                <LabelIcon kind="type" value={value} />
                                 {typeFace(value).label}
                             </button>
                         ))}

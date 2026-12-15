@@ -5,12 +5,21 @@
  * `peek` setting, which can turn hover off.
  */
 
-import { formatDate } from "@app/work/ui/lib/dates";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { ItemLink } from "@app/work/ui/components/ItemLink";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { TimeCell } from "@app/work/ui/components/TimeCell";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { changeLine } from "@app/work/ui/features/detail/model";
+import { CopyButton } from "@app/work/ui/features/detail/Outside";
 import { useItem } from "@app/work/ui/lib/hooks";
+import { labelWords } from "@app/work/ui/lib/labels";
 import { useEscapeLayer } from "@app/work/ui/lib/layers";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { cn } from "@genesiscz/utils/ui/lib/utils";
+import type { TimeOptions } from "@app/work/ui/lib/time-tone";
+import { stateFace, toneClass } from "@app/work/ui/lib/vocab";
+import type { Change } from "@genesiscz/utils/work/model/change";
+import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -43,59 +52,78 @@ interface PeekState {
     via: "key" | "hover";
 }
 
-/** One line for a change of the log. */
-function lastChangeText(change: { kind: string; payload: unknown; ts: string }): string {
-    const payload: Record<string, unknown> =
-        typeof change.payload === "object" && change.payload !== null ? { ...change.payload } : {};
-    const when = formatDate(change.ts, "relative");
+/** The links the card lists before "Show N more". */
+const LINKS_SHOWN = 5;
 
-    if (change.kind === "moved" && typeof payload.to === "string") {
-        return `Moved to ${stateFace(payload.to).label.toLowerCase()}, ${when}`;
-    }
+/** The last change as the item's activity says it: who, what, and when by the shared time cell. */
+function LastChange({ change, state, time }: { change: Change; state: ItemState; time: TimeOptions }) {
+    const line = changeLine(change);
+    const text = line.text === undefined ? "" : plainText(line.text);
 
-    if (change.kind === "commented" && typeof payload.text === "string") {
-        const text = plainText(payload.text);
-        return `Comment, ${when}: ${text.length > 120 ? `${text.slice(0, 120)}…` : text}`;
-    }
-
-    if (change.kind === "edited" && typeof payload.set === "object" && payload.set !== null) {
-        return `Edited ${Object.keys(payload.set).join(", ")}, ${when}`;
-    }
-
-    return `${change.kind[0]?.toUpperCase() ?? ""}${change.kind.slice(1)}, ${when}`;
+    return (
+        <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground" data-peek-last="">
+            <WorkerName who={change.actor} className="max-w-[12rem]" />
+            <span>{line.title},</span>
+            <TimeCell at={change.ts} kind="updated" state={state} options={time} />
+            {text !== "" && (
+                <span className="w-full truncate" title={text}>
+                    {text.length > 120 ? `${text.slice(0, 120)}…` : text}
+                </span>
+            )}
+        </p>
+    );
 }
 
 export function PeekCard({ itemRef, onOpen }: { itemRef: string; onOpen: (ref: string) => void }) {
     const shown = useItem(itemRef);
+    const { settings } = useWorkSettings(shown.data?.item.project);
+    const [allLinks, setAllLinks] = useState(false);
 
     if (shown.data === undefined) {
-        return (
-            <p className="m-0 text-xs text-muted-foreground">{shown.error === null ? "Reading…" : "Not readable."}</p>
+        return shown.error === null ? (
+            <p className="m-0 text-xs text-muted-foreground">Reading…</p>
+        ) : (
+            <InlineError error={shown.error} verb="read" onRetry={() => void shown.refetch()} className="m-0" />
         );
     }
 
     const { item, log, refs, children, rollup } = shown.data;
-    const type = typeFace(item.type);
     const state = stateFace(item.state);
-    const TypeIcon = type.icon;
     const body = item.body === undefined ? "" : plainText(item.body);
     const last = log.at(-1);
     const links = chainLinks(refs);
+    const shownLinks = allLinks ? links : links.slice(0, LINKS_SHOWN);
     const open = rollup?.open ?? children.filter((child) => child.state !== "done" && child.state !== "dropped").length;
     const total = rollup?.total ?? children.length;
+    const assignee = item.fields.assignee;
 
     return (
         <div className="flex flex-col gap-2 text-[0.8125rem]">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <TypeIcon className={cn("size-3.5", toneClass(type.tone))} />
-                <span className="work-ref">{item.id}</span>
+            {/* The chips wrap to a second line whole, never cut inside their word (X-12); the ref, which its copy
+                control keeps, is the only part that may shorten. */}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <LabelIcon kind="type" value={item.type} />
+                <span className="sr-only">{labelWords("type", item.type)}</span>
+                <span className="work-ref min-w-0 truncate" title={item.id}>
+                    {item.id}
+                </span>
+                <CopyButton text={item.id} label="Copy the ref" />
                 <span className={toneClass(state.tone)}>{state.label}</span>
-                <span className="truncate">{item.project}</span>
+                {item.severity !== undefined && (
+                    <LabelChip kind="severity" value={item.severity} className="flex-none" />
+                )}
+                <LabelChip kind="project" value={item.project} className="flex-none" />
                 <span className="ml-auto">
                     <PinButton kind="item" pinRef={item.id} label={item.title} />
                 </span>
             </div>
             <p className="m-0 font-medium leading-5 text-foreground">{item.title}</p>
+            {(item.worker !== undefined || assignee !== undefined) && (
+                <p className="m-0 flex min-w-0 items-center gap-1 text-xs text-muted-foreground" data-peek-who="">
+                    {item.worker !== undefined ? "Claimed by" : "Given to"}
+                    <WorkerName who={item.worker ?? assignee ?? ""} className="min-w-0" />
+                </p>
+            )}
             <p className="m-0 line-clamp-4 text-muted-foreground">
                 {body.length === 0 ? "No text." : body.length > 280 ? `${body.slice(0, 280)}…` : body}
             </p>
@@ -105,17 +133,35 @@ export function PeekCard({ itemRef, onOpen }: { itemRef: string; onOpen: (ref: s
                 </p>
             )}
             {links.length > 0 && (
-                <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs">
-                    {links.slice(0, 5).map((link) => (
+                <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs" data-peek-links="">
+                    {shownLinks.map((link) => (
                         <li key={`${link.direction}:${link.kind}:${link.ref}`}>
                             <span className="text-muted-foreground">{chainWords(link)} </span>
-                            <span className="work-ref">{link.ref}</span>
+                            <ItemLink
+                                itemRef={link.ref}
+                                onOpen={onOpen}
+                                className="work-ref hover:underline"
+                                data-peek-ref={link.ref}
+                            >
+                                {link.ref}
+                            </ItemLink>
                         </li>
                     ))}
-                    {links.length > 5 && <li className="text-muted-foreground">and {links.length - 5} more</li>}
+                    {links.length > LINKS_SHOWN && (
+                        <li>
+                            <button
+                                type="button"
+                                className="work-link px-0 text-xs"
+                                aria-expanded={allLinks}
+                                onClick={() => setAllLinks((shownAll) => !shownAll)}
+                            >
+                                {allLinks ? "Show fewer" : `Show ${links.length - LINKS_SHOWN} more`}
+                            </button>
+                        </li>
+                    )}
                 </ul>
             )}
-            {last !== undefined && <p className="m-0 text-xs text-muted-foreground">{lastChangeText(last)}</p>}
+            {last !== undefined && <LastChange change={last} state={item.state} time={settings.time} />}
             <div className="flex items-center gap-3 pt-1 text-xs">
                 <button type="button" className="work-link" onClick={() => onOpen(item.id)}>
                     Open

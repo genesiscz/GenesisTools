@@ -36,6 +36,31 @@ export class WorkCallError extends Error {
     }
 }
 
+/** What a call that never reached the server was: a write, a dry-run check or a read. */
+export type OfflineKind = "write" | "check" | "read";
+
+const OFFLINE_WORDS: Record<OfflineKind, string> = {
+    write: "Not saved: the dashboard server cannot be reached. What you typed stays here; try again when it is back.",
+    check: "Not checked: the dashboard server cannot be reached, so the store could not check this yet.",
+    read: "Not read: the dashboard server cannot be reached. The screen keeps what it read last.",
+};
+
+/**
+ * The request never reached the dashboard server (no network, the server stopped). A read says "Not read" and a
+ * write "Not saved" (W-05): a write carries a request id (writeWork gives each one), a check is a dry run.
+ */
+export class WorkOfflineError extends Error {
+    readonly method: string;
+    readonly kind: OfflineKind;
+
+    constructor(method: string, kind: OfflineKind, cause: unknown) {
+        super(OFFLINE_WORDS[kind], { cause });
+        this.name = "WorkOfflineError";
+        this.method = method;
+        this.kind = kind;
+    }
+}
+
 const OWN_REQUESTS_KEPT = 256;
 const ownRequests = new Set<string>();
 
@@ -113,9 +138,8 @@ async function postWork(method: string, params: unknown, call: WorkCallOptions):
         });
     } catch (error) {
         // The request never reached the dashboard server (no network, the server stopped): say so in words (W3-11).
-        throw new Error("Not saved: the dashboard server cannot be reached. Check the connection and try again.", {
-            cause: error,
-        });
+        const kind: OfflineKind = call.dryRun === true ? "check" : call.request !== undefined ? "write" : "read";
+        throw new WorkOfflineError(method, kind, error);
     }
 
     const text = await response.text();

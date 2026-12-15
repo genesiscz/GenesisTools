@@ -1,7 +1,7 @@
 /**
  * A date field that reads words: "tomorrow", "fri", "next mon", "+3d", "2w", "dec 20", "20.12.", "2026-12-20", or a
  * preset. It shows the dashboard's one date format, and a preview of what the typed words mean before they are kept.
- * With `range` it takes "dec 18 - dec 22" and its value is "start/due" (an ISO 8601 interval of two days).
+ * With `range` it takes "Dec 18 to Dec 22" and its value is "start/due" (an ISO 8601 interval of two days).
  */
 import { formatDate, parseDateInput, parseDateRange, rangeOf, rangeValue } from "@app/work/ui/lib/dates";
 import { useState } from "react";
@@ -32,7 +32,7 @@ function shown(value: string | undefined, range: boolean): string {
 
     const both = range ? rangeOf(value) : undefined;
     return both !== undefined
-        ? `${formatDate(both.start, "day")} - ${formatDate(both.due, "day")}`
+        ? `${formatDate(both.start, "day")} to ${formatDate(both.due, "day")}`
         : formatDate(value, "day");
 }
 
@@ -67,9 +67,10 @@ export function DateField({ value, onChange, range = false }: DateFieldProps) {
             <input
                 value={editing ? typed : shown(value, range)}
                 aria-label={range ? "Start and due" : "Date"}
-                placeholder={range ? "dec 18 - dec 22" : "tomorrow, fri, +3d, dec 20"}
+                // The examples read as every other date of the app (W-18); the field takes them in any case.
+                placeholder={range ? "Dec 18 to Dec 22" : "Tomorrow, Fri, +3d, Dec 20"}
                 className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus:ring-1 focus:ring-ring"
-                onFocus={() => setTyped(value === undefined ? "" : rangeOf(value) ? value.replace("/", " - ") : value)}
+                onFocus={() => setTyped(value === undefined ? "" : rangeOf(value) ? value.replace("/", " to ") : value)}
                 onChange={(event) => setTyped(event.target.value)}
                 onBlur={() => keep(parsed)}
                 onKeyDown={(event) => {

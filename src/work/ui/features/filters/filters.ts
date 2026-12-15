@@ -3,8 +3,11 @@
  * due presets, the saved views and the rows of the key sheet. Every function is pure, so the bar, the palette and
  * their tests read one set of rules.
  */
+import { workerText } from "@app/work/ui/components/worker-face";
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
+import { dayKey as dayString, formatDate } from "@app/work/ui/lib/dates";
 import { WORK_KEYS, type WorkKeySpec } from "@app/work/ui/lib/keys";
+import type { LabelKind } from "@app/work/ui/lib/labels";
 import { assignedTo, assigneeText, blockersOf, waitsFor } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, SEVERITY_FILTERS, type SeverityFilter, type WorkSearch } from "@app/work/ui/lib/search";
 import type { SavedView } from "@app/work/ui/lib/settings";
@@ -30,6 +33,7 @@ export const FILTER_KEYS = [
     "for",
     "waiting",
     "assignee",
+    "about",
     "snoozed",
     "waitingDays",
     "under",
@@ -55,6 +59,7 @@ export type FilterChipId =
     | "for"
     | "waiting"
     | "assignee"
+    | "about"
     | "snoozed"
     | "waitingDays"
     | "under"
@@ -63,10 +68,16 @@ export type FilterChipId =
     | "ready"
     | "blocked";
 
+/** One value of a chip as it is drawn: a type, a severity or a project as its label; any other value as words. */
+export type FilterValueFace = { kind: LabelKind; value: string } | { words: string };
+
 export interface FilterChipData {
     id: FilterChipId;
     label: string;
+    /** The value in words: the chip's accessible name, a tooltip, a saved view's summary. */
     value: string;
+    /** The values as labels (w_r87d4sl5), drawn by `FilterValue`. */
+    faces?: FilterValueFace[];
 }
 
 const CHIP_KEYS: Record<FilterChipId, readonly (keyof WorkSearch)[]> = {
@@ -80,6 +91,7 @@ const CHIP_KEYS: Record<FilterChipId, readonly (keyof WorkSearch)[]> = {
     for: ["for"],
     waiting: ["waiting"],
     assignee: ["assignee"],
+    about: ["about"],
     snoozed: ["snoozed"],
     waitingDays: ["waitingDays"],
     under: ["under"],
@@ -104,7 +116,7 @@ export function workerLabel(worker: string): string {
         return "Me";
     }
 
-    return worker === "none" ? "Nobody" : worker;
+    return worker === "none" ? "Nobody" : workerText(worker);
 }
 
 /** A severity of the filter in words; "none" is the items nobody judged. */
@@ -118,17 +130,12 @@ export function dayDate(day: string): Date {
     return new Date(year, month - 1, date);
 }
 
-/** The local day of a date, as the URL writes it. */
-export function dayString(date: Date): string {
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${date.getFullYear()}-${month}-${day}`;
-}
-
-const SHORT_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+/** The local day of a date, as the URL writes it: the dashboard's one day key (lib/dates.ts). */
+export { dayString };
 
 export function dueLabel(from: string | undefined, to: string | undefined): string {
-    const show = (day: string) => SHORT_DAY.format(dayDate(day));
+    // The app's one day format ("Dec 18", with the year when it is another year).
+    const show = (day: string) => formatDate(day, "day");
 
     if (from !== undefined && to !== undefined) {
         return from === to ? show(from) : `${show(from)} to ${show(to)}`;
@@ -154,11 +161,24 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
     }
 
     if (search.type !== undefined) {
-        chips.push({ id: "type", label: "Type", value: search.type.map((type) => typeFace(type).label).join(", ") });
+        chips.push({
+            id: "type",
+            label: "Type",
+            value: search.type.map((type) => typeFace(type).label).join(", "),
+            faces: search.type.map((type) => ({ kind: "type", value: type })),
+        });
     }
 
     if (search.severity !== undefined) {
-        chips.push({ id: "severity", label: "Severity", value: search.severity.map(severityLabel).join(", ") });
+        chips.push({
+            id: "severity",
+            label: "Severity",
+            value: search.severity.map(severityLabel).join(", "),
+            // "Not judged" is no severity, so it has no label.
+            faces: search.severity.map((value) =>
+                value === "none" ? { words: severityLabel(value) } : { kind: "severity", value }
+            ),
+        });
     }
 
     if (search.tag !== undefined) {
@@ -192,6 +212,10 @@ export function filterChips(search: WorkSearch, names: { under?: string } = {}):
 
     if (search.assignee !== undefined) {
         chips.push({ id: "assignee", label: "Assigned to", value: search.assignee.map(assigneeLabel).join(", ") });
+    }
+
+    if (search.about !== undefined) {
+        chips.push({ id: "about", label: "About", value: search.about.join(", ") });
     }
 
     if (search.under !== undefined) {
@@ -691,11 +715,12 @@ function passesFacets(node: OutlineNode, search: WorkSearch, skip: FacetField | 
 
 /**
  * Whether a node shows under a view's search, for the count on a quick view tab; undefined when only the store can
- * say (the worker "me", a text query).
+ * say (the worker "me", a text query, a person the text or a comment names).
  */
 export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>): boolean | undefined {
     if (
         search.q !== undefined ||
+        search.about !== undefined ||
         search.worker?.includes("me") === true ||
         search.assignee?.some((value) => value.toLowerCase() === "me") === true
     ) {

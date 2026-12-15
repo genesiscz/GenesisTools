@@ -1,20 +1,29 @@
 /**
  * One feed of the item's comments, attempts and changes, newest first, with a field to comment. A switch shows the
- * comments alone. A text change shows the lines it changed, and a change whose earlier value the log holds offers to
+ * comments alone, with the note of each close (a proof, the reason of a drop or a reopen) by a setting. A text change shows the lines it changed, and a change whose earlier value the log holds offers to
  * put that value back. A comment shows its mentions as links, and your own ones take Edit and Delete.
  */
-import { usePeople } from "@app/work/ui/components/pickers/data";
+import { InlineError, retryOf } from "@app/work/ui/components/Failure";
+import { usePeople, useSessions } from "@app/work/ui/components/pickers/data";
+import { WorkerFaceView } from "@app/work/ui/components/WorkerName";
+import { faceTooltip, faceWords, type WorkerFace, workerFace } from "@app/work/ui/components/worker-face";
+import { workerWords } from "@app/work/ui/components/worker-words";
+import { CloseNoteBody } from "@app/work/ui/features/comments/CloseNote";
 import { CommentBody, type ShownCommentLine } from "@app/work/ui/features/comments/CommentBody";
 import { CommentComposer, type CommentComposerHandle } from "@app/work/ui/features/comments/CommentComposer";
+import { closeNotesOf, metaWithoutNote } from "@app/work/ui/features/comments/close-notes";
+import { activityDay, activityMoment } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { useWorkSettings } from "@app/work/ui/lib/settings";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueries } from "@tanstack/react-query";
 import { Timeline, type TimelineEvent } from "@ui/arc/timeline/timeline";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { revealText, useEditAnswer, withEditor } from "./edit-place";
 import { CopyLineLink, lineLink, logAnchor, useLineAnchor } from "./LineLink";
 import { actorLabel, type ChangeLine, changeLine, type TextDiff, valuesBefore } from "./model";
-import { Hint, InlineError } from "./parts";
+import { Hint } from "./parts";
 
 const MINUTE_MS = 60_000;
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -26,8 +35,18 @@ function useNow(): number {
     const [now, setNow] = useState(() => Date.now());
 
     useEffect(() => {
-        const timer = setInterval(() => setNow(Date.now()), MINUTE_MS);
-        return () => clearInterval(timer);
+        // A hidden tab draws no clock nobody sees; it reads the time again when it shows (findings 2026-12-15).
+        const tick = (): void => {
+            if (document.visibilityState !== "hidden") {
+                setNow(Date.now());
+            }
+        };
+        const timer = setInterval(tick, MINUTE_MS);
+        document.addEventListener("visibilitychange", tick);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener("visibilitychange", tick);
+        };
     }, []);
 
     return now;
@@ -74,6 +93,8 @@ function useTitles(data: ShowResult): Map<string, string> {
 }
 
 function DiffView({ diff }: { diff: TextDiff }) {
+    // A long change shows its first lines; the rest is one press away, never a count with no way to it.
+    const [all, setAll] = useState(false);
     const lines = [
         ...diff.removed.map((line) => ({ sign: "-", line })),
         ...diff.added.map((line) => ({ sign: "+", line })),
@@ -88,7 +109,7 @@ function DiffView({ diff }: { diff: TextDiff }) {
             className="m-0 flex max-h-64 list-none flex-col overflow-auto rounded border border-[var(--work-hairline)] p-1 font-mono text-[0.6875rem]"
             aria-label="Changed lines"
         >
-            {lines.slice(0, DIFF_LINES).map((entry, index) => (
+            {(all ? lines : lines.slice(0, DIFF_LINES)).map((entry, index) => (
                 <li
                     // A line can repeat, so its place is part of the key.
                     key={`${entry.sign}${index}`}
@@ -101,8 +122,12 @@ function DiffView({ diff }: { diff: TextDiff }) {
                     {entry.sign} {entry.line}
                 </li>
             ))}
-            {lines.length > DIFF_LINES && (
-                <li className="text-muted-foreground">{lines.length - DIFF_LINES} more lines</li>
+            {!all && lines.length > DIFF_LINES && (
+                <li>
+                    <button type="button" className="work-link text-muted-foreground" onClick={() => setAll(true)}>
+                        Show {lines.length - DIFF_LINES} more lines
+                    </button>
+                </li>
             )}
         </ul>
     );
@@ -119,7 +144,7 @@ function Restore({ line, itemRef, project }: { line: ChangeLine; itemRef: string
                         key={entry.key}
                         size="sm"
                         variant="secondary"
-                        disabled={edit.isPending}
+                        reason={edit.isPending ? "Putting it back…" : undefined}
                         onClick={() =>
                             edit.mutate({
                                 params: { ref: itemRef, [entry.key]: entry.value },
@@ -132,7 +157,7 @@ function Restore({ line, itemRef, project }: { line: ChangeLine; itemRef: string
                     </Button>
                 ))}
             </div>
-            <InlineError error={edit.error} />
+            <InlineError error={edit.error} onRetry={retryOf(edit)} />
         </div>
     );
 }
@@ -164,7 +189,7 @@ function commentsOf(data: ShowResult): Map<string, ShownCommentLine> {
     return comments;
 }
 
-/** The people "@" offers for this item: who it is for, who wrote on it, and the project's workers. */
+/** The people "@" offers for this item: who it is for, given to and waits for, who wrote on it or was named, and the workers. */
 function usePeopleOf(data: ShowResult): string[] {
     const workers = usePeople(data.item.project);
     return useMemo(() => {
@@ -174,9 +199,24 @@ function usePeopleOf(data: ShowResult): string[] {
             names.add(data.item.for);
         }
 
+        for (const assignee of [data.item.fields.assignee, data.item.fields.waitingFor?.who]) {
+            if (typeof assignee === "string" && assignee.length > 0) {
+                names.add(assignee);
+            }
+        }
+
         for (const change of data.log) {
             if (change.actor.kind !== "owner") {
                 names.add(actorLabel(change.actor));
+            }
+
+            // The people an earlier comment named: the store keeps them on the comment (W-10).
+            const named = change.kind === "commented" ? Reflect.get(Object(change.payload), "mentions") : undefined;
+
+            for (const name of Array.isArray(named) ? named : []) {
+                if (typeof name === "string") {
+                    names.add(name);
+                }
             }
         }
 
@@ -185,28 +225,46 @@ function usePeopleOf(data: ShowResult): string[] {
         }
 
         return [...names];
-    }, [data.item.for, data.log, workers.data]);
+    }, [data.item.for, data.item.fields.assignee, data.item.fields.waitingFor?.who, data.log, workers.data]);
 }
 
 export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: (ref: string) => void }) {
     const now = useNow();
+    const [settings] = useWorkSettings(data.item.project);
+    const timeStyle = settings.activityTime;
+    // A day's heading carries its short day ("9. 12."), and a row's time its day too unless the setting asks for the time
+    // alone. The rule is the Activity page's too (activityMoment), so one setting reads the same on both (w_nig6fpfp).
+    const formatTime = useCallback(
+        (time: number) => activityMoment(time, timeStyle, new Date(now), true),
+        [timeStyle, now]
+    );
+    const formatDay = useCallback((label: string, time: number) => activityDay(label, time, new Date(now)), [now]);
     const [show, setShow] = useState<Show>("all");
     const [editing, setEditing] = useState<string | null>(null);
     const composer = useRef<CommentComposerHandle>(null);
     const comment = useWorkWrite("comment");
     const titles = useTitles(data);
     const people = usePeopleOf(data);
+    const sessions = useSessions();
+    const links = settings.texts.linkRefs ? data.links : undefined;
     const before = useMemo(() => valuesBefore(data.log), [data.log]);
+    // Who made each line, by its stamp: an agent's stamp carries the whole session id and its title.
+    const stamps = useMemo(() => new Map(data.log.map((change) => [String(change.seq), change.actor])), [data.log]);
     const commentById = useMemo(() => commentsOf(data), [data]);
     const titleKey = [...titles.entries()].map(([ref, title]) => `${ref}=${title}`).join("|");
     // titleKey stands for the titles map, which is new on every render.
+    // A person or a session in a line reads by its name, never by its whole id (V-05).
+    const names = useCallback((who: string) => workerWords(who, sessions.data), [sessions.data]);
     const lines = useMemo(
-        () => data.log.map((change) => changeLine(change, { titles, before: before.get(change.seq) })),
-        [data.log, before, titleKey]
+        () => data.log.map((change) => changeLine(change, { titles, names, before: before.get(change.seq) })),
+        [data.log, before, titleKey, names]
     );
-    const comments = lines.filter((line) => line.text !== undefined);
+    // The note of a close (a proof, the reason of a drop or a reopen) reads as a comment: under Comments too, by a setting.
+    const notes = useMemo(() => closeNotesOf(data.log), [data.log]);
+    const notesInComments = settings.texts.closeNotesInComments;
+    const comments = lines.filter((line) => line.text !== undefined || (notesInComments && notes.has(line.id)));
     const shown = show === "comments" ? comments : lines;
-    const expandedComments = comments.map((line) => line.id);
+    const expandedComments = [...new Set([...comments.map((line) => line.id), ...notes.keys()])];
     const lastOwn = [...commentById.values()].filter((entry) => entry.own && entry.deleted !== true).at(-1);
     const itemRef = data.item.id;
     const project = data.item.project;
@@ -214,8 +272,18 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
         () =>
             shown.map((line) => {
                 const said = commentById.get(line.id);
+                const note = notes.get(line.id);
+                const meta = note === undefined ? line.meta : metaWithoutNote(line.meta, note);
                 const detail =
-                    said !== undefined ? (
+                    note !== undefined ? (
+                        <CloseNoteBody
+                            key={line.id}
+                            note={note}
+                            onOpenItem={onOpenItem}
+                            links={links}
+                            link={lineLink(itemRef, line.id)}
+                        />
+                    ) : said !== undefined ? (
                         <CommentBody
                             key={line.id}
                             comment={said}
@@ -228,6 +296,7 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                             onReply={() => composer.current?.reply(said.text, said.writer)}
                             onOpenItem={onOpenItem}
                             link={lineLink(itemRef, line.id)}
+                            links={links}
                         />
                     ) : line.diff !== undefined || line.restore !== undefined ? (
                         <div key={line.id} className="flex flex-col gap-2">
@@ -238,39 +307,83 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                             {line.restore !== undefined && <Restore line={line} itemRef={itemRef} project={project} />}
                         </div>
                     ) : undefined;
+                const stamp = stamps.get(line.id);
+                const face: WorkerFace =
+                    stamp !== undefined &&
+                    stamp.kind === "agent" &&
+                    stamp.sessionId !== null &&
+                    stamp.sessionId.length > 0
+                        ? workerFace(stamp, sessions.data)
+                        : workerFace(line.actor, sessions.data);
+                // A session reads by its title first and its short id after it, as everywhere else (w_uj1byvlr).
                 return {
                     id: line.id,
                     at: line.at,
-                    actor: line.actor,
+                    actor: faceWords(face),
+                    // The worker face of every other place: the name, a link to its card on the Workers page (a
+                    // session or the owner), and a copy control for the whole session id (w_rzfsqo8k).
+                    actorView: <WorkerFaceView face={face} link={face.kind !== "name"} copy />,
                     title: said?.deleted === true ? "deleted a comment" : line.title,
                     // The marker carries the line's anchor: the feed has no slot for an id on the row (M2-24).
                     icon: (
                         <span
                             id={logAnchor(line.id)}
                             className="scroll-mt-16 text-[0.625rem] font-medium"
-                            title={line.actorTitle ?? line.actor}
+                            title={faceTooltip(face)}
                         >
                             {line.initials}
                         </span>
                     ),
                     ...(detail !== undefined ? { detail } : {}),
-                    ...(line.meta !== undefined && line.text === undefined ? { meta: line.meta } : {}),
+                    ...(meta !== undefined && line.text === undefined ? { meta } : {}),
                     ...(line.tone !== undefined ? { tone: line.tone } : {}),
                     // Your own change is not read out as news (W3-23); a change by an agent or a connector is.
                     quiet: line.own,
                 };
             }),
-        [shown, itemRef, project, commentById, people, editing, onOpenItem]
+        [shown, itemRef, project, commentById, notes, people, editing, onOpenItem, links, sessions.data, stamps]
     );
 
     useLineAnchor(events.length);
 
+    // An attachment's pen: your own comment opens its editor with the link in view; another's comment is shown.
+    useEditAnswer((ask) => {
+        if (ask.place.kind !== "comment") {
+            return false;
+        }
+
+        const said = commentById.get(ask.place.line);
+
+        if (said === undefined) {
+            return false;
+        }
+
+        const own = said.own && said.deleted !== true;
+
+        if (own) {
+            setEditing(said.id);
+        }
+
+        const line = ask.place.line;
+        revealText(() => {
+            const row = document.getElementById(logAnchor(line))?.closest("li") ?? null;
+            // A folded comment opens first, so its text or its editor is there to select.
+            row?.querySelector<HTMLElement>('[data-timeline-trigger][aria-expanded="false"]')?.click();
+            // Your own comment: the link is selected in its editor, once the editor is drawn; another's is shown.
+            return own ? withEditor(row) : row;
+        }, ask.target);
+        return true;
+    });
+
     return (
         <div className="flex flex-col gap-3" data-section="activity">
             <CommentComposer
+                // Each item has its own box and its own unsent draft.
+                key={itemRef}
                 ref={composer}
                 project={project}
                 people={people}
+                keep={{ itemRef, field: "comment" }}
                 onSubmit={(text) => comment.mutateAsync({ params: { ref: itemRef, text }, call: { project } })}
                 onEditLast={
                     lastOwn !== undefined
@@ -307,6 +420,9 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                     locale="en-GB"
                     defaultExpanded={expandedComments}
                     headingLevel={4}
+                    formatTime={formatTime}
+                    formatDay={formatDay}
+                    relativeToday={false}
                 />
             )}
         </div>

@@ -5,10 +5,11 @@
  * `start` and `due` through `edit`; the bar stays where it was dropped until the store answers, and goes back when the
  * store refuses. The edit hook puts each drop on the undo stack with one note.
  */
-import { ErrorNote, LoadingRows } from "@app/work/ui/components/notes";
+import { DisplayRow } from "@app/work/ui/components/DisplayRow";
+import { InlineError, ReadError, refusalWords } from "@app/work/ui/components/Failure";
+import { LoadingRows } from "@app/work/ui/components/notes";
 import { CreateAction } from "@app/work/ui/features/create";
 import { allOutlineParams } from "@app/work/ui/features/grid/data";
-import { WorkCallError } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
@@ -22,7 +23,7 @@ import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/arc/button/button";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { CircleHelp, SlidersHorizontal } from "lucide-react";
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { z } from "zod/mini";
 import { SprintsMenu, sprintBand, useSprints } from "./Sprints";
 import { clampLeft, DEFAULT_LEFT, TimelineChart, type TimelineChartHandle } from "./TimelineChart";
@@ -124,15 +125,6 @@ function plural(count: number, one: string, many: string): string {
     return `${count} ${count === 1 ? one : many}`;
 }
 
-/** The store's own words for a refused write. */
-function refusal(error: unknown): string {
-    if (error instanceof WorkCallError) {
-        return error.diagnostics.map((diagnostic) => diagnostic.message).join(" ") || error.message;
-    }
-
-    return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * The outline of one project, or of every project under one row each when the project is "" (the /all page, M2-27). The
  * filters the store does not know (for, the due range, not judged) are refined here, as the grid does.
@@ -180,7 +172,8 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
     const rowMode: RowMode = search.group === "worker" ? "worker" : "tree";
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
     const [pending, setPending] = useState<ReadonlyMap<string, PendingDates>>(() => new Map());
-    const [failure, setFailure] = useState<string>();
+    // A drag the store did not save: what stayed, the store's reason, and the same write again behind Retry.
+    const [failure, setFailure] = useState<{ words: string; retry: () => void }>();
     const [today] = useState(() => localToday());
     // Sprints belong to one project: the page of one, or the page across projects narrowed to one (w_jdvvcrif).
     const sprintProject = project.length > 0 ? project : search.projects?.length === 1 ? search.projects[0] : undefined;
@@ -245,8 +238,9 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
         return <LoadingRows />;
     }
 
-    if (outline.isError) {
-        return <ErrorNote error={outline.error} />;
+    // Nothing read yet: the failure stands in the chart's place. Rows of an earlier read stay, under one line.
+    if (outline.isError && outline.data === undefined) {
+        return <ReadError what="The timeline" error={outline.error} onRetry={() => void outline.refetch()} />;
     }
 
     const due = isoOf(today + 4);
@@ -337,7 +331,10 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
             .catch((error: unknown) => {
                 // The cached rows are already back; the person reads the store's reason in the bar above.
                 console.debug("timeline: the store refused new dates for", ref, error);
-                setFailure(refusal(error));
+                setFailure({
+                    words: `Not saved: "${row.node.title}" keeps its dates. ${refusalWords(error)}`,
+                    retry: () => commit(row, span),
+                });
             })
             .finally(() => {
                 setPending((previous) => {
@@ -434,11 +431,12 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                 </span>
                 {pending.size > 0 && <span className="work-count">Saving</span>}
                 {failure !== undefined && (
-                    <span role="alert" className="work-tone-danger ml-auto text-xs">
-                        {failure}
-                    </span>
+                    <InlineError error={failure.words} onRetry={failure.retry} className="m-0 ml-auto" />
                 )}
             </div>
+            {outline.isError && (
+                <ReadError what="The timeline" error={outline.error} onRetry={() => void outline.refetch()} kept />
+            )}
             {bars + markers === 0 && (
                 <p className={styles.notice}>
                     None of these items has a due day yet. Drag across an item's row to give it a start and a due day,
@@ -462,20 +460,9 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
                     onToggle={toggle}
                     onCommit={commit}
                     sprint={band}
+                    time={settings.time}
                 />
             </div>
-        </div>
-    );
-}
-
-function DisplayRow({ label, detail, children }: { label: string; detail: string; children: ReactNode }) {
-    return (
-        <div className="grid gap-1.5 text-sm">
-            <span>
-                <span className="block font-medium">{label}</span>
-                <span className="block text-xs text-muted-foreground">{detail}</span>
-            </span>
-            <span className="flex items-center gap-2">{children}</span>
         </div>
     );
 }

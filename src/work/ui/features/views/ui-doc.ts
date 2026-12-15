@@ -2,9 +2,12 @@
  * One value of the server's UI state (`uiGet` / `uiSet`), kept in this browser too: the pins under "web.favorites"
  * and the recent places under "web.recents". The server is the truth once it answered, so a pin outlives a storage
  * clear and shows in another browser; this browser's copy serves the first paint and a store without `uiGet`.
- * A write that lost a race (REV_CONFLICT) reads the server again and applies the same change on top.
+ * A write that lost a race (REV_CONFLICT) reads the server again and applies the same change on top. What another tab
+ * of this browser saves reaches this one at once through the tab's one storage listener (`lib/other-tabs`), and is
+ * neither written nor announced again.
  */
 import { callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api";
+import { followOtherTabs } from "@app/work/ui/lib/other-tabs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { useEffect, useSyncExternalStore } from "react";
@@ -28,6 +31,11 @@ export interface UiDocStore<T> {
     start(): Promise<void>;
     /** Applies the change here at once and on the server. */
     update(change: (value: T) => T): Promise<void>;
+    /**
+     * Takes the text another tab saved: this tab shows it at once, writes nothing and tells nobody when it equals what
+     * it holds. Its next write finds the newer revision on the server and puts its change on top.
+     */
+    adopt(text: string): void;
 }
 
 export interface UiDocOptions<T> {
@@ -69,18 +77,22 @@ export function createUiDocStore<T>(options: UiDocOptions<T>): UiDocStore<T> {
     let ready = false;
     const listeners = new Set<() => void>();
 
-    const set = (value: T, source: UiDocState<T>["source"] = state.source) => {
+    const show = (value: T, source: UiDocState<T>["source"]) => {
         state = { value, source };
 
+        for (const listener of listeners) {
+            listener();
+        }
+    };
+
+    const set = (value: T, source: UiDocState<T>["source"] = state.source) => {
         try {
             options.storage.write(options.localKey, SafeJSON.stringify(value));
         } catch (error) {
             console.debug(`[work] local ${options.key} not kept`, error);
         }
 
-        for (const listener of listeners) {
-            listener();
-        }
+        show(value, source);
     };
 
     /** undefined: the store has no uiGet; null: the key holds nothing yet. */
@@ -168,8 +180,24 @@ export function createUiDocStore<T>(options: UiDocOptions<T>): UiDocStore<T> {
                 });
             return writes;
         },
+        adopt(text) {
+            let value: T;
+
+            try {
+                value = options.parse(SafeJSON.parse(text, { strict: true }));
+            } catch (error) {
+                console.debug(`[work] ${options.key} from another tab could not be read`, error);
+                return;
+            }
+
+            if (SafeJSON.stringify(value) !== SafeJSON.stringify(state.value)) {
+                show(value, state.source);
+            }
+        },
     };
 
+    // The tab's stores are made once each (`labelsStore()`, `favoritesStore()`); the listener behind this is one per tab.
+    followOtherTabs(options.localKey, (text) => store.adopt(text));
     return store;
 }
 

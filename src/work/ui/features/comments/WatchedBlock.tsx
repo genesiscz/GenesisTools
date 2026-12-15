@@ -2,9 +2,11 @@
  * The overview's "Watching" list (M3-22, M3-23): each watched item with its newest changes, and the changes of the
  * items below a watched epic. It reads the changes feed, so a CLI edit shows here without a reload.
  */
-import { ErrorNote } from "@app/work/ui/components/notes";
+import { ReadError } from "@app/work/ui/components/Failure";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
-import { changeActorLabel, changeText } from "@app/work/ui/features/activity/activity-model";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { type ChangeRow, changeWho, pointedTitles } from "@app/work/ui/features/activity/activity-model";
+import { describeChange } from "@app/work/ui/features/detail/model";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { useQuery } from "@tanstack/react-query";
@@ -15,19 +17,10 @@ import { useWatchScope, watchedRootOf } from "./watched";
 
 const CHANGES_READ = 300;
 
-/** A journal line in words: the kind as a verb, then what the store says changed. */
-function changeWords(row: { kind: string; summary: string }): string {
-    const said = changeText(row);
-
-    if (row.kind === "comment-deleted") {
-        return "deleted a comment";
-    }
-
-    if (row.kind === "comment-edited") {
-        return said.length > 0 ? `edited a comment: ${said}` : "edited a comment";
-    }
-
-    return said.length > 0 ? `${row.kind} ${said}` : row.kind;
+/** A journal line in the words of the item's activity and the activity page (one table: `describeChange`). */
+function changeWords(row: ChangeRow): string {
+    const words = describeChange({ kind: row.kind, payload: row.data }, { titles: pointedTitles(row) });
+    return words.meta !== undefined && words.meta.length > 0 ? `${words.title}: ${words.meta}` : words.title;
 }
 const CHANGES_SHOWN = 3;
 
@@ -70,8 +63,8 @@ export function WatchedBlock() {
                           }`}
                 </span>
             </div>
-            {watch.error !== null && <ErrorNote error={watch.error} />}
-            {changes.isError && <ErrorNote error={changes.error} />}
+            {watch.error !== null && <ReadError error={watch.error} />}
+            {changes.isError && <ReadError error={changes.error} onRetry={() => void changes.refetch()} />}
             {watch.refs.length === 0 ? (
                 <p className="px-[var(--work-pad-x)] text-[0.8125rem] text-muted-foreground">
                     Watch an item or an epic with the eye in its bar: its changes, and the changes below an epic, show
@@ -104,7 +97,7 @@ export function WatchedBlock() {
                                         size="sm"
                                         variant="ghost"
                                         className="ml-auto"
-                                        disabled={unwatch.isPending}
+                                        reason={unwatch.isPending ? "Stopping…" : undefined}
                                         aria-label={`Stop watching ${face?.title ?? ref}`}
                                         onClick={() =>
                                             unwatch.mutate({
@@ -135,7 +128,7 @@ export function WatchedBlock() {
                                                     {formatDate(row.ts, "relative")}
                                                 </span>
                                                 <span className="min-w-0 truncate">
-                                                    <span className="text-foreground">{changeActorLabel(row)}</span>{" "}
+                                                    <WorkerName who={changeWho(row)} className="text-foreground" />{" "}
                                                     {changeWords(row)}
                                                     {row.item !== ref &&
                                                         ` · on ${watch.titles.get(row.item)?.title ?? row.item}`}

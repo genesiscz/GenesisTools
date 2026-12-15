@@ -2,20 +2,26 @@
  * "Add many items" (M1-14) and "Import" (M3-29): a textarea for a pasted list, markdown checklist or CSV, a preview
  * tree of what will be made with its count, then one batch that makes the whole tree under the chosen parent.
  */
+
+import { KeptLine } from "@app/work/ui/components/DraftLine";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { LabelSelect, TYPES_TO_MAKE } from "@app/work/ui/components/LabelSelect";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { isItemType } from "@app/work/ui/features/create/draft";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { useKeptFields } from "@app/work/ui/lib/drafts";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
-import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { ITEM_TYPES, type ItemType } from "@genesiscz/utils/work/model/vocab";
+import { toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import type { ItemType } from "@genesiscz/utils/work/model/vocab";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
-import { Input } from "@ui/arc/input/input";
-import { Select } from "@ui/arc/select/select";
 import { Textarea } from "@ui/arc/textarea/textarea";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
-import { type KeyboardEvent, useId, useMemo, useState } from "react";
+import { type KeyboardEvent, useMemo, useState } from "react";
 import { type PastedRow, parsePaste, pasteCalls, rowsToMake } from "./paste";
 import { failedCall, madeNote, reasonsOf, runBatch, useOpenItem } from "./run";
 
@@ -26,10 +32,6 @@ const EXAMPLE = [
     "  - [ ] Show the saving in the total ^fri",
     "Refund to the card !high",
 ].join("\n");
-
-function isItemType(value: string): value is ItemType {
-    return (ITEM_TYPES as readonly string[]).includes(value);
-}
 
 function levels(rows: readonly PastedRow[]): number {
     return rows.reduce((deepest, row) => Math.max(deepest, row.depth + 1), 0);
@@ -47,9 +49,14 @@ export function PasteDialog({
     onClose: () => void;
 }) {
     const client = useQueryClient();
-    const ids = useId();
     const openItem = useOpenItem();
-    const [text, setText] = useState(startText ?? "");
+    // The typed list survives Escape, a click outside, Cancel and a reload; a paste that opens the dialog starts anew.
+    const kept = useKeptFields(
+        `paste:${startProject ?? ""}:${startParent ?? ""}`,
+        { text: startText ?? "" },
+        startText !== undefined
+    );
+    const text = kept.values.text;
     const [project, setProject] = useState(startProject ?? "");
     const [parent, setParent] = useState(startParent);
     const [type, setType] = useState<ItemType>("task");
@@ -84,6 +91,7 @@ export function PasteDialog({
                 `Created ${created.length} items${parentItem.data !== undefined ? ` under "${parentItem.data.item.title}"` : ""}`,
                 first === undefined ? undefined : () => openItem(parent ?? first, project)
             );
+            kept.clear();
             onClose();
         } catch (error) {
             const call = error instanceof WorkCallError ? failedCall(error.diagnostics) : undefined;
@@ -120,6 +128,7 @@ export function PasteDialog({
             data-e2e="work-power-paste"
         >
             <ModalBody>
+                <KeptLine field={kept} words="Not added yet: your list of items from" />
                 <Textarea
                     label="Items"
                     rows={8}
@@ -129,33 +138,28 @@ export function PasteDialog({
                     disabled={busy}
                     description="Bullets and check boxes are stripped. #tag !high ^fri @person ~3h /bug and due:2026-12-20 work on every line."
                     className="font-mono text-[0.8125rem]"
-                    onChange={(event) => setText(event.target.value)}
+                    onChange={(event) => kept.set({ text: event.target.value })}
                 />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Input
+                    <LabelSelect
+                        kind="project"
                         label="Project"
-                        list={`${ids}-projects`}
                         value={project}
+                        values={projects.data ?? []}
                         placeholder="Pick a project"
+                        allowNew
                         disabled={busy}
-                        onChange={(event) => {
-                            setProject(event.target.value.trim());
+                        onChange={(next) => {
+                            setProject(next.trim());
                             setParent(undefined);
                         }}
                     />
-                    <datalist id={`${ids}-projects`}>
-                        {(projects.data ?? []).map((name) => (
-                            <option key={name} value={name} />
-                        ))}
-                    </datalist>
-                    <Select
+                    <LabelSelect
+                        kind="type"
                         label="Type of a line that names none"
                         value={type}
-                        options={ITEM_TYPES.filter((entry) => entry !== "handoff").map((entry) => ({
-                            value: entry,
-                            label: typeFace(entry).label,
-                        }))}
-                        onValueChange={(value) => {
+                        values={TYPES_TO_MAKE}
+                        onChange={(value) => {
                             if (isItemType(value)) {
                                 setType(value);
                             }
@@ -197,18 +201,16 @@ export function PasteDialog({
                         ))}
                     </ul>
                 )}
-                {failure !== undefined && (
-                    <p role="alert" className={`m-0 text-xs ${toneClass("danger")}`}>
-                        {failure}
-                    </p>
-                )}
+                {failure !== undefined && <InlineError error={failure} className="m-0" />}
             </ModalBody>
             <ModalFooter
                 hint={
                     <span className="text-xs text-muted-foreground" data-power-count="">
-                        {made.length === 0
-                            ? "Nothing to make yet."
-                            : `${made.length} items on ${levels(made)} ${levels(made) === 1 ? "level" : "levels"}`}
+                        {project === "" && made.length > 0
+                            ? "Pick a project first."
+                            : made.length === 0
+                              ? "Nothing to make yet; type or paste a list above."
+                              : `${made.length} items on ${levels(made)} ${levels(made) === 1 ? "level" : "levels"}`}
                     </span>
                 }
             >
@@ -239,14 +241,11 @@ function PastePreview({ rows, format }: { rows: readonly PastedRow[]; format: "l
                 data-power-preview=""
             >
                 {rows.map((row) => {
-                    const Icon = typeFace(row.type ?? "task").icon;
                     const facts = [
                         row.type !== undefined ? typeFace(row.type).label : undefined,
-                        row.severity !== undefined ? severityFace(row.severity)?.label : undefined,
                         ...row.tags.map((tag) => `#${tag}`),
                         row.due !== undefined ? `due ${formatDate(row.due, "day")}` : undefined,
                         row.estimate !== undefined ? `${row.estimate} h` : undefined,
-                        row.for !== undefined ? `for ${row.for}` : undefined,
                     ].filter((fact) => fact !== undefined);
 
                     return (
@@ -256,11 +255,22 @@ function PastePreview({ rows, format }: { rows: readonly PastedRow[]; format: "l
                             style={{ paddingInlineStart: `${row.depth * 1.25 + 0.25}rem` }}
                             data-depth={row.depth}
                         >
-                            <Icon aria-hidden="true" className="size-3.5 flex-none text-muted-foreground" />
-                            <span className="min-w-0 truncate">{row.title}</span>
+                            <LabelIcon kind="type" value={row.type ?? "task"} className="size-3.5 flex-none" />
+                            <span className="min-w-0 truncate" title={row.title}>
+                                {row.title}
+                            </span>
+                            {row.severity !== undefined && <LabelChip kind="severity" value={row.severity} />}
                             {facts.length > 0 && (
-                                <span className="flex-none truncate text-xs text-muted-foreground">
+                                <span
+                                    className="flex-none truncate text-xs text-muted-foreground"
+                                    title={facts.join(" · ")}
+                                >
                                     {facts.join(" · ")}
+                                </span>
+                            )}
+                            {row.for !== undefined && (
+                                <span className="flex flex-none items-center gap-1 text-xs text-muted-foreground">
+                                    for <WorkerName who={row.for} />
                                 </span>
                             )}
                         </li>

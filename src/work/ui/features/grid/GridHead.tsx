@@ -3,6 +3,7 @@
  * press (Shift adds it as one more key), says its order to a screen reader (aria-sort), drags to another place among
  * the trailing heads, and its right edge drags the column wider or narrower (a double click takes the default back).
  */
+import { headWords } from "@app/work/ui/features/grid/column-words";
 import { CELL_WIDTH, COLUMN_DETAIL, COLUMN_LABEL, KIT_CELL } from "@app/work/ui/features/grid/columns";
 import { type GridColumn, type SortKey, sortWords } from "@app/work/ui/features/grid/rows";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -25,6 +26,31 @@ export interface GridHeadProps {
 }
 
 const STEP_PX = 16;
+/** The sort arrow and the gap before it, so a sorted head keeps its words whole too. */
+const SORT_MARK_PX = 16;
+
+/**
+ * The kit lets a head's words run past their cell (overflow visible, no ellipsis), so a long head wrote over the next
+ * one ("Waiting sinSnoozed until", V-17). The words end in an ellipsis instead, and the tooltip holds the whole name.
+ */
+const CUT_WORDS = { overflow: "hidden", textOverflow: "ellipsis" } as const;
+
+/** The head cell an edge sits in. */
+function cellOf(edge: HTMLElement): HTMLElement | null {
+    return edge.parentElement;
+}
+
+/** The least width that keeps the head's words whole with room for the sort arrow: measured, so it holds in either look. */
+function headRoom(edge: HTMLElement): number {
+    const words = cellOf(edge)?.querySelector<HTMLElement>(".kit-head-label");
+    return words === null || words === undefined ? 0 : Math.ceil(words.scrollWidth) + SORT_MARK_PX;
+}
+
+/** The width the cell has on screen, so a drag starts where the edge is even when the default came from the theme. */
+function shownWidth(edge: HTMLElement, fallback: number): number {
+    const width = cellOf(edge)?.getBoundingClientRect().width;
+    return width === undefined || width === 0 ? fallback : width;
+}
 
 function ariaSort(key: SortKey | undefined): "ascending" | "descending" | undefined {
     return key === undefined ? undefined : key.desc ? "descending" : "ascending";
@@ -35,12 +61,16 @@ function ResizeEdge({
     widthOf,
     onResize,
 }: Pick<GridHeadProps, "widthOf" | "onResize"> & { column: GridColumn }) {
-    const start = useRef<{ x: number; width: number } | undefined>(undefined);
+    const start = useRef<{ x: number; width: number; least: number } | undefined>(undefined);
     const name = COLUMN_LABEL[column];
 
     const move = (event: PointerEvent<HTMLSpanElement>): void => {
         if (start.current !== undefined) {
-            onResize(column, start.current.width + event.clientX - start.current.x, false);
+            onResize(
+                column,
+                Math.max(start.current.least, start.current.width + event.clientX - start.current.x),
+                false
+            );
         }
     };
 
@@ -57,12 +87,21 @@ function ResizeEdge({
                 event.preventDefault();
                 event.stopPropagation();
                 event.currentTarget.setPointerCapture(event.pointerId);
-                start.current = { x: event.clientX, width: widthOf(column) };
+                const edge = event.currentTarget;
+                start.current = {
+                    x: event.clientX,
+                    width: shownWidth(edge, widthOf(column)),
+                    least: headRoom(edge),
+                };
             }}
             onPointerMove={move}
             onPointerUp={(event) => {
                 if (start.current !== undefined) {
-                    onResize(column, start.current.width + event.clientX - start.current.x, true);
+                    onResize(
+                        column,
+                        Math.max(start.current.least, start.current.width + event.clientX - start.current.x),
+                        true
+                    );
                     start.current = undefined;
                 }
             }}
@@ -77,7 +116,9 @@ function ResizeEdge({
             onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
                 if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                     event.preventDefault();
-                    onResize(column, widthOf(column) + (event.key === "ArrowLeft" ? -STEP_PX : STEP_PX), true);
+                    const edge = event.currentTarget;
+                    const width = shownWidth(edge, widthOf(column)) + (event.key === "ArrowLeft" ? -STEP_PX : STEP_PX);
+                    onResize(column, Math.max(headRoom(edge), width), true);
                 }
             }}
         />
@@ -92,11 +133,18 @@ export function GridHead({ columns, sorting, onSort, widthOf, onResize, onMove, 
     const label = (column: GridColumn) => {
         const at = sorting.findIndex((key) => key.id === column);
         const key = sorting[at];
-        const words = <span className="kit-head-label truncate">{COLUMN_LABEL[column]}</span>;
+        const words = (
+            <span className="kit-head-label truncate" style={CUT_WORDS}>
+                {headWords(column)}
+            </span>
+        );
 
         if (onSort === undefined) {
             return (
-                <span title={COLUMN_DETAIL[column]} className="inline-flex min-w-0 items-center">
+                <span
+                    title={`${COLUMN_LABEL[column]}: ${COLUMN_DETAIL[column]}`}
+                    className="inline-flex min-w-0 items-center"
+                >
                     {words}
                 </span>
             );
@@ -114,7 +162,8 @@ export function GridHead({ columns, sorting, onSort, widthOf, onResize, onMove, 
                     key !== undefined && "text-vk-foreground"
                 )}
                 aria-label={`${COLUMN_LABEL[column]}, ${now}. Shift and a click adds it to the sort.`}
-                title={`${COLUMN_DETAIL[column]} ${key === undefined ? "Click to sort, Shift-click to add it to the sort." : `Sorted ${sortWords(column, key.desc)}.`}`}
+                // The whole name leads the tooltip: a short head ("Snoozed") or a narrow column cuts it.
+                title={`${COLUMN_LABEL[column]}: ${COLUMN_DETAIL[column]} ${key === undefined ? "Click to sort, Shift-click to add it to the sort." : `Sorted ${sortWords(column, key.desc)}.`}`}
                 onClick={(event) => onSort(column, event.shiftKey)}
             >
                 {words}

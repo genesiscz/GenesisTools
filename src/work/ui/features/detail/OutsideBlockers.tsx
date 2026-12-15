@@ -3,13 +3,15 @@
  * events that clear it, and a form that records one more. The store arms a note trigger per event, so a merge or a
  * close clears the blocker by itself; Remove clears it now, with its triggers. Every write is a block or an unblock.
  */
+import { InlineError, retryOf } from "@app/work/ui/components/Failure";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Ban, Plus, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { DETAIL_LIST, DETAIL_ROW, InlineError } from "./parts";
+import { useDraft, useKeptText } from "./drafts";
+import { DETAIL_LIST, DETAIL_ROW } from "./parts";
 import { type TriggerKindView, triggerEventWords } from "./waits-model";
 
 const FIELD_CLASS =
@@ -24,6 +26,10 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
     const kinds: TriggerKindView[] = read.data?.kinds ?? [];
     const unblock = useWorkWrite("unblock");
     const [adding, setAdding] = useState(false);
+    // A blocker typed before a close or a reload opens its form again with the words.
+    const targetDraft = useDraft(item.id, "blocker");
+    const noteDraft = useDraft(item.id, "blocker-note");
+    const waiting = targetDraft !== undefined || noteDraft !== undefined;
 
     return (
         <div className="flex flex-col gap-2" data-section="outside-blockers">
@@ -67,7 +73,7 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
                                     size="sm"
                                     aria-label={`Remove the blocker ${blocker.label}`}
                                     icon={<X className="size-3.5" />}
-                                    disabled={unblock.isPending}
+                                    reason={unblock.isPending ? "Removing…" : undefined}
                                     onClick={() =>
                                         unblock.mutate({
                                             params: { ref: item.id, blocker: blocker.id },
@@ -80,8 +86,8 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
                     })}
                 </ul>
             )}
-            <InlineError error={unblock.error} />
-            {adding ? (
+            <InlineError error={unblock.error} onRetry={retryOf(unblock)} />
+            {adding || waiting ? (
                 <BlockerAdd data={data} onDone={() => setAdding(false)} />
             ) : (
                 <div className="flex flex-wrap items-center gap-2">
@@ -106,9 +112,15 @@ export function OutsideBlockers({ data }: { data: ShowResult }) {
 function BlockerAdd({ data, onDone }: { data: ShowResult; onDone: () => void }) {
     const item = data.item;
     const block = useWorkWrite("block");
-    const [target, setTarget] = useState("");
-    const [note, setNote] = useState("");
+    const [target, setTarget, clearTarget] = useKeptText(item.id, "blocker");
+    const [note, setNote, clearNote] = useKeptText(item.id, "blocker-note");
     const [problem, setProblem] = useState<string>();
+    // Added or cancelled: the kept words go.
+    const finish = (): void => {
+        clearTarget();
+        clearNote();
+        onDone();
+    };
 
     const submit = (submitted: FormEvent<HTMLFormElement>): void => {
         submitted.preventDefault();
@@ -125,7 +137,7 @@ function BlockerAdd({ data, onDone }: { data: ShowResult; onDone: () => void }) 
                 params: { ref: item.id, target: what, ...(note.trim().length > 0 ? { note: note.trim() } : {}) },
                 call: { project: item.project },
             },
-            { onSuccess: onDone }
+            { onSuccess: finish }
         );
     };
 
@@ -152,14 +164,19 @@ function BlockerAdd({ data, onDone }: { data: ShowResult; onDone: () => void }) 
                 onChange={(changed) => setNote(changed.currentTarget.value)}
             />
             <div className="flex gap-2">
-                <Button size="sm" variant="primary" type="submit" disabled={block.isPending}>
+                <Button size="sm" variant="primary" type="submit" reason={block.isPending ? "Adding…" : undefined}>
                     Add the blocker
                 </Button>
-                <Button size="sm" variant="ghost" onClick={onDone}>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Close the form and throw the typed words away"
+                    onClick={finish}
+                >
                     Cancel
                 </Button>
             </div>
-            <InlineError error={problem ?? block.error} />
+            <InlineError error={problem ?? block.error} onRetry={problem === undefined ? retryOf(block) : undefined} />
         </form>
     );
 }

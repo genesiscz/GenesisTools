@@ -5,18 +5,27 @@
  * card stays where it was.
  */
 
-import { ErrorNote } from "@app/work/ui/components/notes";
+import { InlineError, ReadError } from "@app/work/ui/components/Failure";
+import { ItemLink } from "@app/work/ui/components/ItemLink";
+import { parentOf } from "@app/work/ui/components/item-path";
+import { LabelChip, useLabelsDoc } from "@app/work/ui/components/LabelChip";
+import { useSessions } from "@app/work/ui/components/pickers/data";
+import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { faceWords, workerFace } from "@app/work/ui/components/worker-face";
 import { CreateAction } from "@app/work/ui/features/create";
+import { isItemType, isSeverity } from "@app/work/ui/features/create/draft";
 import { ViewShareMenu } from "@app/work/ui/features/share/CopyMenus";
 import { WorkCallError, type WorkInput } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { type CreatePrefill, openCreate } from "@app/work/ui/lib/create";
+import { dayKey } from "@app/work/ui/lib/dates";
 import { type StateVerb, useOutline, useStateVerb, useWorkWrite, type WorkOk, writeWork } from "@app/work/ui/lib/hooks";
+import { labelColorCss, labelWords, resolveLabelStyle } from "@app/work/ui/lib/labels";
 import { blockedSentence, blockersOf, moveInOutline, patchOutline } from "@app/work/ui/lib/outline";
+import { namedByTitle, quotedTitle } from "@app/work/ui/lib/refusal";
 import type { BoardLane, WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
-import { ITEM_TYPES, type ItemType, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { useQueryClient } from "@tanstack/react-query";
 import { IconButton } from "@ui/vitrinka/atoms/button";
@@ -28,7 +37,7 @@ import {
     KanbanSkeleton,
 } from "@ui/vitrinka/collection/kanban";
 import { EmptyState } from "@ui/vitrinka/layout/empty-state";
-import { CircleAlert, LayoutGrid, Plus, X } from "lucide-react";
+import { CircleAlert, Layers, LayoutGrid, Plus, X } from "lucide-react";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BoardBar, type BoardChoices } from "./BoardBar";
@@ -50,6 +59,7 @@ import {
     storeSlot,
     withRank,
 } from "./board-model";
+import { fieldMoveWords, noWayWords, refusedMoveWords, unchangedMoveWords } from "./refusal-words";
 import { type VerbAsk, VerbDialog } from "./VerbDialog";
 
 export type BoardViewProps = WorkViewProps;
@@ -112,29 +122,30 @@ class BoardRefusal extends Error {
     }
 }
 
-function linesOf(error: unknown): string[] {
+/**
+ * What a refused write says: the board's own words as they are; the store's with the item named by its title (V-11).
+ * `to`: the state column of a state move, so a refused one says why in the board's words and what to do instead.
+ */
+function linesOf(error: unknown, node: OutlineNode, to?: string): string[] {
     if (error instanceof BoardRefusal) {
         return error.lines;
     }
 
     if (error instanceof WorkCallError) {
-        return error.diagnostics.map((diagnostic) => diagnostic.message);
+        const said = error.diagnostics.map((diagnostic) => diagnostic.message);
+        return to === undefined
+            ? said.map((line) => namedByTitle(line, node.ref, node.title))
+            : refusedMoveWords({ ref: node.ref, title: node.title, from: node.state, to, said });
     }
 
-    return [error instanceof Error ? error.message : String(error)];
+    // A failure that is not a refusal (the server away, a lost connection): the card is back, and Retry sends it again.
+    const reason = error instanceof Error ? error.message : String(error);
+    return [`${quotedTitle(node.title)} did not move, and its card is back where it was. ${reason}`];
 }
 
-function isItemType(value: string): value is ItemType {
-    return (ITEM_TYPES as readonly string[]).includes(value);
-}
-
-function isSeverity(value: string): value is Severity {
-    return (SEVERITIES as readonly string[]).includes(value);
-}
-
-/** The item's own parent, sent again with a rank move so the move only changes the order. */
-function parentOf(node: OutlineNode): string | null {
-    return node.via === "member" ? (node.parent ?? null) : node.above;
+/** A no of the store or of the board: words to read, never a second try. */
+function isRefusal(error: unknown): boolean {
+    return error instanceof BoardRefusal || error instanceof WorkCallError;
 }
 
 /** The URL narrows the items beyond the item the board is opened under. */
@@ -224,10 +235,6 @@ function LaneAdd({ tip, prefill }: { tip: string; prefill: CreatePrefill }) {
     );
 }
 
-function localDay(): string {
-    return new Intl.DateTimeFormat("sv-SE").format(new Date());
-}
-
 interface Slot {
     above?: OutlineNode;
     below?: OutlineNode;
@@ -235,12 +242,17 @@ interface Slot {
 
 interface PendingAsk extends VerbAsk {
     node: OutlineNode;
+    /** The state column the card was dropped on. */
+    to: string;
     slot: Slot;
 }
 
 interface Refusal {
     ref: string;
+    title: string;
     lines: string[];
+    /** A failure that is not a refusal (the server away, a lost connection): sends the same move again. */
+    retry?: () => void;
 }
 
 export function BoardView({ project, search, onSearchChange, onOpenItem }: BoardViewProps) {
@@ -278,7 +290,26 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 .map((column) => [column.id, column.cards.length])
         );
     }, [closedHidden, withClosed.data, group, search.under, hideContainers]);
-    const today = useMemo(localDay, []);
+    const today = useMemo(() => dayKey(new Date()), []);
+    // A worker's lane says the session's title, and a type or severity lane takes its label's colour (w_uj1byvlr,
+    // w_iuxbgqtw).
+    const sessions = useSessions();
+    const labels = useLabelsDoc();
+    const labelFill = settings.labels.fill;
+    const workerWords = useCallback(
+        (id: string): string => {
+            if (id === NO_VALUE) {
+                return "Nobody";
+            }
+
+            return faceWords(workerFace(id, sessions.data));
+        },
+        [sessions.data]
+    );
+    const titleOf = useCallback(
+        (id: string): string => (group === "worker" ? workerWords(id) : COLUMN_TITLE[group](id)),
+        [group, workerWords]
+    );
     const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
     const [refusal, setRefusal] = useState<Refusal | null>(null);
     const [ask, setAsk] = useState<PendingAsk | null>(null);
@@ -330,7 +361,10 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         if (verb === "claim" && blockersOf(node) > 0) {
             const said = blockedSentence(node.blockedBy, node.outsideBlockers ?? 0, "it");
             write.then(
-                () => toast.warning(`Claimed ${node.ref}, but ${said.charAt(0).toLowerCase()}${said.slice(1)}.`),
+                () =>
+                    toast.warning(
+                        `Claimed ${quotedTitle(node.title)}, but ${said.charAt(0).toLowerCase()}${said.slice(1)}.`
+                    ),
                 () => undefined
             );
         }
@@ -339,7 +373,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     }
 
     /** Asks the store whether the verb would change the item, without writing. A no-op is a refusal. */
-    async function dryRun<V extends StateVerb>(verb: V, node: OutlineNode): Promise<void> {
+    async function dryRun<V extends StateVerb>(verb: V, node: OutlineNode, to: string): Promise<void> {
         const reply = await writeWork(client, verb, {
             params: PARAMS[verb](node.ref, DRY_TEXT),
             call: { project, dryRun: true },
@@ -348,32 +382,39 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         if (changedNothing(reply)) {
             throw new BoardRefusal(
                 nothingChanged(
-                    verb,
                     node,
+                    to,
                     reply.diagnostics.map((diagnostic) => diagnostic.message)
                 )
             );
         }
     }
 
-    /** Why a write that the store took changed nothing: its own words, else who holds the claim of a release. */
-    function nothingChanged(verb: StateVerb, node: OutlineNode, said: string[]): string[] {
-        if (said.length > 0) {
-            return said;
-        }
-
-        if (verb === "release") {
-            return node.worker === undefined
-                ? [`The board holds no claim on ${node.ref}, so it has nothing to give back.`]
-                : [`${node.ref} is claimed by ${node.worker}. The board gives back only a claim it made itself.`];
-        }
-
-        return [`The store changed nothing on ${node.ref}.`];
+    /** Why a write that was taken changed nothing: its own words, else who holds the claim of a give-back. */
+    function nothingChanged(node: OutlineNode, to: string, said: string[]): string[] {
+        return unchangedMoveWords({
+            ref: node.ref,
+            title: node.title,
+            from: node.state,
+            to,
+            said,
+            claimedBy: node.worker === undefined ? undefined : workerWords(node.worker),
+        });
     }
 
-    /** Shows the refusal of a write in place; the write itself goes back to the lanes for the card's return. */
-    function guard<T>(ref: string, write: Promise<T>): Promise<T> {
-        write.catch((error: unknown) => setRefusal({ ref, lines: linesOf(error) }));
+    /**
+     * Shows the refusal of a write in place; the write itself goes back to the lanes for the card's return. `again`
+     * sends the same move once more, offered only for a failure that is not a refusal.
+     */
+    function guard<T>(node: OutlineNode, write: Promise<T>, to?: string, again?: () => void): Promise<T> {
+        write.catch((error: unknown) =>
+            setRefusal({
+                ref: node.ref,
+                title: node.title,
+                lines: linesOf(error, node, to),
+                ...(again === undefined || isRefusal(error) ? {} : { retry: again }),
+            })
+        );
         return write;
     }
 
@@ -382,7 +423,8 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
             return;
         }
 
-        const params = { ref: node.ref, parent: parentOf(node), ...storeSlot(slot.above, slot.below) };
+        // The item's own parent, sent again with a rank move so the move only changes the order.
+        const params = { ref: node.ref, parent: parentOf(node) ?? null, ...storeSlot(slot.above, slot.below) };
         const rank = rankForSlot(slot.above, slot.below);
         await move.mutateAsync({
             params,
@@ -397,6 +439,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     async function verbThenRank<V extends StateVerb>(
         verb: V,
         node: OutlineNode,
+        to: string,
         text: string,
         slot: Slot,
         commits?: string[]
@@ -406,8 +449,8 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         if (changedNothing(reply)) {
             throw new BoardRefusal(
                 nothingChanged(
-                    verb,
                     node,
+                    to,
                     reply.diagnostics.map((diagnostic) => diagnostic.message)
                 )
             );
@@ -419,82 +462,78 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         }
     }
 
-    function stateMove(node: OutlineNode, to: string, slot: Slot): Promise<void> | undefined {
+    function stateMove(node: OutlineNode, to: string, slot: Slot, again: () => void): Promise<void> | undefined {
         const verb = stateVerbFor(node.state, to);
 
         if (verb === null) {
-            setRefusal({
-                ref: node.ref,
-                lines: [
-                    to === "fixed"
-                        ? "An item becomes fixed when an agent finishes work that only the owner closes."
-                        : `No verb of the store makes an item ${stateFace(to).label.toLowerCase()}.`,
-                ],
-            });
+            setRefusal({ ref: node.ref, title: node.title, lines: noWayWords(node.title, to) });
             return undefined;
         }
 
-        const probe = dryRun(verb, node);
+        const probe = dryRun(verb, node, to);
 
         if (!asksText(verb)) {
             return guard(
-                node.ref,
-                probe.then(() => verbThenRank(verb, node, "", slot))
+                node,
+                probe.then(() => verbThenRank(verb, node, to, "", slot)),
+                to,
+                again
             );
         }
 
         // A verb that needs words leaves the card in its column until they are typed; the dry run first, so a move
         // the store refuses never asks for them.
         void guard(
-            node.ref,
+            node,
             probe.then(() => {
                 if (verb === "drop" && !settings.confirmDrop) {
-                    return verbThenRank(verb, node, QUIET_DROP_WHY, slot);
+                    return verbThenRank(verb, node, to, QUIET_DROP_WHY, slot);
                 }
 
                 setAskError(null);
-                setAsk({ verb, ref: node.ref, title: node.title, node, slot });
-            })
+                setAsk({ verb, ref: node.ref, title: node.title, node, to, slot });
+            }),
+            to,
+            again
         );
         return undefined;
     }
 
-    function fieldMove(node: OutlineNode, to: string, slot: Slot): Promise<void> | undefined {
+    function fieldMove(node: OutlineNode, to: string, slot: Slot, again: () => void): Promise<void> | undefined {
         if (group === "type" && isItemType(to)) {
             return guard(
-                node.ref,
+                node,
                 editItem
                     .mutateAsync({
                         params: { ref: node.ref, type: to },
                         call: { project },
                         optimistic: (cached) => patchOutline(cached, [node.ref], { type: to }),
                     })
-                    .then(() => rankAt(node, slot))
+                    .then(() => rankAt(node, slot)),
+                undefined,
+                again
             );
         }
 
         if (group === "severity" && isSeverity(to)) {
             return guard(
-                node.ref,
+                node,
                 editItem
                     .mutateAsync({
                         params: { ref: node.ref, severity: to },
                         call: { project },
                         optimistic: (cached) => patchOutline(cached, [node.ref], { severity: to }),
                     })
-                    .then(() => rankAt(node, slot))
+                    .then(() => rankAt(node, slot)),
+                undefined,
+                again
             );
         }
 
         setRefusal({
             ref: node.ref,
-            lines: [
-                group === "worker"
-                    ? "A worker is whoever claims an item; the board cannot hand an item to another session."
-                    : group === "due"
-                      ? "A due group holds many days; set the due day in the item's detail."
-                      : "The store has no way to clear a severity once it is judged.",
-            ],
+            title: node.title,
+            lines: fieldMoveWords(node.title, group === "worker" ? "worker" : group === "due" ? "due" : "severity"),
         });
         return undefined;
     }
@@ -506,14 +545,18 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         const neighbour = (ref: string | number | undefined): OutlineNode | undefined =>
             ref === undefined ? undefined : target.find((card) => card.node.ref === ref)?.node;
         const slot: Slot = { above: neighbour(drag.before), below: neighbour(drag.after) };
+        // Retry of a failed write: the same drag again, read against the board as it is then.
+        const again = (): void => {
+            void onMove(drag);
+        };
 
         if (drag.from === drag.to) {
             return slot.above === undefined && slot.below === undefined
                 ? undefined
-                : guard(node.ref, rankAt(node, slot));
+                : guard(node, rankAt(node, slot), undefined, again);
         }
 
-        return group === "state" ? stateMove(node, drag.to, slot) : fieldMove(node, drag.to, slot);
+        return group === "state" ? stateMove(node, drag.to, slot, again) : fieldMove(node, drag.to, slot, again);
     };
 
     const submitAsk = (text: string, commits: string[]): void => {
@@ -523,14 +566,14 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
 
         setAskBusy(true);
         setAskError(null);
-        verbThenRank(ask.verb, ask.node, text, ask.slot, commits).then(
+        verbThenRank(ask.verb, ask.node, ask.to, text, ask.slot, commits).then(
             () => {
                 setAskBusy(false);
                 setAsk(null);
             },
             (error: unknown) => {
                 setAskBusy(false);
-                setAskError(linesOf(error).join(" "));
+                setAskError(linesOf(error, ask.node, ask.to).join(" "));
             }
         );
     };
@@ -552,17 +595,25 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 fields={fields}
                 group={group}
                 today={today}
+                time={settings.time}
                 selected={selected === card.node.ref}
                 onOpen={open}
             />
         ),
-        [fields, group, today, selected, open]
+        [fields, group, today, settings.time, selected, open]
     );
     const renderGhost = useCallback(
         (card: BoardCard, width: number) => (
-            <BoardCardGhost card={card} fields={fields} group={group} today={today} width={width} />
+            <BoardCardGhost
+                card={card}
+                fields={fields}
+                group={group}
+                today={today}
+                time={settings.time}
+                width={width}
+            />
         ),
-        [fields, group, today]
+        [fields, group, today, settings.time]
     );
     const onFold = useCallback((lane: string, fold: boolean) => {
         setFolded((previous) => {
@@ -579,27 +630,55 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     }, []);
 
     const showClosed = useCallback(() => onSearchChange({ closed: true }), [onSearchChange]);
+    const showParents = useCallback(
+        () => setSettings({ board: { ...choices, showContainers: true } }, "project"),
+        [setSettings, choices]
+    );
     const kanbanLanes = useMemo((): KanbanLane<BoardCard>[] => {
         if (board === null) {
             return [];
         }
 
         const shown = choices.hideEmpty
-            ? board.columns.filter((column) => column.cards.length > 0 || (hiddenClosed.get(column.id) ?? 0) > 0)
+            ? board.columns.filter(
+                  (column) =>
+                      column.cards.length > 0 ||
+                      (hiddenClosed.get(column.id) ?? 0) > 0 ||
+                      (board.hiddenIn.get(column.id) ?? 0) > 0
+              )
             : board.columns;
 
         return shown.map((column) => {
-            const title = COLUMN_TITLE[group](column.id);
+            const title = titleOf(column.id);
+            const labelKind = group === "type" || group === "severity" ? group : undefined;
             const add = columnAdd(group, column.id, title, project, search.under);
             const limit = group === "state" ? choices.wip[column.id] : undefined;
             const over = limit !== undefined && column.cards.length > limit;
             const hidden = hiddenClosed.get(column.id);
+            // Epics and features with work under them that stay out of this lane: the head adds them, so the lane and
+            // the list count one set (W-04).
+            const parents = board.hiddenIn.get(column.id) ?? 0;
 
             return {
                 id: column.id,
                 title,
                 action: (
                     <>
+                        {parents > 0 ? (
+                            // The parents this lane leaves out: a glyph and their count beside the head, so the head's
+                            // words ("Open · 41 · 48 h") read whole instead of "5 parent…" (X-07).
+                            <button
+                                type="button"
+                                className="work-link inline-flex items-center gap-0.5 px-1 py-0 text-[0.75rem] tabular-nums"
+                                title={`${parentsSentence(parents)} A click shows them in the lanes.`}
+                                aria-label={`${parentsSentence(parents)} Show them in the lanes.`}
+                                onClick={showParents}
+                                data-lane-parents={parents}
+                            >
+                                <Layers aria-hidden="true" className="size-3.5" />
+                                {parents}
+                            </button>
+                        ) : null}
                         {over ? (
                             <span
                                 role="img"
@@ -614,7 +693,14 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                         <LaneAdd tip={add.tip} prefill={add.prefill} />
                     </>
                 ),
-                dot: group === "state" ? (over ? "var(--work-tone-warn)" : STATE_DOT[column.id]) : undefined,
+                dot:
+                    group === "state"
+                        ? over
+                            ? "var(--work-tone-warn)"
+                            : STATE_DOT[column.id]
+                        : labelKind !== undefined && column.id !== NO_VALUE
+                          ? labelColorCss(resolveLabelStyle(labels, labelKind, column.id, labelFill).color)
+                          : undefined,
                 items: column.cards,
                 count: columnCount({
                     cards: column.cards.length,
@@ -629,13 +715,39 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                         <LaneTail
                             closedHidden={closedHidden && (column.id === "done" || column.id === "dropped")}
                             hidden={hidden ?? 0}
+                            parents={parents}
                             onShowClosed={showClosed}
+                            onShowParents={showParents}
                         />
                     ),
                 attrs: { "data-column": column.id, "data-wip-over": over ? "" : undefined },
             };
         });
-    }, [board, group, folded, closedHidden, hiddenClosed, choices, showClosed, project, search.under]);
+    }, [
+        board,
+        group,
+        folded,
+        closedHidden,
+        hiddenClosed,
+        choices,
+        showClosed,
+        showParents,
+        project,
+        search.under,
+        titleOf,
+        labels,
+        labelFill,
+    ]);
+    // The CSV of the board holds what a card shows (its fields, its title and its state), in the card's order.
+    const shareColumns = useMemo(() => {
+        const fields: readonly string[] = settings.boardCardFields;
+        const lead = ["type", "ref"].filter((field) => fields.includes(field));
+        return [...lead, "title", "state", ...fields.filter((field) => !lead.includes(field))];
+    }, [settings.boardCardFields]);
+    const shareTitles = useMemo(
+        () => new Map((outline.data?.nodes ?? []).map((node) => [node.ref, node.title])),
+        [outline.data]
+    );
     const wipColumns = useMemo(
         () =>
             group !== "state" || board === null
@@ -651,44 +763,87 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         }
 
         return board.bands.map((band) => {
-            const name = band.label ?? band.node?.title ?? "No parent";
+            const valued = band.id !== NO_VALUE && band.node === undefined;
+            const name =
+                valued && lanes === "worker"
+                    ? workerWords(band.id)
+                    : valued && lanes === "severity"
+                      ? labelWords("severity", band.id)
+                      : (band.label ?? band.node?.title ?? "No parent");
+            // A band of a severity or a project is its label; a worker's band is the shared name (w_iuxbgqtw).
+            const title =
+                valued && (lanes === "severity" || lanes === "project") ? (
+                    <LabelChip key={band.id} kind={lanes} value={band.id} />
+                ) : valued && lanes === "worker" ? (
+                    <WorkerName key={band.id} who={band.id} />
+                ) : (
+                    name
+                );
             return {
                 value: band.id,
-                title: name,
+                title,
                 match: (card: BoardCard) => card.band === band.id,
                 // Each band of each lane has its own + at its foot: the new item starts in that lane and that band (M1-4).
                 foot: (lane: string) => {
-                    const add = columnAdd(group, lane, COLUMN_TITLE[group](lane), project, search.under);
+                    const add = columnAdd(group, lane, titleOf(lane), project, search.under);
                     const prefill = bandPrefill(lanes, band, add.prefill);
                     return prefill === null ? null : <LaneAdd tip={`${add.tip}, in ${name}`} prefill={prefill} />;
                 },
             };
         });
-    }, [board, group, project, search.under, lanes]);
+    }, [board, group, project, search.under, lanes, titleOf, workerWords]);
 
     if (board === null) {
-        return outline.error !== null ? <ErrorNote error={outline.error} /> : <KanbanSkeleton lanes={6} />;
+        return outline.error !== null ? (
+            <ReadError what="The board" error={outline.error} onRetry={() => void outline.refetch()} />
+        ) : (
+            <KanbanSkeleton lanes={6} />
+        );
     }
 
     return (
         <div className="flex h-full min-h-0 flex-col overflow-hidden" data-board-group={group}>
             {refusal !== null ? (
                 <div
-                    role="alert"
+                    role={refusal.retry === undefined ? "alert" : undefined}
                     data-board-refusal={refusal.ref}
                     className="flex flex-none items-start gap-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-2 text-[0.8125rem]"
                 >
-                    <CircleAlert aria-hidden="true" className={`mt-0.5 size-4 flex-none ${toneClass("danger")}`} />
-                    <p className="m-0 min-w-0 flex-1">
-                        {refusal.lines.some((line) => line.includes(refusal.ref)) ? null : (
-                            <span className="work-ref mr-2">{refusal.ref}</span>
-                        )}
-                        {refusal.lines.join(" ")}
-                    </p>
+                    {refusal.retry !== undefined ? (
+                        // A write that failed: what stayed, the reason, and Retry with the same move (as the calendar).
+                        <InlineError
+                            error={refusal.lines.join(" ")}
+                            onRetry={() => {
+                                const again = refusal.retry;
+                                setRefusal(null);
+                                again?.();
+                            }}
+                            className="m-0 min-w-0 flex-1 text-[0.8125rem]"
+                        />
+                    ) : (
+                        <>
+                            <CircleAlert
+                                aria-hidden="true"
+                                className={`mt-0.5 size-4 flex-none ${toneClass("danger")}`}
+                            />
+                            {/* The item by its title and the rule in words; its ref stays behind the link (V-11). */}
+                            <p className="m-0 min-w-0 flex-1">{refusal.lines.join(" ")}</p>
+                            <ItemLink
+                                itemRef={refusal.ref}
+                                onOpen={onOpenItem}
+                                className="work-link flex-none"
+                                title={`Open ${quotedTitle(refusal.title)}`}
+                            >
+                                Open it
+                            </ItemLink>
+                        </>
+                    )}
                     <IconButton aria-label="Dismiss" icon={<X />} size="sm" onClick={() => setRefusal(null)} />
                 </div>
             ) : null}
-            {outline.error !== null ? <ErrorNote error={outline.error} /> : null}
+            {outline.error !== null ? (
+                <ReadError what="The board" error={outline.error} onRetry={() => void outline.refetch()} kept />
+            ) : null}
             <BoardBar
                 choices={choices}
                 onChange={(next) => setSettings({ board: next }, "project")}
@@ -701,6 +856,8 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 share={
                     <ViewShareMenu
                         nodes={board?.columns.flatMap((column) => column.cards.map((card) => card.node)) ?? []}
+                        columns={shareColumns}
+                        titles={shareTitles}
                         scope={project}
                     />
                 }
@@ -735,15 +892,38 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     );
 }
 
+/** The epics and features with work under them that a lane leaves out, in a sentence. */
+function parentsSentence(parents: number): string {
+    return parents === 1
+        ? "1 epic or feature with work under it is not in the lanes."
+        : `${parents} epics and features with work under them are not in the lanes.`;
+}
+
 function LaneTail({
     closedHidden,
     hidden,
+    parents,
     onShowClosed,
+    onShowParents,
 }: {
     closedHidden: boolean;
     hidden: number;
+    /** Epics and features with work under them that this lane leaves out. */
+    parents: number;
     onShowClosed: () => void;
+    onShowParents: () => void;
 }) {
+    if (parents > 0 && (!closedHidden || hidden === 0)) {
+        return (
+            <p className="m-0 px-1 py-2 text-[0.75rem] text-muted-foreground">
+                {parentsSentence(parents)}{" "}
+                <button type="button" className="work-link px-1 py-0" onClick={onShowParents}>
+                    Show them
+                </button>
+            </p>
+        );
+    }
+
     if (!closedHidden || hidden === 0) {
         return <p className="m-0 px-1 py-2 text-[0.75rem] text-muted-foreground">No items</p>;
     }

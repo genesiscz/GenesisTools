@@ -1,6 +1,6 @@
 import { BUILTIN_VIEWS, nodeMatchesView, viewMatches, viewPatch } from "@app/work/ui/features/filters/filters";
+import { useGridOutline } from "@app/work/ui/features/grid/data";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { useOutline } from "@app/work/ui/lib/hooks";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -12,6 +12,11 @@ function countIn(nodes: readonly OutlineNode[], search: Partial<WorkSearch>): nu
     let count = 0;
 
     for (const node of nodes) {
+        // The head of a project on the page across projects is no item.
+        if (node.type === "project") {
+            continue;
+        }
+
         const hit = nodeMatchesView(node, search);
 
         if (hit === undefined) {
@@ -27,7 +32,11 @@ function countIn(nodes: readonly OutlineNode[], search: Partial<WorkSearch>): nu
 /** One row of tabs: each applies its view, the shown one is marked and a second press clears it. */
 export function QuickViews({ project, search, onSearchChange }: WorkViewProps) {
     const today = useMemo(() => new Date(), []);
-    const all = useOutline(project, { under: search.under, closed: search.closed });
+    const all = useGridOutline(
+        project,
+        { under: search.under, closed: search.closed, projects: search.projects },
+        project === ""
+    );
     const nodes = all.data?.nodes;
     // The tabs the settings pick, in their order (M2-22); the Settings page changes them.
     const { settings } = useWorkSettings(project);

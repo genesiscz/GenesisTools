@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
 import { isOwnRequest, WorkCallError } from "@app/work/ui/lib/api";
-import { notifyRestoreParams, workKeys, writeWork } from "@app/work/ui/lib/hooks";
+import { notifyRestoreParams, planUndo, workKeys, writeWork } from "@app/work/ui/lib/hooks";
 import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { retag, typedTags } from "@app/work/ui/lib/tags";
@@ -173,6 +173,23 @@ describe("a write through the web door", () => {
         expect(sent[0].body.call.project).toBe("demo");
         expect(isOwnRequest(sent[0].body.call.request ?? "")).toBe(true);
         expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    });
+
+    test("the undo of a reorder puts the item back under its parent, read the way the outline names it (X-01)", async () => {
+        const { client, key } = seeded();
+        // A real outline names a row's parent by `above` and `via`; its rows carry no `parent` field.
+        const outline = client.getQueryData(key) as OutlineResult;
+        client.setQueryData(key, { ...outline, nodes: outline.nodes.map(({ parent: _parent, ...rest }) => rest) });
+        const plan = await planUndo(
+            client,
+            "move",
+            { ref: "w_a2", parent: "w_a", before: "w_a1" },
+            { project: "demo" }
+        );
+        const entry = plan?.({ data: {} });
+        answer({ v: 1, verb: "move", ok: true, data: { items: [] }, diagnostics: [], next: [] });
+        await entry?.undo();
+        expect(sent.at(-1)?.body.params).toEqual({ ref: "w_a2", parent: "w_a", after: "w_a1" });
     });
 
     test("a refused move puts the old rows back and throws the store's diagnostic", async () => {

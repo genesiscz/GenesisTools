@@ -29,7 +29,7 @@ export function WatchButton({
             aria-pressed={watching}
             aria-label={watching ? "Watching" : "Watch"}
             title={watch.error instanceof Error ? watch.error.message : label}
-            disabled={watch.isPending}
+            reason={watch.isPending ? "Saving…" : undefined}
             data-e2e="work-watch"
             onClick={() => watch.mutate({ params: { ref: itemRef, on: !watching }, call: { project }, undo: false })}
         >

@@ -3,6 +3,7 @@
  * sort it holds (with a way back to the manual order), what the list shows, the projects of the page across projects,
  * the row count, and the columns menu (show, hide, order and widths; kept in the settings).
  */
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { COLUMN_DETAIL, COLUMN_LABEL, LEAD_COLUMNS } from "@app/work/ui/features/grid/columns";
 import {
     type ColumnState,
@@ -14,7 +15,9 @@ import {
     withWidth,
 } from "@app/work/ui/features/grid/rows";
 import { WORK_GROUPS, type WorkGroup } from "@app/work/ui/lib/search";
+import { isTimeText, TIME_TEXT_LABEL, TIME_TEXTS, type TimeText } from "@app/work/ui/lib/time-tone";
 import { SafeJSON } from "@genesiscz/utils/json";
+import SegmentedControl from "@genesiscz/utils/ui/arc/segmented-control/segmented-control";
 import { Checkbox } from "@genesiscz/utils/ui/components/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@genesiscz/utils/ui/components/select";
@@ -57,6 +60,8 @@ export interface GridToolbarProps {
     sorting: readonly SortKey[];
     states: readonly ColumnState[];
     hideContainers: boolean;
+    /** The list shows each row's parents after its title. */
+    listPath: boolean;
     /** The page across projects: every project, and the ones the URL keeps. */
     projects?: { all: readonly string[]; picked: readonly string[]; onChange: (picked: string[]) => void };
     onExpandAll: () => void;
@@ -64,7 +69,11 @@ export interface GridToolbarProps {
     onGroupChange: (group: WorkGroup | undefined, then: WorkGroup | undefined) => void;
     onClearSort: () => void;
     onHideContainersChange: (hide: boolean) => void;
+    onListPathChange: (show: boolean) => void;
     onColumnsChange: (states: ColumnState[]) => void;
+    /** How the time columns read: as fits, relative, or as dates (the time settings). */
+    timeText: TimeText;
+    onTimeTextChange: (text: TimeText) => void;
     onAdd: () => void;
     /** The copy and export menu of the rows on screen. */
     share?: ReactNode;
@@ -157,9 +166,13 @@ export const COLUMN_ORDER_HELP =
 function ColumnsMenu({
     states,
     onChange,
+    timeText,
+    onTimeTextChange,
 }: {
     states: readonly ColumnState[];
     onChange: (next: ColumnState[]) => void;
+    timeText: TimeText;
+    onTimeTextChange: (text: TimeText) => void;
 }) {
     return (
         <Popover>
@@ -172,6 +185,22 @@ function ColumnsMenu({
             <PopoverContent align="end" className="w-72 p-1">
                 <p className="px-2 py-1 text-xs text-muted-foreground">{COLUMN_ORDER_HELP}</p>
                 <ColumnList states={states} onChange={onChange} />
+                <div
+                    className="mt-1 flex items-center justify-between gap-2 border-t border-[var(--work-hairline)] px-2 pt-2 pb-1"
+                    title="As fits: a due or start day reads as a date, a moment as relative. Settings, under Times, holds the colours."
+                >
+                    <span className="text-xs text-muted-foreground">Times</span>
+                    <SegmentedControl
+                        label="How times read"
+                        options={TIME_TEXTS.map((text) => ({ value: text, label: TIME_TEXT_LABEL[text] }))}
+                        value={timeText}
+                        onValueChange={(next) => {
+                            if (isTimeText(next)) {
+                                onTimeTextChange(next);
+                            }
+                        }}
+                    />
+                </div>
             </PopoverContent>
         </Popover>
     );
@@ -218,7 +247,11 @@ function ProjectsMenu({ all, picked, onChange }: NonNullable<GridToolbarProps["p
         <Popover>
             <PopoverTrigger asChild>
                 <Button variant="ghost" size="sm" aria-label={`Projects: ${label}`}>
-                    <FolderKanban className="size-3.5" />
+                    {picked.length === 1 ? (
+                        <LabelIcon kind="project" value={picked[0]} className="size-3.5" />
+                    ) : (
+                        <FolderKanban className="size-3.5" />
+                    )}
                     {label}
                 </Button>
             </PopoverTrigger>
@@ -245,7 +278,8 @@ function ProjectsMenu({ all, picked, onChange }: NonNullable<GridToolbarProps["p
                                         )
                                     }
                                 />
-                                <label htmlFor={id} className="flex-1 truncate text-sm">
+                                <LabelIcon kind="project" value={name} />
+                                <label htmlFor={id} className="flex-1 truncate text-sm" title={name}>
                                     {name}
                                 </label>
                             </li>
@@ -302,6 +336,8 @@ function sameToolbar(prev: GridToolbarProps, next: GridToolbarProps): boolean {
         prev.group === next.group &&
         prev.then === next.then &&
         prev.hideContainers === next.hideContainers &&
+        prev.listPath === next.listPath &&
+        prev.timeText === next.timeText &&
         SafeJSON.stringify(prev.sorting) === SafeJSON.stringify(next.sorting) &&
         SafeJSON.stringify(prev.states) === SafeJSON.stringify(next.states) &&
         (prev.projects === undefined) === (next.projects === undefined) &&
@@ -312,7 +348,9 @@ function sameToolbar(prev: GridToolbarProps, next: GridToolbarProps): boolean {
         prev.onGroupChange === next.onGroupChange &&
         prev.onClearSort === next.onClearSort &&
         prev.onHideContainersChange === next.onHideContainersChange &&
+        prev.onListPathChange === next.onListPathChange &&
         prev.onColumnsChange === next.onColumnsChange &&
+        prev.onTimeTextChange === next.onTimeTextChange &&
         prev.onAdd === next.onAdd &&
         prev.projects?.onChange === next.projects?.onChange
     );
@@ -329,13 +367,17 @@ function GridToolbarView({
     sorting,
     states,
     hideContainers,
+    listPath,
     projects,
     onExpandAll,
     onCollapseAll,
     onGroupChange,
     onClearSort,
     onHideContainersChange,
+    onListPathChange,
     onColumnsChange,
+    timeText,
+    onTimeTextChange,
     onAdd,
     share,
 }: GridToolbarProps) {
@@ -412,6 +454,19 @@ function GridToolbarView({
                                     onCheckedChange={onHideContainersChange}
                                 />
                             </label>
+                            <label className="mt-3 flex items-start gap-3 text-sm">
+                                <span className="flex-1">
+                                    <span className="block font-medium">Where each row hangs</span>
+                                    <span className="block text-xs text-muted-foreground">
+                                        The parents' titles after each title, so rows with the same title differ.
+                                    </span>
+                                </span>
+                                <Switch
+                                    aria-label="Where each row hangs"
+                                    checked={listPath}
+                                    onCheckedChange={onListPathChange}
+                                />
+                            </label>
                         </PopoverContent>
                     </Popover>
                 </>
@@ -424,7 +479,12 @@ function GridToolbarView({
                 {truncated ? ", cut at the read limit" : ""}
             </span>
             {share}
-            <ColumnsMenu states={states} onChange={onColumnsChange} />
+            <ColumnsMenu
+                states={states}
+                onChange={onColumnsChange}
+                timeText={timeText}
+                onTimeTextChange={onTimeTextChange}
+            />
         </div>
     );
 }
