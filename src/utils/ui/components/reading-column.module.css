@@ -1,0 +1,75 @@
+/* The reading column (reading-column.tsx): a centred column the reader resizes from either edge, like the Genesis
+   Markdown viewer's. Its grips show while the pointer is over the column; a grip alone shows while the pointer is over
+   it. A host colours them with --reading-grip-line and --reading-grip-accent. A grip reaches past the column's edge
+   by --reading-grip-reach (14 px, less where the parent has less room beside the column, see gripReach). */
+.column {
+    position: relative;
+    width: 100%;
+    margin-inline: auto;
+}
+
+.grip {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 5;
+    width: 12px;
+    cursor: col-resize;
+    opacity: 0;
+    touch-action: none;
+    transition: opacity 150ms;
+}
+
+.grip::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 4px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--reading-grip-line, var(--border));
+}
+
+.left {
+    left: calc(-1 * var(--reading-grip-reach, 14px));
+}
+
+.right {
+    right: calc(-1 * var(--reading-grip-reach, 14px));
+}
+
+.column:hover > .grip,
+.grip:hover,
+.active,
+.grip:focus-visible {
+    opacity: 1;
+}
+
+.grip:hover::after,
+.active::after,
+.grip:focus-visible::after {
+    background: var(--reading-grip-accent, var(--primary));
+}
+
+.grip:focus-visible {
+    outline: none;
+}
+
+.resizing {
+    cursor: col-resize;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+@media (pointer: coarse) {
+    .grip {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .grip {
+        transition: none;
+    }
+}
