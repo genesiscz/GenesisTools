@@ -1344,6 +1344,7 @@ final class EditorModel {
                         self.reportRenderWarnings(item.warnings)
                     }
                 }
+                await EditRenderer.drawSDRIfHDR(rendered.videoComposition, source: asset)
                 span.end()
                 guard !Task.isCancelled, let self else { return }
                 self.renderedPreview = rendered
